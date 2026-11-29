@@ -102,7 +102,7 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 | `Agents/` | `TimelineParser`, `ClaudeTranscriptParser`, `CodexRolloutParser` and their helpers |
 | `Lifecycle/` | `AgentLifecycle`, `AgentInventory`, `ModelCatalog`, `LaunchFlags`, `LoginCoordinator`, `ConversationIndex` |
 | `Resilience/` | `RunMarker`, `LaunchRecord`, `ResumeCommand`, `KeepAwake`, `RelaunchAgent`, `ReadinessProbe`, `ResilienceConfig` |
-| `Git/` | `GitService`, `GitRunner`, `GitCommands`, `GitHardening`, `GitConfirmations`, `WorktreeRegistry` |
+| `Git/` | `GitService`, `GitRunner`, `HardenedGit`, `GitCommands`, `GitHardening`, `GitConfirmations`, `WorktreeRegistry` |
 | `Review/` | `ChangeReview`, `GitChangeParser`, `ReviewFileReader`, `ReviewStartStore` |
 | `Supervisor/` | `SupervisorService`, `SupervisorAgent`, `AnthropicClient`, `SupervisorStore`, `BudgetPolicy`, `SupervisorTools`, `KeychainAPIKeyStore` |
 | `Artifacts/` | `ArtifactService`, `ArtifactLister`, `ArtifactPacker`, `ArtifactRoots` |

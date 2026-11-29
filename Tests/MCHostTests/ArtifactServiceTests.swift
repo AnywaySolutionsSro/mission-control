@@ -19,6 +19,8 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
     var calls: [(URL, [String])] { lock.withLock { recorded } }
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        // What `HardenedGit` asks first is answered here and not recorded.
+        if executable == GitHardening.env, let answer = GitPreflight.answer(args) { return answer }
         lock.withLock { recorded.append((executable, args)) }
         return try respond(executable, args)
     }
@@ -115,7 +117,7 @@ final class ArtifactRunner: ProcessRunning, @unchecked Sendable {
         #expect(items.first { $0.relativePath == "src/new.txt" }?.sizeBytes == 1_000)
         let (git, args) = try #require(runner.calls.first)
         #expect(git.path == "/usr/bin/env")
-        #expect(args == ArtifactLister.gitArguments(project: box.project))
+        #expect(GitPreflight.command(args) == ArtifactLister.changedCommand)
         #expect(args.contains("core.fsmonitor=false") && args.contains("--no-pager") && args.contains("-z"))
     }
 

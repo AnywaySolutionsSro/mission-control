@@ -63,9 +63,9 @@ struct GitServiceTests {
             #expect(await f.service(reader: FailingRunner(), log: logs.append).gitHub(branch: "main", in: f.repo)
                 == .init(access: .failed, problem: "gh could not be run."))
             #expect(logs.contains("gh failed"))
-            let broken = RecordingRunner { args in args.contains("view") ? .fail("HTTP 502\n") : .ok() }
+            let broken = RecordingRunner { args in args.contains("view") ? .fail("HTTP 502\n") : GitPreflight.answer(args) ?? .ok() }
             #expect(await f.service(reader: broken).gitHub(branch: "main", in: f.repo) == .init(access: .failed, problem: "HTTP 502"))
-            let silent = RecordingRunner { args in args.contains("view") ? .fail() : .ok() }
+            let silent = RecordingRunner { args in args.contains("view") ? .fail() : GitPreflight.answer(args) ?? .ok() }
             #expect(await f.service(reader: silent).gitHub(branch: "main", in: f.repo) == .init(access: .failed, problem: "gh failed."))
         }
     }

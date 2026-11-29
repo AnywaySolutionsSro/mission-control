@@ -90,10 +90,15 @@ far to trust a session.
 - **An agent's "trust this folder?" is never answered for you.** Trusting lets that
   folder's own hooks and MCP servers run outside Octopod's approvals; it shows as
   a card and is answered only by your click (Claude Code) or in the terminal (Codex).
-- **Git run by the app** (the Git panel, push, draft pull request, the review) never runs
-  a repository's hooks, ssh command, signature program or `ext::` remote, never publishes
-  the default branch, and pushes exactly the commit and destination the preview showed.
-  A repository's own `credential.helper` is still honoured, as git needs one to push.
+- **Git run by the app** (the Git panel, push, draft pull request, the review, worktrees,
+  housekeeping) never runs a repository's hooks, ssh command, pager, signature program,
+  external diff, textconv, credential helper or `ext::` remote, empties every clean, smudge
+  and process filter the repository's config names, reads only the checkout it was pointed
+  at, never publishes the default branch, and pushes exactly the commit and destination the
+  preview showed. A push uses the credential helpers of your own git config only.
+  One gap is known: a filter that an agent process writes into the config in the instant
+  between the app reading the config and running git is not emptied
+  (docs/technical/security.md, "Known gaps").
 
 Reports that show a way *across* the account boundary, or around a control described
 here as enforced, are in scope.

@@ -73,15 +73,47 @@ struct FakeGit: ProcessRunning {
     let respond: @Sendable ([String]) throws -> ProcessResult
 
     func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
-        try respond(args)
+        try GitPreflight.answer(args) ?? respond(args)
     }
 
-    /// The command after the global options (`ChangeReview.globalOptions`).
+    /// The subcommand and its arguments, as `HardenedGit` ran them.
     static func command(_ args: [String]) -> [String] {
-        Array(args.drop { $0 != "-C" }.dropFirst(2))
+        GitPreflight.command(args)
     }
 
     static func ok(_ text: String) -> ProcessResult {
         ProcessResult(status: 0, stdout: Data(text.utf8), stderr: Data())
+    }
+}
+
+/// What `HardenedGit` asks git before every command, answered for a fake: the directory is a
+/// checkout whose config names nothing.
+enum GitPreflight {
+    /// The directory `env -C` runs in.
+    static func directory(_ args: [String]) -> String {
+        args.count > 1 && args[0] == "-C" ? args[1] : ""
+    }
+
+    /// The subcommand and its arguments: what follows git's own options and pins.
+    static func command(_ args: [String]) -> [String] {
+        let last = args.lastIndex { $0.hasPrefix("--work-tree=") } ?? args.lastIndex(of: "--literal-pathspecs")
+            ?? args.lastIndex(of: "--no-pager") ?? args.count - 1
+        return Array(args[(last + 1)...])
+    }
+
+    static func answer(_ args: [String]) -> ProcessResult? {
+        switch command(args) {
+        case HardenedGit.discovery:
+            let directory = directory(args)
+            let real = realpath(directory, nil).map { pointer in
+                defer { free(pointer) }
+                return String(cString: pointer)
+            }
+            return ProcessResult(status: 0, stdout: Data(((real ?? directory) + "/.git\n").utf8), stderr: Data())
+        case HardenedGit.listing:
+            return ProcessResult(status: 0, stdout: Data(), stderr: Data())
+        default:
+            return nil
+        }
     }
 }

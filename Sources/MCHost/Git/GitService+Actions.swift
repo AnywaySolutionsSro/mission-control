@@ -77,7 +77,7 @@ extension GitService {
     /// What runs, with the tool's name first.
     static func command(_ action: GitAction, branch: String, _ publication: Publication) -> [String] {
         action == .push
-            ? ["git"] + GitCommands.push(branch: branch, commit: publication.head)
+            ? ["git"] + GitCommands.shownPush(branch: branch, commit: publication.head)
             : ["gh"] + GitCommands.ghCreateDraft(repository: publication.destination)
     }
 
@@ -184,7 +184,10 @@ extension GitService {
         let ran: ProcessResult
         do {
             ran = pending.action == .push
-                ? try await writer.git(GitCommands.push(branch: branch, commit: publication.head), in: pending.directory)
+                ? try await writer.git(
+                    GitCommands.push(
+                        branch: branch, commit: publication.head, local: PushDestination.isLocal(publication.destination)),
+                    in: pending.directory)
                 : try await writer.gh(GitCommands.ghCreateDraft(repository: publication.destination), in: pending.directory)
         } catch {
             log("git: \(pending.action.rawValue) failed to run in \(pending.directory): \(error)")

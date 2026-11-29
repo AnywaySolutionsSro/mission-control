@@ -23,13 +23,15 @@ import Testing
         #expect(context.timeline.count == 20)
         #expect(context.timeline.allSatisfy { $0.utf8.count <= 500 })
         // W4-SEC2: through env, with the whole hardening every other git the host runs has.
-        let prefix = ["/usr/bin/env"] + GitHardening.environment + ["/usr/bin/git"] + GitHardening.options
-            + ["-C", "/p", "--no-pager", "-c", "core.pager=cat"]
-        #expect(git.recorded == [
-            prefix + ["rev-parse", "--abbrev-ref", "HEAD"],
-            prefix + ["rev-parse", "HEAD"],
-            prefix + ["log", "-n", "30", "--no-color", "--date=short", "--format=%h %ad %s"],
+        #expect(git.recorded.map { GitPreflight.command($0) } == [
+            ["rev-parse", "--verify", "--abbrev-ref", "HEAD"],
+            ["rev-parse", "--verify", "HEAD"],
+            ["log"] + GitHardening.diffingOptions + ["-n", "30", "--no-color", "--date=short", "--format=%h %ad %s", "--"],
         ])
+        for call in git.recorded {
+            #expect(call.first == GitHardening.env.path)
+            #expect(call.contains("core.pager=cat") && call.contains("--git-dir=/p/.git") && call.contains("--work-tree=/p"))
+        }
     }
 
     @Test func gitFailuresLeaveFieldsEmpty() async {

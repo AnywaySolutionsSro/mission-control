@@ -21,23 +21,21 @@ public enum ReviewError: Error, Equatable, Sendable {
 }
 
 /// A session's changes in its directory (the project or its worktree) against a base,
-/// computed with git. Every call is an argument array: no shell, no pager, no external
-/// diff, no textconv, no fsmonitor hook, literal pathspecs, and paths relative to (and
-/// limited to) the session's directory.
+/// computed with git. Every call goes through `HardenedGit` (an argument array, no program
+/// of the repository's, literal pathspecs), with paths relative to (and limited to) the
+/// session's directory.
 public struct ChangeReview: Sendable {
     /// The empty tree: the base before the first commit.
     public static let emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     public static let standardOutputLimit = 16 << 20
 
-    let git: URL
-    let runner: any ProcessRunning
+    let git: HardenedGit
 
     public init(
-        git: URL = URL(fileURLWithPath: "/usr/bin/git"),
+        git: URL = GitTools.systemGit,
         runner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(30), outputLimit: ChangeReview.standardOutputLimit)
     ) {
-        self.git = git
-        self.runner = runner
+        self.git = HardenedGit(runner: runner, git: git)
     }
 
     /// The listing of a session's changes.
@@ -50,20 +48,12 @@ public struct ChangeReview: Sendable {
 
     // MARK: - git
 
-    /// The options every call starts with.
-    static func globalOptions(root: URL) -> [String] {
-        [
-            "--no-pager", "--literal-pathspecs", "--no-optional-locks",
-            "-c", "core.quotePath=true", "-c", "diff.noprefix=false", "-c", "color.ui=false",
-        ] + GitHardening.options + ["-C", root.path(percentEncoded: false)]
-    }
-
-    /// The options of every `git diff`.
-    static let diffOptions = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative"]
+    /// The options of every `git diff` (`HardenedGit` adds the ones that keep programs out).
+    static let diffOptions = ["diff", "--no-color", "--find-renames", "--relative"]
 
     /// stdout of a successful call. A call that fails to run or exits non-zero throws.
     func run(root: URL, _ command: [String]) async throws -> Data {
-        let result = try await runner.run(git, Self.globalOptions(root: root) + command, stdin: nil)
+        let result = try await git.run(command, in: root.path(percentEncoded: false))
         guard result.status == 0 else { throw ReviewError.gitFailed }
         return result.stdout
     }

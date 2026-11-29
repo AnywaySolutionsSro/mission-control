@@ -230,7 +230,8 @@ struct LeftoverCleaner: Sendable {
         guard item.kind == .worktree, let project = leftover.project else {
             return trash(URL(fileURLWithPath: item.path)) ? nil : "could not be moved to the Trash"
         }
-        guard let removed = try? await git.git(["worktree", "remove", item.path], in: project), removed.status == 0 else {
+        guard let removed = try? await git.git(["worktree", "remove", item.path], in: project, touching: [item.path]),
+              removed.status == 0 else {
             return "git refused to remove the worktree"
         }
         if let branch = leftover.branch {

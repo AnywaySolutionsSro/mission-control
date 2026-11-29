@@ -9,38 +9,38 @@ import Testing
 struct GitHardeningReuseTests {
     /// The repository settings that would start a program, each overridden on the command line.
     static let overridden = [
-        "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=ssh", "log.showSignature=false",
+        "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=false", "log.showSignature=false",
         "gpg.program=/usr/bin/false", "gpg.ssh.program=/usr/bin/false", "gpg.x509.program=/usr/bin/false",
-        "protocol.ext.allow=never",
+        "protocol.ext.allow=never", "core.pager=cat", "diff.external=",
     ]
 
-    private func expectHardened(_ args: [String]) {
-        // env first sets the environment, then runs git, whose first options are the overrides.
-        let git = args.firstIndex(of: "/usr/bin/git") ?? args.count
-        #expect(Array(args[..<git]) == GitHardening.environment)
+    private func expectHardened(_ call: [String], in directory: String) {
+        #expect(call.first == GitHardening.env.path)
+        let args = Array(call.dropFirst())
+        #expect(Array(args.prefix(2)) == ["-C", directory])
         #expect(args.contains("GIT_NO_LAZY_FETCH=1") && args.contains("GIT_TERMINAL_PROMPT=0"))
+        // env sets the environment, then runs git, whose first options are the overrides.
+        let git = args.firstIndex(of: "/usr/bin/git") ?? args.count - 1
         let options = Array(args[(git + 1)...])
-        #expect(Array(options.prefix(GitHardening.options.count)) == GitHardening.options)
+        #expect(Array(options.prefix(GitHardening.options(for: "log").count)) == GitHardening.options(for: "log"))
         for setting in Self.overridden {
             #expect(options.contains(setting), "\(setting)")
         }
+        #expect(options.contains("--git-dir=\(directory)/.git") && options.contains("--work-tree=\(directory)"))
     }
 
     @Test func theProjectContextRunsTheHardenedGit() async {
         let git = SupervisorFakeGit()
         _ = await ProjectContextGatherer(runner: git).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
         #expect(git.recorded.count == 3)
-        for call in git.recorded {
-            #expect(call.first == GitHardening.env.path)
-            expectHardened(Array(call.dropFirst()))
-        }
+        for call in git.recorded { expectHardened(call, in: "/p") }
     }
 
-    @Test func theArtifactListingRunsTheHardenedGit() {
-        expectHardened(ArtifactLister.gitArguments(project: "/p"))
-        #expect(Array(ArtifactLister.gitArguments(project: "/p").suffix(6)) == [
-            "ls-files", "-z", "--others", "--modified", "--exclude-standard", "--deduplicate",
-        ])
+    @Test func theArtifactListingRunsTheHardenedGit() async {
+        let git = SupervisorFakeGit()
+        _ = await ArtifactLister(runner: git, home: "/h", maxBytes: 1).list(project: "/p", pins: [])
+        #expect(git.recorded.map { GitPreflight.command($0) } == [ArtifactLister.changedCommand])
+        for call in git.recorded { expectHardened(call, in: "/p") }
     }
 
     /// A real repository whose config names a hook directory, an fsmonitor and an ssh command

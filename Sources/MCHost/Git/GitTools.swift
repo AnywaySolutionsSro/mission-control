@@ -2,10 +2,10 @@ import Foundation
 
 /// The `git` and `gh` executables the host runs, found once at start.
 public struct GitTools: Sendable, Equatable {
-    static let gitCandidates = ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]
+    /// The git every Mac with the developer tools has.
+    public static let systemGit = URL(fileURLWithPath: "/usr/bin/git")
+    static let gitCandidates = [systemGit.path, "/opt/homebrew/bin/git", "/usr/local/bin/git"]
     static let ghCandidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-    /// Runs each tool in a chosen directory with a fixed environment added: `env -C`.
-    static let env = URL(fileURLWithPath: "/usr/bin/env")
 
     public let git: URL?
     /// nil when GitHub's CLI is not installed: PRs and checks are then not shown.
@@ -32,43 +32,35 @@ public enum GitToolError: Error, Equatable, Sendable {
     case ghMissing
     /// The directory is not an absolute path: nothing ran.
     case invalidDirectory
+    /// Not a command the host runs, or one with an option or path it never passes: nothing ran.
+    case refused(String)
+    /// The repository's config could not be answered in full (see `HardenedGit.facts`):
+    /// nothing ran.
+    case unsafeConfiguration
 }
 
-/// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory:
-/// `/usr/bin/env -C <dir> <fixed environment> <tool> <args>`. Prompts are off (the host has
-/// no terminal) and no program the repository's config names ever runs (`GitHardening`).
+/// Runs `git` and `gh` as argument arrays, never through a shell, in a given directory.
+/// Both go through `HardenedGit`, the host's one way to start git: gh starts git itself, so
+/// it gets the hardening in its environment. Prompts are off (the host has no terminal).
 struct GitRunner: Sendable {
-    static let gitEnvironment = GitHardening.environment
     static let ghEnvironment = [
         "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1", "NO_COLOR=1", "LC_ALL=C",
     ]
-    static let gitOptions = GitHardening.options + ["--no-pager"]
 
     let runner: any ProcessRunning
     let tools: GitTools
 
-    /// The whole argument vector for `/usr/bin/env`.
-    func gitArguments(_ args: [String], in directory: String) throws -> [String] {
-        guard let git = tools.git else { throw GitToolError.gitMissing }
-        return try Self.prefix(directory) + Self.gitEnvironment + [git.path] + Self.gitOptions + args
+    private var hardened: HardenedGit { HardenedGit(runner: runner, git: tools.git) }
+
+    /// See `HardenedGit.run`.
+    func git(_ args: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {
+        try await hardened.run(args, in: directory, touching: touching)
     }
 
-    func ghArguments(_ args: [String], in directory: String) throws -> [String] {
-        guard let gh = tools.gh else { throw GitToolError.ghMissing }
-        return try Self.prefix(directory) + Self.ghEnvironment + [gh.path] + args
-    }
-
-    func git(_ args: [String], in directory: String) async throws -> ProcessResult {
-        try await runner.run(GitTools.env, try gitArguments(args, in: directory), stdin: nil)
-    }
-
+    /// See `HardenedGit.tool`.
     func gh(_ args: [String], in directory: String) async throws -> ProcessResult {
-        try await runner.run(GitTools.env, try ghArguments(args, in: directory), stdin: nil)
-    }
-
-    private static func prefix(_ directory: String) throws -> [String] {
-        guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
-        return ["-C", directory]
+        guard let gh = tools.gh else { throw GitToolError.ghMissing }
+        return try await hardened.tool(gh, args, environment: Self.ghEnvironment, in: directory)
     }
 }
 

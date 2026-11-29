@@ -126,7 +126,8 @@ extension GitService {
         }
         let removed: ProcessResult
         do {
-            removed = try await writer.git(GitCommands.worktreeRemove(path: record.path), in: record.repoPath)
+            removed = try await writer.git(
+                GitCommands.worktreeRemove(path: record.path), in: record.repoPath, touching: [record.path])
         } catch {
             log("git: worktree remove failed for \(record.sessionId): \(error)")
             return .failure(.refused("Git could not be run."))

@@ -31,8 +31,15 @@ enum GitCommands {
 
     /// Exactly the previewed commit to the branch of the same name, never `--force` or
     /// `+`: `commit` is a full hash and `BranchName.isSafe` keeps every other form out. A
-    /// commit made after the preview is not what this pushes.
-    static func push(branch: String, commit: String) -> [String] {
+    /// commit made after the preview is not what this pushes. `local` says the previewed
+    /// destination is a repository on this Mac, whose receiving side then runs no hook
+    /// (`GitHardening.receivePack`).
+    static func push(branch: String, commit: String, local: Bool) -> [String] {
+        ["push", GitHardening.receivePack(local: local), "origin", commit + ":refs/heads/" + branch]
+    }
+
+    /// The push as the confirmation shows it: without the receiving side, which the host adds.
+    static func shownPush(branch: String, commit: String) -> [String] {
         ["push", "origin", commit + ":refs/heads/" + branch]
     }
 

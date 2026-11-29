@@ -6,7 +6,6 @@ import MCProtocol
 /// build outputs, and pinned paths. Every candidate is then checked by `ArtifactScope`;
 /// what fails the check is never listed.
 struct ArtifactLister: Sendable {
-    static let git = URL(fileURLWithPath: "/usr/bin/git")
     /// Directories (relative to the project) searched for build outputs, at most `maxDepth` deep.
     static let buildDirectories = ["build", "dist", "out", "release", "artifacts", "Products"]
     /// Extensions that count as a build output in a build directory.
@@ -27,16 +26,9 @@ struct ArtifactLister: Sendable {
     let home: String
     let maxBytes: Int64
 
-    /// `git ls-files` lists untracked (not ignored) and modified files relative to `-C`,
-    /// NUL-separated. Run through `env` with the whole `GitHardening` (no hook, fsmonitor,
-    /// signature program or lazy fetch a repository's config could start), no pager and no
-    /// optional locks.
-    static func gitArguments(project: String) -> [String] {
-        GitHardening.arguments(git: git, [
-            "-C", project, "--no-pager", "--no-optional-locks",
-            "ls-files", "-z", "--others", "--modified", "--exclude-standard", "--deduplicate",
-        ])
-    }
+    /// `git ls-files` lists untracked (not ignored) and modified files relative to the
+    /// project, NUL-separated.
+    static let changedCommand = ["ls-files", "-z", "--others", "--modified", "--exclude-standard", "--deduplicate"]
 
     /// The listing, pinned first, then mentioned by the agent (A2: in the project or the
     /// session's `scratchpad`), then changed in git, then build outputs; newest first within
@@ -101,9 +93,8 @@ struct ArtifactLister: Sendable {
 
     /// Empty when the project is not a git repository or git fails.
     private func changedInGit(_ project: String) async -> [String] {
-        guard let result = try? await runner.run(GitHardening.env, Self.gitArguments(project: project), stdin: nil),
-              result.status == 0
-        else { return [] }
+        let git = HardenedGit(runner: runner, git: GitTools.systemGit)
+        guard let result = try? await git.run(Self.changedCommand, in: project), result.status == 0 else { return [] }
         return Self.parseNulSeparated(result.stdout)
     }
 

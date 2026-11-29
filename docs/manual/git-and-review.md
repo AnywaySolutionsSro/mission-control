@@ -40,6 +40,18 @@ Octopod never runs these without showing you the exact command first.
 
 Octopod never pushes to the repository's default branch (such as `main` or `master`), and never pushes from a detached HEAD.
 
+### What Octopod's own git leaves out
+
+An agent can edit a project's git settings. So that this can never start a program on the Studio, the git that Octopod runs itself (for the Git panel, review, worktrees, push and housekeeping) ignores some of the repository's settings. Git that you or an agent run in a terminal is not affected.
+
+- **Hooks don't run.** A push from the panel runs no `pre-push` hook, and a new worktree runs no `post-checkout` hook. Pushing to a repository on the same Mac runs none of that repository's hooks either.
+- **Filters don't run, including Git LFS.** A separate worktree made by Octopod holds LFS pointer files, not the large files: run `git lfs pull` in it if the session needs them. In a project that uses LFS or another filter, the panel and the review may list a filtered file as changed when only its filtered form differs.
+- **Diff drivers and textconv don't apply.** The review shows the stored text of every file. A file your driver would convert (a spreadsheet, an encrypted file) shows as binary or as raw text.
+- **Submodules are not looked into.** The panel's count and the review leave out changes inside a submodule, and a submodule moved to another commit.
+- **Commit signatures are not checked or shown,** and a push from the panel is not signed.
+- **A push signs in with your own git settings only.** A credential helper set in the repository's own config is ignored; one in your global git config (or the system's, such as the macOS keychain) is used.
+- **A bare repository gets no Git panel.** Octopod reads only a folder with a checkout.
+
 ## Separate worktrees
 
 A session can work in its own copy of the project, so sessions never share files.
