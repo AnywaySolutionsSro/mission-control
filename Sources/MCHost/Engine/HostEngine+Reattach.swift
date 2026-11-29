@@ -51,12 +51,7 @@ extension HostEngine {
         if report.skipped > 0 { log("host: \(report.skipped) broker folders were not looked at") }
         reapOrphans(except: plan.claimed)
         try await recoverSessions(after: cause, keeping: plan.claimed)
-        for session in stored where plan.unreachable.contains(session.id) {
-            markUnreachable(session.id)
-            expireDecisions(of: session, reason: Self.agentGoneReason)
-            _ = setStatus(of: session.id, to: .interrupted)
-            await closeTimeline(of: session.id, reason: Self.unreachableNotice)
-        }
+        for id in plan.unreachable { await leaveUnreachable(id, notice: Self.unreachableNotice) }
         drive.brokerOnly.formUnion(plan.foreign)
         for id in plan.strays { await stopStray(id) }
         for entry in plan.drain { await drain(entry) }
@@ -101,8 +96,7 @@ extension HostEngine {
         } catch {
             log("host: re-attaching session \(session.id) failed (\(error.logWord))")
             if registry.session(session.id) == nil, !drive.unreachable.contains(session.id) {
-                markUnreachable(session.id)
-                await closeTimeline(of: session.id, reason: Self.notReattachedNotice)
+                await leaveUnreachable(session.id, notice: Self.notReattachedNotice)
             }
         }
     }

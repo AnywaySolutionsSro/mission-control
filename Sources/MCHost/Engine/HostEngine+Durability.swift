@@ -114,7 +114,7 @@ extension HostEngine {
         guard case .incompatible(let sessionId, let meta) = scan, let broker = runtime.broker else { return }
         guard broker.terminate(meta.broker) else {
             log("host: the broker of session \(sessionId) is not the process it says; left alone")
-            return markUnreachable(sessionId)
+            return await leaveUnreachable(sessionId, notice: Self.unreachableNotice)
         }
         var waited = Duration.zero
         while broker.isHeld(sessionId), waited < broker.drainLimit {
@@ -123,11 +123,11 @@ extension HostEngine {
         }
         guard !broker.isHeld(sessionId) else {
             log("host: the drained broker of session \(sessionId) did not end in time")
-            return markUnreachable(sessionId)
+            return await leaveUnreachable(sessionId, notice: Self.unreachableNotice)
         }
         log("host: drained the incompatible broker of session \(sessionId)")
         let after = await broker.scan().entries.first { $0.sessionId == sessionId }
-        guard case .dead(_, _, _, let alive)? = after else { return markUnreachable(sessionId) }
+        guard case .dead(_, _, _, let alive)? = after else { return await leaveUnreachable(sessionId, notice: Self.unreachableNotice) }
         if let alive { reapAgent(of: sessionId, alive) }
         if let session = try? session(sessionId) { await collect(session) }
     }
@@ -195,6 +195,17 @@ extension HostEngine {
         drive.brokerOnly.insert(sessionId)
     }
 
+    /// The session's agent may run where this host cannot reach it: nothing is started for
+    /// it, nothing of it stays pending, and it reads as interrupted, with `notice` saying why.
+    func leaveUnreachable(_ sessionId: String, notice: String) async {
+        markUnreachable(sessionId)
+        if let session = try? session(sessionId) {
+            expireDecisions(of: session, reason: Self.agentGoneReason)
+            _ = setStatus(of: sessionId, to: .interrupted)
+        }
+        await closeTimeline(of: sessionId, reason: notice)
+    }
+
     // MARK: A start that failed
 
     /// A start under a broker that failed. Whether an agent runs is then not always known:
@@ -219,11 +230,10 @@ extension HostEngine {
             }
             throw error
         case .busy:
-            markUnreachable(session.id)
-            await closeTimeline(of: session.id, reason: Self.inUseNotice)
+            await leaveUnreachable(session.id, notice: Self.inUseNotice)
             throw error
         default:
-            markUnreachable(session.id)
+            await leaveUnreachable(session.id, notice: Self.unreachableNotice)
             throw error
         }
     }
