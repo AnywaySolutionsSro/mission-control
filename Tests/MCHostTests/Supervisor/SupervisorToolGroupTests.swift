@@ -25,8 +25,11 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // The new groups hold nothing until their task fills them; the v1 groups hold the v1 tools.
-        #expect(SupervisorTools.groups.dropFirst(4).allSatisfy { $0.name == "review" || ($0.tools.isEmpty && $0.guidance.isEmpty) })
+        // A new group holds nothing until its task fills it; the v1 groups hold the v1 tools.
+        let filled: Set<String> = ["review"]
+        for group in SupervisorTools.groups.dropFirst(4) {
+            #expect((group.tools.isEmpty && group.guidance.isEmpty) != filled.contains(group.name), "\(group.name)")
+        }
         #expect(SupervisorTools.groups.prefix(4).allSatisfy { !$0.tools.isEmpty && !$0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
     }
@@ -49,9 +52,12 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         }
     }
 
-    @Test func gitStatusReachesGitHubAndTheRestCostNothing() {
+    @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus, ReviewReadTools.pullRequest])
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + ReviewReadTools.group.tools.map(\.name))
+        for tool in ReviewReadTools.group.tools {
+            if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
+        }
         if case .external? = SupervisorTools.registry.tool(named: ProjectReadTools.gitStatus)?.cost {} else {
             Issue.record("git_status should cost a GitHub read")
         }

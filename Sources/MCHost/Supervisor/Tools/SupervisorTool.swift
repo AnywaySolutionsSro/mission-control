@@ -74,6 +74,14 @@ struct ToolContext: Sendable {
     var home = ""
 }
 
+extension ToolContext {
+    /// The sessions a tool may read by id. A project thread (a run that may propose) reads
+    /// the sessions of its own project only; the supervisor panel reads every session.
+    var readableSessions: [SessionInfo] {
+        allowsProposals ? sessions.filter { $0.projectPath == projectPath } : sessions
+    }
+}
+
 /// A project named by the model, matched exactly (case-insensitive) against the projects the
 /// host lists. Nothing else can be opened: a path or an unlisted name is unknown.
 enum ProjectLookup: Sendable {

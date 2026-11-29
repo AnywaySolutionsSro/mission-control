@@ -167,6 +167,23 @@ import Testing
         #expect(past.0.isEmpty && past.eof)
     }
 
+    @Test func aReadThatFailsIsRefusedNotEmpty() throws {
+        let box = try Box()
+        defer { box.remove() }
+        guard case .success(.file(let path, _, _, let identity)) = box.scope().check("src/main.swift") else {
+            Issue.record("expected a file")
+            return
+        }
+        #expect(throws: ArtifactScope.ReadError.changed) {
+            try ArtifactScope.read(path, identity: identity, offset: 0, length: 5, reading: { _, _, _, _ in -1 })
+        }
+        // A short read is still what was read, and the end.
+        let short = try ArtifactScope.read(path, identity: identity, offset: 0, length: 5, reading: { fd, buffer, _, offset in
+            pread(fd, buffer, 2, offset)
+        })
+        #expect(short.0 == Data("he".utf8) && short.eof)
+    }
+
     @Test func aSwappedOrMissingFileIsRefused() throws {
         let box = try Box()
         defer { box.remove() }

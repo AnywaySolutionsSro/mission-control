@@ -37,6 +37,20 @@ import Testing
         }
     }
 
+    @Test func theReviewPanelShowsNoOtherFilesPatch() async throws {
+        try await withHarness { h in
+            let repo = try Self.repository(h)
+            try repo.write("conf", "one\ntwo\n")
+            try repo.commitAll()
+            try h.addSession()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/.env", "TOKEN=placeholder-secret\n")
+            try repo.git("add", "-A")
+            let replies = await h.engine.handle(.fileDiff(sessionId: "s-1", path: "conf", base: .head))
+            #expect(replies == [.fileDiff(FileDiff(sessionId: "s-1", path: "conf", base: .head, hunks: [], refusal: "the diff holds other files"))])
+        }
+    }
+
     @Test func errorsComeBackInTheAnswer() async throws {
         try await withHarness { h in
             try h.addSession()

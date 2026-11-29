@@ -141,7 +141,7 @@ What it can propose in the Thread: a session to start, a message to a session, a
 Its limits:
 
 - It never reads files that look like secrets, or git's own data.
-- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, and asks GitHub at most twice. When it has read all it may, it answers with what it has.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub for the project's git state at most twice, and looks at sessions' work (changes, diffs, artifacts, the pull request) at most 24 times. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
 
@@ -151,10 +151,12 @@ Its limits:
 
 In the Thread and in the supervisor panel you can ask about what a session did, for example "What did this session change?", "Show me its diff of the parser" or "Summarise the report it wrote".
 
+In a project's Thread the supervisor can look only at the sessions of that project: their changes, artifacts and latest messages. To ask about a session of another project, use the supervisor panel, which can look at every session.
+
 - **Changes.** The supervisor sees the list of files the session changed, each with the lines added and removed, as the session's review shows it. It works for a session in its own worktree too. By default it compares with the state the session started from; it can also look at uncommitted work only, or at everything since the branch left its upstream. It lists at most 200 files and says how many more there are.
-- **One file's diff.** It reads the diff of one changed file at a time, up to 24 KB. It gets no diff of a file that looks like a secret, of a binary file, or of a diff too large to show.
+- **One file's diff.** It reads the diff of one changed file at a time, up to 24 KB. It gets no diff of a file that looks like a secret, of a binary file, or of a diff too large to show. When a file was replaced by a folder of the same name, git's diff of it would include the files in that folder, so that one diff is not shown; the files in the folder can still be read one at a time.
 - **Artifacts.** It can read a file from the session's artifacts when the file is text (Markdown, plain text, source code, HTML) and at most 16 KB. It never reads images, PDFs, archives, apps, folders, or files that look like secrets, and it cannot open a file that is not in the list.
-- **Pull request.** In a project's Thread, or in the panel with a project attached, it can tell you about the pull request the project's Git panel shows: its number and title, whether it is open, a draft, merged or closed, the review decision, whether it can be merged, and how many checks passed, failed or are pending, with the names of the failed and pending ones. It asks GitHub nothing the Git panel does not already ask, and it counts towards the two GitHub reads per answer. It looks at the project's own branch, not at the branch of a session that works in its own worktree.
+- **Pull request.** In a project's Thread, or in the panel with a project attached, it can tell you about the pull request the project's Git panel shows: its number and title, whether it is open, a draft, merged or closed, the review decision, whether it can be merged, and how many checks passed, failed or are pending, with the names of the failed and pending ones. Each time it looks, the Studio refreshes this the way the Git panel's refresh does, which asks GitHub through the Studio's own `gh` sign-in. It asks nothing the Git panel does not ask. It looks at the project's own branch, not at the branch of a session that works in its own worktree.
 
 All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
 

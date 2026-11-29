@@ -5,8 +5,9 @@ import MCProtocol
 /// an artifact it produced, and the pull request of the project's branch. Chat runs only.
 ///
 /// Nothing here runs git or `gh` itself. Changes and diffs come from the app's own review,
-/// artifacts from `ArtifactService`, and the pull request from the `GitInfo` the Git panel
-/// shows, all through `SupervisorAppAccess`. Every name, title and line was written by a
+/// artifacts from `ArtifactService`, and the pull request from the Git panel's own status
+/// read, all through `SupervisorAppAccess`. Each of those starts git (and the status read
+/// `gh`), so every tool costs one of the run's git commands. Every name, title and line was written by a
 /// session, a repository or GitHub: it is cleaned and bounded here, and the agent fences it.
 enum ReviewReadTools {
     static let sessionChanges = "session_changes"
@@ -39,7 +40,8 @@ enum ReviewReadTools {
     static let group = SupervisorToolGroup(
         name: "review", tools: all,
         guidance: "A session's changes may live in its own worktree: use \(sessionChanges) and \(sessionDiff), not "
-            + "\(SupervisorTools.readFile), to see them.")
+            + "\(SupervisorTools.readFile), to see them. Each call of these tools, \(readArtifact) and \(pullRequest) "
+            + "counts as one of the run's git commands: read the files that matter, not all of them.")
 
     private static let sessionId = SupervisorTool.string("A session id from list_sessions")
     private static let base = SupervisorTool.string(
@@ -80,7 +82,7 @@ enum ReviewReadTools {
         },
         tool(
             pullRequest, "The pull request of the project's current branch, as the Git panel shows it: state, review, mergeability and CI checks.",
-            needsProject: true, cost: .external
+            needsProject: true
         ) { _, context in
             guard let info = await context.app.git(context.projectPath) else { return .failure(noGit) }
             return .success(describe(pullRequest: info))
@@ -89,12 +91,12 @@ enum ReviewReadTools {
 
     private static func tool(
         _ name: String, _ description: String, _ properties: [String: JSONValue] = [:], required: [String] = [],
-        needsProject: Bool = false, cost: SupervisorTool.Cost = .none,
+        needsProject: Bool = false,
         _ run: @escaping @Sendable (JSONValue, ToolContext) async -> Result<String, ToolRefusal>
     ) -> SupervisorTool {
         SupervisorTool(
             name: name, description: description, inputSchema: SupervisorTool.schema(properties, required: required),
-            kinds: [.chat], needsProject: needsProject, cost: cost, handler: .read(run))
+            kinds: [.chat], needsProject: needsProject, cost: .subprocess, handler: .read(run))
     }
 
     // MARK: - Input
@@ -201,7 +203,7 @@ enum ReviewReadTools {
 
     // MARK: - The pull request
 
-    /// The pull request as the Git panel knows it, in at most `maxPullBytes` bytes: number
+    /// The pull request as the Git panel's status read reports it, in at most `maxPullBytes` bytes: number
     /// and title, state, review and mergeability, the checks counted by state, and the names
     /// of at most `maxChecks` failed and pending checks.
     static func describe(pullRequest info: GitInfo) -> String {

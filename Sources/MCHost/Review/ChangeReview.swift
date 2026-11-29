@@ -54,12 +54,20 @@ public struct ChangeReview: Sendable {
     static func globalOptions(root: URL) -> [String] {
         [
             "--no-pager", "--literal-pathspecs", "--no-optional-locks",
-            "-c", "core.quotePath=true", "-c", "diff.noprefix=false", "-c", "color.ui=false",
+            "-c", "core.quotePath=true", "-c", "diff.noprefix=false", "-c", "color.ui=false", "-c", "diff.submodule=short",
         ] + GitHardening.options + ["-C", root.path(percentEncoded: false)]
     }
 
-    /// The options of every `git diff`.
-    static let diffOptions = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative"]
+    /// The options of every `git diff`. A submodule is one "Subproject commit" line, never
+    /// the diff of the files in it, and names carry the `a/` and `b/` prefixes whatever the
+    /// repository configures, so a patch's headers can be checked (`GitChangeParser.patch(_:of:)`).
+    static let diffOptions = [
+        "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative", "--submodule=short",
+        "--src-prefix=a/", "--dst-prefix=b/",
+    ]
+
+    /// Why a file's diff is not shown when git's patch for it holds other files.
+    static let otherFiles = "the diff holds other files"
 
     /// stdout of a successful call. A call that fails to run or exits non-zero throws.
     func run(root: URL, _ command: [String]) async throws -> Data {
@@ -130,7 +138,8 @@ public struct ChangeReview: Sendable {
     // MARK: - One file
 
     /// One listed file's hunks. Untracked files are read whole as one added hunk; binary,
-    /// sensitive and oversized files come back without hunks and say why.
+    /// sensitive and oversized files come back without hunks and say why. So does a file
+    /// whose patch holds any other file (a file that became a folder): nothing of it is shown.
     public func fileDiff(
         sessionId: String, root: URL, path: String, base: ReviewBase, startCommit: String?, reader: ReviewFileReader
     ) async throws(ReviewError) -> FileDiff {
@@ -153,7 +162,7 @@ public struct ChangeReview: Sendable {
             throw .gitFailed
         }
         guard patch.count <= ReviewLimits.maxDiffBytes else { return answer(tooLarge: true) }
-        let parsed = GitChangeParser.patch(patch)
+        guard let parsed = GitChangeParser.patch(patch, of: names) else { return answer(refusal: Self.otherFiles) }
         return answer(parsed.hunks, binary: parsed.binary)
     }
 

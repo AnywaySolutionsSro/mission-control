@@ -81,10 +81,11 @@ enum AppReadTools {
             kinds: [.chat], needsProject: false, handler: .read(run))
     }
 
-    /// The session the input names, when the host runs it.
+    /// The session the input names, when the host runs it and the run may read it
+    /// (`ToolContext.readableSessions`).
     static func session(_ input: JSONValue, _ context: ToolContext) -> SessionInfo? {
         let id = input["sessionId"]?.stringValue
-        return context.sessions.first { $0.id == id }
+        return context.readableSessions.first { $0.id == id }
     }
 
     private static func line(_ text: String) -> String {

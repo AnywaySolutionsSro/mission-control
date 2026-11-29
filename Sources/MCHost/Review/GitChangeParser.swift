@@ -70,7 +70,56 @@ enum GitChangeParser {
 
     // MARK: - Patch
 
-    /// The hunks of a one-file patch, and whether git called the file binary.
+    private static let headerMarker = Array("diff --".utf8)
+
+    /// The hunks of a patch of the one file called `names` (its path, and before it the old
+    /// path of a rename), or nil when the patch is of anything else. Git printed the patch
+    /// for pathspecs, and a pathspec that names a folder matches every file under it: when a
+    /// file became a folder, or was renamed into a folder of its own name, the output holds
+    /// the files under that folder too. So every line that starts with `diff --` must be,
+    /// byte for byte, a header git writes for these names (`headers(for:)`), and a patch
+    /// that is not empty must have one. No line of a patch that fails is parsed.
+    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool)? {
+        let expected = Set(headers(for: names).map { Array($0.utf8) })
+        var found = false
+        for line in output.split(separator: UInt8(ascii: "\n")) where line.starts(with: headerMarker) {
+            guard expected.contains(Array(line)) else { return nil }
+            found = true
+        }
+        guard found || output.isEmpty else { return nil }
+        return patch(output)
+    }
+
+    /// Every `diff --git` line git writes for a patch between two of `names`, given the
+    /// `a/` and `b/` prefixes and `core.quotePath=true` that `ChangeReview` sets.
+    static func headers(for names: [String]) -> [String] {
+        names.flatMap { old in names.map { new in "diff --git \(quoted("a/" + old)) \(quoted("b/" + new))" } }
+    }
+
+    /// `name` as git prints it with `core.quotePath=true`: as it is, or, when it holds a
+    /// control character, a double quote, a backslash or a byte above ASCII, in double quotes
+    /// with C escapes and three octal digits for every other such byte.
+    static func quoted(_ name: String) -> String {
+        let escapes: [UInt8: String] = [7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 0x22: "\"", 0x5C: "\\"]
+        var needsQuotes = false
+        var output = ""
+        for byte in name.utf8 {
+            if let escape = escapes[byte] {
+                output += "\\" + escape
+            } else if byte < 0x20 || byte >= 0x7F {
+                let octal = String(byte, radix: 8)
+                output += "\\" + String(repeating: "0", count: 3 - octal.count) + octal
+            } else {
+                output.unicodeScalars.append(Unicode.Scalar(byte))
+                continue
+            }
+            needsQuotes = true
+        }
+        return needsQuotes ? "\"" + output + "\"" : output
+    }
+
+    /// The hunks of a one-file patch, and whether git called the file binary. It does not
+    /// look at which file the patch is of: see `patch(_:of:)`.
     static func patch(_ output: Data) -> (hunks: [DiffHunk], binary: Bool) {
         let lines = output.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
         var hunks: [DiffHunk] = []

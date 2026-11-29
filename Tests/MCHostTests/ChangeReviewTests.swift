@@ -19,7 +19,11 @@ import Testing
         #expect(options.starts(with: ["--no-pager", "--literal-pathspecs", "--no-optional-locks"]))
         #expect(options.contains("core.fsmonitor=false"))
         #expect(options.suffix(2) == ["-C", "/p"])
-        #expect(ChangeReview.diffOptions == ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative"])
+        #expect(options.contains("diff.submodule=short"))
+        #expect(ChangeReview.diffOptions == [
+            "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative", "--submodule=short",
+            "--src-prefix=a/", "--dst-prefix=b/",
+        ])
     }
 
     @Test func workingTreeAndIndexAgainstHead() async throws {
@@ -276,6 +280,139 @@ import Testing
     @Test func errorMessages() {
         let errors: [ReviewError] = [.notARepository, .noStartCommit, .noUpstream, .gitFailed, .tooManyChanges]
         #expect(Set(errors.map(\.message)).count == errors.count)
+    }
+
+    // MARK: One file's patch is of that file only
+
+    static let secret = "TOKEN=placeholder-secret"
+
+    func diff(_ repo: GitRepo, _ path: String) async throws -> FileDiff {
+        try await review.fileDiff(sessionId: "s", root: repo.url, path: path, base: .head, startCommit: nil, reader: reader)
+    }
+
+    func text(_ diff: FileDiff) -> String {
+        diff.hunks.flatMap(\.lines).map(\.text).joined(separator: "\n")
+    }
+
+    @Test func aFileThatBecameAFolderShowsNothingOfTheFilesInIt() async throws {
+        try await withRepo { repo in
+            try repo.write("conf", "one\ntwo\n")
+            try repo.commitAll()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/.env", Self.secret + "\n")
+            try repo.write("conf/app.txt", "app\n")
+            try repo.git("add", "-A")
+            // The plant works: git's patch for the path `conf` holds the files under it.
+            #expect(try repo.git("diff", "HEAD", "--", "conf").contains(Self.secret))
+            let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
+            #expect(Set(listing.files.map(\.path)) == ["conf", "conf/.env", "conf/app.txt"])
+            let leaked = try await diff(repo, "conf")
+            #expect(leaked.refusal == ChangeReview.otherFiles && leaked.hunks.isEmpty && !leaked.binary)
+            // The files under it are still shown one by one, the secret never.
+            #expect(text(try await diff(repo, "conf/app.txt")) == "app")
+            #expect(try await diff(repo, "conf/.env").refusal == ReviewFileReader.sensitive)
+        }
+    }
+
+    @Test func aFileRenamedIntoAFolderOfItsNameShowsNothingOfItsNeighbours() async throws {
+        let body = (1...20).map { "line \($0)\n" }.joined()
+        func renamed(_ repo: GitRepo) throws {
+            try repo.write("conf", body)
+            try repo.commitAll()
+            try repo.git("mv", "conf", "moved")
+            try FileManager.default.createDirectory(at: repo.url.appendingPathComponent("conf"), withIntermediateDirectories: true)
+            try repo.git("mv", "moved", "conf/app.txt")
+        }
+        try await withRepo { repo in
+            try renamed(repo)
+            try repo.write("conf/.env", Self.secret + "\n")
+            try repo.git("add", "-A")
+            #expect(try repo.git("diff", "HEAD", "--find-renames", "--", "conf", "conf/app.txt").contains(Self.secret))
+            let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
+            #expect(listing.files.first { $0.path == "conf/app.txt" }?.oldPath == "conf")
+            let leaked = try await diff(repo, "conf/app.txt")
+            #expect(leaked.refusal == ChangeReview.otherFiles && leaked.hunks.isEmpty)
+        }
+        // The rename alone is of one file: it is shown.
+        try await withRepo { repo in
+            try renamed(repo)
+            try repo.write("conf/app.txt", body + "more\n")
+            let alone = try await diff(repo, "conf/app.txt")
+            #expect(alone.refusal == nil && text(alone).hasSuffix("line 20\nmore"))
+        }
+    }
+
+    @Test func aSubmoduleIsOneLineWhateverTheRepositoryConfigures() async throws {
+        let inner = try GitRepo()
+        defer { inner.remove() }
+        try inner.write(".env", "TOKEN=old\n")
+        try inner.commitAll()
+        try await withRepo { repo in
+            try repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.path, "sub")
+            try repo.commitAll()
+            try repo.git("config", "diff.submodule", "diff")
+            let sub = GitRepo.existing(repo.url.appendingPathComponent("sub"))
+            try sub.git("config", "user.email", "test@example.com")
+            try sub.git("config", "user.name", "Test")
+            try sub.write(".env", Self.secret + "\n")
+            try sub.commitAll("bump")
+            // The plant works: with the repository's own setting, git prints the file in the submodule.
+            #expect(try repo.git("diff", "HEAD", "--", "sub").contains(Self.secret))
+            let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
+            #expect(listing.files.map(\.path) == ["sub"])
+            let bump = try await diff(repo, "sub")
+            #expect(bump.refusal == nil)
+            #expect(bump.hunks.flatMap(\.lines).map(\.kind) == [.removed, .added])
+            #expect(bump.hunks.flatMap(\.lines).allSatisfy { $0.text.hasPrefix("Subproject commit ") })
+        }
+    }
+
+    @Test func namesGitQuotesAndPrefixesTheRepositorySetsStillMatch() async throws {
+        try await withRepo { repo in
+            let names = ["sp ace.txt", "é😀.txt", "q\"uote.txt", "tab\there.txt", "back\\slash.txt", "new\nline.txt", "dir/in ner.txt"]
+            for name in names { try repo.write(name, "old\n") }
+            try repo.commitAll()
+            for name in names { try repo.write(name, "new \(name.count)\n") }
+            // Settings that change the header's prefixes do not reach the review.
+            try repo.git("config", "diff.mnemonicPrefix", "true")
+            try repo.git("config", "diff.noprefix", "true")
+            for name in names {
+                let changed = try await diff(repo, name)
+                #expect(changed.refusal == nil, "\(name)")
+                #expect(changed.hunks.first?.lines.map(\.kind) == [.removed, .added], "\(name)")
+            }
+        }
+    }
+
+    @Test func aPatchWithNoHeaderOfItsFileIsRefused() async throws {
+        try await withRepo { repo in
+            try repo.write("a.txt", "one\n")
+            try repo.commitAll()
+            try repo.write("a.txt", "two\n")
+            let real = ChangeReview()
+            let headless = ChangeReview(runner: FakeGit { args in
+                let command = FakeGit.command(args)
+                guard command.contains("-U3") else { return try Self.passThrough(real, args) }
+                return ProcessResult(status: 0, stdout: Data("@@ -1 +1 @@\n-one\n+\(Self.secret)\n".utf8), stderr: Data())
+            })
+            let refused = try await headless.fileDiff(
+                sessionId: "s", root: repo.url, path: "a.txt", base: .head, startCommit: nil, reader: reader)
+            #expect(refused.refusal == ChangeReview.otherFiles && refused.hunks.isEmpty)
+        }
+    }
+
+    /// Runs `args` with the real git, synchronously (a fake's answer for the calls it does not replace).
+    static func passThrough(_ review: ChangeReview, _ args: [String]) throws -> ProcessResult {
+        let process = Process()
+        process.executableURL = review.git
+        process.arguments = args
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = Pipe()
+        try process.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return ProcessResult(status: process.terminationStatus, stdout: data, stderr: Data())
     }
 
     @Test func standardRunner() {

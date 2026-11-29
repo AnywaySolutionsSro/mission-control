@@ -136,9 +136,10 @@ A base from a newer peer reads as `head`.
 
 `ChangeReview` (`Sources/MCHost/Review/ChangeReview.swift`) runs git in the session's directory: the project, or its worktree.
 
-- The options are `diff --no-color --no-ext-diff --no-textconv --find-renames --relative`.
+- The options are `diff --no-color --no-ext-diff --no-textconv --find-renames --relative --submodule=short --src-prefix=a/ --dst-prefix=b/`, and every call gets `-c diff.submodule=short`. A changed submodule is two "Subproject commit" lines, never the diff of the files in it, whatever the repository's `diff.submodule` says. The prefixes are fixed, whatever `diff.mnemonicPrefix` or `diff.noprefix` say.
 - Pathspecs are literal. Paths are relative to the session's directory and limited to it.
 - `GitChangeParser` parses `git diff --raw --numstat -z` and `git diff -U3`. Names arrive NUL-separated and are never unquoted. Hunk bodies are consumed by the counts in their headers, so a content line that looks like a header cannot start a new hunk.
+- **One file's patch is of that file only.** `fileDiff` asks git for the listed file's path (and its old path for a rename) as pathspecs. A pathspec that names a folder matches every file under it. So when a file became a folder (`conf` is now `conf/.env`), or was renamed into a folder of its own name (`conf` to `conf/app.txt`), git's output also holds the files under that folder, sensitive ones included. `GitChangeParser.patch(_:of:)` therefore checks every line that starts with `diff --`: it must equal, byte for byte, a `diff --git a/<name> b/<name>` header for the file's own names (`headers(for:)`, with names quoted the way git quotes them under `core.quotePath=true`). A patch with any other header, or with content but no header, is refused whole: the answer is the refusal "the diff holds other files" and no line of the patch is parsed. The other files stay available one by one, each under its own checks. The Review panel and the supervisor's `session_diff` share this code.
 
 ### Reading files
 

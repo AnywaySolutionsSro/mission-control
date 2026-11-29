@@ -68,6 +68,24 @@ import Testing
         }
     }
 
+    @Test func aDiffThatHoldsOtherFilesIsRefusedToTheSupervisorToo() async throws {
+        try await withHarness { h in
+            let repo = try HostEngineReviewTests.repository(h)
+            let session = try h.addSession()
+            try repo.write("conf", "one\n")
+            try repo.commitAll()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/.env", "TOKEN=placeholder-secret\n")
+            try repo.git("add", "-A")
+            let engine = h.engine
+            let context = ToolContext(kind: .chat, sessions: [session], app: .reading { engine })
+            var allowance = RunAllowance(kind: .chat)
+            let input = JSONValue.object(["sessionId": .string("s-1"), "path": .string("conf"), "base": .string("head")])
+            #expect(await SupervisorTools.registry.call("session_diff", input: input, context: context, allowance: &allowance)
+                == .refused("refused: the diff holds other files"))
+        }
+    }
+
     // MARK: Artifacts
 
     @Test func anArtifactIsReadOnlyWhenListedTextualAndNotSecret() async throws {

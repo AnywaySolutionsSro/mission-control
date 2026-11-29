@@ -77,17 +77,14 @@ import Testing
         #expect(ReviewReadTools.group.name == "review")
         #expect(ReviewReadTools.group.tools.map(\.name) == ["session_changes", "session_diff", "read_artifact", "pull_request"])
         #expect(ReviewReadTools.group.guidance
-            == "A session's changes may live in its own worktree: use session_changes and session_diff, not read_file, to see them.")
+            == "A session's changes may live in its own worktree: use session_changes and session_diff, not read_file, to see them. "
+            + "Each call of these tools, read_artifact and pull_request counts as one of the run's git commands: read the files "
+            + "that matter, not all of them.")
         #expect(ReviewReadTools.group.tools.allSatisfy { $0.isReadOnly && $0.kinds == [.chat] })
         #expect(ReviewReadTools.group.tools.map(\.needsProject) == [false, false, false, true])
-        let costs = ReviewReadTools.group.tools.map { tool -> String in
-            switch tool.cost {
-            case .none: "none"
-            case .subprocess: "subprocess"
-            case .external: "external"
-            }
+        for tool in ReviewReadTools.group.tools {
+            if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
-        #expect(costs == ["none", "none", "none", "external"])
         let project = try TempProject()
         defer { project.cleanup() }
         let offered = { (context: ToolContext) in SupervisorTools.registry.offered(in: context).map(\.name) }
@@ -367,6 +364,81 @@ import Testing
         #expect(await call("pull_request", [:], context(app)) == .refused("unknown tool or missing arguments"))
     }
 
+    // MARK: Which sessions a run may read
+
+    @Test func aProjectThreadReadsOnlyItsOwnProjectsSessions() async {
+        let asked = SupervisorLogs.Box<[String]>([])
+        let app = SupervisorAppAccess(
+            artifacts: { id in asked.withLock { $0.append("artifacts:" + id) }; return [] },
+            sessionTimeline: { id in asked.withLock { $0.append("timeline:" + id) }; return ["User: hi"] },
+            changes: { id, base in asked.withLock { $0.append("changes:" + id) }; return self.list([], total: 0, base: base) },
+            fileDiff: { id, _, _ in asked.withLock { $0.append("diff:" + id) }; return self.diff() },
+            artifactText: { id, _, _ in asked.withLock { $0.append("text:" + id) }; return "text" })
+        let sessions = [
+            SupervisorToolRegistryTests.session("mine", project: "/p/demo"), SupervisorToolRegistryTests.session("theirs", project: "/p/other"),
+            SupervisorToolRegistryTests.session("nested", project: "/p/demo/sub"), SupervisorToolRegistryTests.session("cased", project: "/p/Demo"),
+        ]
+        let calls: [(String, [String: String])] = [
+            ("session_changes", [:]), ("session_diff", ["path": "a"]), ("read_artifact", ["path": "a.md"]), ("list_artifacts", [:]),
+            ("read_session_timeline", [:]),
+        ]
+        // A project thread: its own sessions, and no other's, whatever the id.
+        let thread = ToolContext(kind: .chat, projectPath: "/p/demo", allowsProposals: true, sessions: sessions, app: app)
+        #expect(thread.readableSessions.map(\.id) == ["mine"])
+        for (name, input) in calls {
+            for id in ["theirs", "nested", "cased"] {
+                #expect(await call(name, input.merging(["sessionId": id]) { $1 }, thread) == .refused(AppReadTools.unknownSession.reason), "\(name) \(id)")
+            }
+        }
+        #expect(asked.withLock { $0 }.isEmpty)
+        for (name, input) in calls {
+            if case .refused(let reason) = await call(name, input.merging(["sessionId": "mine"]) { $1 }, thread) { Issue.record("\(name): \(reason)") }
+        }
+        #expect(asked.withLock { $0 } == ["changes:mine", "diff:mine", "text:mine", "artifacts:mine", "timeline:mine"])
+        // The supervisor panel, with or without a project attached, reads every session.
+        let panel = ToolContext(kind: .chat, projectPath: "/p/demo", allowsPanelProposals: true, sessions: sessions, app: app)
+        #expect(panel.readableSessions.map(\.id) == ["mine", "theirs", "nested", "cased"])
+        #expect(text(await call("session_changes", ["sessionId": "theirs"], panel)).hasPrefix("no files changed"))
+        #expect(text(await call("read_session_timeline", ["sessionId": "theirs"], panel)) == "User: hi")
+    }
+
+    @Test func everyReadDrawsOnTheRunsGitCommands() async throws {
+        let project = try TempProject()
+        defer { project.cleanup() }
+        let reads = SupervisorLogs.Box<Int>(0)
+        let app = SupervisorAppAccess(
+            git: { _ in reads.withLock { $0 += 1 }; return self.info() },
+            changes: { _, base in reads.withLock { $0 += 1 }; return self.list([], total: 0, base: base) },
+            fileDiff: { _, _, _ in reads.withLock { $0 += 1 }; return self.diff() },
+            artifactText: { _, _, _ in reads.withLock { $0 += 1 }; return "text" })
+        let run = context(app, files: ProjectFiles(root: project.root))
+        var allowance = RunAllowance(kind: .chat)
+        let calls: [(String, JSONValue)] = [
+            ("session_changes", .object(["sessionId": .string("s")])),
+            ("session_diff", .object(["sessionId": .string("s"), "path": .string("a")])),
+            ("read_artifact", .object(["sessionId": .string("s"), "path": .string("a.md")])),
+            ("pull_request", .object([:])),
+        ]
+        for round in 0..<6 {
+            for (name, input) in calls {
+                if case .refused(let reason) = await SupervisorTools.registry.call(name, input: input, context: run, allowance: &allowance) {
+                    Issue.record("\(name) in round \(round): \(reason)")
+                }
+            }
+        }
+        #expect(allowance.subprocesses == 0 && allowance.external == 2 && reads.withLock { $0 } == 24)
+        // The twenty-fifth is refused unrun, whichever tool it is; a refused call costs too.
+        for (name, input) in calls {
+            #expect(await SupervisorTools.registry.call(name, input: input, context: run, allowance: &allowance)
+                == .refused(RunAllowance.noSubprocesses))
+        }
+        #expect(reads.withLock { $0 } == 24)
+        var one = RunAllowance(bytes: 1 << 10, subprocesses: 1)
+        #expect(await SupervisorTools.registry.call("session_changes", input: .object([:]), context: run, allowance: &one)
+            == .refused(AppReadTools.unknownSession.reason))
+        #expect(one.subprocesses == 0)
+    }
+
     @Test func aThirdPullRequestReadInOneRunIsRefused() async throws {
         let project = try TempProject()
         defer { project.cleanup() }
@@ -376,17 +448,16 @@ import Testing
             return self.info()
         })
         let run = context(app, files: ProjectFiles(root: project.root))
-        var allowance = RunAllowance(kind: .chat)
-        #expect(allowance.external == 2)
+        // The pull request is read live, as a git command of the run: two are allowed here.
+        var allowance = RunAllowance(bytes: 1 << 10, subprocesses: 2)
         for _ in 0..<2 {
             #expect(await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &allowance)
                 == .text("no pull request for this branch"))
         }
         #expect(await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &allowance)
-            == .refused(RunAllowance.noExternal))
+            == .refused(RunAllowance.noSubprocesses))
         #expect(reads.withLock { $0 } == 2)
-        // git_status draws on the same two reads.
-        #expect(await SupervisorTools.registry.call("git_status", input: .object([:]), context: run, allowance: &allowance)
-            == .refused(RunAllowance.noExternal))
+        // It leaves the two GitHub reads of git_status alone.
+        #expect(allowance.external == 2)
     }
 }

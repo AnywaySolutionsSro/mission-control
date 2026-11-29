@@ -92,6 +92,7 @@ The picker at the top compares the working files with:
 - **Copy path** copies the file's path.
 - **Open file** shows the whole file. **Diff** goes back. A Markdown file can be shown **Rendered**. **Find** (⌘F) searches in the file.
 - A binary file or a very large diff isn't shown as text: open the file instead.
+- When a file was replaced by a folder of the same name, its own diff isn't shown, because git's diff of it would include the files in that folder. Select those files in the list to see them.
 
 Keys: `j` and `k` move between files, `n` and `p` between hunks, ⌘F finds, and Escape closes the innermost thing (search, ask bar, file, review).
 
