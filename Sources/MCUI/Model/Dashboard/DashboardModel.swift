@@ -193,9 +193,9 @@ public struct DashboardModel: Equatable, Sendable {
     static func facts(_ health: StudioHealth?, now: Date) -> String {
         guard let health else { return "Waiting for the first sample from the Studio" }
         let uptime = health.uptimeSeconds.map { "Up " + DashboardFormat.duration($0) }
-        let tmux = health.tmuxSessionCount.map { $0 == 1 ? "1 tmux session" : "\($0) tmux sessions" }
+        let agents = health.agentProcessCount.map { $0 == 1 ? "1 agent process" : "\($0) agent processes" }
         let sampled = "sampled " + DashboardFormat.duration(now.timeIntervalSince(health.sampledAt)) + " ago"
-        return [uptime, tmux, sampled].compactMap { $0 }.joined(separator: " · ")
+        return [uptime, agents, sampled].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: Sessions

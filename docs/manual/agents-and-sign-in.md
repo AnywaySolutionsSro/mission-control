@@ -21,18 +21,20 @@ Press **Sign in…** on the agent's card (it is red when the agent is signed out
 
 **Claude:**
 
-1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The page opens in this Mac's browser.
-2. Sign in on the page. It shows a code.
-3. **Paste the code the page shows** into **Code from the sign-in page**, and press **Sign in**.
+1. The Studio starts Claude's own sign-in (`claude auth login`, with your Claude subscription) in a terminal window named `login-claude` on the Studio. Octopod shows no link for it and types nothing into it.
+2. Sign in in that window: open the page it shows, sign in, and paste the code the page shows back into the window.
+3. Octopod checks Claude's sign-in from outside the window. As soon as Claude reports it is signed in, or the window's sign-in ends, the sheet says so.
+
+Octopod never offers Claude's API-billing sign-in (`--console`).
 
 **Codex:**
 
-1. **Open the sign-in page**: press **Open in browser** (or **Copy link**).
-2. **Enter this code on the page**: type the code shown in Octopod (or **Copy** it). The code expires after 15 minutes ("Expires in 14:05"); after that, start again.
+1. **Open the sign-in page**: press **Open in browser** (or **Copy link**). The link is the ChatGPT sign-in page that Codex gives Octopod; it is valid for 10 minutes.
+2. Sign in on the page. Codex tells Octopod when you are done; no code is typed.
 
 When it works: "AGENT is signed in. Its sessions pick it up on their own." Press **Done**. If it fails, the sheet says why, with **Try again**.
 
-Octopod shows only secure (https) sign-in links from the agents' own sites.
+Octopod shows only secure (https) sign-in links.
 
 ### When a session's sign-in ends
 

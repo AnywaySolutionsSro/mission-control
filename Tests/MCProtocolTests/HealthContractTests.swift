@@ -7,7 +7,7 @@ struct HealthContractTests {
 
     static let health = StudioHealth(
         sampledAt: at, cpuPercent: 42, memoryUsedBytes: 80 << 30, memoryTotalBytes: 128 << 30, memoryPressure: .warning,
-        diskFreeBytes: 100 << 30, diskTotalBytes: 1 << 40, thermal: .fair, uptimeSeconds: 3_600, tmuxSessionCount: 3,
+        diskFreeBytes: 100 << 30, diskTotalBytes: 1 << 40, thermal: .fair, uptimeSeconds: 3_600, agentProcessCount: 3,
         sessions: [
             SessionLoad(sessionId: "s-2", name: "mc-b", cpuPercent: 5, rssBytes: 1 << 20, processCount: 2, elapsedSeconds: nil),
             SessionLoad(sessionId: "s-1", name: "mc-a", cpuPercent: 250, rssBytes: 2 << 30, processCount: 9, elapsedSeconds: 90_000),
@@ -27,6 +27,22 @@ struct HealthContractTests {
         #expect(try roundTrip(StudioHealth(sampledAt: Self.at)) == StudioHealth(sampledAt: Self.at))
     }
 
+    /// A host from before structured sessions counted tmux sessions under another key; it
+    /// is still read, and the new key wins when both are there.
+    @Test func theOldCountIsStillRead() throws {
+        func decoded(_ json: String) throws -> StudioHealth {
+            try JSONDecoder().decode(StudioHealth.self, from: Data(json.utf8))
+        }
+        let at = Self.at.timeIntervalSinceReferenceDate
+        #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4}"#).agentProcessCount == 4)
+        #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":4,"agentProcessCount":2}"#).agentProcessCount == 2)
+        #expect(try decoded(#"{"sampledAt":\#(at),"tmuxSessionCount":-9}"#).agentProcessCount == 0)
+        #expect(try decoded(#"{"sampledAt":\#(at)}"#).agentProcessCount == nil)
+        let encoded = String(decoding: try JSONEncoder().encode(Self.health), as: UTF8.self)
+        #expect(encoded.contains("\"agentProcessCount\":3"))
+        #expect(!encoded.contains("tmuxSessionCount"))
+    }
+
     @Test func sessionsComeBusiestFirstAndBounded() {
         #expect(Self.health.sessions.map(\.id) == ["s-1", "s-2"])
         let many = (0..<100).map { SessionLoad(sessionId: "s-\($0)", name: "n", cpuPercent: 1, rssBytes: 0, processCount: 1, elapsedSeconds: nil) }
@@ -38,13 +54,13 @@ struct HealthContractTests {
     @Test func hostileNumbersAreBounded() {
         let health = StudioHealth(
             sampledAt: Self.at, cpuPercent: .infinity, memoryUsedBytes: 10, memoryTotalBytes: 5,
-            diskFreeBytes: .max, diskTotalBytes: 100, uptimeSeconds: -1, tmuxSessionCount: -4)
+            diskFreeBytes: .max, diskTotalBytes: 100, uptimeSeconds: -1, agentProcessCount: -4)
         #expect(health.cpuPercent == nil)
         #expect(health.memoryUsedBytes == 5)
         #expect(health.diskFreeBytes == 100)
         #expect(health.diskTotalBytes == 100)
         #expect(health.uptimeSeconds == nil)
-        #expect(health.tmuxSessionCount == 0)
+        #expect(health.agentProcessCount == 0)
         #expect(StudioHealth(sampledAt: Self.at, cpuPercent: 250, uptimeSeconds: 1e300).cpuPercent == 100)
         #expect(StudioHealth(sampledAt: Self.at, uptimeSeconds: 1e300).uptimeSeconds == HealthBounds.maxSeconds)
         #expect(StudioHealth(sampledAt: Self.at, memoryUsedBytes: 7).memoryUsedBytes == 7)

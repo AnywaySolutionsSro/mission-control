@@ -31,6 +31,7 @@ extension HostEngine {
         // With what the engine keeps beside the row, so the reducer sees what changes.
         guard let session = found?.with(backgroundTasks: backgroundTasks[sessionId]) else { return }
         await feedTimeline(event, of: sessionId)
+        noteOutput(event, of: sessionId)
         switch event {
         case .ready(let ready):
             guard await readied(ready, session) else { return }

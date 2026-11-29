@@ -4,20 +4,19 @@ import MCProtocol
 import MCSocket
 
 extension HostEngine {
-    /// The port watcher for this engine's sessions: their tmux panes on the engine's tmux
-    /// server, `ps` and `lsof` through `runner` (by default with a 5 s deadline and 1 MiB of
-    /// output), never this process's own sockets.
+    /// The port watcher for this engine's sessions: their processes (`rootPIDs(of:)`), `ps`
+    /// and `lsof` through `runner` (by default with a 5 s deadline and 1 MiB of output),
+    /// never this process's own sockets. Sign-in links come from each session's recent output.
     public nonisolated func makePortWatcher(
         runner: any ProcessRunning = SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit)
     ) -> PortWatcher {
-        let tmux = tmux
-        let scanner = PortScanner(runner: runner, panePIDs: { try await tmux.panePIDs(name: $0) }, ownPID: getpid())
+        // The engine does not hold its watcher, so these are no cycle.
+        let scanner = PortScanner(runner: runner, rootPIDs: { await self.rootPIDs(of: $0) }, ownPID: getpid())
         return PortWatcher(
             scanner: scanner,
-            resolve: { [weak self] id in await self?.tmuxName(of: id) },
-            // The engine does not hold its watcher, so this is no cycle.
+            resolve: { [weak self] id in await self?.sessionName(of: id) },
             sessions: { await self.sessionIds() },
-            signIns: { await self.signInLinks(sessionId: $0, tmuxName: $1, ports: $2) },
+            signIns: { id, _, ports in await self.signInLinks(sessionId: id, ports: ports) },
             log: log
         )
     }
@@ -27,8 +26,8 @@ extension HostEngine {
         ((try? store.sessions()) ?? []).map(\.id)
     }
 
-    /// The tmux name of a known session, or nil (unknown, or the store failed).
-    func tmuxName(of sessionId: String) -> String? {
+    /// The name of a known session, or nil (unknown, or the store failed).
+    func sessionName(of sessionId: String) -> String? {
         (try? session(sessionId))?.name
     }
 }

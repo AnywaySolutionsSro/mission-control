@@ -1,85 +1,80 @@
 import Foundation
 import MCProtocol
 
-/// Runs an agent's sign-in command in a hidden window of the host's private sign-in tmux
-/// server (started from the GUI session, so Claude can write the login Keychain), reads
-/// its link and code, and types the code the user pastes back. One sign-in per agent.
+/// What runs each agent's sign-in, one per agent (spec §6.7, §9.3):
+///
+/// - Claude: `claude auth login` in a window of the host's private sign-in tmux server
+///   (started from the GUI session, so Claude can write the login Keychain). The user signs
+///   in in that window; the host types nothing into it and reads nothing from it.
+/// - Codex: a short-lived `codex app-server` (`CodexLogin`), kept here so a newer sign-in or
+///   a cancel can stop it.
 actor LoginCoordinator {
     /// The private server's name: never the sessions' server.
     static let server = "mission-control-login"
-    static let screenLines = 200
 
     private let tmux: TmuxController
-    private let poll: Duration
-    private let promptPolls: Int
-    private let sleep: @Sendable (Duration) async throws -> Void
-    private var active: Set<AgentKind> = []
+    private var window = false
+    private var codex: (token: Int, transport: any AgentTransport)?
+    private var tokens = 0
 
-    init(
-        tmux: TmuxController, poll: Duration = .milliseconds(500), promptPolls: Int = 40,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    ) {
+    init(tmux: TmuxController) {
         self.tmux = tmux
-        self.poll = poll
-        self.promptPolls = promptPolls
-        self.sleep = sleep
     }
 
     static func windowName(_ agent: AgentKind) -> String { "login-" + agent.rawValue }
 
-    func isActive(_ agent: AgentKind) -> Bool { active.contains(agent) }
+    func isActive(_ agent: AgentKind) -> Bool {
+        agent == .codex ? codex != nil : window
+    }
 
-    /// Starts `command` (replacing a sign-in of the same agent) and waits for its link.
-    func begin(
-        agent: AgentKind, command: [String], cwd: URL, env: [String: String]
-    ) async throws(LifecycleFailure) -> LoginRequest {
-        let name = Self.windowName(agent)
+    /// Starts Claude's sign-in window running `command`, replacing an earlier one.
+    func openWindow(command: [String], cwd: URL, env: [String: String]) async throws(LifecycleFailure) {
+        let name = Self.windowName(.claude)
         // A window left by an earlier sign-in (or an earlier host) would block the name.
-        active.remove(agent)
+        window = false
         try? await tmux.kill(name: name)
         do {
             try await tmux.start(name: name, cwd: cwd, env: env, command: command)
         } catch {
             throw LifecycleFailure("could not start the sign-in")
         }
-        active.insert(agent)
-        for _ in 0..<promptPolls {
-            try? await sleep(poll)
-            guard let screen = try? await tmux.capture(name: name, lines: Self.screenLines, joined: true) else { break }
-            if let request = LoginScreen.request(agent: agent, screen: screen) { return request }
-            if case .failed(let reason) = LoginScreen.outcome(agent: agent, screen: screen) {
-                await cancel(agent)
-                throw LifecycleFailure(reason)
-            }
-        }
-        await cancel(agent)
-        throw LifecycleFailure("the sign-in link did not appear")
+        window = true
     }
 
-    /// Types Claude's code and Enter. The caller has validated it; it is never logged.
-    func submit(agent: AgentKind, code: String) async throws(LifecycleFailure) {
-        guard active.contains(agent) else { throw LifecycleFailure("no sign-in in progress") }
-        do {
-            try await tmux.sendText(name: Self.windowName(agent), text: code)
-        } catch {
-            throw LifecycleFailure("could not type the code")
-        }
+    /// Whether Claude's sign-in window is still there: false once its command has exited
+    /// (it does after signing in) or the window was killed; nil when tmux cannot say.
+    func windowIsOpen() async -> Bool? {
+        guard let live = try? await tmux.list() else { return nil }
+        return live.contains(Self.windowName(.claude))
     }
 
-    /// What the window shows; nil once its command has exited (it does on success and on
-    /// most failures) or the sign-in was cancelled.
-    func state(_ agent: AgentKind) async -> LoginScreen.Outcome? {
-        let name = Self.windowName(agent)
-        guard active.contains(agent), let live = try? await tmux.list(), live.contains(name) else { return nil }
-        guard let screen = try? await tmux.capture(name: name, lines: Self.screenLines, joined: true) else {
-            return .waiting
-        }
-        return LoginScreen.outcome(agent: agent, screen: screen)
+    /// Keeps the transport of a Codex sign-in, stopping an earlier one's. The token names
+    /// this sign-in to `release`.
+    func keep(codex transport: any AgentTransport) async -> Int {
+        let earlier = codex?.transport
+        tokens += 1
+        codex = (tokens, transport)
+        _ = await earlier?.stop(grace: .zero)
+        return tokens
     }
 
-    /// Ends the sign-in window, if any. Safe to call twice.
+    /// Forgets the Codex sign-in `token` names, if it is still the current one: its process
+    /// has stopped by itself.
+    func release(codex token: Int) {
+        if codex?.token == token { codex = nil }
+    }
+
+    /// Ends the agent's sign-in, if any: kills Claude's window, stops Codex's process. Safe
+    /// to call twice.
     func cancel(_ agent: AgentKind) async {
-        guard active.remove(agent) != nil else { return }
-        try? await tmux.kill(name: Self.windowName(agent))
+        if agent == .codex {
+            let running = codex?.transport
+            codex = nil
+            _ = await running?.stop(grace: .zero)
+            return
+        }
+        guard window else { return }
+        window = false
+        try? await tmux.kill(name: Self.windowName(.claude))
     }
 }

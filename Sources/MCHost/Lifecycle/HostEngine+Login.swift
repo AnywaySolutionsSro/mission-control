@@ -1,11 +1,30 @@
 import Foundation
 import MCProtocol
 
-/// Signing an agent in from anywhere (research lifecycle.md §7.2): one sign-in for the
-/// whole host, run in a hidden window, its link (and Codex's code) sent to every client,
-/// the code the user pastes back typed into it. Running sessions of the same account pick
-/// the new sign-in up themselves.
+/// Signing an agent in from anywhere (spec §6.7, §9.3, R14): one sign-in per agent for the
+/// whole host, on its subscription. Nothing is typed into a window and no screen is read.
+///
+/// - Codex: `account/login/start` on a short-lived `codex app-server` (`CodexLogin`). Its
+///   address goes to every client (`loginPrompt`); `account/login/completed` ends it.
+/// - Claude: `claude auth login` in the window `login-claude`, where the user signs in. It
+///   ends when the inventory's `claude auth status` turns signed-in, or when the window's
+///   command exits.
+///
+/// Running sessions of the same account pick the new sign-in up themselves.
 extension HostEngine {
+    /// While the window is open, the inventory is probed every this many looks.
+    static let claudeLoginProbeEvery = 5
+    static let loginCancelledReason = "Sign-in cancelled."
+    static let loginTimedOutReason = "The sign-in timed out."
+    static let loginEndedSignedOutReason = "The sign-in ended without signing in."
+    static let codexLoginFailedReason = "The sign-in did not complete."
+    static let codexLoginNotStartedReason = "The sign-in could not start."
+
+    /// Claude's subscription sign-in. Never `--console`, which bills the API.
+    static func claudeLoginCommand(_ executable: String) -> [String] {
+        [executable, "auth", "login"]
+    }
+
     func beginLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         guard agent == .claude || agent == .codex else { return [.error("unknown agent")] }
         guard let executable = await executablePath(agent, lifecycle) else {
@@ -13,39 +32,25 @@ extension HostEngine {
         }
         // A watcher of an earlier sign-in of this agent stops at its next look.
         let generation = nextLoginGeneration(agent)
-        var env = ["BROWSER": "/usr/bin/true"]
-        env["PATH"] = await sessionPath()
-        let request: LoginRequest
-        do {
-            request = try await lifecycle.login.begin(
-                agent: agent, command: LoginScreen.command(agent: agent, executable: executable),
-                cwd: URL(fileURLWithPath: lifecycle.home), env: env)
-        } catch {
-            broadcast(.loginFailed(agent: agent, reason: error.message))
-            return []
+        if agent == .codex {
+            await beginCodexLogin(executable, generation: generation, lifecycle)
+        } else {
+            await beginClaudeLogin(executable, generation: generation, lifecycle)
         }
-        let expires = agent == .codex ? clock().addingTimeInterval(LoginScreen.deviceCodeLifetime) : nil
-        broadcast(.loginPrompt(agent: agent, url: request.url, userCode: request.userCode, expiresAt: expires))
-        Task { await self.followLogin(agent, generation: generation, lifecycle) }
         return []
     }
 
+    /// Nothing is typed into a sign-in: Claude's code goes into its terminal window, and
+    /// Codex takes none.
     func submitLoginCode(_ agent: AgentKind, code: String, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
-        guard agent == .claude else { return [.error("this agent takes no code")] }
-        guard LoginScreen.isValidCode(code) else { return [.error("invalid code")] }
-        do {
-            try await lifecycle.login.submit(agent: agent, code: code)
-            return []
-        } catch {
-            return [.error(error.message)]
-        }
+        [.error("this agent takes no code")]
     }
 
     func cancelLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         _ = nextLoginGeneration(agent)
         guard await lifecycle.login.isActive(agent) else { return [] }
         await lifecycle.login.cancel(agent)
-        broadcast(.loginFailed(agent: agent, reason: "Sign-in cancelled."))
+        broadcast(.loginFailed(agent: agent, reason: Self.loginCancelledReason))
         return []
     }
 
@@ -55,6 +60,10 @@ extension HostEngine {
         return next
     }
 
+    private func isCurrentLogin(_ agent: AgentKind, _ generation: Int) -> Bool {
+        lifecycleRuntime.loginGenerations[agent] == generation
+    }
+
     /// The probed executable, probing once if the inventory has not run yet.
     func executablePath(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> String? {
         if let path = await lifecycle.inventory.probe(agent)?.path { return path }
@@ -62,34 +71,91 @@ extension HostEngine {
         return await lifecycle.inventory.probe(agent)?.path
     }
 
-    /// Watches the sign-in window until it succeeds, fails, exits or runs out of time;
-    /// stops quietly once a newer sign-in (or a cancel) has replaced it.
-    private func followLogin(_ agent: AgentKind, generation: Int, _ lifecycle: AgentLifecycle) async {
-        let polls = lifecycle.timing.loginPolls
-        var poll = 0
-        var outcome = LoginScreen.Outcome.waiting
-        while outcome == .waiting {
+    // MARK: Codex
+
+    private func beginCodexLogin(_ executable: String, generation: Int, _ lifecycle: AgentLifecycle) async {
+        let spec = TransportSpec(
+            executable: URL(fileURLWithPath: executable), arguments: CodexLaunch.arguments,
+            environment: await codexLoginEnvironment(), workingDirectory: URL(fileURLWithPath: lifecycle.home))
+        let transport = runtime.makeTransport(spec)
+        let token = await lifecycle.login.keep(codex: transport)
+        let login = try? await CodexLogin.start(transport: transport, clock: runtime.clock, log: log)
+        guard isCurrentLogin(.codex, generation) else {
+            // A newer sign-in or a cancel replaced this one while it started, and has said so.
+            await lifecycle.login.release(codex: token)
+            _ = await transport.stop(grace: .zero)
+            return
+        }
+        guard let login else {
+            await finishLogin(.codex, generation: generation, failure: Self.codexLoginNotStartedReason, lifecycle)
+            return
+        }
+        let lifetime = TimeInterval(CodexLogin.defaultLoginTimeout.components.seconds)
+        broadcast(.loginPrompt(agent: .codex, url: login.url, userCode: nil, expiresAt: clock().addingTimeInterval(lifetime)))
+        Task { await self.followCodexLogin(login.completed, token: token, generation: generation, lifecycle) }
+    }
+
+    private func followCodexLogin(
+        _ completed: @Sendable () async -> Bool, token: Int, generation: Int, _ lifecycle: AgentLifecycle
+    ) async {
+        let succeeded = await completed()
+        await lifecycle.login.release(codex: token)
+        await finishLogin(.codex, generation: generation, failure: succeeded ? nil : Self.codexLoginFailedReason, lifecycle)
+    }
+
+    /// The sessions' environment (API keys scrubbed, the login shell's `PATH`), without
+    /// what `CodexLaunch` keeps out of Codex, and with no browser to open.
+    private func codexLoginEnvironment() async -> [String: String] {
+        var environment = AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath())
+            .filter { !CodexLaunch.forbiddenEnvironment.contains($0.key) }
+        environment["BROWSER"] = "/usr/bin/true"
+        return environment
+    }
+
+    // MARK: Claude
+
+    private func beginClaudeLogin(_ executable: String, generation: Int, _ lifecycle: AgentLifecycle) async {
+        var env = ["BROWSER": "/usr/bin/true"]
+        env["PATH"] = await sessionPath()
+        do {
+            try await lifecycle.login.openWindow(
+                command: Self.claudeLoginCommand(executable), cwd: URL(fileURLWithPath: lifecycle.home), env: env)
+        } catch {
+            broadcast(.loginFailed(agent: .claude, reason: error.message))
+            return
+        }
+        let signedInBefore = await lifecycle.inventory.probe(.claude)?.loggedIn == true
+        Task { await self.followClaudeLogin(generation: generation, signedInBefore: signedInBefore, lifecycle) }
+    }
+
+    /// Watches Claude's sign-in from outside its window until the inventory reports it
+    /// signed in (a change, when it already was), the window's command exits, or it runs out
+    /// of time; stops quietly once a newer sign-in (or a cancel) has replaced it.
+    private func followClaudeLogin(generation: Int, signedInBefore: Bool, _ lifecycle: AgentLifecycle) async {
+        for look in 1...max(lifecycle.timing.loginPolls, 1) {
             try? await lifecycle.sleep(lifecycle.timing.loginPoll)
-            outcome = poll < polls ? await loginOutcome(agent, lifecycle) : .failed("The sign-in timed out.")
-            guard lifecycleRuntime.loginGenerations[agent] == generation else { return }
-            poll += 1
+            guard isCurrentLogin(.claude, generation) else { return }
+            let open = await lifecycle.login.windowIsOpen()
+            guard open == false || look % Self.claudeLoginProbeEvery == 0 else { continue }
+            await refreshInventory(lifecycle)
+            let signedIn = await lifecycle.inventory.probe(.claude)?.loggedIn == true
+            if open == false {
+                await finishLogin(.claude, generation: generation, failure: signedIn ? nil : Self.loginEndedSignedOutReason, lifecycle)
+                return
+            }
+            if signedIn, !signedInBefore {
+                await finishLogin(.claude, generation: generation, failure: nil, lifecycle)
+                return
+            }
         }
-        if case .failed(let reason) = outcome {
-            await finishLogin(agent, failure: reason, lifecycle)
-        } else {
-            await finishLogin(agent, failure: nil, lifecycle)
-        }
+        await finishLogin(.claude, generation: generation, failure: Self.loginTimedOutReason, lifecycle)
     }
 
-    /// The window's outcome; once the command has exited, whether the agent is signed in.
-    private func loginOutcome(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> LoginScreen.Outcome {
-        if let outcome = await lifecycle.login.state(agent) { return outcome }
-        await refreshInventory(lifecycle)
-        let signedIn = await lifecycle.inventory.probe(agent)?.loggedIn == true
-        return signedIn ? .succeeded : .failed("The sign-in ended without signing in.")
-    }
+    // MARK: Ending
 
-    private func finishLogin(_ agent: AgentKind, failure: String?, _ lifecycle: AgentLifecycle) async {
+    /// Ends sign-in `generation` of `agent`, unless a newer one (or a cancel) replaced it.
+    private func finishLogin(_ agent: AgentKind, generation: Int, failure: String?, _ lifecycle: AgentLifecycle) async {
+        guard isCurrentLogin(agent, generation) else { return }
         _ = nextLoginGeneration(agent)
         await lifecycle.login.cancel(agent)
         if let failure {

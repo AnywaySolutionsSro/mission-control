@@ -136,7 +136,7 @@ A session often starts a dev server. Octopod finds the ports a session listens o
 
 `PortScanner` (`Sources/MCHost/Ports/PortScanner.swift`) finds one session's listeners:
 
-1. the session's tmux panes (`TmuxController.panePIDs`);
+1. the session's root processes, from a closure: `HostEngine.rootPIDs(of:)` (`Sources/MCHost/Engine/HostEngine+Processes.swift`), the transport's process for a driven session or the pane processes of a session open in a terminal;
 2. their process trees, from `/bin/ps` (`ProcessTree`);
 3. those processes' TCP listeners, from `/usr/sbin/lsof` (`ListenerParser`).
 
@@ -192,7 +192,7 @@ After a crash, `ssh -L` processes live on with launchd as their parent. At launc
 A session sometimes shows a sign-in page that waits on a localhost callback: MCP OAuth, `/login`, Codex. From the laptop, the browser must open there with `localhost:<port>` forwarded to the Studio.
 
 - `SignInLinks` (`Sources/MCProtocol/SignIn.swift`) accepts only an `https` page with no user or password, whose `redirect_uri` is plain `http` on a loopback host with an unprivileged port.
-- `HostEngine+SignIn.swift` looks for such links on the session's screen and in its latest messages. A link is kept only while the session listens on the callback's port.
+- `HostEngine+SignIn.swift` looks for such links in what the session's agent wrote lately: streamed text, assistant replies and tool calls' summary and output, kept per session in a `RecentOutput` (`Sources/MCHost/Drive/RecentOutput.swift`, at most 64 KiB, of which the newest 16 KiB are read). Lines are read newest first, so the newest links come first (at most 4). A link is kept only while the session listens on the callback's port. No pane is read. A session open in a terminal shows its sign-in pages there.
 - `PortWatcher` reports them as `signInLinks(sessionId:links:)` to clients that watch the session's ports.
 - `SignInModel` (`Sources/MCUI/Model/SignIn/SignInModel.swift`) forwards the port and opens the page.
 

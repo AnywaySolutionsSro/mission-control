@@ -199,7 +199,9 @@ public struct StudioHealth: Codable, Sendable, Hashable {
     public let diskTotalBytes: UInt64?
     public let thermal: ThermalLevel
     public let uptimeSeconds: Double?
-    public let tmuxSessionCount: Int?
+    /// The agent processes the host runs for its sessions: each driven session's process and
+    /// each terminal session's pane processes. Nil when they could not be counted.
+    public let agentProcessCount: Int?
     /// The busiest first, at most `HealthBounds.maxSessions`.
     public let sessions: [SessionLoad]
     public let codex: CodexLimits?
@@ -207,7 +209,7 @@ public struct StudioHealth: Codable, Sendable, Hashable {
     public init(
         sampledAt: Date, cpuPercent: Double? = nil, memoryUsedBytes: UInt64? = nil, memoryTotalBytes: UInt64? = nil,
         memoryPressure: MemoryPressure = .unknown, diskFreeBytes: UInt64? = nil, diskTotalBytes: UInt64? = nil,
-        thermal: ThermalLevel = .unknown, uptimeSeconds: Double? = nil, tmuxSessionCount: Int? = nil,
+        thermal: ThermalLevel = .unknown, uptimeSeconds: Double? = nil, agentProcessCount: Int? = nil,
         sessions: [SessionLoad] = [], codex: CodexLimits? = nil
     ) {
         self.sampledAt = sampledAt
@@ -219,7 +221,7 @@ public struct StudioHealth: Codable, Sendable, Hashable {
         self.diskFreeBytes = HealthBounds.bytes(diskFreeBytes).map { min($0, diskTotalBytes ?? $0) }
         self.thermal = thermal
         self.uptimeSeconds = HealthBounds.seconds(uptimeSeconds)
-        self.tmuxSessionCount = HealthBounds.count(tmuxSessionCount)
+        self.agentProcessCount = HealthBounds.count(agentProcessCount)
         self.sessions = Array(sessions.sorted(by: Self.busier).prefix(HealthBounds.maxSessions))
         self.codex = codex
     }
@@ -230,7 +232,12 @@ public struct StudioHealth: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case sampledAt, cpuPercent, memoryUsedBytes, memoryTotalBytes, memoryPressure, diskFreeBytes, diskTotalBytes
-        case thermal, uptimeSeconds, tmuxSessionCount, sessions, codex
+        case thermal, uptimeSeconds, agentProcessCount, sessions, codex
+    }
+
+    /// What a host from before structured sessions sent instead of `agentProcessCount`.
+    private enum LegacyKeys: String, CodingKey {
+        case tmuxSessionCount
     }
 
     public init(from decoder: any Decoder) throws {
@@ -245,7 +252,8 @@ public struct StudioHealth: Codable, Sendable, Hashable {
             diskTotalBytes: try container.decodeIfPresent(UInt64.self, forKey: .diskTotalBytes),
             thermal: try container.decodeIfPresent(ThermalLevel.self, forKey: .thermal) ?? .unknown,
             uptimeSeconds: try container.decodeIfPresent(Double.self, forKey: .uptimeSeconds),
-            tmuxSessionCount: try container.decodeIfPresent(Int.self, forKey: .tmuxSessionCount),
+            agentProcessCount: try container.decodeIfPresent(Int.self, forKey: .agentProcessCount)
+                ?? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Int.self, forKey: .tmuxSessionCount),
             sessions: try container.decodeIfPresent([SessionLoad].self, forKey: .sessions) ?? [],
             codex: try? container.decodeIfPresent(CodexLimits.self, forKey: .codex)
         )

@@ -136,9 +136,7 @@ public final class HostRuntime {
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
-            let health = HealthMonitor.forHost(
-                engine: engine, runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), tmuxServer: tmuxServer,
-                home: home)
+            let health = HealthMonitor.forHost(engine: engine, runner: runner, home: home)
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
                 relay: .executable(at: paths.installedRelay))

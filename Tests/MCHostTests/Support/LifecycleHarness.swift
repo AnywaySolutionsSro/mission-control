@@ -102,7 +102,8 @@ enum Fake {
 }
 
 /// An engine with agent lifecycle services wired to fakes: agent CLIs (`cli`), the sessions'
-/// tmux (`tmux`), the sign-in tmux (`loginTmux`) and the updater (`updater`), plus a
+/// tmux (`tmux`), the sign-in tmux (`loginTmux`), the updater (`updater`) and the agent
+/// runtime (`runtime`, none by default: the Codex sign-in's app-server), plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
 struct LifecycleHarness {
     let engine: HostEngine
@@ -124,9 +125,9 @@ struct LifecycleHarness {
         defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
         timing: LifecycleTiming = LifecycleHarness.fastTiming,
         codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
-        loginPolls: Int = 3,
         updateRunner: (any ProcessRunning)? = nil,
-        codexInstalled: Bool = true
+        codexInstalled: Bool = true,
+        runtime: AgentRuntime = .unavailable
     ) throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
         let projects = base.appendingPathComponent("projects")
@@ -159,16 +160,17 @@ struct LifecycleHarness {
         let lifecycle = AgentLifecycle(
             inventory: AgentInventory(runner: cli, environment: environment, configured: [.claude: Fake.claude]),
             login: LoginCoordinator(
-                tmux: TmuxController(runner: loginTmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-login", sleep: { _ in }),
-                poll: .milliseconds(1), promptPolls: loginPolls, sleep: { _ in }),
+                tmux: TmuxController(runner: loginTmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-login", sleep: { _ in })),
             conversations: ConversationIndex(home: home), updateRunner: updateRunner ?? updater, home: home, timing: timing,
             sleep: { try await Task.sleep(for: $0) }, codexLaunch: codexLaunch)
         let clock = clock
+        let agentHome = home
         engine = HostEngine(
             store: store, rules: RuleEngine(),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle)
+            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: runtime,
+            agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin", "OPENAI_API_KEY": "never-passed-on"] })
     }
 
     static let fastTiming = LifecycleTiming(
@@ -230,13 +232,12 @@ func withLifecycle(
     defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
     timing: LifecycleTiming = LifecycleHarness.fastTiming,
     codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
-    loginPolls: Int = 3,
     updateRunner: (any ProcessRunning)? = nil,
     codexInstalled: Bool = true,
     _ body: (LifecycleHarness) async throws -> Void
 ) async throws {
     let harness = try LifecycleHarness(
-        defaults: defaults, timing: timing, codexLaunch: codexLaunch, loginPolls: loginPolls, updateRunner: updateRunner,
+        defaults: defaults, timing: timing, codexLaunch: codexLaunch, updateRunner: updateRunner,
         codexInstalled: codexInstalled)
     defer { harness.cleanup() }
     try await body(harness)

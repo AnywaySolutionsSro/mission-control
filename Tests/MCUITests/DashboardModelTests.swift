@@ -125,7 +125,7 @@ struct DashboardModelTests {
         #expect(meter(dashboard, "memory")?.value == "82.0 GB / 128.0 GB")
         #expect(meter(dashboard, "disk")?.caption == "40 % of 1000.0 GB used")
         #expect(meter(dashboard, "thermal")?.value == "nominal")
-        #expect(dashboard.healthFacts == "Up 13d 21h · 5 tmux sessions · sampled <1m ago")
+        #expect(dashboard.healthFacts == "Up 13d 21h · 5 agent processes · sampled <1m ago")
         #expect(!dashboard.healthIsStale)
         #expect(dashboard.compact == weekly)
         #expect(dashboard.sessions.first?.id == "s-9b10")
@@ -168,11 +168,11 @@ struct DashboardModelTests {
 
     @Test func partialHealthLeavesEachMissingPartOut() {
         var data = DashboardData()
-        data.health = StudioHealth(sampledAt: now.addingTimeInterval(-120), memoryUsedBytes: 1, diskFreeBytes: 1, tmuxSessionCount: 1)
+        data.health = StudioHealth(sampledAt: now.addingTimeInterval(-120), memoryUsedBytes: 1, diskFreeBytes: 1, agentProcessCount: 1)
         let dashboard = DashboardModel.make(data, sessions: [], now: now)
         #expect(dashboard.health.allSatisfy { $0.level == .unavailable })
         #expect(dashboard.healthIsStale)
-        #expect(dashboard.healthFacts == "1 tmux session · sampled 2m ago")
+        #expect(dashboard.healthFacts == "1 agent process · sampled 2m ago")
         data.health = StudioHealth(sampledAt: now, memoryUsedBytes: 1, memoryTotalBytes: 2)
         #expect(DashboardModel.make(data, sessions: [], now: now).health[1].caption == "pressure unknown")
     }
