@@ -38,8 +38,37 @@ See [Notifications](notifications.md) and [Approving from the phone](approvals.m
 ## Projects
 
 - **Projects**, **Suggestions** and **Project sources**: the projects you added, the repositories your sources suggest, and the folders that suggest them (see [Projects and project sources](projects.md)).
-- On the Studio, **Housekeeping › Clean up safe leftovers automatically** (see [Automatic clean-up](health-and-housekeeping.md#automatic-clean-up)).
+- On the Studio, **Housekeeping** (see below and [Automatic clean-up](health-and-housekeeping.md#automatic-clean-up)).
 - **New sessions › Separate worktree by default** (see [Separate worktrees](git-and-review.md#separate-worktrees)).
+
+### Housekeeping
+
+On the Studio only. Press **Save** under the card; the running host applies the change.
+
+| Setting | Standard | Range | What it does |
+|---|---|---|---|
+| **Clean up automatically** | on | on or off | Scheduled runs remove what the Studio can tell is safe. Off: they only scan. Once you turn it off, it stays off. |
+| **Scan every** | 6 hours | 1 to 24 hours | How often a scan runs, at the first quiet moment. A new value counts from when the host applies it: the next scan is one new interval later. |
+| **Low disk below** | Automatic | Automatic, or 5 GB steps up to the disk's size (at most 1000 GB) | Under this much free space a run starts at once. **Automatic** is the larger of 10 GB and 5% of the disk. Step down to **Automatic** to go back. |
+| **Scratchpads after** | 7 days | 1 to 90 days | A scratchpad of a session Octopod ran goes to the Trash once nothing in it changed for this long. |
+| **Build folders after** | 7 days | 1 to 90 days | A build folder in your own checkout goes to the Trash once the checkout hasn't changed for this long, but only in a checkout where Octopod ran a session in the last 90 days or one listed under **Also clean build folders in**. Others wait for your click. In a worktree Octopod made it is always one day, and it is deleted for good. |
+
+**Clean up automatically** does this by itself, and nothing else:
+
+- A worktree Octopod made goes through git once its session ended and its commits are merged (and pushed, when the project has a remote). Files git ignores in the worktree go with it.
+- Build folders in those worktrees are deleted for good: a build makes them again.
+- Old build folders in checkouts where Octopod ran a session (or that you list) and old scratchpads of sessions Octopod ran go to the Trash.
+- Everything else waits for your click on Home.
+
+Projects you already had join the 90-day rule on their next Octopod session, or at once when you list them under **Also clean build folders in**.
+
+**Also clean build folders in** lists folders whose checkouts' build folders may go by themselves even when Octopod ran no session there lately: a project you edit outside Octopod. A project you only run (and never edit) is better left off, so that its `node_modules` or `.venv` stays. Add and remove folders as for **Never touch** below.
+
+**Never touch** lists folders housekeeping leaves alone. Type a full path that starts with `/` and press **Add** (or Return), or press **Choose…** to pick a folder. **Remove** takes a folder off the list. Up to 50 folders.
+
+- Anything inside a listed folder, or holding one, is never removed: not by a scheduled run, not by **Clean up safe items…**, not by a supervisor proposal. It shows in the Housekeeping card as "under a folder housekeeping is told never to touch".
+- A listed project keeps its worktrees and its scratchpads too.
+- A row that is empty, not a full path, or has `.` or `..` in it is refused with a reason. If the host's config file was edited by hand and holds such a row (or over 50 folders), the Studio runs as usual but housekeeping holds back: automatic clean-up is off, and for a bad **Never touch** row nothing is removed, not even by your click. The Housekeeping card names the row; remove it and press **Save**. A folder outside your home folder, your projects and the scratch folder (such as `/etc`) can be listed, but has no effect: housekeeping never looks there.
 
 ## Supervisor
 

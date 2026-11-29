@@ -1,16 +1,6 @@
 import Foundation
 import MCProtocol
 
-/// Whether a scheduled run may clean the safest leftovers by itself. Off unless the user
-/// turns it on in Settings.
-public struct HousekeepingConfig: Codable, Sendable, Equatable {
-    public var cleansAutomatically: Bool
-
-    public init(cleansAutomatically: Bool = false) {
-        self.cleansAutomatically = cleansAutomatically
-    }
-}
-
 /// What the engine remembers of housekeeping, and where it looks (replaced in tests).
 struct HousekeepingState: Sendable {
     var report: HousekeepingReport?
@@ -20,6 +10,10 @@ struct HousekeepingState: Sendable {
     var scratchRoot = "/private/tmp/claude-\(getuid())"
     /// When scheduled runs happen; nil until housekeeping is configured.
     var schedule: HousekeepingSchedule?
+    /// The scan interval (`HousekeepingConfig.intervalHours`) the schedule runs on.
+    var intervalHours: Int?
+    /// The checkouts where Octopod ran a session lately (`SessionCheckouts`); nil until read.
+    var workedOn: [String: Date]?
     /// The schedule is not asked again before this (`HostEngine.nextCheck`).
     var nextCheckAt: Date?
     /// The sessions the last tick saw.
@@ -38,7 +32,9 @@ struct HousekeepingState: Sendable {
 /// moments and when asked; local, no model, no cost) and removes only what its own rules
 /// call safe (`LeftoverScanner`, `CleanupClass`), each item classified again at the moment
 /// it is removed (`LeftoverCleaner`): what a client's `cleanUpLeftovers` names (the user's
-/// click) or, if the user turned that on, the automatic classes on a scheduled run. Nothing
+/// click) or, unless the user turned that off, the automatic classes on a scheduled run
+/// (`HostConfig.effectiveHousekeeping`, which also gives the interval, the low-disk
+/// threshold, the ages and the folders never to touch). Nothing
 /// is removed unless `CleanupLog` can be written, and each removal is written to it as it
 /// completes.
 extension HostEngine {
@@ -56,8 +52,44 @@ extension HostEngine {
     public func configureHousekeeping(home: String) {
         housekeeping.home = home
         guard housekeeping.running == nil else { return }
-        housekeeping.schedule = HousekeepingSchedule(startedAt: clock())
+        let hours = config.effectiveHousekeeping.intervalHours
+        housekeeping.schedule = HousekeepingSchedule(startedAt: clock(), settings: .init(interval: Self.seconds(hours: hours)))
+        housekeeping.intervalHours = hours
         housekeeping.nextCheckAt = nil
+    }
+
+    /// A scan interval saved in Settings reaches the schedule on the next tick: the next
+    /// regular run is one new interval from then, unless one was due sooner
+    /// (`HousekeepingSchedule.changeInterval`).
+    private func followIntervalSetting(at now: Date) {
+        let hours = config.effectiveHousekeeping.intervalHours
+        guard housekeeping.schedule != nil, hours != housekeeping.intervalHours else { return }
+        housekeeping.schedule?.changeInterval(to: Self.seconds(hours: hours), at: now)
+        housekeeping.intervalHours = hours
+        housekeeping.nextCheckAt = nil
+    }
+
+    var sessionCheckouts: SessionCheckouts {
+        SessionCheckouts(file: paths.root.appendingPathComponent("housekeeping-checkouts.json"))
+    }
+
+    /// Notes the checkouts the sessions work in, by their real paths, so that a project's
+    /// build folders can go by themselves later (`SessionCheckouts`). A file that cannot be
+    /// written is said in the host's log and leaves them waiting for the click.
+    private func noteCheckouts(of sessions: [SessionInfo], at now: Date) {
+        let known = housekeeping.workedOn ?? sessionCheckouts.load(now: now)
+        let (all, changed) = SessionCheckouts.seen(sessions.map { DiskScope.canonical(checkoutRoot(of: $0).path) }, in: known, now: now)
+        housekeeping.workedOn = all
+        guard changed else { return }
+        do {
+            try sessionCheckouts.save(all)
+        } catch {
+            log("host: could not note where sessions work: \(error)")
+        }
+    }
+
+    private static func seconds(hours: Int) -> TimeInterval {
+        TimeInterval(hours) * 3600
     }
 
     var cleanupLog: CleanupLog {
@@ -89,11 +121,16 @@ extension HostEngine {
         let ids = Set(sessions.map(\.id))
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
+        let settings = config.effectiveHousekeeping
+        let scope = diskScope
         return LeftoverScanner(
-            git: git.reader, scope: diskScope, liveDirectories: sessions.map(\.projectPath) + sessions.map { checkoutRoot(of: $0).path },
+            git: git.reader, scope: scope, liveDirectories: sessions.map(\.projectPath) + sessions.map { checkoutRoot(of: $0).path },
             now: clock(), deadline: Date().addingTimeInterval(housekeeping.scanTime), appWorktrees: Set(ended),
-            openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids, sessionsKnown: stored != nil,
-            cacheKinds: housekeeping.cacheKinds)
+            excluded: settings.within(scope), openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids,
+            sessionsKnown: stored != nil, cacheKinds: housekeeping.cacheKinds, buildFolderDays: settings.buildFolderDays,
+            scratchpadDays: settings.scratchpadDays,
+            workedOn: Set(SessionCheckouts.kept(housekeeping.workedOn ?? sessionCheckouts.load(now: clock()), now: clock()).keys),
+            buildFolderProjects: settings.buildFolderProjects)
     }
 
     /// Scans now, remembers the report and tells every client. `withCaches` also looks for
@@ -230,7 +267,9 @@ extension HostEngine {
     /// cannot say which sessions there are.
     func housekeepIfDue() async {
         let now = clock()
+        followIntervalSetting(at: now)
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }
+        noteCheckouts(of: sessions, at: now)
         let ids = Set(sessions.map(\.id))
         let before = housekeeping.sessionIds ?? ids
         // By id: one session ending while another starts is still a session that ended.
@@ -245,7 +284,7 @@ extension HostEngine {
                 anySessionWorking: sessions.contains { $0.status == .working }, loadPerCore: housekeeping.probe.loadPerCore(),
                 thermalIsCalm: housekeeping.probe.thermalIsCalm(), freeBytes: volume?.free, totalBytes: volume?.total)
             decision = schedule.decide(
-                at: now, conditions, lowDiskBytes: HousekeepingSchedule.lowDiskThreshold(totalBytes: volume?.total))
+                at: now, conditions, lowDiskBytes: config.effectiveHousekeeping.lowDiskBytes(totalBytes: volume?.total))
             housekeeping.nextCheckAt = Self.nextCheck(after: decision, at: now)
         }
         housekeeping.schedule = schedule
@@ -263,10 +302,11 @@ extension HostEngine {
         return min(until, soon)
     }
 
-    /// One scheduled run: a scan, and with the user's switch on the removal of the
-    /// automatic classes. A run that removed something scans again and tells every client.
+    /// One scheduled run: a scan, and with the user's switch on (as it is by default) the
+    /// removal of the automatic classes. A run that removed something scans again and tells
+    /// every client.
     private func runHousekeeping(priority: TaskPriority) async {
-        if config.housekeeping?.cleansAutomatically == true {
+        if config.effectiveHousekeeping.cleansAutomatically {
             let result = await cleanUp(automatic: true, priority: priority) { $0.isAutomatic }
             if result.cleanedCount > 0 {
                 await scanLeftovers(priority: priority)
