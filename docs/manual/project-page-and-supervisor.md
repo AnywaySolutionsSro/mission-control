@@ -248,7 +248,7 @@ When a hook fails, the doctor can propose running it once with a sample input, a
 - the agent and the hook's event;
 - the command as your settings file has it, with anything that looks like a secret shown as `‹redacted›`, and **From** that file. The test runs the real command from the file;
 - for a hook from the project's own settings: "This command comes from the project's files, not your settings." Such a hook is offered only when Claude Code or Codex trusts that project's folder;
-- **Sample input (stdin)**: the whole JSON the hook gets. The doctor writes it, or Octopod uses a made-up sample for that event. "Paths in the sample are real: the hook may act on them. Its cwd becomes the working folder." The doctor can only use paths under `/tmp`;
+- **Sample input (stdin)**: the whole JSON the hook gets. The doctor writes it, or Octopod uses a made-up sample for that event. "Paths in the sample are real: the hook may act on them. Its cwd becomes the working folder." The doctor can only use relative paths, which point into that new empty folder;
 - **Working folder: an empty temporary folder** and **Timeout: 10 s, then it is stopped**;
 - **This is not a sandbox: the hook runs as you.**
 

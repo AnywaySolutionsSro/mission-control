@@ -12,7 +12,7 @@ enum DoctorProposalTools {
     static let maxSampleBytes = 4 << 10
 
     static let unknownHook = ToolRefusal("refused: no hook of that agent and event has that index; see list_hooks")
-    static let badSample = ToolRefusal("refused: the sample must be one JSON object of at most 4 KiB, with every path under /tmp")
+    static let badSample = ToolRefusal("refused: the sample must be one JSON object of at most 4 KiB, with relative paths only (its cwd becomes the run folder)")
     static let unshowable = ToolRefusal("refused: that hook's command holds characters a card cannot show")
 
     static let group = SupervisorToolGroup(
@@ -27,7 +27,7 @@ enum DoctorProposalTools {
         inputSchema: SupervisorTool.schema(
             ["agent": SupervisorTool.string("claude or codex"), "event": SupervisorTool.string("The hook's event, as list_hooks shows it"),
              "hook": SupervisorTool.integer("The hook's index in list_hooks"),
-             "sample": SupervisorTool.string("Optional: the JSON object the hook reads on stdin, at most 4 KiB; paths only under /tmp")],
+             "sample": SupervisorTool.string("Optional: the JSON object the hook reads on stdin, at most 4 KiB; relative paths only")],
             required: ["agent", "event", "hook"]),
         kinds: [.doctor], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:)))
 
@@ -78,33 +78,46 @@ enum DoctorProposalTools {
 
     /// The doctor's sample as the card shows it and the hook gets it: one JSON object,
     /// re-written compact with sorted keys, at most `maxSampleBytes` before and after, with
-    /// no character a card cannot show, and every path in it under `/tmp`
-    /// (`pathsAreConfined`). Nil for anything else.
+    /// no character a card cannot show, and no path but relative ones (`namesNoPlace`; its
+    /// top-level `cwd` is replaced by the run folder at the run). Nil for anything else.
     static func checkedSample(_ text: String) -> String? {
         guard text.utf8.count <= maxSampleBytes,
               case .object(let fields)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
-              pathsAreConfined(.object(fields))
+              fields.allSatisfy({ name, value in namesNoPlace(.string(name)) && (name == "cwd" || namesNoPlace(value)) })
         else { return nil }
         let sample = HookReplyShape.encode(.object(fields))
         return sample.utf8.count <= maxSampleBytes && !SupervisorText.hasHiddenScalars(sample) ? sample : nil
     }
 
-    /// The folders a sample's paths may name: the runner sets `cwd` to its own folder.
-    static let samplePathRoots = ["/tmp", "/private/tmp"]
+    /// What a sample's string may never hold: the home folder, a variable, a file URL, a
+    /// climb out of the working folder.
+    static let placeMarkers = ["~", "$", "file:", ".."]
 
-    /// Whether every string in `value` that reads as a path stays under `/tmp`: an absolute
-    /// one there, none from the home folder (`~`, `$HOME`), none that climbs (`..`).
-    static func pathsAreConfined(_ value: JSONValue) -> Bool {
+    /// Whether `value` (every key and string in it) names no place outside the working
+    /// folder: no absolute path anywhere in a string (also inside a command or after
+    /// `--out=`), none of `placeMarkers`. `http://` and `https://` addresses are not paths.
+    static func namesNoPlace(_ value: JSONValue) -> Bool {
         switch value {
         case .string(let text):
-            if text.hasPrefix("~") || text.hasPrefix("$") || text == ".." || text.hasPrefix("../") || text.contains("/..") {
-                return false
-            }
-            return !text.hasPrefix("/") || samplePathRoots.contains { text == $0 || text.hasPrefix($0 + "/") }
-        case .array(let items): return items.allSatisfy(pathsAreConfined)
-        case .object(let members): return members.values.allSatisfy(pathsAreConfined)
+            let lowered = text.lowercased()
+            return !placeMarkers.contains { lowered.contains($0) } && !hasAbsolutePath(text)
+        case .array(let items): return items.allSatisfy(namesNoPlace)
+        case .object(let members): return members.allSatisfy { namesNoPlace(.string($0.key)) && namesNoPlace($0.value) }
         default: return true
         }
+    }
+
+    /// Whether `text` holds a `/` that starts a path: one at the start, or after anything but
+    /// a letter, digit, `.`, `-` or `_` (so `a/b` and `./b` are relative, `x /b`, `=/b`, `"/b`
+    /// are not).
+    static func hasAbsolutePath(_ text: String) -> Bool {
+        let addresses = text.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        var previous: Character?
+        for character in addresses {
+            if character == "/", !(previous.map { $0.isLetter || $0.isNumber || ".-_".contains($0) } ?? false) { return true }
+            previous = character
+        }
+        return false
     }
 
     static let untrusted = ToolRefusal("refused: that hook comes from a project the agent does not trust, so it is not tested")

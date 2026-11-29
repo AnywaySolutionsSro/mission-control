@@ -57,6 +57,8 @@ import Testing
                 #expect(text.utf8.count < DoctorProposalTools.maxSampleBytes)
                 // Compact, keys in order: the same bytes every time.
                 #expect(text == Shape.encode(json))
+                // The doctor's own check takes it as it is.
+                #expect(DoctorProposalTools.checkedSample(text) == text)
             }
         }
         let post = try JSONDecoder().decode(JSONValue.self, from: Data(Shape.defaultSample(agent: .codex, event: "PostToolUse").utf8))

@@ -178,14 +178,22 @@ import Testing
                 (with(["sample": .object([:])]), DoctorProposalTools.badSample.reason),
                 (with(["sample": .string(#"{"a": ""# + String(repeating: "x", count: 4 << 10) + #""}"#)]), DoctorProposalTools.badSample.reason),
                 (with(["sample": .string("{\"a\": \"\u{202E}x\"}")]), DoctorProposalTools.badSample.reason),
-                // Paths only under /tmp: nothing of the home, nothing that climbs.
-                (with(["sample": #"{"cwd": "/Users/someone/code"}"#]), DoctorProposalTools.badSample.reason),
+                // No absolute path anywhere (a link planted under /tmp, a path inside a command
+                // or a flag), no file URL, nothing of the home, nothing that climbs.
+                (with(["sample": #"{"cwd": "/Users/someone/code", "a": "/Users/someone/code"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "/tmp/planted-link"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "/private/tmp/x"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"tool_input": {"command": "cat /etc/passwd"}}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "run --out=/Users/someone/x"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "file://x"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "FILE:x"}"#]), DoctorProposalTools.badSample.reason),
                 (with(["sample": #"{"a": ["~/notes"]}"#]), DoctorProposalTools.badSample.reason),
                 (with(["sample": #"{"a": {"b": "$HOME/x"}}"#]), DoctorProposalTools.badSample.reason),
-                (with(["sample": #"{"a": "/tmp/../etc/passwd"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "/tmp/../etc"}"#]), DoctorProposalTools.badSample.reason),
                 (with(["sample": #"{"a": "../x"}"#]), DoctorProposalTools.badSample.reason),
-                (with(["sample": #"{"a": ".."}"#]), DoctorProposalTools.badSample.reason),
-                (with(["sample": #"{"a": "/tmpfoo"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": "x\"/y"}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"/etc": 1}"#]), DoctorProposalTools.badSample.reason),
+                (with(["sample": #"{"a": {"/abs": 1}}"#]), DoctorProposalTools.badSample.reason),
             ]
             for (input, reason) in cases {
                 #expect(await propose(h, input) == .failure(ToolRefusal(reason)), "\(input)")
@@ -194,7 +202,7 @@ import Testing
             #expect(await propose(h, with(["sample": #"{"a": "\u001b[31m"}"#])) == .success(.hookTest(
                 agent: .codex, event: "PostToolUse", command: "node ~/.codex/hooks/a.js", source: "~/.codex/hooks.json",
                 sample: #"{"a":"\u001b[31m"}"#)))
-            for fine in [#"{"cwd": "/tmp", "f": "/tmp/a.txt", "g": "/private/tmp/b", "n": 3, "t": true, "z": null, "r": "rel/x"}"#] {
+            for fine in [#"{"cwd": "/anywhere/it/is/replaced", "f": "a.txt", "g": "./b/c", "n": 3, "t": true, "z": null, "u": "see https://example.com/x or http://example.com/y", "c": {"command": "cat notes.md"}}"#] {
                 guard case .success = await propose(h, with(["sample": .string(fine)])) else { Issue.record("should take \(fine)"); return }
             }
             var homeless = context(h)
