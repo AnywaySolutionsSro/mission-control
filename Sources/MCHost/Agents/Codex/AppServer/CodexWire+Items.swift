@@ -172,7 +172,7 @@ struct CodexCollabAgentCall: Sendable, Equatable {
         guard let tool = WireField.string(value, "tool"), let status = CodexItemStatus.decode(value["status"]),
               let sender = WireField.string(value, "senderThreadId")
         else { return nil }
-        let receivers = (WireField.array(value, "receiverThreadIds") ?? []).compactMap(\.stringValue)
+        let receivers = (WireField.array(value, "receiverThreadIds") ?? []).compactMap { $0.stringValue.flatMap(WireField.boundedId) }
         return CodexCollabAgentCall(
             id: id, tool: tool, status: status, senderThreadId: sender, receiverThreadIds: receivers,
             prompt: WireField.string(value, "prompt"), model: WireField.string(value, "model"))

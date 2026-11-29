@@ -3,7 +3,7 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// X1: one `codex app-server` per session, hooks off, never a home of our own (spec §4.3), and
+/// X1: one `codex app-server` per session, the user's hooks on unless the session turns them off, never a home of our own (spec §4.3), and
 /// the mode table of spec §4.4 with the untrusted-folder cap of §7.3.
 struct CodexLaunchTests {
     static func launchSpec(environment: [String: String] = ["PATH": "/usr/bin:/bin", "HOME": "/Users/x"]) -> AgentLaunchSpec {
@@ -70,7 +70,7 @@ struct CodexLaunchTests {
             let thread = CodexThreadParams(cwd: "/ws", sandbox: p.threadSandbox, approvalPolicy: p.approval, model: "m", effort: "e")
             let turn = CodexTurnParams(
                 threadId: "t", input: [.text("x")], mode: p.collaboration, approvalPolicy: p.approval, sandbox: p.sandbox,
-                model: "m", effort: "e")
+                model: "m", effort: "e", clientId: "c")
             let methods: [CodexMethod] = [.threadStart(thread), .threadResume(id: "t", thread), .turnStart(turn), .threadFork(id: "t", lastTurnId: nil)]
             for method in methods {
                 let text = String(describing: method.params())

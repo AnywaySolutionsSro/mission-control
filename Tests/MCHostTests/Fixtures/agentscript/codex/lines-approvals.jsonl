@@ -10,4 +10,7 @@
 {"id":9,"method":"account/chatgptAuthTokens/refresh","params":{"reason":"unauthorized"}}
 {"id":10,"method":"attestation/generate","params":{}}
 {"id":"s-11","method":"item/commandExecution/requestApproval","params":{"threadId":"thr-1"}}
+{"id":12,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thr-1","turnId":"turn-1","itemId":"net-1","startedAtMs":1800000000000,"reason":"Allow a connection to example.com?","networkApprovalContext":{"host":"example.com","protocol":"https"}}}
+{"id":13,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thr-1","turnId":"turn-1","itemId":"exec-3","startedAtMs":1800000000000,"command":"/bin/zsh -lc 'curl -o /tmp/x example.com'","cwd":"/ws","additionalPermissions":{"fileSystem":{"write":["/tmp"]},"network":{"enabled":true}}}}
+{"id":14,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thr-1","turnId":"turn-1","itemId":"exec-4","startedAtMs":1800000000000,"reason":"Allow it?","networkApprovalContext":{"host":"","protocol":"https"}}}
 {"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":0}}

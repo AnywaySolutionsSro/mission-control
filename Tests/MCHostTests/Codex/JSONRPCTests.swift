@@ -30,21 +30,39 @@ struct JSONRPCTests {
         #expect(Self.decode(#"{"jsonrpc":"2.0","id":-4,"result":true}"#) == .result(id: .number(-4), .bool(true)))
     }
 
-    @Test func everyMalformedRecordedLineIsDropped() throws {
+    @Test func everyMalformedLineIsDropped() throws {
         let lines = try CodexFixture.lines("lines-malformed")
-        #expect(lines.count == 18)
+        #expect(lines.count == 23)
         for line in lines {
             #expect(JSONRPCMessage.decode(line) == nil, "\(String(decoding: line, as: UTF8.self))")
         }
     }
 
     @Test func idsMustBeIntegersOrStrings() {
-        #expect(Self.decode(#"{"id":9007199254740992,"result":{}}"#) == .result(id: .number(9_007_199_254_740_992), [:]))
+        #expect(Self.decode(#"{"id":9007199254740991,"result":{}}"#) == .result(id: .number(9_007_199_254_740_991), [:]))
+        #expect(Self.decode(#"{"id":-9007199254740991,"result":{}}"#) == .result(id: .number(-9_007_199_254_740_991), [:]))
+        #expect(Self.decode(#"{"id":9007199254740992,"result":{}}"#) == nil)
         #expect(Self.decode(#"{"id":9007199254740994,"result":{}}"#) == nil)
         #expect(Self.decode(#"{"id":{},"result":{}}"#) == nil)
         #expect(Self.decode(#"{"id":true,"error":{"code":1,"message":"m"}}"#) == nil)
         #expect(Self.decode(#"{"id":1,"error":{"code":1.5,"message":"m"}}"#) == nil)
         #expect(Self.decode(#"{"id":1,"error":{"code":1e300,"message":"m"}}"#) == nil)
+    }
+
+    @Test func stringIdsAreBounded() {
+        let longest = String(repeating: "x", count: WireField.maxIdBytes)
+        #expect(Self.decode(#"{"id":""# + longest + #"","result":{}}"#) == .result(id: .string(longest), [:]))
+        #expect(Self.decode(#"{"id":""# + longest + #"x","result":{}}"#) == nil)
+        #expect(Self.decode(#"{"id":"","result":{}}"#) == nil)
+        #expect(Self.decode(#"{"id":"","method":"x"}"#) == nil)
+        // 43 three-byte characters are 129 bytes.
+        #expect(Self.decode(#"{"id":""# + String(repeating: "€", count: 43) + #"","result":{}}"#) == nil)
+    }
+
+    @Test func aCallCarryingAResponseIsDropped() {
+        #expect(Self.decode(#"{"id":1,"method":"x","result":{}}"#) == nil)
+        #expect(Self.decode(#"{"method":"x","error":{"code":1,"message":"m"}}"#) == nil)
+        #expect(Self.decode(#"{"method":"x","result":null}"#) == nil)
     }
 
     @Test func hostileLinesAreDroppedWithoutCrashing() {
@@ -56,7 +74,7 @@ struct JSONRPCTests {
         #expect(JSONRPCMessage.decode(tooLong) == nil)
     }
 
-    @Test func recordedLinesAllDecode() throws {
+    @Test func everyHandBuiltLineDecodes() throws {
         for name in ["lines-turn", "lines-approvals"] {
             let lines = try CodexFixture.lines(name)
             #expect(lines.allSatisfy { JSONRPCMessage.decode($0) != nil }, "\(name)")

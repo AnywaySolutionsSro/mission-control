@@ -4,7 +4,8 @@ import Testing
 @testable import MCHost
 
 /// X1: what app-server asks of Octopod. Only five requests are understood; everything else,
-/// and anything malformed, is `unsupported`, which is answered with an error, never an allow.
+/// and anything malformed, is `unsupported`. The mapper (X2) answers an unsupported request
+/// with a JSON-RPC error or, for the legacy approvals, `denied`: never an allow.
 struct CodexServerRequestTests {
     static func requests() throws -> [(JSONRPCID, CodexServerRequest)] {
         try CodexFixture.messages("lines-approvals").compactMap { message in
@@ -13,14 +14,15 @@ struct CodexServerRequestTests {
         }
     }
 
-    @Test func recordedRequestsDecode() throws {
+    @Test func theHandBuiltRequestsDecode() throws {
         let requests = try Self.requests()
-        #expect(requests.map(\.0) == (0...10).map { JSONRPCID.number(Int64($0)) } + [.string("s-11")])
+        #expect(requests.map(\.0) == (0...10).map { JSONRPCID.number(Int64($0)) } + [.string("s-11")]
+            + (12...14).map { JSONRPCID.number(Int64($0)) })
         #expect(requests.map(\.1) == [
             .commandApproval(CodexCommandApproval(
-                threadId: "thr-1", turnId: "turn-1", itemId: "exec-2", approvalId: nil, command: "/bin/zsh -lc 'touch b.txt'",
-                cwd: "/ws", reason: "Allow touch b.txt to write in the workspace?",
-                availableDecisions: [.accept, .acceptForSession, .decline, .cancel])),
+                threadId: "thr-1", turnId: "turn-1", itemId: "exec-2", approvalId: nil, kind: "command",
+                command: "/bin/zsh -lc 'touch b.txt'", cwd: "/ws", reason: "Allow touch b.txt to write in the workspace?",
+                additionalPermissions: nil, network: nil, availableDecisions: [.accept, .acceptForSession, .decline, .cancel])),
             .fileChangeApproval(CodexFileChangeApproval(threadId: "thr-1", turnId: "turn-1", itemId: "patch-1", reason: nil, grantRoot: nil)),
             .elicitation(CodexElicitation(
                 threadId: "thr-1", turnId: "turn-1", serverName: "node_repl", mode: "form",
@@ -43,6 +45,17 @@ struct CodexServerRequestTests {
             .unsupported(method: "item/tool/call"), .unsupported(method: "execCommandApproval"),
             .unsupported(method: "applyPatchApproval"), .unsupported(method: "account/chatgptAuthTokens/refresh"),
             .unsupported(method: "attestation/generate"), .unsupported(method: "item/commandExecution/requestApproval"),
+            .commandApproval(CodexCommandApproval(
+                threadId: "thr-1", turnId: "turn-1", itemId: "net-1", approvalId: nil, kind: "command", command: nil, cwd: nil,
+                reason: "Allow a connection to example.com?", additionalPermissions: nil,
+                network: CodexNetworkContext(host: "example.com", networkProtocol: "https"), availableDecisions: nil)),
+            .commandApproval(CodexCommandApproval(
+                threadId: "thr-1", turnId: "turn-1", itemId: "exec-3", approvalId: nil, kind: "command",
+                command: "/bin/zsh -lc 'curl -o /tmp/x example.com'", cwd: "/ws", reason: nil,
+                additionalPermissions: CodexAdditionalPermissions(fileSystem: ["write": ["/tmp"]], network: true), network: nil,
+                availableDecisions: nil)),
+            // Neither a command nor a host (the host is empty): fail closed.
+            .unsupported(method: "item/commandExecution/requestApproval"),
         ])
     }
 
@@ -103,10 +116,53 @@ struct CodexServerRequestTests {
     }
 
     @Test func aCommandApprovalWithoutDecisionsLeavesThemOpen() {
-        let params: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "approvalId": "a",
-                                 "availableDecisions": .null]
+        let params: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "approvalId": "a", "command": "ls",
+                                 "availableDecisions": .null, "additionalPermissions": .null]
         #expect(CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params) == .commandApproval(
-            CodexCommandApproval(threadId: "t", turnId: "u", itemId: "i", approvalId: "a", command: nil, cwd: nil, reason: nil,
-                                 availableDecisions: nil)))
+            CodexCommandApproval(threadId: "t", turnId: "u", itemId: "i", approvalId: "a", kind: nil, command: "ls", cwd: nil,
+                                 reason: nil, additionalPermissions: nil, network: nil, availableDecisions: nil)))
+    }
+
+    @Test func anApprovalOfNothingInParticularIsUnsupported() {
+        let cases: [JSONValue] = [
+            ["threadId": "t", "turnId": "u", "itemId": "i", "reason": "Allow?"],
+            ["threadId": "t", "turnId": "u", "itemId": "i", "networkApprovalContext": ["host": "example.com"]],
+            ["threadId": "t", "turnId": "u", "itemId": "i", "networkApprovalContext": "example.com",
+             "additionalPermissions": ["network": ["enabled": true]]],
+        ]
+        for params in cases {
+            #expect(CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params)
+                == .unsupported(method: "item/commandExecution/requestApproval"))
+        }
+    }
+
+    @Test func additionalPermissionsAreKeptWhenTheyAskForSomething() {
+        #expect(CodexAdditionalPermissions.decode(["fileSystem": .null, "network": ["enabled": .null]]) == nil)
+        #expect(CodexAdditionalPermissions.decode(["network": ["enabled": false]])
+            == CodexAdditionalPermissions(fileSystem: nil, network: false))
+        #expect(CodexAdditionalPermissions.decode(nil) == nil)
+    }
+
+    @Test func questionsAndOptionsAreBounded() {
+        let options = JSONValue.array(Array(repeating: ["label": "l", "description": "d"], count: 600))
+        let question: JSONValue = ["id": "q", "header": "H", "question": "?", "options": options]
+        let params: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "questions": .array(Array(repeating: question, count: 600))]
+        guard case .userInput(let request) = CodexServerRequest.decode(method: "item/tool/requestUserInput", params: params) else {
+            Issue.record("a question expected"); return
+        }
+        #expect(request.questions.count == WireField.maxListCount)
+        #expect(request.questions[0].options.count == WireField.maxListCount)
+        let decisions = JSONValue.array(Array(repeating: "accept", count: 600))
+        guard case .commandApproval(let approval) = CodexServerRequest.decode(
+            method: "item/commandExecution/requestApproval",
+            params: ["threadId": "t", "turnId": "u", "itemId": "i", "command": "ls", "availableDecisions": decisions])
+        else { Issue.record("an approval expected"); return }
+        #expect(approval.availableDecisions?.count == WireField.maxListCount)
+    }
+
+    @Test func overLongIdsAreNotIds() {
+        let long = JSONValue.string(String(repeating: "t", count: WireField.maxIdBytes + 1))
+        #expect(CodexServerRequest.decode(method: "item/fileChange/requestApproval", params: ["threadId": long, "turnId": "u", "itemId": "i"])
+            == .unsupported(method: "item/fileChange/requestApproval"))
     }
 }

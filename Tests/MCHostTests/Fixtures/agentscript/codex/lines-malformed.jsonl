@@ -16,3 +16,8 @@ null
 {"id":1,"error":"boom"}
 {"id":1e300,"result":{}}
 {"id":[1],"result":{}}
+{"id":1,"method":"turn/start","result":{}}
+{"method":"turn/started","error":{"code":1,"message":"m"}}
+{"id":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","result":{}}
+{"id":"","result":{}}
+{"id":9007199254740992,"result":{}}

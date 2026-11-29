@@ -2,8 +2,9 @@ import Foundation
 import MCProtocol
 
 /// What app-server asks Octopod (a server→client request). Five kinds go to the user; every
-/// other method, and any of the five that is malformed, is `unsupported` and is answered
-/// without the user and without allowing anything (spec §4.3).
+/// other method, and any of the five that is malformed, is `unsupported`. The mapper answers
+/// an unsupported request itself, with a JSON-RPC error or, for the legacy approvals, `denied`:
+/// never with an allow (spec §4.3).
 enum CodexServerRequest: Sendable, Equatable {
     case commandApproval(CodexCommandApproval), fileChangeApproval(CodexFileChangeApproval), elicitation(CodexElicitation)
     case userInput(CodexUserInputRequest), permissionsApproval(CodexPermissionsApproval), unsupported(method: String)
@@ -46,26 +47,68 @@ private struct ItemRef {
     }
 }
 
+/// A command to run, or a network host to reach, that needs the user. It keeps everything that
+/// widens what the command may do, so the card can show it and the broker can escalate it.
 struct CodexCommandApproval: Sendable, Equatable {
     let threadId: String
     let turnId: String
     let itemId: String
     let approvalId: String?
+    /// `command`, `writeStdin` or `humanCommand`; nil when the server does not say.
+    let kind: String?
     let command: String?
     let cwd: String?
     let reason: String?
+    /// File-system and network access asked for beyond the sandbox.
+    let additionalPermissions: CodexAdditionalPermissions?
+    /// The host a managed-network approval is about.
+    let network: CodexNetworkContext?
     /// The plain decisions Codex offers (amendments are dropped); nil when it does not say.
     let availableDecisions: [CodexApprovalDecision]?
 
+    /// Nil, so `unsupported`, when it names neither a command nor a host: an approval of
+    /// nothing in particular is never shown as something to allow.
     static func decode(_ value: JSONValue) -> CodexCommandApproval? {
-        guard let ref = ItemRef(value) else { return nil }
+        let command = WireField.string(value, "command")
+        let network = CodexNetworkContext.decode(value["networkApprovalContext"])
+        guard let ref = ItemRef(value), command != nil || network != nil else { return nil }
         let decisions = WireField.array(value, "availableDecisions").map { list in
             list.compactMap { $0.stringValue.flatMap(CodexApprovalDecision.init(rawValue:)) }
         }
         return CodexCommandApproval(
             threadId: ref.threadId, turnId: ref.turnId, itemId: ref.itemId, approvalId: WireField.string(value, "approvalId"),
-            command: WireField.string(value, "command"), cwd: WireField.string(value, "cwd"),
-            reason: WireField.string(value, "reason"), availableDecisions: decisions)
+            kind: WireField.string(value, "kind"), command: command, cwd: WireField.string(value, "cwd"),
+            reason: WireField.string(value, "reason"),
+            additionalPermissions: CodexAdditionalPermissions.decode(value["additionalPermissions"]), network: network,
+            availableDecisions: decisions)
+    }
+}
+
+/// `additionalPermissions`: the file-system profile as sent (shown, never interpreted as a
+/// grant) and whether network access is asked for.
+struct CodexAdditionalPermissions: Sendable, Equatable {
+    let fileSystem: JSONValue?
+    let network: Bool?
+
+    /// Nil when it is missing, null, or asks for nothing.
+    static func decode(_ value: JSONValue?) -> CodexAdditionalPermissions? {
+        let fileSystem = WireField.value(value, "fileSystem")
+        let network = WireField.bool(value?["network"], "enabled")
+        guard fileSystem != nil || network != nil else { return nil }
+        return CodexAdditionalPermissions(fileSystem: fileSystem, network: network)
+    }
+}
+
+/// `networkApprovalContext`: the host and its protocol (`http`, `https`, `socks5Tcp`, `socks5Udp`).
+struct CodexNetworkContext: Sendable, Equatable {
+    let host: String
+    let networkProtocol: String
+
+    static func decode(_ value: JSONValue?) -> CodexNetworkContext? {
+        guard let host = WireField.string(value, "host"), !host.isEmpty,
+              let networkProtocol = WireField.string(value, "protocol")
+        else { return nil }
+        return CodexNetworkContext(host: host, networkProtocol: networkProtocol)
     }
 }
 

@@ -77,16 +77,26 @@ enum CodexItemStatus: String, Sendable, Equatable {
     }
 }
 
-/// Typed reads of untrusted JSON: a member of the wrong type reads as missing.
+/// Typed reads of untrusted JSON: a member of the wrong type reads as missing. Ids and lists
+/// are bounded here, so no single line can make the driver hold more than this per field.
 enum WireField {
+    /// Codex ids are UUIDs and short names; a longer one is not an id.
+    static let maxIdBytes = 128
+    /// Items, changes, questions and the like past this many are dropped.
+    static let maxListCount = 512
+
     static func string(_ value: JSONValue?, _ key: String) -> String? {
         guard case .string(let text)? = value?[key] else { return nil }
         return text
     }
 
-    /// A string that is there and not empty: what an id must be.
+    /// A string that is there, not empty and at most `maxIdBytes`: what an id must be.
     static func id(_ value: JSONValue?, _ key: String) -> String? {
-        string(value, key).flatMap { $0.isEmpty ? nil : $0 }
+        string(value, key).flatMap(boundedId)
+    }
+
+    static func boundedId(_ text: String) -> String? {
+        (1...maxIdBytes).contains(text.utf8.count) ? text : nil
     }
 
     static func bool(_ value: JSONValue?, _ key: String) -> Bool? {
@@ -99,15 +109,16 @@ enum WireField {
         return integer(number)
     }
 
-    /// A whole number a JSON double holds exactly, as an `Int`.
+    /// A whole number below 2^53 in size, which a JSON double holds exactly, as an `Int`.
     static func integer(_ number: Double) -> Int? {
-        guard number.rounded() == number, abs(number) <= JSONRPCID.maxExactInteger else { return nil }
+        guard number.rounded() == number, abs(number) < JSONRPCID.exactIntegerLimit else { return nil }
         return Int(number)
     }
 
+    /// At most `maxListCount` elements; the rest are dropped.
     static func array(_ value: JSONValue?, _ key: String) -> [JSONValue]? {
         guard case .array(let items)? = value?[key] else { return nil }
-        return items
+        return Array(items.prefix(maxListCount))
     }
 
     /// A member that is there and not null.

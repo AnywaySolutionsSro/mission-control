@@ -22,30 +22,48 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 
 Every inbound line is untrusted.
 
-- `JSONRPCMessage.decode` accepts only an object of one of the four shapes. A line over
-  8 MiB, a line that is not JSON, or invalid UTF-8 decodes to `nil`. So does an id that is
-  not an integer or a string, or a response with both `result` and `error` (or neither).
+- `JSONRPCMessage.decode` accepts only an object of one of the four shapes. Any of these decodes to `nil`:
+  - a line over 8 MiB, a line that is not JSON, or invalid UTF-8;
+  - an id that is not an integer below 2^53 or a string of 1–128 bytes;
+  - a response with both `result` and `error` (or neither);
+  - a call (`method`) that also carries `result` or `error`.
+
   Only an error may have no id. Very deep nesting is refused by `JSONDecoder`.
+- `WireField` bounds every field it reads. An id is 1–128 bytes, or it is missing. A list keeps at most 512 elements. Every list in the subset goes through it: user-message content, patch changes, subagent receivers, available decisions, questions and options.
 - `CodexThreadItem.decode` returns `nil` without a `type`. It also returns `nil` for a known
   type that lacks its id or a required field. An unknown type is `.unknown(type:id:)`, which
   the mapper skips. An unknown status is `.unknown`. A member of the wrong type counts as
   missing.
 - `CodexServerRequest.decode` understands five requests: command, file-change and
   permissions approvals, MCP elicitations and `request_user_input`. Every other method is
-  `.unsupported(method:)`, and so is a malformed request of one of the five. An unsupported
-  request is answered with an error or a denial, never an allow.
+  `.unsupported(method:)`, and so is a malformed request of one of the five. The event mapper
+  answers an unsupported request itself: with a JSON-RPC error, or with `denied` for the
+  legacy `execCommandApproval` and `applyPatchApproval`. It never answers with an allow.
+- A command approval keeps what widens the command, so the card can show it and the broker can escalate it:
+  - `kind`;
+  - `additionalPermissions`: the file-system profile as sent, and `network.enabled`;
+  - `networkApprovalContext` (`host`, `protocol`).
+
+  A command approval that names neither a command nor a host decodes as `.unsupported`.
 - Amendment decisions in `availableDecisions` are dropped when the request is decoded.
   `CodexApprovalDecision` has only `accept`, `acceptForSession`, `decline` and `cancel`.
 
 ## Sending
 
 - `JSONRPCMessage.request(id:_:)` takes a `CodexMethod`, so only a listed method can be
-  sent. The writers of spec §7.2 are not cases: config, plugin, skills-config, account
+  sent. The session's writer (X3) must accept requests only in that form, never as a bare
+  `.request(id:method:params:)` with a method string. The rule of spec §7.2 holds only while
+  that is the one door. The writers of spec §7.2 are not cases: config, plugin, skills-config, account
   logout, memory reset, `fs/*`, `command/exec`, `process/spawn` and `thread/shellCommand`.
-  `CodexMethodTests` checks the whole list of names.
+  `CodexMethodTests` checks the whole list of names. Its exhaustive switch over every case
+  fails to compile when a new case has no sample.
 - `encoded()` writes keys in sorted order and ids as integers. It returns `nil` for a value
   that has no JSON form (an infinite number), so such a message is never written.
-- Every `turn/start` carries `collaborationMode`, `approvalPolicy` and `sandboxPolicy`.
+- Every `turn/start` carries `collaborationMode`, `approvalPolicy` and `sandboxPolicy`, and
+  always the model. `collaborationMode.settings` requires the model, so `CodexTurnParams.model`
+  is not optional: the driver passes the thread's model from its start or resume result.
+  `turn/start` and `turn/steer` carry the client's message id as `clientUserMessageId`, and
+  Codex echoes it on the `userMessage` item.
   `thread/start` and `thread/resume` both send the policy and the `config` map, because Codex
   keeps neither across a load. `thread/resume` sends `excludeTurns: true`. History is then read
   with `thread/turns/list`, oldest first, with every item (`sortDirection: asc`,
@@ -93,6 +111,7 @@ Diff the output of two Codex versions, then update the wire types and
 ## Tests
 
 `Tests/MCHostTests/Codex/`: `JSONRPCTests`, `CodexWireTests`, `CodexServerRequestTests`,
-`CodexMethodTests`, `CodexLaunchTests` and `CodexVersionGateTests`. The recorded lines are in
+`CodexMethodTests`, `CodexLaunchTests` and `CodexVersionGateTests`. The lines they read are in
 `Tests/MCHostTests/Fixtures/agentscript/codex/` (`lines-turn`, `lines-approvals` and
-`lines-malformed`). `JSONValueLiterals.swift` lets tests write JSON as Swift literals.
+`lines-malformed`), loaded by `CodexFixtures.swift`. The lines are hand-built from the 0.172
+schema and the research note, not recorded from a live run.

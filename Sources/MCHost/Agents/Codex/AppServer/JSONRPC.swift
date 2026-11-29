@@ -5,13 +5,14 @@ import MCProtocol
 enum JSONRPCID: Hashable, Sendable {
     case number(Int64), string(String)
 
-    /// The largest integer a JSON number carries exactly (2^53).
-    static let maxExactInteger = 9_007_199_254_740_992.0
+    /// 2^53: from here on a JSON double no longer holds every integer, so ids stop below it.
+    static let exactIntegerLimit = 9_007_199_254_740_992.0
 
-    /// An integer or a string; anything else (a fraction, a bool, null, a huge number) is no id.
+    /// An integer below 2^53 or a string of at most `WireField.maxIdBytes`; anything else
+    /// (a fraction, a bool, null, a huge number, an empty or over-long string) is no id.
     static func decode(_ value: JSONValue?) -> JSONRPCID? {
         switch value {
-        case .string(let text): .string(text)
+        case .string(let text): WireField.boundedId(text).map(JSONRPCID.string)
         case .number(let number): WireField.integer(number).map { .number(Int64($0)) }
         default: nil
         }
@@ -41,6 +42,8 @@ enum JSONRPCMessage: Sendable, Equatable {
               case .object(let members)? = try? JSONDecoder().decode(JSONValue.self, from: line)
         else { return nil }
         if let method = members["method"] {
+            // A call never carries a response's members.
+            guard members["result"] == nil, members["error"] == nil else { return nil }
             return call(method: method, members: members)
         }
         return response(members)

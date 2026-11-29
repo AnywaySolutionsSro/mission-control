@@ -7,7 +7,7 @@ import Testing
 /// tolerant: an unknown item type survives as `unknown`, an unknown server request is
 /// `unsupported`, and nothing malformed becomes an approval.
 struct CodexWireTests {
-    @Test func recordedItemsDecodeAndUnknownOnesSurvive() {
+    @Test func itemsDecodeAndUnknownOnesSurvive() {
         #expect(CodexThreadItem.decode(["type": "commandExecution", "id": "e1", "command": "echo hi", "status": "inProgress", "cwd": "/ws"]) != nil)
         #expect(CodexThreadItem.decode(["type": "hologram", "id": "h1"]) == .unknown(type: "hologram", id: "h1"))
         #expect(CodexThreadItem.decode(["id": "x"]) == nil)
@@ -18,6 +18,28 @@ struct CodexWireTests {
         #expect(CodexThreadItem.decode(["type": "sleep", "id": 3]) == .unknown(type: "sleep", id: nil))
         #expect(CodexThreadItem.decode("not an object") == nil)
         #expect(CodexThreadItem.decode(["type": 3, "id": "x"]) == nil)
+    }
+
+    @Test func idsAndListsAreBounded() {
+        let longId = String(repeating: "i", count: WireField.maxIdBytes + 1)
+        #expect(CodexThreadItem.decode(["type": "plan", "id": .string(longId), "text": "x"]) == nil)
+        let maxId = String(repeating: "i", count: WireField.maxIdBytes)
+        #expect(CodexThreadItem.decode(["type": "plan", "id": .string(maxId), "text": "x"]) == .plan(id: maxId, text: "x"))
+        let many = JSONValue.array(Array(repeating: ["type": "text", "text": "a"], count: 600))
+        guard case .userMessage(let message)? = CodexThreadItem.decode(["type": "userMessage", "id": "u", "content": many]) else {
+            Issue.record("a user message expected"); return
+        }
+        #expect(message.content.count == WireField.maxListCount)
+        let changes = JSONValue.array(Array(repeating: ["path": "/a", "kind": ["type": "add"], "diff": ""], count: 600))
+        guard case .fileChange(let change)? = CodexThreadItem.decode(["type": "fileChange", "id": "f", "status": "completed", "changes": changes])
+        else { Issue.record("a file change expected"); return }
+        #expect(change.changes.count == 512)
+        let receivers = JSONValue.array([.string(longId), "t1"] + Array(repeating: "t", count: 600))
+        guard case .collabAgentToolCall(let call)? = CodexThreadItem.decode([
+            "type": "collabAgentToolCall", "id": "a", "tool": "wait", "status": "completed", "senderThreadId": "t0",
+            "receiverThreadIds": receivers,
+        ]) else { Issue.record("a subagent call expected"); return }
+        #expect(call.receiverThreadIds.count == 511); #expect(call.receiverThreadIds.first == "t1")
     }
 
     @Test func aKnownItemWithoutItsFieldsIsDropped() {

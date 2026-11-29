@@ -11,7 +11,7 @@ struct CodexMethodTests {
         cwd: "/ws", sandbox: .workspaceWrite, approvalPolicy: .onRequest, model: "gpt-6.2-astra", effort: "low")
     static let turn = CodexTurnParams(
         threadId: "thr-1", input: [.text("hi")], mode: trusted.collaboration, approvalPolicy: trusted.approval,
-        sandbox: trusted.sandbox, model: "gpt-6.2-astra", effort: "low")
+        sandbox: trusted.sandbox, model: "gpt-6.2-astra", effort: "low", clientId: nil)
 
     @Test func everyTurnCarriesModeApprovalAndSandbox() {
         let params = CodexMethod.turnStart(Self.turn).params()
@@ -25,15 +25,36 @@ struct CodexMethodTests {
         ])
     }
 
-    @Test func aTurnWithoutModelOrEffortLeavesThemToTheThread() {
+    /// The model is always sent (`collaborationMode.settings` requires it); an effort only when chosen.
+    @Test func aTurnWithoutAnEffortStillNamesItsModel() {
         let plan = CodexLaunch.policy(mode: .plan, folderTrusted: true)
         let turn = CodexTurnParams(
             threadId: "t", input: [], mode: plan.collaboration, approvalPolicy: plan.approval, sandbox: plan.sandbox,
-            model: nil, effort: nil)
+            model: "gpt-6.2-astra", effort: nil, clientId: nil)
         #expect(CodexMethod.turnStart(turn).params() == [
-            "threadId": "t", "input": [], "collaborationMode": ["mode": "plan", "settings": [:]],
+            "threadId": "t", "input": [], "collaborationMode": ["mode": "plan", "settings": ["model": "gpt-6.2-astra"]],
             "approvalPolicy": "on-request", "sandboxPolicy": ["type": "readOnly", "networkAccess": false],
+            "model": "gpt-6.2-astra",
         ])
+    }
+
+    /// The id the client gave a message goes out with it and comes back on its `userMessage` item.
+    @Test func theClientsIdRoundTrips() throws {
+        let turn = CodexTurnParams(
+            threadId: "t", input: [.text("hi")], mode: .standard, approvalPolicy: .onRequest, sandbox: .readOnly(network: false),
+            model: "m", effort: nil, clientId: "C-1")
+        let sent = [CodexMethod.turnStart(turn).params(),
+                    CodexMethod.turnSteer(threadId: "t", expectedTurnId: "u", input: [.text("hi")], clientId: "C-1").params()]
+        for params in sent {
+            let id = try #require(params["clientUserMessageId"]?.stringValue)
+            let echoed: JSONValue = ["type": "userMessage", "id": "u1", "clientId": .string(id), "content": params["input"] ?? []]
+            #expect(CodexThreadItem.decode(echoed) == .userMessage(CodexUserMessage(id: "u1", content: [.text("hi")], clientId: "C-1")))
+        }
+        #expect(CodexMethod.turnSteer(threadId: "t", expectedTurnId: "u", input: [], clientId: nil).params()["clientUserMessageId"] == nil)
+    }
+
+    @Test func aLoadsOwnMembersWinOverThePolicy() {
+        #expect(CodexMethod.load(Self.thread, extra: ["cwd": "/other"])["cwd"] == "/other")
     }
 
     @Test func startAndResumeBothCarryTheConfig() {
@@ -69,6 +90,55 @@ struct CodexMethodTests {
                       "fs/remove", "plugin/install", "plugin/uninstall", "skills/config/write", "account/logout", "memory/reset"]
         #expect(Set(CodexMethod.allSamples.map(\.name)).isDisjoint(with: banned))
         #expect(!CodexMethod.allSamples.contains { String(describing: $0.params()).contains("Amendment") })
+    }
+
+    /// Exhaustive: a new case fails to compile here until it has a sample in `allSamples`.
+    static func sampleIndex(_ method: CodexMethod) -> Int {
+        switch method {
+        case .initialize: 0
+        case .threadStart: 1
+        case .threadResume: 2
+        case .threadFork: 3
+        case .threadRevert: 4
+        case .threadNameSet: 5
+        case .threadCompactStart: 6
+        case .threadTurnsList: 7
+        case .threadRead: 8
+        case .turnStart: 9
+        case .turnSteer: 10
+        case .turnInterrupt: 11
+        case .reviewStart: 12
+        case .modelList: 13
+        case .collaborationModeList: 14
+        case .skillsList: 15
+        case .appList: 16
+        case .pluginList: 17
+        case .hooksList: 18
+        case .mcpServerStatusList: 19
+        case .mcpServerOauthLogin: 20
+        case .mcpServerReload: 21
+        case .accountRead: 22
+        case .accountRateLimitsRead: 23
+        case .accountLoginStart: 24
+        case .accountLoginCancel: 25
+        case .configRead: 26
+        case .fuzzyFileSearch: 27
+        case .queueAdd: 28
+        case .queueList: 29
+        case .queueDelete: 30
+        case .backgroundTerminalsList: 31
+        case .backgroundTerminalsTerminate: 32
+        case .backgroundTerminalsClean: 33
+        case .goalSet: 34
+        case .goalGet: 35
+        case .goalClear: 36
+        case .memoryModeSet: 37
+        case .memoryStatus: 38
+        }
+    }
+
+    @Test func everyCaseHasExactlyOneSample() {
+        #expect(CodexMethod.allSamples.map(Self.sampleIndex) == Array(0..<39))
     }
 
     @Test func noMethodNameIsOutsideTheReviewedList() {
@@ -116,7 +186,7 @@ struct CodexMethodTests {
 
     @Test func inputsEncodeEveryKind() {
         let input: [CodexInput] = [.text("a"), .localImage(path: "/i.png"), .skill(name: "s", path: "/s"), .mention(name: "m", path: "/m")]
-        #expect(CodexMethod.turnSteer(threadId: "t", expectedTurnId: "u", input: input).params() == [
+        #expect(CodexMethod.turnSteer(threadId: "t", expectedTurnId: "u", input: input, clientId: nil).params() == [
             "threadId": "t", "expectedTurnId": "u",
             "input": [
                 ["type": "text", "text": "a", "text_elements": []], ["type": "localImage", "path": "/i.png"],

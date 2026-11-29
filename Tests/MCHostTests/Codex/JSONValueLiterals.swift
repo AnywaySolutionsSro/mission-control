@@ -1,9 +1,10 @@
 import Foundation
 import MCProtocol
-@testable import MCHost
 
 /// Literals for `JSONValue`, so tests write protocol lines as Swift literals:
 /// `["id": 0, "result": ["decision": "accept"]]`. Test-only: Sources build values by case.
+/// F3 owns the shared copy (`Support/JSONValue+Literals.swift`); this one is deleted when F3
+/// merges. No nil literal, so nothing here depends on one.
 extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral,
     ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral,
     ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral
@@ -15,19 +16,5 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral,
     public init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
     public init(dictionaryLiteral elements: (String, JSONValue)...) {
         self = .object(Dictionary(elements, uniquingKeysWith: { _, last in last }))
-    }
-}
-
-/// Reads the Codex wire fixtures in `Fixtures/agentscript/codex/`.
-enum CodexFixture {
-    static func lines(_ name: String) throws -> [Data] {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/agentscript/codex/\(name).jsonl")
-        let data = try Data(contentsOf: url)
-        return data.split(separator: UInt8(ascii: "\n")).map { Data($0) }
-    }
-
-    static func messages(_ name: String) throws -> [JSONRPCMessage] {
-        try lines(name).compactMap { JSONRPCMessage.decode($0) }
     }
 }

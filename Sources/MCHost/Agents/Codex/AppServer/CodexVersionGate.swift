@@ -4,9 +4,8 @@ import Foundation
 /// between minors. `codex --version` is checked by the inventory, and `initialize`'s
 /// `userAgent` again for every process, since the binary can change under a running app.
 enum CodexVersionGate {
+    /// The one supported `major.minor`.
     static let supported = "0.172"
-    static let supportedMajor = 0
-    static let supportedMinor = 172
 
     /// `codex-cli 0.172.3` passes; another minor, or no version at all, does not.
     static func check(versionOutput: String) -> Result<AgentVersion, AgentFailure> {
@@ -31,7 +30,7 @@ enum CodexVersionGate {
     }
 
     private static func isSupported(_ version: AgentVersion) -> Bool {
-        version.major == supportedMajor && version.minor == supportedMinor
+        "\(version.major).\(version.minor)" == supported
     }
 }
 
