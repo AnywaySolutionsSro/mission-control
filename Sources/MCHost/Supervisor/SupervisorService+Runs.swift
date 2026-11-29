@@ -327,8 +327,9 @@ extension SupervisorService {
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
-        // Switching scheduled ideas off stops a scheduled run before its next request.
-        if run.origin == .scheduled, !config.scheduledIdeas { return "scheduled ideas were switched off" }
+        // Switching scheduled ideas or briefings off stops such a run before its next request.
+        if run.origin == .scheduled, run.kind == .ideas, !config.scheduledIdeas { return "scheduled ideas were switched off" }
+        if run.kind == .briefing, !config.briefings.enabled { return "briefings were switched off" }
         if let until = backoffUntil, clock() < until { return "the API is rate limited" }
         let inputs = await budgetInputs()
         guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }

@@ -482,7 +482,8 @@ import Testing
         #expect(offered(ToolContext(kind: .chat, allowsProposals: true)) == names)
         #expect(offered(ToolContext(kind: .chat, allowsPanelProposals: true)) == names)
         for kind in SupervisorRunKind.allCases where kind != .chat {
-            #expect(offered(fullContext(kind)).isEmpty)
+            // A briefing reads what needs the user, and nothing else of this group.
+            #expect(offered(fullContext(kind)) == (kind == .briefing ? [FollowTools.attention] : []))
         }
         #expect(FollowTools.group.guidance == "Before you call work reviewed or ready, read `session_checks` and `ship_readiness`. "
             + "They are the host's facts; a session's own claim is not.")

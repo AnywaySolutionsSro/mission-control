@@ -487,6 +487,17 @@ A goal on the board has a **Follow** switch. While a goal is followed and active
 - **What it is told next.** Whatever happened to a followed goal since its last answer (including cards you accepted or dismissed) is told to it with your next message in the Thread, once. For a goal of no project, that is the supervisor panel; such a goal never speaks up by itself.
 - **Turn it off.** Switch **Follow** off, or mark the goal paused, done or dropped. Its row leaves Suggestions and the supervisor stops watching it.
 
+### Briefings
+
+Once a day the supervisor can sum up the work you follow in a few plain sentences: what finished, what waits on you, what is stuck and what is next for each goal you follow. It is off until you turn on **Write a daily briefing** in **Settings › Supervisor › Briefings**, on the Studio.
+
+- **When.** The first time Octopod is open (a Mac connected to the Studio) after the hour in **From**, 08:00 by default. On the day in **Weekly on**, Monday by default, the briefing covers the week instead, and there is no daily one that day. A day Octopod is not open has no briefing, and the next one does not make up for it.
+- **What you see.** One row in Home's **Suggestions**: **Briefing**, "Today's briefing" or "This week's briefing", with the sentences as its detail. The newest briefing replaces the last one. The row has no button. Nothing takes focus, no panel opens and no sound plays. Nothing is added to any Thread, and it proposes nothing.
+- **What it reads.** What needs you, the board, the sessions, its own budget, and the commits of the followed goals' projects since the last briefing. It never reads a project's files.
+- **What it costs.** At most $0.50 of the API key each, one a day: at most $15.50 a month. Past the warning, or with the supervisor off or without a key, there is none.
+- **Dismiss, snooze, mute.** Dismissing today's row ends it for today. Snoozing it, or **Don't suggest this again**, also stops the next briefings while it lasts, so nothing is spent.
+- **You come first.** If you send a message in a Thread or the supervisor panel while it writes the briefing, it stops. That day has no briefing.
+
 ## The project logo
 
 The **Logo** card sets the image shown wherever the project appears:

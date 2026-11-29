@@ -63,6 +63,8 @@ extension SupervisorService {
             return [.error(HostErrorText.storeFailure)]
         }
         guard !busy.contains(Self.globalKey) else { return [.error("the supervisor is still answering")] }
+        // A briefing gives way to the user's message.
+        await yieldBriefing()
         // From here to the launch nothing suspends but the refusal check itself.
         if let refusal = await refusal(path: Self.globalKey, origin: .onDemand) { return [.error(refusal)] }
         let message = ThreadMessage(

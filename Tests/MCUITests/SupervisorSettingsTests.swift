@@ -98,12 +98,19 @@ struct SupervisorSettingsTests {
         host.draft?.supervisor.hardStopUSD = 250
         let page = SupervisorSettingsPage(host: host, key: key, budget: Budgets.active)
             .padding(Metrics.xxl)
-            .frame(width: 600, height: 1_000, alignment: .top)
+            .frame(width: 600, height: 1_240, alignment: .top)
             .background { Backdrop(isWaiting: false) }
             .environment(\.locale, fixedLocale)
             .environment(\.timeZone, fixedZone)
-        assertAppearances(of: page, size: CGSize(width: 600, height: 1_000), named: "settings-supervisor-page")
+        assertAppearances(of: page, size: CGSize(width: 600, height: 1_240), named: "settings-supervisor-page")
         await shell.shutdown()
+    }
+
+    @Test func theBriefingsCardNamesTheHourAndTheWeekday() {
+        #expect(SupervisorBriefingsCard.hour(8) == "08:00" && SupervisorBriefingsCard.hour(23) == "23:00")
+        #expect((1...7).map(SupervisorBriefingsCard.weekday) == SupervisorBriefingsCard.weekdays)
+        #expect(SupervisorBriefingsCard.weekday(2) == "Monday")
+        #expect(SupervisorBriefingsCard.weekday(0) == "Day 0" && SupervisorBriefingsCard.weekday(9) == "Day 9")
     }
 
     @Test func aLaptopSaysTheStudioHoldsTheKey() async throws {

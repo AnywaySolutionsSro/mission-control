@@ -82,6 +82,10 @@ public actor SupervisorService {
     /// The wake running for each project, and the wakes that gave way to a typed message.
     var wakeRuns: [String: UUID] = [:]
     var yieldedWakes: Set<UUID> = []
+    /// The briefing running, and the briefings that gave way to a typed message
+    /// (`SupervisorService+Briefing`).
+    var briefingRun: UUID?
+    var yieldedBriefings: Set<UUID> = []
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -373,8 +377,9 @@ public actor SupervisorService {
         } catch {
             return [.error(HostErrorText.storeFailure)]
         }
-        // A wake gives way: the user's message is never refused because of one.
+        // A wake gives way: the user's message is never refused because of one. So does a briefing.
         await yieldWake(path)
+        await yieldBriefing()
         // From here to the launch nothing suspends: no other run can start in between.
         if let refusal = await refusal(path: path, origin: .onDemand) { return [.error(refusal)] }
         let message = ThreadMessage(id: UUID(), projectPath: path, role: .user, body: text, at: clock(), ideaId: ideaId)

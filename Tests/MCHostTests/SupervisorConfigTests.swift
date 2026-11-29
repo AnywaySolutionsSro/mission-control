@@ -36,12 +36,31 @@ import Testing
         }
     }
 
+    @Test func briefingsAreOffUntilTurnedOnAndTheirTimesAreChecked() throws {
+        #expect(SupervisorConfig.standard.briefings == .standard && !BriefingConfig.standard.enabled)
+        let partial = #"{"enabled":true,"briefings":{"enabled":true,"dailyHour":7}}"#
+        let config = try JSONDecoder().decode(SupervisorConfig.self, from: Data(partial.utf8))
+        #expect(config.briefings == BriefingConfig(enabled: true, dailyHour: 7, weeklyDay: 2))
+        #expect(try JSONDecoder().decode(BriefingConfig.self, from: Data("{}".utf8)) == .standard)
+        #expect(SupervisorBudgetConfig(config).briefings == config.briefings)
+        var bad = SupervisorConfig.standard
+        bad.briefings.dailyHour = 24
+        #expect(bad.problem == "The briefing hour must be from 0 to 23.")
+        bad.briefings = BriefingConfig(enabled: false, dailyHour: 8, weeklyDay: 0)
+        #expect(bad.problem == "The weekly briefing's day must be a day of the week.")
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(BriefingConfig.self, from: Data(#"{"dailyHour":"8"}"#.utf8))
+        }
+    }
+
     @Test func theConfigRoundTripsThroughTheFile() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mc-sup-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("config.json")
-        let supervisor = SupervisorConfig(enabled: true, monthlyCapUSD: 150, warnUSD: 100, hardStopUSD: 140, billingDay: 28)
+        let supervisor = SupervisorConfig(
+            enabled: true, monthlyCapUSD: 150, warnUSD: 100, hardStopUSD: 140, billingDay: 28,
+            briefings: BriefingConfig(enabled: true, dailyHour: 9, weeklyDay: 6))
         let config = HostConfig(projectRoots: ["~/code"], ntfy: Self.ntfy, claudePath: "/c", tmuxPath: "/t", supervisor: supervisor)
         try config.save(to: url)
         #expect(try HostConfig.load(from: url).supervisor == supervisor)
