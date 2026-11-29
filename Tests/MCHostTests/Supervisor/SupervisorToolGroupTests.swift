@@ -30,7 +30,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "suggestions", "doctor",
-            "memory",
+            "plan", "memory",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
@@ -81,7 +81,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance)
             + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, GitProposalTools.group.guidance,
-               SuggestionTools.group.guidance, MemoryTools.group.guidance])
+               SuggestionTools.group.guidance, PlanTools.group.guidance, MemoryTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }
