@@ -36,7 +36,7 @@ extension HostEngine {
             return await cancelLogin(agent, lifecycle)
         case .openSignInTerminal(let agent, _):
             return await handleOpenSignInTerminal(agent, lifecycle)
-        case .updateAgent(let agent, let facts):
+        case .updateAgent(let agent, let facts, _):
             return await updateAgent(agent, facts: facts, lifecycle)
         default:
             return []

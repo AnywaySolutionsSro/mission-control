@@ -74,7 +74,7 @@ extension HostEngine {
         do {
             let diff = try await review.fileDiff(
                 sessionId: session.id, root: reviewRoot(of: session), path: path, base: base,
-                startCommit: reviewStarts.commit(for: session.id), reader: ReviewFileReader())
+                startCommit: reviewStarts.commit(for: session.id), reader: ReviewFileReader(home: projectHome))
             let message = ServerMessage.fileDiff(diff)
             guard Self.fits(message) else {
                 return .fileDiff(FileDiff(sessionId: session.id, path: path, base: base, hunks: [], tooLarge: true))
@@ -86,10 +86,10 @@ extension HostEngine {
     }
 
     private func fileChunk(_ session: SessionInfo, path: String, startLine: Int) async -> ServerMessage {
-        let (id, root) = (session.id, reviewRoot(of: session))
+        let (id, root, home) = (session.id, reviewRoot(of: session), projectHome)
         // `chunkBytes` of sanitized text at most doubles when JSON-escaped, so a chunk fits.
         let chunk = await reviewReads.run {
-            ReviewFileReader().chunk(sessionId: id, root: root, path: path, startLine: startLine)
+            ReviewFileReader(home: home).chunk(sessionId: id, root: root, path: path, startLine: startLine)
         }
         return .fileChunk(chunk ?? FileChunk(
             sessionId: id, path: path, startLine: max(startLine, 1), lines: [], totalLines: 0, byteSize: 0,

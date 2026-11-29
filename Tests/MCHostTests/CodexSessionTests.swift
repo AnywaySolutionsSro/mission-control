@@ -46,7 +46,7 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             let engine = HostEngine(
                 store: h.store, rules: .init(home: HostEngine.noHome), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake"),
                 notifier: nil, paths: h.paths, config: h.config, hookBinary: URL(fileURLWithPath: "/a\nb"),
-                clock: { Date() }, gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: h.paths.root), review: .none)
+                clock: { Date() }, gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: h.paths.root), review: ChangeReview.none, agentEnvironment: { [:] })
             #expect(await engine.handle(
                 .startSession(projectPath: h.projectPath, prompt: nil, agent: .codex)) == [.error("could not start session")])
             let stored = try h.store.sessions()

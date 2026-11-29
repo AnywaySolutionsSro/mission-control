@@ -18,14 +18,21 @@ public enum ConnectionPresence: Equatable, Sendable {
 /// verifies against that connection's enrolled key, was made within `maxAge` (and not more
 /// than `maxSkew` in the future), and was never seen before. A remote connection without an
 /// enrolled key cannot make sensitive requests at all.
+///
+/// "Never seen before" holds across host restarts when the gate has a `ledger` (the store's
+/// `spent_presence`, `Store.spendPresence`): a proof is accepted only once the ledger has
+/// recorded it, and one the ledger cannot record is refused.
 struct PresenceGate {
+    /// Records a used proof by the message it signed and when; false when it was used
+    /// before, or too many are kept. Throws when it cannot record it.
+    typealias Ledger = @Sendable (_ message: Data, _ signedAt: Date, _ now: Date) throws -> Bool
     static let maxAge: TimeInterval = 120
     static let maxSkew: TimeInterval = 30
     /// Proofs remembered against replay (they expire with `maxAge` anyway).
     static let maxSpent = 1_024
 
     enum Refusal: Error, Equatable {
-        case notEnrolled, missing, stale, invalid, replayed
+        case notEnrolled, missing, stale, invalid, replayed, unrecorded
 
         var message: String {
             switch self {
@@ -35,11 +42,26 @@ struct PresenceGate {
             case .stale: "Not done: the confirmation expired. Try again."
             case .invalid: "Not done: the confirmation did not match this request."
             case .replayed: "Not done: that confirmation was already used."
+            case .unrecorded: "Not done: the Studio could not record the confirmation. Try again."
             }
         }
     }
 
     private var spent: [Data: Date] = [:]
+    /// Where used proofs are kept across restarts; nil: in memory only.
+    let ledger: Ledger?
+
+    init(ledger: Ledger? = nil) {
+        self.ledger = ledger
+    }
+
+    /// The gate of a host whose used proofs the store keeps (`Store.spendPresence`).
+    static func kept(in store: Store) -> PresenceGate {
+        PresenceGate { message, signedAt, now in
+            try store.spendPresence(
+                message, signedAt: signedAt, forgetBefore: now.addingTimeInterval(-(maxAge + maxSkew)), limit: maxSpent)
+        }
+    }
 
     mutating func check(
         _ proof: PresenceProof?, for statement: PresenceStatement, from connection: ConnectionPresence, now: Date
@@ -60,6 +82,13 @@ struct PresenceGate {
         let message = statement.message(signedAt: proof.signedAt)
         spent = spent.filter { now.timeIntervalSince($0.value) <= Self.maxAge + Self.maxSkew }
         guard spent[message] == nil, spent.count < Self.maxSpent else { return .replayed }
+        if let ledger {
+            do {
+                guard try ledger(message, proof.signedAt, now) else { return .replayed }
+            } catch {
+                return .unrecorded
+            }
+        }
         spent[message] = proof.signedAt
         return nil
     }

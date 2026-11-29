@@ -14,6 +14,8 @@ extension HostEngine {
         if let refusal = notesRefusal(message, client: client) ?? presenceRefusal(message, client: client) {
             return [refusal] + stillPending(message)
         }
+        // A laptop's input that would wake a wide-mode session needs the user once (`HostEngine+Wake`).
+        if let refusal = wakeRefusal(message, client: client) { return [refusal] }
         switch message {
         case .hello:
             return []
@@ -52,8 +54,10 @@ extension HostEngine {
             return await retire(sessionId)
         case .answerTrustPrompt(let sessionId, let trust, _):
             return await answerTrustPrompt(sessionId, trust: trust)
-        case .resumeSession(let sessionId):
+        case .resumeSession(let sessionId, _):
             return await resumeInterrupted(sessionId)
+        case .wakeSession(let sessionId, _):
+            return await wakeSession(sessionId)
         case .listProjects:
             return [.projects(scanProjects())]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
@@ -86,8 +90,11 @@ extension HostEngine {
         case .beginLogin(let agent, let proof), .openSignInTerminal(let agent, let proof):
             if let refused = refuseSignIn(agent, proof: proof, client: client) { return refused }
             return await handleLifecycle(message)
+        case .updateAgent(let agent, let facts, let proof):
+            if let refused = refuseUpdate(agent, facts: facts, proof: proof, client: client) { return refused }
+            return await handleLifecycle(message)
         case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation,
-             .submitLoginCode, .cancelLogin, .updateAgent:
+             .submitLoginCode, .cancelLogin:
             return await handleLifecycle(message)
         case .gitStatus(let target):
             return await gitStatus(target)

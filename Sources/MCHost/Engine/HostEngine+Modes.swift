@@ -69,7 +69,8 @@ extension HostEngine {
     private func restartInBypass(_ session: SessionInfo, because reason: String) async throws(ModeFailure) {
         guard session.status != .working, session.status != .waitingOnMe else { throw .refused(Self.notBetweenTurns) }
         log("host: session \(session.id) starts again to enter bypass (\(reason))")
-        await stopAgent(of: session.id)
+        // An agent whose stop is not proven may run on in its old mode: nothing is stored.
+        guard await stopAgent(of: session.id) else { throw .agent(.refused(Self.notStoppedCode)) }
         do throws(AgentFailure) {
             _ = try await ensureRunning(session.with(permissionMode: .bypass))
         } catch {

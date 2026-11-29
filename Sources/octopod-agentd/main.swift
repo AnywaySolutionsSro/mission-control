@@ -5,4 +5,4 @@ import MCHost
 
 // A host that hangs up must end a write with an error, not the broker with a signal.
 signal(SIGPIPE, SIG_IGN)
-exit(BrokerMain.run(CommandLine.arguments))
+exit(BrokerMain.run(CommandLine.arguments, system: .live))

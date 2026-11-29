@@ -95,7 +95,7 @@ public enum BrokerMain {
 
     /// Runs the program and returns its exit status (`BrokerStatus`). It blocks the calling
     /// thread until the agent has exited.
-    public static func run(_ argv: [String], system: BrokerSystem = .live) -> Int32 {
+    public static func run(_ argv: [String], system: BrokerSystem) -> Int32 {
         guard let arguments = try? BrokerArguments.parse(argv) else { return BrokerStatus.usage }
         if arguments.detach { return launch(arguments, system: system) }
         let status = Status()

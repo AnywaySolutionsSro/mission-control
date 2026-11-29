@@ -216,6 +216,42 @@ import Testing
     }
 
     @Test func theFinalMetaIsTriedTenMoreTimesAndTheJournalStaysTheTruth() async throws {
+        let b = try BrokerFixture()
+        #expect(await eventually { b.meta?.agent == ScriptedAgent.identity })
+        let (host, _) = try await b.attachHost(afterSeq: nil)
+        try b.blockMeta()
+        b.agent.exit(0)
+        #expect(await eventually { await b.broker.hasExit })
+        #expect(await b.ticksUntilTheEnd() == 10)
+        #expect(await b.runResult == BrokerStatus.ok)
+        // The file on disk is the one that named the agent; the journal has the exit and the host was told.
+        #expect(b.meta?.final == false)
+        #expect(await host.next(1).first?.isExit == true)
+        #expect(JournalReader.read(directory: b.folder, limits: .init())?.exit?.status == 0)
+        b.cleanUp()
+    }
+
+    /// Z0 M-2: no host attaches to an agent that `meta.json` does not name, so a broker that
+    /// dies in between leaves an agent nothing was given; one that cannot name it stops it.
+    @Test func anAgentThatCannotBeNamedIsStoppedBeforeAnyHostHasIt() async throws {
+        let agent = ScriptedAgent()
+        agent.holdIdentity()
+        let b = try BrokerFixture(agent: agent)
+        #expect(await eventually { agent.startCalls == 1 })
+        try b.blockMeta()
+        let waiting = Task { await b.broker.ready() }
+        agent.releaseIdentity()
+        // Ten more tries to name it, then ten for the final file, which is blocked too.
+        #expect(await b.ticksUntilTheEnd() == 20)
+        #expect(await waiting.value == BrokerStatus.unusable)
+        #expect(await b.runResult == BrokerStatus.unusable)
+        #expect(agent.stops == [.zero])
+        #expect(b.meta?.agent == nil)
+        #expect(JournalReader.read(directory: b.folder, limits: .init())?.exit?.reason == .requested)
+        b.cleanUp()
+    }
+
+    @Test func anAgentStoppedWhileItIsBeingNamedIsNotNamed() async throws {
         let agent = ScriptedAgent()
         agent.holdIdentity()
         let b = try BrokerFixture(agent: agent)
@@ -223,15 +259,11 @@ import Testing
         try b.blockMeta()
         agent.releaseIdentity()
         #expect(await b.clock.waitForSleepers())
-        let (host, _) = try await b.attachHost(afterSeq: nil)
-        b.agent.exit(0)
-        #expect(await eventually { await b.broker.hasExit })
-        #expect(await b.ticksUntilTheEnd() == 10)
-        #expect(await b.runResult == BrokerStatus.ok)
-        // The file on disk is the first one; the journal has the exit and the host was told.
-        #expect(b.meta?.final == false)
-        #expect(await host.next(1).first?.isExit == true)
-        #expect(JournalReader.read(directory: b.folder, limits: .init())?.exit?.status == 0)
+        await b.broker.terminate()
+        // One tick ends the naming; ten more are the final file's.
+        #expect(await b.ticksUntilTheEnd() == 11)
+        #expect(await b.runResult == BrokerStatus.unusable)
+        #expect(agent.stops == [.seconds(5), .zero])
         b.cleanUp()
     }
 

@@ -147,6 +147,7 @@ extension HostEngine {
             buildFolderProjects: settings.buildFolderProjects)
         scanner.storeCreatedAt = OwnedCaches.birthTime(of: paths.database.path)
         scanner.restoredPaths = Set(cleanups().filter { $0.outcome == .restored }.map(\.path))
+        scanner.setAside = (try? store.setAsideSessions()) ?? []
         return scanner
     }
 

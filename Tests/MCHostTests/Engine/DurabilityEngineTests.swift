@@ -156,17 +156,26 @@ struct DurabilityEngineTests {
         #expect(await rig.timelineIds(id, on: second).last == LiveTimeline.noticePrefix + "1")
     }
 
-    @Test func aJournalThatCannotBeReadStillEndsTheSession() async throws {
+    @Test func aJournalThatCannotBeReadStillEndsTheSessionAndKeepsItsFolder() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }
         let first = try await rig.host()
         let id = try await rig.startSession(on: first)
         rig.agents.prepare = { $0.startFailure = .launchFailed("broker") }
         rig.brokers.entries = [.dead(sessionId: id, meta: nil, replay: nil, agentAlive: nil)]
-        _ = try await rig.host()
+        let second = try await rig.host()
         #expect(rig.status(id) == .interrupted)
         #expect(rig.lines.contains("reading the journal of session \(id) failed"))
+        // What only the journal holds is not deleted unread: the next start reads it first.
+        #expect(rig.brokers.removed.isEmpty)
+        #expect(await second.engine.isUnreachable(id))
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready)]
+            stub.endsAfterReplay = true
+        }
+        #expect(await second.engine.handle(.resumeSession(sessionId: id)) == [])
         #expect(rig.brokers.removed == [id])
+        #expect(rig.brokers.transports.map(\.use).suffix(2) == [.attach, .launch])
     }
 
     @Test func aLiveBrokerIsNeverReaped() async throws {

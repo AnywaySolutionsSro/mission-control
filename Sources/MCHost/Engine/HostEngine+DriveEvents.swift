@@ -48,10 +48,10 @@ extension HostEngine {
             guard drive.driven.contains(sessionId) else { return }
             noteOutput(event, of: sessionId)
             return await feedTimeline(event, of: sessionId)
-        case .exited:
+        case .exited(let exit):
             // Asked before the row is read: the answer may take a suspension, and nothing
             // read before it may be stored after it.
-            guard await !lostContact(sessionId) else { return }
+            guard await !lostContact(sessionId, exit: exit) else { return }
         default:
             break
         }

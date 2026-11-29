@@ -14,17 +14,25 @@ extension HostEngine {
     /// on the Studio (spec §17.4), ending agents that run without Octopod, and applying or
     /// undoing a doctor's config change. A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
-    /// test's content.
-    func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
+    /// test's content. Throws when the store cannot say whether a request needs a proof: the
+    /// caller refuses it rather than let it through without one.
+    func presenceStatement(for message: ClientMessage) throws -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
             // An allow "for this session" adds a rule the agent then applies by itself: it
             // needs a proof even for a request the rules merely do not cover.
-            guard let record = (try? store.pendingDecisions())?.first(where: { $0.id == id }),
+            guard let record = try store.pendingDecisions().first(where: { $0.id == id }),
                   record.question == nil, record.ruleReason != Self.undecidedReason || scope == .session
             else { return nil }
             // The proof is for this approval as asked: its scope, its mode and its values.
             return (.approve(record, scope: scope, form: form, switchMode: switchMode), proof)
+        case .resumeSession(let sessionId, let proof), .wakeSession(let sessionId, let proof):
+            // The session's own mode is what the resumed agent runs in: one that does more
+            // without asking than `rules` needs the user, as a start in it does.
+            guard let session = try session(sessionId), PermissionMode.rules.isNarrower(than: session.permissionMode) else {
+                return nil
+            }
+            return (.resume(sessionId: sessionId, mode: session.permissionMode), proof)
         case .startSession(let path, _, let mode, _, _, _, _, let proof, _, _):
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
@@ -85,9 +93,18 @@ extension HostEngine {
     }
 
     /// Nil when `message` may be applied for `client`; otherwise the error to answer with.
+    /// A remote request whose need for a proof the store cannot tell is refused.
     func presenceRefusal(_ message: ClientMessage, client: ClientOutbox?) -> ServerMessage? {
-        guard let (statement, proof) = presenceStatement(for: message) else { return nil }
         let connection = client?.presence ?? .local
+        let found: (PresenceStatement, PresenceProof?)?
+        do {
+            found = try presenceStatement(for: message)
+        } catch {
+            guard connection != .local else { return nil }
+            log("host: refused a remote request whose need for presence the store could not tell: \(error)")
+            return .error(HostErrorText.storeFailure)
+        }
+        guard let (statement, proof) = found else { return nil }
         guard let refusal = presence.check(proof, for: statement, from: connection, now: clock()) else { return nil }
         log("host: refused a request that needs presence from a remote client: \(refusal)")
         if case .setSessionMode(let sessionId, _, _) = message {

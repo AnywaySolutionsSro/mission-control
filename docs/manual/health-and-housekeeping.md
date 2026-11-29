@@ -26,7 +26,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 
 - **Scan now** scans straight away. The Studio also scans by itself, at quiet moments: about 10 minutes after the host starts, then every 6 hours, and 5 minutes after a session ends.
 - The headline says how much can be freed safely, and how much disk is free.
-- Each item has a kind (**Worktree**, **Build folder**, **Scratchpad** or **Other**), its size, and, if it isn't safe to remove, why ("a session is using it", "changed in the last day", "git does not ignore it: it may hold source", …).
+- Each item has a kind (**Worktree**, **Build folder**, **Scratchpad**, **Helper folder** or **Other**), its size, and, if it isn't safe to remove, why ("a session is using it", "changed in the last day", "git does not ignore it: it may hold source", …).
 - **Reported only** lists what Octopod measures but never removes: Claude transcripts, Codex sessions, and Octopod's own data.
 
 ![The Housekeeping card](../../Tests/MCUITests/__Snapshots__/DashboardSnapshotTests/dashboardWarning.dashboard-warning-light.png)
@@ -38,6 +38,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 | Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work (and no file git was told not to watch), and its commits are on another branch |
 | Build folder | it is a known build folder (`.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv`), git ignores it, and no session works in that checkout |
 | Scratchpad | an agent's temporary folder, a week old (**Scratchpads after**), with no session in its project |
+| Helper folder | never by itself: it belongs to a session you set aside (see [Sessions](sessions.md#after-the-studio-restarts)), and Octopod could not check it. It goes to the Trash only when you remove it |
 
 ### Clean up
 
