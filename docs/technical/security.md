@@ -92,6 +92,15 @@ Each of these is true of the code today. A change that breaks one is a security 
 - The host folder and everything private in it is 0700 or 0600, checked before use, never loosened.
 - Files are opened with `O_NOFOLLOW` where a link could be planted.
 - The host never modifies the user's agent configuration under `~/.claude` or `~/.codex`. It reads transcripts and rollouts there.
+- The supervisor's doctor reads agent configuration (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, a project's `.claude/` and `.mcp.json`, hook scripts) for the model, and only through `AgentConfigRoots` and `ConfigRedactor` (`Sources/MCHost/Doctor/`):
+  - a config file is shown as an outline whose values come from a per-target allowlist. No allowlist holds an environment, a header, an argument, a URL or a credential helper. A permission rule shows its tool and first word only, and the status line's command its first word;
+  - the commands of hooks and MCP servers are on the allowlist and are free text. They, hook scripts and the project's ordinary files pass a filter that redacts what is shaped like a secret (see Known gaps);
+  - a project's `.mcp.json`, and every file below its `.claude` that is not a script or Markdown, read as a file shows keys and structure only;
+  - a search in a doctor run shows a hit only when the searched text survives redaction, so it cannot confirm a hidden value;
+  - `~/.codex/auth.json`, `~/.claude/.credentials.json`, keychains, any name holding `auth`, `credential`, `token` or `secret`, anything `SensitiveNames` refuses and anything outside the home and the attached project are never opened, by the path as written and by where it leads;
+  - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it. It and the shells' startup files are never read as hook scripts;
+  - the home folder is given to `SupervisorService` by `HostRuntime`; nothing in the supervisor looks one up;
+  - nothing is written and no hook is run. See [supervisor.md](supervisor.md#doctor-tools).
 - The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
 
 ### The network
@@ -111,11 +120,14 @@ The working agreement asks for security first. When a change touches any of thes
 - `PhoneScope` and `PhoneTokenSigner`;
 - `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
+- `AgentConfigRoots`, `ConfigTarget.shownKeyPaths`, `ConfigRedactor`, `TomlOutline` and `HookCatalog.readableScript` (what of the agents' config reaches the model);
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
 
 ## Known gaps
 
+- **Redaction by shape.** The doctor's second filter (`ConfigRedactor.redactLine`) guesses. What is shown as free text depends on it alone: the `command` of a hook and of an MCP server in a config file, a hook script, and an ordinary file of the project read in a doctor run. A secret there under a name the filter does not know, and with no known shape (a short password as a plain argument, for example), is sent to the model as it is. Other config values do not depend on it: environments, headers and arguments are never shown, permission rules and the status line show their first word, and agent config read as a file shows keys only.
+- **Project paths.** The outline of `~/.codex/config.toml` keeps table headers, so the paths of the projects Codex trusts reach the model.
 - **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
 - **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
 
