@@ -149,6 +149,11 @@ import Testing
         try nav.write("cr-only.txt", "one\rneedle\rthree")
         #expect(nav.files.search("needle", in: "crlf.txt", maxBytes: 1 << 20, maxMatches: 50).matches
             == ["crlf.txt:2: the needle here", "crlf.txt:3: last needle"])
+        // `read_file` numbers lines the same way, so a hit's line is the line read.
+        #expect(try nav.files.readFile("crlf.txt", offset: 2, limit: 1).get() == "     2\tthe needle here")
+        #expect(try nav.files.readFile("crlf.txt", offset: nil, limit: nil).get()
+            == "     1\tfirst\n     2\tthe needle here\n     3\tlast needle\n     4\t")
+        #expect(try nav.files.readFile("cr-only.txt", offset: 2, limit: nil).get() == "(no lines at offset 2; the file has 1)")
         // Without a newline byte the file is one line.
         #expect(nav.files.search("needle", in: "cr-only.txt", maxBytes: 1 << 20, maxMatches: 50).matches == ["cr-only.txt:1: one needle three"])
     }

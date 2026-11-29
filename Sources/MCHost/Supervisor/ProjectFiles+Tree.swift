@@ -241,8 +241,12 @@ extension ProjectFiles {
                 if isShown { tree.lines.append(name + "/") }
                 render(enter(child, in: directory, walk: &walk), level: level + 1, of: levels, walk: &walk, into: &tree)
             } else if isShown {
+                // "+" only when this folder's own count was cut short, or it was not read.
+                let wasCut = walk.cut
+                walk.cut = false
                 let count = children(of: enter(child, in: directory, walk: &walk), walk: &walk).count
                 tree.lines.append(name + "/ (\(count)\(walk.cut ? "+" : ""))")
+                walk.cut = walk.cut || wasCut
             }
         }
     }

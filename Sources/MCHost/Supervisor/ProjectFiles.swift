@@ -69,6 +69,7 @@ struct ProjectFiles: Sendable {
     // MARK: - Tools
 
     /// Lines `offset...` (1-based) of a file, numbered, at most `limit` lines and 32 KiB.
+    /// Lines end at the newline byte, as in `search`, so a hit's line number is this one's.
     func readFile(_ path: String, offset: Int?, limit: Int?) -> Result<String, Failure> {
         let first = offset ?? 1
         let count = min(limit ?? Self.maxLines, Self.maxLines)
@@ -79,9 +80,9 @@ struct ProjectFiles: Sendable {
         case .failure(let failure): return .failure(failure)
         }
         guard !data.contains(0) else { return .failure(.binary) }
-        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = data.split(separator: LiteralMatcher.newline, omittingEmptySubsequences: false)
         let numbered = lines.enumerated().dropFirst(first - 1).prefix(count)
-            .map { String(format: "%6d\t", $0.offset + 1) + $0.element }
+            .map { String(format: "%6d\t", $0.offset + 1) + String(decoding: $0.element, as: UTF8.self) }
         let text = numbered.isEmpty ? "(no lines at offset \(first); the file has \(lines.count))" : numbered.joined(separator: "\n")
         return .success(SupervisorText.clean(text, maxBytes: Self.maxReadBytes))
     }

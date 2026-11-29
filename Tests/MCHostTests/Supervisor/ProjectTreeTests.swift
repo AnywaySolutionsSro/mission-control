@@ -199,7 +199,10 @@ struct NavProject {
         try nav.write("local/needle.txt", "needle\n")
         try nav.write("remote/needle.txt", "needle\n")
         #expect(try nav.files.tree(".", depth: 2).get() == "local/\n  needle.txt\nremote/\n" + ProjectFiles.treeStopped)
-        #expect(try nav.files.tree(".", depth: 1).get() == "local/ (1)\nremote/ (0+)\n" + ProjectFiles.treeStopped)
+        // Only the folder that was skipped has a "+": a count made after it is still exact.
+        try nav.write("z-after/one.txt")
+        #expect(try nav.files.tree(".", depth: 1).get() == "local/ (1)\nremote/ (0+)\nz-after/ (1)\n" + ProjectFiles.treeStopped)
+        try FileManager.default.removeItem(atPath: nav.root + "/z-after")
         #expect(try nav.files.findFiles("needle", in: nil).get() == "local/needle.txt\n" + ProjectFiles.findStopped)
         #expect(nav.files.search("needle", in: nil, maxBytes: 1 << 20, maxMatches: 50) == SearchResult(["local/needle.txt:1: needle"], 7, true))
         #expect(nav.files.tree("remote", depth: 1) == .failure(.network))
