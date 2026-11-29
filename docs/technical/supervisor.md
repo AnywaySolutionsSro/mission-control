@@ -16,6 +16,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `SupervisorAgent` | `SupervisorAgent.swift` | The model loop: a request, the tools it asks for, and again |
 | `AnthropicClient` | `AnthropicClient.swift` | `POST https://api.anthropic.com/v1/messages`, the key in `x-api-key` only |
 | `SupervisorStore` | `SupervisorStore.swift`, `+Global`, `+Starts` | Ledger, summaries, ideas, messages. See [store.md](store.md) |
+| `SupervisorNotesStore` | `SupervisorNotesStore.swift`, `SupervisorService+Notes.swift` | The notes the user saved per project. See [Notes](#notes) |
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
@@ -231,7 +232,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 
 ### Notes in the prompt
 
-`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`). No notes are stored yet, so the block is absent.
+`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. The note lines inside the fence take at most 4 KiB (`SupervisorPrompts.maxNotesBytes`, `notesBody`): when they do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`): summaries, ideas and chats. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. The global thread's runs carry no notes. Where notes come from: [Notes](#notes).
 
 ### Project read tools
 
@@ -400,6 +401,24 @@ A session started from a proposal carries a `StartOrigin` in `startSession`.
 - `HostEngine+Proposals.swift` refuses a second start of the same proposal with "that proposal already started a session".
 - `SupervisorStore+Starts.swift` records the start in `supervisor_proposal_starts`.
 - The idea or message then comes back with `started` set, on every client.
+
+## Notes
+
+Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCHost/Supervisor/SupervisorNotesStore.swift`) keeps them in the host's store, in the `supervisor_notes` table: `id`, `project_path`, `text`, `created_at`, `STRICT`, with an index on (`project_path`, `created_at`).
+
+- **Not a numbered migration.** `SupervisorNotesStore.schema` is `CREATE ... IF NOT EXISTS`, and every method of the store runs it first. The table exists wherever a note is read or written, and it takes no version in `Migrations.all`.
+- **Normalized text.** `SupervisorNotesStore.normalized` is `SupervisorText.line`: control, format and hidden characters removed, every run of whitespace and newlines one space, trimmed, at most `SupervisorNoteLimits.maxBytes` (500) bytes, cut on a character boundary and ending in "…" when cut.
+- **Limits.** A project keeps at most `SupervisorNoteLimits.maxNotes` (20) notes. `add` refuses an empty note (`Failure.empty`), a twenty-first note (`.full`) and a note whose text equals one the project has, ignoring case (`.duplicate`). The count, the duplicate check and the insert run in one transaction. A reused id, or a time outside `validTimes`, is a store error.
+- **Bounded reads.** `notes(projectPath:)` reads the first 20 rows whose `created_at` lies in `validTimes` (from 1970 to `Date.distantFuture`; infinities and anything outside are left out), oldest first, takes at most 501 characters of each text and normalizes it again. A row whose id is not a UUID, or whose text is empty once cleaned, is left out. A table edited by hand cannot give a run more than 20 notes of 500 bytes.
+- **Delete.** `delete(_:projectPath:)` deletes a note only when it belongs to that project.
+
+`SupervisorService+Notes.swift` makes a `SupervisorNotesStore` over the service's `Store` where it needs one:
+
+- `notes(projectPath:)` returns the notes, or none when the store fails (logged). `state(of:)` puts them in `ProjectSupervisorState.notes`, so the page still opens.
+- `storedNotes(projectPath:)` throws instead. Every project run reads its notes with it ([Notes in the prompt](#notes-in-the-prompt)); when they cannot be read, the run fails with "store failure" before any request, rather than going ahead without the user's notes.
+- `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
+
+No client message reaches these methods yet: there is no user-visible behaviour.
 
 ## The global thread
 

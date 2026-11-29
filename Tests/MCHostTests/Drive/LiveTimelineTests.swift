@@ -207,22 +207,25 @@ struct LiveTimelineTests {
     // MARK: Fix round 1
 
     @Test func manySmallDeltasCostLinearTime() {
-        /// The fastest of three runs of `count` one-byte deltas into one stream.
-        func fastest(_ count: Int) -> Duration {
-            (0..<3).map { _ in
-                var live = LiveTimeline()
-                return ContinuousClock().measure {
-                    for index in 0..<count {
-                        _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
-                    }
+        /// One run of `count` one-byte deltas into one stream.
+        func once(_ count: Int) -> Duration {
+            var live = LiveTimeline()
+            return ContinuousClock().measure {
+                for index in 0..<count {
+                    _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
                 }
-            }.min()!
+            }
         }
-        // Linear work doubles with the size; copying the text on every delta quadruples it.
-        let count = 128 << 10
-        let single = fastest(count)
-        let double = fastest(2 * count)
-        #expect(double < single * 3)
+        // 32 Ki against 128 Ki deltas, interleaved and the fastest of five each: linear work
+        // takes about 4 times as long, copying the text on every delta about 16 times. The bound
+        // of 8 leaves room for a busy machine.
+        let count = 32 << 10
+        var single = Duration.seconds(3_600), quadruple = Duration.seconds(3_600)
+        for _ in 0..<5 {
+            single = min(single, once(count))
+            quadruple = min(quadruple, once(4 * count))
+        }
+        #expect(quadruple < single * 8, "\(count) deltas took \(single), \(4 * count) took \(quadruple)")
     }
 
     @Test func aCutBeforeAWideGraphemeClusterIsStillACut() throws {
