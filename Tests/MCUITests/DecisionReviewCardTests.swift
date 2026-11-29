@@ -1,0 +1,228 @@
+import Foundation
+import MCProtocol
+import SnapshotTesting
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// S11: a pending request the supervisor puts in front of the user. The card is the Inbox's
+/// own card for the client's own record; its buttons are the Inbox's intents.
+enum DecisionReviewFixtures {
+    static let session = "s-7f3a"
+
+    static func record(_ n: Int, detail: String = "npm test", ruleReason: String? = "not covered by rules", truncated: Bool = false)
+        -> DecisionRecord {
+        DecisionRecord(
+            id: Fixtures.id(n), sessionId: session, requestId: "r-\(n)", toolName: "Bash", headline: "atelier · Bash: " + detail,
+            detail: detail, status: .pending, decidedBy: nil, reason: nil, createdAt: Fixtures.ago(60), decidedAt: nil,
+            ruleReason: ruleReason, detailTruncated: truncated)
+    }
+
+    static let ordinary = record(1)
+    static let escalated = record(2, detail: "rm -rf ~/Library/Caches/build", ruleReason: "deletes outside the project")
+    static let truncated = record(3, detail: "make all", truncated: true)
+
+    @MainActor static func model(_ pending: [DecisionRecord], sent: SentMessages) -> AppModel {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.onSend = { sent.record($0) }
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: pending)))
+        return model
+    }
+
+    static func proposal(_ id: UUID, _ suggestion: Verdict? = nil, reason: String = "It only runs the tests.")
+        -> DecisionReviewProposalModel {
+        DecisionReviewProposalModel(.reviewDecision(decisionId: id, suggestion: suggestion, reason: reason))!
+    }
+}
+
+@MainActor
+struct DecisionReviewCardTests {
+    typealias F = DecisionReviewFixtures
+    let sent = SentMessages()
+    let scratch = ScratchDefaults()
+    let authenticator = FakeAuthenticator()
+
+    func card(_ model: AppModel, _ record: DecisionRecord, _ suggestion: Verdict? = nil) -> DecisionReviewCard {
+        DecisionReviewCard(model: model, proposal: F.proposal(record.id, suggestion))
+    }
+
+    func resolve(_ model: AppModel, _ record: DecisionRecord, _ status: DecisionStatus, by: DecidedBy? = .user) {
+        let resolved = DecisionRecord(
+            id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: record.toolName,
+            headline: record.headline, detail: record.detail, status: status, decidedBy: by, reason: nil,
+            createdAt: record.createdAt, decidedAt: Fixtures.now, ruleReason: record.ruleReason)
+        model.apply(.event(seq: 9, .decisionResolved(resolved)))
+    }
+
+    @Test func theCardShowsTheClientsOwnRecordInFull() throws {
+        let model = F.model([F.ordinary, F.escalated], sent: sent)
+        let review = card(model, F.escalated, .deny)
+        let inbox = try #require(model.pendingCards.first { $0.id == F.escalated.id })
+        // The Inbox's own model of the client's own record, never anything the action carried.
+        #expect(review.state == .pending(inbox))
+        let inner = review.inner(inbox)
+        #expect(inner.card == inbox)
+        #expect(inner.canDecide == model.canDecide)
+        #expect(!inner.isReplying)
+    }
+
+    @Test func approveAndDenyGoThroughTheInboxIntent() {
+        let model = F.model([F.ordinary, F.record(4)], sent: sent)
+        card(model, F.ordinary, .allow).approve()
+        #expect(sent.all == [.decide(id: F.ordinary.id, verdict: .allow, message: nil)])
+        card(model, F.record(4)).deny()
+        #expect(sent.all.last == .decide(id: F.record(4).id, verdict: .deny, message: nil))
+        #expect(sent.all.count == 2)
+        // Once sent, the card says so and sends nothing more.
+        #expect(card(model, F.ordinary).state == .sending)
+        card(model, F.ordinary).approve()
+        #expect(sent.all.count == 2)
+    }
+
+    @Test func aQueuedAnswerIsOnItsWay() {
+        let model = F.model([F.ordinary], sent: sent)
+        model.apply(.reconnecting(attempt: 1))
+        card(model, F.ordinary).deny()
+        #expect(sent.all.isEmpty)
+        #expect(card(model, F.ordinary).state == .sending)
+        #expect(DecisionReviewCard.sendingText == "Your answer is on its way")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func appLockStillAsksBeforeADangerousApproval() async {
+        let model = F.model([F.escalated], sent: sent)
+        let lock = AppLock(preferences: LockPreferences(defaults: scratch.defaults), authenticator: authenticator)
+        lock.activate()
+        await lock.unlock()
+        #expect(lock.approvalAuth == .dangerous)
+        model.approvalGate = lock
+        authenticator.holds = true
+        card(model, F.escalated, .allow).approve()
+        #expect(await until { authenticator.isPrompting })
+        #expect(sent.all.isEmpty)
+        #expect(authenticator.reasons.last == "approve this request")
+        authenticator.release()
+        #expect(await until { !sent.all.isEmpty })
+        #expect(sent.all == [.decide(id: F.escalated.id, verdict: .allow, message: nil)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRemoteClientsApprovalCarriesItsPresenceProof() async {
+        let model = F.model([F.escalated], sent: sent)
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        card(model, F.escalated).approve()
+        #expect(await until { !sent.all.isEmpty })
+        #expect(signer.signed == [.approve(F.escalated)])
+        guard case .decide(let id, .allow, nil, let proof?, nil, nil, nil) = sent.all.first else {
+            Issue.record("not a signed allow: \(sent.all)")
+            return
+        }
+        #expect(id == F.escalated.id && !proof.signature.isEmpty)
+    }
+
+    @Test func nothingIsPreselectedOrBoundToReturn() throws {
+        let model = F.model([F.ordinary], sent: sent)
+        let review = card(model, F.ordinary, .allow)
+        let inbox = try #require(model.pendingCards.first)
+        let inner = review.inner(inbox)
+        #expect(!inner.isSelected)
+        for intent in [KeyIntent.approvalAllow, .approvalDeny, .reply] {
+            #expect(inner.key(intent) == nil)
+        }
+        _ = review.state
+        #expect(model.selection.decisionId == nil)
+        #expect(sent.all.isEmpty)
+        // The card's own file binds no key and names no default action.
+        let source = try String(contentsOf: Self.sourceURL, encoding: .utf8)
+        for word in ["keyboardShortcut", "defaultAction", ".defaultFocus", "@FocusState", "onKeyPress"] {
+            #expect(!source.contains(word), "the card uses \(word)")
+        }
+    }
+
+    @Test func aDenyOnlyRequestHasNoApproveButton() throws {
+        let model = F.model([F.truncated], sent: sent)
+        let inbox = try #require(model.pendingCards.first)
+        #expect(inbox.hostTruncated)
+        #expect(!model.canApprove(inbox))
+        let review = card(model, F.truncated)
+        review.approve()
+        #expect(sent.all.isEmpty)
+        review.deny()
+        #expect(sent.all == [.decide(id: F.truncated.id, verdict: .deny, message: nil)])
+    }
+
+    @Test func aDecidedRequestRendersAsAlreadyDecided() {
+        let model = F.model([F.ordinary], sent: sent)
+        let review = card(model, F.ordinary, .allow)
+        resolve(model, F.ordinary, .denied)
+        #expect(review.state == .decided("Denied by you"))
+        review.approve()
+        review.deny()
+        #expect(sent.all.count == 0)
+    }
+
+    @Test func everyOutcomeIsNamed() {
+        let record = F.ordinary
+        func outcome(_ status: DecisionStatus, _ by: DecidedBy?) -> String {
+            DecisionReviewCard.outcome(DecisionRecord(
+                id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: record.toolName,
+                headline: record.headline, detail: record.detail, status: status, decidedBy: by, reason: nil,
+                createdAt: record.createdAt, decidedAt: nil))
+        }
+        #expect(outcome(.allowed, .user) == "Approved by you")
+        #expect(outcome(.denied, .phone) == "Denied on your phone")
+        #expect(outcome(.allowed, .rule("read-only\u{202E} tools")) == "Approved by the rule “read-only tools”")
+        #expect(outcome(.denied, nil) == "Denied")
+        #expect(outcome(.expired, nil) == "Expired")
+        #expect(outcome(.pending, nil) == "Still pending")
+        let model = F.model([], sent: sent)
+        #expect(card(model, F.ordinary).state == .gone)
+        #expect(DecisionReviewCard.goneText == "This request is no longer listed")
+    }
+
+    @Test func theSuggestionIsAChipAndTheReasonIsLabelledAsTheSupervisors() {
+        #expect(DecisionReviewCard.suggestion(.allow) == "Supervisor suggests: approve")
+        #expect(DecisionReviewCard.suggestion(.deny) == "Supervisor suggests: deny")
+        #expect(F.proposal(F.ordinary.id).suggestion == nil)
+        // The reason is the supervisor's, cleaned, never the request's own words.
+        let proposal = F.proposal(F.ordinary.id, .deny, reason: "Safe\u{202E} to run")
+        #expect(proposal.reason == "Safe to run")
+        // A suggestion is never an action: suggesting allow sends nothing.
+        _ = card(F.model([F.ordinary], sent: sent), F.ordinary, .allow).state
+        #expect(sent.all.isEmpty)
+    }
+
+    static var sourceURL: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/MCUI/Views/Supervisor/Cards/DecisionReviewCard.swift")
+    }
+}
+
+/// The card pending (with the Inbox's own card inside), deny-only, decided, on its way and gone.
+@MainActor
+@Suite(.serialized, .snapshots(record: .missing))
+struct DecisionReviewCardSnapshotTests {
+    typealias F = DecisionReviewFixtures
+
+    @Test func theCardInEachState() {
+        let model = F.model([F.escalated, F.truncated, F.ordinary, F.record(5)], sent: SentMessages())
+        model.decide(id: F.record(5).id, verdict: .deny)
+        let decided = DecisionRecord(
+            id: F.ordinary.id, sessionId: F.session, requestId: "r-1", toolName: "Bash", headline: F.ordinary.headline,
+            detail: F.ordinary.detail, status: .denied, decidedBy: .user, reason: nil, createdAt: F.ordinary.createdAt,
+            decidedAt: Fixtures.now)
+        model.apply(.event(seq: 5, .decisionResolved(decided)))
+        let view = Canvas(alignment: .top) {
+            VStack(spacing: 12) {
+                DecisionReviewCard(
+                    model: model, proposal: F.proposal(F.escalated.id, .deny, reason: "It deletes the build cache outside the project."))
+                DecisionReviewCard(model: model, proposal: F.proposal(F.truncated.id, reason: "Too long to read here."))
+                DecisionReviewCard(model: model, proposal: F.proposal(F.ordinary.id, .allow))
+                DecisionReviewCard(model: model, proposal: F.proposal(F.record(5).id, .deny, reason: "Not needed."))
+                DecisionReviewCard(model: model, proposal: F.proposal(Fixtures.id(999), reason: ""))
+            }
+            .frame(width: 560)
+        }
+        assertAppearances(of: view, size: CGSize(width: 620, height: 1_000), named: "decision-review")
+    }
+}
