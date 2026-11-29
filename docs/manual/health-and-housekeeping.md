@@ -8,7 +8,7 @@ The Dashboard (⌘4) shows how the Studio and your subscriptions are doing.
 
 ### Usage
 
-Meters for **Claude weekly**, **Claude 5-hour** (when reported), **Fable weekly**, **Codex** (weekly and 5-hour, or "not available"), and the **Supervisor**'s spend against its cap. Each caption says when it resets ("resets in 2d 4h"), or "seen 5m ago", "stale" or "not reported". A meter turns amber at 70 % and red at 90 %.
+Meters for **Claude weekly**, **Claude 5-hour** (when reported), **Fable weekly**, **Codex** (weekly and 5-hour, or "not available"), and the **Supervisor**'s spend against its cap. Each caption says when it resets ("resets in 2d 4h"), or "seen 5m ago", "stale" or "not reported". A meter turns amber at 70 % and red at 90 %. The Claude and Codex meters come from what a running session of that agent last reported: until one has run since the Studio started, they read "not reported" or "not available".
 
 The sidebar has a small usage meter too. Hover it for the numbers.
 

@@ -238,7 +238,8 @@ struct MentionPickerTests {
         #expect(!MentionPicker.isAcceptable(Mention(kind: .agent, name: "bad name", path: nil)))
         #expect(!MentionPicker.isAcceptable(Mention(kind: .skill, name: "ok", path: "x")))
         #expect(!MentionPicker.isAcceptable(Mention(kind: .image, name: "a.png", path: "a.png")))
-        #expect(!MentionPicker.isAcceptable(Mention(kind: .app, name: "app", path: nil)))
+        #expect(MentionPicker.isAcceptable(Mention(kind: .app, name: "linear", path: nil)))
+        #expect(!MentionPicker.isAcceptable(Mention(kind: .app, name: "bad name", path: nil)))
         #expect(!MentionPicker.isAcceptable(Mention(kind: .unknown, name: "x", path: nil)))
         #expect(MentionPicker.isAcceptable(Mention(kind: .skill, name: "lint", path: nil)))
     }

@@ -46,7 +46,8 @@ public struct SessionCatalogStore: Equatable, Sendable {
             models: Array(catalog.models.compactMap(bounded).prefix(Limits.models)),
             // Once each, in the catalog's order: the order ⇧⇥ cycles them.
             modes: catalog.modes.filter { seen.insert($0).inserted },
-            mcp: Array(catalog.mcp.filter { $0.name.utf8.count <= Text.name }.prefix(Limits.mcp)))
+            mcp: Array(catalog.mcp.filter { $0.name.utf8.count <= Text.name }.prefix(Limits.mcp)),
+            apps: Array(catalog.apps.filter { $0.utf8.count <= Text.name }.prefix(Limits.agents)))
     }
 
     /// A command with its texts cut to `Text`; nil when its name is too long to be one

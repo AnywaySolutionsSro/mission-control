@@ -13,7 +13,7 @@ struct ClaudeSessionFilesTests {
     /// A reader that takes `delay` before it reads.
     private static func slow(_ delay: Duration) -> ClaudeFiles {
         ClaudeFiles(
-            images: { mentions, folder in
+            images: { mentions, folder, _ in
                 Thread.sleep(forTimeInterval: ClaudeSession.seconds(delay))
                 return ClaudeAttachments.images(mentions, folder: folder)
             },
@@ -26,7 +26,7 @@ struct ClaudeSessionFilesTests {
     /// A reader that waits for `gate` before it reads: it cannot finish until the test opens it.
     private static func gated(_ gate: BlockingGate) -> ClaudeFiles {
         ClaudeFiles(
-            images: { mentions, folder in
+            images: { mentions, folder, _ in
                 gate.wait()
                 return ClaudeAttachments.images(mentions, folder: folder)
             },

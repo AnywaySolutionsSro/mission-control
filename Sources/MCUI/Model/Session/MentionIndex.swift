@@ -31,7 +31,7 @@ public struct MentionIndex: Equatable, Sendable {
         lhs.version == rhs.version
     }
 
-    /// Agents for Claude, skills for Codex, from the first `SessionCatalogStore.Limits` entries.
+    /// Agents for Claude; skills, then apps for Codex; from the first `SessionCatalogStore.Limits` entries.
     static func mentions(in catalog: SessionCatalog?, agent: AgentKind) -> [Mention] {
         guard let catalog else { return [] }
         var seen: Set<String> = []
@@ -42,9 +42,11 @@ public struct MentionIndex: Equatable, Sendable {
                 Mention(kind: .agent, name: $0, path: nil)
             }
         case .codex:
-            return catalog.commands.prefix(SessionCatalogStore.Limits.commands)
+            let skills = catalog.commands.prefix(SessionCatalogStore.Limits.commands)
                 .filter { $0.source == .skill && kept($0.name) }
                 .map { Mention(kind: .skill, name: $0.name, path: nil) }
+            let apps = catalog.apps.prefix(SessionCatalogStore.Limits.agents).filter(kept).map { Mention(kind: .app, name: $0, path: nil) }
+            return skills + apps
         case .unknown:
             return []
         }

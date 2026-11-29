@@ -8,6 +8,8 @@ import MCProtocol
 extension AppModel {
     static let presenceRefusedMessage = "Not sent: confirming it with Touch ID is required."
     static let startReason = "start a session that does not ask before acting"
+    static let commandReason = "run a command that changes what the agent may do or load"
+    static let modeReason = "let the agent do more without asking"
 
     /// Whether an approval of `record` is signed (and so replaces the app lock's prompt).
     func signsApproval(of record: DecisionRecord) -> Bool {
@@ -55,5 +57,17 @@ extension AppModel {
             return
         }
         sendProven(.start(projectPath: projectPath, mode: mode), reason: Self.startReason, make)
+    }
+
+    /// Sends `runCommand`: signed when the command needs presence (`SessionCommand.needsPresence`),
+    /// as the host checks with the agent's own table.
+    func sendCommand(_ command: SessionCommand, sessionId: String) {
+        guard command.needsPresence else {
+            onSend(.runCommand(sessionId: sessionId, command: command))
+            return
+        }
+        sendProven(.command(sessionId: sessionId, command: command), reason: Self.commandReason) { proof in
+            .runCommand(sessionId: sessionId, command: command, proof: proof)
+        }
     }
 }

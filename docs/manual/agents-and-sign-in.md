@@ -8,7 +8,7 @@ Octopod drives two coding agents on the Studio: **Claude** (Claude Code) and **C
 
 Each agent's card shows:
 
-- whether it is installed: **Installed · vX**, **Not installed**, or **Installed, not answering**;
+- whether it is installed: **Installed · vX**, **Not installed**, **Installed, not answering**, or why Octopod can't use it, for example "Octopod supports Codex 0.172; this Mac has 0.180.0". A Codex Octopod doesn't support can't start or resume a session: New session says the same;
 - its sign-in: **Signed in**, **Signed in · ends in 3d**, **Sign-in ended**, **Signed out** or **Sign-in unknown**;
 - whether an update is available;
 - for Codex, two notes: "Octopod supports Codex 0.172.x; another version opens in a terminal only", and "Trust questions are answered in a terminal".
@@ -36,7 +36,7 @@ Octopod shows only secure (https) sign-in links from the agents' own sites.
 
 ### When a session's sign-in ends
 
-A session whose agent was signed out shows a red banner, "AGENT needs you to sign in": "Its sign-in ended. Sign in again from here; the session picks it up." Press **Sign in**. **Sign in again…** in the composer's agent menu does the same. The Inbox shows a **Login required** card with **Log In…**.
+When one session's agent says its sign-in ended, every session of that agent shows it. A session whose agent was signed out shows a red banner, "AGENT needs you to sign in": "Its sign-in ended. Sign in again from here; the session picks it up." Press **Sign in**. **Sign in again…** in the composer's agent menu does the same. The Inbox shows a **Login required** card with **Log In…**.
 
 Signing in again never loses the conversation.
 
@@ -53,8 +53,8 @@ After **Sign in**: "Finish signing in in the browser. This card updates when the
 
 **Update** on an agent's card updates it on the Studio.
 
-- Claude: "Claude updates itself; this restarts idle sessions on the new build."
-- Codex: "Updates Codex on the host, then resumes its idle sessions."
+- Claude: "Claude updates itself; this restarts idle sessions on the new build." Only sessions whose agent is running are restarted, each between turns; the message says how many, and how many wait for their turn to end.
+- Codex: "Updates Codex on the host, then resumes its idle sessions." It runs only while no Codex session is working, then restarts each running Codex agent ("Codex 0.172.4; restarted 1 running session(s)."). A session whose agent isn't running starts on the new version the next time you write to it.
 
 The card shows **Updating…**, then **Updated** or **Update failed**. Busy sessions keep the old build until you restart them (see [Restart a session to apply an update](sessions.md#restart-a-session-to-apply-an-update)).
 

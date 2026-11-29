@@ -27,8 +27,13 @@ public struct SessionLifecycleModel: Equatable, Sendable {
     /// The host reported this session's lifecycle or the agent's models (a host without
     /// lifecycle support reports neither: the chips stay plain).
     public let isKnown: Bool
+    /// The host applies a model or effort change at once, also while a turn runs (a
+    /// structured session whose catalog lists its models).
+    public var takesChangesMidTurn = false
 
     public var isSwitching: Bool { pending != nil }
+    /// A model or effort can be chosen now.
+    public var canChooseModel: Bool { (isSettled || takesChangesMidTurn) && !isSwitching && !isBusy }
 }
 
 /// The session lifecycle intents: model and effort, restart, resume, sign-in and updates.
@@ -95,8 +100,8 @@ extension AppModel {
     private func changeSelectedSession(_ change: ModelChange) {
         composerMenu = nil
         guard let session = selectedSession, connection == .connected else { return }
-        let current = lifecycle(for: session)
-        guard current.isSettled, !current.isSwitching, !current.isBusy else { return }
+        let current = menuChoices(for: session).lifecycle
+        guard current.canChooseModel else { return }
         guard change.model.map({ $0 != current.model }) ?? true, change.effort.map({ $0 != current.effort }) ?? true
         else { return }
         agents.markSwitching(session.id, change)

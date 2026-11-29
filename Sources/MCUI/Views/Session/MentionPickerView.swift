@@ -197,7 +197,8 @@ struct MentionRowView: View {
         case .file: isFolder(mention) ? "folder" : "doc"
         case .agent: "person.crop.circle"
         case .skill: "sparkles"
-        case .image, .app, .unknown: "at"
+        case .app: "square.grid.2x2"
+        case .image, .unknown: "at"
         }
     }
 
@@ -206,7 +207,8 @@ struct MentionRowView: View {
         case .file: isFolder(mention) ? "Folder" : "File"
         case .agent: "Agent"
         case .skill: "Skill"
-        case .image, .app, .unknown: "Mention"
+        case .app: "App"
+        case .image, .unknown: "Mention"
         }
     }
 }

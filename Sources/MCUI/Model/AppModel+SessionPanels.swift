@@ -31,7 +31,7 @@ extension AppModel {
         }
         panels = known.opening(panel, sessionId: sessionId, requestedAt: asks ? clock() : nil)
         if asks {
-            onSend(.runCommand(sessionId: sessionId, command: panel.runCommand))
+            sendCommand(panel.runCommand, sessionId: sessionId)
         }
     }
 
@@ -49,7 +49,7 @@ extension AppModel {
         case .codex:
             guard connection == .connected else { return }
             panels = panels.with(signIn: McpSignIn(server: server, page: .waiting, sentAt: clock()), sessionId: sessionId)
-            onSend(.runCommand(sessionId: sessionId, command: .mcpLogin(server: server)))
+            sendCommand(.mcpLogin(server: server), sessionId: sessionId)
         case .claude:
             closePanel()
             openInTerminal(sessionId: sessionId)

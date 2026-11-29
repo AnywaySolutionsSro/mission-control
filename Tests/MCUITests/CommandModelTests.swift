@@ -248,8 +248,9 @@ struct CommandModelTests {
         #expect(model.perform(.show(.review, argument: nil), sessionId: Self.id))
         #expect(model.review?.sessionId == Self.id)
         model.closeReview()
-        #expect(!model.perform(.show(.mention, argument: nil), sessionId: Self.id))
-        #expect(model.toast?.message == AppModel.mentionHint)
+        // Mention puts `@` in the composer, where the picker opens on it.
+        #expect(model.perform(.show(.mention, argument: nil), sessionId: Self.id))
+        #expect(model.composerDraft(for: Self.id) == "@")
         #expect(!model.perform(.show(.background, argument: nil), sessionId: Self.id))
         #expect(model.toast?.message == AppModel.backgroundHint)
     }

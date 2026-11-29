@@ -32,7 +32,7 @@ extension AppModel {
         rewind = RewindRequest(
             kind: .files, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
             phase: .checking(since: clock()), baseline: base)
-        onSend(.runCommand(sessionId: sessionId, command: .rewindFiles(itemId: itemId, dryRun: true)))
+        sendCommand(.rewindFiles(itemId: itemId, dryRun: true), sessionId: sessionId)
     }
 
     /// "Rewind conversation to here": asks first ("Everything after it is forgotten").
@@ -62,9 +62,9 @@ extension AppModel {
               request.kind == .files || !Self.isWorking(session) else { return }
         switch request.kind {
         case .files:
-            onSend(.runCommand(sessionId: request.sessionId, command: .rewindFiles(itemId: request.itemId, dryRun: false)))
+            sendCommand(.rewindFiles(itemId: request.itemId, dryRun: false), sessionId: request.sessionId)
         case .conversation:
-            onSend(.runCommand(sessionId: request.sessionId, command: .rewindConversation(itemId: request.itemId)))
+            sendCommand(.rewindConversation(itemId: request.itemId), sessionId: request.sessionId)
         }
     }
 
@@ -75,14 +75,14 @@ extension AppModel {
     /// "Fork from here": a new conversation that starts as this one did up to that message.
     public func fork(from itemId: String, sessionId: String) {
         guard connection == .connected, !isEcho(itemId, in: sessionId), liveSession(sessionId) != nil else { return }
-        onSend(.runCommand(sessionId: sessionId, command: .fork(itemId: itemId)))
+        sendCommand(.fork(itemId: itemId), sessionId: sessionId)
     }
 
     /// Background work's Stop on one task the session reports.
     public func stopBackgroundTask(_ taskId: String, sessionId: String) {
         guard connection == .connected,
               liveSession(sessionId)?.backgroundTasks?.contains(where: { $0.id == taskId }) == true else { return }
-        onSend(.runCommand(sessionId: sessionId, command: .stopTask(id: taskId)))
+        sendCommand(.stopTask(id: taskId), sessionId: sessionId)
     }
 
     // MARK: State

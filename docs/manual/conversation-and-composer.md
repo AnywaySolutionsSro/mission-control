@@ -33,7 +33,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 |---|---|---|
 | (nothing) | Just sent. | Nothing needed. |
 | Sending… | No answer from the host after 2 seconds. | Wait. |
-| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**, when the host has confirmed messages on this connection. Octopod then sends it under the same name, which such a host takes only once. A host that never confirms messages gets no **Send again** here, because it might type the message twice. |
+| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**, when the Studio confirms messages (it says so when you connect, or it has confirmed one on this connection). Octopod then sends it under the same name, which the Studio takes only once. A Studio that never confirms messages gets no **Send again** here, because it might type the message twice. |
 | Claude reads it after the current step | The agent is holding it for its next step. | **Take back**. |
 | Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
@@ -48,12 +48,19 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
 - Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
+If writing to the agent took too long, the Studio says "The message may not have been sent. Check the conversation before sending it again." The message may still arrive: look before you send it again.
+
+A message whose first word is a command only the palette runs (for example `/mcp`, `/permissions`, `/add-dir`, `/login`) is not sent as text. It is marked **Not delivered**, and a message says "Use the command palette for /mcp". Open the palette with ⌘K and run it there: some of these need Touch ID from the MacBook, and typed as text they would go around that.
+
 **Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 
 ### Permission mode
 
 - Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why. Only a refusal of that session's mode change moves the chip back: an error about something else leaves it alone.
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it. From the keyboard: Tab moves to the bar, then Return switches and Escape keeps the mode; Tab again goes back to the composer. Return switches only while the composer is empty: with text in it, Return on the bar does nothing, and typing moves the keyboard back to the composer. Escape in the composer also keeps the mode.
+- From the MacBook, a change that lets the agent do more without asking (for example Rules engine to Accept edits) asks for Touch ID first. Cancel it and the chip goes back. A change to a stricter mode needs no Touch ID.
+- A stricter mode chosen while the agent works applies from its next turn: the turn that runs keeps the mode it started with. The chip reads, for example, **Plan · next turn** until the turn ends.
+- Switching Claude into **Allow everything** restarts its agent once, on the same conversation.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.
@@ -68,7 +75,7 @@ The chips under the composer open small menus:
 - **EFFORT**: pick the reasoning effort, or **Default effort**.
 - **AGENT**: **Restart session** ("Runs the newer build; keeps the conversation") and **Sign in again…** ("If the agent says its sign-in ended").
 
-These change this session only, and they are available when the session is idle.
+These change this session only. When the session reports its own models, MODEL and EFFORT work while the agent is working too; otherwise they are available when the session is idle. **Restart session** always waits for the turn to end.
 
 ## Attachments
 
@@ -89,7 +96,7 @@ Limits:
 - no folders, no empty files, no unsupported image types;
 - nothing that may hold secrets ("May hold secrets, not attached"), such as `.env` files, ssh keys, certificates, key files and databases.
 
-The files are copied to the Studio, into a private folder of the session. Images are converted and their metadata (such as location) removed. The agent gets your message followed by the files' paths on the Studio. A session can hold 200 attachments or 1 GB. Attachments are deleted when the session ends, and after 7 days in any case.
+The files are copied to the Studio, into a private folder of the session. Images are converted and their metadata (such as location) removed. The agent gets your message followed by the files' paths on the Studio. An image is also handed to the agent as an image, so it sees it and not only its path. A session can hold 200 attachments or 1 GB. Attachments are deleted when the session ends, and after 7 days in any case.
 
 Attachments need the connection. Offline: "Not connected. Send again when the Studio is back". If an upload fails, the chip says "Upload failed. Send to try again".
 
@@ -97,14 +104,14 @@ Attachments need the connection. Offline: "Not connected. Send again when the St
 
 Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
 
-- **Agents** (Claude) or **skills** (Codex) show at once, without waiting for the Studio.
+- **Agents** (Claude), or **skills** and **apps** (Codex), show at once, without waiting for the Studio. An app is the agent's own connector, for example a tracker or a drive.
 - **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
 
 The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
 
 Escape closes the list; it opens again when you change the text. The list also closes when you send, when you click outside the composer, and when the composer is turned off. While nothing is listed yet, Tab does nothing and Return sends what you typed. Holding Tab or Return acts once.
 
-What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. An `@` later in a path (`@node_modules/@scope/pkg`) is part of it. Mentions in the composer are tinted. When you send, the message names them for the agent too, as long as each one's text is still there as you inserted it: it may be followed by a space, a line break, or `,` `;` `:` `!` `?` `)` `]` `}` quotes or a full stop that ends the sentence. If you delete or change a mention's text (for example `@a.swift.bak`), it is no longer named, but the text still goes as you typed it.
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent or an app, `$name` for a Codex skill. An `@` later in a path (`@node_modules/@scope/pkg`) is part of it. Mentions in the composer are tinted. When you send, the message names them for the agent too, as long as each one's text is still there as you inserted it: it may be followed by a space, a line break, or `,` `;` `:` `!` `?` `)` `]` `}` quotes or a full stop that ends the sentence. If you delete or change a mention's text (for example `@a.swift.bak`), it is no longer named, but the text still goes as you typed it.
 
 A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 
@@ -132,7 +139,7 @@ Return runs it; if the text can't be used, the sheet says why and stays open.
 
 When you type a command and press Return:
 
-- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/model opus` switches the model. During a turn the model can't change: Octopod says so and keeps what you typed.
+- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/model opus` switches the model. A session that reports its own models takes the change during a turn too; any other says the model can change once the turn ends, and keeps what you typed.
 - If what follows the command can't be used (for example `/add-dir ../x`), the command's sheet opens with it and says why. What you typed stays in the composer until the command runs.
 - `/review main` reviews against the branch when `main` is the session's branch or upstream, and `/review a1b2c3d` a commit when it starts one of the session's recent commits. Anything else is review instructions.
 - A skill or your own command can't take the name of a command Octopod does itself.
@@ -140,6 +147,16 @@ When you type a command and press Return:
 - Anything else, including your own commands and skills, is sent to the agent as you typed it.
 
 Commands need the connection. Offline, Octopod shows "Not connected: the command was not sent."
+
+From the MacBook, a command that changes what the agent may do or load asks for Touch ID first: rewinding files (not its preview), rewinding the conversation, forking, MCP reconnect, enable or disable, MCP sign-in, reloading plugins or skills, adding a folder and the memory switch. Cancel it and nothing is sent. Reading commands (context, usage, status, rules, hooks, memory, MCP list), export, compact and the others need none.
+
+A command only the agent's own terminal can do answers "This needs the agent's own terminal: use Open in terminal."
+
+**Export** writes the conversation as a Markdown file inside the session's folder, at `.octopod/exports/<date and time>-<session>.md`, and answers "Exported to .octopod/exports/…". Nothing is ever overwritten. If `.octopod` or `.octopod/exports` is a link or a file, the export is refused.
+
+**Add a folder** (`/add-dir`, Claude) gives the session another folder to work in. It works between turns only, and restarts the agent once on the same conversation. The disk's root, the home folder, `/Users`, `/Volumes`, `/tmp` and the system's folders can't be added: "That folder cannot be added." A Studio restart forgets the added folders.
+
+**Mention** in the palette puts `@` into the composer, so the mention list opens.
 
 Escape or × closes an answer card. A link in an answer (for example a sign-in page) is shown as text with **Copy** (⌘⇧C) and **Open** (⌘⇧O). Octopod never opens it by itself, and offers **Open** only for plain web links (not ones with a user name in them).
 

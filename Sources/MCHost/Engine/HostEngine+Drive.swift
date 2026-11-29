@@ -248,7 +248,7 @@ extension HostEngine {
             model: record.model, effort: record.effort, extraDirectories: compose.extraDirectories[session.id] ?? [],
             folderTrusted: true,
             environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()),
-            gitRoot: Self.gitRoot(of: session.projectPath))
+            gitRoot: Self.gitRoot(of: session.projectPath), uploadFolder: uploadFolder(of: session.id))
     }
 
     /// Why the registry refused a driver, as the launch's refusal.

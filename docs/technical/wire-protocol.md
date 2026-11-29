@@ -375,9 +375,10 @@ What each side does with an unknown value:
 
 ### What the host and the client do today
 
-- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
-- `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
-- The host does not send the four new server messages yet. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState` and `commandOutput` (see [client-structured-sessions.md](client-structured-sessions.md)), and ignores `fileMatches`.
+- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) serves `runCommand`, `setSessionMode`, `searchFiles` and `cancelInput`, and the `clientId`, `mentions` and `queue` of `sendText` ([session-engine-structured.md](session-engine-structured.md#engine-composer-commands-catalog-and-usage)). It answers `openInTerminal` and `returnFromTerminal` with `error("not available")`. A decision applies to the one request.
+- The host sends `sessionCatalog`, `fileMatches`, `commandOutput` and `inputState`, and announces `HostFeature.structuredSessions` and `HostFeature.confirmsInput` in its snapshot. `confirmsInput` says every `sendText` with a `clientId` is answered with its `inputState` or an error, a repeated `clientId` is acknowledged and not sent again, and every `cancelInput` is answered `dropped` or `delivered`.
+- `SessionCatalog.apps` (Codex's apps, for the `@` picker) decodes as empty when missing or unreadable. `AgentStatus.unusableReason` is optional. `PresenceStatement` has `command(sessionId:command:)` (the command as sorted-key JSON, hashed) and `mode(sessionId:mode:)`. `SessionCommand.needsPresence` and `PermissionMode.breadth` / `isNarrower(than:)` are the client's side of the host's presence rules.
+- `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState`, `commandOutput` and `fileMatches` (see [client-structured-sessions.md](client-structured-sessions.md)).
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
 - The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).

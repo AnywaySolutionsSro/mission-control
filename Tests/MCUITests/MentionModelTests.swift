@@ -421,3 +421,18 @@ struct MentionModelTests {
         #expect(model.composerDraft(for: Self.id) == "@planner ")
     }
 }
+
+
+/// Codex's apps and connectors are listed after its skills (task I3).
+@Suite struct MentionAppsTests {
+    @Test func codexListsItsAppsAfterItsSkills() {
+        let skill = AgentCommandInfo(name: "lint", summary: "", argumentHint: nil, aliases: [], source: .skill, route: .passthrough, changesUserConfig: false)
+        let catalog = SessionCatalog(
+            sessionId: "s", commands: [skill], agents: ["planner"], models: [], modes: [], mcp: [], apps: ["linear", "bad name", "Linear"])
+        #expect(MentionIndex.mentions(in: catalog, agent: .codex) == [
+            Mention(kind: .skill, name: "lint", path: nil), Mention(kind: .app, name: "linear", path: nil),
+        ])
+        #expect(MentionIndex.mentions(in: catalog, agent: .claude) == [Mention(kind: .agent, name: "planner", path: nil)])
+        #expect(SessionCatalogStore.bounded(catalog).apps == ["linear", "bad name", "Linear"])
+    }
+}

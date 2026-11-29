@@ -182,7 +182,7 @@ private extension ServerMessage {
             try await h.addSession(id: "c", agent: .codex)
             let recorder = await h.subscribe()
             h.cli.answer([Fake.claude, "auth", "status", "--json"], .ok(#"{"loggedIn":false}"#, status: 1))
-            h.tmux.screens(SessionNaming.name(project: "demo", id: "c"), ["■ Your access token could not be refreshed."])
+            h.cli.answer([h.codex, "login", "status"], .ok(status: 1))
             await h.engine.lifecycleTick()
             #expect(await recorder.waitFor { _ in recorder.lifecycle(of: Fake.claudeId)?.needsLogin == true })
             #expect(await eventually { recorder.lifecycle(of: "c")?.needsLogin == true })
@@ -194,7 +194,6 @@ private extension ServerMessage {
             // The next probe finds Claude signed in again (after another app's login).
             h.clock.advance(by: 61)
             LifecycleHarness.answerHealthy(h.cli, codex: h.codex)
-            h.tmux.screens(SessionNaming.name(project: "demo", id: "c"), ["› ready"])
             await h.engine.lifecycleTick()
             #expect(await eventually { recorder.lifecycle(of: Fake.claudeId)?.needsLogin == false })
             #expect(await eventually { recorder.lifecycle(of: "c")?.needsLogin == false })

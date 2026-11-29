@@ -32,12 +32,16 @@ public struct AgentLaunchSpec: Sendable, Equatable {
     /// (`AgentEvent.policy`), as the host stored it. A restore uses it when the journal no
     /// longer says. Nil when the host has none: the policy is then not known.
     public let lastAppliedPolicy: CodexPolicy?
+    /// The host's own folder for this session's composer uploads (`AttachmentService`): an
+    /// image a message names by its absolute path is read only from here. Nil: none.
+    public let uploadFolder: URL?
 
     public init(
         sessionId: String, agent: AgentKind, executable: URL, workingDirectory: URL, conversation: Conversation,
         mode: PermissionMode, model: String?, effort: String?, extraDirectories: [String], folderTrusted: Bool,
-        environment: [String: String], gitRoot: URL? = nil, lastAppliedPolicy: CodexPolicy? = nil
+        environment: [String: String], gitRoot: URL? = nil, lastAppliedPolicy: CodexPolicy? = nil, uploadFolder: URL? = nil
     ) {
+        self.uploadFolder = uploadFolder
         self.gitRoot = gitRoot
         self.lastAppliedPolicy = lastAppliedPolicy
         self.sessionId = sessionId

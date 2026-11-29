@@ -5,7 +5,7 @@ The dashboard shows how the Studio is doing, how much of the agents' limits is u
 | Area | Host code | Protocol types | Client code |
 |---|---|---|---|
 | Health | `Sources/MCHost/Health/` | `Sources/MCProtocol/Health.swift` | `Sources/MCUI/Model/Dashboard/` |
-| Subscription usage | `Sources/MCHost/Engine/HostEngine+StatusLine.swift`, `Sources/MCHost/Health/CodexLimitsReader.swift` | `Sources/MCProtocol/SubscriptionUsage.swift` | `Sources/MCUI/Views/Dashboard/SidebarUsageMeter.swift` |
+| Subscription usage | `Sources/MCHost/Engine/HostEngine+Usage.swift` | `Sources/MCProtocol/SubscriptionUsage.swift` | `Sources/MCUI/Views/Dashboard/SidebarUsageMeter.swift` |
 | Housekeeping | `Sources/MCHost/Housekeeping/` | `Sources/MCProtocol/Housekeeping.swift` | `Sources/MCUI/Model/Dashboard/HousekeepingModels.swift` |
 
 ## Health
@@ -47,25 +47,21 @@ The probes are `/usr/bin/vm_stat`, `/usr/sbin/sysctl` (`hw.memsize`, `hw.ncpu`, 
 
 ### Claude
 
-Claude Code's status line reports the subscription's limits. `mc-hook statusline` relays them (`StatusLine`, `Sources/MCHookKit/StatusLine.swift`).
+A Claude session's driver reports the subscription's windows from the stream's `rate_limit_event` (`ClaudeUsage`, as `AgentEvent.limits`).
 
-- `HostEngine.statusLine` (`Sources/MCHost/Engine/HostEngine+StatusLine.swift`) stores the model, context used and cost per session, and the limits for the whole host.
-- The limits travel as `HostEvent.usage(SubscriptionUsage)`: `fiveHourPercent`, `fiveHourResetsAt`, `sevenDayPercent`, `sevenDayResetsAt`, `observedAt`. Every limit is optional.
-- The status line runs on every change and every 30 s (`WorkerSettings.statusLineRefreshSeconds`). Only real changes are stored and broadcast.
-- A new subscriber gets the latest `usage` right after its snapshot.
+- `HostEngine.limitsArrived` (`Sources/MCHost/Engine/HostEngine+Usage.swift`) keeps the latest report per agent. Claude's five-hour and seven-day windows become `SubscriptionUsage`, rounded to a tenth of a percent.
+- The limits travel as `HostEvent.usage(SubscriptionUsage)`: `fiveHourPercent`, `fiveHourResetsAt`, `sevenDayPercent`, `sevenDayResetsAt`, `observedAt`. Every limit is optional. A report without either window says nothing new.
+- Only a change is broadcast. A new subscriber gets the latest `usage` right after its snapshot.
+- A session's model, context used and cost come from its driver's `metrics` (`SessionReducer`).
 
 `SessionInfo.costUSD` is a list-price estimate. On a subscription it is not a bill.
 
-This source belongs to the tmux engine. See [session-engine-tmux.md](session-engine-tmux.md).
-
 ### Codex
 
-`CodexLimitsReader` (`Sources/MCHost/Health/CodexLimitsReader.swift`) reads Codex's plan limits passively.
+A Codex session's driver reports its plan's windows from `account/rateLimits/read` at start and `account/rateLimits/updated` (`CodexUsage`).
 
-- It reads the newest rollout's last `token_count` event under `~/.codex/sessions/YYYY/MM/DD/`.
-- It reads only rollouts, never Codex's login.
-- The walk is bounded: 4 day folders, 512 files per folder, the last 256 KiB of a file.
-- The result is `CodexLimits` in the health sample: `primary` and `secondary` `UsageWindow`s and `planType`.
+- `HostEngine.codexLimits()` gives the latest report as `CodexLimits` (`primary`, `secondary`) to the health sample (`HealthSampler.codexLimits`, wired by `HealthMonitor.forHost`).
+- Nothing is read from disk. Before any Codex session has reported, the sample has no Codex limits.
 
 A `UsageWindow` older than 15 minutes counts as stale (`UsageWindow.staleAfter`).
 

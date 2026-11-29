@@ -122,11 +122,11 @@ import Testing
         let image = Mention(kind: .image, name: "shot", path: "shot.png")
         let file = Mention(kind: .file, name: "main", path: "main.swift")
         let answers: [(CodexFiles, String)] = [
-            (CodexFiles(mentions: { _, _ in .failure(.tooLarge) }), "image too large"),
-            (CodexFiles(mentions: { _, _ in .failure(.unreadable) }), "mention unreadable"),
-            (CodexFiles(mentions: { _, _ in .failure(.path) }), "mention path"),
+            (CodexFiles(mentions: { _, _, _ in .failure(.tooLarge) }), "image too large"),
+            (CodexFiles(mentions: { _, _, _ in .failure(.unreadable) }), "mention unreadable"),
+            (CodexFiles(mentions: { _, _, _ in .failure(.path) }), "mention path"),
             // A check that answers for another number of files than it was asked about is not believed.
-            (CodexFiles(mentions: { _, _ in .success(["/tmp/octopod-scripted/shot.png"]) }), "mention unreadable"),
+            (CodexFiles(mentions: { _, _, _ in .success(["/tmp/octopod-scripted/shot.png"]) }), "mention unreadable"),
         ]
         for (files, reason) in answers {
             let harness = try await H.started(files: files)
@@ -139,7 +139,7 @@ import Testing
     /// session and is given `writeTimeout`, after which the message is refused.
     @Test func aCheckThatNeverReturnsRefusesTheMessageAndDoesNotHoldTheSession() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let files = CodexFiles(mentions: { _, _ in
+        let files = CodexFiles(mentions: { _, _, _ in
             gate.wait()
             return .success([])
         })
@@ -153,7 +153,7 @@ import Testing
 
     /// The path that is sent is the one the check opened.
     @Test func thePathThatWasCheckedIsThePathThatIsSent() async throws {
-        let files = CodexFiles(mentions: { mentions, _ in .success(mentions.map { "/real/root/" + ($0.path ?? "") }) })
+        let files = CodexFiles(mentions: { mentions, _, _ in .success(mentions.map { "/real/root/" + ($0.path ?? "") }) })
         let harness = try await H.started([], then: S.turnStarts(), files: files)
         let mentions = [Mention(kind: .file, name: "main", path: "main.swift"), Mention(kind: .image, name: "shot", path: "shot.png")]
         _ = try await harness.session.send(codexInput("look", mentions: mentions))

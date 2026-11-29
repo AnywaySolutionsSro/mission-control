@@ -204,7 +204,7 @@ struct MentionEditorTests {
             (Mention(kind: .agent, name: "planner", path: nil), "person.crop.circle", "Agent"),
             (Mention(kind: .skill, name: "lint", path: nil), "sparkles", "Skill"),
             (Mention(kind: .image, name: "a.png", path: "a.png"), "at", "Mention"),
-            (Mention(kind: .app, name: "drive", path: nil), "at", "Mention"),
+            (Mention(kind: .app, name: "drive", path: nil), "square.grid.2x2", "App"),
         ]
         for (mention, symbol, label) in rows {
             #expect(MentionRowView.symbol(for: mention) == symbol)

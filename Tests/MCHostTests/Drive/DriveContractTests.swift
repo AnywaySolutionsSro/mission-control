@@ -215,22 +215,15 @@ struct DriveContractTests {
     }
 }
 
-/// Structured sessions (protocol version 3): the engine refuses their messages until it
-/// drives sessions through the agents' protocols, and does nothing else with them.
+/// Structured sessions (protocol version 3): what the engine does not serve yet is refused.
 struct StructuredMessagesHostTests {
-    @Test func structuredSessionMessagesAreNotServedYet() async throws {
+    @Test func theTerminalHandOffIsNotServedYet() async throws {
         try await withHarness { h in
-            let id = UUID()
-            let messages: [ClientMessage] = [
-                .runCommand(sessionId: "s-1", command: .compact(instructions: nil)),
-                .setSessionMode(sessionId: "s-1", mode: .bypass), .searchFiles(sessionId: "s-1", query: "a", requestId: id),
-                .openInTerminal(sessionId: "s-1", interrupt: true), .returnFromTerminal(sessionId: "s-1"),
-                .cancelInput(sessionId: "s-1", clientId: id),
-            ]
             let before = h.runner.calls
-            for message in messages {
+            for message in [ClientMessage.openInTerminal(sessionId: "s-1", interrupt: true), .returnFromTerminal(sessionId: "s-1")] {
                 #expect(await h.engine.handle(message) == [.error("not available")])
             }
+            #expect(await h.engine.handle(.sendNow(sessionId: "s-1", text: "x")) == [.error("not available")])
             #expect(h.runner.calls == before)
         }
     }
@@ -240,16 +233,6 @@ struct StructuredMessagesHostTests {
     func aCommandThisHostCannotReadIsUnsupported(_ command: SessionCommand) async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.runCommand(sessionId: "s-1", command: command)) == [.error("unsupported command")])
-        }
-    }
-
-    /// A mention of a kind this host does not know is dropped; the message is still sent.
-    @Test func aMessageWithAnUnknownMentionIsStillSent() async throws {
-        try await withHarness { h in
-            let session = try h.addSession()
-            let mentions = [Mention(kind: .unknown, name: "x", path: nil)]
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "hello", mentions: mentions)).isEmpty)
-            #expect(h.runner.calls.first == ["send-keys", "-t", "=\(session.name):", "-l", "--", "hello"])
         }
     }
 

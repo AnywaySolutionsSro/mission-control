@@ -8,7 +8,9 @@ import MCProtocol
 /// A mention is the client's word, and the file is whatever the project holds:
 /// - **Confined.** The path is relative to the session's folder, has no empty, `.` or `..`
 ///   component and no hidden character, and is opened through the folder's real path with
-///   no symlink followed anywhere on the way. Only a regular file is read.
+///   no symlink followed anywhere on the way. Only a regular file is read. The one other
+///   place an image may come from is the host's upload folder for the session: named by its
+///   absolute path, a file directly inside that folder (`uploadName`), read the same way.
 /// - **Bounded.** At most `maxImages` images, `maxImageBytes` each and `maxTotalBytes`
 ///   together, so the line stays inside the transport's limit once encoded.
 /// - **The type is read, not believed.** The media type comes from the file's first bytes
@@ -28,16 +30,17 @@ enum ClaudeAttachments {
         case tooLarge = "image too large", type = "image type"
     }
 
-    /// The image mentions of `mentions` under `folder`, in order.
-    static func images(_ mentions: [Mention], folder: String) -> Result<[ClaudeImage], Refusal> {
+    /// The image mentions of `mentions` under `folder` (or, by absolute path, directly in
+    /// `uploads`), in order.
+    static func images(_ mentions: [Mention], folder: String, uploads: String? = nil) -> Result<[ClaudeImage], Refusal> {
         let named = mentions.filter { $0.kind == .image }
         guard named.count <= maxImages else { return .failure(.tooMany) }
         guard let root = TranscriptTailer.realPath(folder) else { return .failure(.unreadable) }
         var images: [ClaudeImage] = []
         var budget = maxTotalBytes
         for mention in named {
-            guard let path = mention.path, ClaudeReplies.isRelativePath(path) else { return .failure(.path) }
-            switch read(root + "/" + path, limit: min(maxImageBytes, budget)) {
+            guard let path = mention.path, let full = located(path, root: root, uploads: uploads) else { return .failure(.path) }
+            switch read(full, limit: min(maxImageBytes, budget)) {
             case .failure(let refusal): return .failure(refusal)
             case .success(let data):
                 guard let type = mediaType(of: data) else { return .failure(.type) }
@@ -46,6 +49,23 @@ enum ClaudeAttachments {
             }
         }
         return .success(images)
+    }
+
+    /// Where a mentioned path is opened: under the folder's real path for a relative path,
+    /// under the upload folder's real path for an upload's absolute path. Nil for any other.
+    static func located(_ path: String, root: String, uploads: String?) -> String? {
+        guard path.hasPrefix("/") else { return ClaudeReplies.isRelativePath(path) ? root + "/" + path : nil }
+        guard let uploads, let name = uploadName(path, in: uploads), let real = TranscriptTailer.realPath(uploads) else { return nil }
+        return real + "/" + name
+    }
+
+    /// The file name of `path` when it names a file directly inside `folder`: one clean
+    /// component, no `..`, nothing hidden. Nil otherwise.
+    static func uploadName(_ path: String, in folder: String) -> String? {
+        let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let name = String(path.dropFirst(prefix.count))
+        return !name.contains("/") && ClaudeReplies.isRelativePath(name) ? name : nil
     }
 
     /// The file's bytes, at most `limit`. `path` is under a real folder: any symlink in it

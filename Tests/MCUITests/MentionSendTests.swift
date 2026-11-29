@@ -156,6 +156,22 @@ struct MentionSendTests {
         #expect(DraftMentions.images(from: attachments, in: "/").isEmpty)
         #expect(DraftMentions.images(from: attachments, in: "").isEmpty)
     }
+
+    /// An image in the host's upload folder of this session is named by its host path.
+    @Test func anUploadOfThisSessionIsMentionedByItsHostPath() {
+        func stored(_ path: String) -> ComposerAttachment {
+            AttachmentSamples.make("x.png", kind: .image, state: .uploaded(path: path))
+        }
+        let upload = "/studio/root/attachments/s-1/shot-0a1b.png"
+        let attachments = [
+            stored(upload), stored("/studio/root/attachments/s-2/b.png"), stored("/studio/root/attachments/s-1/../x.png"),
+            stored("/studio/root/other/s-1/c.png"), stored("/studio/root/attachments/s-1/"), stored("/p/a.png"),
+        ]
+        #expect(DraftMentions.images(from: attachments, in: "/p", sessionId: "s-1").compactMap(\.path) == [upload, "a.png"])
+        #expect(DraftMentions.images(from: attachments, in: "/p").compactMap(\.path) == ["a.png"])
+        #expect(!DraftMentions.isUpload("relative/attachments/s-1/a.png", of: "s-1"))
+        #expect(!DraftMentions.isUpload("/attachments/s-1/a.png", of: ""))
+    }
 }
 
 /// A ready image, a stored image and a stored text file.

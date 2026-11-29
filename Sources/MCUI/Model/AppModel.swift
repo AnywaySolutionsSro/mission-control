@@ -168,6 +168,9 @@ public final class AppModel {
     public internal(set) var catalogs = SessionCatalogStore()
     /// Mode switches sent and not yet confirmed by the session's update; the chip shows them.
     public internal(set) var modeChanges: [String: ModeChange] = [:]
+    /// Narrower modes chosen while a turn ran: the running turn keeps the wider one, and the
+    /// chosen mode applies from the next turn (`AppModel+Modes`).
+    public internal(set) var nextTurnModes: [String: PermissionMode] = [:]
     /// The session whose switch to "Allow everything" waits for the user's yes, if any.
     public internal(set) var pendingBypassConfirmation: String?
     /// The host has answered a sent message with `inputState` on this link: it confirms

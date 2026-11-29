@@ -27,7 +27,7 @@ extension AppModel {
             showToast(.error, "Not connected: the command was not sent.")
             return false
         }
-        onSend(.runCommand(sessionId: sessionId, command: command))
+        sendCommand(command, sessionId: sessionId)
         return true
     }
 
