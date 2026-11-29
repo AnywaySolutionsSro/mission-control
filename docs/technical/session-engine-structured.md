@@ -91,8 +91,13 @@ same events at the same times rebuilds the same items with the same ids.
   - A message is cut at `maxTextBytes` (256 KiB) with `…`.
   - Raw text is kept up to `maxRawBytes` (1 MiB) per stream. The delta that crosses it keeps
     the whole scalars that fit.
-  - A stream that is cut, at its raw bound or with its shown text within 8 bytes of the cap,
-    never changes again. It is not returned again.
+  - The shown text is sanitized in full and then cut at the cap on a Character boundary
+    (`fitBytesReportingCut`), so whether it was cut is known exactly, even before a grapheme
+    cluster of many bytes. A stream that is cut, at its raw bound or at the cap, never
+    changes again and is not returned again.
+  - A text equal to the one last returned is not returned again: a delta of escapes or
+    hidden scalars only changes nothing shown. The stream keeps the hash of the last text,
+    not a copy.
   - All open streams together hold at most `maxSessionRawBytes` (32 MiB). Past that, the
     oldest other streams are closed as they stand.
 - **Replacement.** An `item` with a streamed item's id is the final version. It replaces the
@@ -117,7 +122,7 @@ same events at the same times rebuilds the same items with the same ids.
 `SessionReducer` (`SessionReducer.swift`) maps one event to a `SessionDelta`. A delta holds
 only what differs from the stored `SessionInfo`, so an empty delta means nothing to save.
 `SessionInfo` carries no conversation id, so the caller passes the known one
-(`knownConversationId`).
+(`knownConversationId`, required; `nil` when none is bound yet).
 
 | Event | Delta |
 |---|---|
@@ -149,7 +154,10 @@ push API.
   `pushInterval` (50 ms) and session:
   - `ingest` pushes at once only to a watcher that got nothing within `pushInterval`;
   - the others get their items on the tick (`interval`, 100 ms);
-  - a tick right after an `ingest` push skips that watcher.
+  - a tick within `pushInterval` of an `ingest` push skips that watcher.
+
+  `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
+  each session's store, flag and watchers, and each watcher's pacing.
 
   A burst never fills a slow client's outbox. Past `maxItems` pending ids, the watcher is reset
   instead.

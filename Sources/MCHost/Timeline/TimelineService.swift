@@ -22,11 +22,11 @@ public struct TimelineClient: Sendable {
 /// A tailed session is read while at least one client watches it; its store and read offset
 /// are kept when the last watcher leaves, so watching again resumes where reading stopped.
 /// Pushes are batched and paced per watcher: apart from the answer to its watch, a watcher
-/// gets at most one message per `pushInterval` and session. The tick pushes what is pending
-/// every `interval`; `ingest` pushes at once only to a watcher that got nothing within
-/// `pushInterval`, and the next tick then skips it. A message holds at most
-/// `maxItemsPerMessage` items and `maxMessageBytes` of encoded items. The answer to a watch
-/// (and a reset) is paced the same way: its first message goes at once, the rest follow one
+/// gets at most one message per `pushInterval` and session (with `interval` at least as
+/// long). The tick pushes what is pending every `interval`; `ingest` pushes at once only to
+/// a watcher that got nothing within `pushInterval`, and a tick within `pushInterval` of
+/// that push skips it. A message holds at most `maxItemsPerMessage` items and
+/// `maxMessageBytes` of encoded items. The answer to a watch (and a reset) is paced the same way: its first message goes at once, the rest follow one
 /// per tick, so a large store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
     public struct Settings: Sendable {
@@ -289,10 +289,7 @@ public actor TimelineService {
     /// One message to each watcher with something pending that `push` may reach now.
     private func flush(_ timeline: SessionTimeline, by push: Watcher.Push) {
         let now = now()
-        for (id, var watcher) in timeline.watchers {
-            let allowed = watcher.mayPush(by: push, at: now, pace: settings.pushInterval)
-            timeline.watchers[id] = watcher
-            guard allowed else { continue }
+        for (id, watcher) in timeline.watchers where watcher.mayPush(by: push, at: now, pace: settings.pushInterval) {
             if watcher.needsReset {
                 var fresh = watcher
                 fresh.clear()
@@ -354,110 +351,4 @@ public actor TimelineService {
     func watcherCount(_ sessionId: String) -> Int { sessions[sessionId]?.watchers.count ?? 0 }
     func isTailing(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
     func itemCount(_ sessionId: String) -> Int? { sessions[sessionId]?.store.count }
-}
-
-/// One session's reading state, owned by the service actor.
-final class SessionTimeline {
-    let id: String
-    var tailer: TranscriptTailer?
-    var parser: any TimelineParser
-    /// `parser` as it was made, before it read a line: what a truncated transcript restarts with.
-    private(set) var freshParser: any TimelineParser
-    var store: TimelineStore
-    var watchers: [UUID: Watcher] = [:]
-    var loop: Task<Void, Never>?
-    var refusalLogged = false
-    /// The engine feeds it (`ingest`, `seed`): no transcript is read for it.
-    var fed = false
-
-    init(id: String, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int) {
-        self.id = id
-        self.tailer = tailer
-        self.parser = parser
-        freshParser = parser
-        store = TimelineStore(capacity: capacity)
-    }
-
-    /// Forgets every item: a fresh parser (and, when given, a new transcript), and every
-    /// watcher gets the store again with `reset` on the next push.
-    func restart(tailer newTailer: TranscriptTailer?, parser newParser: any TimelineParser) {
-        if let newTailer { tailer = newTailer }
-        parser = newParser
-        freshParser = newParser
-        clear()
-    }
-
-    /// Forgets every item; every watcher gets the store again with `reset` on the next push.
-    func clear() {
-        store = TimelineStore(capacity: store.capacity)
-        for id in watchers.keys {
-            watchers[id]?.markReset()
-        }
-    }
-}
-
-/// What one client still has to receive for one session.
-struct Watcher {
-    let client: TimelineClient
-    /// Ids stored or replaced since the last push, in arrival order, without repeats.
-    private(set) var pending: [String] = []
-    private var pendingSet: Set<String> = []
-    /// The client is sent the whole store with `reset` instead.
-    private(set) var needsReset = false
-    /// When it was last sent a message.
-    private(set) var lastSent: ContinuousClock.Instant
-    /// `ingest` sent it a message since the last tick: that tick leaves it alone.
-    private var pushedSinceTick = false
-
-    /// What pushes: the service's tick, or the engine's `ingest`.
-    enum Push {
-        case tick, ingest
-    }
-
-    /// `at`: when it was sent the answer to its watch.
-    init(client: TimelineClient, at: ContinuousClock.Instant) {
-        self.client = client
-        lastSent = at
-    }
-
-    /// Whether `push` may send it a message now: the tick unless `ingest` pushed since the
-    /// last tick (that is cleared here), `ingest` only after `pace` without a message.
-    mutating func mayPush(by push: Push, at now: ContinuousClock.Instant, pace: Duration) -> Bool {
-        switch push {
-        case .tick:
-            defer { pushedSinceTick = false }
-            return !pushedSinceTick
-        case .ingest:
-            return now - lastSent >= pace
-        }
-    }
-
-    mutating func sent(by push: Push, at now: ContinuousClock.Instant) {
-        lastSent = now
-        pushedSinceTick = push == .ingest
-    }
-
-    /// Past `limit` pending ids the watcher is reset instead, so pending stays bounded.
-    mutating func enqueue(_ id: String, limit: Int) {
-        guard !needsReset, pendingSet.insert(id).inserted else { return }
-        pending.append(id)
-        if pending.count > limit { markReset() }
-    }
-
-    mutating func removePending(where shouldRemove: (String) -> Bool) {
-        pending.removeAll(where: shouldRemove)
-        pendingSet = Set(pending)
-    }
-
-    /// Nothing pending, no reset owed.
-    mutating func clear() {
-        pending = []
-        pendingSet = []
-        needsReset = false
-    }
-
-    mutating func markReset() {
-        clear()
-        needsReset = true
-    }
 }

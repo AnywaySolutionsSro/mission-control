@@ -23,13 +23,13 @@ struct SessionReducerTests {
     static let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
 
     private func reduce(_ event: AgentEvent, _ session: SessionInfo = working, pending: Bool = false) -> SessionDelta {
-        SessionReducer.reduce(event, session: session, hasPendingDecision: pending)
+        SessionReducer.reduce(event, session: session, hasPendingDecision: pending, knownConversationId: nil)
     }
 
     // MARK: Status
 
     @Test func aPendingDecisionKeepsTheSessionWaiting() {
-        let delta = SessionReducer.reduce(.turnStarted(id: nil), session: Self.waiting, hasPendingDecision: true)
+        let delta = SessionReducer.reduce(.turnStarted(id: nil), session: Self.waiting, hasPendingDecision: true, knownConversationId: nil)
         #expect(delta.status == nil)
         #expect(reduce(.turnStarted(id: nil), Self.working, pending: true).status == .waitingOnMe)
     }

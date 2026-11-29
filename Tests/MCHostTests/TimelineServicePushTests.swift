@@ -82,11 +82,17 @@ private final class SlowClient: Sendable {
             await service.ingest(sessionId: "s-1", items: [item("b")], reset: false)
             await service.ingest(sessionId: "s-1", items: [item("c")], reset: false)
             #expect(client.batches.map(\.ids) == [[], ["a"], ["b"]])
-            // Ingest just pushed: this tick leaves the watcher alone, the next one sends.
+            // Ingest just pushed: a tick within the interval leaves the watcher alone, a later
+            // one sends.
             await service.tick("s-1")
             #expect(client.batches.count == 3)
+            clock.advance(Self.pace)
             await service.tick("s-1")
             #expect(client.batches.last?.ids == ["c"])
+            // After a tick's own message, the next tick need not wait.
+            await service.ingest(sessionId: "s-1", items: [item("d")], reset: false)
+            await service.tick("s-1")
+            #expect(client.batches.last?.ids == ["d"])
         }
     }
 
@@ -103,7 +109,8 @@ private final class SlowClient: Sendable {
             #expect(slow.messages.count == 2)
             #expect(await service.watcherCount("s-1") == 1)
             await service.tick("s-1")
-            #expect(slow.messages.count == 2)   // ingest pushed since the last tick
+            #expect(slow.messages.count == 2)   // ingest pushed within the interval
+            clock.advance(Self.pace)
             await service.tick("s-1")
             #expect(slow.messages.count == 3)
             guard case .timeline(_, let items, let reset) = slow.messages.last else { Issue.record("no timeline"); return }

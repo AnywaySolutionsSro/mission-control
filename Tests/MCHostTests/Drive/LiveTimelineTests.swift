@@ -208,18 +208,50 @@ struct LiveTimelineTests {
 
     @Test func manySmallDeltasCostLinearTime() {
         var live = LiveTimeline()
-        let delta = "abcdefgh"
-        let count = LiveTimeline.maxRawBytes / delta.utf8.count
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
+        // 512 Ki one-byte deltas. Copying the text on every delta copies 128 GiB: minutes.
+        // Appending in place takes about a second, so the bound is loose on purpose.
+        let count = 512 << 10
+        let elapsed = ContinuousClock().measure {
             for index in 0..<count {
-                _ = live.apply(.textDelta(itemId: "m1", text: delta), at: index == 0 ? t0 : t0 + 0.01)
+                _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
             }
         }
-        // Copying the text on every delta took about 5 s here; appending in place takes a
-        // fraction of a second, even on a loaded machine.
-        #expect(elapsed < .seconds(2))
-        #expect(live.rawBytes == LiveTimeline.maxRawBytes)
+        #expect(elapsed < .seconds(20))
+        #expect(live.rawBytes == count)
+    }
+
+    @Test func aCutBeforeAWideGraphemeClusterIsStillACut() throws {
+        var live = LiveTimeline()
+        // One cluster of 18 bytes (Hangul jamo: four leading consonants, a vowel, a final).
+        let cluster = "\u{1100}\u{1100}\u{1100}\u{1100}\u{1161}\u{11A8}"
+        try #require(cluster.count == 1 && cluster.utf8.count == 18)
+        let prefix = String(repeating: "y", count: LiveTimeline.maxTextBytes - 20)
+        #expect(live.apply(.textDelta(itemId: "m1", text: prefix), at: t0).count == 1)
+        // The cluster does not fit: the text is cut 17 bytes before the cap.
+        let cut = live.apply(.textDelta(itemId: "m1", text: cluster + cluster), at: t0 + 0.06)
+        guard case .assistantText(let text) = cut.first?.kind else { Issue.record("no text"); return }
+        #expect(text.hasSuffix("…"))
+        #expect(text.utf8.count == LiveTimeline.maxTextBytes - 17)
+        // A trickle of one-byte deltas afterwards returns nothing, now or later.
+        for step in 1...20 {
+            #expect(live.apply(.textDelta(itemId: "m1", text: "z"), at: t0 + 0.06 + Double(step) * 0.05).isEmpty)
+        }
+        #expect(live.flush(at: t1).isEmpty)
+    }
+
+    @Test func deltasThatChangeNothingShownReturnNothing() {
+        var live = LiveTimeline()
+        #expect(live.apply(.textDelta(itemId: "m1", text: "hi"), at: t0) == [text("m1", "hi")])
+        for step in 1...20 {
+            #expect(live.apply(.textDelta(itemId: "m1", text: "\u{1B}[0m\u{200B}"), at: t0 + Double(step) * 0.05).isEmpty)
+        }
+        #expect(live.flush(at: t1).isEmpty)
+        // Nor does closing: the text shown is already the last.
+        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["octopod-notice-1"])
+    }
+
+    @Test func aShortTextIsNotCut() {
+        #expect(LiveTimeline.fitBytesReportingCut("abc", limit: 3) == ("abc", false) as (String, Bool))
     }
 
     @Test func aMessageAtTheShownCapIsReturnedOnceMore() {

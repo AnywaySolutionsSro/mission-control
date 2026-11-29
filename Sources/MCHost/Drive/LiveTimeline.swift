@@ -11,8 +11,9 @@ import MCProtocol
 ///   else from `flush`.
 /// - Streamed text is the agent's: it is kept raw (bounded), so an escape sequence split
 ///   across deltas is still recognised, and sanitized as a whole before it is returned.
-///   A cut stream (at its raw bound, or with its shown text at the cap) never changes
-///   again, so it is not returned again.
+///   A cut stream (at its raw bound, or with its shown text cut at the cap) never changes
+///   again, so it is not returned again; nor is a stream whose shown text did not change
+///   (deltas of escapes or hidden scalars only).
 /// - An item with a streamed item's id is the final version: it replaces the streamed one
 ///   and later deltas for that id are dropped. An item may replace one of another kind.
 /// - `closeOpenItems` ends a turn that died: running tool calls fail, unsent text goes out,
@@ -128,7 +129,7 @@ struct LiveTimeline {
         finished.set(id, ())
         rawBytes -= stream.rawBytes
         var last = stream
-        return stream.dirty ? last.render(id) : nil
+        return stream.dirty ? last.changedItem(id) : nil
     }
 
     /// The item with its text sanitized and bounded. Tool calls and plans come bounded from
@@ -146,19 +147,40 @@ struct LiveTimeline {
     static func clean(_ text: String) -> String {
         TextSanitizer.multiline(text, maxBytes: maxTextBytes)
     }
+
+    /// `raw` sanitized and cut at `maxTextBytes`, and whether it was cut. Sanitizing never
+    /// lengthens text, so it runs in full and the cut is made here, where it is known exactly
+    /// (a grapheme cluster of many bytes can end the kept text well before the cap).
+    static func shown(_ raw: String) -> (text: String, truncated: Bool) {
+        fitBytesReportingCut(TextSanitizer.multiline(raw, maxBytes: raw.utf8.count), limit: maxTextBytes)
+    }
+
+    /// `text` cut on a Character boundary to `limit` UTF-8 bytes, `…` included.
+    static func fitBytesReportingCut(_ text: String, limit: Int) -> (text: String, truncated: Bool) {
+        guard text.utf8.count > limit else { return (text, false) }
+        let ellipsis = "…"
+        var kept = ""
+        var bytes = ellipsis.utf8.count
+        for character in text {
+            let size = character.utf8.count
+            guard bytes + size <= limit else { break }
+            kept.append(character)
+            bytes += size
+        }
+        return (kept + ellipsis, true)
+    }
 }
 
 /// One streamed message: its raw text and when it was last returned.
 struct StreamState {
-    /// Within this many bytes of `maxTextBytes` the shown text is taken as cut.
-    static let capSlack = 8
-
     /// When its first delta came: the item's time.
     let at: Date
     private(set) var raw = ""
     private(set) var rawBytes = 0
-    /// It takes no more text: the raw bound was reached, or the shown text is at the cap.
+    /// It takes no more text: the raw bound was reached, or the shown text was cut.
     private(set) var cut = false
+    /// The hash of the text last returned: an unchanged text is not returned again.
+    private var shownHash: Int?
     private(set) var pushedAt: Date
     /// Grown since it was last returned.
     private(set) var dirty = false
@@ -171,7 +193,7 @@ struct StreamState {
     /// The first delta: returned at once.
     mutating func start(_ id: String, with text: String) -> (item: TimelineItem, added: Int) {
         let added = append(text)
-        return (render(id), added)
+        return (render(id).item, added)
     }
 
     /// A later delta: the item when it is due, and the raw bytes kept. Nothing changes, and
@@ -188,17 +210,23 @@ struct StreamState {
         guard dirty, now >= pushedAt.addingTimeInterval(LiveTimeline.flushInterval) else { return nil }
         dirty = false
         pushedAt = now
-        return render(id)
+        return changedItem(id)
     }
 
-    /// The sanitized item. Text that reached the cap marks the stream cut, with an ellipsis.
-    mutating func render(_ id: String) -> TimelineItem {
-        var text = LiveTimeline.clean(cut ? raw + "…" : raw)
-        if !cut, text.utf8.count > LiveTimeline.maxTextBytes - Self.capSlack {
-            cut = true
-            text = LiveTimeline.clean(raw + "…")
-        }
-        return TimelineItem(id: id, at: at, kind: .assistantText(text: text))
+    /// The item, unless its text is what was last returned.
+    mutating func changedItem(_ id: String) -> TimelineItem? {
+        let rendered = render(id)
+        return rendered.changed ? rendered.item : nil
+    }
+
+    /// The sanitized item, and whether its text differs from the last one. A text that was
+    /// cut marks the stream cut; a stream cut at its raw bound ends with an ellipsis.
+    private mutating func render(_ id: String) -> (item: TimelineItem, changed: Bool) {
+        let shown = LiveTimeline.shown(cut ? raw + "…" : raw)
+        if shown.truncated { cut = true }
+        let hash = shown.text.hashValue
+        defer { shownHash = hash }
+        return (TimelineItem(id: id, at: at, kind: .assistantText(text: shown.text)), hash != shownHash)
     }
 
     /// Keeps what fits under `maxRawBytes` (whole scalars); past it the stream is cut.

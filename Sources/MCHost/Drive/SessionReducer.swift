@@ -32,7 +32,7 @@ enum SessionReducer {
     /// - Parameter knownConversationId: the conversation the session is bound to, if any
     ///   (`SessionInfo` does not carry it); `ready` reports one only when it differs.
     static func reduce(
-        _ event: AgentEvent, session: SessionInfo, hasPendingDecision: Bool, knownConversationId: String? = nil
+        _ event: AgentEvent, session: SessionInfo, hasPendingDecision: Bool, knownConversationId: String?
     ) -> SessionDelta {
         switch event {
         case .ready(let ready):
