@@ -148,7 +148,7 @@ validated path. Each call spends one of the run's 24 subprocesses (§9.2).
 | `read_decision` | One approval request in full, for "is this safe?" | `id` (from `list_decisions`) | tool, headline, detail ≤ 4 KiB, status, who decided, the rule's reason; after I2 also the plan or form. A secret-related one (`SupervisorContext.isSecretRelated`) is described by tool and headline only | C, panel | high (the command is written by an agent) | **build (S5)**; plan and form fields added in S11 |
 | `list_ideas` | All ideas of the project with status and dismissal reasons (chat sees only open titles) | `status?` | ≤ 50 ideas: id, kind, status, title, first 300 bytes of rationale; ≤ 12 KiB | C | medium (model-written earlier) | **build (S5)** |
 | `read_summary` | The latest summary of any listed project | `project` (a listed name) | ≤ 16 KiB, with its date and head | C, panel | medium | **build (S5)** |
-| `supervisor_budget` | Its own spending: state, cap, spent, period, runs by kind | none | < 1 KiB | C, panel | low | **build (S5)** |
+| `supervisor_budget` | Its own spending: state, cap, spent, period and the reason for the state | none | < 1 KiB | C, panel | low | **build (S5)** |
 | `studio_health` | CPU, memory pressure, disk, thermal state, load per session | none | ≤ 3 KiB; ≤ 20 sessions | C, panel | low | **build (S12, after I5)** |
 | `session_ports` | What a session's processes listen on | `sessionId?` | port, process name, address; ≤ 60 lines | C, panel | medium (process names) | **build (S12, after I5)** |
 | Notes in context (no tool) | Standing facts the user saved for a project (§7) | — | ≤ 20 notes, ≤ 4 KiB, fenced, in every run's prompt | S I C | high (see §7) | **build (S7)** |
@@ -280,7 +280,8 @@ Project: octopod        (or: Session: "Login fix")
 ```
 
 The card shows only the action's name and the target the host resolved. It has no command
-text: the click sends `previewGitAction(target:action:)`, and the app's existing sheet shows
+text: the click opens the Git sheet and sends `previewGitAction(target:action:)` through
+`GitPanelModel.requestPreview`, exactly as the sheet's own button does, and that sheet shows
 the exact command, directory and push destination from `GitActionPreview` before
 `confirmGitAction`. Two clicks, the second on host-made facts. Disabled when disconnected or
 when the target is gone.
