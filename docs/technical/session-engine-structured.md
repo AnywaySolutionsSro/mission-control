@@ -195,7 +195,7 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 | `control_request` | `approval` (see below) |
 | `control_cancel_request` | `approvalCancelled`, for an open request |
 | `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it. Each task carries `startedAt` (when the mapper first heard of it, from `task_started` or this list, on the host's clock), `toolUseId` (the list's `tool_use_id`, else `task_started`'s) and `tokens` (the last `task_progress`) |
-| `task_progress` | the task's `usage.total_tokens`: `background` again when the task is listed, and the launching `Agent`/`Task` call again (still running) with `tokens` when it waits for its result. Nothing when the count is unreadable or unchanged |
+| `task_progress` | the task's `usage.total_tokens`, for a task that was started or listed: the launching `Agent`/`Task` call again (still running) with `tokens` when it waits for its result, and the listed task's count in `background`. A token-only change of `background` goes out at most once per `ClaudeEventMapper.tokenReportInterval` (1.5 s): one inside it is held and sent after the next line past the interval, or with the next `background` a status change sends. Nothing when the count is unreadable or unchanged |
 | `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
 | `hook_response` with `outcome: "error"` or a non-zero `exit_code` | `notice(.warning("hook-failed: <name>"))`, never the hook's output. The CLI writes `hook_started` and `hook_response` lines without `--include-hook-events` too |
 | `rate_limit_event` | `limits` |

@@ -224,6 +224,7 @@ extension CodexEventMapper {
     private mutating func close(_ id: String, _ entry: RunningCall) -> AgentEvent {
         let detail = entry.output.isEmpty ? entry.call.detail : Self.outputDetail(entry.output)
         let call = Self.rebuilt(entry.call, status: .failed, detail: detail)
+        spawnClosed(id, as: call)
         _ = show(id, .tool, .toolCall(call), final: true, at: entry.at)
         return .item(TimelineItem(id: id, at: entry.at, kind: .toolCall(call)))
     }

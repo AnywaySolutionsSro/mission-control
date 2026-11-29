@@ -140,11 +140,11 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     }
 
     static func tokens(_ count: Int) -> String {
-        switch count {
-        case ..<1_000: count == 1 ? "1 token" : "\(count) tokens"
-        case ..<1_000_000: String(format: "%.1fk tokens", Double(count) / 1_000)
-        default: String(format: "%.1fM tokens", Double(count) / 1_000_000)
-        }
+        // Compared after rounding to one decimal, so 999 950 reads "1.0M", never "1000.0k".
+        let thousands = (Double(count) / 100).rounded() / 10
+        if count < 1_000 { return count == 1 ? "1 token" : "\(count) tokens" }
+        if thousands < 1_000 { return String(format: "%.1fk tokens", thousands) }
+        return String(format: "%.1fM tokens", (Double(count) / 100_000).rounded() / 10)
     }
 
     /// "4 s", "3 min 20 s", "1 h 5 min".
@@ -189,7 +189,8 @@ public enum AgentRows {
     public static func rows(session: SessionInfo, from sources: Sources) -> [AgentRow] {
         let canInterrupt = SessionRowModel(session).canInterrupt
         let shells = sources.tasks.filter { $0.isLive && $0.kind == .shell }.count
-        let launched = Set(sources.tasks.compactMap(\.toolUseId))
+        // Only an agent task stands for a subagent; a shell launched by a call is its own row.
+        let launched = Set(sources.tasks.filter { $0.kind == .agent }.compactMap(\.toolUseId))
         let launchers = Dictionary(
             sources.calls.filter { launched.contains($0.call.id) }.map { ($0.call.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = [main(session, shells: shells, canInterrupt: canInterrupt)]

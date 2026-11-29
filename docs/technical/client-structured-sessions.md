@@ -1070,7 +1070,7 @@ on the command backdrop. Nothing here asks the host anything until a row is open
     the host's `startedAt`, or `firstSeen` from an older host. Ids must be 1–128 bytes, each
     once, at most `BackgroundTaskInfo.maxTasks` (64) per session; past the cap the oldest
     finished one goes. A session that goes takes its records, and the open view.
-  - **One row per background subagent.** A task whose `toolUseId` is the id of a subagent
+  - **One row per background subagent.** An agent task (`kind == .agent`) whose `toolUseId` is the id of a subagent
     call (`AgentCall.call.id`) replaces that call's row: the task row shows the call's steps
     and keeps the task's stop (`.task`), so that subagent stops alone. A call or task that
     matches nothing (an older host names no call) stays its own row.

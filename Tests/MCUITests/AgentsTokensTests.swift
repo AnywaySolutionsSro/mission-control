@@ -40,6 +40,9 @@ struct AgentsTokensTests {
         #expect(AgentRow.tokens(1_000) == "1.0k tokens")
         #expect(AgentRow.tokens(12_345) == "12.3k tokens")
         #expect(AgentRow.tokens(1_234_567) == "1.2M tokens")
+        #expect(AgentRow.tokens(999_949) == "999.9k tokens")
+        #expect(AgentRow.tokens(999_950) == "1.0M tokens")
+        #expect(AgentRow.tokens(999_999) == "1.0M tokens")
         #expect(AgentRow.tokens(TokenCount.max).hasSuffix("M tokens"))
         let row = AgentRows.task(
             AgentTaskRecord(id: "t", kind: .shell, summary: "s", firstSeen: Fixtures.now, endedAt: nil, tokens: -4),
@@ -78,6 +81,10 @@ struct AgentsTokensTests {
         let other = BackgroundTaskInfo(id: "a8319d", kind: .agent, summary: "Other", toolUseId: "tu-elsewhere")
         let model = F.model(sessions: [F.session(tasks: [other])], items: F.conversation + Self.launch, sent: sent)
         #expect(model.agentRows(for: F.claudeId).map(\.id) == ["main", "call:t1", "call:t2", "call:t3", "task:a8319d"])
+        // A shell its call launched is not a subagent: nothing is merged.
+        let shell = BackgroundTaskInfo(id: "bk9", kind: .shell, summary: "sleep 9", toolUseId: "tu-t3")
+        let shells = F.model(sessions: [F.session(tasks: [shell])], items: F.conversation + Self.launch, sent: sent)
+        #expect(shells.agentRows(for: F.claudeId).map(\.id) == ["main", "call:t1", "call:t2", "call:t3", "task:bk9"])
         // An older host names no call: nothing is merged.
         let older = F.model(sessions: [F.session(tasks: [F.reviewer])], items: F.conversation + Self.launch, sent: sent)
         #expect(older.agentRows(for: F.claudeId).map(\.id) == ["main", "call:t1", "call:t2", "call:t3", "task:a8319d"])

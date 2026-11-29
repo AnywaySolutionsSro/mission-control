@@ -36,6 +36,8 @@ struct ClaudeEventMapper: Sendable {
     static let maxHookNameLength = 64
     /// Tasks whose start, launching call and tokens are remembered (`ClaudeTaskMeta`).
     static let maxTrackedTasks = 256
+    /// A token-only change of the background list goes out at most this often.
+    static let tokenReportInterval: TimeInterval = 1.5
     static let planItemId = "plan"
     static let noticeIdPrefix = "notice:claude:"
     static let compactedText = "Conversation compacted"
@@ -72,6 +74,10 @@ struct ClaudeEventMapper: Sendable {
     var background: [BackgroundTaskInfo] = []
     /// What `task_started` and `task_progress` said of each task.
     var tasksSeen = RecentMap<ClaudeTaskMeta>(limit: maxTrackedTasks)
+    /// When a token-only change of the background list last went out.
+    var lastTokenReport: Date?
+    /// A token-only change is held until `tokenReportInterval` has passed.
+    var tokensHeld = false
     private var queued: [UUID] = []
     private var replayed = RecentMap<Bool>(limit: maxTrackedMessages)
     var openApprovals: [String] = []
@@ -112,9 +118,15 @@ struct ClaudeEventMapper: Sendable {
         queued.removeAll { $0 == id }
     }
 
-    /// The events one line means, in order. Nothing follows `processEnded`.
+    /// The events one line means, in order. Nothing follows `processEnded`. A held token-only
+    /// change of the background list goes out after them once its interval has passed.
     mutating func map(_ inbound: ClaudeInbound, at now: Date) -> [AgentEvent] {
         guard !hasEnded else { return [] }
+        let events = mapLine(inbound, at: now)
+        return events + heldTokens(after: events, at: now)
+    }
+
+    private mutating func mapLine(_ inbound: ClaudeInbound, at now: Date) -> [AgentEvent] {
         switch inbound {
         case .systemInit(let initial): return turnStarted(initial, at: now)
         case .assistant(let message): return assistant(message, at: now)

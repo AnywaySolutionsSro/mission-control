@@ -102,6 +102,25 @@ struct CodexSubagentTests {
         #expect(finished.compactMap(\.codexItem).map(\.at) == [t0])
     }
 
+    /// Review: a spawn closed with its turn stays closed when its subagent reports later.
+    @Test func aLateReportNeverRevivesAClosedSpawn() {
+        var mapper = openedMapper()
+        _ = mapper.map(M.notification("turn/started", ["threadId": .string(M.thread), "turn": ["id": "turn-1"]]), at: t0)
+        let running: JSONValue = [
+            "type": "collabAgentToolCall", "id": "s1", "tool": "spawnAgent", "status": "inProgress", "senderThreadId": .string(M.thread),
+            "receiverThreadIds": [.string(Self.subagent)],
+        ]
+        _ = mapper.map(M.notification("item/started", ["item": running, "threadId": .string(M.thread)]), at: t0)
+        let ended = mapper.map(M.notification("turn/completed", [
+            "threadId": .string(M.thread), "turn": ["id": "turn-1", "status": "completed"],
+        ]), at: t0 + 1)
+        #expect(ended.compactMap(\.codexToolCall).map(\.status) == [.failed])
+        let usage = M.notification("thread/tokenUsage/updated", ["threadId": .string(Self.subagent), "tokenUsage": ["total": ["totalTokens": 40]]])
+        let late = mapper.map(usage, at: t0 + 2).compactMap(\.codexToolCall)
+        #expect(late.map(\.status) == [.failed] && late.map(\.tokens) == [40])
+        #expect(!late.contains { $0.status == .running })
+    }
+
     @Test func theSpawnsRememberedAreBounded() {
         var mapper = openedMapper()
         for index in 0..<(CodexEventMapper.maxSpawnedAgents + 3) {

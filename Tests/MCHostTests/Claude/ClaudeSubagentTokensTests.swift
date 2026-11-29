@@ -58,6 +58,7 @@ struct ClaudeSubagentTokensTests {
     @Test func progressThatSaysNothingNewOrNothingReadableAddsNothing() {
         var mapper = H.mapper()
         _ = mapper.map(H.toolUse("toolu_5", name: "Agent", input: #"{"description":"d","prompt":"p"}"#), at: t0)
+        _ = mapper.map(H.system("task_started", #""task_id":"ag1""#), at: t0)
         let progress = { (tokens: String) in
             H.system("task_progress", #""task_id":"ag1","tool_use_id":"toolu_5","usage":{"total_tokens":\#(tokens)}"#)
         }
@@ -68,9 +69,14 @@ struct ClaudeSubagentTokensTests {
         }
         #expect(mapper.map(H.system("task_progress", #""tool_use_id":"toolu_5","usage":{"total_tokens":20}"#), at: t0).isEmpty)
         #expect(mapper.map(H.system("task_progress", #""task_id":"bad id","usage":{"total_tokens":20}"#), at: t0).isEmpty)
-        // A task whose call is unknown, and one without a call, update nothing.
+        // A task never started nor listed is not counted (nor remembered); a started one whose
+        // call is unknown updates nothing.
+        #expect(mapper.trackedTasks == 1)
         #expect(mapper.map(H.system("task_progress", #""task_id":"ag2","tool_use_id":"toolu_6","usage":{"total_tokens":20}"#), at: t0).isEmpty)
         #expect(mapper.map(H.system("task_progress", #""task_id":"ag3","usage":{"total_tokens":20}"#), at: t0).isEmpty)
+        #expect(mapper.trackedTasks == 1)
+        _ = mapper.map(H.system("task_started", #""task_id":"ag4","tool_use_id":"toolu_6""#), at: t0)
+        #expect(mapper.map(H.system("task_progress", #""task_id":"ag4","usage":{"total_tokens":20}"#), at: t0).isEmpty)
         // The result without a total keeps the last progress.
         let done = H.toolCalls(mapper.map(H.toolResult("toolu_5", content: #""ok""#, structured: #"{"status":"completed"}"#), at: t0))
         #expect(done.map(\.tokens) == [10])
@@ -87,6 +93,7 @@ struct ClaudeSubagentTokensTests {
     @Test func onlyASubagentsCallGetsTokens() {
         var mapper = H.mapper()
         _ = mapper.map(H.toolUse("toolu_5"), at: t0)
+        _ = mapper.map(H.system("task_started", #""task_id":"x1""#), at: t0)
         #expect(mapper.map(H.system("task_progress", #""task_id":"x1","tool_use_id":"toolu_5","usage":{"total_tokens":5}"#), at: t0).isEmpty)
         let done = H.toolCalls(mapper.map(H.toolResult("toolu_5", structured: #"{"totalTokens":99}"#), at: t0))
         #expect(done.map(\.tokens) == [nil])
@@ -100,6 +107,31 @@ struct ClaudeSubagentTokensTests {
             let done = H.toolCalls(mapper.map(H.toolResult(id, structured: #"{"totalTokens":\#(total)}"#), at: t0))
             #expect(done.map(\.tokens) == [nil])
         }
+    }
+
+    /// Review: a burst of progress sends the background list far fewer times than it has
+    /// lines; the last count still goes out after the interval, and a status change at once.
+    @Test func aBurstOfProgressIsCoalesced() {
+        var mapper = H.mapper()
+        _ = mapper.map(H.system("background_tasks_changed", #""tasks":[{"task_id":"ag1","task_type":"local_agent"}]"#), at: t0)
+        let lines = 100
+        var lists: [[BackgroundTaskInfo]] = []
+        for index in 0..<lines {
+            let progress = H.system("task_progress", #""task_id":"ag1","usage":{"total_tokens":\#(index + 1)}"#)
+            for case .background(let list) in mapper.map(progress, at: t0 + TimeInterval(index) * 0.1) { lists.append(list) }
+        }
+        // 10 s of lines, one report per 1.5 s at most.
+        #expect(lists.count <= 8 && lists.count >= 6)
+        #expect(lists.first?.first?.tokens == 1)
+        // A quiet moment, then any line past the interval carries the held count.
+        let later = mapper.map(H.system("status", #""status":"requesting""#), at: t0 + 30)
+        #expect(later == [.background([BackgroundTaskInfo(id: "ag1", kind: .agent, summary: "", startedAt: t0, tokens: 100)])])
+        #expect(mapper.map(H.system("status", #""status":"requesting""#), at: t0 + 40).isEmpty)
+        // A held count rides on the next list a status change sends, and is then not sent again.
+        _ = mapper.map(H.system("task_progress", #""task_id":"ag1","usage":{"total_tokens":200}"#), at: t0 + 30.5)
+        let ended = mapper.map(H.system("task_notification", #""task_id":"ag1""#), at: t0 + 30.6)
+        #expect(ended == [.background([])])
+        #expect(mapper.map(H.system("status", #""status":"requesting""#), at: t0 + 60).isEmpty)
     }
 
     @Test func theTasksRememberedAreBounded() {

@@ -48,20 +48,22 @@ extension ClaudeEventMapper {
     }
 
     /// `task_progress`: the task's tokens, on its background entry and its subagent's call.
-    /// Nothing when the count is unreadable or unchanged.
+    /// Only a task that was started or listed is counted. Nothing when the count is unreadable
+    /// or unchanged. The background list goes out at most once per `tokenReportInterval`;
+    /// a change inside it is held (`heldTokens`).
     mutating func taskProgressed(_ body: JSONValue, at now: Date) -> [AgentEvent] {
-        guard let id = ClaudeWireRead.identifier(body["task_id"]),
+        guard let id = ClaudeWireRead.identifier(body["task_id"]), var meta = tasksSeen.value(id),
               let tokens = ClaudeWireRead.number(body["usage"]?["total_tokens"]).flatMap(TokenCount.valid(number:))
         else { return [] }
-        var meta = tasksSeen.value(id) ?? ClaudeTaskMeta(startedAt: now)
         meta.toolUseId = meta.toolUseId ?? ClaudeWireRead.identifier(body["tool_use_id"])
-        guard meta.tokens != tokens else { return [] }
+        let changed = meta.tokens != tokens
         meta.tokens = tokens
         tasksSeen.set(id, meta)
+        guard changed else { return [] }
         var events: [AgentEvent] = []
         if let index = background.firstIndex(where: { $0.id == id }) {
             background[index] = background[index].with(tokens: tokens)
-            events.append(.background(background))
+            tokensHeld = true
         }
         if let callId = meta.toolUseId, var call = calls.value(callId), call.isSubagent {
             call.tokens = tokens
@@ -69,6 +71,20 @@ extension ClaudeEventMapper {
             events.append(call.item(id: callId, status: .running))
         }
         return events
+    }
+
+    /// The held background list, once `tokenReportInterval` has passed since the last token
+    /// report; nothing when `events` already told the list (it carries the counts).
+    mutating func heldTokens(after events: [AgentEvent], at now: Date) -> [AgentEvent] {
+        guard tokensHeld else { return [] }
+        if events.contains(where: { if case .background = $0 { true } else { false } }) {
+            tokensHeld = false
+            return []
+        }
+        if let last = lastTokenReport, now.timeIntervalSince(last) < Self.tokenReportInterval { return [] }
+        tokensHeld = false
+        lastTokenReport = now
+        return [.background(background)]
     }
 
     /// A subagent call's final count, from its result's `totalTokens`; nil for another tool.

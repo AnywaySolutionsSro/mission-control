@@ -176,9 +176,11 @@ the engine, the store or the transport.
   Codex names a thread. The id later reaches `codex resume` and file paths. The model and the
   CLI version are kept only when they pass `LaunchRecord.isSafeOption`.
 - Once the thread is known, a notification that names another thread (a subagent's) is
-  skipped, except `thread/tokenUsage/updated` for a thread a `spawnAgent` call names in its
-  `receiverThreadIds`: that call's row is shown again with `tokens`, the thread's
-  `tokenUsage.total.totalTokens`, at the time the call started
+  skipped, except `thread/tokenUsage/updated` for the first thread a `spawnAgent` call names
+  in its `receiverThreadIds`: that call's row is shown again with `tokens`, the thread's
+  `tokenUsage.total.totalTokens`, at the time the call started, in the state the call is in
+  now. A spawn closed as failed (its turn or the process ended) keeps that state in its
+  record (`spawnClosed`), so a late report never shows it running again
   (`Sources/MCHost/Agents/Codex/AppServer/CodexEventMapper+Subagents.swift`). The mapper
   keeps at most `maxSpawnedAgents` (64) such threads (`CodexSpawn`); a spawn reported again
   keeps its count. A count that is not a whole number from 0 to `TokenCount.max` is none. A server request is shown whatever thread it names, because nothing else would
