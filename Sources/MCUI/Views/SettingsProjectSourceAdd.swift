@@ -1,9 +1,10 @@
 import MCProtocol
 import SwiftUI
 
-/// Adding a project source: a path on the Studio, completed from the Studio's folder names
-/// (names only), its kind and depth, and the Studio's own preview of what it would add.
-/// On the Studio its folder picker fills the path too.
+/// Adding a project source or a project (P1: from inside a source): a path on the Studio,
+/// completed from the Studio's folder names (names only), its kind and depth, and the
+/// Studio's own preview of what it would add. On the Studio its folder picker fills the
+/// path too.
 struct ProjectSourceAddPanel: View {
     @Bindable var model: AppModel
     let host: HostSettings?
@@ -31,7 +32,7 @@ struct ProjectSourceAddPanel: View {
             if sources.currentPreview?.needsConfirmation == true {
                 SettingsRow(
                     title: "Use my whole home folder",
-                    detail: "Every folder directly in your home folder becomes a project."
+                    detail: "Every repository directly in your home folder is suggested."
                 ) {
                     SettingsSwitch(isOn: $sources.confirmsHome)
                 }
@@ -61,7 +62,7 @@ struct ProjectSourceAddPanel: View {
             .buttonStyle(PillStyle(kind: .quiet))
             .fixedSize()
             Button(action: model.addProjectSource) {
-                PillLabel(title: sources.isSubmitting ? "Adding…" : "Add Source", symbol: nil, key: nil)
+                PillLabel(title: Self.addTitle(sources), symbol: nil, key: nil)
             }
             .buttonStyle(PillStyle(kind: .primary))
             .fixedSize()
@@ -78,17 +79,26 @@ struct ProjectSourceAddPanel: View {
         sources.draftPath = path
     }
 
+    /// "Adding…", "Add Project" or "Add Source".
+    static func addTitle(_ sources: ProjectSourcesModel) -> String {
+        if sources.isSubmitting { return "Adding…" }
+        return sources.currentPreview?.kind == .project ? "Add Project" : "Add Source"
+    }
+
     /// What the preview says about the path as typed.
     static func previewLine(_ preview: ProjectSourcePreview?, path: String) -> (symbol: String, text: String, color: Color) {
         guard !path.isEmpty else { return ("text.cursor", "Type a folder on the Studio.", Palette.textTertiary) }
         guard let preview else { return ("hourglass", "Checking on the Studio…", Palette.textTertiary) }
         if let refusal = preview.refusal { return ("xmark.octagon.fill", refusal, Palette.danger) }
+        if preview.kind == .project {
+            return ("checkmark.circle.fill", "This would add the project \(preview.sampleNames.first ?? path).", Palette.success)
+        }
         guard preview.projectCount > 0 else {
-            return ("exclamationmark.triangle.fill", "No folders there yet: this would add no projects.", Palette.warning)
+            return ("exclamationmark.triangle.fill", "No repositories there yet: nothing to suggest.", Palette.warning)
         }
         let names = preview.sampleNames.joined(separator: ", ")
         let more = preview.projectCount > preview.sampleNames.count ? ", …" : ""
-        return ("checkmark.circle.fill", "This would add \(projects(preview.projectCount)): \(names)\(more)", Palette.success)
+        return ("checkmark.circle.fill", "This would suggest \(projects(preview.projectCount)): \(names)\(more)", Palette.success)
     }
 
     static func projects(_ count: Int) -> String {
@@ -175,12 +185,12 @@ struct ProjectSourcePathField: View {
     }
 }
 
-/// Detect, a folder of repositories (one or two levels deep) or a single repository.
+/// Detect, a folder of repositories (one or two levels deep) or one project.
 struct ProjectSourceKindPicker: View {
     @Bindable var sources: ProjectSourcesModel
 
     static let kinds: [(ProjectSourceKind?, String)] = [
-        (nil, "Detect"), (.folder, "Folder of projects"), (.project, "Single project"),
+        (nil, "Detect"), (.folder, "Folder of projects"), (.project, "Project"),
     ]
 
     var body: some View {

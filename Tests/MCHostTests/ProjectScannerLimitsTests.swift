@@ -1,4 +1,5 @@
 import Foundation
+import MCProtocol
 import Testing
 @testable import MCHost
 
@@ -9,47 +10,44 @@ private final class CallCounter: @unchecked Sendable {
     func increment() { lock.withLock { count += 1 } }
 }
 
-private func makeRoot() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mc-scan-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    return url
-}
+@Suite struct ProjectScannerLimitsTests {
+    @Test func stopsAfterScanningFiveThousandEntries() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        for index in 0..<(ProjectScanner.maxScanned + 10) {
+            try FileManager.default.createDirectory(
+                at: tree.root.appendingPathComponent(String(format: "d%05d", index)), withIntermediateDirectories: false)
+        }
+        let counter = CallCounter()
+        let scanner = ProjectScanner(sources: folderSources([tree.root])) { url in
+            counter.increment()
+            return try ProjectScanner.readAttributes(url)
+        }
+        // None of them is marked: nothing is suggested, and the budget still holds.
+        #expect(scanner.report().suggestions.isEmpty)
+        #expect(counter.value == ProjectScanner.maxScanned)
+    }
 
-private func readValues(_ url: URL) throws -> URLResourceValues {
-    try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-}
+    @Test func skipsChildWhoseAttributesCannotBeRead() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        try tree.folder("good", git: true)
+        try tree.folder("bad", git: true)
+        struct Unreadable: Error {}
+        let scanner = ProjectScanner(sources: folderSources([tree.root])) { url in
+            if url.lastPathComponent == "bad" { throw Unreadable() }
+            return try ProjectScanner.readAttributes(url)
+        }
+        #expect(scanner.report().suggestions.map(\.name) == ["good"])
+    }
 
-@Test func stopsAfterScanningFiveThousandEntries() throws {
-    let root = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: root) }
-    for index in 0..<(ProjectScanner.maxScanned + 10) {
-        try FileManager.default.createDirectory(
-            at: root.appendingPathComponent(String(format: "d%05d", index)), withIntermediateDirectories: false
-        )
+    @Test func explicitProjectsStopAtTheirCap() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        let entries = try (0..<(ProjectScanner.maxProjects + 2)).map { index in
+            let url = try tree.folder(String(format: "p%04d", index))
+            return (source: ProjectSource(path: url.path, kind: ProjectSourceKind.project), url: url)
+        }
+        #expect(ProjectScanner(sources: entries).report().projects.count == ProjectScanner.maxProjects)
     }
-    let counter = CallCounter()
-    let scanner = ProjectScanner(roots: [root]) { url in
-        counter.increment()
-        return try readValues(url)
-    }
-    // Every folder is a project now (W4-ROOTS): the list stops at its own cap.
-    let found = try scanner.scan()
-    #expect(found.count == ProjectScanner.maxProjects)
-    #expect(counter.value == ProjectScanner.maxScanned)
-}
-
-@Test func skipsChildWhoseAttributesCannotBeRead() throws {
-    let root = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: root) }
-    for name in ["good", "bad"] {
-        try FileManager.default.createDirectory(
-            at: root.appendingPathComponent(name).appendingPathComponent(".git"), withIntermediateDirectories: true
-        )
-    }
-    struct Unreadable: Error {}
-    let scanner = ProjectScanner(roots: [root]) { url in
-        if url.lastPathComponent == "bad" { throw Unreadable() }
-        return try readValues(url)
-    }
-    #expect(try scanner.scan().map(\.name) == ["good"])
 }
