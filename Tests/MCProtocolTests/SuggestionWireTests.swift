@@ -51,7 +51,7 @@ import Testing
             #expect(try decoder.decode(Suggestion.Action.self, from: Data(raw.utf8)) == .none)
         }
         #expect(try decoder.decode(Suggestion.Action.self, from: Data(#"{"type":"updateAgent","agent":"gemini"}"#.utf8))
-            == .updateAgent(.unknown))
+            == .none)
         #expect(throws: DecodingError.self) { try decoder.decode(Suggestion.Action.self, from: Data("[]".utf8)) }
     }
 

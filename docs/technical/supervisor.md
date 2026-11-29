@@ -240,26 +240,36 @@ The supervisor's quiet feed (spec §17): outdated packages, agent and macOS upda
 
 ### Store
 
-A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/MCHost/Initiative/SuggestionFact.swift`). `SuggestionStore` (`Sources/MCHost/Initiative/SuggestionStore.swift`) keeps them in two tables of the host store:
+A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/MCHost/Initiative/SuggestionFact.swift`). `SuggestionStore` (`Sources/MCHost/Initiative/SuggestionStore.swift`, `SuggestionStore+Mutes.swift`) keeps them in two tables of the host store, created by migration 17 (`Migrations.all`):
 
-- `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed and a snooze time.
-- `supervisor_suggestion_mutes`: the mutes. An empty subject mutes the whole kind.
+- `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed, a snooze time and, for an item no check reports any more, `unreported_since`.
+- `supervisor_suggestion_mutes`: the mutes. The kind is stored as its raw text, so a newer host's mute can still be listed (`rawMutes()`) and removed (`unmute(rawKind:subject:)`). An empty subject mutes the whole kind.
 
-Every method creates the two tables in place (`CREATE TABLE IF NOT EXISTS`). They are not a migration, because the migration list belongs to the structured-sessions plan (task I1) and this keeps the two plans out of one file.
+`replace(kind:with:now:)` takes a check's whole result for one kind.
 
-- `replace(kind:with:now:)` takes a check's whole result for one kind:
-  - A fact already reported keeps its first-seen date.
-  - When the facts change, any dismissal of the item ends.
-  - An item the check no longer reports is removed. It is kept, hidden, only while it carries a dismissal or an unexpired snooze, so an item that drops out of one check and comes back does not nag again.
+- **Bounds.** It drops:
+  - facts of another kind;
+  - a repeated id (the first is kept);
+  - a subject over 256 bytes (`maxSubjectBytes`);
+  - everything past 200 facts (`maxPerKind`).
+  It also cuts the title to 200 bytes, the detail to 1000 and the facts to 256 (`Headline.truncate`).
+- **A fact already reported** keeps its first-seen date.
+- **When the facts change**, any dismissal of the item ends.
+- **When the urgency rises**, any snooze ends.
+- **An item the check no longer reports** is removed. It is kept, hidden, only while it carries a dismissal or an unexpired snooze, so an item that drops out of one check and comes back does not nag again. That memory lasts 7 days (`unreportedRetention`): an item that returns later is new, and is shown.
+
+The other methods:
+
 - `visible(now:projectPath:)` shows reported items that are not dismissed for their current facts, not snoozed and not muted. When a project is given, it shows only that project's items. The order is urgent, then soon, then the oldest, at most `maxShown` (50), with a count of the rest.
 - `dismiss` and `snooze(_:until:)` return false for an item no check reports.
 - `mute` and `unmute` take a kind and a subject; a nil or empty subject means the whole kind. `mutes()` lists them for Settings.
 
 ### Schedule
 
-`CheckSchedule` (`Sources/MCHost/Initiative/CheckSchedule.swift`) keeps, in memory, when each check is next due.
+`CheckSchedule` (`Sources/MCHost/Initiative/CheckSchedule.swift`) works out when each check is next due from its last run.
 
-- Every check is due once at the start, then after its own interval.
+- A check that never ran is due at the start, then after its own interval.
 - `due(at:)` lists the checks that have waited longest first.
 - A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
 - An interval that is not a positive, finite number is dropped.
+- `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.

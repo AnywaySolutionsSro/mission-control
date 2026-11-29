@@ -132,6 +132,8 @@ enum Migrations {
         SupervisorStore.startsMigration,
         // 16: the names users give sessions (W4-NAME, `Store+Titles`).
         Store.titlesMigration,
+        // 17: the supervisor's suggestions feed and its mutes (`SuggestionStore`).
+        SuggestionStore.schema,
     ]
 
     static let sessionLaunch = [

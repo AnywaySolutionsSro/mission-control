@@ -39,8 +39,8 @@ public struct Suggestion: Codable, Sendable, Hashable, Identifiable {
 
         private enum CodingKeys: String, CodingKey { case type, command, agent, prompt, id }
 
-        /// A type this version does not know, or a known type with a malformed payload,
-        /// reads as `.none`: an action is never guessed.
+        /// A type this version does not know, a known type with a malformed payload, or an
+        /// agent this version does not know reads as `.none`: an action is never guessed.
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             let type = (try? container.decode(String.self, forKey: .type)) ?? ""
@@ -51,7 +51,9 @@ public struct Suggestion: Codable, Sendable, Hashable, Identifiable {
             switch type {
             case "runUpdate": (try? container.decode([String].self, forKey: .command)).map { .runUpdate(command: $0) }
             case "copyCommand": (try? container.decode([String].self, forKey: .command)).map { .copyCommand($0) }
-            case "updateAgent": (try? container.decode(AgentKind.self, forKey: .agent)).map { .updateAgent($0) }
+            // An agent this version does not know cannot be updated.
+            case "updateAgent":
+                (try? container.decode(AgentKind.self, forKey: .agent)).flatMap { $0 == .unknown ? nil : .updateAgent($0) }
             case "openSoftwareUpdate": .openSoftwareUpdate
             case "reviewCleanup": .reviewCleanup
             case "openDoctor": (try? container.decode(String.self, forKey: .prompt)).map { .openDoctor(prompt: $0) }

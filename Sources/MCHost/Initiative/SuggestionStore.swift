@@ -2,15 +2,13 @@ import Foundation
 import MCProtocol
 
 /// The suggestions feed's two tables in the host's SQLite store (spec §17.3): the items the
-/// checks last reported, with the user's dismissals and snoozes, and the mutes.
-///
-/// The tables are created in place by every method (`IF NOT EXISTS`), not by a migration:
-/// the migration list belongs to the structured-sessions plan (task I1), and this keeps the
-/// two plans from editing one file.
+/// checks last reported, with the user's dismissals and snoozes, and the mutes. The tables
+/// are migration 17 (`Migrations.all`).
 struct SuggestionStore: Sendable {
     /// `dismissed_facts` holds the facts the user dismissed; the item stays hidden while a
     /// check reports those facts. `reported` is 0 for an item the last check of its kind
-    /// left out: it is kept only while it carries a dismissal or a snooze.
+    /// left out, since `unreported_since`: it is kept only while it carries a dismissal or a
+    /// snooze, and for at most `unreportedRetention`.
     static let schema = [
         """
         CREATE TABLE IF NOT EXISTS supervisor_suggestions (
@@ -25,10 +23,12 @@ struct SuggestionStore: Sendable {
             action TEXT NOT NULL,
             first_seen REAL NOT NULL,
             reported INTEGER NOT NULL,
+            unreported_since REAL,
             dismissed_facts TEXT,
             snoozed_until REAL
         ) STRICT
         """,
+        // The kind is stored as sent, so a newer host's mute can still be listed and removed.
         // An empty subject mutes the whole kind.
         """
         CREATE TABLE IF NOT EXISTS supervisor_suggestion_mutes (
@@ -41,6 +41,16 @@ struct SuggestionStore: Sendable {
 
     /// At most this many items are shown; the rest are counted.
     static let maxShown = 50
+    /// At most this many items per kind are kept from one check; the rest are dropped.
+    static let maxPerKind = 200
+    /// A fact whose subject is longer than this (UTF-8 bytes) is dropped: it is part of the id.
+    static let maxSubjectBytes = 256
+    /// Longer texts are cut, with "…".
+    static let maxTitleBytes = 200
+    static let maxDetailBytes = 1000
+    static let maxFactsBytes = 256
+    /// A dismissal or snooze of an item no check reports ends after this long.
+    static let unreportedRetention: TimeInterval = 7 * 86_400
 
     let store: Store
 
@@ -48,41 +58,63 @@ struct SuggestionStore: Sendable {
         self.store = store
     }
 
-    /// Runs `body` with the tables in place.
-    private func withTables<T>(_ body: (SQLiteDatabase) throws -> T) throws -> T {
-        try store.withDatabase { db in
-            for statement in Self.schema { try db.execute(statement) }
-            return try body(db)
-        }
-    }
-
     /// A check's whole result for `kind`: each fact becomes (or stays) one item, keeping its
     /// first-seen date; items it no longer reports are removed. A dismissal ends when the
-    /// facts change.
+    /// facts change; a snooze ends when the urgency rises. Facts of another kind, a repeated
+    /// id (the first one is kept), an over-long subject and facts past `maxPerKind` are dropped.
     func replace(kind: Suggestion.Kind, with facts: [SuggestionFact], now: Date) throws {
-        try withTables { db in
+        let accepted = Self.accepted(facts, kind: kind)
+        let time = SQLValue.real(now.timeIntervalSince1970)
+        try store.withDatabase { db in
             try db.transaction {
-                let reported = facts.filter { $0.kind == kind }
-                for fact in reported { try upsert(fact, now: now, in: db) }
-                let kept = Set(reported.map(\.id))
+                try db.execute(
+                    "DELETE FROM supervisor_suggestions WHERE reported = 0 AND unreported_since <= ?",
+                    [.real(now.timeIntervalSince1970 - Self.unreportedRetention)])
+                for fact in accepted { try upsert(fact, now: now, in: db) }
+                let kept = Set(accepted.map(\.id))
                 let previous = try db.query(
                     "SELECT id FROM supervisor_suggestions WHERE kind = ? AND reported = 1", [.text(kind.rawValue)]
                 ) { try $0.text(0) }
                 for id in previous where !kept.contains(id) {
-                    try db.execute("UPDATE supervisor_suggestions SET reported = 0 WHERE id = ?", [.text(id)])
+                    try db.execute(
+                        "UPDATE supervisor_suggestions SET reported = 0, unreported_since = ? WHERE id = ?",
+                        [time, .text(id)])
                 }
                 try db.execute(
                     """
                     DELETE FROM supervisor_suggestions WHERE reported = 0 AND dismissed_facts IS NULL
                     AND (snoozed_until IS NULL OR snoozed_until <= ?)
                     """,
-                    [.real(now.timeIntervalSince1970)])
+                    [time])
             }
         }
     }
 
+    /// The facts `replace` keeps, with their texts bounded.
+    static func accepted(_ facts: [SuggestionFact], kind: Suggestion.Kind) -> [SuggestionFact] {
+        var seen = Set<String>()
+        let kept = facts.filter { fact in
+            fact.kind == kind && fact.subject.utf8.count <= maxSubjectBytes && seen.insert(fact.id).inserted
+        }
+        return kept.prefix(maxPerKind).map { fact in
+            SuggestionFact(
+                kind: fact.kind, subject: fact.subject, projectPath: fact.projectPath,
+                title: Headline.truncate(fact.title, maxBytes: maxTitleBytes),
+                detail: Headline.truncate(fact.detail, maxBytes: maxDetailBytes), urgency: fact.urgency,
+                facts: Headline.truncate(fact.facts, maxBytes: maxFactsBytes), action: fact.action)
+        }
+    }
+
+    /// `column`'s urgency as a number, `info` 0 to `urgent` 2. Built from the enum's own
+    /// fixed raw values, never from stored text.
+    static func urgencyRank(_ column: String) -> String {
+        let cases = Suggestion.Urgency.allCases.enumerated().map { "WHEN '\($0.element.rawValue)' THEN \($0.offset)" }
+        return "CASE \(column) \(cases.joined(separator: " ")) ELSE 0 END"
+    }
+
     private func upsert(_ fact: SuggestionFact, now: Date, in db: SQLiteDatabase) throws {
         let action = String(decoding: try JSONEncoder().encode(fact.action), as: UTF8.self)
+        // Every SET expression reads the row as it was before this statement.
         try db.execute(
             """
             INSERT INTO supervisor_suggestions
@@ -93,7 +125,9 @@ struct SuggestionStore: Sendable {
                 urgency = excluded.urgency, action = excluded.action,
                 first_seen = CASE WHEN reported = 0 THEN excluded.first_seen ELSE first_seen END,
                 dismissed_facts = CASE WHEN facts = excluded.facts THEN dismissed_facts ELSE NULL END,
-                facts = excluded.facts, reported = 1
+                snoozed_until = CASE WHEN \(Self.urgencyRank("excluded.urgency")) > \(Self.urgencyRank("urgency"))
+                    THEN NULL ELSE snoozed_until END,
+                facts = excluded.facts, reported = 1, unreported_since = NULL
             """,
             [.text(fact.id), .text(fact.kind.rawValue), .text(fact.subject), fact.projectPath.map(SQLValue.text) ?? .null,
              .text(fact.title), .text(fact.detail), .text(fact.urgency.rawValue), .text(fact.facts), .text(action),
@@ -104,7 +138,8 @@ struct SuggestionStore: Sendable {
     /// snoozed and not muted; only `projectPath`'s when one is given. Urgent first, then
     /// soon, then the oldest; at most `maxShown`, with the count of the rest.
     func visible(now: Date, projectPath: String?) throws -> (items: [Suggestion], more: Int) {
-        let all = try withTables { db in
+        let project = projectPath.map(SQLValue.text) ?? .null
+        let all = try store.withDatabase { db in
             try db.query(
                 """
                 SELECT id, kind, subject, project_path, title, detail, urgency, facts, action, first_seen
@@ -115,8 +150,7 @@ struct SuggestionStore: Sendable {
                 AND NOT EXISTS (SELECT 1 FROM supervisor_suggestion_mutes AS m
                                 WHERE m.kind = s.kind AND (m.subject = '' OR m.subject = s.subject))
                 """,
-                [.real(now.timeIntervalSince1970), projectPath.map(SQLValue.text) ?? .null,
-                 projectPath.map(SQLValue.text) ?? .null],
+                [.real(now.timeIntervalSince1970), project, project],
                 row: Self.suggestion)
         }
         let sorted = all.sorted { lhs, rhs in
@@ -142,7 +176,7 @@ struct SuggestionStore: Sendable {
         try update("UPDATE supervisor_suggestions SET dismissed_facts = facts WHERE id = ? AND reported = 1", [.text(id)])
     }
 
-    /// Hides item `id` until `until`. False when no check reports it.
+    /// Hides item `id` until `until`, or until its urgency rises. False when no check reports it.
     func snooze(_ id: String, until: Date) throws -> Bool {
         try update(
             "UPDATE supervisor_suggestions SET snoozed_until = ? WHERE id = ? AND reported = 1",
@@ -150,37 +184,9 @@ struct SuggestionStore: Sendable {
     }
 
     private func update(_ sql: String, _ binds: [SQLValue]) throws -> Bool {
-        try withTables { db in
+        try store.withDatabase { db in
             try db.execute(sql, binds)
             return try db.query("SELECT changes()") { $0.int(0) }[0] > 0
-        }
-    }
-
-    /// "Don't suggest this again" for one subject of `kind`, or (nil or empty) the whole kind.
-    func mute(kind: Suggestion.Kind, subject: String?) throws {
-        try withTables { db in
-            try db.execute(
-                "INSERT OR IGNORE INTO supervisor_suggestion_mutes (kind, subject) VALUES (?, ?)",
-                [.text(kind.rawValue), .text(subject ?? "")])
-        }
-    }
-
-    /// Undoes `mute(kind:subject:)`.
-    func unmute(kind: Suggestion.Kind, subject: String?) throws {
-        try withTables { db in
-            try db.execute(
-                "DELETE FROM supervisor_suggestion_mutes WHERE kind = ? AND subject = ?",
-                [.text(kind.rawValue), .text(subject ?? "")])
-        }
-    }
-
-    /// Every mute, by kind then subject; a whole-kind mute has a nil subject and comes first.
-    func mutes() throws -> [(kind: Suggestion.Kind, subject: String?)] {
-        try withTables { db in
-            try db.query("SELECT kind, subject FROM supervisor_suggestion_mutes ORDER BY kind, subject") { row in
-                let subject = try row.text(1)
-                return (Suggestion.Kind(rawValue: try row.text(0)) ?? .unknown, subject.isEmpty ? nil : subject)
-            }
         }
     }
 }

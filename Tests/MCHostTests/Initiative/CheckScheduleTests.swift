@@ -39,4 +39,26 @@ import Testing
         let schedule = CheckSchedule(intervals: ["disk": Self.hour], startedAt: Self.t0)
         #expect(schedule.due(at: at(-1)).isEmpty)
     }
+
+    @Test func persistedRunsCarryOverARestart() {
+        var before = CheckSchedule(intervals: ["brew": 24 * Self.hour, "disk": Self.hour], startedAt: Self.t0)
+        before.ran("brew", at: at(0), failed: false)
+        before.ran("disk", at: at(0.5), failed: true)
+        #expect(before.lastRuns == [
+            "brew": .init(at: at(0), failed: false), "disk": .init(at: at(0.5), failed: true),
+        ])
+        let after = CheckSchedule(
+            intervals: ["brew": 24 * Self.hour, "disk": Self.hour], startedAt: at(2), lastRuns: before.lastRuns)
+        #expect(after.due(at: at(2)).isEmpty)
+        #expect(after.due(at: at(6.5)) == ["disk"])
+        #expect(after.due(at: at(24)) == ["disk", "brew"])
+    }
+
+    @Test func aRunDatedInTheFutureCountsAsRunAtTheStartAndAnUnknownOneIsDropped() {
+        let schedule = CheckSchedule(
+            intervals: ["disk": Self.hour], startedAt: Self.t0,
+            lastRuns: ["disk": .init(at: at(1000), failed: false), "gone": .init(at: at(0), failed: false)])
+        #expect(schedule.lastRuns == ["disk": .init(at: at(0), failed: false)])
+        #expect(schedule.due(at: at(1)) == ["disk"])
+    }
 }

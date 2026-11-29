@@ -19,9 +19,7 @@ extension SuggestionFact {
     let rg = Self.fact("ripgrep", facts: "14.1.0->14.1.1")
 
     init() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("suggestions-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        store = try Store(path: folder.appendingPathComponent("store.sqlite").path)
+        store = try Store(path: ":memory:")
         s = SuggestionStore(store: store)
     }
 
@@ -161,20 +159,93 @@ extension SuggestionFact {
         #expect(item.kind == .unknown)
         #expect(item.urgency == .info)
         #expect(item.action == .none)
+    }
+
+    @Test func aNewerHostsMuteIsListedAndCanBeRemoved() throws {
         try store.withDatabase { db in
             try db.execute("INSERT INTO supervisor_suggestion_mutes (kind, subject) VALUES ('cargo', '')")
         }
         #expect(try s.mutes().map(\.kind) == [.unknown])
+        #expect(try s.rawMutes().map(\.kind) == ["cargo"])
+        try s.unmute(rawKind: "cargo", subject: nil)
+        #expect(try s.rawMutes().isEmpty)
     }
 
-    @Test func everyMethodCreatesTheTablesItNeeds() throws {
-        let fresh = try Store(path: ":memory:")
-        #expect(try SuggestionStore(store: fresh).mutes().isEmpty)
-        #expect(try !SuggestionStore(store: try Store(path: ":memory:")).dismiss("x"))
-        #expect(try !SuggestionStore(store: try Store(path: ":memory:")).snooze("x", until: Self.t0))
-        #expect(try SuggestionStore(store: try Store(path: ":memory:")).visible(now: Self.t0, projectPath: nil).items.isEmpty)
-        try SuggestionStore(store: try Store(path: ":memory:")).mute(kind: .idea, subject: nil)
-        try SuggestionStore(store: try Store(path: ":memory:")).unmute(kind: .idea, subject: nil)
-        #expect(SuggestionStore.schema.count == 2)
+    @Test func aFreshStoreHasTheTablesFromItsMigration() throws {
+        let fresh = SuggestionStore(store: try Store(path: ":memory:"))
+        #expect(try fresh.mutes().isEmpty)
+        #expect(try !fresh.dismiss("x"))
+        #expect(try fresh.visible(now: Self.t0, projectPath: nil).items.isEmpty)
+        #expect(Migrations.all.last == SuggestionStore.schema)
+    }
+
+    @Test func aDismissalEndsSevenDaysAfterItsItemStopsBeingReported() throws {
+        let week = SuggestionStore.unreportedRetention
+        #expect(week == 7 * 86_400)
+        try s.replace(kind: .brewFormula, with: [rg, Self.fact("fd")], now: Self.t0)
+        _ = try s.dismiss("brewFormula:ripgrep")
+        _ = try s.dismiss("brewFormula:fd")
+        try s.replace(kind: .brewFormula, with: [], now: t1)
+        let since = try store.withDatabase { db in
+            try db.query("SELECT unreported_since FROM supervisor_suggestions ORDER BY id") { $0.optionalReal(0) }
+        }
+        #expect(since == [t1.timeIntervalSince1970, t1.timeIntervalSince1970])
+        // Back within the week: still dismissed, and no longer unreported.
+        let soon = t1.addingTimeInterval(week - 1)
+        try s.replace(kind: .brewFormula, with: [rg], now: soon)
+        #expect(try ids(soon).isEmpty)
+        #expect(try store.withDatabase { db in
+            try db.query("SELECT unreported_since FROM supervisor_suggestions WHERE id = 'brewFormula:ripgrep'") {
+                $0.optionalReal(0)
+            }
+        } == [nil])
+        // Back after the week: shown again, as new.
+        let late = t1.addingTimeInterval(week)
+        try s.replace(kind: .brewFormula, with: [rg, Self.fact("fd")], now: late)
+        let items = try s.visible(now: late, projectPath: nil).items
+        #expect(items.map(\.id) == ["brewFormula:fd"])
+        #expect(items.first?.firstSeen == late)
+    }
+
+    @Test func aSnoozeEndsWhenTheUrgencyRises() throws {
+        let disk = Self.fact("/", kind: .diskPressure, facts: "low", urgency: .soon)
+        try s.replace(kind: .diskPressure, with: [disk], now: Self.t0)
+        _ = try s.snooze("diskPressure:/", until: t2)
+        try s.replace(kind: .diskPressure, with: [Self.fact("/", kind: .diskPressure, facts: "low", urgency: .info)], now: t1)
+        #expect(try ids(t1).isEmpty)
+        // The same urgency, or a lower one, keeps the snooze.
+        try s.replace(kind: .diskPressure, with: [Self.fact("/", kind: .diskPressure, facts: "low", urgency: .info)], now: t1)
+        #expect(try ids(t1).isEmpty)
+        try s.replace(kind: .diskPressure, with: [Self.fact("/", kind: .diskPressure, facts: "low", urgency: .urgent)], now: t1)
+        #expect(try s.visible(now: t1, projectPath: nil).items.map(\.urgency) == [.urgent])
+        #expect(SuggestionStore.urgencyRank("u") == "CASE u WHEN 'info' THEN 0 WHEN 'soon' THEN 1 WHEN 'urgent' THEN 2 ELSE 0 END")
+    }
+
+    @Test func otherKindsRepeatedIdsLongSubjectsAndExtrasAreDropped() throws {
+        let first = Self.fact("ripgrep", facts: "first")
+        let long = Self.fact(String(repeating: "a", count: SuggestionStore.maxSubjectBytes + 1))
+        let edge = Self.fact(String(repeating: "b", count: SuggestionStore.maxSubjectBytes))
+        try s.replace(kind: .brewFormula, with: [first, Self.fact("pnpm", kind: .npmGlobal), rg, long, edge], now: Self.t0)
+        let items = try s.visible(now: Self.t0, projectPath: nil).items
+        #expect(items.map(\.subject) == [edge.subject, "ripgrep"])
+        #expect(items.last?.facts == "first")
+        let many = (0..<(SuggestionStore.maxPerKind + 5)).map { Self.fact("p\($0)") }
+        try s.replace(kind: .brewFormula, with: many, now: t1)
+        let v = try s.visible(now: t1, projectPath: nil)
+        #expect(v.items.count + v.more == SuggestionStore.maxPerKind)
+    }
+
+    @Test func longTextsAreCut() throws {
+        let big = SuggestionFact(
+            kind: .environment, subject: "hook", projectPath: "/p", title: String(repeating: "t", count: 5000),
+            detail: String(repeating: "d", count: 5000), urgency: .soon, facts: String(repeating: "f", count: 5000),
+            action: .openDoctor(prompt: "fix it"))
+        try s.replace(kind: .environment, with: [big], now: Self.t0)
+        let item = try #require(try s.visible(now: Self.t0, projectPath: "/p").items.first)
+        #expect(item.title.utf8.count <= SuggestionStore.maxTitleBytes)
+        #expect(item.detail.utf8.count <= SuggestionStore.maxDetailBytes)
+        #expect(item.facts.utf8.count <= SuggestionStore.maxFactsBytes)
+        #expect(item.title.hasSuffix("…"))
+        #expect(item.action == .openDoctor(prompt: "fix it"))
     }
 }
