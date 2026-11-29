@@ -56,13 +56,13 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let contextLabel: String?
     /// Leftovers the supervisor proposes to remove, for the user to confirm.
     public let cleanup: CleanupProposalModel?
-    /// A session control or request review it proposes (the panel's v2 cards).
+    /// A session control, request review or hook test it proposes (the panel's v2 cards).
     public let actions: ActionProposals
 
     init(_ message: ThreadMessage) {
         let action = message.role == .supervisor ? message.action : nil
         cleanup = action.flatMap(CleanupProposalModel.init)
-        actions = ActionProposals(action, projectPath: message.projectPath)
+        actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         id = message.id
         role = message.role
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)
@@ -126,6 +126,9 @@ public final class SupervisorPanelStore {
     public internal(set) var isDoctor = false
     /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
     public internal(set) var dockFits = true
+    /// The hook tests this client sent (`runHookTest`) and the host has neither marked as run
+    /// nor refused: their cards wait and do not send again. An error answering one clears it.
+    public internal(set) var hookTestsRunning: Set<UUID> = []
     /// What the host says became of each config change it was asked about (by message id).
     public internal(set) var configChanges: [UUID: ConfigChangeState] = [:]
     /// This client asked the host for the thread (`openSupervisor`) and has not closed it.
@@ -147,10 +150,25 @@ public final class SupervisorPanelStore {
     func apply(_ message: ThreadMessage) {
         guard message.isGlobal else { return }
         let bubble = SupervisorBubbleModel(message)
-        thread = Array((thread.filter { $0.id != message.id } + [bubble]).suffix(Self.threadLimit))
+        // A message the host sends again (a hook test it marked as run) keeps its place.
+        if let index = thread.firstIndex(where: { $0.id == message.id }) {
+            thread[index] = bubble
+        } else {
+            thread = Array((thread + [bubble]).suffix(Self.threadLimit))
+        }
         if message.role == .supervisor {
             isAwaitingReply = false
         }
+    }
+
+    /// The host refused hook test `id`: its card can run again.
+    func noteHookTestFailed(_ id: UUID) {
+        hookTestsRunning.remove(id)
+    }
+
+    /// An older host's error names no request: every waiting hook test can run again.
+    func noteHookTestsFailed() {
+        hookTestsRunning = []
     }
 
     /// Any error ends the wait: the host refused, or the run failed.

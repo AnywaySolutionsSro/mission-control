@@ -255,6 +255,9 @@ public actor SupervisorService {
             files.reduce(folder.utf8.count + (projectPath?.utf8.count ?? 0)) {
                 $0 + $1.target.utf8.count + $1.displayPath.utf8.count + $1.diff.utf8.count + configFileOverheadBytes
             }
+        // A sample and a command are mostly quotes and backslashes in the worst case: twice their bytes as JSON.
+        case .hookTest(_, let event, let command, let source, let sample, _):
+            event.utf8.count + 2 * (command.utf8.count + sample.utf8.count) + source.utf8.count + briefOverheadBytes
         case .unknown, nil: 0
         }
     }

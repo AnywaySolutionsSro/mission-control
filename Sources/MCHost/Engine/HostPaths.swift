@@ -42,6 +42,9 @@ public struct HostPaths: Sendable, Equatable {
     public var lock: URL { root.appendingPathComponent("host.lock") }
     /// The host's own log files (`RotatingLogFile`), created 0700 on first write.
     public var logsDir: URL { root.appendingPathComponent("logs") }
+    /// The doctor's hook tests run in a new empty folder below it, removed afterwards
+    /// (`HookTestRunner`), never in a project.
+    public var hookTestsDir: URL { root.appendingPathComponent("hook-tests") }
 
     /// `~/Library/Application Support/Octopod`. Never moves anything: the app's entry point
     /// moves the pre-rename `MissionControl` folder first (`DataFolderMigration`).

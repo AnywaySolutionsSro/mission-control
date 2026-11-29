@@ -278,7 +278,7 @@ extension ToolCall {
         ToolCall(
             toolUseId: toolUseId, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved, question: question,
-            parentToolUseId: parentToolUseId, userModified: userModified)
+            parentToolUseId: parentToolUseId, userModified: userModified, summaryIsWhole: summaryIsWhole)
     }
 }
 

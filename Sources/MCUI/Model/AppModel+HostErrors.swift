@@ -34,6 +34,9 @@ extension AppModel {
         if subject.answers(RequestName.sendSupervisorMessage) {
             supervisorPanel.noteError()
         }
+        if subject.answers(RequestName.runHookTest), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            supervisorPanel.noteHookTestFailed(id)
+        }
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
         }
@@ -68,6 +71,7 @@ extension AppModel {
         endMentionSearch()
         revertModeChanges(namedIn: text)
         supervisorPanel.noteError()
+        supervisorPanel.noteHookTestsFailed()
         housekeepingRequestFailed()
         projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }

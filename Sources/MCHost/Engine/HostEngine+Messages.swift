@@ -61,6 +61,10 @@ extension HostEngine {
             guard let supervisor else { return [.error("supervisor not available")] }
             let replies = await supervisor.handle(message, client: client)
             return replies + configChangeStates(in: replies)
+        case .runHookTest(let messageId, let proof):
+            guard let supervisor else { return [.error("supervisor not available")] }
+            if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
+            return await supervisor.runHookTest(messageId, with: await hookTestRunner(), client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
         case .scanLeftovers, .cleanUpLeftovers, .restoreCleanup, .purgeCleanup:
@@ -85,7 +89,13 @@ extension HostEngine {
         case .confirmGitAction(let token):
             return await confirmGitAction(token)
 
-        case .listChanges, .fileDiff, .readFile:
+        case .fileDiff(let sessionId, _, _):
+            // The review asks for its first file's diff when it opens: a diff served to a
+            // client means the user opened it.
+            let replies = await handleReview(message)
+            if case .fileDiff? = replies.first { noteReviewOpened(sessionId) }
+            return replies
+        case .listChanges, .readFile:
             return await handleReview(message)
 
         case .watchHealth, .unwatchHealth:
@@ -119,6 +129,16 @@ extension HostEngine {
         case .applyConfigChange, .undoConfigChange:
             return await handleConfigChange(message)
         }
+    }
+
+    /// What runs a doctor's hook test: the engine's hook process runner, a new folder under
+    /// the host's `HostPaths.hookTestsDir`, and the agents' environment as a session gets it.
+    func hookTestRunner() async -> HookTestRunner {
+        let parent = paths.hookTestsDir
+        return HookTestRunner(
+            runner: hookProcesses,
+            makeDirectory: { try HookTestRunner.newFolder(in: parent) },
+            environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()))
     }
 
     /// The answer to a structured-session message this engine cannot serve yet.

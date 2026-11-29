@@ -1,45 +1,32 @@
 import Foundation
 import MCProtocol
 
-/// The doctor's config change card (spec §15.4). Apply and Undo send only the message id:
-/// the host applies the change it stored with that message, never anything the client
-/// holds. From a laptop with an approval key each is signed first (Touch ID).
+/// The doctor's cards in the supervisor panel. A hook test (spec §15.3) runs the user's own
+/// hook on the Studio: the click sends only the message's id, with a proof (from a Mac with an
+/// approval key) that signs the command, file and sample the card showed; the host runs what
+/// it stored with that message, once.
 extension AppModel {
-    static let configChangeReason = "change the agents' config on the Studio"
+    static let hookTestReason = "run your hook on the Studio"
 
-    /// What the host last said of the change of message `messageId`; nil before it said anything.
-    func configChangeState(_ messageId: UUID) -> ConfigChangeState? {
-        supervisorPanel.configChanges[messageId]
+    /// Whether a hook test card's button may send: connected, its command and sample shown
+    /// faithfully, not run by the host and not waiting for it.
+    func canRunHookTest(messageId: UUID, proposal: HookTestProposalModel) -> Bool {
+        connection == .connected && proposal.intact && !proposal.ran && !isRunningHookTest(messageId)
     }
 
-    /// Whether a click would reach the host now.
-    var canChangeConfig: Bool {
-        connection == .connected
+    /// This client sent it, and the host has not answered with its result or a refusal yet.
+    func isRunningHookTest(_ messageId: UUID) -> Bool {
+        supervisorPanel.hookTestsRunning.contains(messageId)
     }
 
-    /// Whether the click is signed (a laptop with an approval key): the card says so.
-    var configChangeNeedsPresence: Bool {
-        presenceSigner?.hasKey == true
-    }
-
-    func applyConfigChange(messageId: UUID) {
-        guard canChangeConfig, configChangeState(messageId) == nil, let proposal = configChangeProposal(messageId) else { return }
-        let statement = PresenceStatement.configChange(messageId: messageId, undo: false, newHashes: proposal.newHashes)
-        sendProven(statement, reason: Self.configChangeReason) { proof in
-            .applyConfigChange(messageId: messageId, proof: proof)
+    /// "Run test and continue": sends `runHookTest` once. The card calls it only once its
+    /// texts are all shown (`FullTextGate`); a declined Touch ID sends nothing and the card
+    /// stays as it was. Only the host's `started` makes the card say it ran.
+    func runHookTest(messageId: UUID, proposal: HookTestProposalModel) {
+        guard canRunHookTest(messageId: messageId, proposal: proposal) else { return }
+        sendProven(proposal.statement(messageId: messageId), reason: Self.hookTestReason) { [weak self] proof in
+            self?.supervisorPanel.hookTestsRunning.insert(messageId)
+            return .runHookTest(messageId: messageId, proof: proof)
         }
-    }
-
-    func undoConfigChange(messageId: UUID) {
-        guard canChangeConfig, configChangeState(messageId) == .applied, let proposal = configChangeProposal(messageId) else { return }
-        let statement = PresenceStatement.configChange(messageId: messageId, undo: true, newHashes: proposal.newHashes)
-        sendProven(statement, reason: Self.configChangeReason) { proof in
-            .undoConfigChange(messageId: messageId, proof: proof)
-        }
-    }
-
-    /// The change of the panel's message `messageId`, as the card shows it.
-    func configChangeProposal(_ messageId: UUID) -> ConfigChangeProposalModel? {
-        supervisorPanel.thread.first { $0.id == messageId }?.actions.configChange
     }
 }

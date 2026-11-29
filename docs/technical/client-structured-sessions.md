@@ -512,6 +512,26 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   (`App/AppScenes.swift`) carries all of them, so they work while a text view has the
   keyboard: ⌃⇥, ⌃⇧⇥, ⌘], ⌘[, ⌥⌘1…9, ⌘↩, ⌘L, ⌘⇧L and ⌘/. While the New session panel is up
   the menu's ⌘↩ goes to the panel.
+- **⌘N in a project** (`Model/AppModel+NewSession.swift`): `beginNewSession` ends with
+  `openOnCurrentProject`. When `currentProjectPath` (the project page, or the shown session's
+  project) is in `projects`, the panel chooses it and goes to the `.prompt` step, so starting
+  a session there is ⌘N, the prompt, Return (spec §8a.6). Otherwise the panel opens at the
+  Project step on `preselectProject()`'s choice (the last project, else the first). That
+  includes a ⌘N before the host's projects list has arrived (`projects` empty, such as just
+  after connecting): `beginNewSession` asks for the list each time, and the step stays at
+  Project when the list comes. Shift-Tab walks back to the other steps. Resume
+  (`beginResume`) goes through `beginNewSession` too, so it starts with the project on screen
+  highlighted rather than the last one; `setNewSessionMode(.resume)` then goes back to the
+  Project step, and a `projectPath` given to `beginResume` wins.
+- **Loop and latency tests.** `Tests/MCUITests/Feel/KeystrokeLoopTests.swift` plays every loop
+  of spec §8a.6 through `KeyScript` (`Feel/Support/KeyScript.swift`), which delivers keys as
+  the window does: the New session panel, a reply field, the composer in `Composer.handleKey`'s
+  order (`@` picker, `/` list, `composerKey`, then the editor's Return and ↑/↓), and
+  `AppModel.handle` for everything else. `LoopHarness` builds the model on a scripted host
+  with a virtual clock. `EfficiencyLoops` reads the loop table from the spec, so a loop added
+  there without a test fails. `InteractionLatencyTests` times the warm switch, palette
+  filtering over 500 commands and `y` on a card with `PerfHarness`, and checks that none of
+  them sends anything but timeline watches before it is done.
 - **Views.** `ShortcutOverlay` (`Views/ShortcutOverlay.swift`) draws
   `ShortcutGroup.groups(of: model.activeShortcuts)`: one row per action (keys that do the same
   share it), scrolled by `focusState.shortcutsScroll`. `DecisionCard` draws key caps only on

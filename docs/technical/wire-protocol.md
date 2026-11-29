@@ -213,7 +213,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
 | Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
 | Timeline | `watchTimeline`, `unwatchTimeline` |
-| Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage` |
+| Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage`, `runHookTest` |
 | Suggestions | `openSuggestions`, `closeSuggestions`, `dismissSuggestion`, `snoozeSuggestion`, `muteSuggestions`, `runSuggestedUpdate`, `openSoftwareUpdate` |
 | Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
@@ -225,8 +225,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers`, `restoreCleanup`, `purgeCleanup` |
 | Doctor | `applyConfigChange`, `undoConfigChange` (only the message id; the host applies the change it stored) |
 
-Twelve messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `purgeCleanup`, `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) `openSoftwareUpdate` (`PresenceStatement.openSoftwareUpdate`), and `applyConfigChange` and `undoConfigChange` (always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes)). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
-
+Thirteen messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `purgeCleanup`, `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) `openSoftwareUpdate` (`PresenceStatement.openSoftwareUpdate`), `runHookTest` (`PresenceStatement.hookTest(messageId:detailHash:)`, signed as `hook-test|<message id>|<hash of the stored test>`; checked in the handler, `HostEngine.hookTestRefusal`), and `applyConfigChange` and `undoConfigChange` (always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes)). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
 A `decide` the host refuses while its decision is still pending is answered with the error and then `event(decisionResolved)` carrying the record with status `pending`, to that client only: the client's card comes back.
@@ -299,9 +298,12 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `startBriefs` | `briefs` (1 to 4 `SessionBrief`) | supervisor assistant |
 | `retireNote` | `noteId`, `reason`, `replacement?` | supervisor assistant |
 | `giveGrant` | `grant` (`GrantDraft`) | supervisor assistant |
+| `hookTest` | `agent` (`AgentKind`), `event`, `command` (redacted by the host), `source` (`~` for the home folder), `sample` (the JSON its stdin gets), `projectFile?` (left out when false) | supervisor tools v2 (doctor) |
 | `configChange` | `files` (1 to 4 `ConfigFileChange`: `target`, `displayPath`, `isNew`, `executable`, `diff`, `baseSHA256?`, `newSHA256`), `backupFolder`, `projectPath?` | environment doctor (S18) |
 
 The host does not send the last five yet, nor a note's optional fields. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
+
+`runHookTest(messageId:proof:)` is the click on a `hookTest` card. It carries only the message's id: the host runs the test it stored with that message, once, and answers with an error (its subject names `runHookTest` and the message id) or nothing. The message comes back with `started` set, then the result arrives as a `threadMessage`. A host that predates it cannot decode the line and drops it.
 
 `SessionControl` (`Sources/MCProtocol/SupervisorActions.swift`) is `interrupt`, `compact(instructions?)`, `setModel(model?, effort?)`, `stopTask(id)` or `resume`, encoded the same way (`{"interrupt":{}}`, `{"stopTask":{"id":"…"}}`).
 
@@ -334,7 +336,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 - `Sources/MCProtocol/AgentCatalog.swift`: `SessionCatalog` (a session's commands, agents, models, modes and MCP servers), `AgentCommandInfo` (with `Source`, `Surface` and `Route`), `McpServerInfo`, `Mention`, `FileMatch`, `InputState`.
 - `Sources/MCProtocol/SessionCommands.swift`: `SessionCommand` (27 commands, each with a `SessionCommand.Name`), `ReviewTarget`, `CommandOutput`. `SessionCommand.allSamples` holds one command of every name, for tests.
 - `Sources/MCProtocol/Questions.swift`: `FormPrompt` and `FormField` (kinds `text`, `number`, `boolean`, `choice`). `QuestionItem` gains `secret` (default `false`) and `id`.
-- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId` and `userModified`.
+- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId`, `userModified` and `summaryIsWhole` (a command's summary is the whole command; absent from an older host, and then a reader treats the summary as part of the command).
 - `Sources/MCProtocol/Models.swift`: `PermissionMode.plan`, `SessionDrive`, `SessionRestriction`, `DecisionScope`, and the new `SessionInfo` and `DecisionRecord` fields listed under [Core models](#core-models).
 
 ### Messages
