@@ -320,10 +320,6 @@ struct ActivityMonitorTests {
         #expect(handler?(event) === event)
         #expect(noted == 1)
     }
-
-    @Test func theRealMonitorInstalls() {
-        ActivityMonitor.install({})
-    }
 }
 
 /// Approvals through the gate: nothing is sent before the user has authenticated.

@@ -30,17 +30,17 @@ struct LaunchInitiativeTests {
         #expect(options.ignoredVariables == ["MC_INITIATIVE"])
     }
 
-    @Test func theStandardRuntimeRunsTheChecksAndOthersDoNot() throws {
+    @Test func aRuntimeRunsTheChecksOnlyWhenAsked() throws {
         let root = try HostRoot()
         defer { root.cleanUp() }
-        #expect(HostRuntime.standard(paths: root.paths, hookBinary: nil, loginItem: nil).runsInitiative)
+        #expect(HostRuntime.fake(paths: root.paths, hookBinary: nil, runsInitiative: true).runsInitiative)
         #expect(!makeRuntime(root).runsInitiative)
     }
 
     @Test func aRuntimeWithTheChecksMakesTheirPrivateFolderAndStopsThem() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }
-        let runtime = HostRuntime(
+        let runtime = HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
             loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions(), runsInitiative: true)
         try await runtime.start()

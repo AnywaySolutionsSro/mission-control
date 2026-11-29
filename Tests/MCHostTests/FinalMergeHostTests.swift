@@ -15,8 +15,7 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
     @Test func aCodexSessionStartIsRecordedAndItsThreadComesFromSessionStart() async throws {
         let h = try EngineHarness(codexPath: codex)
         defer { h.cleanup() }
-        #expect(await h.engine.handle(
-            .startSession(projectPath: h.projectPath, prompt: "fix the bug", agent: .codex)).isEmpty)
+        #expect(await h.startInTerminal(prompt: "fix the bug", mode: .rules, agent: .codex).isEmpty)
         let session = try #require(try h.store.sessions().first)
         // No thread yet: Codex names its own, and nothing looked at its dialogs.
         #expect(try h.store.launchRecord(sessionId: session.id) == LaunchRecord(
@@ -36,30 +35,6 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
         #expect(Array(resume.prefix(5)) == [codex, "resume", thread, "--cd", h.projectPath])
     }
 
-    @Test func aHookThatArrivesBeforeTheLaunchIsRecordedKeepsItsThread() async throws {
-        let h = try EngineHarness(codexPath: codex)
-        defer { h.cleanup() }
-        let session = SessionInfo(
-            id: "cx-1", name: "mc-demo-cx-1", projectPath: h.projectPath, status: .working, lastActivity: h.clock.now,
-            task: nil, agent: .codex)
-        try h.store.upsert(session)
-        await h.engine.noteConversation(of: session.id, conversationId: thread)
-        await h.engine.recordLaunch(of: session, conversationId: nil, choice: LaunchChoice(model: "gpt-5.5"))
-        #expect(try h.store.launch(sessionId: session.id) == SessionLaunch(
-            sessionId: session.id, conversationId: thread, model: "gpt-5.5"))
-    }
-
-    @Test func claudeReportsItsConversationFromSessionStart() async throws {
-        let h = try EngineHarness()
-        defer { h.cleanup() }
-        try h.addSession()
-        // After `/clear` Claude runs another conversation in the same session.
-        _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["session_id": .string(thread), "source": .string("clear")]))
-        #expect(try h.store.launch(sessionId: "s-1")?.conversationId == thread)
-        // Not an id an agent writes: ignored.
-        _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["session_id": .string("--resume")]))
-        #expect(try h.store.launch(sessionId: "s-1")?.conversationId == thread)
-    }
 
     @Test func theAppsLifecycleStartsCodexWithItsSessionCommandLine() throws {
         let request = CodexLaunchRequest(

@@ -94,7 +94,7 @@ private func keys(_ h: EngineHarness) -> [String] {
         let h = try EngineHarness(respond: pane.respond, dialogTiming: Self.watching)
         defer { h.cleanup() }
         let recorder = await h.subscribe()
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: .rules, agent: .claude).isEmpty)
         #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.trustPrompt == .folder } })
         #expect(await eventually { h.runner.calls.filter { $0.first == "capture-pane" }.count == Self.watching.launchPolls })
         #expect(keys(h).isEmpty)
@@ -106,7 +106,7 @@ private func keys(_ h: EngineHarness) -> [String] {
         let h = try EngineHarness(respond: pane.respond, dialogTiming: Self.watching)
         defer { h.cleanup() }
         let recorder = await h.subscribe()
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: .rules, agent: .claude).isEmpty)
         #expect(await eventually { h.runner.calls.filter { $0.first == "capture-pane" }.count == Self.watching.launchPolls })
         #expect(keys(h).isEmpty)
         #expect(!recorder.events.contains { $0.updatedSession?.needsTerminal == true })
@@ -118,7 +118,7 @@ private func keys(_ h: EngineHarness) -> [String] {
         let timing = DialogTiming(pollInterval: .milliseconds(5), launchPolls: 10_000, stallAfter: 10)
         let h = try EngineHarness(respond: pane.respond, dialogTiming: timing)
         defer { h.cleanup() }
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+        #expect(await h.startInTerminal(prompt: nil, mode: .rules, agent: .claude).isEmpty)
         #expect(await eventually { h.runner.calls.contains { $0.first == "capture-pane" } })
         let id = try #require(try h.store.sessions().first?.id)
         #expect(await h.engine.handle(.retire(sessionId: id)).isEmpty)

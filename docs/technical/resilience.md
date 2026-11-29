@@ -20,27 +20,58 @@ The Studio runs unattended. This page covers what happens when the host, the app
 1. `HostPaths.prepare()` checks the folder.
 2. `HostLock.acquire` claims it.
 3. `ResilienceConfig.load` reads `resilience.json`.
-4. `mc-relay` and `mc-hook` are copied into `bin/` in the host folder (`HostPaths+Replace.swift`). Sessions run the folder's copy of `mc-hook`, so it outlives the app bundle being moved or updated.
+4. `mc-relay` is copied into `bin/` in the host folder (`HostPaths+Replace.swift`), from next to the hook binary the runtime was given. `mc-hook` is no longer installed or needed: a runtime without a hook binary starts, and only installs no relay.
 5. The engine is built from `config.json` and the store.
 6. `RunMarker.previousCause()` says how the last run ended.
 7. `HostEngine.start(after:)` runs. See below.
-8. `ControlServer` and `HookIntake` start. If the hook socket fails, the control socket is stopped again.
+8. `ControlServer` starts. There is no hook socket.
 9. `RunMarker.markRunning()` records that the host runs.
 10. The maintenance loop, keep-awake and auto-resume start.
 11. The login item is enabled, or disabled when the relaunch agent starts the app instead.
 
-`HostRuntime.stop` marks the run clean, stops both servers and removes their sockets.
+`HostRuntime.stop` marks the run clean, stops the control server, removes its socket and stops every session's agent. See [What the engine does when the host stops](#what-the-engine-does-when-the-host-stops).
 
 ### What the engine does at start
 
 `HostEngine.start(after:)` (`Sources/MCHost/Engine/HostEngine.swift`) runs before any client can start a session:
 
-1. `rewriteSettings`: every stored session's settings file is pointed at the current hook binary.
-2. `tmux.relock()`: the locked tmux configuration is applied to a running server.
-3. `recoverSessions(after:)`: sessions tmux no longer has are removed or marked interrupted.
-4. `reconcileWorkingSessions`: turns that ended while the host was down are noticed.
-5. `restoreAgentState`, `sweepWorktrees`, `removeOrphanSettings`, `sweepAttachmentsIfDue`, `pruneDecisions`.
-6. Every decision left pending gets a grace period, in which its hook can re-attach.
+1. `tmux.relock()`: the locked tmux configuration is applied to a running server.
+2. `reapOrphans`: agents an earlier run left running are killed. See [Orphaned agents](#orphaned-agents).
+3. `recoverSessions(after:)`: pending decisions expire, and sessions that were mid-turn are marked interrupted.
+4. `sweepWorktrees`, `removeOrphanSettings`, `sweepAttachmentsIfDue`, `pruneDecisions`.
+
+No agent is started here. A session's agent starts when the session is next used (`HostEngine.ensureRunning`), or at once with `ResilienceConfig.autoResume`.
+
+### What the engine does when the host stops
+
+`HostRuntime.stop()` (`Sources/MCUI/App/HostRuntime.swift`) marks the run clean, closes the control socket and starts `HostEngine.shutdownSessions(within:)` (`Sources/MCHost/Engine/HostEngine+Shutdown.swift`).
+
+- The app waits for it before it quits: `AppShell.prepareToQuit` calls `AppCoordinator.stopHostSessions` (`HostRuntime.stopSessions`) while `applicationShouldTerminate` holds the quit (`.terminateLater`).
+- `HostRuntime.start()` waits for a shutdown that is still running before it starts a host again.
+- Every live agent is stopped, all at the same time.
+- It returns when all have stopped or the limit (10 s) has passed, whichever is first.
+- From its first line on nothing is started. A launch that is under way stops its own agent.
+- `HostRuntime.sessionsStopped()` waits for it. `HeadlessHost.run` calls it before the process exits.
+
+A session that was mid-turn is not changed at the quit. The next start marks it interrupted.
+
+## Orphaned agents
+
+A host that crashes leaves its agents running. `OrphanReaper` (`Sources/MCHost/Engine/OrphanReaper.swift`) kills them at the next start.
+
+- `HostEngine.recordProcess` stores each agent's `ProcessIdentity` after its handshake: pid, process group and start time, and the path of the program as the kernel names it then (`OrphanReaper.Probe.executable`). A process that cannot be recorded fails the launch and is stopped.
+- `OrphanReaper.matches` requires all of: the pid runs; it started at the recorded time; it runs the recorded program; it leads its own process group (`pgid == pid`), as every agent the host spawns does. A pid that another program got since fails the start time.
+- Start times are compared as whole microseconds (`OrphanReaper.microseconds`). A date that is not finite, negative or out of range equals nothing. A transport that could not read the start time records its own clock instead, which never equals the kernel's value, so such a process is never killed.
+- A pid or group of 0 or 1, and the host's own process group, are never targets.
+- A match gets `SIGKILL` for its whole group.
+- After the reap, every recorded process is forgotten. `agentExited` also forgets a process when its agent exits.
+
+Two cases keep running, as they would after a terminal closed:
+
+- a descendant of an agent that made its own session (`setsid`): it is in another group;
+- the members of a group whose leader (the agent) is already gone: with no leader the pid cannot be checked, and a group's number alone identifies nothing.
+
+`OrphanReaper.Probe.live` reads the system (`proc_pidinfo`, `proc_pidpath`, `getpgid`, `killpg`). `HostRuntime` passes it. An engine built without a probe gets `Probe.none`, which finds no process and kills nothing.
 
 ## How the last run ended
 
@@ -58,40 +89,31 @@ The Studio runs unattended. This page covers what happens when the host, the app
 
 ## Interrupted sessions
 
-`HostEngine.recoverSessions` (`Sources/MCHost/Resilience/HostEngine+Recovery.swift`) looks at every stored session that tmux no longer has.
+At start no stored session has an agent: a quit stops them, and a crash leaves at most orphans, which were just reaped. `HostEngine.recoverSessions` (`Sources/MCHost/Resilience/HostEngine+Recovery.swift`) therefore does two things.
 
-- After a `reboot`, it is marked `interrupted`.
-- After a `hostCrash`, it is marked `interrupted` only when the tmux server went too, so none of its sessions is left.
-- Otherwise it ended on its own and is removed.
-- A session that is `done` never comes back.
+- Every pending decision expires with the reason `session interrupted by a restart`, whatever session it was for. Approvals are asked again after a resume.
+- A session that was `working` or `waitingOnMe` becomes `interrupted`. Its conversation is read from disk first (`seedColdHistory`), then gets a notice that says whether Octopod or the Studio restarted (`HostEngine.restartNotice`).
+- Every other session keeps its status. It has no agent until it is next used, and its conversation is read from disk when a client first watches it.
 
-An interrupted session keeps its row and its settings file. It loses its pending decisions. Approvals are asked again after a resume.
+The `RestartCause` only chooses the notice and the log line.
 
 ### Resume
 
 `ClientMessage.resumeSession(sessionId:)` reaches `HostEngine.resumeInterrupted`.
 
-- `LaunchRecord` (`Sources/MCHost/Resilience/LaunchRecord.swift`) holds what a resume repeats: the agent conversation, model, effort, working directory and extra launch arguments. It lives in the `session_launch` table and is never sent to clients.
-- `ResumeCommand` (`Sources/MCHost/Resilience/ResumeCommand.swift`) builds the command line. It is an argument array and never carries a prompt. Nothing is re-sent to the agent.
-- The session is claimed as `working` before tmux starts, so a second resume is refused. If tmux fails, the session is interrupted again.
+- Only an `interrupted` or `errored` session is resumed. Any other is answered `session is not interrupted`.
+- `HostEngine.ensureRunning` starts the agent on the session's stored conversation (`AgentLaunchSpec.Conversation.resume`). A session whose conversation never had a turn starts a new one.
+- `LaunchRecord` (`Sources/MCHost/Resilience/LaunchRecord.swift`) holds what a launch repeats: the agent conversation, model, effort and working directory. It lives in the session's own row and is never sent to clients.
+- Nothing is re-sent to the agent. The agent's handshake (`ready`) makes the session `idle`.
+- A second resume while the first is under way waits for the same launch. The agent is spawned once.
+- Resume clears the session's crash count. Three crashes within a minute stop every other start of its agent (spec §6.6).
+- A conversation that is not in the timeline yet is read from the driver (`AgentSession.history`), before any live event. One that was already read from disk is kept as it is.
 
 With `ResilienceConfig.autoResume` on, `SessionRecovery.resumeAll` resumes every interrupted session at host start, one after the other.
 
-## Turns that ended while the host was down
-
-A `Stop` hook that found no host leaves the session `working`. `HostEngine.reconcileWorkingSessions` (`Sources/MCHost/Resilience/HostEngine+TurnReconcile.swift`) checks each working Claude session that tmux still runs.
-
-- The transcript's tail says whether the last turn ended (`ClaudeTurnEnd`).
-- Only when the transcript cannot tell does the pane decide.
-- A session that reads as ended goes `idle`. Anything else is left as it is.
-
 ## Pending decisions across a restart
 
-Pending decisions are in the store, so they survive a restart.
-
-- `mc-hook` keeps retrying an unreachable host for up to 10 minutes and re-sends the same `requestId`.
-- The host re-attaches the request to its stored decision.
-- A decision whose hook does not come back within the grace period (10 s) expires.
+A pending decision belongs to a request of a live agent process. No process survives a restart, so `recoverSessions` expires every pending decision at start. Nothing re-attaches to one.
 
 The update prompt on a host tells the user how many decisions are pending (`UpdateNotice.pendingDecisions`). See [updates.md](updates.md).
 

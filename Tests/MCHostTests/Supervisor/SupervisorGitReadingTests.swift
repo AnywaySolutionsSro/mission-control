@@ -5,7 +5,7 @@ import Testing
 
 /// The supervisor's only git: fixed read-only subcommands over commits, the options each
 /// takes, the model's values after `--end-of-options` or as relative paths.
-@Suite struct SupervisorGitReadingTests {
+@Suite(.realProcesses) struct SupervisorGitReadingTests {
     typealias Request = SupervisorGitRequest
 
     @Test func onlyCommitReadingSubcommandsExist() {

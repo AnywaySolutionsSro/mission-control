@@ -46,13 +46,14 @@ public actor ArtifactService {
             self.clock = clock
         }
 
-        /// git bounded to 5 s and 1 MiB of output; ditto to 10 minutes.
-        public static func live() -> Configuration {
+        /// git bounded to 5 s and 1 MiB of output; ditto to 10 minutes. `home` is the home
+        /// folder the lister treats as the user's.
+        public static func live(home: String) -> Configuration {
             Configuration(
                 gitRunner: SystemProcessRunner(timeout: .seconds(5), outputLimit: 1 << 20),
                 packRunner: SystemProcessRunner(timeout: .seconds(600)),
                 tempRoot: FileManager.default.temporaryDirectory.appendingPathComponent("mc-artifacts-\(getuid())"),
-                home: FileManager.default.homeDirectoryForCurrentUser.path,
+                home: home,
                 clock: Date.init
             )
         }
@@ -79,7 +80,7 @@ public actor ArtifactService {
     private var preparing: Set<UUID> = []
     private var buckets: [UUID: TokenBucket] = [:]
 
-    public init(_ config: Configuration = .live()) {
+    public init(_ config: Configuration) {
         self.config = config
         lister = ArtifactLister(runner: config.gitRunner, home: config.home, maxBytes: config.maxBytes)
         packer = ArtifactPacker(runner: config.packRunner)

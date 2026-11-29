@@ -5,11 +5,15 @@ import Foundation
 /// `--host-only`: the host without any window, until SIGTERM or SIGINT.
 @MainActor
 public enum HeadlessHost {
+    /// `makeRuntime` builds the host for the launch's options and the executable's place: the
+    /// app's entry point passes the one with the real system in it, a test one with fakes.
+    ///
     /// Returns false for a normal (windowed) launch. Otherwise starts the headless host,
     /// which calls `exit` when it ends, and returns true: the caller then runs the main queue.
     public static func launch(
         options: Result<LaunchOptions, LaunchOptionsError>,
         executable: URL?,
+        makeRuntime: @MainActor (LaunchOptions, URL?) -> HostRuntime,
         until terminated: @escaping @MainActor () async -> Void,
         report: @escaping @MainActor (String) -> Void,
         exit: @escaping @MainActor (Int32) -> Void
@@ -24,17 +28,15 @@ public enum HeadlessHost {
             exit(2)
             return true
         }
-        let runtime = HostRuntime(
-            paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable),
-            tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer, runsInitiative: launch.runsInitiative
-        )
+        let runtime = makeRuntime(launch, executable)
         Task {
             exit(await run(runtime, until: terminated, report: report))
         }
         return true
     }
 
-    /// Starts `runtime`, waits for `terminated`, then stops it. Returns the exit status.
+    /// Starts `runtime`, waits for `terminated`, then stops it and waits until the sessions'
+    /// agents have stopped: the process exits next. Returns the exit status.
     public static func run(
         _ runtime: HostRuntime,
         until terminated: @MainActor () async -> Void,
@@ -48,6 +50,7 @@ public enum HeadlessHost {
         }
         await terminated()
         runtime.stop()
+        await runtime.sessionsStopped()
         return 0
     }
 

@@ -138,6 +138,20 @@ Running sessions keep the agent build they started with. When a newer Claude Cod
 
 Sessions that were running show **Interrupted by a restart**, and a banner offers to resume them. See [After the Studio restarts](health-and-housekeeping.md#after-the-studio-restarts).
 
+This also applies when Octopod on the Studio quits, crashes or is updated: quitting stops every session's agent, and Octopod waits up to 10 seconds for them before it closes.
+
+- A session whose agent was in the middle of a turn shows **Interrupted**. Its conversation is still there, and ends with a note that says whether Octopod or the Studio restarted. Approvals that were waiting are closed; the agent asks again after you resume.
+- A session that was waiting for you keeps its status and its conversation. Its agent starts again when you next use the session.
+
+## When an agent stops by itself
+
+- **The agent crashed:** the session shows an error. The conversation ends with "The agent stopped unexpectedly." and, when the agent said why, the last line it wrote. Press **Resume** to start the agent again on the same conversation.
+- **The agent ended:** the session shows **Interrupted**, with a note in the conversation. Press **Resume** to carry on.
+
+In both cases approvals that were waiting are closed.
+
+If the agent crashes three times within a minute, the conversation says so and Octopod stops starting it by itself. **Resume** tries again.
+
 ## When the laptop is offline
 
 When the link to the Studio drops, the laptop keeps showing the last state, with **Offline — showing cached state from HH:MM**.

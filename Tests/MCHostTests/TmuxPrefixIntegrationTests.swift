@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MCHost
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func prefixOfLiveSessionNameIsNotMatched() async throws {
     try await withPrivateServer { controller, _ in
         try await controller.start(name: "proj-abc123", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])

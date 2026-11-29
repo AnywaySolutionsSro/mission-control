@@ -15,12 +15,8 @@ extension HostEngine {
     /// other result goes on with the turn, but never wakes an idle session: a background
     /// call (`run_in_background`) can finish after `Stop`.
     func toolFinished(_ envelope: HookEnvelope) {
-        if envelope.kind == .postToolUseFailure, envelope.payload["is_interrupt"] == .bool(true) {
-            endInterruptedTurn(envelope.sessionId)
-            return
-        }
-        guard ((try? session(envelope.sessionId)) ?? nil)?.status != .idle else { return }
-        markWorking(envelope.sessionId)
+        guard envelope.kind == .postToolUseFailure, envelope.payload["is_interrupt"] == .bool(true) else { return }
+        endInterruptedTurn(envelope.sessionId)
     }
 
     /// Sends Escape; for Claude the pane is read once it had time to redraw. Codex panes are

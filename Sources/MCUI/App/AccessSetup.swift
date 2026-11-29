@@ -27,13 +27,6 @@ public struct AccessEnvironment {
         self.pasteboard = pasteboard
         self.presenceKeys = presenceKeys ?? PresenceKeyStore(paths: keyPaths)
     }
-
-    /// The app's own folder, the real tools, the user's `~/.ssh` and the general pasteboard.
-    public static func live() -> AccessEnvironment {
-        AccessEnvironment(
-            keyPaths: .standard(), runner: SystemProcessRunner(), authorizedKeys: .standard(), pasteboard: .general
-        )
-    }
 }
 
 /// Whether the laptop connects with the app's own key, kept in `UserDefaults`.
