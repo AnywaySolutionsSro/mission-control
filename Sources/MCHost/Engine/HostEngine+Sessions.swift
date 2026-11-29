@@ -132,7 +132,10 @@ extension HostEngine {
     }
 
     func retire(_ sessionId: String) async -> [ServerMessage] {
-        await withSession(sessionId) { session in
+        // A hand-off of the session is under way: it owns the agent and the window until it
+        // is over, which takes seconds. Ending the session waits its turn.
+        guard handoffs.flights[sessionId] == nil else { return [Self.handoffError(.busy)] }
+        return await withSession(sessionId) { session in
             // From here on nothing starts an agent for it, whatever arrives meanwhile.
             self.drive.ending.insert(session.id)
             defer { self.drive.ending.remove(session.id) }

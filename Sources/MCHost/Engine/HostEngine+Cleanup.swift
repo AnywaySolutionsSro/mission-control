@@ -19,23 +19,33 @@ extension HostEngine {
     /// `retire`: its pending decisions expire, then its row and settings file go and
     /// clients hear `sessionRemoved`. A session whose agent reported `SessionEnd` skips the
     /// grace. A tmux server that is not running has no sessions. Interrupted sessions have
-    /// no tmux session by definition and stay until resumed or retired.
+    /// no tmux session by definition and stay until resumed or retired. Then the terminal
+    /// hand-offs are reconciled with the same list (`reconcileTerminals`).
     /// Returns the ids of the sessions removed.
     @discardableResult
     func reconcileSessions() async throws -> [String] {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
-        // A driven session has no tmux session: its driver says when its agent is gone.
-        for session in try store.sessions()
-        where session.drive == nil && !live.contains(session.name) && session.status != .interrupted {
-            // A session that reported its end needs no start grace: its agent has exited.
-            guard endedSessions.contains(session.id)
-                    || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
-            else { continue }
-            try await end(session)
-            removed.append(session.id)
+        var failure: (any Error)?
+        do {
+            // A driven session has no tmux session: its driver says when its agent is gone.
+            for session in try store.sessions()
+            where session.drive == nil && !live.contains(session.name) && session.status != .interrupted {
+                // A session that reported its end needs no start grace: its agent has exited.
+                guard endedSessions.contains(session.id)
+                        || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
+                else { continue }
+                try await end(session)
+                removed.append(session.id)
+            }
+        } catch {
+            failure = error
         }
+        // A terminal that ended by itself returns, and a window beside a driven session is
+        // closed, whatever became of the sessions above.
+        await reconcileTerminals(live: live)
+        if let failure { throw failure }
         return removed
     }
 

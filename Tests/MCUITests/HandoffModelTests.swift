@@ -274,6 +274,71 @@ struct HandoffModelTests {
         #expect(handoffs.count == 1)
     }
 
+    /// A return goes out without a proof and without a prompt. Only when the host answers
+    /// that the terminal's agent still runs does the laptop sign it and send it again.
+    @Test func aReturnIsSignedOnlyWhenTheHostAsks() async throws {
+        let signer = FakePresenceSigner()
+        let inTerminal = try #require(Fixtures.sessions.first { $0.id == Self.idle }).with(drive: .terminal)
+        let required = ServerMessage.failure(HostError(
+            .presenceRequired, message: "Not done: confirm it with Touch ID on the laptop.",
+            subject: HostErrorSubject(request: RequestName.returnFromTerminal, sessionId: Self.idle)))
+        let model = makeModel(signer: signer)
+        model.apply(.event(seq: 2, .sessionUpdated(inTerminal)))
+        model.returnFromTerminal(sessionId: Self.idle)
+        // The agent had exited: the host returns the session, and nobody was asked anything.
+        #expect(handoffs == [.returnFromTerminal(sessionId: Self.idle)])
+        #expect(signer.signed.isEmpty)
+        #expect(model.isHandingOff(Self.idle))
+
+        // The agent still runs: the host asks, the laptop signs, and the same return goes again.
+        model.apply(required)
+        #expect(model.toast == nil)
+        #expect(model.isHandingOff(Self.idle))
+        #expect(await until { handoffs.count == 2 })
+        #expect(signer.signed == [.returnFromTerminal(sessionId: Self.idle)])
+        guard case .returnFromTerminal(Self.idle, let proof?) = handoffs.last else {
+            Issue.record("no proof")
+            return
+        }
+        let message = PresenceStatement.returnFromTerminal(sessionId: Self.idle).message(signedAt: proof.signedAt)
+        let signature = try? P256.Signing.ECDSASignature(derRepresentation: proof.signature)
+        #expect(signature.map { signer.key.publicKey.isValidSignature($0, for: message) } == true)
+
+        // Declined: nothing more is sent, and the return is over.
+        signer.declines = true
+        model.apply(required)
+        #expect(await until { model.toast?.message == AppModel.presenceRefusedMessage })
+        #expect(!model.isHandingOff(Self.idle))
+        #expect(handoffs.count == 2)
+    }
+
+    /// The refusal is only shown when nothing can be signed: no key on this Mac, no return
+    /// on its way, or a refusal about another session.
+    @Test func aPresenceRefusalNobodyCanAnswerEndsTheReturn() throws {
+        let inTerminal = try #require(Fixtures.sessions.first { $0.id == Self.idle }).with(drive: .terminal)
+        func required(_ sessionId: String) -> ServerMessage {
+            .failure(HostError(
+                .presenceRequired, message: "Not done: confirm it with Touch ID on the laptop.",
+                subject: HostErrorSubject(request: RequestName.returnFromTerminal, sessionId: sessionId)))
+        }
+        let model = makeModel()
+        model.apply(.event(seq: 2, .sessionUpdated(inTerminal)))
+        model.returnFromTerminal(sessionId: Self.idle)
+        // About another session: this return goes on waiting.
+        model.apply(required(Self.working))
+        #expect(model.isHandingOff(Self.idle))
+        model.apply(required(Self.idle))
+        #expect(!model.isHandingOff(Self.idle))
+        #expect(model.toast?.message == "Not done: confirm it with Touch ID on the laptop.")
+        #expect(handoffs == [.returnFromTerminal(sessionId: Self.idle)])
+        // With a key but no return on its way, nothing is signed or sent.
+        let signer = FakePresenceSigner()
+        let idle = makeModel(signer: signer)
+        idle.apply(required(Self.idle))
+        #expect(signer.signed.isEmpty)
+        #expect(handoffs.count == 1)
+    }
+
     /// Nothing the agent wrote reaches the message: a hostile title or task is not in it,
     /// only the id is.
     @Test func theRequestNamesTheSessionByIdOnly() {

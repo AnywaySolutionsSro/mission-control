@@ -40,6 +40,8 @@ extension HostEngine {
         case .sendNow(let sessionId, let raw):
             return await send(raw, to: sessionId, now: true)
         case .interrupt(let sessionId):
+            // The Escape goes into a pane, and the pane is read afterwards.
+            if let refusal = paneRefusal(sessionId) { return refusal }
             return await withSession(sessionId) { session in try await self.interrupt(session) }
         case .retire(let sessionId):
             return await retire(sessionId)
@@ -93,7 +95,11 @@ extension HostEngine {
         case .runCommand(_, let command, _) where command.isUnknown:
             // A newer client's command, or one with an argument this host cannot read.
             return [.error(Self.unsupportedCommand)]
-        case .runCommand, .setSessionMode, .searchFiles, .openInTerminal, .returnFromTerminal, .cancelInput:
+        case .openInTerminal(let sessionId, let interrupt, let proof):
+            return await openInTerminal(sessionId, interrupt: interrupt, proof: proof, client: client)
+        case .returnFromTerminal(let sessionId, let proof):
+            return await returnFromTerminal(sessionId, proof: proof, client: client)
+        case .runCommand, .setSessionMode, .searchFiles, .cancelInput:
             // Structured sessions: answered once the engine drives sessions through them.
             return [.error(Self.structuredUnavailable)]
         }

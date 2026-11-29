@@ -116,6 +116,8 @@ public actor HostEngine {
     var limits: [AgentKind: AgentLimits] = [:]
     /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
     var drive = DriveState()
+    /// Terminal hand-offs under way, and what each terminal window ran (`HostEngine+Handoff`).
+    var handoffs = HandoffState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).
     let agentEnvironment: @Sendable () -> [String: String]
     /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).

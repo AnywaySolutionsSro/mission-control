@@ -210,7 +210,8 @@ extension HostEngine {
 
     /// Looks for the agents' sign-in errors at the bottom of every session's screen.
     func scanForSignInErrors(_ lifecycle: AgentLifecycle) async {
-        for session in storedSessions() where !lifecycleRuntime.needsLogin.contains(session.id) {
+        // Only a session the old engine runs has a screen the host may read.
+        for session in storedSessions() where session.drive == nil && !lifecycleRuntime.needsLogin.contains(session.id) {
             guard let screen = try? await tmux.capture(name: session.name, lines: Self.signInScanLines),
                   SignInErrors.matches(agent: session.agent, screen: screen)
             else { continue }

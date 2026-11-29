@@ -277,7 +277,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// unless `interrupt` is true (the user confirmed). From a laptop it needs a presence proof.
     case openInTerminal(sessionId: String, interrupt: Bool, proof: PresenceProof? = nil)
     /// Ends the terminal hand-off: the host closes the terminal and drives the conversation again.
-    case returnFromTerminal(sessionId: String)
+    /// From a laptop it needs a presence proof while the terminal's agent still runs: the
+    /// return ends it. Sent without one first; the host answers `presenceRequired` when it
+    /// needs one.
+    case returnFromTerminal(sessionId: String, proof: PresenceProof? = nil)
     /// Takes back a message the agent has not taken yet (`InputState.queued`).
     case cancelInput(sessionId: String, clientId: UUID)
 }
