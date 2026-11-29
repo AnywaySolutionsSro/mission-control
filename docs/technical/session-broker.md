@@ -598,8 +598,13 @@ one that runs (`.attach(sessionId:)`), then says `hello`. `replay()`, `identity(
 
 **The contract: what an end means.**
 
-- `exited` on the stream is the only proof that the agent has ended. It comes from the
-  broker, or, when the broker is gone, from its journal.
+- `exited` on the stream comes from the broker, or, when the broker is gone, from its
+  journal. From the broker, and from a journal that holds an exit, it is proof that the
+  agent has ended.
+- With `.gone`, an `exited` whose reason is `crashed` and that comes from a journal without
+  an exit means "the broker recorded no exit", not "the agent was seen to end". The agent
+  may have outlived its broker. The host scans and reaps it by identity
+  (`BrokerScan.dead`'s `agentAlive`) before it starts anything for that session.
 - A stream that ends **without** `exited` says nothing about the agent. Either the host let
   go (`detach()`), or `failure()` is set. The agent may run and hold the session.
 - With a failure set, the host scans (`BrokerScanner`), shows what it finds, and never
@@ -735,7 +740,9 @@ known: the broker may have journaled the line. The caller repeats it with the sa
   `exited`. A transport that was never attached returns the same value.
 - `checkpoint(through:)` sends `checkpoint {seq}`. A number above `position()` is cut down
   to it, so nothing the reader has not taken is given up. It only moves forwards.
-- `pin(through:)` sends `pin {seq}`, cut down to `position()` the same way. **The driver
+- `pin(through:)` sends `pin {seq}`, cut down to `position()` the same way. A pin asked
+  beyond `position()` is therefore only partly done: call it again once the reader has
+  taken the rest. **The driver
   owns the pin:** it knows where its handshake ends, on a launch and after an attach alike.
   A pin only grows. `pinHandshake()` is `pin(through: position())`.
 - The highest pin and checkpoint are remembered. One that is asked for while the connection

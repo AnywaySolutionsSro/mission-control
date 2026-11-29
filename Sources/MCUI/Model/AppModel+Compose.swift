@@ -46,6 +46,8 @@ extension AppModel {
         guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
         let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // A command Octopod handles itself (`/context`, `/model opus`) is not sent as text.
+        guard !runTypedCommand(text, sessionId: id) else { return }
         // Refused (a full offline queue): the draft stays.
         guard sendText(sessionId: id, text: text) else { return }
         composerDrafts[id] = nil

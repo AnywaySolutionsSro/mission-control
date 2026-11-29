@@ -1,0 +1,197 @@
+import Foundation
+import MCProtocol
+
+/// Where focus goes back when a palette or argument sheet closes: where it was taken from.
+public enum FocusReturn: Equatable, Sendable {
+    case composer, search, none
+}
+
+/// The command palette open over a session (⌘K): its rows, the query and the highlight.
+public struct PaletteState: Equatable, Sendable {
+    public let sessionId: String
+    /// The session's rows, built once when the palette opened or the catalog changed.
+    public internal(set) var index: PaletteIndex
+    public internal(set) var query = ""
+    public internal(set) var rows: [PaletteRow]
+    /// Matches past the shown rows ("N more").
+    public internal(set) var hidden = 0
+    public internal(set) var selection = 0
+    /// ↑/↓ moved the highlight since the query last changed.
+    public internal(set) var hasMoved = false
+    public let returnTo: FocusReturn
+
+    /// How many rows the palette lists before "N more".
+    static let rowLimit = 50
+
+    init(sessionId: String, index: PaletteIndex, returnTo: FocusReturn) {
+        self.sessionId = sessionId
+        self.index = index
+        self.returnTo = returnTo
+        let ranked = index.ranked(query: "", limit: Self.rowLimit)
+        rows = ranked.rows
+        hidden = ranked.hidden
+    }
+
+    /// The same palette ranked for `query`, highlight back on the first row.
+    func querying(_ query: String) -> PaletteState {
+        var next = self
+        let ranked = index.ranked(query: query, limit: Self.rowLimit)
+        next.query = query
+        next.rows = ranked.rows
+        next.hidden = ranked.hidden
+        next.selection = 0
+        next.hasMoved = false
+        return next
+    }
+}
+
+/// The click-catcher behind the palette and the argument sheet. It stays a moment after they
+/// close (`lingering`), so the rest of a double-click never lands on what is under it.
+public struct CommandBackdrop: Equatable, Sendable {
+    public let sessionId: String
+    public internal(set) var lingering = false
+    let generation: Int
+}
+
+/// Commands from the palette (⌘K) and from a typed `/name` (spec §8, §9). Each session's rows
+/// are built and sanitized once per catalog (`paletteIndexes`); a keystroke only ranks them,
+/// and nothing reaches the host until a row is chosen. Native rows run a `SessionCommand` or
+/// open an Octopod surface; passthrough rows only fill the composer; a typed command Octopod
+/// handles never reaches the agent as text.
+extension AppModel {
+    /// The longest palette query, in Characters.
+    static let paletteQueryLimit = 256
+    /// How long the backdrop outlasts the palette: the exit transition.
+    public static let backdropLinger: Duration = .milliseconds(300)
+
+    // MARK: Rows
+
+    /// The session's prebuilt rows: its catalog's, or the agent's fallback list.
+    public func paletteIndex(for sessionId: String) -> PaletteIndex {
+        if let index = paletteIndexes[sessionId] { return index }
+        let agent = sessions.first { $0.id == sessionId }?.agent ?? .unknown
+        return CommandPalette.fallbackIndex(agent)
+    }
+
+    /// A new catalog: its rows are built once here, and an open palette ranks them.
+    func rebuildPaletteIndex(for sessionId: String) {
+        guard let session = sessions.first(where: { $0.id == sessionId }), let catalog = catalog(for: sessionId) else { return }
+        let index = CommandPalette.index(catalog: catalog, agent: session.agent)
+        paletteIndexes[sessionId] = index
+        if var state = palette, state.sessionId == sessionId {
+            state.index = index
+            palette = state.querying(state.query)
+        }
+    }
+
+    // MARK: Palette
+
+    /// ⌘K: opens the palette over the shown session, its field taking the keyboard; again
+    /// while open, closes it. False when no session is shown.
+    @discardableResult
+    public func togglePalette() -> Bool {
+        guard palette == nil else {
+            closePalette()
+            return true
+        }
+        guard isShowingSession, let session = selectedSession else { return false }
+        let returnTo: FocusReturn = isComposerFocused ? .composer : (editingFields.contains(.search) ? .search : .none)
+        palette = PaletteState(sessionId: session.id, index: paletteIndex(for: session.id), returnTo: returnTo)
+        composerMenu = nil
+        isComposerFocused = false
+        editingFields.insert(.palette)
+        raiseBackdrop(for: session.id)
+        return true
+    }
+
+    /// Escape, a click outside, the field losing the keyboard, or a row chosen: the palette
+    /// goes and focus returns where it was.
+    public func closePalette() {
+        guard let closed = palette else { return }
+        palette = nil
+        editingFields.remove(.palette)
+        lowerBackdrop()
+        returnFocus(closed.returnTo)
+    }
+
+    public func setPaletteQuery(_ query: String) {
+        guard let state = palette else { return }
+        palette = state.querying(String(query.prefix(Self.paletteQueryLimit)))
+    }
+
+    /// ↑/↓ in the palette, wrapping.
+    public func movePaletteSelection(by offset: Int) {
+        guard var state = palette, !state.rows.isEmpty else { return }
+        let count = state.rows.count
+        state.selection = ((state.selection + offset % count) + count) % count
+        state.hasMoved = true
+        palette = state
+    }
+
+    /// Return (`index` nil: the highlighted row) or a click: closes the palette and does the
+    /// row's action. Return right after ⌘K, with no query typed and the highlight not moved,
+    /// never runs a command (a stray ⌘K, Return must not compact or fork). The help row
+    /// keeps the palette open and clears the query.
+    public func choosePaletteRow(at index: Int? = nil) {
+        guard let state = palette else { return }
+        let chosen = index ?? state.selection
+        guard state.rows.indices.contains(chosen) else { return }
+        let action = state.rows[chosen].action
+        if index == nil, case .run = action, state.query.isEmpty, !state.hasMoved { return }
+        if case .show(.help, _) = action {
+            setPaletteQuery("")
+            return
+        }
+        closePalette()
+        perform(action, sessionId: state.sessionId)
+    }
+
+    func returnFocus(_ target: FocusReturn) {
+        switch target {
+        case .composer: focusComposer()
+        case .search: requestSearchFocus()
+        case .none: break
+        }
+    }
+
+    // MARK: Backdrop
+
+    func raiseBackdrop(for sessionId: String) {
+        commandBackdropGeneration &+= 1
+        commandBackdrop = CommandBackdrop(sessionId: sessionId, generation: commandBackdropGeneration)
+    }
+
+    /// The palette or sheet closed: the backdrop lingers until `lingerBackdrop` ends it.
+    func lowerBackdrop() {
+        guard palette == nil, commandArgument == nil, var backdrop = commandBackdrop else { return }
+        backdrop.lingering = true
+        commandBackdrop = backdrop
+    }
+
+    /// A click on the backdrop: closes what it is behind; while lingering it only swallows.
+    public func tapBackdrop() {
+        if commandArgument != nil {
+            cancelArgument()
+        } else {
+            closePalette()
+        }
+    }
+
+    /// The view's task, run again whenever the backdrop changes: ends a lingering one
+    /// `backdropLinger` later.
+    public func lingerBackdrop() async {
+        await lingerBackdrop(for: Self.backdropLinger)
+    }
+
+    func lingerBackdrop(for duration: Duration) async {
+        guard let backdrop = commandBackdrop, backdrop.lingering,
+              (try? await Task.sleep(for: duration)) != nil else { return }
+        endBackdrop(generation: backdrop.generation)
+    }
+
+    /// Ends a lingering backdrop of `generation` (a newer one, or one still in use, stays).
+    func endBackdrop(generation: Int) {
+        guard let backdrop = commandBackdrop, backdrop.generation == generation, backdrop.lingering else { return }
+        commandBackdrop = nil
+    }
+}

@@ -12,9 +12,12 @@ public protocol DurableTransport: ReplayingTransport {
     func position() async -> Int64
     /// Why the broker was never reached, or was lost. Nil while all is well. With any
     /// failure but `.gone`, what the agent does is not known: the host scans, and never
-    /// starts a second agent for the session on its own.
+    /// starts a second agent for the session on its own. With `.gone`, a crash exit means
+    /// "the broker recorded no exit", not "the agent was seen to end": the host scans and
+    /// reaps the agent by identity before it starts anything for that session.
     func failure() async -> BrokerFailure?
-    /// Keeps everything up to `seq` for good (the handshake). Cut down to `position()`.
+    /// Keeps everything up to `seq` for good (the handshake). A pin asked beyond
+    /// `position()` is cut down to it, so call it again once the reader has taken the rest.
     func pin(through seq: Int64) async
     /// Nothing at or before `seq` is needed to restore the session. Cut down to `position()`.
     func checkpoint(through seq: Int64) async

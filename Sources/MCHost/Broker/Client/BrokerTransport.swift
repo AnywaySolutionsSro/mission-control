@@ -197,8 +197,12 @@ public final class BrokerTransport: DurableTransport {
 
     /// Why the broker was never reached, or was lost. Nil while all is well.
     ///
-    /// **The contract.** `exited` on the stream is the only proof that the agent has ended.
-    /// It comes from the broker, or, when the broker is gone (`.gone`), from its journal. A
+    /// **The contract.** `exited` on the stream comes from the broker, or, when the broker
+    /// is gone (`.gone`), from its journal. From the broker, and from a journal that holds an
+    /// exit, it is proof that the agent has ended. With `.gone`, a crash exit from a journal
+    /// without one means "the broker recorded no exit", not "the agent was seen to end":
+    /// the host scans and reaps the agent by identity (`BrokerScan.dead`'s `agentAlive`)
+    /// before it starts anything for that session. A
     /// stream that ends without it, with any other failure set, says nothing about the
     /// agent: it may run and hold the session. The host then scans, shows what it finds, and
     /// never launches another agent for the session by itself.
@@ -221,8 +225,8 @@ public final class BrokerTransport: DurableTransport {
 
     /// Tells the broker to keep everything up to `seq` for good: the handshake. The driver
     /// decides where that ends, on a launch and after an attach alike. A number beyond
-    /// `position()` is cut down to it, a pin only grows, and the highest one is sent again
-    /// after a reconnect.
+    /// `position()` is cut down to it, so call it again once the reader has taken the rest.
+    /// A pin only grows, and the highest one is sent again after a reconnect.
     public func pin(through seq: Int64) async {
         await attachment.pin(through: seq)
     }

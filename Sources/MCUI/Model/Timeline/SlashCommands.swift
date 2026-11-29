@@ -1,3 +1,4 @@
+import Foundation
 import MCProtocol
 
 /// A built-in slash command of an agent's CLI, typed into the composer as `/name`.
@@ -17,8 +18,9 @@ public struct SlashCommand: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// The agents' built-in slash commands, and the composer's filter over them. The host sends
-/// no list yet, so these are static (most used first); custom commands come later.
+/// The agents' built-in slash commands, and the ranking the palette and the composer's `/`
+/// list share. The session's catalog (`CommandPalette`) is the real list; these static ones
+/// (most used first) are only the fallback for a session without one.
 public enum SlashCommands {
     public static let claude: [SlashCommand] = [
         SlashCommand("clear", "Clear the conversation and start fresh"),
@@ -81,30 +83,25 @@ public enum SlashCommands {
         return String(rest)
     }
 
-    /// The commands matching what is typed, best first: an exact name, then names starting
-    /// with it, then names containing it, then summaries containing it; ties keep list order.
-    public static func suggestions(for text: String, agent: AgentKind, limit: Int = limit) -> [SlashCommand] {
-        guard let query = query(in: text)?.lowercased() else { return [] }
-        let ranked = all(for: agent).enumerated().compactMap { index, command in
-            rank(command, query: query).map { (rank: $0, index: index, command: command) }
-        }
-        return ranked
-            .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
-            .prefix(limit)
-            .map(\.command)
+    /// 0 for an exact name, 1 for a name starting with `query`, 2 for a name containing it,
+    /// 3 for a summary containing it (ignoring case); nil otherwise. `query` is lowercase.
+    static func rank(name: String, summary: String, query: String) -> Int? {
+        rank(folded: name.lowercased(), summary: summary.lowercased(), query: query)
     }
 
-    static func rank(_ command: SlashCommand, query: String) -> Int? {
-        if command.name == query { return 0 }
-        if command.name.hasPrefix(query) { return 1 }
-        if command.name.contains(query) { return 2 }
-        if command.summary.lowercased().contains(query) { return 3 }
+    /// `rank` over a name and summary already lowercased (`PaletteIndex` folds them once).
+    static func rank(folded name: String, summary: String, query: String) -> Int? {
+        if name == query { return 0 }
+        if name.hasPrefix(query) { return 1 }
+        if name.contains(query) { return 2 }
+        if summary.contains(query) { return 3 }
         return nil
     }
 }
 
-/// The composer's suggestion list state: which row is highlighted, and whether Escape
-/// closed the list for the current text. Values only; every change returns a new state.
+/// The composer's `/` list state: which row is highlighted, and whether Escape closed the
+/// list for the current text. Values only; every change returns a new state. Accepting a
+/// row only fills the composer with `/name `: nothing runs until the user sends it.
 struct SlashSuggestions: Equatable {
     /// The highlighted row, valid while the text is still `anchor`.
     var selection = 0
@@ -112,19 +109,34 @@ struct SlashSuggestions: Equatable {
     /// The text at which Escape closed the list; typing reopens it.
     var dismissed: String?
 
-    func items(for text: String, agent: AgentKind) -> [SlashCommand] {
-        dismissed == text ? [] : SlashCommands.suggestions(for: text, agent: agent)
+    /// The commands matching the `/word` being typed, best first, ranked over the session's
+    /// prebuilt rows (`PaletteIndex`), at most `SlashCommands.limit` of them after leaving
+    /// out agents; `hidden` counts the rest.
+    func listing(for text: String, index: PaletteIndex) -> RankedRows {
+        guard dismissed != text, let query = SlashCommands.query(in: text) else { return .none }
+        return index.ranked(query: query, limit: SlashCommands.limit) { $0.title.hasPrefix("/") }
+    }
+
+    func items(for text: String, index: PaletteIndex) -> [PaletteRow] {
+        listing(for: text, index: index).rows
     }
 
     /// The highlighted row in `items` (non-empty) for `text`; the first after any typing.
-    func highlighted(in items: [SlashCommand], text: String) -> Int {
+    func highlighted(in items: [PaletteRow], text: String) -> Int {
         anchor == text ? min(selection, items.count - 1) : 0
+    }
+
+    /// Tab, → at the end, or Return on a partial name: the highlighted row's `/name ` and
+    /// a closed list. Nil when the list is closed.
+    func acceptHighlighted(in items: [PaletteRow], text: String) -> (state: SlashSuggestions, text: String)? {
+        guard !items.isEmpty else { return nil }
+        return (SlashSuggestions(), items[highlighted(in: items, text: text)].insertion)
     }
 
     /// What `command` does to an open list: the new state and, on accept, the new text.
     /// Nil when the list is closed or the key is not for it.
     func handle(
-        _ command: EditorCommand, text: String, items: [SlashCommand]
+        _ command: EditorCommand, text: String, items: [PaletteRow]
     ) -> (state: SlashSuggestions, text: String?)? {
         guard !items.isEmpty else { return nil }
         let current = highlighted(in: items, text: text)
@@ -133,10 +145,10 @@ struct SlashSuggestions: Equatable {
             return (moved(to: (current + items.count - 1) % items.count, text: text), nil)
         case .down:
             return (moved(to: (current + 1) % items.count, text: text), nil)
-        case .submit where items[current].text == text:
+        case .submit where items[current].title == text:
             return nil
         case .submit, .next:
-            return (SlashSuggestions(), items[current].insertion)
+            return acceptHighlighted(in: items, text: text).map { ($0.state, $0.text) }
         case .cancel:
             return (SlashSuggestions(dismissed: text), nil)
         case .previous, .newline:
@@ -146,5 +158,22 @@ struct SlashSuggestions: Equatable {
 
     private func moved(to row: Int, text: String) -> SlashSuggestions {
         SlashSuggestions(selection: row, anchor: text, dismissed: dismissed)
+    }
+}
+
+/// The composer's last `/` listing, kept while neither the text, the list state nor the
+/// session's rows change: the body and the key handler of one update rank once.
+@MainActor
+final class SuggestionMemo {
+    private var key: (text: String, state: SlashSuggestions, version: UUID)?
+    private var value = RankedRows.none
+
+    func listing(_ suggestions: SlashSuggestions, text: String, index: PaletteIndex) -> RankedRows {
+        if let key, key.text == text, key.state == suggestions, key.version == index.version {
+            return value
+        }
+        value = suggestions.listing(for: text, index: index)
+        key = (text, suggestions, index.version)
+        return value
     }
 }

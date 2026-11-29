@@ -24,7 +24,11 @@ public enum BrokerFailure: Error, Equatable, Sendable {
     /// The broker could not be started. `.status(73)` is a folder that already holds a
     /// journal or cannot be used; `.status(75)` is another broker on the session.
     case launch(BrokerLaunchFailure)
-    /// Nobody listens on the session's socket and nothing holds its folder: the broker is gone.
+    /// Nobody listens on the session's socket and nothing holds its folder: the broker is
+    /// gone. The stream ends with the journal's exit. When the journal has none, that exit
+    /// is a crash, which means "the broker recorded no exit", not "the agent was seen to
+    /// end": the host scans and reaps the agent by identity (`BrokerScan.dead`'s
+    /// `agentAlive`) before it starts anything for that session.
     case gone
     /// Nobody listens on the socket, and a process still holds the session's folder: a
     /// broker that lost its socket, or one that is starting or ending.
