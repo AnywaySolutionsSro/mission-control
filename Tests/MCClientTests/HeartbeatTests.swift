@@ -55,7 +55,8 @@ actor LinkScript {
         }
     }
 
-    /// Connects and waits until the heartbeat sleeps.
+    /// Connects and waits until the heartbeat sleeps. The first ping may not be written yet,
+    /// nor its pong read: a test that needs it settled waits for `linesHeard == 2`.
     private func connected(_ connection: HostConnection) async -> AsyncStream<ConnectionState>.Iterator {
         var states = connection.states.makeAsyncIterator()
         await connection.start()
@@ -132,6 +133,8 @@ actor LinkScript {
         for step in 1...30 {
             channel.serve(.timeline(sessionId: "s", items: [], reset: false))
             await waitUntil { await connection.pinger.linesHeard == step + 1 }
+            // A ping not yet written is replaced by the next: each one goes out before the next beat.
+            await waitUntil { channel.pings.count == step }
             await passOneBeat()
         }
         #expect(clock.elapsed == .seconds(60))
@@ -146,6 +149,8 @@ actor LinkScript {
         let connection = connection(LinkScript([channel]))
         var latencies = connection.latencies.makeAsyncIterator()
         _ = await connected(connection)
+        // The first ping is written before the beat's, which would otherwise replace it.
+        await waitUntil { channel.pings.count == 1 }
         await passOneBeat()
         await waitUntil { channel.pings.count == 2 }
         // The answer to the first ping arrives after the second went out: no round trip.
@@ -205,6 +210,8 @@ actor LinkScript {
         let script = LinkScript([channel])
         let connection = connection(script)
         _ = await connected(connection)
+        // The first ping's pong is in: nothing that came before can answer the probe.
+        await waitUntil { await connection.pinger.linesHeard == 2 }
 
         await connection.checkNow()
         await waitUntil { await connection.pinger.linesHeard == 3 }
@@ -222,6 +229,8 @@ actor LinkScript {
         let channel = PingChannel()
         let connection = connection(LinkScript([channel]))
         _ = await connected(connection)
+        // The first ping's pong is in: nothing that came before can answer the probe.
+        await waitUntil { await connection.pinger.linesHeard == 2 }
         channel.set(pongs: .ignore)
         await connection.checkNow()
         channel.serve(.projects([]))
@@ -241,6 +250,8 @@ actor LinkScript {
         let second = PingChannel()
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection)
+        // The first ping's pong is in: nothing that came before can answer the probe.
+        await waitUntil { await connection.pinger.linesHeard == 2 }
         first.set(pongs: .ignore)
 
         await connection.checkNow()
