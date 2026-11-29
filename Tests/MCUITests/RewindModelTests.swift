@@ -116,7 +116,7 @@ struct RewindModelTests {
         let model = makeModel()
         model.rewindFiles(to: "u-a", sessionId: Self.id)
         model.apply(.error("not available"))
-        #expect(model.rewind?.phase == .failed("Couldn't update: not available"))
+        #expect(model.rewind?.phase == .failed(AppModel.hostErrorMessage))
         #expect(model.rewind?.canConfirm == false)
         // A late preview for a failed dry run is not taken.
         preview(model)
@@ -128,7 +128,10 @@ struct RewindModelTests {
         model.tick()
         #expect(model.rewind?.phase == .failed(AppModel.noAnswerMessage))
         #expect(RewindConfirmBar.detail(model.rewind!) == AppModel.noAnswerMessage)
-        // A failed one does not block the next.
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.rewind?.phase == .failed(AppModel.noAnswerMessage))
+        // A dropped link owes nothing any more: the next one may be asked.
+        model.apply(.connected)
         model.rewindFiles(to: "u-b", sessionId: Self.id)
         #expect(model.rewind?.itemId == "u-b")
         model.apply(.reconnecting(attempt: 1))
@@ -139,6 +142,9 @@ struct RewindModelTests {
         let model = makeModel()
         model.rewindFiles(to: "u-1", sessionId: Self.id)
         model.cancelRewind()
+        #expect(model.rewind == nil)
+        // The cancelled dry run's answer settles it; then the next may be asked.
+        preview(model)
         #expect(model.rewind == nil)
         model.rewindFiles(to: "u-1", sessionId: Self.id)
         preview(model)
@@ -216,5 +222,73 @@ struct RewindModelTests {
         model.apply(.reconnecting(attempt: 1))
         model.stopBackgroundTask("bixb61na7", sessionId: Self.id)
         #expect(commands.count == 1)
+    }
+
+    // MARK: Late answers
+
+    /// Cancel A, ask B: B waits until A's dry run is answered, so A's late preview can
+    /// never be shown as B's.
+    @Test func cancelThenBNeverTakesAsLatePreview() {
+        let model = makeModel()
+        model.rewindFiles(to: "u-a", sessionId: Self.id)
+        model.cancelRewind()
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind == nil)
+        #expect(model.toast?.message == AppModel.owedRewindMessage)
+        #expect(commands == [.rewindFiles(itemId: "u-a", dryRun: true)])
+        // A's late preview settles A and is shown for nobody.
+        preview(model)
+        #expect(model.rewind == nil)
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind?.itemId == "u-b" && model.rewind?.isChecking == true)
+        preview(model)
+        #expect(model.rewind?.canConfirm == true)
+    }
+
+    /// A times out, B is asked: refused until A is answered; A's late preview is not B's.
+    @Test func timeoutThenBNeverTakesAsLatePreview() {
+        let model = makeModel()
+        model.rewindFiles(to: "u-a", sessionId: Self.id)
+        clock.advance(AppModel.commandAnswerWindow)
+        model.tick()
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind?.itemId == "u-a")
+        #expect(model.toast?.message == AppModel.owedRewindMessage)
+        preview(model)
+        // A failed: its late preview is not taken, and only settles it.
+        #expect(model.rewind?.phase == .failed(AppModel.noAnswerMessage))
+        model.rewindFiles(to: "u-b", sessionId: Self.id)
+        #expect(model.rewind?.itemId == "u-b")
+        preview(model)
+        guard case .preview = model.rewind?.phase else {
+            Issue.record("B's own preview is taken")
+            return
+        }
+        // A preview nobody owes is dropped.
+        model.cancelRewind()
+        preview(model)
+        #expect(model.rewind == nil && model.owedDryRuns.isEmpty)
+    }
+
+    @Test func filesAreNotRewoundWhileATurnRuns() {
+        let model = makeModel()
+        model.select(session: "s-9b10")
+        model.rewindFiles(to: "u-1", sessionId: "s-9b10")
+        #expect(model.rewind == nil && commands.isEmpty)
+        #expect(model.toast?.message == AppModel.busyRewindMessage)
+    }
+
+    /// "Show earlier" only widens what is drawn: a preview stays.
+    @Test func showEarlierIsNotTheConversationMovingOn() throws {
+        let model = makeModel()
+        let many = (0..<(TimelineStore.Limits.window + 10)).map { TimelineFixtures.user("m-\($0)", TimeInterval($0), "message \($0)") }
+        model.apply(.timeline(sessionId: Self.id, items: many, reset: true))
+        model.rewindFiles(to: "m-1", sessionId: Self.id)
+        preview(model)
+        let store = try #require(model.timelines[Self.id])
+        #expect(store.hiddenCount > 0)
+        store.showEarlier()
+        model.apply(.timeline(sessionId: Self.id, items: [], reset: false))
+        #expect(model.rewind?.canConfirm == true)
     }
 }

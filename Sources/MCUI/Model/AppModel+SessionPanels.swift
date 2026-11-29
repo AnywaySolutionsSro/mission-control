@@ -12,10 +12,8 @@ extension AppModel {
     static let filesRewoundMessage = "Files rewound to that message."
     static let conversationRewoundMessage = "Conversation rewound to that message."
 
-    /// "Couldn't update: <the host's error>", sanitized.
-    static func failure(_ text: String) -> String {
-        "Couldn't update: " + CardText.plain(text, maxLength: Limits.summary)
-    }
+    /// What an error says while errors name no request: which one failed is not known.
+    static let hostErrorMessage = "The host reported an error."
 
     // MARK: Panels
 
@@ -49,7 +47,7 @@ extension AppModel {
         switch session.agent {
         case .codex:
             guard connection == .connected else { return }
-            panels = panels.with(signIn: McpSignIn(server: server, page: .waiting), sessionId: sessionId)
+            panels = panels.with(signIn: McpSignIn(server: server, page: .waiting, sentAt: clock()), sessionId: sessionId)
             onSend(.runCommand(sessionId: sessionId, command: .mcpLogin(server: server)))
         case .claude:
             closePanel()
@@ -84,7 +82,7 @@ extension AppModel {
         case .openURL(let url):
             guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting
             else { return }
-            panels = panels.with(signIn: McpSignIn(server: pending.server, page: McpSignIn.page(from: url)), sessionId: sessionId)
+            panels = panels.with(signIn: pending.with(page: McpSignIn.page(from: url)), sessionId: sessionId)
         case .forked:
             guard command == .fork else { return }
             showToast(.info, Self.forkedMessage)
@@ -120,17 +118,22 @@ extension AppModel {
     }
 
     /// The host's error: errors name no command, so whatever waits for an answer stops
-    /// waiting and says why. An open or return on its way may be pressed again.
-    func commandsFailed(_ text: String) {
+    /// waiting and says so. An open or return on its way may be pressed again, and the
+    /// oldest dry run owed counts as answered.
+    func commandsFailed() {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
         }
-        failCommands(askedBefore: nil, Self.failure(text))
+        if !owedDryRuns.isEmpty {
+            owedDryRuns.removeFirst()
+        }
+        failCommands(askedBefore: nil, Self.hostErrorMessage)
     }
 
-    /// Every panel refresh and dry run asked before `cutoff` (all, when nil) ends with `message`.
+    /// Every panel refresh, sign-in page and dry run asked before `cutoff` (all, when nil)
+    /// ends with `message`.
     func failCommands(askedBefore cutoff: Date?, _ message: String) {
-        let next = panels.failingRefreshes(before: cutoff, message)
+        let next = panels.failingRefreshes(before: cutoff, message).failingSignIns(before: cutoff, message)
         if next != panels {
             panels = next
         }

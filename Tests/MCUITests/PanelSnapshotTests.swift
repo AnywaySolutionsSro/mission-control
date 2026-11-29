@@ -36,7 +36,7 @@ struct PanelSnapshotTests {
     @Test func mcpServersForCodexWithASignInPage() {
         assertAppearances(
             of: sheet(.mcp, .servers(Self.servers), refreshing: true, signIn: McpSignIn(
-                server: "cloudflare", page: .page(host: "auth.example.com", url: "https://auth.example.com/oauth?client=octopod"))),
+                server: "cloudflare", page: .page(host: "auth.example.com", url: "https://auth.example.com/oauth?client=octopod"), sentAt: Self.now)),
             size: SessionPanelSheet.size, named: "panel-mcp-codex")
     }
 
@@ -59,12 +59,13 @@ struct PanelSnapshotTests {
             of: sheet(.context, .text("Context: 42%"), failure: AppModel.noAnswerMessage), size: SessionPanelSheet.size,
             named: "panel-no-answer")
         assertAppearances(of: sheet(.context, .text("Context: 42%"), offline: true), size: SessionPanelSheet.size, named: "panel-offline")
-        let waiting = McpSignIn(server: "cf", page: .waiting)
-        let unreadable = McpSignIn(server: "cf", page: .unreadable)
+        let waiting = McpSignIn(server: "cf", page: .waiting, sentAt: Self.now)
+        let unreadable = McpSignIn(server: "cf", page: .unreadable, sentAt: Self.now)
         for state in [sheet(.hooks, nil), sheet(.memory, .done), sheet(.info, .unsupported), sheet(.usage, .text("")),
                       sheet(.rules, .table(title: "", rows: [])), sheet(.mcp, .servers([])),
                       sheet(.mcp, .servers(Self.servers), signIn: waiting), sheet(.mcp, .servers(Self.servers), signIn: unreadable),
-                      sheet(.hooks, nil, failure: "Couldn't update: x")] {
+                      sheet(.hooks, nil, failure: AppModel.hostErrorMessage),
+                      sheet(.mcp, .servers(Self.servers), signIn: McpSignIn(server: "cf", page: .failed(AppModel.noAnswerMessage), sentAt: Self.now))] {
             #expect(renderPNG(NSHostingController(rootView: state), size: SessionPanelSheet.size) != nil)
         }
     }

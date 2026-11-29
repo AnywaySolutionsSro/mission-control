@@ -74,6 +74,8 @@ struct McpSignInView: View {
                 Text(verbatim: McpPanel.waiting).font(Typography.small).foregroundStyle(Palette.textSecondary)
             case .unreadable:
                 Text(verbatim: McpPanel.unreadable).font(Typography.small).foregroundStyle(Palette.warning)
+            case .failed(let reason):
+                Text(verbatim: reason).font(Typography.small).foregroundStyle(Palette.warning)
             case .page(let host, let url):
                 Text(verbatim: McpPanel.pageNote(server: signIn.server))
                     .font(Typography.small)

@@ -86,11 +86,15 @@ extension AppModel {
         terminalAsk = nil
     }
 
-    /// From a laptop the request is signed (one Touch ID), binding the interrupt; a declined
-    /// prompt sends nothing. The open counts as on its way only once it is sent.
+    /// From a laptop the request is signed (one Touch ID), binding the interrupt. The open
+    /// is on its way from the press, so a second press cannot start a second signature; a
+    /// declined prompt sends nothing and ends it.
     private func sendOpenInTerminal(_ sessionId: String, interrupt: Bool) {
+        noteFlight(sessionId, to: .terminal)
         let statement = PresenceStatement.openInTerminal(sessionId: sessionId, interrupt: interrupt)
-        sendProven(statement, reason: Self.openInTerminalReason) { [self] proof in
+        sendProven(statement, reason: Self.openInTerminalReason, declined: { [self] in
+            terminalFlights[sessionId] = nil
+        }) { [self] proof in
             noteFlight(sessionId, to: .terminal)
             return .openInTerminal(sessionId: sessionId, interrupt: interrupt, proof: proof)
         }
@@ -156,6 +160,9 @@ extension AppModel {
         if let request = rewind, !live.contains(request.sessionId) {
             rewind = nil
         }
+        if owedDryRuns.contains(where: { !live.contains($0) }) {
+            owedDryRuns.removeAll { !live.contains($0) }
+        }
         dropStaleRewind()
         focusAfterHandoff(inTerminal: Set(sessions.filter { $0.drive == .terminal }.map(\.id)))
     }
@@ -177,6 +184,7 @@ extension AppModel {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
         }
+        owedDryRuns = []
         failCommands(askedBefore: nil, Self.offlineMessage)
     }
 

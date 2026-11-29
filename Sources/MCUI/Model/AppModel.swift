@@ -126,6 +126,9 @@ public final class AppModel {
     /// A rewind of files or of the conversation while its dry run or its yes is awaited
     /// (`AppModel+Rewind`).
     public internal(set) var rewind: RewindRequest?
+    /// Dry runs sent and not yet answered, by session id, oldest first: a preview is taken
+    /// only when exactly one is owed and it is the shown request's (`AppModel+Rewind`).
+    var owedDryRuns: [String] = []
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -394,7 +397,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
-            commandsFailed(text)
+            commandsFailed()
             revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }

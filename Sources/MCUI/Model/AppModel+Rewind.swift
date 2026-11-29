@@ -8,13 +8,25 @@ import MCProtocol
 extension AppModel {
     static let staleRewindMessage = "The conversation moved on: ask again to rewind."
     static let busyRewindMessage = "Rewinding waits until the agent finishes its step."
+    static let owedRewindMessage = "Waiting for the agent's answer to the last rewind."
 
     // MARK: Asking
 
     /// "Rewind files to here": a dry run first; its preview asks for the real one. Refused
-    /// while another dry run waits for its preview.
+    /// while a turn runs, and while any dry run of the session is still owed an answer (even
+    /// one cancelled or timed out), so a late preview can never be taken for this message.
     public func rewindFiles(to itemId: String, sessionId: String) {
-        guard connection == .connected, rewind?.isChecking != true, let base = rewindBaseline(sessionId) else { return }
+        guard connection == .connected, let session = liveSession(sessionId), let base = rewindBaseline(sessionId)
+        else { return }
+        guard !Self.isWorking(session) else {
+            showToast(.info, Self.busyRewindMessage)
+            return
+        }
+        guard !owedDryRuns.contains(sessionId) else {
+            showToast(.info, Self.owedRewindMessage)
+            return
+        }
+        owedDryRuns.append(sessionId)
         rewind = RewindRequest(
             kind: .files, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
             phase: .checking(since: clock()), baseline: base)
@@ -74,7 +86,7 @@ extension AppModel {
     func rewindBaseline(_ sessionId: String) -> RewindRequest.Baseline? {
         guard let session = liveSession(sessionId) else { return nil }
         let store = timelines[sessionId]
-        return RewindRequest.Baseline(status: session.status, lastItemId: store?.lastId, rowCount: store?.rows.count ?? 0)
+        return RewindRequest.Baseline(status: session.status, lastItemId: store?.lastId, rowCount: store?.rowCount ?? 0)
     }
 
     /// The start of the user message `itemId`, sanitized; empty when it is not held.
@@ -87,10 +99,14 @@ extension AppModel {
         return ""
     }
 
-    /// The dry run's answer for the waiting files rewind of `sessionId`; the question is now
-    /// about the conversation as it is at this moment.
+    /// A dry run's answer for `sessionId` settles the oldest one owed. It is taken only when
+    /// it was the only one owed and the shown request is that session's files rewind, still
+    /// checking; the question is then about the conversation as it is at this moment.
     func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview) {
-        guard let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
+        guard let index = owedDryRuns.firstIndex(of: sessionId) else { return }
+        let wasOnly = owedDryRuns.filter { $0 == sessionId }.count == 1
+        owedDryRuns.remove(at: index)
+        guard wasOnly, let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
               let base = rewindBaseline(sessionId) else { return }
         rewind = request.with(phase: .preview(preview), baseline: base)
     }

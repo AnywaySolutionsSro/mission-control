@@ -15,19 +15,22 @@ extension AppModel {
         return record.question == nil && AppLock.isDangerous(record)
     }
 
-    /// Sends `make(proof)`, signed when this Mac has a key; nothing when the person declined.
+    /// Sends `make(proof)`, signed when this Mac has a key; nothing when the person declined,
+    /// and then `declined` runs.
     func sendProven(
-        _ statement: PresenceStatement, reason: String, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
+        _ statement: PresenceStatement, reason: String, declined: (@MainActor () -> Void)? = nil,
+        _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
-        prove(statement, reason: reason) { [weak self] proof in
+        prove(statement, reason: reason, declined: declined) { [weak self] proof in
             self?.onSend(make(proof))
         }
     }
 
     /// Runs `body` with a proof of `statement`: signed when this Mac has a key, nil without
-    /// one. Nothing runs when the person declined.
+    /// one. When the person declined, `body` does not run and `declined` does.
     func prove(
-        _ statement: PresenceStatement, reason: String, _ body: @escaping @MainActor (PresenceProof?) -> Void
+        _ statement: PresenceStatement, reason: String, declined: (@MainActor () -> Void)? = nil,
+        _ body: @escaping @MainActor (PresenceProof?) -> Void
     ) {
         guard let signer = presenceSigner, signer.hasKey else {
             body(nil)
@@ -36,6 +39,7 @@ extension AppModel {
         Task {
             guard let proof = await signer.sign(statement, reason: reason) else {
                 showToast(.error, Self.presenceRefusedMessage)
+                declined?()
                 return
             }
             body(proof)

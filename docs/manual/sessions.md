@@ -1,6 +1,6 @@
 # Sessions
 
-> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio. The app already has the new controls this page describes under **Open in terminal**, **Panels**, **Rewind and fork** and **Stop**, but the Studio does not carry them out yet (that is the host's part of the hand-off and commands, task I4 of the plan): until it does, they answer "Couldn't update: not available", and a session doesn't move into a terminal.
+> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio. The app already has the new controls this page describes under **Open in terminal**, **Panels**, **Rewind and fork** and **Stop**, but the Studio does not carry them out yet: until a later update of the Studio side does, they answer "The host reported an error.", and a session doesn't move into a terminal.
 
 A **session** is one Claude Code or Codex conversation working in one project on the Studio. Sessions keep running when you close the window, and when the laptop sleeps or goes offline.
 
@@ -95,9 +95,9 @@ If the terminal can't open, it says **Can’t open this session** and why: tmux 
 
 ## Panels
 
-**…** lists the session's panels. Each shows what the agent reports, read-only, and opens at once with what it showed last; "Updating…" shows while the agent is asked again. If the agent refuses or doesn't answer within 15 seconds, the panel says so ("Couldn't update: …", "No answer from the agent.") and keeps what it had. While the Studio is unreachable it says "Last updated 3m ago · offline". **Done** or Esc closes it.
+**…** lists the session's panels. Each shows what the agent reports, read-only, and opens at once with what it showed last; "Updating…" shows while the agent is asked again. If the host reports an error or the agent doesn't answer within 15 seconds, the panel says so ("The host reported an error.", "No answer from the agent.") and keeps what it had. While the Studio is unreachable it says "Last updated 3m ago · offline". **Done** or Esc closes it.
 
-- **MCP servers**: each server and its state (**Connected**, **Connecting…**, **Failed**, **Needs sign-in**, **Off**). A server that needs a sign-in has a button. For Codex it is **Sign in**: the panel then shows "Waiting for Codex's sign-in page…", and then the page's host on a line of its own and its address, to copy into a browser. Octopod shows only a plain `https` address; anything else reads "Codex sent a sign-in page Octopod can't show." The page goes away with the next server list, or once the server is signed in. For Claude it is **Sign in in terminal**, which opens the session in a terminal.
+- **MCP servers**: each server and its state (**Connected**, **Connecting…**, **Failed**, **Needs sign-in**, **Off**). A server that needs a sign-in has a button. For Codex it is **Sign in**: the panel then shows "Waiting for Codex's sign-in page…", and then the page's host on a line of its own and its address, to copy into a browser. Octopod shows only a plain `https` address; anything else reads "Codex sent a sign-in page Octopod can't show." If no page comes (an error, or nothing in 15 seconds), it says so. The page goes away with the next server list, or once the server is signed in. For Claude it is **Sign in in terminal**, which opens the session in a terminal.
 - **Context**, **Usage and limits**, **Permission rules**, **Hooks**, **Memory files** and **Session info**.
 
 ![The MCP servers panel](../../Tests/MCUITests/__Snapshots__/PanelSnapshotTests/mcpServersForCodexWithASignInPage.panel-mcp-codex-light.png)
@@ -106,7 +106,7 @@ If the terminal can't open, it says **Can’t open this session** and why: tmux 
 
 Right-click one of your messages in the conversation:
 
-- **Rewind files to here** first asks the agent what would change. A bar under the message ("Rewind files to “…”?") then says how many files go back and lists them; **Rewind files** does it, **Cancel** (Escape) keeps everything. The conversation stays. One rewind is asked at a time. If the conversation moves on before you answer (a new message, or the agent starts or stops), the question goes: "The conversation moved on: ask again to rewind." Done, it says "Files rewound to that message."
+- **Rewind files to here** first asks the agent what would change. A bar under the message ("Rewind files to “…”?") then says how many files go back and lists them; **Rewind files** does it, **Cancel** (Escape) keeps everything. The conversation stays. It isn't offered while the agent works ("Rewinding waits until the agent finishes its step."). One rewind is asked at a time: until the agent has answered the last one (even one you cancelled or that timed out), another says "Waiting for the agent's answer to the last rewind." If the conversation moves on before you answer (a new message, or the agent starts or stops), the question goes: "The conversation moved on: ask again to rewind." Done, it says "Files rewound to that message."
 - **Fork from here** starts a new conversation that begins as this one did up to that message. It appears in the Resume list.
 - **Rewind conversation to here** asks first, under the message: "Everything after it is forgotten. The files stay as they are." **Rewind conversation** does it. It isn't offered while the agent works ("Rewinding waits until the agent finishes its step.").
 

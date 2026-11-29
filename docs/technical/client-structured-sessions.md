@@ -163,8 +163,9 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
     interrupt:)` (`Sources/MCProtocol/Presence.swift`, signed as
     `terminal|interrupt or no-interrupt|<sha256 of the id>`), so a laptop with an approval
     key signs exactly that request. A declined Touch ID sends nothing.
-- **One at a time.** A sent open or return is a `HandoffFlight` in `terminalFlights` until
-  the session's drive shows its target, any `.error` arrives, the link drops, the session
+- **One at a time.** An open is a `HandoffFlight` from the press (before any Touch ID; a
+  declined one ends it, through `sendProven`'s `declined`), a return from its send. It
+  stays in `terminalFlights` until the session's drive shows its target, any `.error` arrives, the link drops, the session
   goes, or `commandAnswerWindow` (15 s) passes. Meanwhile open and return send nothing, and
   the bar reads "Returning…".
 - **Return.** `returnFromTerminal(sessionId:)` sends `returnFromTerminal` only for a session
@@ -217,7 +218,8 @@ list; the list's scroll position and follow state do not change.
   512 characters a cell; MCP servers once each, at most 128, without an empty name, one over
   128 bytes, or one that sanitizing would change.
 - **No answer.** Errors name no command, so any `.error` ends every awaited refresh with
-  "Couldn't update: <error>" (`commandsFailed`); a refresh older than
+  "The host reported an error." (`commandsFailed`; errors carry no id yet, so the text is not
+  shown as the panel's); a refresh older than
   `commandAnswerWindow` ends with "No answer from the agent." on `tick`; a dropped link ends
   them with "The connection dropped before the agent answered." The content stays.
 - `SessionPanelSheet` (`Views/Session/Panels/SessionPanelSheet.swift`) draws every panel:
@@ -228,8 +230,9 @@ list; the list's scroll position and follow state do not change.
   `needsAuth`, by its exact name. Codex records `McpSignIn(server:page: .waiting)` and sends
   `runCommand(.mcpLogin(server:))`. An `openURL` answer is taken only for `mcpLogin`, only
   while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable
-  ASCII, at most 2 048 bytes, and `URLComponents` reads `https`, a non-empty host, and no
-  user or password; otherwise `.unreadable`. The panel shows the host on its own line and
+  ASCII without `\`, at most 2 048 bytes, and `URLComponents` reads `https`, a host of
+  `[A-Za-z0-9.-]+`, and no user or password; otherwise `.unreadable`. A page still
+  `.waiting` ends `.failed` on any `.error`, after `commandAnswerWindow`, or on link loss. The panel shows the host on its own line and
   the address as selectable text; nothing opens it. The sign-in ends with the next
   `mcpList` answer, and is not shown once its server no longer needs one
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
@@ -247,14 +250,20 @@ list; the list's scroll position and follow state do not change.
   - **Rewind files to here** (`rewindFiles(to:sessionId:)`) records a `.files` request in
     phase `.checking` with the message's excerpt (60 characters, sanitized) and a
     `Baseline` (the session's status, the timeline's `lastId` and row count), and sends
-    `rewindFiles(itemId:dryRun: true)`. A second rewind is refused while one is checking.
-    The `rewindPreview` answer (only for `rewindFiles`, only while checking) becomes
-    `.preview`, with a fresh baseline. `confirmRewind()` sends `dryRun: false` only for a
+    `rewindFiles(itemId:dryRun: true)`. It is refused while a turn runs, and while the
+    session still owes an answer to an earlier dry run (`owedDryRuns`, session ids oldest
+    first, kept even when that request was cancelled, failed or timed out), with a toast.
+    A `rewindPreview` (only for `rewindFiles`) settles the session's oldest owed dry run; an
+    `.error` settles the oldest overall; a dropped link clears them all. The preview is
+    taken only when exactly one was owed and the shown request is that session's files
+    rewind, still checking; it becomes `.preview`, with a fresh baseline. So a late answer
+    to an abandoned dry run is never taken for another message. `confirmRewind()` sends `dryRun: false` only for a
     preview whose baseline still matches, on a live link.
   - **Rewind conversation to here** records a `.conversation` request in `.confirming`;
     refused while a turn runs ("Rewinding waits until the agent finishes its step."). Its
     yes checks the baseline and the turn again, then sends `rewindConversation(itemId:)`.
-  - **Stale.** `dropStaleRewind()` runs after every host event and every timeline batch: a
+  - **Stale.** The baseline uses the timeline's `lastId` and `rowCount`, which "Show
+    earlier" does not change. `dropStaleRewind()` runs after every host event and every timeline batch: a
     preview or a question whose baseline changed goes, with "The conversation moved on:
     ask again to rewind."
   - **No answer.** A dry run ends `.failed` on any `.error`, after `commandAnswerWindow`, or

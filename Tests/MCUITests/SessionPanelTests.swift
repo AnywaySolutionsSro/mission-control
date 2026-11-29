@@ -187,7 +187,7 @@ struct SessionPanelTests {
         model.signInMcp(server: "cloud", sessionId: Self.codex)
         model.signInMcp(server: "cloudflare", sessionId: Self.codex)
         #expect(commands == [.mcpList, .mcpLogin(server: "cloudflare")])
-        #expect(model.mcpSignIn(sessionId: Self.codex) == McpSignIn(server: "cloudflare", page: .waiting))
+        #expect(model.mcpSignIn(sessionId: Self.codex) == McpSignIn(server: "cloudflare", page: .waiting, sentAt: clock.date))
         // An answer to another command is not the page.
         model.apply(.commandOutput(sessionId: Self.codex, command: .context, output: .openURL("https://evil.example.com")))
         #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .waiting)
@@ -253,6 +253,8 @@ struct SessionPanelTests {
             "https:///path", "javascript:alert(1)", "file:///etc/passwd", "https://auth.example.com/\u{1B}[2J",
             "https://auth.example.com/\u{202E}x", "https://auth.example.com/a b", "https://é.example.com", "",
             "https://auth.example.com/" + String(repeating: "a", count: McpSignIn.maxURLBytes),
+            "https://auth.example.com\\@evil.example.com/", "https://auth.example.com/a\\b", "https://auth_x.example.com/",
+            "https://[::1]/", "https://auth.example.com%2F/",
         ]
         for raw in bad {
             #expect(McpSignIn.page(from: raw) == .unreadable, "\(raw)")
@@ -268,8 +270,8 @@ struct SessionPanelTests {
         model.apply(.error("not available"))
         let refused = model.panels.state(.hooks, sessionId: Self.claude)
         #expect(!refused.isRefreshing)
-        #expect(refused.failure == "Couldn't update: not available")
-        #expect(SessionPanelSheet.placeholder(refused, isOffline: false) == "Couldn't update: not available")
+        #expect(refused.failure == AppModel.hostErrorMessage)
+        #expect(SessionPanelSheet.placeholder(refused, isOffline: false) == AppModel.hostErrorMessage)
 
         model.apply(.commandOutput(sessionId: Self.claude, command: .hooks, output: .table(title: "", rows: [["a"]])))
         model.open(.hooks, sessionId: Self.claude)
@@ -287,5 +289,25 @@ struct SessionPanelTests {
         #expect(SessionPanelSheet.placeholder(.empty, isOffline: false) == SessionPanelSheet.empty)
         #expect(SessionPanelSheet.placeholder(PanelState(content: nil, receivedAt: nil, requestedAt: clock.date, failure: nil),
                                               isOffline: false) == SessionPanelSheet.asking)
+    }
+
+    /// A sign-in page that never comes ends: on the host's error, or after the answer window.
+    @Test func aSignInPageThatNeverComesEnds() {
+        let model = makeModel(open: Self.codex)
+        model.apply(.sessionCatalog(Self.catalog(Self.codex, mcp: [McpServerInfo(name: "cf", state: .needsAuth, toolCount: nil)])))
+        model.open(.mcp, sessionId: Self.codex)
+        model.signInMcp(server: "cf", sessionId: Self.codex)
+        model.apply(.error("not available"))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .failed(AppModel.hostErrorMessage))
+        // A page after that is not taken.
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpLogin, output: .openURL("https://auth.example.com")))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .failed(AppModel.hostErrorMessage))
+        model.signInMcp(server: "cf", sessionId: Self.codex)
+        clock.advance(AppModel.commandAnswerWindow - 1)
+        model.tick()
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .waiting)
+        clock.advance(1)
+        model.tick()
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .failed(AppModel.noAnswerMessage))
     }
 }

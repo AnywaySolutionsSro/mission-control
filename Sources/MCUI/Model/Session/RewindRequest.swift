@@ -33,6 +33,7 @@ public struct RewindRequest: Equatable, Sendable {
     }
 
     /// The session's state the question was asked against: when it changes, the question is stale.
+    /// "Show earlier" only widens what is drawn: it changes none of these.
     public struct Baseline: Equatable, Sendable {
         let status: SessionStatus
         let lastItemId: String?
@@ -97,21 +98,31 @@ public struct McpSignIn: Equatable, Sendable {
         case page(host: String, url: String)
         /// Codex sent something that is not a plain https page.
         case unreadable
+        /// No page came: the host reported an error, or nothing came in time.
+        case failed(String)
     }
 
     public let server: String
     public let page: Page
+    /// When `mcpLogin` was sent: a page still awaited after the answer window ends.
+    public let sentAt: Date
 
     static let maxURLBytes = 2_048
+    private static let hostScalars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".unicodeScalars)
 
-    /// `raw` when it is an https URL with a host and no user or password, of printable ASCII
-    /// within `maxURLBytes`; otherwise `.unreadable`.
+    /// `raw` when it is an https URL of printable ASCII without `\` within `maxURLBytes`,
+    /// with no user or password and a host of `[A-Za-z0-9.-]+`; otherwise `.unreadable`.
     static func page(from raw: String) -> Page {
         guard raw.utf8.count <= maxURLBytes,
-              raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F }),
+              raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F && $0 != "\\" }),
               let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https",
-              parts.user == nil, parts.password == nil, let host = parts.host, !host.isEmpty
+              parts.user == nil, parts.password == nil, let host = parts.host, !host.isEmpty,
+              host.unicodeScalars.allSatisfy(hostScalars.contains)
         else { return .unreadable }
         return .page(host: host, url: raw)
+    }
+
+    func with(page: Page) -> McpSignIn {
+        McpSignIn(server: server, page: page, sentAt: sentAt)
     }
 }

@@ -238,7 +238,11 @@ struct HandoffModelTests {
         let signer = FakePresenceSigner()
         let model = makeModel(signer: signer)
         model.openInTerminal(sessionId: Self.idle)
+        // On its way from the press: a second press while Touch ID asks starts no second signature.
+        #expect(model.isHandingOff(Self.idle))
+        #expect(model.perform(.toggleTerminal))
         #expect(await until { !handoffs.isEmpty })
+        #expect(signer.signed.count == 1)
         #expect(signer.signed == [.openInTerminal(sessionId: Self.idle, interrupt: false)])
         guard case .openInTerminal(Self.idle, false, let proof?) = handoffs.first else {
             Issue.record("no proof")

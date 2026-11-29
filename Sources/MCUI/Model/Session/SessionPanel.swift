@@ -212,6 +212,16 @@ public struct SessionPanels: Equatable, Sendable {
         return next
     }
 
+    /// Every sign-in page awaited since before `cutoff` (all, when nil) ends with `failure`.
+    func failingSignIns(before cutoff: Date?, _ failure: String) -> SessionPanels {
+        var next = self
+        next.signIns = signIns.mapValues { signIn in
+            guard signIn.page == .waiting, cutoff.map({ signIn.sentAt <= $0 }) ?? true else { return signIn }
+            return signIn.with(page: .failed(failure))
+        }
+        return next
+    }
+
     /// Only the sessions for which `keep` holds; the open panel closes with its session.
     func keeping(_ keep: (String) -> Bool) -> SessionPanels {
         var next = self
