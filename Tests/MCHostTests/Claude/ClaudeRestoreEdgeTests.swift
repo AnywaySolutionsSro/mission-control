@@ -229,11 +229,11 @@ struct ClaudeRestoreEdgeTests {
         try await session.restore(from: TransportReplay(records: records, gaps: [], exit: nil))
         let events = await H.allEvents(session)
         let f1 = AgentRequestID(raw: "f1")
-        // The request is shown as it was and withdrawn: nobody can answer a process like that.
+        // The request is shown as it was. Nothing was seen to end, so nothing is withdrawn
+        // and nothing exited: the events say the broker was lost.
         #expect(H.approvals(events).map(\.id) == [f1])
-        #expect(events.suffix(3) == [
-            .approvalCancelled(f1), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(ClaudeSession.lostExit),
-        ])
+        #expect(events.last == .notice(.warning("broker-lost")))
+        #expect(!events.contains { DurableHarness.isExit($0) || H.isTurnEnd($0) || $0 == .approvalCancelled(f1) })
         await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .deny(message: nil)) }
         await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(H.input("go")) }
         // Nothing was started, written or stopped: not even the refusal.
@@ -260,7 +260,7 @@ struct ClaudeRestoreEdgeTests {
         let (keyed, untouched) = R.make(replay: nil)
         await #expect(throws: AgentFailure.apiKeyInUse) { try await keyed.restore(from: key) }
         let events = await H.allEvents(keyed)
-        #expect(H.approvals(events).isEmpty && events.last == .exited(ClaudeSession.lostExit))
+        #expect(H.approvals(events).isEmpty && events.last == .notice(.warning("broker-lost")))
         #expect(await keyed.stop() == ClaudeSession.lostExit)
         #expect(transport.stopCalls == 0 && untouched.written.isEmpty)
     }
@@ -310,7 +310,8 @@ struct ClaudeRestoreEdgeTests {
         try await session.start()
         await H.eventually("the denial") { transport.written.count == 1 }
         #expect(transport.written.first?["response"]?["response"]?["behavior"] == "deny")
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        await H.eventually("the denial is noted") { await session.answeredRequests.contains(AgentRequestID(raw: "f1")) }
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(AgentRequestID(raw: "f1"), with: .allow(scope: .once, switchMode: nil))
         }
         #expect(transport.written.count == 1)
@@ -436,6 +437,21 @@ struct ClaudeRestoreEdgeTests {
     }
 
     // MARK: The parts
+
+    @Test func onlySoManyWrittenMessagesAreWaitedFor() async throws {
+        // A journal of messages the process never named, one of them with an image.
+        var sent = (0..<(ClaudeSentMessages.limit + 5)).map { n in
+            (JournalRecord.Direction.hostToAgent, R.userLine("m\(n)", id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", n + 1))!))
+        }
+        let pictured = #"{"message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}},{"type":"text","text":"look"}],"role":"user"},"type":"user","uuid":"00000000-0000-4000-8000-0000000000a2"}"#
+        sent.insert((.hostToAgent, pictured), at: 0)
+        let (session, transport) = R.make(replay: replay(sent))
+        try await session.start()
+        #expect(await session.unacked.count == ClaudeSentMessages.limit)
+        #expect(await session.unacked[R.second] == 0)
+        #expect(!(await session.mayCheckpoint) && transport.written.isEmpty)
+        _ = await session.stop()
+    }
 
     @Test func anIdTheProcessUsesAgainIsOpenAgain() async throws {
         // `f1` was asked and answered, and then asked again: the second request has no answer.

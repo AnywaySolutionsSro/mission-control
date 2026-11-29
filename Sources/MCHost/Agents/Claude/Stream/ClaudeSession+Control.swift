@@ -49,6 +49,8 @@ extension ClaudeSession {
         // Only a clear that starts the turn can be what the first init answers. Set before the
         // write, because the process may answer before the write returns.
         if !working, isClear(input.text) { wroteClear = true }
+        // Noted before the write too: the process may name the message before it returns.
+        awaitAck(of: input.clientId)
         do {
             try await write(.user(uuid: input.clientId, text: input.text, images: images))
         } catch {
@@ -58,6 +60,7 @@ extension ClaudeSession {
             // that only timed out may still land, so its id stays: `timedOut("write")` means
             // "may not have been sent", never "send it again". Under a broker the same goes
             // for `notRunning`: the line may be journaled, and is repeated with its id.
+            if !mayHaveLanded(error) { unacked[input.clientId] = nil }
             if isNew, !mayHaveLanded(error) { sent.remove(input.clientId) }
             throw error
         }
@@ -72,7 +75,14 @@ extension ClaudeSession {
         let reply = try await control(.cancelAsyncMessage(clientId))
         guard reply["cancelled"] == .bool(true) else { throw .refused("not cancelled") }
         mapper.dequeued(clientId)
+        unacked[clientId] = nil
         emit([.inputState(clientId: clientId, .dropped)])
+    }
+
+    /// A message was written: until the process names it, the journal must keep its record.
+    func awaitAck(of id: UUID) {
+        guard unacked.count < ClaudeSentMessages.limit else { return }
+        unacked[id] = results
     }
 
     public func interrupt() async throws(AgentFailure) {
@@ -106,11 +116,14 @@ extension ClaudeSession {
 
     /// Sends one control request and waits for its answer, at most `timeout` (the session's
     /// `requestTimeout` when nil) on the injected clock. Throws `timedOut(<subtype>)`,
-    /// `refused(<the CLI's error code>)`, or what the session ended with.
+    /// `refused(<the CLI's error code>)`, or what the session ended with. Under a broker the
+    /// time counts from when the line was written: the write has the transport's own
+    /// deadline, which may be longer than the request's.
     func control(_ message: ClaudeOutbound, timeout: Duration? = nil, id given: String? = nil) async throws(AgentFailure)
         -> JSONValue {
         let id = given ?? correlator.next()
-        let deadline = clock().addingTimeInterval(Self.seconds(timeout ?? requestTimeout))
+        let wait = Self.seconds(timeout ?? requestTimeout)
+        let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: message.name, deadline: deadline) else { throw .refused("too many requests") }
         do {
             try await write(message, requestId: id)
@@ -118,6 +131,7 @@ extension ClaudeSession {
             correlator.discard(id)
             throw error
         }
+        if durable != nil { correlator.extend(id, to: clock().addingTimeInterval(wait)) }
         watch()
         let reply = await withCheckedContinuation { correlator.await(id, $0) }
         return try reply.get()
@@ -132,11 +146,14 @@ extension ClaudeSession {
     /// `timedOut("write")` (it may still be written later), and any other failure means the
     /// process is not there. The first write that times out ends the session
     /// (`unresponsive`); after it no write is tried.
-    func write(_ message: ClaudeOutbound, requestId: String = "") async throws(AgentFailure) {
+    ///
+    /// `digest` is of the CLI's request line, for an answer: see `writeId`.
+    func write(_ message: ClaudeOutbound, requestId: String = "", digest: String = "") async throws(AgentFailure) {
         guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = message.line(requestId: requestId)
         if let durable {
-            return try await write(line, id: writeId(message.writeKey(requestId: requestId)), named: message.name, to: durable)
+            let id = Self.writeId(message.writeKey(requestId: requestId), digest: digest)
+            return try await write(line, id: id, named: message.name, to: durable)
         }
         let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
             do throws(TransportFailure) {
@@ -165,7 +182,7 @@ extension ClaudeSession {
     private func watch() {
         guard watchdog == nil else { return }
         watchdog = Task { [tick] in
-            while await self.expire() {
+            while self.expire() {
                 try? await Task.sleep(for: tick)
             }
         }

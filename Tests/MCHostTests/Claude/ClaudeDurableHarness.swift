@@ -14,8 +14,9 @@ final class DurableDouble: DurableTransport, @unchecked Sendable {
     let inner: ReplayedTransport
     let gaps: AsyncStream<ClosedRange<Int64>>
     let degradation: AsyncStream<BrokerDegradation?>
-    /// What the test says the broker reports.
+    /// What the test says the broker reports, and the ranges it says are missing.
     let degrade: AsyncStream<BrokerDegradation?>.Continuation
+    let missing: AsyncStream<ClosedRange<Int64>>.Continuation
     private let lock = NSLock()
     private var tried: [Write] = []
     private var plain = 0
@@ -32,7 +33,7 @@ final class DurableDouble: DurableTransport, @unchecked Sendable {
 
     init(_ past: TransportReplay?, held: Bool = false) {
         inner = ReplayedTransport(past, held: held)
-        gaps = AsyncStream { $0.finish() }
+        (gaps, missing) = AsyncStream<ClosedRange<Int64>>.makeStream()
         (degradation, degrade) = AsyncStream<BrokerDegradation?>.makeStream()
         place = past?.records.last?.seq ?? 0
     }
@@ -135,10 +136,9 @@ enum DurableHarness {
 
     static func make(
         replay: TransportReplay?, held: Bool = false, spec: AgentLaunchSpec = H.spec(), timeout: Duration = .seconds(30),
-        writeTimeout: Duration = .milliseconds(200), log: SessionLog = SessionLog()
+        writeTimeout: Duration = .milliseconds(200), clock: SetClock = SetClock(R.hostTime), log: SessionLog = SessionLog()
     ) -> (ClaudeSession, DurableDouble) {
         let transport = DurableDouble(replay, held: held)
-        let clock = SetClock(R.hostTime)
         let session = ClaudeSession(
             spec: spec, transport: transport, clock: { clock.read() }, requestTimeout: timeout, writeTimeout: writeTimeout,
             stopWait: .milliseconds(20), log: { log.add($0) })
@@ -152,15 +152,33 @@ enum DurableHarness {
     /// A session over a broker that just launched the process, with the handshake done.
     static func launched(
         spec: AgentLaunchSpec = H.spec(), at position: Int64 = 2, writeTimeout: Duration = .milliseconds(200),
-        log: SessionLog = SessionLog()
+        clock: SetClock = SetClock(R.hostTime), log: SessionLog = SessionLog()
     ) async throws -> (ClaudeSession, DurableDouble) {
-        let (session, transport) = make(replay: nil, spec: spec, writeTimeout: writeTimeout, log: log)
+        let (session, transport) = make(replay: nil, spec: spec, writeTimeout: writeTimeout, clock: clock, log: log)
         let starting = Task { try await session.start() }
         await H.eventually("initialize") { transport.writes.count == 1 }
         transport.move(to: position)
         transport.send(R.initialized)
         try await starting.value
         return (session, transport)
+    }
+
+    /// The write id of the answer to the request whose line is `line`.
+    static func answerId(_ request: String, line: String) -> UUID {
+        ClaudeSession.derivedId("answer", request, ClaudeSession.digest(of: Data(line.utf8)))
+    }
+
+    /// One line the process writes that changes nothing, and the event that says it was read.
+    static let mark = #"{"type":"auth_status","isAuthenticating":true}"#
+    static let marked = AgentEvent.notice(.authRequired)
+
+    /// Moves the reader to `seq` with a line of no consequence, and waits until it was
+    /// handled. Returns the events that were taken while waiting, without the mark's own.
+    @discardableResult
+    static func step(_ session: ClaudeSession, _ transport: DurableDouble, to seq: Int64) async -> [AgentEvent] {
+        transport.move(to: seq)
+        transport.send(mark)
+        return await H.events(session) { $0 == marked }.filter { $0 != marked }
     }
 
     static func isExit(_ event: AgentEvent) -> Bool {

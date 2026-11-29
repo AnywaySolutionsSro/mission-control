@@ -48,16 +48,17 @@ extension ClaudeSession {
 
     /// Folds `replay` into a session that was never started, and ends it: for a journal read
     /// from disk, whose process nobody is attached to. The events say what the session was
-    /// when the journal stopped; `exited` is the last of them. It is the journal's exit, or
-    /// without one a crash nobody saw (`lostExit`), which withdraws what was open. The
-    /// transport is never touched: nothing is started, written or stopped.
+    /// when the journal stopped. With an exit in the journal, `exited` is the last of them.
+    /// Without one nothing was seen to end: the events end with `broker-lost` and without
+    /// `exited`, and nothing is withdrawn. The transport is never touched: nothing is
+    /// started, written or stopped.
     ///
     /// Throws `refused("already started")` for a session that was started or restored
     /// before, and changes nothing then. Throws what `fold` throws after ending the session.
     func restore(from replay: TransportReplay) async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
-        defer { ended(Self.lostExit) }
+        defer { letGo(lost: true) }
         do {
             try fold(replay)
         } catch {
@@ -102,7 +103,10 @@ extension ClaudeSession {
     /// Throws what stopped the session while folding (an API key, bypass, another
     /// conversation), why the journaled `initialize` reply is not accepted, or
     /// `handshakeFailed("journal has no handshake")`. It stops nothing itself.
-    func fold(_ replay: TransportReplay) throws(AgentFailure) {
+    ///
+    /// `gone` is the transport's word that the broker is gone: a crash exit in the replay
+    /// then means "the journal holds no exit", and the session lets go instead of ending.
+    func fold(_ replay: TransportReplay, gone: Bool = false) throws(AgentFailure) {
         restoring = true
         defer { restoring = false }
         var folded: Int64 = 0
@@ -112,6 +116,7 @@ extension ClaudeSession {
             switch step {
             case .record(let record) where record.seq > folded:
                 folded = record.seq
+                foldingSeq = record.seq
                 let wasShaken = phase == .running, sawBefore = sawInit
                 fold(record)
                 // Where the handshake ends, for the pin: at the accepted reply, or for a
@@ -126,15 +131,23 @@ extension ClaudeSession {
         // A request an earlier host sent may be among what is gone. Each took a number of
         // the journal, so no id it could have had is above the highest one.
         correlator.reserve(through: UInt64(max(highest, 0)))
+        replayEnd = highest
         let lost = replay.exit?.lost ?? 0
         note("restored: records=\(replay.records.count) gaps=\(replay.gaps.count) drops=\(replay.drops.count) lost=\(lost)")
         let shaken = phase == .running
-        if let exit = replay.exit { ended(exit) }
+        if let exit = replay.exit {
+            if gone, exit.reason == .crashed {
+                letGo(lost: true)
+            } else {
+                ended(exit)
+            }
+        }
         if let failure { throw failure }
         if let handshakeRefusal { throw handshakeRefusal }
         guard shaken else { throw .handshakeFailed(Self.noHandshake) }
         // The journal ends at a session at rest: it may be cut up to here.
         if mayCheckpoint { rest = RestPoint(seq: highest, emitted: emitted) }
+        unplaced = []
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -166,6 +179,10 @@ extension ClaudeSession {
         case .user(let message)?:
             guard let id = message.uuid.flatMap(UUID.init(uuidString:)) else { return count("replay-unread") }
             sent.insert(id)
+            awaitAck(of: id)
+            // As `send` does: a clear that starts a turn may be answered by an init that
+            // names a new conversation.
+            if !mapper.turnIsRunning, !awaitingTurn, isClear(Self.text(of: message)) { wroteClear = true }
             awaitingTurn = !mapper.turnIsRunning
         case .controlResponse(let id, _)?:
             // Whatever the answer said, the request has one: it is no longer open, and owes
@@ -173,6 +190,8 @@ extension ClaudeSession {
             open[id] = nil
             mapper.resolved(AgentRequestID(raw: id))
             owed[id] = nil
+            pendingRefusals.remove(id)
+            places[id] = nil
             closed.insert(id)
         default:
             count("replay-unread")
@@ -192,6 +211,13 @@ extension ClaudeSession {
         cancelling[id] = message
     }
 
+    /// The text of a message Octopod wrote: its text blocks, joined.
+    private static func text(of message: ClaudeMessage) -> String {
+        message.content.compactMap { block -> String? in
+            if case .text(let text) = block { text } else { nil }
+        }.joined(separator: "\n")
+    }
+
     /// Lines are missing here. What a checkpoint cut was a session at rest, and what the
     /// ring dropped the complete line repeats, so nothing is shown. Three things follow:
     /// - the first `system/init` may be among them, so the next one is not held to the
@@ -200,8 +226,8 @@ extension ClaudeSession {
     ///   `message_start`;
     /// - the answer to a cancel an earlier host asked for may be among them, so none is
     ///   waited for any more.
-    private func skipped() {
-        count("replay-gap")
+    func skipped() {
+        count("gap")
         sawInit = true
         cancelling = [:]
         mapper.skipped()

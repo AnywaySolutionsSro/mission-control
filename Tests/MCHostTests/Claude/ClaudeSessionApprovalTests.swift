@@ -419,7 +419,9 @@ struct ClaudeSessionApprovalTests {
         let error: JSONValue = ["subtype": "error", "request_id": "h1", "error": "Octopod does not handle this request."]
         #expect(transport.written[2] == ["type": "control_response", "response": error])
         #expect(transport.written[3]["response"]?["subtype"] == "error")
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        // The refusal was its answer.
+        await H.eventually("the refusal is noted") { await session.answeredRequests.contains(AgentRequestID(raw: "h1")) }
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(AgentRequestID(raw: "h1"), with: .allow(scope: .once, switchMode: nil))
         }
         _ = await session.stop()
@@ -437,7 +439,9 @@ struct ClaudeSessionApprovalTests {
         await H.eventually("the denial") { transport.written.count == 3 }
         let denial = "Octopod could not show this request, so it was denied."
         #expect(transport.written.last == response("f1", ["behavior": "deny", "message": .string(denial)]))
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        // The denial was its answer.
+        await H.eventually("the denial is noted") { await session.answeredRequests.contains(f1) }
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
         }
         #expect(transport.written.count == 3)

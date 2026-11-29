@@ -198,6 +198,19 @@ struct ClaudeRestoreTests {
         #expect(transport.stopCalls == 1)
     }
 
+    @Test func aClearInTheJournalMayBeAnsweredByANewConversation() async throws {
+        // `/clear` as the first message: the first init names the conversation it began.
+        let other = "00000000-0000-4000-8000-0000000000e2"
+        let cleared = TransportReplay(records: R.journal([(.hostToAgent, R.userLine("/clear")), (.agentToHost, R.initLine(session: other))]), gaps: [], exit: nil)
+        let (session, _) = R.make(replay: cleared)
+        try await session.start()
+        #expect(await session.mapper.conversation == other)
+        _ = await session.stop()
+        // Any other message there, and the init must name the launched one.
+        let plain = TransportReplay(records: R.journal([(.hostToAgent, R.userLine("clear")), (.agentToHost, R.initLine(session: other))]), gaps: [], exit: nil)
+        await #expect(throws: AgentFailure.handshakeFailed("conversation mismatch")) { try await R.make(replay: plain).0.start() }
+    }
+
     @Test func aNoticeRowHasTheSameIdLiveAndRestoredOverAGap() async throws {
         // Two turns, each compacted. A host that never left read both; a host that came back
         // after a checkpoint has only the second turn. The second row must be the same row.

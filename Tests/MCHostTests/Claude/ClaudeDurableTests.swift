@@ -22,7 +22,7 @@ struct ClaudeDurableTests {
 
     @Test func everyWriteGoesOutUnderAnIdThatARepeatWouldHaveToo() async throws {
         let (session, transport) = try await D.launched()
-        #expect(transport.writes.map(\.id) == [ClaudeSession.derivedId("request", "octopod_1", 0)])
+        #expect(transport.writes.map(\.id) == [ClaudeSession.derivedId("request", "octopod_1", "")])
         // A message: the id the client gave it.
         _ = try await session.send(H.input("go", id: R.message))
         #expect(transport.writes.last?.id == R.message)
@@ -31,12 +31,12 @@ struct ClaudeDurableTests {
         transport.send(R.request("f1"))
         _ = await H.events(session, until: H.isApproval)
         try await session.answer(f1, with: .deny(message: nil))
-        #expect(transport.writes.last?.id == ClaudeSession.derivedId("answer", "f1", 0))
+        #expect(transport.writes.last?.id == D.answerId("f1", line: R.request("f1")))
         #expect(transport.writes.last?.line["response"]?["request_id"] == "f1")
         // A refusal is an answer too.
         transport.send(R.request("x1", subtype: "hook_callback", more: ""))
         await H.eventually("the refusal") { transport.writes.count == 4 }
-        #expect(transport.writes.last?.id == ClaudeSession.derivedId("answer", "x1", 0))
+        #expect(transport.writes.last?.id == D.answerId("x1", line: R.request("x1", subtype: "hook_callback", more: "")))
         // Never a write without an id, and every id is another.
         #expect(transport.plainWrites == 0)
         #expect(Set(transport.writes.map(\.id)).count == 4)
@@ -58,24 +58,31 @@ struct ClaudeDurableTests {
 
     @Test func theAnswerToAnIdTheProcessUsedAgainIsAnotherWrite() async throws {
         let deny = #"{"response":{"request_id":"f1","response":{"behavior":"deny","message":"no"},"subtype":"success"},"type":"control_response"}"#
+        let again = R.request("f1", more: #","tool_name":"Bash","input":{"command":"echo twice"}"#)
         let (session, transport) = D.make(replay: replay(turn + [
-            (.agentToHost, R.request("f1")), (.hostToAgent, deny), (.agentToHost, R.request("f1")),
+            (.agentToHost, R.request("f1")), (.hostToAgent, deny), (.agentToHost, again),
         ]))
         try await session.start()
         try await session.answer(f1, with: .deny(message: nil))
-        // The broker applied the first id once already: under it, this answer would be dropped.
-        #expect(transport.writes.map(\.id) == [ClaudeSession.derivedId("answer", "f1", 1)])
+        // The broker applied the first answer's id once already: under it, this one would
+        // be dropped. The id is made of the request's line too, and that is another line.
+        #expect(transport.writes.map(\.id) == [D.answerId("f1", line: again)])
+        #expect(D.answerId("f1", line: again) != D.answerId("f1", line: R.request("f1")))
         await session.detach()
     }
 
     @Test func derivedIdsAreStableAndApart() {
-        let id = ClaudeSession.derivedId("answer", "f1", 0)
-        #expect(id == ClaudeSession.derivedId("answer", "f1", 0))
-        let others = [("answer", "f1", 1), ("request", "f1", 0), ("answer", "f2", 0), ("answer", "", 0), ("answer", "f1:0", 0)]
+        let id = ClaudeSession.derivedId("answer", "f1", "ab")
+        #expect(id == ClaudeSession.derivedId("answer", "f1", "ab"))
+        let others = [("answer", "f1", "ac"), ("request", "f1", "ab"), ("answer", "f2", "ab"), ("answer", "", "ab"), ("answer", "f1:ab", "")]
         #expect(!others.map { ClaudeSession.derivedId($0.0, $0.1, $0.2) }.contains(id))
         // A UUID in form: version 5, the RFC's variant.
         let text = Array(id.uuidString)
         #expect(text[14] == "5" && "89AB".contains(text[19]))
+        // A line's digest is 32 hex digits of its bytes, whatever they are.
+        #expect(ClaudeSession.digest(of: Data()) == "e3b0c44298fc1c149afbf4c8996fb924")
+        #expect(ClaudeSession.digest(of: Data([0xFF, 0x00])).count == 32)
+        #expect(ClaudeSession.digest(of: Data("a".utf8)) != ClaudeSession.digest(of: Data("b".utf8)))
     }
 
     // MARK: Late and refused writes
@@ -175,6 +182,100 @@ struct ClaudeDurableTests {
         #expect(!gone && late)
     }
 
+    @Test func anAnswerThatMayHaveLandedIsTheOnlyOneThatGoesAgain() async throws {
+        let (session, transport) = D.make(replay: "claude/journal-open-approval")
+        try await session.start()
+        // The link dropped under the write: the broker may have the allow.
+        transport.failWrites([.notRunning])
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .allow(scope: .once, switchMode: nil)) }
+        // A "no" now could reach a process that already has the "yes".
+        await #expect(throws: AgentFailure.refused("answer pending")) { try await session.answer(f1, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.refused("answer pending")) {
+            try await session.answer(f1, with: .allow(scope: .session, switchMode: nil))
+        }
+        #expect(transport.writes.count == 1 && transport.written.isEmpty)
+        #expect(await session.openRequests == [f1])
+        // The same answer goes again, under the same id, and closes the request.
+        try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
+        #expect(transport.writes.map(\.id) == Array(repeating: D.answerId("f1", line: String(decoding: R.replay("claude/journal-open-approval").records[5].line, as: UTF8.self)), count: 2))
+        #expect(transport.writes[0].line == transport.writes[1].line)
+        #expect(transport.written.count == 1)
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(f1, with: .deny(message: nil)) }
+        await session.detach()
+    }
+
+    @Test func anAnswerThatWasRefusedOrWithdrawnLeavesTheChoiceFree() async throws {
+        let (session, transport) = D.make(replay: "claude/journal-open-approval")
+        try await session.start()
+        // Refused: nothing reached the process, so another answer is as good.
+        transport.failWrites([.writeFailed(errno: ENOSPC)])
+        await #expect(throws: AgentFailure.refused("disk full")) { try await session.answer(f1, with: .allow(scope: .once, switchMode: nil)) }
+        try await session.answer(f1, with: .deny(message: nil))
+        // A pending answer goes with its request when the CLI withdraws it or asks anew.
+        transport.send(R.request("f2"))
+        _ = await H.events(session) { H.approvals([$0]).first?.id.raw == "f2" }
+        let f2 = AgentRequestID(raw: "f2")
+        transport.failWrites([.notRunning])
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(f2, with: .allow(scope: .once, switchMode: nil)) }
+        transport.send(#"{"type":"control_cancel_request","request_id":"f2"}"#)
+        transport.send(R.request("f2"))
+        _ = await H.events(session) { H.approvals([$0]).first?.id.raw == "f2" }
+        try await session.answer(f2, with: .deny(message: nil))
+        #expect(transport.written.last?["response"]?["response"]?["behavior"] == "deny")
+        await session.detach()
+    }
+
+    // MARK: Refusals
+
+    @Test func aRefusalThatCouldNotBeWrittenIsToldToTheUser() async throws {
+        let (session, transport) = try await D.launched()
+        transport.failWrites([.writeFailed(errno: ENOSPC)])
+        transport.send(R.request("x1", subtype: "hook_callback", more: ""))
+        transport.send(R.request("x2", subtype: "hook_callback", more: ""))
+        await H.eventually("the second refusal") { transport.written.count == 2 }
+        let events = await D.step(session, transport, to: 9)
+        await session.detach()
+        // The CLI still waits on the first, and this host has no other "no" for it.
+        #expect(H.warnings(events).sorted() == ["unanswerable-request", "unsupported-request", "unsupported-request"])
+        #expect(await session.answeredRequests == [AgentRequestID(raw: "x2")])
+    }
+
+    @Test func aFloodOfRequestsUnderABrokerWarnsAndLetsGo() async throws {
+        let (session, transport) = try await D.launched()
+        transport.holdWrites()
+        for n in 0...(ClaudeSession.maxQueuedRefusals + 3) { transport.send(R.request("x\(n)", subtype: "hook_callback", more: "")) }
+        await H.eventually("the session lets go") { transport.detachCalls == 1 }
+        // The process is not this host's to stop for it.
+        #expect(transport.stopCalls == 0)
+        let events = await H.allEvents(session)
+        #expect(H.warnings(events).filter { $0 == "unresponsive" } == ["unresponsive"])
+        #expect(!events.contains { D.isExit($0) })
+    }
+
+    // MARK: Deadlines
+
+    @Test func aRequestsDeadlineCountsFromWhenItsLineWasWritten() async throws {
+        let clock = SetClock(R.hostTime)
+        let (session, transport) = try await D.launched(clock: clock)
+        // The write takes longer than the request may: the transport was reconnecting.
+        transport.holdWrites()
+        let asking = Task { await H.failure { try await session.interrupt() } }
+        await H.eventually("the write is under way") { transport.heldWriteCount == 1 }
+        clock.set(R.hostTime + 100)
+        transport.releaseWrites()
+        await H.eventually("the request is written") { transport.written.count == 2 }
+        // Still open: an answer is taken.
+        let id = transport.written.last?["request_id"]?.stringValue ?? ""
+        transport.send(R.answer(id))
+        #expect(await asking.value == nil)
+        // And from then on the time runs: 30 s later the next request is late.
+        let late = Task { await H.failure { try await session.interrupt() } }
+        await H.eventually("the second request") { transport.written.count == 3 }
+        clock.set(R.hostTime + 131)
+        #expect(await late.value == .timedOut("interrupt"))
+        await session.detach()
+    }
+
     // MARK: Letting go
 
     @Test func detachingEndsTheSessionAndNothingElse() async throws {
@@ -268,14 +369,63 @@ struct ClaudeDurableTests {
         #expect(transport.detachCalls == 0)
     }
 
-    @Test func aBrokerThatRecordedNoExitGivesTheJournalsCrash() async throws {
-        // `.gone`: the stream ends with a crash that means "no exit was recorded".
-        let (session, transport) = try await D.launched()
+    @Test func aCrashFromABrokerThatIsGoneIsNotAnExit() async throws {
+        // `.gone`: the stream ends with a crash that only means "the journal holds no exit".
+        let (session, transport) = D.make(replay: "claude/journal-open-approval")
+        try await session.start()
         transport.fail(with: .gone)
         transport.inner.live.output.yield(.exited(ClaudeSession.lostExit))
         transport.inner.live.output.finish()
-        #expect(await H.allEvents(session).last == .exited(ClaudeSession.lostExit))
+        let events = await H.allEvents(session)
+        #expect(events.last == .notice(.warning("broker-lost")))
+        #expect(!events.contains { D.isExit($0) || H.isTurnEnd($0) || $0 == .approvalCancelled(f1) })
+        // The host is told why, so it scans and reaps by identity.
+        let host: any DurableSession = session
+        #expect(await host.brokerFailure() == .gone)
         #expect(await session.stop() == ClaudeSession.lostExit)
+    }
+
+    @Test func anExitTheJournalRecordedStandsAlthoughTheBrokerIsGone() async throws {
+        let (session, transport) = try await D.launched()
+        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
+        transport.fail(with: .gone)
+        transport.inner.live.output.yield(.exited(exit))
+        transport.inner.live.output.finish()
+        #expect(await H.allEvents(session).last == .exited(exit))
+        // A crash without `.gone` is a crash the broker saw.
+        let (other, seen) = try await D.launched()
+        let crash = AgentExit(status: nil, signal: 9, reason: .crashed, stderrTail: "")
+        seen.inner.live.output.yield(.exited(crash))
+        seen.inner.live.output.finish()
+        #expect(await H.allEvents(other).last == .exited(crash))
+    }
+
+    @Test func aReplayedCrashFromABrokerThatIsGoneIsNotAnExitEither() async throws {
+        let open = R.replay("claude/journal-open-approval")
+        let (session, transport) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: ClaudeSession.lostExit))
+        transport.fail(with: .gone)
+        try await session.start()
+        let events = await H.allEvents(session)
+        // The request is shown, and not withdrawn: the process may still wait on it.
+        #expect(H.approvals(events).map(\.id) == [f1])
+        #expect(events.last == .notice(.warning("broker-lost")))
+        #expect(!events.contains { D.isExit($0) || H.isTurnEnd($0) || $0 == .approvalCancelled(f1) })
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .deny(message: nil)) }
+        #expect(await session.brokerFailure() == .gone)
+        #expect(transport.stopCalls == 0 && transport.writes.isEmpty)
+        // With a broker that is there, the same replay is an exit the broker recorded.
+        let (ended, _) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: ClaudeSession.lostExit))
+        try await ended.start()
+        #expect(await H.allEvents(ended).last == .exited(ClaudeSession.lostExit))
+    }
+
+    @Test func aProcessOfTheHostsOwnHasNoBrokerToLose() async throws {
+        let session = try await H.started(HandTransport())
+        let host: any DurableSession = session
+        #expect(await host.brokerFailure() == nil)
+        #expect(!(await host.checkpoint()))
+        await host.detach()
+        #expect(await H.allEvents(session).last == .exited(ScriptedTransport.requestedExit))
     }
 
     // MARK: A restore that fails
@@ -358,9 +508,14 @@ struct ClaudeDurableTests {
         let (session, transport) = D.make(replay: R.replay("claude/journal-idle"), held: true)
         let starting = Task { await H.failure { try await session.start() } }
         await H.eventually("the replay is asked for") { transport.inner.replayCalls == 1 }
-        _ = await session.stop()
+        // What the process wrote meanwhile is not handled: the session was never restored.
+        transport.send(R.initLine())
+        transport.send(R.request("f1"))
+        // The stream nobody had read is read to its end: the exit is one that was seen.
+        #expect(await session.stop() == ScriptedTransport.requestedExit)
         #expect(await starting.value == .notRunning)
         #expect(transport.stopCalls == 1 && transport.writes.isEmpty)
+        #expect(await H.allEvents(session) == [.exited(ScriptedTransport.requestedExit)])
     }
 
     // MARK: The pin
@@ -434,36 +589,5 @@ struct ClaudeDurableTests {
         #expect(await session.checkpoint())
         #expect(transport.checkpoints == [20])
         await session.detach()
-    }
-
-    @Test func aProcessOfTheHostsOwnHasNoJournalToCut() async throws {
-        let transport = HandTransport()
-        let session = try await H.started(transport)
-        #expect(await session.mayCheckpoint)
-        #expect(!(await session.checkpoint()))
-        await session.journalFull()
-        _ = await session.stop()
-        #expect(H.warnings(await H.allEvents(session)).isEmpty)
-    }
-
-    @Test func aFullJournalIsCutAtOnce() async throws {
-        // At rest, with a place that was not cut yet: there, and nobody needs telling.
-        let (idle, resting) = D.make(replay: "claude/journal-idle")
-        try await idle.start()
-        resting.degrade.yield(.diskFull)
-        resting.degrade.yield(nil)
-        resting.degrade.yield(.journalFull)
-        await H.eventually("the cut") { resting.checkpoints == [14] }
-        // In the middle of a turn: where the reader is, and the user is told.
-        _ = try await idle.send(H.input("go", id: R.message))
-        resting.send(R.initLine())
-        resting.move(to: 30)
-        resting.degrade.yield(.journalFull)
-        await H.eventually("the second cut") { resting.checkpoints == [14, 30] }
-        await idle.detach()
-        #expect(H.warnings(await H.allEvents(idle)) == ["journal-cut"])
-        // A session that ended cuts nothing.
-        await idle.journalFull()
-        #expect(resting.checkpoints == [14, 30])
     }
 }

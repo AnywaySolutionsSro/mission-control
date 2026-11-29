@@ -24,9 +24,11 @@ extension ClaudeSession {
     /// - a turn runs, or a request is open;
     /// - the CLI holds a message it has not started on, or a message was written whose turn
     ///   has not begun: a restore must still know that message's id to show it;
-    /// - a refusal is still being written: its request is in the journal, its answer not yet.
+    /// - a message was written that the process has not named yet (for two turns at most);
+    /// - a refusal is owed or still being written: its request is in the journal, its
+    ///   answer not yet.
     var mayCheckpoint: Bool {
         phase == .running && !mapper.turnIsRunning && mapper.openApprovals.isEmpty && !mapper.hasQueuedInputs
-            && !awaitingTurn && !isRefusing
+            && !awaitingTurn && unacked.isEmpty && owed.isEmpty && !isRefusing
     }
 }

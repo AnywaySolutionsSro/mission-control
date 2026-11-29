@@ -18,7 +18,7 @@ struct ControlCorrelator {
     private struct Pending {
         /// The request's subtype, for `timedOut` and the log: never its content.
         let name: String
-        let deadline: Date
+        var deadline: Date
         var waiter: Waiter?
         /// An answer that came before the caller waited.
         var reply: Reply?
@@ -55,6 +55,11 @@ struct ControlCorrelator {
         guard pending.count < Self.maxPending else { return false }
         pending[id] = Pending(name: name, deadline: deadline)
         return true
+    }
+
+    /// Moves the deadline of an open request: for one whose line took long to be written.
+    mutating func extend(_ id: String, to deadline: Date) {
+        pending[id]?.deadline = deadline
     }
 
     /// Waits for the answer to an open request. It resumes at once when the answer is
