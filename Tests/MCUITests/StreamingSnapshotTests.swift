@@ -120,6 +120,18 @@ struct StructuredTimelineTests {
         #expect(calls[0].children.map(\.id) == ["toolu-c1", "toolu-c2", "toolu-g"])
     }
 
+    @Test func nothingNestsUnderAQuestion() {
+        let store = TimelineStore(sessionId: "a")
+        let question = QuestionPrompt(items: [])
+        store.merge([
+            Self.tool("t-q", Self.call("toolu-q", name: "AskUserQuestion", question: question)),
+            Self.tool("t-1", Self.call("toolu-1", parent: "toolu-q")),
+        ])
+        #expect(store.visibleRows.map(\.id) == ["t-q", "t-1"])
+        guard case .tools(_, let calls) = store.visibleRows.first else { Issue.record("no strip"); return }
+        #expect(calls[0].children.isEmpty)
+    }
+
     @Test func aCallWhoseParentIsUnknownOrAQuestionStandsAlone() {
         let store = TimelineStore(sessionId: "a")
         let question = QuestionPrompt(items: [])
@@ -207,7 +219,7 @@ struct StreamingSnapshotTests {
         return store.visibleRows
     }
 
-    static func list(_ items: [TimelineItem], pending: [SentInput] = []) -> some View {
+    static func list(_ items: [TimelineItem], pending: [PendingChip] = []) -> some View {
         ConversationList(
             rows: rows(items), hasEarlier: false, follow: .following, pending: pending,
             pendingActions: PendingInputActions(takeBack: { _ in }, sendAgain: { _ in }),
@@ -226,14 +238,20 @@ struct StreamingSnapshotTests {
         assertAppearances(of: Self.list(Self.streamingItems), size: Self.size, named: "streaming")
     }
 
+    static func chip(_ n: Int, _ text: String, _ phase: PendingPhase) -> PendingChip {
+        PendingChip(input: SentInput(id: Fixtures.id(n), text: text, sentAt: Fixtures.now), phase: phase)
+    }
+
     @Test func pendingInput() {
         let pending = [
-            SentInput(id: Fixtures.id(1), text: "Also check the pricing page", sentAt: Fixtures.now, state: .queued),
-            SentInput(id: Fixtures.id(2), text: "Use the staging database", sentAt: Fixtures.now, state: .delivered),
-            SentInput(id: Fixtures.id(3), text: "Then open a PR", sentAt: Fixtures.now, state: .dropped),
-            SentInput(id: Fixtures.id(4), text: "Thanks", sentAt: Fixtures.now),
+            Self.chip(1, "Also check the pricing page", .queued),
+            Self.chip(2, "Use the staging database", .delivered),
+            Self.chip(3, "Then open a PR", .dropped),
+            Self.chip(4, "And the changelog", .unconfirmed),
+            Self.chip(5, "Thanks", .sending),
+            Self.chip(6, "Just sent", .fresh),
         ]
-        assertAppearances(of: Self.list(TimelineFixtures.short, pending: pending), size: Self.size, named: "pending-input")
+        assertAppearances(of: Self.list(TimelineFixtures.short, pending: pending), size: CGSize(width: 960, height: 640), named: "pending-input")
     }
 
     @Test func nestedSubagent() {
@@ -250,14 +268,17 @@ struct StreamingSnapshotTests {
         var taken: [UUID] = []
         var again: [UUID] = []
         let actions = PendingInputActions(takeBack: { taken.append($0) }, sendAgain: { again.append($0) })
-        let queued = SentInput(id: Fixtures.id(1), text: "x", sentAt: Fixtures.now, state: .queued)
-        let dropped = SentInput(id: Fixtures.id(2), text: "y", sentAt: Fixtures.now, state: .dropped)
-        let delivered = SentInput(id: Fixtures.id(3), text: "z", sentAt: Fixtures.now, state: .delivered)
-        PendingInputBubble(input: queued, agentName: "Claude", actions: actions).act()
-        PendingInputBubble(input: dropped, agentName: "Claude", actions: actions).act()
-        PendingInputBubble(input: delivered, agentName: "Claude", actions: actions).act()
-        PendingInputBubble(input: dropped, agentName: "Claude", actions: nil).act()
+        for chip in [Self.chip(1, "x", .queued), Self.chip(2, "y", .dropped), Self.chip(3, "z", .unconfirmed),
+                     Self.chip(4, "w", .delivered), Self.chip(5, "v", .takingBack)] {
+            PendingInputBubble(chip: chip, agentName: "Claude", actions: actions).act()
+        }
+        PendingInputBubble(chip: Self.chip(6, "u", .dropped), agentName: "Claude", actions: nil).act()
         #expect(taken == [Fixtures.id(1)])
-        #expect(again == [Fixtures.id(2)])
+        #expect(again == [Fixtures.id(2), Fixtures.id(3)])
+        #expect(renders(PendingInputBubble(chip: Self.chip(7, "t", .takingBack), agentName: "Claude", actions: actions)))
+    }
+
+    func renders(_ view: some View) -> Bool {
+        renderPNG(NSHostingController(rootView: view), size: CGSize(width: 600, height: 200)) != nil
     }
 }

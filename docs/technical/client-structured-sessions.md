@@ -8,29 +8,43 @@ types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 ## Sending: no local queue
 
 - `AppModel.sendComposer()` (`Sources/MCUI/Model/AppModel+Compose.swift`) always sends. It
-  makes no difference whether the agent is working. The text goes out at once as
-  `ClientMessage.sendText(sessionId:text:clientId:mentions:queue:)`, under a fresh
-  `clientId`. Exactly one message goes into the outbox, and nothing is awaited.
-- Every sender goes through `deliver(_:to:)`: the composer, the Review sheet, attachments,
-  and the offline queue's flush (`AppModel+Offline.swift`). A message held while the link
-  comes back gets its `clientId` when it is sent.
+  makes no difference whether the agent is working. `submit(_:to:clientId:)` sends the text
+  at once as `ClientMessage.sendText(sessionId:text:clientId:mentions:queue:)` under a fresh
+  `clientId`: exactly one message goes into the outbox, and nothing is awaited.
+- Every sender goes through `submit`: the composer, the Review sheet, attachments.
+- While the link comes back, the message waits in the offline queue
+  (`AppModel+Offline.swift`). The `clientId` is minted when the message is queued
+  (`QueuedAction.Kind.sendText(sessionId:text:clientId:)`), so a resend names the same message.
+  Its chip shows once the message is sent.
 - Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and
   `EditorCommand.sendNow`. Control-Return (`insertLineBreak:`) now reads as `.newline`.
 
 ## Pending chips: `SentInputs`
 
 `Sources/MCUI/Model/Session/SentInputs.swift` is an immutable value, per session and oldest
-first, capped at 20 per session. Each `SentInput` has its `clientId`, its text, when it was
-sent, and the host's last `InputState`.
+first. Each `SentInput` has its `clientId`, its text, when it was sent, the host's last
+`InputState`, and whether a take-back is waiting. Past 20 per session the oldest chip goes,
+a dropped one last.
 
-- **`inputState` from the host** goes to `AppModel.applyInputState`:
-  - `queued`: the chip says the agent reads it after the current step, and offers
-    **Take back**. That calls `cancelSent`, which sends `cancelInput`, removes the chip, and
-    puts the text back into an empty composer.
-  - `delivered`: the chip stays, marked "Delivered into the current step", until the
-    timeline shows the user item or the turn ends.
-  - `dropped`: the chip stays, with **Send again** (`sendAgain`). That sends the text anew
-    under a new `clientId`.
+`AppModel.pendingChips(for:)` gives each chip a `PendingPhase`. It reads the clock only
+while some chip has no answer yet.
+
+| Phase | When | The chip offers |
+|---|---|---|
+| `fresh` | sent less than 2 s ago, no answer | nothing (no line) |
+| `sending` | no answer for 2 s (`sendingAfter`) | "Sending…" |
+| `unconfirmed` | no answer for 30 s (`unconfirmedAfter`) | **Send again**, under the same `clientId` (the host takes it once) |
+| `queued` | `inputState(.queued)` | **Take back** |
+| `takingBack` | `cancelInput` sent, no answer yet | "Taking back…" |
+| `delivered` | `inputState(.delivered)` | nothing; the chip goes when the timeline shows the item or the turn ends |
+| `dropped` | `inputState(.dropped)` | **Send again**, under a new `clientId` |
+
+- **Take back** (`cancelSent`) needs a live link and a `queued` message. It sends
+  `cancelInput`, and the chip stays until the host answers:
+  - `dropped` removes the chip and appends the text to the composer's draft, on a new line;
+  - `delivered` means the agent took it first, and the chip shows as delivered.
+- **Send again** (`sendAgain`) needs `canWriteToSession`. The old chip goes only when the
+  message was sent or queued; a full offline queue or a failed link keeps it.
 - **The timeline** removes a chip when it shows the message (`noteShown`, called from
   `applyTimeline`):
   - by item id: the drivers name the user item `clientId.uuidString.lowercased()`;
@@ -39,7 +53,7 @@ sent, and the host's last `InputState`.
 - **Clean-up** (`reconcileSentInputs`, after every host event): chips of gone or done
   sessions go. When a session stops working, its delivered chips go.
 
-The chip view is `PendingInputBubble` in `Sources/MCUI/Views/Session/ConversationList.swift`.
+The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 
 ## Catalog and modes
 
@@ -47,6 +61,10 @@ The chip view is `PendingInputBubble` in `Sources/MCUI/Views/Session/Conversatio
   session's latest `sessionCatalog`.
   - A catalog for an unknown session is dropped.
   - The lists are cut to 1 000 commands, 256 agents, 64 models and 128 MCP servers.
+  - Texts are cut (`SessionCatalogStore.Text`): a summary to 240 scalars, a hint to 120 and
+    a label to 64. Names and ids are never cut: they are sent back as they are. An entry
+    whose name or id is too long (64 or 128 UTF-8 bytes) is left out. A model keeps at most
+    12 efforts, and a command at most 8 aliases.
   - Each mode is kept once, in the order the host gives.
   - Catalogs of gone sessions go.
 - `AppModel+Modes.swift`:
@@ -56,25 +74,33 @@ The chip view is `PendingInputBubble` in `Sources/MCUI/Views/Session/Conversatio
   - `setMode` records a `ModeChange` in `modeChanges` before it sends
     `setSessionMode(sessionId:mode:proof:)`. The chip (`chipMode(for:)`) moves in the same
     update.
-  - A session update that reports the mode settles the change. Any `.error` reply reverts
-    every unconfirmed change, because errors name no request.
+  - A session update that reports the mode settles the change. An `.error` reverts only the
+    change of a session whose id it names. A lost link or a snapshot drops every
+    unconfirmed change, so a change lost with the link never sticks.
+  - In the session composer ⇧⇥ is always the mode key: it never moves focus, and it does
+    nothing when there is nothing to cycle.
   - `bypass` is never sent straight away. Choosing it, or cycling into it, sets
-    `pendingBypassConfirmation`, and the composer shows `BypassConfirmBar`.
+    `pendingBypassConfirmation`, and the composer shows `BypassConfirmBar`
+    (`Views/Session/BypassConfirmBar.swift`; the chip is `ModeChip.swift`).
     `confirmBypass()` sends. ⇧⇥ again moves past it.
-- The model menu lists `catalog.models` when the session reports them
-  (`menuModels(for:)`), and its note says the change applies at once.
+- `menuChoices(for:)` feeds the model and effort menus. With catalog models:
+  - the rows are the catalog's;
+  - the current model is matched by id or label and checked by its catalog id;
+  - the efforts are that model's.
+  The note says "Applies at once" for each list that came from the catalog.
 
 ## Conversation rows
 
 `TimelineStore` (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) handles the new row kinds.
 
-- **Notices.** A `.notice` item becomes `TimelineRow.notice`, a row of its own (`NoticeRow`,
-  a thin centred line). Its text is sanitized and kept to 200 characters.
+- **Notices.** A `.notice` item becomes `TimelineRow.notice`, a row of its own
+  (`Views/Session/NoticeRow.swift`, a thin centred line). Its text is sanitized and kept to 200 characters.
 - **Nested calls.** A call whose `parentToolUseId` names a call already held joins that
   call's `children` (`ToolCallRow.children`), one level deep: a grandchild joins the
   top-level call.
   - Only the parent's strip row is rebuilt.
-  - A call whose parent isn't held, or a question, is drawn as before.
+  - A call whose parent isn't held, a question, or a call under a question, is drawn as
+    before.
   - `ToolStrip` draws a parent with its children indented behind a hairline. It shows the
     newest 24 children and counts the rest.
 - **Edited calls.** `ToolCall.userModified == true` shows "edited" on the capsule

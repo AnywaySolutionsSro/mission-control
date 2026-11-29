@@ -151,10 +151,10 @@ struct SessionView: View {
 
     /// The chips' menus, once the host reports what the session can change.
     var menus: ComposerMenus? {
-        let lifecycle = model.lifecycle(for: session)
-        guard lifecycle.isKnown else { return nil }
+        let choices = model.menuChoices(for: session)
+        guard choices.lifecycle.isKnown else { return nil }
         return ComposerMenus(
-            lifecycle: lifecycle,
+            lifecycle: choices.lifecycle,
             open: model.composerMenu,
             actions: ComposerMenuActions(
                 toggle: model.toggleComposerMenu,
@@ -162,8 +162,8 @@ struct SessionView: View {
                 chooseEffort: model.chooseSessionEffort,
                 restart: restart,
                 signIn: signIn),
-            models: model.menuModels(for: session),
-            fromCatalog: model.modelsComeFromCatalog(for: session))
+            modelsFromCatalog: choices.modelsFromCatalog,
+            effortsFromCatalog: choices.effortsFromCatalog)
     }
 
     func signIn() {
@@ -281,7 +281,7 @@ struct ConversationBody: View {
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
-            pending: model.pendingInputs(for: session.id),
+            pending: model.pendingChips(for: session.id),
             pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),

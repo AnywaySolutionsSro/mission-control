@@ -27,9 +27,9 @@ struct ComposeModelTests {
     static let waiting = "s-c04e"
     let sent = SentMessages()
 
-    func makeModel(connection: ConnectionState = .connected) -> AppModel {
+    func makeModel(connection: ConnectionState = .connected, clock: TestClock = TestClock()) -> AppModel {
         let sent = sent
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let model = AppModel(now: clock.date, clock: { clock.date })
         model.onSend = { sent.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
@@ -115,43 +115,121 @@ struct ComposeModelTests {
         let model = makeModel()
         let id = try send("run it again", on: model)
         model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
-        #expect(model.pendingInputs(for: Self.working).map(\.state) == [.dropped])
-        #expect(PendingInputText.action(for: .dropped) == "Send again")
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.dropped])
         model.sendAgain(id, sessionId: Self.working)
         let again = try #require(sent.all.last?.sentClientId)
         #expect(again != id)
         #expect(sent.all.last?.withoutClientId == .sendText(sessionId: Self.working, text: "run it again"))
         #expect(model.pendingInputs(for: Self.working).map(\.id) == [again])
-        // Only a dropped message is sent again.
+        // Only a dropped or unconfirmed message is sent again.
         let count = sent.all.count
         model.sendAgain(again, sessionId: Self.working)
         model.sendAgain(Fixtures.id(99), sessionId: Self.working)
         #expect(sent.all.count == count)
     }
 
-    @Test func takingBackAQueuedMessageCancelsItAndReturnsItsText() throws {
+    /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed" with "Send
+    /// again", which resends under the same `clientId` (the host takes it once).
+    @Test func aChipWithoutAnAnswerSaysSoAndOffersSendAgain() throws {
+        let clock = TestClock()
+        let model = makeModel(clock: clock)
+        let id = try send("are you there", on: model)
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.fresh])
+        clock.advance(AppModel.sendingAfter)
+        model.tick()
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.sending])
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(sent.all.filter { $0.sentClientId == id }.count == 1)
+        clock.advance(AppModel.unconfirmedAfter)
+        model.tick()
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.unconfirmed])
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(sent.all.filter { $0.sentClientId == id }.count == 2)
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.fresh])
+    }
+
+    @Test func aMessageToAnUnwatchedSessionGoesUnconfirmedToo() throws {
+        let clock = TestClock()
+        let model = makeModel(clock: clock)
+        model.sendText(sessionId: Self.waiting, text: "for later")
+        #expect(model.watchedSessionId == Self.working)
+        clock.advance(AppModel.unconfirmedAfter)
+        model.tick()
+        #expect(model.pendingChips(for: Self.waiting).map(\.phase) == [.unconfirmed])
+        // An answered chip does not depend on the clock.
+        let id = try #require(model.pendingInputs(for: Self.waiting).first?.id)
+        model.apply(.inputState(sessionId: Self.waiting, clientId: id, state: .queued))
+        #expect(model.pendingChips(for: Self.waiting).map(\.phase) == [.queued])
+    }
+
+    @Test func sendAgainKeepsTheChipWhenNothingCouldGo() throws {
+        let model = makeModel()
+        let id = try send("run it again", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        // A failed link takes nothing.
+        model.apply(.failed("gone"))
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(model.pendingInputs(for: Self.working).map(\.id) == [id])
+        // A full offline queue takes nothing either.
+        model.apply(.reconnecting(attempt: 1))
+        for n in 0..<OfflineQueue.capacity {
+            model.sendText(sessionId: Self.waiting, text: "m\(n)")
+        }
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(model.pendingInputs(for: Self.working).map(\.id) == [id])
+        #expect(model.queuedActions.count == OfflineQueue.capacity)
+    }
+
+    @Test func sendAgainWhileReconnectingQueuesItAndTheChipGoes() throws {
+        let model = makeModel()
+        let id = try send("run it again", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        model.apply(.reconnecting(attempt: 1))
+        model.sendAgain(id, sessionId: Self.working)
+        #expect(model.pendingInputs(for: Self.working).isEmpty)
+        #expect(model.queuedActions.count == 1)
+    }
+
+    @Test func takingBackWaitsForTheHostThenAppendsTheText() throws {
+        let model = makeModel()
+        let id = try send("never mind", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
+        model.composerDraft = "something new"
+        model.cancelSent(id, sessionId: Self.working)
+        #expect(sent.all.last == .cancelInput(sessionId: Self.working, clientId: id))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.takingBack])
+        // Asked twice, it is sent once.
+        model.cancelSent(id, sessionId: Self.working)
+        #expect(sent.all.filter { $0 == .cancelInput(sessionId: Self.working, clientId: id) }.count == 1)
+        #expect(model.composerDraft == "something new")
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        #expect(model.pendingInputs(for: Self.working).isEmpty)
+        #expect(model.composerDraft == "something new\nnever mind")
+    }
+
+    @Test func aTakeBackTheAgentBeatKeepsTheChipAsDelivered() throws {
         let model = makeModel()
         let id = try send("never mind", on: model)
         model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
         model.cancelSent(id, sessionId: Self.working)
-        #expect(sent.all.last == .cancelInput(sessionId: Self.working, clientId: id))
-        #expect(model.pendingInputs(for: Self.working).isEmpty)
-        #expect(model.composerDraft == "never mind")
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.takingBack])
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .delivered))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.delivered])
+        #expect(model.composerDraft.isEmpty)
     }
 
-    @Test func takingBackKeepsADraftTheUserStartedAndNeedsALiveLink() throws {
+    @Test func takingBackNeedsAQueuedMessageAndALiveLink() throws {
         let model = makeModel()
         let id = try send("never mind", on: model)
-        model.composerDraft = "something new"
         model.cancelSent(id, sessionId: Self.working)
-        #expect(model.composerDraft == "something new")
-        let kept = try send("one more", on: model)
+        #expect(!sent.all.contains(.cancelInput(sessionId: Self.working, clientId: id)))
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
         model.apply(.reconnecting(attempt: 1))
-        let count = sent.all.count
-        model.cancelSent(kept, sessionId: Self.working)
+        model.cancelSent(id, sessionId: Self.working)
         model.cancelSent(Fixtures.id(99), sessionId: Self.working)
-        #expect(sent.all.count == count)
-        #expect(model.pendingInputs(for: Self.working).map(\.id) == [kept])
+        #expect(!sent.all.contains(.cancelInput(sessionId: Self.working, clientId: id)))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.queued])
     }
 
     @Test func aStateForAnotherSessionOrAnUnknownMessageIsIgnored() throws {
@@ -206,13 +284,17 @@ struct ComposeModelTests {
     }
 
     @Test func chipLabelsSayWhatBecameOfTheMessage() {
-        #expect(PendingInputText.status(for: nil, agentName: "Claude") == "Sending to Claude")
+        #expect(PendingInputText.status(for: .fresh, agentName: "Claude") == nil)
+        #expect(PendingInputText.status(for: .sending, agentName: "Claude") == "Sending…")
+        #expect(PendingInputText.status(for: .unconfirmed, agentName: "Claude") == "Not confirmed")
         #expect(PendingInputText.status(for: .queued, agentName: "Codex") == "Codex reads it after the current step")
         #expect(PendingInputText.status(for: .delivered, agentName: "Claude") == "Delivered into the current step")
         #expect(PendingInputText.status(for: .dropped, agentName: "Claude") == "Not delivered: the turn was stopped")
+        #expect(PendingInputText.status(for: .takingBack, agentName: "Claude") == "Taking back…")
         #expect(PendingInputText.action(for: .queued) == "Take back")
-        #expect(PendingInputText.action(for: nil) == nil)
-        #expect(PendingInputText.action(for: .delivered) == nil)
+        #expect(PendingInputText.action(for: .dropped) == "Send again")
+        #expect(PendingInputText.action(for: .unconfirmed) == "Send again")
+        #expect([PendingPhase.fresh, .sending, .delivered, .takingBack].allSatisfy { PendingInputText.action(for: $0) == nil })
     }
 }
 
@@ -237,6 +319,6 @@ struct PendingInputViewTests {
         model.apply(.inputState(sessionId: ComposeModelTests.working, clientId: again, state: .queued))
         body.takeBack(again)
         #expect(base.sent.all.last == .cancelInput(sessionId: ComposeModelTests.working, clientId: again))
-        #expect(model.pendingInputs(for: ComposeModelTests.working).isEmpty)
+        #expect(model.pendingChips(for: ComposeModelTests.working).map(\.phase) == [.takingBack])
     }
 }

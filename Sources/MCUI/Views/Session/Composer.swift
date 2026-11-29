@@ -93,8 +93,8 @@ struct Composer: View {
         .overlay(alignment: .topLeading) {
             if let menus, let open = menus.open, items.isEmpty {
                 ComposerMenuPanel(
-                    menu: open, lifecycle: menus.lifecycle, actions: menus.actions, models: menus.models,
-                    fromCatalog: menus.fromCatalog)
+                    menu: open, lifecycle: menus.lifecycle, actions: menus.actions,
+                    modelsFromCatalog: menus.modelsFromCatalog, effortsFromCatalog: menus.effortsFromCatalog)
                     .padding(.bottom, Metrics.sm)
                     .frame(height: 0, alignment: .bottom)
             } else if !items.isEmpty {
@@ -160,11 +160,14 @@ struct Composer: View {
         return true
     }
 
-    /// ⇧⇥ (the editor's `previous`) cycles the mode when the session has modes to cycle;
-    /// otherwise the key keeps its usual meaning.
+    /// ⇧⇥ (the editor's `previous`) is always the mode key in the session composer, as in
+    /// the agents' TUIs: it cycles the mode when the session has modes to cycle, and
+    /// otherwise does nothing (it never moves focus out of the composer).
     func cycleMode(on command: EditorCommand) -> Bool {
-        guard command == .previous, isEnabled, let onCycleMode else { return false }
-        onCycleMode()
+        guard command == .previous else { return false }
+        if isEnabled {
+            onCycleMode?()
+        }
         return true
     }
 

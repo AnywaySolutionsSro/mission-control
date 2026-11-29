@@ -6,7 +6,8 @@ public struct QueuedAction: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// The verdict on a decision, with the card's record to restore it if cancelled.
         case decide(DecisionRecord, verdict: Verdict, message: String?)
-        case sendText(sessionId: String, text: String)
+        /// `clientId` is minted when the message is queued, so a resend names the same message.
+        case sendText(sessionId: String, text: String, clientId: UUID)
     }
 
     public let id: UUID
@@ -26,7 +27,8 @@ public struct QueuedAction: Identifiable, Equatable, Sendable {
     var message: ClientMessage {
         switch kind {
         case .decide(let record, let verdict, let text): .decide(id: record.id, verdict: verdict, message: text)
-        case .sendText(let sessionId, let text): .sendText(sessionId: sessionId, text: text)
+        case .sendText(let sessionId, let text, let clientId):
+            .sendText(sessionId: sessionId, text: text, clientId: clientId)
         }
     }
 
@@ -38,7 +40,7 @@ public struct QueuedAction: Identifiable, Equatable, Sendable {
     var sessionId: String {
         switch kind {
         case .decide(let record, _, _): record.sessionId
-        case .sendText(let sessionId, _): sessionId
+        case .sendText(let sessionId, _, _): sessionId
         }
     }
 }

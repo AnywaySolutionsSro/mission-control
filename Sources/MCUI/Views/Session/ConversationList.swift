@@ -21,7 +21,7 @@ struct ConversationList: View {
     /// centre; nil follows the tail again.
     var cursorId: String?
     /// Messages sent but not yet in the conversation, drawn below its rows.
-    var pending: [SentInput] = []
+    var pending: [PendingChip] = []
     /// A pending message's "Take back" and "Send again"; nil hides them (read-only).
     var pendingActions: PendingInputActions?
     /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
@@ -42,8 +42,8 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
-                ForEach(pending) { input in
-                    PendingInputBubble(input: input, agentName: agentName, actions: pendingActions)
+                ForEach(pending) { chip in
+                    PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
                 }
             }
             .scrollTargetLayout()
@@ -186,129 +186,3 @@ struct TimelineRowView: View {
     }
 }
 
-/// What happened to the session, between the turns: a thin centred line with hairlines.
-struct NoticeRow: View {
-    let text: String
-    let at: Date
-
-    var body: some View {
-        HStack(spacing: Metrics.md) {
-            hairline
-            Text(verbatim: text)
-                .font(Typography.small)
-                .foregroundStyle(Palette.textTertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-                .help(BubbleText.timestamp(at))
-            hairline
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: text))
-    }
-
-    private var hairline: some View {
-        Rectangle().fill(Palette.stroke).frame(height: 1).frame(maxWidth: 120)
-    }
-}
-
-/// What a pending message's buttons do, by the message's `clientId`.
-struct PendingInputActions {
-    let takeBack: (UUID) -> Void
-    let sendAgain: (UUID) -> Void
-}
-
-/// Words of a pending message.
-enum PendingInputText {
-    /// The bubble's text is drawn at this opacity: not in the conversation yet.
-    static let dimmed: Double = 0.55
-
-    static func status(for state: InputState?, agentName: String) -> String {
-        switch state {
-        case nil: "Sending to \(agentName)"
-        case .queued: "\(agentName) reads it after the current step"
-        case .delivered: "Delivered into the current step"
-        case .dropped: "Not delivered: the turn was stopped"
-        }
-    }
-
-    static func symbol(for state: InputState?) -> String {
-        switch state {
-        case nil: "arrow.up.circle"
-        case .queued: "clock"
-        case .delivered: "checkmark.circle"
-        case .dropped: "exclamationmark.circle"
-        }
-    }
-
-    /// The bubble's one button, if its state has one.
-    static func action(for state: InputState?) -> String? {
-        switch state {
-        case .queued: "Take back"
-        case .dropped: "Send again"
-        case nil, .delivered: nil
-        }
-    }
-}
-
-/// A message sent into the session that its conversation does not show yet: the user's
-/// bubble, dimmed, and one line on what became of it, with "Take back" while it waits and
-/// "Send again" once an interrupt dropped it.
-struct PendingInputBubble: View {
-    let input: SentInput
-    let agentName: String
-    let actions: PendingInputActions?
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: Metrics.xs) {
-            BubbleColumn(fraction: BubbleText.userWidthFraction, alignment: .trailing) {
-                Text(verbatim: TimelineText.user(input.text))
-                    .font(Typography.body)
-                    .lineSpacing(BubbleText.lineSpacing)
-                    .foregroundStyle(Palette.textPrimary.opacity(PendingInputText.dimmed))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, BubbleText.horizontalPadding)
-                    .padding(.vertical, BubbleText.verticalPadding)
-                    .flatLayer(BubbleShape.user(), fill: Palette.neutralSoft, stroke: Palette.strokeStrong)
-                    .help(BubbleText.timestamp(input.sentAt))
-            }
-            caption
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: status + ": " + input.text))
-    }
-
-    private var status: String {
-        PendingInputText.status(for: input.state, agentName: agentName)
-    }
-
-    private var caption: some View {
-        HStack(spacing: Metrics.sm) {
-            Image(systemName: PendingInputText.symbol(for: input.state))
-                .font(.system(size: 11, weight: .semibold))
-            Text(verbatim: status).font(Typography.small)
-            if actions != nil, let title = PendingInputText.action(for: input.state) {
-                Button(action: act) {
-                    PillLabel(title: title, symbol: input.state == .dropped ? "arrow.clockwise" : "arrow.uturn.backward", key: nil)
-                }
-                .buttonStyle(PillStyle(kind: .outline))
-                .fixedSize()
-            }
-        }
-        .foregroundStyle(input.state == .dropped ? Palette.warning : Palette.textSecondary)
-        // Room for the pill's outline at the column's edge.
-        .padding(.trailing, 1)
-    }
-
-    /// The button: "Take back" while it waits, "Send again" once dropped.
-    func act() {
-        guard let actions else { return }
-        switch input.state {
-        case .queued: actions.takeBack(input.id)
-        case .dropped: actions.sendAgain(input.id)
-        case nil, .delivered: return
-        }
-    }
-}

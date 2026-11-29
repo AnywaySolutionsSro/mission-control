@@ -368,7 +368,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
-            revertModeChanges()
+            revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
@@ -445,6 +445,7 @@ public final class AppModel {
     public func apply(_ event: HostEvent) {
         switch event {
         case .snapshot(let newSessions, let newPending, let resolved, _):
+            dropModeChanges()
             let listed = Set(newSessions.map(\.id))
             noteGone(sessions.map(\.id).filter { !listed.contains($0) })
             listed.forEach(noteBack)
@@ -512,6 +513,7 @@ public final class AppModel {
         } else {
             linkLost()
             housekeepingLinkLost()
+            dropModeChanges()
         }
     }
 

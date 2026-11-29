@@ -1,6 +1,15 @@
 import Foundation
 import MCProtocol
 
+/// The composer's menus for one session (`AppModel.menuChoices(for:)`).
+public struct MenuChoices: Equatable, Sendable {
+    public let lifecycle: SessionLifecycleModel
+    /// The model rows are the session's own: a change applies at once.
+    public let modelsFromCatalog: Bool
+    /// The effort rows are the current catalog model's.
+    public let effortsFromCatalog: Bool
+}
+
 /// A permission mode switch sent to the host and not yet confirmed: the chip shows `to`
 /// until the session's update reports it, and `from` again if the host refuses.
 public struct ModeChange: Equatable, Sendable {
@@ -26,18 +35,24 @@ extension AppModel {
         catalogs.catalog(for: sessionId)
     }
 
-    /// The model menu's rows: the catalog's models when the session reports them, else the
-    /// agent's (a session the host drives through its terminal).
-    public func menuModels(for session: SessionRowModel) -> [AgentModelOption] {
+    /// The composer's model and effort menus for a session. With a catalog that lists
+    /// models, the rows are the catalog's, the current model is named by its catalog id
+    /// (matched by id or label), and the efforts are that model's. Otherwise the agent's,
+    /// as `lifecycle(for:)` reports them (a session the host drives through its terminal).
+    public func menuChoices(for session: SessionRowModel) -> MenuChoices {
+        let base = lifecycle(for: session)
         guard let models = catalog(for: session.id)?.models, !models.isEmpty else {
-            return lifecycle(for: session).models
+            return MenuChoices(lifecycle: base, modelsFromCatalog: false, effortsFromCatalog: false)
         }
-        return models
-    }
-
-    /// The menu lists the session's own models, which apply without a restart.
-    public func modelsComeFromCatalog(for session: SessionRowModel) -> Bool {
-        catalog(for: session.id)?.models.isEmpty == false
+        let current = base.model.flatMap { name in
+            models.first { $0.id == name || $0.label.caseInsensitiveCompare(name) == .orderedSame }
+        }
+        let lifecycle = SessionLifecycleModel(
+            agent: base.agent, modelLabel: current?.label ?? base.modelLabel, model: current?.id ?? base.model,
+            effort: base.effort, models: models, efforts: current?.efforts ?? base.efforts, pending: base.pending,
+            isBusy: base.isBusy, restartAvailable: base.restartAvailable, needsLogin: base.needsLogin,
+            isSettled: base.isSettled, isKnown: base.isKnown)
+        return MenuChoices(lifecycle: lifecycle, modelsFromCatalog: true, effortsFromCatalog: current != nil)
     }
 
     // MARK: Modes
@@ -108,10 +123,18 @@ extension AppModel {
 
     // MARK: Host answers
 
-    /// The host refused something. `error` names no request, so every switch in flight
-    /// goes back to what the host last confirmed; one it did apply arrives with the
-    /// session's next update anyway.
-    func revertModeChanges() {
+    /// The host refused something. Only a switch whose session the error names goes back
+    /// to what the host last confirmed; an error that names none reverts none.
+    func revertModeChanges(namedIn text: String) {
+        let kept = modeChanges.filter { !text.contains($0.key) }
+        if kept != modeChanges {
+            modeChanges = kept
+        }
+    }
+
+    /// The link dropped, or a snapshot replaced what the client knew: a switch still in
+    /// flight may have been lost, so the chip shows what the host reports.
+    func dropModeChanges() {
         if !modeChanges.isEmpty {
             modeChanges = [:]
         }

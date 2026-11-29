@@ -28,16 +28,19 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 
 | The line says | What it means | What you can do |
 |---|---|---|
-| Sending to Claude (or Codex) | On its way. | Nothing needed. |
-| Claude reads it after the current step | The agent is holding it for its next step. | **Take back**: the message is cancelled, and its text comes back into the composer if the composer is empty. |
+| (nothing) | Just sent. | Nothing needed. |
+| Sending… | No answer from the host after 2 seconds. | Wait. |
+| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**. The agent never gets it twice. |
+| Claude reads it after the current step | The agent is holding it for its next step. | **Take back**. |
+| Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing. |
 | Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
 | Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
 
 ### Permission mode
 
-- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, the chip goes back and a message says why.
+- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, or the connection drops before the host confirms it, the chip goes back to the session's mode, and a refusal says why.
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
-- A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ moves focus as before.
+- A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.
 
@@ -47,7 +50,7 @@ The composer reads **Disconnected** while there is no link, and **Session ended*
 
 The chips under the composer open small menus:
 
-- **MODEL**: pick the session's model, or **Default model**. When the session reports its own models, the menu lists those, and a change applies at once. Otherwise, with Claude, switching the model restarts Claude. Either way the conversation is kept. The chip shows **Switching…** until it is done.
+- **MODEL**: pick the session's model, or **Default model**. When the session reports its own models, the menu lists those (and **EFFORT** lists the current model's efforts), and a change applies at once. Otherwise, with Claude, switching the model restarts Claude. Either way the conversation is kept. The chip shows **Switching…** until it is done.
 - **EFFORT**: pick the reasoning effort, or **Default effort**.
 - **AGENT**: **Restart session** ("Runs the newer build; keeps the conversation") and **Sign in again…** ("If the agent says its sign-in ended").
 

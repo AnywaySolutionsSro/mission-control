@@ -88,12 +88,30 @@ struct ModeCycleTests {
         #expect(modeMessages == [.setSessionMode(sessionId: Self.id, mode: .acceptEdits, proof: nil)])
     }
 
-    @Test func anErrorReplyRevertsTheChip() {
+    @Test func anErrorNamingTheSessionRevertsItsChipOnly() {
         let model = makeModel()
         model.cycleMode(sessionId: Self.id)
-        model.apply(.error("mode change refused"))
+        // An error that names no session reverts nothing.
+        model.apply(.error("something else failed"))
+        #expect(model.permissionMode(for: Self.id) == .acceptEdits)
+        model.apply(.error("mode change refused for \(Self.id)"))
         #expect(model.permissionMode(for: Self.id) == .rules)
-        #expect(model.toast?.message == "mode change refused")
+        #expect(model.toast?.message == "mode change refused for \(Self.id)")
+    }
+
+    /// A switch whose confirmation was lost with the link does not stick.
+    @Test func aSwitchLostWithTheLinkShowsTheHostsModeAgain() {
+        let model = makeModel()
+        model.cycleMode(sessionId: Self.id)
+        model.apply(.reconnecting(attempt: 1))
+        model.apply(.connected)
+        model.apply(.event(seq: 3, .snapshot(sessions: Fixtures.sessions.map { $0.id == Self.id ? Self.session(.rules) : $0 }, pending: [])))
+        #expect(model.permissionMode(for: Self.id) == .rules)
+        #expect(model.modeChanges.isEmpty)
+        // A snapshot alone drops one too.
+        model.cycleMode(sessionId: Self.id)
+        model.apply(.event(seq: 4, .snapshot(sessions: Fixtures.sessions.map { $0.id == Self.id ? Self.session(.rules) : $0 }, pending: [])))
+        #expect(model.permissionMode(for: Self.id) == .rules)
     }
 
     // MARK: Allow everything
@@ -194,17 +212,37 @@ struct ModeCycleTests {
         #expect(store.keeping { $0 != Self.id }.catalog(for: Self.id) == nil)
     }
 
-    @Test func theModelMenuListsTheCatalogsModels() throws {
+    @Test func theModelMenuListsTheCatalogsModelsAndTheCurrentOnesEfforts() throws {
         let model = makeModel()
         let row = try #require(model.sessionRows.first { $0.id == Self.id })
-        #expect(model.menuModels(for: row) == model.lifecycle(for: row).models)
+        let plain = model.menuChoices(for: row)
+        #expect(plain.lifecycle == model.lifecycle(for: row))
+        #expect(!plain.modelsFromCatalog && !plain.effortsFromCatalog)
         let options = [
-            AgentModelOption(id: "opus", label: "Opus 5.5", efforts: ["low", "high"], defaultEffort: "high"),
-            AgentModelOption(id: "sonnet", label: "Sonnet 5.5", efforts: [], defaultEffort: nil),
+            AgentModelOption(id: "claude-opus-5-5", label: "Opus", efforts: ["low", "high"], defaultEffort: "high"),
+            AgentModelOption(id: "claude-sonnet-5-5", label: "Sonnet", efforts: [], defaultEffort: nil),
         ]
         model.apply(.sessionCatalog(Self.catalog([.rules], models: options)))
-        #expect(model.menuModels(for: row) == options)
-        #expect(model.modelsComeFromCatalog(for: row))
+        // No current model known: the catalog's rows, the agent's efforts.
+        let unknown = model.menuChoices(for: row)
+        #expect(unknown.lifecycle.models == options)
+        #expect(unknown.modelsFromCatalog && !unknown.effortsFromCatalog)
+        // Known by its label: checked by its catalog id, with that model's efforts.
+        lifecycle(model, model: "opus")
+        let byLabel = model.menuChoices(for: row)
+        #expect(byLabel.lifecycle.model == "claude-opus-5-5")
+        #expect(byLabel.lifecycle.efforts == ["low", "high"])
+        #expect(byLabel.effortsFromCatalog)
+        lifecycle(model, model: "claude-sonnet-5-5")
+        #expect(model.menuChoices(for: row).lifecycle.model == "claude-sonnet-5-5")
+        lifecycle(model, model: "haiku")
+        #expect(model.menuChoices(for: row).lifecycle.model == "haiku")
+        #expect(!model.menuChoices(for: row).effortsFromCatalog)
+    }
+
+    func lifecycle(_ model: AppModel, model name: String) {
+        model.apply(.sessionLifecycle(SessionLifecycleState(
+            sessionId: Self.id, needsLogin: false, model: name, effort: nil, restartAvailable: false, busy: false)))
     }
 }
 
@@ -223,6 +261,39 @@ struct ModeCycleEdgeTests {
         model.confirmBypass()
         #expect(base.modeMessages.isEmpty)
         #expect(model.pendingBypassConfirmation == nil)
+    }
+
+    @Test func aCatalogsStringsAreBounded() throws {
+        let long = String(repeating: "x", count: 5_000)
+        let command = { (name: String, route: AgentCommandInfo.Route) in
+            AgentCommandInfo(
+                name: name, summary: long, argumentHint: long, aliases: [long, "ok"] + Array(repeating: "a", count: 20),
+                source: .custom, route: route, changesUserConfig: false)
+        }
+        let catalog = SessionCatalog(
+            sessionId: ModeCycleTests.id,
+            commands: [command(long, .passthrough), command("fine", .terminal(reason: long)), command("plain", .passthrough)],
+            agents: [long, "explorer"],
+            models: [
+                AgentModelOption(id: long, label: "x", efforts: [], defaultEffort: nil),
+                AgentModelOption(id: "m", label: long, efforts: [long, "high"] + Array(repeating: "e", count: 20), defaultEffort: long),
+                AgentModelOption(id: "n", label: "N", efforts: ["low"], defaultEffort: "low"),
+            ],
+            modes: [.rules], mcp: [McpServerInfo(name: long, state: .connected, toolCount: 1), McpServerInfo(name: "git", state: .failed, toolCount: nil)])
+        let kept = try #require(SessionCatalogStore().applying(catalog).catalog(for: ModeCycleTests.id))
+        #expect(kept.commands.map(\.name) == ["fine", "plain"])
+        #expect(kept.commands[0].summary.count == SessionCatalogStore.Text.summary)
+        #expect(kept.commands[0].argumentHint?.count == SessionCatalogStore.Text.hint)
+        #expect(kept.commands[0].aliases.count == SessionCatalogStore.Text.aliases && kept.commands[0].aliases.first == "ok")
+        #expect(kept.commands[0].route == .terminal(reason: String(long.prefix(SessionCatalogStore.Text.summary))))
+        #expect(kept.commands[1].route == .passthrough)
+        #expect(kept.agents == ["explorer"])
+        #expect(kept.models.map(\.id) == ["m", "n"])
+        #expect(kept.models[0].label.count == SessionCatalogStore.Text.name)
+        #expect(kept.models[0].efforts.count == SessionCatalogStore.Text.efforts && kept.models[0].efforts.first == "high")
+        #expect(kept.models[0].defaultEffort == nil)
+        #expect(kept.models[1].defaultEffort == "low")
+        #expect(kept.mcp.map(\.name) == ["git"])
     }
 
     @Test func aCatalogListsEachModeOnceInItsOrder() {
@@ -256,13 +327,15 @@ struct ComposerModeViewTests {
             disabledReason: enabled ? nil : Composer.disconnected, onCycleMode: onCycleMode, onSend: {})
     }
 
-    @Test func shiftTabCyclesTheModeOnlyWithAModeToCycle() {
+    /// ⇧⇥ always belongs to the session composer: it cycles when there is a mode to cycle,
+    /// and otherwise does nothing (focus never leaves).
+    @Test func shiftTabIsAlwaysTheModeKeyInTheComposer() {
         var cycled = 0
         #expect(composer { cycled += 1 }.handleKey(.previous))
         #expect(cycled == 1)
         #expect(!composer { cycled += 1 }.handleKey(.next))
-        #expect(!composer(enabled: false) { cycled += 1 }.handleKey(.previous))
-        #expect(!composer(onCycleMode: nil).handleKey(.previous))
+        #expect(composer(enabled: false) { cycled += 1 }.handleKey(.previous))
+        #expect(composer(onCycleMode: nil).handleKey(.previous))
         #expect(cycled == 1)
         #expect(Composer.sendHelp(.codex).contains("while Codex works"))
     }
@@ -293,15 +366,15 @@ struct ComposerModeViewTests {
         let lifecycle = SessionLifecycleModel(
             agent: .claude, modelLabel: "Opus", model: "opus", effort: "high", models: [], efforts: ["low", "high"],
             pending: nil, isBusy: false, restartAvailable: false, needsLogin: false, isSettled: true, isKnown: true)
-        #expect(ComposerMenuPanel.note(.model, lifecycle, fromCatalog: true) == ComposerMenuPanel.appliesAtOnce)
-        #expect(ComposerMenuPanel.note(.effort, lifecycle, fromCatalog: true) == ComposerMenuPanel.appliesAtOnce)
-        #expect(ComposerMenuPanel.note(.agent, lifecycle, fromCatalog: true) != ComposerMenuPanel.appliesAtOnce)
-        let options = [AgentModelOption(id: "sonnet", label: "Sonnet", efforts: [], defaultEffort: nil)]
+        #expect(ComposerMenuPanel.note(.model, lifecycle, modelsFromCatalog: true) == ComposerMenuPanel.appliesAtOnce)
+        // Efforts apply at once only when they are the catalog model's own.
+        #expect(ComposerMenuPanel.note(.effort, lifecycle, modelsFromCatalog: true) != ComposerMenuPanel.appliesAtOnce)
+        #expect(ComposerMenuPanel.note(.effort, lifecycle, effortsFromCatalog: true) == ComposerMenuPanel.appliesAtOnce)
+        #expect(ComposerMenuPanel.note(.agent, lifecycle, modelsFromCatalog: true, effortsFromCatalog: true)
+            != ComposerMenuPanel.appliesAtOnce)
         let actions = ComposerMenuActions(toggle: { _ in }, chooseModel: { _ in }, chooseEffort: { _ in }, restart: {}, signIn: {})
-        let menus = ComposerMenus(lifecycle: lifecycle, open: .model, actions: actions, models: options, fromCatalog: true)
-        #expect(menus.models == options)
-        #expect(ComposerMenus(lifecycle: lifecycle, open: nil, actions: actions).models.isEmpty)
-        #expect(renders(ComposerMenuPanel(menu: .model, lifecycle: lifecycle, actions: actions, models: options, fromCatalog: true)))
+        #expect(renders(ComposerMenuPanel(
+            menu: .effort, lifecycle: lifecycle, actions: actions, modelsFromCatalog: true, effortsFromCatalog: true)))
     }
 
     @Test func aSubagentShowsItsNewestStepsAndCountsTheRest() {

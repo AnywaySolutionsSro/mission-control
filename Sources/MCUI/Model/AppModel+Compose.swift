@@ -1,6 +1,28 @@
 import Foundation
 import MCProtocol
 
+/// What a pending chip says about its message: the host's last answer, or how long it has
+/// gone without one (spec §8a.1).
+public enum PendingPhase: Equatable, Sendable {
+    /// Just sent: no line yet.
+    case fresh
+    /// No answer for `AppModel.sendingAfter`: "Sending…".
+    case sending
+    /// No answer for `AppModel.unconfirmedAfter`: it may never have arrived ("Send again").
+    case unconfirmed
+    case queued, delivered, dropped
+    /// "Take back" was asked; waiting for the host.
+    case takingBack
+}
+
+/// A pending message as the conversation draws it.
+public struct PendingChip: Equatable, Identifiable, Sendable {
+    public let input: SentInput
+    public let phase: PendingPhase
+
+    public var id: UUID { input.id }
+}
+
 /// The composer always sends (spec §8): Return hands the message to the host at once,
 /// whether or not the agent works, and nothing waits for an answer. A message sent into a
 /// running turn shows as a pending chip under the conversation until the conversation
@@ -8,6 +30,11 @@ import MCProtocol
 /// or an interrupt dropped it (then "Send again"). There is no local queue: the only
 /// holding back is the offline queue while the link comes back (`AppModel+Offline`).
 extension AppModel {
+    /// A chip without an answer says "Sending…" after this long (spec §8a.1).
+    public static let sendingAfter: TimeInterval = 2
+    /// After this long without an answer it may never have arrived: "Send again".
+    public static let unconfirmedAfter: TimeInterval = 30
+
     /// Sends the selected session's draft and clears it; while the link is coming back it
     /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
     /// the session is gone, or the host is unreachable for good.
@@ -22,47 +49,91 @@ extension AppModel {
         conversationJumpedToLatest()
     }
 
-    /// The pending chips of `sessionId`, oldest first.
+    /// The pending messages of `sessionId`, oldest first.
     public func pendingInputs(for sessionId: String) -> [SentInput] {
         sentInputs.pending(for: sessionId)
     }
 
-    /// Sends `text` to the session now, under a fresh `clientId`, and shows its chip: one
-    /// message in the outbox, nothing awaited.
-    func deliver(_ text: String, to sessionId: String) {
-        let input = SentInput(id: UUID(), text: text, sentAt: clock())
-        sentInputs = sentInputs.adding(input, to: sessionId)
-        onSend(.sendText(sessionId: sessionId, text: text, clientId: input.id))
+    /// The pending chips of `sessionId`, oldest first. Reads the clock only while a chip
+    /// waits for its first answer, so the list is not drawn again every second otherwise.
+    public func pendingChips(for sessionId: String) -> [PendingChip] {
+        let inputs = sentInputs.pending(for: sessionId)
+        let clock = inputs.contains { $0.state == nil } ? now : .distantPast
+        return inputs.map { PendingChip(input: $0, phase: Self.phase(of: $0, now: clock)) }
     }
 
-    /// "Take back" on a message the agent has not taken yet: the host is asked to cancel
-    /// it, the chip goes, and its text comes back to an empty composer.
-    public func cancelSent(_ id: UUID, sessionId: String) {
-        guard connection == .connected, let input = sentInputs.input(id, in: sessionId) else { return }
-        sentInputs = sentInputs.removing(id, from: sessionId)
-        onSend(.cancelInput(sessionId: sessionId, clientId: id))
-        if composerDraft(for: sessionId).isEmpty {
-            setComposerDraft(input.text, for: sessionId)
+    static func phase(of input: SentInput, now: Date) -> PendingPhase {
+        if input.isTakingBack {
+            return .takingBack
+        }
+        switch input.state {
+        case .queued: return .queued
+        case .delivered: return .delivered
+        case .dropped: return .dropped
+        case nil:
+            let age = now.timeIntervalSince(input.sentAt)
+            return age >= unconfirmedAfter ? .unconfirmed : (age >= sendingAfter ? .sending : .fresh)
         }
     }
 
-    /// "Send again" on a message an interrupt dropped: sent anew, under a new `clientId`.
+    /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
+    /// when nothing went: a blank text, a gone session, or a full offline queue.
+    @discardableResult
+    func submit(_ text: String, to sessionId: String, clientId: UUID) -> Bool {
+        guard let session = sessions.first(where: { $0.id == sessionId }),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        // While the link is coming back, the message waits (`AppModel+Offline`).
+        guard !isQueueing else {
+            return enqueueText(session, text: text, clientId: clientId)
+        }
+        deliver(text, to: sessionId, clientId: clientId)
+        return true
+    }
+
+    /// Sends `text` to the session now and shows its chip: one message in the outbox,
+    /// nothing awaited.
+    func deliver(_ text: String, to sessionId: String, clientId: UUID) {
+        sentInputs = sentInputs.adding(SentInput(id: clientId, text: text, sentAt: clock()), to: sessionId)
+        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId))
+    }
+
+    /// "Take back" on a message the agent holds for its next step: the host is asked to
+    /// cancel it, and the chip says so until it answers (`applyInputState`).
+    public func cancelSent(_ id: UUID, sessionId: String) {
+        guard connection == .connected, let input = sentInputs.input(id, in: sessionId), input.state == .queued,
+              !input.isTakingBack else { return }
+        sentInputs = sentInputs.takingBack(id, in: sessionId)
+        onSend(.cancelInput(sessionId: sessionId, clientId: id))
+    }
+
+    /// "Send again" on a message an interrupt dropped (sent anew, under a new `clientId`),
+    /// or one never confirmed (sent again under the same one, which the host takes once).
+    /// The chip goes only once the message is sent or queued.
     public func sendAgain(_ id: UUID, sessionId: String) {
-        guard let input = sentInputs.input(id, in: sessionId), input.state == .dropped else { return }
+        guard canWriteToSession, let input = sentInputs.input(id, in: sessionId) else { return }
+        let phase = Self.phase(of: input, now: clock())
+        guard phase == .dropped || phase == .unconfirmed else { return }
+        let before = sentInputs
         sentInputs = sentInputs.removing(id, from: sessionId)
-        sendText(sessionId: sessionId, text: input.text)
+        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id) {
+            sentInputs = before
+        }
     }
 
     // MARK: Host answers
 
     /// What became of a sent message. A delivered one keeps its chip, marked, until the
-    /// conversation shows it (`noteShown`) or the turn ends; one the conversation already
-    /// showed has no chip left to mark.
+    /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
+    /// that the host dropped comes back into the composer, after what is there.
     func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
-        let next = sentInputs.applying(state, clientId: clientId, in: sessionId)
-        if next != sentInputs {
-            sentInputs = next
+        guard let input = sentInputs.input(clientId, in: sessionId) else { return }
+        guard input.isTakingBack, state == .dropped else {
+            sentInputs = sentInputs.applying(state, clientId: clientId, in: sessionId)
+            return
         }
+        sentInputs = sentInputs.removing(clientId, from: sessionId)
+        let draft = composerDraft(for: sessionId)
+        setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
     }
 
     /// Items received for `sessionId` take the chips of the messages they show (a reset

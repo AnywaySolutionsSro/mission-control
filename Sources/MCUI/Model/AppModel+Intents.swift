@@ -208,14 +208,7 @@ extension AppModel {
 
 
     public func sendText(sessionId: String, text: String) {
-        guard let session = sessions.first(where: { $0.id == sessionId }),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        // While the link is coming back, the message waits (`AppModel+Offline`).
-        guard !isQueueing else {
-            enqueueText(session, text: text)
-            return
-        }
-        deliver(text, to: sessionId)
+        submit(text, to: sessionId, clientId: UUID())
     }
 
     /// Sends Escape to the session and confirms it with a toast: the agent may take a

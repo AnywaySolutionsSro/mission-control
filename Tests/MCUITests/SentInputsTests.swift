@@ -35,6 +35,33 @@ struct SentInputsTests {
         #expect(inputs.pending(for: "a").first?.text == "m3")
     }
 
+    /// Past the limit the oldest chip goes, but a dropped one (it still offers "Send again") last.
+    @Test func aDroppedInputIsEvictedLast() {
+        var inputs = SentInputs().adding(Self.input(100, "dropped"), to: "a").applying(.dropped, clientId: Fixtures.id(100), in: "a")
+        for n in 0..<SentInputs.perSession {
+            inputs = inputs.adding(Self.input(n, "m\(n)"), to: "a")
+        }
+        #expect(inputs.pending(for: "a").count == SentInputs.perSession)
+        #expect(inputs.pending(for: "a").first?.text == "dropped")
+        #expect(inputs.pending(for: "a").last?.text == "m19")
+        var allDropped = SentInputs()
+        for n in 0..<SentInputs.perSession {
+            allDropped = allDropped.adding(Self.input(n, "d\(n)"), to: "a").applying(.dropped, clientId: Fixtures.id(n), in: "a")
+        }
+        allDropped = allDropped.adding(Self.input(50, "new"), to: "a")
+        #expect(allDropped.pending(for: "a").first?.text == "d1")
+        #expect(allDropped.pending(for: "a").last?.text == "new")
+    }
+
+    @Test func aTakeBackLastsUntilTheHostDecides() {
+        let inputs = SentInputs().adding(Self.input(1), to: "a").applying(.queued, clientId: Fixtures.id(1), in: "a")
+            .takingBack(Fixtures.id(1), in: "a")
+        #expect(inputs.input(Fixtures.id(1), in: "a")?.isTakingBack == true)
+        #expect(inputs.applying(.queued, clientId: Fixtures.id(1), in: "a").input(Fixtures.id(1), in: "a")?.isTakingBack == true)
+        #expect(inputs.applying(.delivered, clientId: Fixtures.id(1), in: "a").input(Fixtures.id(1), in: "a")?.isTakingBack == false)
+        #expect(inputs.takingBack(Fixtures.id(9), in: "a") == inputs)
+    }
+
     @Test func aStateIsAppliedToItsInputOnly() {
         let inputs = SentInputs().adding(Self.input(1), to: "a").adding(Self.input(2), to: "a")
         let next = inputs.applying(.queued, clientId: Fixtures.id(2), in: "a")

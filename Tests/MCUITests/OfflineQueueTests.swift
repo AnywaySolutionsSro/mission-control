@@ -14,7 +14,7 @@ final class OfflineTestClock: Sendable {
 
 @Suite struct OfflineQueueTests {
     private func text(_ n: Int, at date: Date = Fixtures.now, session: String = "s-1") -> QueuedAction {
-        QueuedAction(kind: .sendText(sessionId: session, text: "m\(n)"), queuedAt: date, label: "m\(n)")
+        QueuedAction(kind: .sendText(sessionId: session, text: "m\(n)", clientId: Fixtures.id(n)), queuedAt: date, label: "m\(n)")
     }
 
     private func verdict(_ n: Int) -> QueuedAction {
@@ -51,7 +51,7 @@ final class OfflineTestClock: Sendable {
     }
 
     @Test func eachActionKnowsWhatItSends() {
-        #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1"))
+        #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1", clientId: Fixtures.id(1)))
         #expect(text(1).decisionId == nil)
         #expect(verdict(4).message == .decide(id: Fixtures.id(4), verdict: .allow, message: nil))
         #expect(verdict(4).sessionId == "s-1")

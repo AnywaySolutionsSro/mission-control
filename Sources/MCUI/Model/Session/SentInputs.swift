@@ -9,19 +9,27 @@ public struct SentInput: Equatable, Identifiable, Sendable {
     public let sentAt: Date
     /// What the host last said became of it (`ServerMessage.inputState`); nil until it says.
     public let state: InputState?
+    /// "Take back" was asked (`cancelInput`) and the host has not answered yet.
+    public let isTakingBack: Bool
 
-    public init(id: UUID, text: String, sentAt: Date, state: InputState? = nil) {
+    public init(id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false) {
         self.id = id
         self.text = text
         self.sentAt = sentAt
         self.state = state
+        self.isTakingBack = isTakingBack
     }
 
     /// The id the drivers give the user's item for this message (`clientId`, lowercased).
     public var itemId: String { id.uuidString.lowercased() }
 
+    /// The host's answer. Anything but `queued` ends a take-back: the host decided.
     public func with(state: InputState) -> SentInput {
-        SentInput(id: id, text: text, sentAt: sentAt, state: state)
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: isTakingBack && state == .queued)
+    }
+
+    public func takingBack() -> SentInput {
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true)
     }
 }
 
@@ -35,7 +43,8 @@ public struct SentInput: Equatable, Identifiable, Sendable {
 ///   message (`shown(by:)`), or the turn ends (`settled(in:)`).
 /// - `dropped`: an interrupt ended the turn first; the chip stays, with "Send again".
 public struct SentInputs: Equatable, Sendable {
-    /// Pending messages kept per session; past that the oldest go.
+    /// Pending messages kept per session; past that the oldest go, a dropped one (which
+    /// still offers "Send again") last.
     public static let perSession = 20
     /// How much earlier than the send a user item may be stamped and still match by text:
     /// the host's clock and this one need not agree to the second.
@@ -55,16 +64,29 @@ public struct SentInputs: Equatable, Sendable {
 
     /// With `input` last for `sessionId`.
     public func adding(_ input: SentInput, to sessionId: String) -> SentInputs {
-        replacing(sessionId, with: Array((pending(for: sessionId) + [input]).suffix(Self.perSession)))
+        var inputs = pending(for: sessionId)
+        while inputs.count >= Self.perSession {
+            inputs.remove(at: inputs.firstIndex { $0.state != .dropped } ?? 0)
+        }
+        return replacing(sessionId, with: inputs + [input])
     }
 
     /// With the host's `state` for one message. `.delivered` keeps the chip, marked, until
     /// the timeline shows the message (`shown(by:)`); an unknown message changes nothing.
     public func applying(_ state: InputState, clientId: UUID, in sessionId: String) -> SentInputs {
+        updating(clientId, in: sessionId) { $0.with(state: state) }
+    }
+
+    /// With one message marked as being taken back.
+    public func takingBack(_ id: UUID, in sessionId: String) -> SentInputs {
+        updating(id, in: sessionId) { $0.takingBack() }
+    }
+
+    private func updating(_ id: UUID, in sessionId: String, _ change: (SentInput) -> SentInput) -> SentInputs {
         let inputs = pending(for: sessionId)
-        guard let index = inputs.firstIndex(where: { $0.id == clientId }) else { return self }
+        guard let index = inputs.firstIndex(where: { $0.id == id }) else { return self }
         var next = inputs
-        next[index] = inputs[index].with(state: state)
+        next[index] = change(inputs[index])
         return replacing(sessionId, with: next)
     }
 

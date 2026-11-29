@@ -308,7 +308,10 @@ public final class TimelineStore {
             } ?? false
             if !joined {
                 locations[call.itemId] = .call(slot: slots.count, index: 0)
-                anchors[call.call.toolUseId] = Anchor(slot: slots.count, index: 0)
+                // A question is drawn as the exchange: nothing nests under it.
+                if call.call.question == nil {
+                    anchors[call.call.toolUseId] = Anchor(slot: slots.count, index: 0)
+                }
                 slots.append(.tools(id: call.itemId, calls: [call]))
             }
         }

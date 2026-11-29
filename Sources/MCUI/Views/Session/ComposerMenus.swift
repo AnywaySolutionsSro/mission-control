@@ -15,84 +15,10 @@ struct ComposerMenus {
     let lifecycle: SessionLifecycleModel
     let open: ComposerMenu?
     let actions: ComposerMenuActions
-    /// The model menu's rows: the session catalog's models, or the agent's.
-    var models: [AgentModelOption]
-    /// The rows are the session's own (a structured session): a change applies at once.
-    var fromCatalog = false
-
-    init(
-        lifecycle: SessionLifecycleModel, open: ComposerMenu?, actions: ComposerMenuActions,
-        models: [AgentModelOption]? = nil, fromCatalog: Bool = false
-    ) {
-        self.lifecycle = lifecycle
-        self.open = open
-        self.actions = actions
-        self.models = models ?? lifecycle.models
-        self.fromCatalog = fromCatalog
-    }
-}
-
-/// "Allow everything?" asked in the composer before the mode switch is sent.
-struct BypassConfirmation {
-    let confirm: () -> Void
-    let cancel: () -> Void
-}
-
-/// The permission mode chip. With `onCycle` it is a button that moves to the next mode,
-/// as ⇧⇥ does.
-struct ModeChip: View {
-    static let cycleHelp = "⇧⇥ next mode"
-
-    let mode: PermissionMode
-    let onCycle: (() -> Void)?
-
-    var body: some View {
-        let style = PermissionModeStyle.of(mode)
-        let chip = ComposerChip(text: style.title, tone: ComposerChips.tone(for: mode), symbol: style.symbol)
-        if let onCycle {
-            Button(action: onCycle) { chip.contentShape(Capsule()) }
-                .buttonStyle(.plain)
-                .help(style.title + ": " + style.explanation + " " + Self.cycleHelp)
-                .accessibilityLabel("Permission mode: " + style.title)
-                .accessibilityHint(Self.cycleHelp)
-        } else {
-            chip.help(style.title + ": " + style.explanation)
-        }
-    }
-}
-
-/// Above the chips while "Allow everything" waits for a yes: what it means, and the two
-/// answers. ⇧⇥ again moves past it.
-struct BypassConfirmBar: View {
-    static let title = "Switch to Allow everything?"
-    static let switchTitle = "Allow everything"
-    static let keepTitle = "Keep current mode"
-
-    let confirmation: BypassConfirmation
-
-    var body: some View {
-        let style = PermissionModeStyle.of(.bypass)
-        HStack(spacing: Metrics.sm) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.danger)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: Self.title).font(Typography.bodyEmphasis).foregroundStyle(Palette.textPrimary)
-                Text(verbatim: style.explanation)
-                    .font(Typography.small)
-                    .foregroundStyle(Palette.textSecondary)
-            }
-            Spacer(minLength: Metrics.sm)
-            Button(action: confirmation.cancel) { PillLabel(title: Self.keepTitle, symbol: nil, key: nil) }
-                .buttonStyle(PillStyle(kind: .quiet))
-            Button(action: confirmation.confirm) {
-                PillLabel(title: Self.switchTitle, symbol: style.symbol, key: nil)
-            }
-            .buttonStyle(PillStyle(kind: .deny))
-        }
-        .padding(Metrics.sm)
-        .background(Palette.dangerSoft, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Self.title)
-    }
+    /// The model rows are the session catalog's (`AppModel.menuChoices`): a change applies at once.
+    var modelsFromCatalog = false
+    /// The effort rows are the current catalog model's.
+    var effortsFromCatalog = false
 }
 
 /// The chips of a live session with lifecycle state: agent, model and effort are buttons
@@ -162,10 +88,9 @@ struct ComposerMenuPanel: View {
     let menu: ComposerMenu
     let lifecycle: SessionLifecycleModel
     let actions: ComposerMenuActions
-    /// The model rows (`ComposerMenus.models`).
-    let models: [AgentModelOption]
-    /// The rows are the session's own: a change applies without a restart.
-    let fromCatalog: Bool
+    /// The rows are the session's own (`ComposerMenus`): a change applies without a restart.
+    let modelsFromCatalog: Bool
+    let effortsFromCatalog: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -179,7 +104,8 @@ struct ComposerMenuPanel: View {
             items
             Divider().overlay(Palette.stroke).padding(.vertical, Metrics.xs)
             Label {
-                Text(verbatim: Self.note(menu, lifecycle, fromCatalog: fromCatalog))
+                Text(verbatim: Self.note(
+                    menu, lifecycle, modelsFromCatalog: modelsFromCatalog, effortsFromCatalog: effortsFromCatalog))
             } icon: {
                 Image(systemName: lifecycle.isSettled ? "info.circle" : "hourglass")
             }
@@ -202,7 +128,7 @@ struct ComposerMenuPanel: View {
         let enabled = lifecycle.isSettled && !lifecycle.isSwitching && !lifecycle.isBusy
         switch menu {
         case .model:
-            ForEach(models, id: \.id) { option in
+            ForEach(lifecycle.models, id: \.id) { option in
                 MenuChoiceRow(
                     title: CardText.plain(option.label, maxLength: AgentStore.Limits.label), value: option.id,
                     isChecked: option.id == lifecycle.model, isEnabled: enabled, onChoose: actions.chooseModel)
@@ -234,12 +160,15 @@ struct ComposerMenuPanel: View {
     }
 
     /// What choosing does, or why nothing can be chosen yet.
-    static func note(_ menu: ComposerMenu, _ lifecycle: SessionLifecycleModel, fromCatalog: Bool = false) -> String {
+    static func note(
+        _ menu: ComposerMenu, _ lifecycle: SessionLifecycleModel, modelsFromCatalog: Bool = false,
+        effortsFromCatalog: Bool = false
+    ) -> String {
         if !lifecycle.isSettled {
             return "Available when the session is idle."
         }
         switch (menu, lifecycle.agent) {
-        case (.model, _) where fromCatalog, (.effort, _) where fromCatalog:
+        case (.model, _) where modelsFromCatalog, (.effort, _) where effortsFromCatalog:
             return appliesAtOnce
         case (.model, .claude):
             return "Switching the model restarts Claude. The conversation is kept."
