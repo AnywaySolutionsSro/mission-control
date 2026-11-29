@@ -193,6 +193,40 @@ enum ClaudeOutbound: Sendable, Equatable {
         suggestion["destination"] == .string("session") && suggestion["type"] == .string("addRules")
     }
 
+    /// The members a session suggestion and each of its rules may have. One with any other
+    /// would add something the card cannot say.
+    private static let suggestionMembers: Set<String> = ["type", "destination", "behavior", "rules"]
+    private static let ruleMembers: Set<String> = ["toolName", "ruleContent"]
+    /// The most rules one request's suggestions may add and still be offered.
+    static let maxSessionRules = 8
+
+    /// What "for this session" would add, as the card shows it: every rule of every
+    /// suggestion that would go back (`isEchoable`), as `Tool(content)` or `Tool`, comma
+    /// separated. `nil` when nothing would go back, and when any of it cannot be said
+    /// exactly: a suggestion that does not allow, has a member this does not know, has no
+    /// rules or too many, or a rule that is not a tool name with an optional text. The
+    /// session is then not offered, so nothing unseen is ever echoed.
+    static func sessionRule(_ suggestions: [JSONValue]) -> String? {
+        let echoed = suggestions.filter(isEchoable)
+        var rules: [String] = []
+        for suggestion in echoed {
+            guard case .object(let members) = suggestion, members.keys.allSatisfy(suggestionMembers.contains),
+                  members["behavior"] == .string("allow"), case .array(let listed)? = members["rules"], !listed.isEmpty
+            else { return nil }
+            for rule in listed {
+                guard case .object(let fields) = rule, fields.keys.allSatisfy(ruleMembers.contains),
+                      let tool = fields["toolName"]?.stringValue, !tool.isEmpty
+                else { return nil }
+                switch fields["ruleContent"] {
+                case nil: rules.append(tool)
+                case .string(let content)?: rules.append(tool + "(" + content + ")")
+                default: return nil
+                }
+            }
+        }
+        return rules.isEmpty || rules.count > maxSessionRules ? nil : rules.joined(separator: ", ")
+    }
+
     private static func answer(_ requestId: String, _ body: [String: JSONValue]) -> JSONValue {
         .object([
             "type": .string("control_response"),

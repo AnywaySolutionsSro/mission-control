@@ -162,13 +162,13 @@ public final class ControlServer: Sendable {
                 }
             case .watchHealth, .unwatchHealth:
                 await watch.handle(message)
-            case .hello(let cursor, let version, let features):
+            case .hello(let cursor, _, let features):
                 guard subscription == nil else {
                     await writer.offer(.error("already subscribed"))
                     return
                 }
                 // What the client can show decides what it may approve (`notesRefusal`).
-                outbox.setProtocolVersion(version)
+                outbox.setFeatures(ClientFeature.named(in: features))
                 if ClientFeature.named(in: features).contains(.structuredErrors) {
                     await writer.useStructuredErrors()
                 }
@@ -216,34 +216,35 @@ public final class ControlServer: Sendable {
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
-    /// re-encoded with every decision detail shortened, then with details dropped, so a large
-    /// snapshot never stops a client from connecting. `nil` only when even that is too large.
+    /// encoded again with every decision's detail shortened, and then with every decision
+    /// bare: its detail dropped and its question, plan, form and notes with it. So a large
+    /// snapshot never stops a client from connecting. A decision that lost any of that is
+    /// marked truncated: its card offers no Approve. `nil` only when even that is too large.
     static func encode(_ message: ServerMessage) -> Data? {
-        let attempts: [@Sendable (String) -> String] = [
+        let attempts: [@Sendable (DecisionRecord) -> DecisionRecord] = [
             { $0 },
-            { Headline.truncate($0, maxBytes: shrunkDetailBytes) },
-            { _ in droppedDetail },
+            { $0.withDetail(Headline.truncate($0.detail, maxBytes: shrunkDetailBytes)) },
+            { $0.bare(detail: droppedDetail) },
         ]
         for transform in attempts {
-            if let data = try? LineCodec.encode(message.mappingDetails(transform)) { return data }
+            if let data = try? LineCodec.encode(message.mappingDecisions(transform)) { return data }
         }
         return nil
     }
 }
 
 extension ServerMessage {
-    /// The same message with `transform` applied to every decision detail it carries.
-    func mappingDetails(_ transform: (String) -> String) -> ServerMessage {
+    /// The same message with `transform` applied to every decision it carries.
+    func mappingDecisions(_ transform: (DecisionRecord) -> DecisionRecord) -> ServerMessage {
         guard case .event(let seq, let event) = self else { return self }
-        func map(_ record: DecisionRecord) -> DecisionRecord { record.withDetail(transform(record.detail)) }
         switch event {
         case .snapshot(let sessions, let pending, let resolved, let version):
             return .event(seq: seq, .snapshot(
-                sessions: sessions, pending: pending.map(map), resolved: resolved.map(map), protocolVersion: version))
+                sessions: sessions, pending: pending.map(transform), resolved: resolved.map(transform), protocolVersion: version))
         case .decisionCreated(let record):
-            return .event(seq: seq, .decisionCreated(map(record)))
+            return .event(seq: seq, .decisionCreated(transform(record)))
         case .decisionResolved(let record):
-            return .event(seq: seq, .decisionResolved(map(record)))
+            return .event(seq: seq, .decisionResolved(transform(record)))
         case .sessionUpdated, .sessionRemoved, .usage, .clientConnected, .unknown:
             return self
         }
@@ -264,5 +265,25 @@ extension DecisionRecord {
             decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated || changed,
             question: question, plan: changed ? nil : plan, form: form, offersSessionScope: offersSessionScope,
             notes: notes)
+    }
+
+    /// The record with nothing but what names it: `detail` in place of its own, and no
+    /// question, plan, form, notes or session scope. Always marked truncated: what is left
+    /// can be denied, never approved.
+    func bare(detail: String) -> DecisionRecord {
+        DecisionRecord(
+            id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline, detail: detail,
+            status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt, decidedAt: decidedAt,
+            ruleReason: ruleReason, detailTruncated: true)
+    }
+
+    /// A resolved record as a snapshot lists it: no detail, plan, form or question.
+    /// "Decided for you" shows none of them, and they must never push a pending record's
+    /// detail over the line cap. Its notes stay: they are short, and say what was decided.
+    func summarized() -> DecisionRecord {
+        DecisionRecord(
+            id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline, detail: "",
+            status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt, decidedAt: decidedAt,
+            ruleReason: ruleReason, detailTruncated: detailTruncated || !detail.isEmpty, notes: notes)
     }
 }

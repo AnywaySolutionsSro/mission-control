@@ -19,7 +19,7 @@ extension AgentRuntime {
                     do throws(AgentFailure) {
                         return try ClaudeSession.make(spec: spec, makeTransport: makeTransport, clock: wallClock, log: log)
                     } catch {
-                        log("host: session \(spec.sessionId) has an unsafe launch value (\(ClaudeSession.code(of: error)))")
+                        log("host: session \(spec.sessionId) has an unsafe launch value (\(error.logWord))")
                         return nil
                     }
                 case .codex:

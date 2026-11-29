@@ -32,11 +32,20 @@ public struct ApprovalRequest: Sendable, Equatable {
     public let alwaysEscalate: Bool
     /// False when the request could not be decoded or shown in full: it can only be denied.
     public let readable: Bool
+    /// What an allow "for this session" adds, in the words the card shows: the rules the
+    /// agent would then apply by itself. `nil` when the session is not offered, and when
+    /// what it would add cannot be said exactly: then it is not offered either.
+    public let sessionRule: String?
+    /// What tells this request from any other the agent sends under the same id: the driver
+    /// answers only the open request that carries it. `nil` from a driver that has none.
+    public let digest: String?
 
     public init(
         id: AgentRequestID, kind: Kind, toolUseId: String?, cwd: String?, offersSessionScope: Bool,
-        alwaysEscalate: Bool, readable: Bool
+        alwaysEscalate: Bool, readable: Bool, sessionRule: String? = nil, digest: String? = nil
     ) {
+        self.sessionRule = sessionRule
+        self.digest = digest
         self.id = id
         self.kind = kind
         self.toolUseId = toolUseId
@@ -44,6 +53,15 @@ public struct ApprovalRequest: Sendable, Equatable {
         self.offersSessionScope = offersSessionScope
         self.alwaysEscalate = alwaysEscalate
         self.readable = readable
+    }
+}
+
+extension ApprovalRequest {
+    /// The same request, told apart by `digest`.
+    func with(digest: String) -> ApprovalRequest {
+        ApprovalRequest(
+            id: id, kind: kind, toolUseId: toolUseId, cwd: cwd, offersSessionScope: offersSessionScope,
+            alwaysEscalate: alwaysEscalate, readable: readable, sessionRule: sessionRule, digest: digest)
     }
 }
 

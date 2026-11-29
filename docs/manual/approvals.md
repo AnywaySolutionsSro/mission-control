@@ -70,6 +70,7 @@ The keys act on the selected card in the Inbox or on Home, and on the front card
 
 - If a command is cut, runs over several lines, or holds hidden characters, the card shows a chip (**truncated** or **hidden characters**) and no Approve button. Press **Open full command** to read all of it; then Approve appears.
 - A request too large for the card shows **too long to review here · answer in the terminal**. It can only be denied in Octopod, or answered in the session's terminal.
+- A plan, a question or a form whose text hides something (control characters that a terminal would use to hide or restyle text) can only be denied or skipped: the card could not show all of it.
 
 ![A card that needs the full view](../../Tests/MCUITests/__Snapshots__/ViewSnapshotTests/decisionCardFullCommand.card-full-command-light.png)
 
@@ -84,7 +85,8 @@ Nothing is ever allowed because of an error.
 - If your answer can't reach the agent, a toast says "the answer did not reach the agent" and, when the agent still waits, the request comes back as a new card.
 - If a request changed after its card was drawn (a link on the path of an edit now leads somewhere else), approving it denies it instead. Decided for you shows it with "The request changed after it was shown, so it was denied."
 - When you interrupt a turn, or the turn or the agent ends, its open requests are cancelled. A card you answer after that changes nothing.
-- An older copy of Octopod on the laptop cannot approve a request that carries a note about how its command runs (in the background, with a timeout, outside the sandbox). It says "Not approved: this version of Octopod cannot show the whole request. Update it, or deny."
+- If Octopod could not record a request, or a rule's answer did not reach the agent, the conversation shows a notice. A request that could not be recorded is denied.
+- An older copy of Octopod on the laptop cannot approve a request that carries a note (how its command runs: in the background, with a timeout, outside the sandbox; or what "for this session" would add). It says "Not approved: this version of Octopod cannot show the whole request. Update it, or deny."
 
 Plans, forms from MCP servers and session-wide approvals have cards of their own: see
 [Plans, forms and "for this session"](#plans-forms-and-for-this-session) below.
@@ -119,14 +121,12 @@ What the phone may do:
 
 - **Can approve**: test runs only (`npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`), plain, with nothing but test names and relative paths after them. The push shows the command in full.
 - **Deny only**: everything else, including plans, forms and any command that runs outside the session's own folder. The push names the project and the tool only. Open the laptop to approve it.
+- If you approve from the phone and the request has changed since the push, it is denied and the phone gets "not approved from the phone: the request changed, so it was denied".
 - **Not at all**: questions. A question is answered in the app.
 
 No setting widens this. Each button is a signed, single-use token for that one command, valid for 10 minutes. Anyone who can read your ntfy topic can press the buttons, so use a private or self-hosted ntfy server. A decision made this way is recorded as decided from the phone. Like your other decisions, it is not listed in Decided for you.
 
 ## Plans, forms and "for this session"
-
-> **Being rebuilt.** Sessions are moving to structured drivers. These cards appear once the
-> Studio sends plans, forms and session-wide approvals.
 
 ### Approving a plan
 
@@ -137,7 +137,7 @@ address, but you can't click them.
 ![A plan card](../../Tests/MCUITests/__Snapshots__/ApprovalCardSnapshotTests/planCard.plan-card-light.png)
 
 - **Approve:** the agent starts working, in the mode the session had.
-- **Approve and accept edits:** the agent starts working, and file edits no longer ask you.
+- **Approve and accept edits:** the agent starts working, and file edits no longer ask you. If the agent doesn't take the new mode, the plan is still approved, the mode stays as it was, and the conversation says "The plan was approved, but the agent did not switch its mode."
 - **Keep planning:** opens a note field. Type what should change and press Return, and the
   agent goes back to planning with your note.
 
@@ -180,6 +180,14 @@ buttons:
 - **Approve this time:** allows this request only.
 - **Approve for this session:** allows this request and every request like it until the session
   ends. Nothing is written to your settings.
+
+The card says exactly what the session would then allow by itself, as a chip under the command:
+**for the session: Bash(npm test:\*)**. Read it before you choose it.
+
+- It is offered only for requests the rules don't cover. A request the rules always send to you
+  (a push, an edit outside the project) is approved one at a time.
+- It is not offered when Octopod can't show the rule in full on the card.
+- From the laptop, **Approve for this session** always asks for Touch ID.
 
 ![The scope control](../../Tests/MCUITests/__Snapshots__/ApprovalCardSnapshotTests/scopeControl.scope-control-light.png)
 

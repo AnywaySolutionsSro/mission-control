@@ -78,8 +78,13 @@ enum Asked {
     ) -> ApprovalRequest {
         ApprovalRequest(
             id: AgentRequestID(raw: id), kind: .tool(name: name, input: input), toolUseId: nil, cwd: cwd,
-            offersSessionScope: sessionScope, alwaysEscalate: escalate, readable: readable)
+            offersSessionScope: sessionScope, alwaysEscalate: escalate, readable: readable,
+            sessionRule: sessionScope ? sessionRule : nil, digest: "digest-of-" + id)
     }
+
+    /// What "for this session" adds in these requests, and the note a card then carries.
+    static let sessionRule = "Bash(npm test:*)"
+    static let sessionNote = ApprovalBroker.sessionNotePrefix + sessionRule
 
     static func bash(_ command: String, id: String = "r1", cwd: String? = nil, sessionScope: Bool = false) -> ApprovalRequest {
         tool("Bash", ["command": .string(command)], id: id, cwd: cwd, sessionScope: sessionScope)

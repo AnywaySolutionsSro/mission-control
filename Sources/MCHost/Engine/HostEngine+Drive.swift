@@ -76,7 +76,7 @@ extension HostEngine {
         do throws(AgentFailure) {
             return .success(try await spawn(session))
         } catch {
-            log("host: starting the agent of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            log("host: starting the agent of session \(session.id) failed (\(error.logWord))")
             return .failure(error)
         }
     }
@@ -190,7 +190,7 @@ extension HostEngine {
             let history = try await driver.history()
             await timeline.seed(sessionId: session.id, history: history)
         } catch {
-            log("host: no history for session \(session.id) (\(ClaudeSession.code(of: error)))")
+            log("host: no history for session \(session.id) (\(error.logWord))")
         }
     }
 

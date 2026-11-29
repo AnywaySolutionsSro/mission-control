@@ -370,9 +370,8 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    /// What an older client cannot show, it cannot approve: a request with notes (what
-    /// changes how its command runs) is approved only by a client whose `hello` announced a
-    /// protocol that draws them. The refusal names the decision, which comes back pending.
+    /// What a client cannot show, it cannot approve: a request with notes (what changes how
+    /// its command runs) is approved only by a client whose `hello` announced `notesCards`. The refusal names the decision, which comes back pending.
     @Test func aClientThatCannotShowNotesCannotApproveARequestWithNotes() async throws {
         try await withServers { h in
             let request = Asked.tool("Bash", ["command": "npm test unit", "run_in_background": true], id: "bg")
@@ -381,8 +380,10 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
             let approve = ClientMessage.decide(id: record.id, verdict: .allow, message: nil)
             let refusal = ServerMessage.failure(HostError(
                 .refused, message: HostEngine.notesNeedUpdate, subject: HostErrorSubject(request: "decide", itemId: record.id.uuidString)))
-            for hello in [ClientMessage.hello(cursor: nil, protocolVersion: nil, features: ClientFeature.announced),
-                          .hello(cursor: nil, protocolVersion: 2, features: ClientFeature.announced)] {
+            // A client from before notes were drawn: whatever protocol it names, it does
+            // not announce `notesCards`.
+            for hello in [ClientMessage.hello(cursor: nil, protocolVersion: 2, features: nil),
+                          .hello(cursor: nil, features: [ClientFeature.structuredErrors.rawValue])] {
                 let old = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
                 // Before its hello a connection has announced nothing at all. The refusal and
                 // the decision, handed back still pending, travel in lanes of their own.
@@ -397,7 +398,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
                 // Other pushes may come in between: read until both have arrived.
                 var (refused, handedBack) = (false, false)
                 _ = try await readUntil(old) { message in
-                    refused = refused || message == refusal
+                    refused = refused || message == refusal || message == .error(HostEngine.notesNeedUpdate)
                     handedBack = handedBack || message.hostEvent?.resolvedDecision == record
                     return refused && handedBack
                 }
@@ -406,7 +407,8 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
             #expect(try h.store.decision(id: record.id)?.status == .pending)
             #expect(h.agents.agent(of: record.sessionId)?.calls.answers.isEmpty == true)
             // It may still deny; a current client approves.
-            let current = try await connectControl(h)
+            let current = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            try await send(ClientMessage.hello(cursor: nil, features: ClientFeature.announced), on: current)
             try await send(approve, on: current)
             #expect(await agent.value.verdict == .allow)
             await current.close()
@@ -431,6 +433,60 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         #expect(cut.detailTruncated && cut.plan == nil)
         #expect(cut.notes == whole.notes && cut.question == whole.question && cut.form == whole.form && cut.offersSessionScope)
         #expect(whole.withDetail(whole.detail) == whole)
+    }
+
+    /// A snapshot always encodes, whatever its decisions carry: the fullest snapshot of
+    /// decisions with the largest forms, questions, plans and notes there can be is sent
+    /// with its decisions bare, each marked truncated, and never fails to encode.
+    @Test func aSnapshotOfTheLargestDecisionsStillEncodes() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let wide = String(repeating: "\u{1F9EA}", count: FormSchema.maxLabel)
+        let choices = (0..<FormSchema.maxChoices).map { _ in wide }
+        let form = FormPrompt(
+            message: String(repeating: "\u{1F9EA}", count: FormSchema.maxMessage),
+            fields: (0..<FormSchema.maxFields).map { FormField(key: "k\($0)", label: wide, kind: .choice(choices), required: true) },
+            url: "https://example.com/" + String(repeating: "u", count: FormSchema.maxURL - 20))
+        let option = QuestionOption(
+            label: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxLabel),
+            description: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxDescription), recommended: false)
+        let item = QuestionItem(
+            question: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxQuestion), header: "h",
+            options: Array(repeating: option, count: QuestionLimits.maxOptions), multiSelect: true)
+        let question = QuestionPrompt(items: Array(repeating: item, count: QuestionLimits.maxQuestions))
+        let detail = String(repeating: "d", count: Headline.maxDetailBytes)
+        func record(_ index: Int, _ status: DecisionStatus) -> DecisionRecord {
+            DecisionRecord(
+                id: UUID(), sessionId: "s", requestId: "r\(index)", toolName: "Bash",
+                headline: String(repeating: "\u{1F9EA}", count: Headline.maxLength), detail: detail, status: status,
+                decidedBy: nil, reason: nil, createdAt: now, decidedAt: nil, ruleReason: "git push", question: question,
+                plan: detail, form: form, offersSessionScope: true, notes: Array(repeating: wide, count: 8))
+        }
+        let pending = (0..<HostEngine.maxSnapshotPending).map { record($0, .pending) }
+        let resolved = (0..<HostEngine.maxSnapshotResolved).map { record($0, .denied).summarized() }
+        let snapshot = ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: pending, resolved: resolved))
+        // Whole, and with the details shortened, it is over the line cap.
+        #expect((try? LineCodec.encode(snapshot)) == nil)
+        #expect((try? LineCodec.encode(snapshot.mappingDecisions { $0.withDetail("x") })) == nil)
+        let line = try #require(ControlServer.encode(snapshot))
+        #expect(line.count <= LineCodec.maxLineBytes)
+        guard case .event(_, .snapshot(_, let sent, let decided, _)) = try LineCodec.decode(ServerMessage.self, from: line) else {
+            Issue.record("not a snapshot")
+            return
+        }
+        // Every decision still names itself, and none can be approved.
+        #expect(sent.map(\.id) == pending.map(\.id) && decided.map(\.id) == resolved.map(\.id))
+        for record in sent + decided {
+            #expect(record.detailTruncated && record.detail == ControlServer.droppedDetail)
+            #expect(record.form == nil && record.question == nil && record.plan == nil && record.notes.isEmpty)
+            #expect(!record.offersSessionScope)
+        }
+        // A resolved record is listed without what only a pending card needs.
+        let summary = record(0, .denied).summarized()
+        #expect(summary.detail.isEmpty && summary.form == nil && summary.question == nil && summary.plan == nil)
+        #expect(summary.notes.count == 8 && summary.detailTruncated)
+        // One decision alone travels whole.
+        let one = ServerMessage.event(seq: 2, .decisionCreated(record(0, .pending)))
+        #expect(try LineCodec.decode(ServerMessage.self, from: try #require(ControlServer.encode(one))) == one)
     }
 
     /// A permission hook of what is left of the terminal engine gets no verdict, at once:

@@ -54,13 +54,28 @@ import Testing
         #expect(await rig.decide(next, .allow, scope: .session) == [])
         #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: nil))
         #expect(try rig.h.session(rig.id)?.permissionMode == .plan)
-        let third = try await rig.ask(Asked.plan(id: "p3"))
+        #expect(rig.stub.calls.applied.isEmpty)
+        // The plan is allowed first; then the agent is asked for the mode. A switch it does
+        // not take leaves the session's mode as it was, and says so in the conversation.
+        let refusedSwitch = try await rig.ask(Asked.plan(id: "p3"))
+        rig.stub.applyFailure = .timedOut("set_permission_mode")
+        #expect(await rig.decide(refusedSwitch, .allow, switchMode: .acceptEdits) == [])
+        #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: nil))
+        #expect(try rig.stored(refusedSwitch).status == .allowed)
+        #expect(try rig.h.session(rig.id)?.permissionMode == .plan)
+        #expect(await rig.h.timelineItems(rig.id).map(\.kind) == [.notice(text: HostEngine.modeSwitchFailedNotice)])
+        #expect(rig.lines.contains("did not switch its mode (timed out)"))
+        // Once the agent took it, the session's mode moves.
+        rig.stub.applyFailure = nil
+        let third = try await rig.ask(Asked.plan(id: "p4"))
         #expect(await rig.decide(third, .allow, switchMode: .rules) == [])
-        #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: .rules))
+        #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: nil))
+        #expect(rig.stub.calls.applied == [.mode(.rules)])
         #expect(try rig.h.session(rig.id)?.permissionMode == .rules)
         // The same mode again is no change.
-        let fourth = try await rig.ask(Asked.plan(id: "p4"))
+        let fourth = try await rig.ask(Asked.plan(id: "p5"))
         #expect(await rig.decide(fourth, .allow, switchMode: .rules) == [])
+        #expect(rig.stub.calls.applied == [.mode(.rules), .mode(.rules)])
         #expect(try rig.h.session(rig.id)?.permissionMode == .rules)
     }
 

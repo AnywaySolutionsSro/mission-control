@@ -67,6 +67,38 @@ import Testing
         #expect(rig.stub.calls.answers.isEmpty)
     }
 
+    /// An approve from the phone of a request that no longer reads as its push showed it is
+    /// denied, and the phone is told: it is never reported as approved.
+    @Test func anApproveThatBecameADenyIsToldToThePhone() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let record = try await rig.ask(Asked.bash("npm test unit", cwd: rig.h.projectPath))
+        #expect(await eventually { rig.h.poster.posted == ["demo · Bash needs you"] })
+        // The stored card now names another test run than the request the agent waits on.
+        try rig.h.store.rawDatabase.execute(
+            "UPDATE decisions SET detail = 'npm test other', headline = 'demo · Bash: npm test other' WHERE id = ?",
+            [.text(record.id.uuidString)])
+        let shown = try rig.stored(record)
+        #expect(await rig.engine.decideFromPhone(id: record.id, verdict: .allow, commandHash: hash(shown)) == .changed)
+        #expect(rig.stub.calls.answers == [.deny(message: HostEngine.changedReason)])
+        #expect(try rig.stored(record).decidedBy == .rule(HostEngine.changedRule))
+        #expect(await eventually {
+            rig.h.poster.posted.last == "demo · not approved from the phone: the request changed, so it was denied"
+        })
+    }
+
+    /// What "for this session" would add does not stop the phone from allowing a test run
+    /// once; any other note does.
+    @Test func aSessionOfferDoesNotKeepThePhoneFromAllowingOnce() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let record = try await rig.ask(Asked.bash("npm test unit", cwd: rig.h.projectPath, sessionScope: true))
+        #expect(record.notes == [Asked.sessionNote] && PhoneScope.mayApprove(record))
+        #expect(await rig.engine.decideFromPhone(id: record.id, verdict: .allow, commandHash: hash(record)) == .decided)
+        // Once, never for the session.
+        #expect(rig.stub.calls.answers == [.allow(scope: .once, switchMode: nil)])
+    }
+
     @Test func aSessionThatIsGoneHasNoCheckoutToRunIn() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }

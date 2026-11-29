@@ -78,6 +78,11 @@ extension HostEngine {
             return .notApprovable
         }
         let wish = DecisionWish(verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, decider: .phone)
-        return await decide(id: id, wish).isEmpty ? .decided : .failed
+        guard await decide(id: id, wish).isEmpty else { return .failed }
+        // An approve of a request that changed since its push was denied: the phone is told.
+        guard verdict == .allow, (try? store.decision(id: id))?.status == .denied else { return .decided }
+        // The project is the record's own: its headline starts with it.
+        notifyAlways(headline: record.headline.components(separatedBy: " · ")[0] + Self.phoneChangedNotice)
+        return .changed
     }
 }

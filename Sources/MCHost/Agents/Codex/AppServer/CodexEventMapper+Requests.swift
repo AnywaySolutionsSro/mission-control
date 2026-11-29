@@ -24,6 +24,8 @@ extension CodexEventMapper {
         var turnId: String?
     }
 
+    /// What Codex's `acceptForSession` adds, as the card says it.
+    static let sessionRule = "this exact command, without asking again"
     static let commandTool = "shell"
     static let networkTool = "network_access"
     static let patchTool = "apply_patch"
@@ -71,7 +73,7 @@ extension CodexEventMapper {
         return [.approval(ApprovalRequest(
             id: AgentRequestID(raw: key), kind: asked.kind, toolUseId: asked.toolUseId, cwd: asked.cwd,
             offersSessionScope: asked.readable && asked.offersSessionScope, alwaysEscalate: asked.alwaysEscalate,
-            readable: asked.readable))]
+            readable: asked.readable, sessionRule: asked.readable && asked.offersSessionScope ? Self.sessionRule : nil))]
     }
 
     /// What Octopod answers when it does not ask the user: `denied` for the legacy approvals,
@@ -237,7 +239,8 @@ extension CodexEventMapper {
         }
         return Asked(
             kind: .elicitation(server: named.isEmpty ? unnamedServer : named, message: elicitation.message, form: form, url: form?.url),
-            readable: form != nil && !named.isEmpty && named == elicitation.serverName, turnId: elicitation.turnId)
+            readable: form != nil && !named.isEmpty && named == elicitation.serverName && !ApprovalBroker.hidesText(elicitation.message),
+            turnId: elicitation.turnId)
     }
 
     /// An MCP tool call as `mcp__<server>__<tool>`.
@@ -264,7 +267,9 @@ extension CodexEventMapper {
         let input: JSONValue = .object(["message": .string(message), "arguments": WireField.value(elicitation.meta, "tool_params") ?? .object([:])])
         return Asked(
             kind: .tool(name: "\(mcpPrefix)\(shown[0])__\(shown[1])", input: input),
-            readable: exact && isWhole && fields == 0 && elicitation.mode == "form" && elicitation.url == nil, alwaysEscalate: true,
+            readable: exact && isWhole && !ApprovalBroker.hidesText(elicitation.message) && fields == 0
+                && elicitation.mode == "form" && elicitation.url == nil,
+            alwaysEscalate: true,
             turnId: elicitation.turnId)
     }
 
@@ -273,7 +278,9 @@ extension CodexEventMapper {
     private static func asked(_ input: CodexUserInputRequest, sent: JSONValue?) -> Asked {
         let prompt = questionPrompt(input.questions, sent: sent)
         return Asked(
-            kind: .question(prompt, raw: .object(["questions": sent].compactMapValues { $0 })), readable: prompt != nil,
+            kind: .question(prompt, raw: .object(["questions": sent].compactMapValues { $0 })),
+            // Text that hides something would be shown cleaned: less than Codex asked.
+            readable: prompt != nil && !ApprovalBroker.hidesText(sent ?? .null),
             toolUseId: itemId(input.itemId), turnId: input.turnId)
     }
 

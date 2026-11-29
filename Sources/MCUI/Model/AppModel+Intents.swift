@@ -64,7 +64,7 @@ extension AppModel {
         else { return }
         // A dangerous approval is signed with the approval key (W4-SEC2): the Enclave's
         // Touch ID prompt is the authentication, and the host checks the proof.
-        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record) {
+        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record, scope: extras.scope) {
             guard !isQueueing else {
                 showToast(.error, Self.reconnectToApproveMessage)
                 return

@@ -106,7 +106,8 @@ A session name is checked by `SessionTitle.check`: at most 60 characters, no con
 
 | File | Responsibility |
 |---|---|
-| `Engine/HostEngine+Approvals.swift` | An agent's request to a rule's answer or a pending decision (`approvalArrived`); `decide`, `answerQuestion`, delivery, expiry, `interruptTurn`; what an older client may approve (`notesRefusal`) |
+| `Engine/HostEngine+Approvals.swift` | An agent's request to a rule's answer or a pending decision (`approvalArrived`), denials of what cannot be held or recorded, and notices in the conversation (`note`) |
+| `Engine/HostEngine+Deciding.swift` | `decide`, `answerQuestion`, delivery, expiry, `interruptTurn`; what a client that does not draw notes may approve (`notesRefusal`) |
 | `Engine/HostEngine+Notify.swift` | Phone pushes that carry no buttons (`notify`, `notifyAlways`) |
 | `Engine/HostEngine+Trust.swift` | Trust questions and `answerTrustPrompt` |
 | `Engine/HostEngine+Presence.swift` | Which messages need a presence proof |

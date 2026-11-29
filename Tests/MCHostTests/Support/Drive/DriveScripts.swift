@@ -77,6 +77,9 @@ final class StubAgent: AgentSession, @unchecked Sendable {
         var answers: [ApprovalAnswer] = []
         var histories = 0
         var interrupts = 0
+        /// The digest each answer named, in order.
+        var digests: [String?] = []
+        var applied: [SessionSettingsChange] = []
     }
 
     static let stopped = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "")
@@ -87,12 +90,30 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     private var counted = Calls()
     private var answered: [String: [ApprovalAnswer]] = [:]
     private var gate: CheckedContinuation<Void, Never>?
+    private var answerGate: CheckedContinuation<Void, Never>?
+    private var interruptGate: CheckedContinuation<Void, Never>?
+
+    var isAnswering: Bool { lock.withLock { answerGate != nil } }
+    var isInterrupting: Bool { lock.withLock { interruptGate != nil } }
+
+    func releaseAnswer() {
+        lock.withLock { let waiting = answerGate; answerGate = nil; return waiting }?.resume()
+    }
+
+    func releaseInterrupt() {
+        lock.withLock { let waiting = interruptGate; interruptGate = nil; return waiting }?.resume()
+    }
     private var entered = false
 
     var startFailure: AgentFailure?
     var sendFailure: AgentFailure?
     var answerFailure: AgentFailure?
     var interruptFailure: AgentFailure?
+    var applyFailure: AgentFailure?
+    /// `answer` waits until `releaseAnswer()`.
+    var holdsAnswers = false
+    /// `interrupt` waits until `releaseInterrupt()`.
+    var holdsInterrupt = false
     /// What a failed `answer` asks again by itself.
     var resurfaces: ApprovalRequest?
     /// `nil`: the driver has no history.
@@ -145,11 +166,17 @@ final class StubAgent: AgentSession, @unchecked Sendable {
 
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
     func interrupt() async throws(AgentFailure) {
+        if holdsInterrupt {
+            await withCheckedContinuation { waiting in lock.withLock { interruptGate = waiting } }
+        }
         if let interruptFailure { throw interruptFailure }
         lock.withLock { counted.interrupts += 1 }
     }
 
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
+        if holdsAnswers {
+            await withCheckedContinuation { waiting in lock.withLock { answerGate = waiting } }
+        }
         if let answerFailure {
             // As a driver that puts the request back does, before the failure is reported.
             if let resurfaces { emit(.approval(resurfaces)) }
@@ -157,11 +184,15 @@ final class StubAgent: AgentSession, @unchecked Sendable {
         }
         lock.withLock {
             counted.answers.append(answer)
+            counted.digests.append(digest)
             answered[id.raw, default: []].append(answer)
         }
     }
 
-    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
+    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
+        if let applyFailure { throw applyFailure }
+        lock.withLock { counted.applied.append(change) }
+    }
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }
 

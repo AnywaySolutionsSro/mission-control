@@ -329,6 +329,31 @@ struct ApprovalScopeTests {
         #expect(signer.signed != [.approve(record)])
     }
 
+    /// "For this session" is always signed when this Mac has an approval key, even for a
+    /// request the rules merely do not cover: the host takes it from a laptop only with a
+    /// proof. The same request approved once is sent as it is.
+    @Test func approvingForTheSessionIsSignedEvenWhenTheRequestIsNotDangerous() async {
+        let base = ApprovalCardFixtures.scoped(1)
+        let ordinary = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName, headline: base.headline,
+            detail: base.detail, status: .pending, decidedBy: nil, reason: nil, createdAt: base.createdAt, decidedAt: nil,
+            ruleReason: "not covered by rules", offersSessionScope: true, notes: ["for the session: Bash(npm test:*)"])
+        let signer = FakePresenceSigner()
+        let model = ApprovalCardFixtures.model([ordinary], sent: sent)
+        model.presenceSigner = signer
+        #expect(!model.signsApproval(of: ordinary) && model.signsApproval(of: ordinary, scope: .session))
+        model.approveForSession(id: ordinary.id)
+        #expect(await until { !sent.all.isEmpty })
+        #expect(signer.signed == [.approve(ordinary, scope: .session)])
+        guard case .decide(_, .allow, nil, _?, .session?, nil, nil) = sent.all.first else {
+            Issue.record("not a signed session-wide allow: \(sent.all)")
+            return
+        }
+        // Without a key nothing is signed, and nothing claims to be.
+        signer.hasKey = false
+        #expect(!model.signsApproval(of: ordinary, scope: .session))
+    }
+
     @Test func aSignedPlanApprovalBindsItsModeSwitch() async {
         let signer = FakePresenceSigner()
         let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)

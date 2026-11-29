@@ -33,7 +33,8 @@ struct BrokerBox {
     ) -> ApprovalDisposition {
         let request = ApprovalRequest(
             id: AgentRequestID(raw: "f1"), kind: kind, toolUseId: "toolu_1", cwd: cwd,
-            offersSessionScope: offersSessionScope, alwaysEscalate: alwaysEscalate, readable: readable)
+            offersSessionScope: offersSessionScope, alwaysEscalate: alwaysEscalate, readable: readable,
+            sessionRule: offersSessionScope ? "Bash(make deploy)" : nil)
         return ApprovalBroker.dispose(
             request, session: session(agent: agent, mode: mode), checkout: URL(fileURLWithPath: root), rules: rules)
     }
@@ -292,11 +293,12 @@ struct ApprovalBrokerTests {
 
     // MARK: Bypass
 
-    @Test func codexBypassAllowsMcpToolsButNotPermissionEscalations() {
+    /// No mode answers for the user: a bypass session's MCP tool is asked like any other
+    /// request the rules do not cover, and never allowed under a "bypass" rule.
+    @Test func noModeAllowsAnMcpToolOrAPermissionEscalation() {
         defer { box.remove() }
-        #expect(box.dispose(.tool(name: "mcp__node_repl__js", input: .object([:])), agent: .codex, mode: .bypass)
-            == .answer(BrokerFixtures.once, rule: "bypass-mode"))
-        #expect(ApprovalBroker.bypassRule == "bypass-mode")
+        let tool = box.asked(.tool(name: "mcp__node_repl__js", input: .object([:])), agent: .codex, mode: .bypass)
+        #expect(tool?.ruleReason == HostEngine.undecidedReason)
         let draft = box.asked(.tool(name: "permissions", input: .object([:])), agent: .codex, mode: .bypass, alwaysEscalate: true)
         #expect(draft?.ruleReason == ApprovalBroker.escalationReason)
         // Not even an MCP name, a rule's allow or a session offer gets past "always escalate".

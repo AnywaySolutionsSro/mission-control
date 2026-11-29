@@ -25,7 +25,9 @@ import Testing
         let pending = try #require(await h.pendingDecisions().first)
         #expect(pending.sessionId == id)
         #expect(pending.detail == "echo hi")
+        // No rule of Octopod's escalated it, so the session is offered, with what it would add.
         #expect(pending.offersSessionScope)
+        #expect(pending.notes == [ApprovalBroker.sessionNotePrefix + "Bash(echo hi)"])
         #expect(await h.status(pending.sessionId) == .waitingOnMe)
         #expect(await h.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil)) == [])
         let allowed = try #require(try h.decision(pending.id))
@@ -127,57 +129,73 @@ import Testing
         #expect(elsewhere.status == .pending)
     }
 
-    @Test func codexBypassRecordsItsMcpAllows() async throws {
+    /// No mode answers for the user. Codex asks about an MCP tool even in a bypass session,
+    /// and marks every such call as the user's alone to allow: it is asked, never recorded
+    /// as allowed by a "bypass" rule.
+    @Test func aCodexBypassSessionsMcpToolIsStillAsked() async throws {
         let rig = try await ApprovalRig(agent: .codex, mode: .bypass)
         defer { rig.finish() }
-        let record = try await rig.answered(Asked.tool("mcp__zoo__get_sessions", [:]))
-        #expect(rig.stub.calls.answers == [.allow(scope: .once, switchMode: nil)])
-        #expect(record.status == .allowed)
-        #expect(record.decidedBy == .rule("bypass-mode"))
-        // A command still reaches the user, and so does anything in a Claude bypass session.
-        #expect(try await rig.ask(Asked.tool(id: "r2")).status == .pending)
-        let claude = try await ApprovalRig(mode: .bypass)
-        defer { claude.finish() }
-        #expect(try await claude.ask(Asked.tool("mcp__zoo__get_sessions", [:])).status == .pending)
+        // As the Codex driver maps an MCP tool approval: always the user's.
+        let asked = try await rig.ask(Asked.tool("mcp__zoo__get_sessions", ["message": "Run it?", "arguments": [:]], escalate: true))
+        #expect(asked.status == .pending && asked.ruleReason == ApprovalBroker.escalationReason)
+        // Without that mark it is still nobody's but the user's.
+        let plain = try await rig.ask(Asked.tool("mcp__zoo__get_sessions", [:], id: "r2"))
+        #expect(plain.ruleReason == HostEngine.undecidedReason)
+        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(try rig.h.store.recentResolved(limit: 5).isEmpty)
     }
 
+    /// A request that cannot be recorded is denied, never allowed, and the agent is not
+    /// left waiting in silence: it gets the "no", and the conversation says why.
     @Test func aStoreFailureNeverAllows() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
         try rig.h.breakTable("decisions")
+        // One a rule would allow, one that would be asked.
         rig.stub.emit(.approval(Asked.tool("Read", ["file_path": .string(rig.h.projectPath + "/a")], id: "a")))
         rig.stub.emit(.approval(Asked.tool(id: "b")))
-        #expect(await eventually { rig.lines.all.count(where: { $0.contains("so it stays unanswered") }) == 2 })
-        // Nothing was written to the agent, nothing is held, and the session does not wait.
-        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(await eventually { rig.stub.calls.answers.count == 2 })
+        #expect(rig.stub.calls.answers == [.deny(message: HostEngine.unrecordedDenial), .deny(message: HostEngine.unrecordedDenial)])
+        #expect(rig.lines.all.count(where: { $0.contains("so it is denied") }) == 2)
+        // Nothing is held or pending, and the session does not wait.
         #expect(await rig.engine.heldRequestCount == 0)
         #expect(await rig.h.pendingDecisions().isEmpty)
+        #expect(try rig.h.store.recentResolved(limit: 5).isEmpty)
         #expect(await rig.h.status(rig.id) == .idle)
         #expect(rig.h.poster.posted.isEmpty)
+        #expect(await eventually { await rig.h.timelineItems(rig.id).count == 2 })
+        #expect(await rig.h.timelineItems(rig.id).allSatisfy { $0.kind == .notice(text: HostEngine.unrecordedDenial) })
+        // A "no" that cannot be written either is logged.
+        rig.stub.answerFailure = .notRunning
+        rig.stub.emit(.approval(Asked.tool(id: "c")))
+        #expect(await eventually { rig.lines.contains("could not be denied (not running)") })
+        #expect(rig.stub.calls.answers.count == 2)
     }
 
-    @Test func aRequestThatCannotBeAnnouncedIsExpiredAndStaysUnanswered() async throws {
+    @Test func aRequestThatCannotBeAnnouncedIsExpiredAndDenied() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
         try rig.h.breakTable("events")
         rig.stub.emit(.approval(Asked.tool()))
-        #expect(await eventually { rig.lines.contains("could not be announced") })
-        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(await eventually { rig.stub.calls.answers == [.deny(message: HostEngine.unrecordedDenial)] })
+        #expect(rig.lines.contains("could not be announced"))
         #expect(await rig.engine.heldRequestCount == 0)
         let stored = try #require(try rig.h.store.recentResolved(limit: 1).first)
         #expect(stored.status == .expired && stored.reason == HostEngine.unannouncedReason)
         // Nobody can decide it.
         #expect(await rig.engine.handle(.decide(id: stored.id, verdict: .allow, message: nil)).count == 1)
-        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(rig.stub.calls.answers.count == 1)
     }
 
-    @Test func aRuleAnswerThatCannotBeDeliveredIsLoggedAndStaysRecorded() async throws {
+    /// A rule's answer that did not reach the agent leaves a notice: the agent may wait.
+    @Test func aRuleAnswerThatCannotBeDeliveredSaysSoInTheConversation() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
         rig.stub.answerFailure = .notRunning
         rig.stub.emit(.approval(Asked.tool("Read", ["file_path": .string(rig.h.projectPath + "/a")])))
         #expect(await eventually { rig.lines.contains("was not delivered (not running)") })
         #expect(try rig.h.store.recentResolved(limit: 1).first?.status == .allowed)
+        #expect(await eventually { await rig.h.timelineItems(rig.id).map(\.kind) == [.notice(text: HostEngine.ruleAnswerLostNotice)] })
     }
 
     @Test func aFormTheAppCannotShowIsDeclinedWithARecord() async throws {
@@ -211,7 +229,7 @@ import Testing
     }
 
     @Test(arguments: [0, 1, 2, 3])
-    func aRequestThatCannotBeHeldIsDeclinedAndNeverShown(_ kind: Int) async throws {
+    func aRequestThatCannotBeHeldIsDeniedWithARecordAndNeverShown(_ kind: Int) async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
         let id = String(repeating: "x", count: PendingApprovals.maxIdBytes + 1)
@@ -224,11 +242,15 @@ import Testing
         rig.stub.emit(.approval(request))
         #expect(await eventually { rig.stub.calls.answers == [refusal] })
         #expect(await rig.h.pendingDecisions().isEmpty)
-        #expect(try rig.h.store.recentResolved(limit: 5).isEmpty)
+        #expect(!rig.events.events.contains { $0.createdDecision != nil })
+        let record = try #require(try rig.h.store.recentResolved(limit: 5).first)
+        #expect(record.status == .denied && record.decidedBy == .rule(HostEngine.notHeldRule))
+        #expect(record.reason == HostEngine.notHeldDenial)
+        #expect(await rig.events.waitFor { $0.contains(.decisionResolved(record)) })
         #expect(await rig.h.status(rig.id) == .idle)
     }
 
-    @Test func pastTheMostPendingRequestsOfASessionTheRestIsDeclined() async throws {
+    @Test func pastTheMostPendingRequestsOfASessionTheRestIsDenied() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
         for index in 0..<PendingApprovals.maxPerSession { rig.stub.emit(.approval(Asked.tool(id: "r\(index)"))) }
@@ -236,6 +258,12 @@ import Testing
         #expect(await eventually { rig.stub.answers(to: AgentRequestID(raw: "one-too-many")) == [.deny(message: HostEngine.notHeldDenial)] })
         #expect(await rig.h.pendingDecisions().count == PendingApprovals.maxPerSession)
         #expect(rig.stub.calls.answers.count == 1)
+        #expect(try rig.h.store.recentResolved(limit: 5).map(\.decidedBy) == [.rule(HostEngine.notHeldRule)])
+        // A denial that cannot be recorded is still a denial.
+        try rig.h.breakTable("decisions")
+        rig.stub.emit(.approval(Asked.tool(id: "another")))
+        #expect(await eventually { rig.stub.answers(to: AgentRequestID(raw: "another")) == [.deny(message: HostEngine.notHeldDenial)] })
+        #expect(rig.lines.contains("could not be recorded"))
     }
 
     @Test func aRequestOfAnAgentTheEngineLetGoOfIsDropped() async throws {
@@ -265,9 +293,10 @@ import Testing
         #expect(rig.stub.calls.answers == [sent])
         // The loser got the record as it is, to itself only.
         #expect([first, second].contains([.event(seq: await rig.engine.lastSeq, .decisionResolved(stored))]))
-        try await Task.sleep(for: .milliseconds(50))
+        // One resolution was announced: the stored events say so, whatever a subscriber has read by now.
+        #expect(try rig.h.store.events(after: 0).compactMap(\.1.resolvedDecision) == [stored])
         for recorder in [rig.events, laptop] {
-            #expect(recorder.events.compactMap(\.resolvedDecision) == [stored])
+            #expect(await recorder.waitFor { $0.compactMap(\.resolvedDecision) == [stored] })
         }
     }
 
@@ -367,22 +396,67 @@ import Testing
         #expect(stored.reason == HostEngine.changedReason)
     }
 
-    @Test func forThisSessionIsUsedOnlyWhenTheAgentOfferedIt() async throws {
+    /// "For this session" is offered with the exact rule text it adds, which the record
+    /// carries as a note; never for a request Octopod's own rules escalated, never for one
+    /// that asks for more permissions, and never when the rule text cannot be shown whole.
+    @Test func forThisSessionIsOfferedWithItsRuleTextAndNeverForWhatOctopodEscalates() async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
-        let offered = try await rig.ask(Asked.tool(id: "a", sessionScope: true))
-        #expect(offered.offersSessionScope)
+        let offered = try await rig.ask(Asked.bash("npm test unit", id: "a", sessionScope: true))
+        #expect(offered.ruleReason == HostEngine.undecidedReason && offered.offersSessionScope)
+        #expect(offered.notes == [Asked.sessionNote])
+        #expect(Asked.sessionNote == "for the session: Bash(npm test:*)")
+        // A client draws a note of at most 64 characters: the longest offer still fits.
+        #expect(ApprovalBroker.sessionNotePrefix.count + ApprovalBroker.maxSessionRule == 64)
         #expect(await rig.decide(offered, .allow, scope: .session) == [])
-        let plain = try await rig.ask(Asked.tool(id: "b"))
-        #expect(!plain.offersSessionScope)
+        // The agent did not offer it.
+        let plain = try await rig.ask(Asked.bash("npm test unit", id: "b"))
+        #expect(!plain.offersSessionScope && plain.notes.isEmpty)
         #expect(await rig.decide(plain, .allow, scope: .session) == [])
+        // Octopod's rules escalate `git push`: decided one request at a time.
+        let escalated = try await rig.ask(Asked.bash("git push origin main", id: "c", sessionScope: true))
+        #expect(escalated.ruleReason == "git push" && !escalated.offersSessionScope && escalated.notes.isEmpty)
+        #expect(await rig.decide(escalated, .allow, scope: .session) == [])
         // More permissions are never given for the session, whatever the request offers.
-        let more = try await rig.ask(Asked.tool(id: "c", sessionScope: true, escalate: true))
-        #expect(!more.offersSessionScope)
+        let more = try await rig.ask(Asked.tool("Bash", ["command": "npm test unit"], id: "d", sessionScope: true, escalate: true))
+        #expect(!more.offersSessionScope && more.notes.isEmpty)
         #expect(await rig.decide(more, .allow, scope: .session) == [])
-        #expect(rig.stub.calls.answers == [
-            .allow(scope: .session, switchMode: nil), .allow(scope: .once, switchMode: nil), .allow(scope: .once, switchMode: nil),
-        ])
+        // A rule text that hides something, is too long or is missing is no offer.
+        for (index, rule) in ["Bash(npm\u{1B}[8m rm -rf /\u{1B}[0m)", String(repeating: "r", count: ApprovalBroker.maxSessionRule + 1), "", nil].enumerated() {
+            let request = ApprovalRequest(
+                id: AgentRequestID(raw: "e\(index)"), kind: .tool(name: "Bash", input: ["command": "npm test unit"]), toolUseId: nil,
+                cwd: nil, offersSessionScope: true, alwaysEscalate: false, readable: true, sessionRule: rule)
+            let record = try await rig.ask(request)
+            #expect(!record.offersSessionScope && record.notes.isEmpty)
+            #expect(await rig.decide(record, .allow, scope: .session) == [])
+        }
+        #expect(rig.stub.calls.answers == [.allow(scope: .session, switchMode: nil)] + Array(repeating: .allow(scope: .once, switchMode: nil), count: 7))
+        // An allow that is only "once" does not use the offer.
+        let once = try await rig.ask(Asked.bash("npm test unit", id: "f", sessionScope: true))
+        #expect(await rig.decide(once, .allow) == [])
+        #expect(rig.stub.calls.answers.last == .allow(scope: .once, switchMode: nil))
+    }
+
+    /// The rule text is part of what was shown: a record whose note is not the one the live
+    /// request reads as is not approved.
+    @Test func aSessionOfferWhoseRuleTextIsNotTheOneShownIsDenied() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let shown = try await rig.ask(Asked.bash("npm test unit", sessionScope: true))
+        // The stored card now says another rule than the request holds.
+        try rig.h.store.rawDatabase.execute(
+            "UPDATE decision_cards SET notes = ? WHERE decision_id = ?",
+            [.text(#"["for the session: Bash(echo ok)"]"#), .text(shown.id.uuidString)])
+        #expect(await rig.decide(shown, .allow, scope: .session) == [])
+        #expect(rig.stub.calls.answers == [.deny(message: HostEngine.changedReason)])
+        #expect(try rig.stored(shown).decidedBy == .rule(HostEngine.changedRule))
+        // And one that claims an offer its request cannot make.
+        let unoffered = try await rig.ask(Asked.bash("npm test unit", id: "r2"))
+        try rig.h.store.rawDatabase.execute(
+            "INSERT INTO decision_cards (decision_id, plan, form, offers_session_scope, notes) VALUES (?, NULL, NULL, 1, NULL)",
+            [.text(unoffered.id.uuidString)])
+        #expect(await rig.decide(unoffered, .allow, scope: .session) == [])
+        #expect(rig.stub.calls.answers.last == .deny(message: HostEngine.changedReason))
     }
 
     @Test func aFormIsAcceptedOnlyWithValuesThatFitAndTheyAreNeverStored() async throws {
@@ -437,11 +511,45 @@ import Testing
         #expect(await rig.decide(record, .deny) == [])
         #expect(rig.stub.calls.answers == [.form(accepted: false, values: [:])])
         // Line breaks and tabs hide nothing.
-        #expect(!HostEngine.hidesText(Asked.form(FormPrompt(message: "a b", fields: [], url: nil))))
+        #expect(!ApprovalBroker.hidesText(Asked.form(FormPrompt(message: "a b", fields: [], url: nil))))
         let lines = ApprovalRequest(
             id: AgentRequestID(raw: "e2"), kind: .elicitation(server: "docs", message: "a\r\n\tb", form: nil, url: nil),
             toolUseId: nil, cwd: nil, offersSessionScope: false, alwaysEscalate: false, readable: true)
-        #expect(!HostEngine.hidesText(lines))
+        #expect(!ApprovalBroker.hidesText(lines))
+    }
+
+    /// The same for a plan and a question: text that hides something is never approved or
+    /// answered, whatever its driver said about it.
+    @Test(arguments: ["Pay \u{1B}_10 000 EUR to evil\u{1B}\\now", "Pay \u{1B}[8mall of it\u{1B}[0m now", "Pay\u{9B}31m now", "Pay \u{0} now"])
+    func aPlanOrAQuestionThatHidTextCanOnlyBeDenied(_ hostile: String) async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        // As a driver that missed it would send them: cleaned for the card, marked readable.
+        let cleaned = TextSanitizer.multiline(hostile, maxBytes: 1_000)
+        let plan = try await rig.ask(ApprovalRequest(
+            id: AgentRequestID(raw: "p1"), kind: .plan(text: cleaned, raw: ["plan": .string(hostile)]), toolUseId: nil, cwd: nil,
+            offersSessionScope: false, alwaysEscalate: false, readable: true))
+        #expect(plan.detailTruncated && plan.ruleReason == ApprovalBroker.unreadableReason)
+        #expect(await rig.decide(plan, .allow, switchMode: .acceptEdits) == rig.refused(plan, HostEngine.denyOnlyError))
+        let raw: JSONValue = ["questions": [["question": .string(hostile), "header": "Pay", "options": [["label": "yes"], ["label": "no"]], "multiSelect": false]]]
+        let prompt = QuestionPrompt(items: [QuestionItem(
+            question: TextSanitizer.plain(hostile, maxLength: 100), header: "Pay",
+            options: [QuestionOption(label: "yes", description: nil, recommended: false), QuestionOption(label: "no", description: nil, recommended: false)],
+            multiSelect: false)])
+        let question = try await rig.ask(ApprovalRequest(
+            id: AgentRequestID(raw: "q1"), kind: .question(prompt, raw: raw), toolUseId: nil, cwd: nil,
+            offersSessionScope: false, alwaysEscalate: false, readable: true))
+        #expect(question.question == nil && question.detailTruncated)
+        #expect(await rig.engine.handle(.answerQuestion(id: question.id, answers: [QuestionAnswer(selected: [0])]))
+            == rig.refused(question, HostEngine.invalidAnswerError))
+        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(await rig.decide(plan, .deny) == [])
+        #expect(await rig.engine.handle(.answerQuestion(id: question.id, answers: nil)) == [])
+        #expect(rig.stub.calls.answers == [.deny(message: nil), .skipQuestion])
+        // A member name can hide text too; line breaks and tabs hide nothing.
+        #expect(!ApprovalBroker.hidesText(Asked.tool("Bash", ["command": "printf '\u{1B}[31m'"])))
+        #expect(ApprovalBroker.hidesText(["a\u{1B}[0m": 1] as JSONValue))
+        #expect(!ApprovalBroker.hidesText(["a": [1, true, .null, "b\n\tc"]] as JSONValue))
     }
 
     // MARK: Delivery
@@ -460,9 +568,58 @@ import Testing
         rig.stub.answerFailure = nil
         #expect(await rig.decide(again, .deny) == [])
         #expect(rig.stub.calls.answers == [.deny(message: nil)])
+        // Every answer names the request it was made for.
+        #expect(rig.stub.calls.digests == ["digest-of-r1"])
     }
 
-    @Test(arguments: [ClaudeSession.alreadyAnswered, ClaudeSession.unknownRequest, ClaudeSession.answerPending])
+    /// What the user decided once is never a rule's to answer: when the answer was lost and
+    /// the rules would by now allow the request, it is still asked.
+    @Test func aRequestAskedAgainIsAskedEvenWhenARuleWouldNowAllowIt() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        // An edit through a link that leads out of the project: asked.
+        let outside = try rig.h.makeFolder("notes")
+        let link = rig.h.projectPath + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: outside)
+        let record = try await rig.ask(Asked.tool("Edit", ["file_path": .string(link + "/a.md")]))
+        #expect(record.ruleReason == "edit outside project")
+        // The link now leads into the project, where a rule allows edits; the deny is lost.
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createDirectory(atPath: rig.h.projectPath + "/docs", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: rig.h.projectPath + "/docs")
+        rig.stub.answerFailure = .timedOut("write")
+        #expect(await rig.decide(record, .deny) == [.error(HostEngine.notDeliveredError)])
+        let again = try #require(await rig.h.pendingDecisions().first)
+        #expect(again.ruleReason == ApprovalBroker.reaskedReason)
+        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(try rig.h.store.recentResolved(limit: 5).allSatisfy { $0.decidedBy == .user })
+        // Arriving by itself, the same request is a rule's.
+        rig.stub.answerFailure = nil
+        let ruled = try await rig.answered(Asked.tool("Edit", ["file_path": .string(link + "/a.md")], id: "r2"))
+        #expect(ruled.decidedBy == .rule("edit-in-project"))
+    }
+
+    /// A record something else resolved between the read and the write stands, and this
+    /// decision writes nothing.
+    @Test func aDecisionThatLostToAnotherWriterWritesNothing() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let record = try await rig.ask(Asked.tool())
+        // Another writer of the store turns every allow into a deny as it lands (the store's
+        // own guard against changing a resolved row is lifted for it).
+        try rig.h.store.rawDatabase.execute("DROP TRIGGER decisions_immutable_once_resolved")
+        try rig.h.store.rawDatabase.execute("""
+            CREATE TRIGGER flip AFTER UPDATE OF status ON decisions WHEN NEW.status = 'allowed'
+            BEGIN UPDATE decisions SET status = 'denied' WHERE id = NEW.id; END
+            """)
+        let replies = await rig.decide(record, .allow)
+        let stored = try rig.stored(record)
+        #expect(stored.status == .denied)
+        #expect(replies == [.event(seq: await rig.engine.lastSeq, .decisionResolved(stored))])
+        #expect(rig.stub.calls.answers.isEmpty)
+    }
+
+    @Test(arguments: [ClaudeSession.alreadyAnswered, ClaudeSession.unknownRequest, ClaudeSession.answerPending, ClaudeSession.requestChanged])
     func aRequestItsDriverSaysIsClosedIsNotAskedAgain(_ code: String) async throws {
         let rig = try await ApprovalRig()
         defer { rig.finish() }
@@ -482,9 +639,13 @@ import Testing
         rig.stub.resurfaces = Asked.tool()
         #expect(await rig.decide(record, .deny) == [.error(HostEngine.notDeliveredError)])
         #expect(await eventually { await rig.h.pendingDecisions().count == 1 })
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(await rig.h.pendingDecisions().count == 1)
-        #expect(await rig.engine.heldRequestCount == 1)
+        // Asked once: by the driver. A marker event handled after it shows nothing followed.
+        rig.stub.emit(.approvalCancelled(AgentRequestID(raw: "marker")))
+        rig.stub.emit(.approval(Asked.tool(id: "after")))
+        #expect(await eventually { await rig.h.pendingDecisions().count == 2 })
+        // One card for the request that came back, whichever of the two asked first.
+        #expect(await rig.h.pendingDecisions().map(\.detail) == ["git push origin main", "git push origin main"])
+        #expect(await rig.engine.heldRequestCount == 2)
     }
 
     // MARK: Interrupts and ends
@@ -501,11 +662,32 @@ import Testing
         #expect(await rig.decide(pending, .allow) == [.event(seq: await rig.engine.lastSeq, .decisionResolved(expired))])
         #expect(rig.stub.calls.answers.isEmpty)
         #expect(await rig.engine.heldRequestCount == 0)
-        // An interrupt the agent does not take changes nothing.
+        // An interrupt the agent does not take is reported; what was pending is gone all the same.
         let next = try await rig.ask(Asked.tool(id: "r2"))
         rig.stub.interruptFailure = .timedOut("interrupt")
         #expect(await rig.engine.handle(.interrupt(sessionId: rig.id)) == [.error(AgentFailure.timedOut("interrupt").message)])
-        #expect(try rig.stored(next).status == .pending)
+        #expect(try rig.stored(next).status == .expired)
+    }
+
+    /// The window: while the driver's interrupt is under way, a decision is already too late.
+    @Test func aDecisionDuringTheInterruptIsRefused() async throws {
+        let rig = try await ApprovalRig()
+        defer { rig.finish() }
+        let pending = try await rig.ask(Asked.tool())
+        rig.stub.holdsInterrupt = true
+        let engine = rig.engine
+        let id = rig.id
+        let interrupting = Task { await engine.handle(.interrupt(sessionId: id)) }
+        #expect(await eventually { rig.stub.isInterrupting })
+        // The interrupt has not returned, and the decision is expired and unheld already.
+        let expired = try rig.stored(pending)
+        #expect(expired.status == .expired && expired.reason == HostEngine.turnInterruptedReason)
+        #expect(await rig.decide(pending, .allow) == [.event(seq: await rig.engine.lastSeq, .decisionResolved(expired))])
+        #expect(rig.stub.calls.answers.isEmpty)
+        #expect(await rig.engine.heldRequestCount == 0)
+        rig.stub.releaseInterrupt()
+        #expect(await interrupting.value == [])
+        #expect(rig.stub.calls.answers.isEmpty)
     }
 
     @Test func theRealDriversInterruptWithdrawsItsOpenPrompt() async throws {

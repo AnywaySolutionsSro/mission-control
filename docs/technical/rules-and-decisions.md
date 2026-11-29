@@ -3,7 +3,7 @@
 An agent asks before it uses a tool. The host answers from deterministic rules where it can. Everything else becomes a pending decision that waits for the user.
 
 - The rules live in `Sources/MCCore/`. They have no I/O beyond `stat` and reading a gitfile.
-- The decision flow lives in `Sources/MCHost/Engine/HostEngine+Approvals.swift` (arrival, deciding, delivery), `HostEngine+Messages.swift` (dispatch) and `HostEngine+Phone.swift`.
+- The decision flow lives in `Sources/MCHost/Engine/HostEngine+Approvals.swift` (arrival), `HostEngine+Deciding.swift` (deciding, delivery, expiry), `HostEngine+Messages.swift` (dispatch) and `HostEngine+Phone.swift`.
 - What a request becomes, and what a resolved decision sends back, is decided by `ApprovalBroker` (`Sources/MCHost/Drive/ApprovalBroker.swift`), which is pure. See [session-engine-structured.md](session-engine-structured.md#approval-broker).
 
 A request reaches the host only through an agent's own protocol: an `AgentEvent.approval` of the session's live driver. The hook relay answers nothing any more: a permission hook gets no verdict (`HostEngine.handleHook`).
@@ -139,7 +139,7 @@ The same file-identity rules guard other features:
 | `bypass` | `--permission-mode bypassPermissions` | `--ask-for-approval never` |
 
 - Codex always runs with `--sandbox workspace-write`. No mode leaves the sandbox.
-- A Codex session in `bypass` still asks about MCP tools its config does not pre-approve. The host allows those under the rule name `bypass-mode` (`ApprovalBroker.bypassAllows`).
+- A Codex session in `bypass` still asks about each MCP tool call. Codex marks every such call as the user's alone to allow, and it reaches the user: no mode answers for the user.
 - A Claude session in `bypass` still asks about its protected folders. Those requests go through the rules and reach the user.
 
 ## The decision flow
@@ -148,13 +148,13 @@ The same file-identity rules guard other features:
 
 ### Answered at once
 
-A rule's allow, a Codex bypass session's MCP tool (`bypass-mode`) and a form the app cannot show (declined, `form not supported`) need nobody (`answerAtOnce`).
+A rule's allow and a form the app cannot show (declined, `form not supported`) need nobody (`answerAtOnce`).
 
 1. The record is built from `ApprovalBroker.shown` and stored: `allowed` only when the answer is an allow, `denied` for any other answer, `decidedBy: .rule(name)`.
 2. `decisionResolved` is emitted. It shows in "Decided for you".
 3. The answer is written with `AgentSession.answer`.
 
-If the record cannot be stored, nothing is written: the agent waits, and the turn's end or an interrupt ends the request. An answer that cannot be written is logged.
+If the record cannot be stored, the request is denied (`Octopod could not record this request, so it was denied.`) and the conversation gets a notice saying so. An answer that cannot be written is logged and leaves a notice too (`HostEngine.ruleAnswerLostNotice`): the agent may still wait. Notices are timeline items with ids starting `octopod-approval-` (`HostEngine.note`).
 
 A rule never allows under a request id the user is deciding (`PendingApprovals.holds`). The card shown under that id expires with `cancelled: the agent asked again`, and what the agent asks under it now is denied and recorded under the rule name `request-id-reused`.
 
@@ -164,11 +164,11 @@ Everything else becomes a pending decision (`ask`).
 
 1. **Hold.** `PendingApprovals.add` holds the request under a new decision id. Only a held request is ever shown.
    - `.replaced`: the agent used the request id again. The earlier decision expires (`cancelled: the agent asked again`).
-   - `.full` (64 pending in the session) or `.invalid` (an id that is empty or over 128 bytes): the request is declined (`decline`) and never shown.
-2. **Record.** A `DecisionRecord` is built from the broker's `DecisionDraft`: headline (at most 120 characters), detail (cut to 16 384 bytes, `Headline.maxDetailBytes`), `notes`, `ruleReason`, and the question, plan or form. A request the user cannot see in full (`DecisionDraft.denyOnly`) is stored with `detailTruncated`, so no client offers Approve for it. The record's `requestId` is its own id: the agents' request ids repeat across sessions. A form whose server message holds a control character other than a line break or a tab is stored deny-only and without its fields (`HostEngine.hidesText`): cleaning drops a complete escape sequence together with the text inside it and does not report a cut, so the form would show less than the server sent.
+   - `.full` (64 pending in the session) or `.invalid` (an id that is empty or over 128 bytes): the request is denied and never shown as decidable. It is recorded as denied under the rule name `request-not-held` (`declineUnheld`).
+2. **Record.** A `DecisionRecord` is built from the broker's `DecisionDraft`: headline (at most 120 characters), detail (cut to 16 384 bytes, `Headline.maxDetailBytes`), `notes`, `ruleReason`, and the question, plan or form. A request the user cannot see in full (`DecisionDraft.denyOnly`) is stored with `detailTruncated`, so no client offers Approve for it. The record's `requestId` is its own id: the agents' request ids repeat across sessions. A plan, a question or a form whose text holds a control character other than a line break or a tab is deny-only (`ApprovalBroker.hidesText`): cleaning drops a complete escape sequence together with the text inside it and does not report a cut, so the card would show less than was sent.
 3. **Announce.** `decisionCreated` is emitted, the session becomes `waitingOnMe`, and the phone is told (`notifyPhone`).
 
-If the record cannot be stored or announced, the request is no longer held and stays unanswered. A record that was stored but not announced expires with `host could not announce the decision`: nobody may decide what no client saw.
+If the record cannot be stored or announced, the request is no longer held and is denied, with a notice in the conversation. A record that was stored but not announced expires with `host could not announce the decision`: nobody may decide what no client saw.
 
 `ruleReason` is the escalate reason, `not covered by rules` (`HostEngine.undecidedReason`), `asks to run outside the sandbox`, `asks for more permissions`, `a request the app cannot show in full`, `the plan needs your approval`, `an MCP server asks you`, or "Claude asks you" / "Codex asks you" for a question.
 
@@ -183,34 +183,34 @@ If the record cannot be stored or announced, the request is no longer held and s
    - An allow of a question needs answers (`answerQuestion`) that fit it (`QuestionPrompt.validated`).
    - An allow of a record marked `detailTruncated` is refused: it can only be denied.
    - An allow of a form with fields needs values. Missing values are refused, never read as an empty form.
-   - The live request is read again (`ApprovalBroker.shown`). It must still match the record's tool name, detail and notes. A request that changed since it was shown (a link on an edit's path now leads elsewhere) is **denied**: the record is stored as denied by the rule `changed-since-shown`, with a reason the user reads, and the agent gets a deny.
-   - `ApprovalBroker.answer` then gives the answer for the decision as it would be stored. It honours `scope: .session` only when the agent offered it, a mode switch only with a plan and never into `bypass`, and form values only when they fit the form's fields. No answer means the wish does not fit.
+   - The live request is read again (`ApprovalBroker.matches`). It must still match the record's tool name, detail and notes, the session note included when the record offered the session. A request that changed since it was shown (a link on an edit's path now leads elsewhere) is **denied**: the record is stored as denied by the rule `changed-since-shown`, with a reason the user reads, and the agent gets a deny.
+   - `ApprovalBroker.answer` then gives the answer for the decision as it would be stored. It honours `scope: .session` only when the card offered it with its rule text, a mode switch only with a plan and never into `bypass`, and form values only when they fit the form's fields. No answer means the wish does not fit.
 4. A wish that is refused leaves the decision pending and held. The reply is the error followed by the pending record (`decisionResolved` with status `pending`, for that client only), so its card comes back at once.
-5. Otherwise `Store.settle` stores the resolution, `decisionResolved` is emitted and the session's status is settled. Only then is the answer written (`deliver`). If the store fails, nothing is written and the decision stays pending and held.
+5. Otherwise `Store.settle` stores the resolution. If the stored record does not have the status this decision asked for (another writer resolved it first), that record is returned and nothing is written. Else `decisionResolved` is emitted and the session's status is settled, and only then is the answer written (`deliver`). If the store fails, nothing is written and the decision stays pending and held.
 
 The user's note is cleaned with `TextSanitizer.plain` and cut to 500 characters (`HostEngine.maxMessageLength`). A form's values and a question's answers are never part of it.
 
 ### Delivery
 
-`AgentSession.answer` writes the answer for the request id that was taken, in the session it was held for.
+`AgentSession.answer(_:digest:with:)` writes the answer for the request id that was taken, in the session it was held for, and names the request by its digest (`ApprovalRequest.digest`): Claude's is a digest of the request's line, Codex's a number counted per request shown. A driver refuses an answer whose digest is not the open request's (`refused("request changed")`), so an answer made for one request never reaches another the agent sent under the same id meanwhile.
 
-- A plan approved with `switchMode` moves the session's stored mode once the answer is written. The Claude driver sends `set_permission_mode` itself after the allow.
+- A plan approved with `switchMode` is allowed first. The engine then asks the agent for the mode (`AgentSession.apply(.mode)`), and moves the session's stored mode only when the agent took it. A switch that fails leaves a notice in the conversation (`HostEngine.modeSwitchFailedNotice`); the plan stays approved.
 - When the write fails, the client that decided gets `the answer did not reach the agent`. The resolved record never changes.
-- A driver's `refused("already answered")`, `refused("unknown request")` and `refused("answer pending")` mean the request is closed (`HostEngine.closedRequestCodes`): nothing more happens.
-- After any other failure the agent may still wait, so the request is asked again as a new decision, unless its driver already asked again (`PendingApprovals.holds`).
+- A driver's `refused("already answered")`, `refused("unknown request")`, `refused("answer pending")` and `refused("request changed")` mean the request is closed (`HostEngine.closedRequestCodes`): nothing more happens.
+- After any other failure the agent may still wait, so the request is asked again as a new decision, unless its driver already asked again (`PendingApprovals.holds`). It is always asked, never answered by a rule, even if a rule would by now allow it (`ApprovalBroker.dispose(mustAsk:)`, reason `asked again: your answer did not reach the agent`).
 
 ### What an older client may approve
 
-`HostEngine.notesRefusal` runs before a `decide` is handled. An allow of a record with `notes` is refused when the connection announced a protocol version below 3 (`HostEngine.notesProtocol`) in its `hello`, or sent no `hello` yet: such a client draws the detail without its notes, so its Approve would approve more than its user saw. `ControlServer` keeps the announced version on the connection's `ClientOutbox`. The decision stays pending and goes back to that client; it may still deny.
+`HostEngine.notesRefusal` runs before a `decide` is handled. An allow of a record with `notes` is refused unless the connection announced `ClientFeature.notesCards` in its `hello`: a client that does not draw notes shows the detail alone, so its Approve would approve more than its user saw. `ControlServer` keeps the announced features on the connection's `ClientOutbox`. The decision stays pending and goes back to that client; it may still deny.
 
-From a laptop, approving a request the rules escalated needs a presence proof, which also covers the approval's scope, mode switch and form values. A request that is merely `not covered by rules` does not. See [presence-and-phone.md](presence-and-phone.md).
+From a laptop, approving a request the rules escalated needs a presence proof, which also covers the approval's scope, mode switch and form values. So does any allow "for this session". A plain allow of a request that is merely `not covered by rules` does not. See [presence-and-phone.md](presence-and-phone.md).
 
 ### Expiry
 
 A pending decision expires, never silently allows:
 
 - the agent withdrew the request (`cancelled: the agent withdrew the request`) or asked again under its id;
-- the turn ended (`cancelled: the turn ended`) or the user interrupted it (`cancelled: the turn was interrupted`, `HostEngine.interruptTurn`: the driver's `interrupt()`, then everything pending of the session expires at once);
+- the turn ended (`cancelled: the turn ended`) or the user interrupted it (`cancelled: the turn was interrupted`, `HostEngine.interruptTurn`: everything pending of the session is let go of and expires first, then the driver's `interrupt()` is called, so a decision that arrives while the interrupt is under way finds nothing to answer);
 - the agent's process is gone (`cancelled: the agent is not running`);
 - its session ended or was retired (`HostEngine.expirePending`, `session ended`);
 - the host could not announce it;

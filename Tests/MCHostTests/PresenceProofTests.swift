@@ -21,8 +21,10 @@ struct LaptopKey {
 /// a connection that came through `mc-relay`, a sensitive request without a fresh proof
 /// from that line's approval key is refused, whoever holds the SSH key or the connection.
 @Suite(.timeLimit(.minutes(2))) struct PresenceProofTests {
+    /// A laptop's connection: a current client, which draws notes.
     private func remote(_ key: LaptopKey?) -> ClientOutbox {
         let outbox = ClientOutbox()
+        outbox.setFeatures(ClientFeature.current)
         outbox.setPresence(.remote(key: key?.raw))
         return outbox
     }
@@ -136,18 +138,32 @@ struct LaptopKey {
         }
         let invalid = ServerMessage.error(PresenceGate.Refusal.invalid.message)
         let session = try await h.start()
-        // Scope: a plain proof never widens to the session, nor the other way round.
-        let (tool, push) = try await pendingRequest(h, request: Asked.tool(id: "a", sessionScope: true), session: session)
-        #expect(await decide(push, try laptop.proof(.approve(push), at: h.clock.now), scope: .session) == invalid)
-        #expect(await decide(push, try laptop.proof(.approve(push, scope: .session), at: h.clock.now)) == invalid)
-        #expect(await decide(push, try laptop.proof(.approve(push, scope: .session), at: h.clock.now), scope: .session) == nil)
+        // Scope: an allow "for this session" needs a proof even for a request the rules
+        // merely do not cover, and the proof names the scope and the rule text it adds.
+        let (tool, test) = try await pendingRequest(h, request: Asked.bash("npm test unit", id: "a", sessionScope: true), session: session)
+        #expect(test.ruleReason == HostEngine.undecidedReason && test.notes == [Asked.sessionNote])
+        let missing = await h.engine.handle(.decide(id: test.id, verdict: .allow, message: nil, scope: .session), client: client).first
+        #expect(missing == .error(PresenceGate.Refusal.missing.message))
+        #expect(await decide(test, try laptop.proof(.approve(test), at: h.clock.now), scope: .session) == invalid)
+        // A proof made for the card without its rule text does not fit either.
+        let unnoted = DecisionRecord(
+            id: test.id, sessionId: test.sessionId, requestId: test.requestId, toolName: test.toolName, headline: test.headline,
+            detail: test.detail, status: .pending, decidedBy: nil, reason: nil, createdAt: test.createdAt, decidedAt: nil)
+        #expect(await decide(test, try laptop.proof(.approve(unnoted, scope: .session), at: h.clock.now), scope: .session) == invalid)
+        #expect(await decide(test, try laptop.proof(.approve(test, scope: .session), at: h.clock.now), scope: .session) == nil)
         #expect(await tool.value.answer == .allow(scope: .session, switchMode: nil))
+        // Allowed once, the same request needs no proof.
+        let (once, again) = try await pendingRequest(h, request: Asked.bash("npm test unit", id: "b", sessionScope: true), session: session)
+        #expect(await h.engine.handle(.decide(id: again.id, verdict: .allow, message: nil), client: client) == [])
+        #expect(await once.value.answer == .allow(scope: .once, switchMode: nil))
         // Mode: the proof names the mode the plan continues in.
         let (planned, plan) = try await pendingRequest(h, request: Asked.plan(), session: session)
         #expect(await decide(plan, try laptop.proof(.approve(plan), at: h.clock.now), switchMode: .acceptEdits) == invalid)
         #expect(await decide(plan, try laptop.proof(.approve(plan, switchMode: .rules), at: h.clock.now), switchMode: .acceptEdits) == invalid)
         #expect(await decide(plan, try laptop.proof(.approve(plan, switchMode: .acceptEdits), at: h.clock.now), switchMode: .acceptEdits) == nil)
-        #expect(await planned.value.answer == .allow(scope: .once, switchMode: .acceptEdits))
+        // The plan is allowed; the engine then asks the agent for the mode.
+        #expect(await planned.value.answer == .allow(scope: .once, switchMode: nil))
+        #expect(h.agents.agent(of: session)?.calls.applied == [.mode(.acceptEdits)])
         // Form values: signed as sent.
         let (filled, form) = try await pendingRequest(h, request: Asked.form(), session: session)
         let values: [String: JSONValue] = ["name": "Ada"]
@@ -183,8 +199,8 @@ struct LaptopKey {
             == [.error(HostEngine.structuredUnavailable)])
     }
 
-    /// A client that cannot draw a request's notes cannot approve it; one inside the host
-    /// (no connection) and one that announced the protocol can.
+    /// A client that does not announce that it draws a request's notes cannot approve it;
+    /// one inside the host (no connection) and one that announced `notesCards` can.
     @Test func approvingARequestWithNotesNeedsAClientThatShowsThem() async throws {
         let h = try EngineHarness(agents: StubPool())
         defer { h.cleanup() }
@@ -194,9 +210,9 @@ struct LaptopKey {
         let approve = ClientMessage.decide(id: record.id, verdict: .allow, message: nil)
         let back = ServerMessage.event(seq: await h.engine.lastSeq, .decisionResolved(record))
         let old = ClientOutbox()
-        #expect(old.protocolVersion == nil)
-        for version in [nil, 1, HostEngine.notesProtocol - 1] as [Int?] {
-            old.setProtocolVersion(version)
+        #expect(old.features.isEmpty)
+        for features in [[], [ClientFeature.structuredErrors]] as [Set<ClientFeature>] {
+            old.setFeatures(features)
             #expect(await h.engine.handle(approve, client: old) == [.error(HostEngine.notesNeedUpdate), back])
         }
         // Without notes the same client approves as before; and it may always deny.
@@ -206,7 +222,7 @@ struct LaptopKey {
         #expect(await h.engine.notesRefusal(.decide(id: record.id, verdict: .deny, message: nil), client: old) == nil)
         #expect(await h.engine.notesRefusal(approve, client: nil) == nil)
         #expect(await h.engine.notesRefusal(.listProjects, client: old) == nil)
-        old.setProtocolVersion(HostEngine.notesProtocol)
+        old.setFeatures([.notesCards])
         #expect(await h.engine.handle(approve, client: old) == [])
         #expect(await agent.value.verdict == .allow)
     }

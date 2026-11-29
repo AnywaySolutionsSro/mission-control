@@ -39,7 +39,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 
 | Request | Statement |
 |---|---|
-| `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)`, built by `PresenceStatement.approve(_:scope:form:switchMode:)` |
+| `decide` with `allow`, for a pending request the rules escalated, and any `decide` with `allow` and `scope: .session` | `approve(id:detailHash:)`, built by `PresenceStatement.approve(_:scope:form:switchMode:)`. The client signs both (`AppModel.signsApproval(of:scope:)`) |
 | `setSessionMode` to `bypass` | `setMode(sessionId:mode:)`, signed as `mode\|bypass\|<sha256 of the id>`. The client signs it after the user confirmed "Allow everything" (`AppModel.sendMode`); a declined prompt sends nothing and the chip goes back |
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
@@ -47,7 +47,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `addProjectSource` | `addSource(path:kind:depth:)` |
 | `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 
-These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
+These need no proof: a deny, a plain approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
 
 ### The signed bytes
 
@@ -140,7 +140,7 @@ A token is acted on only when all of these hold:
 4. The decision is still pending and its detail still hashes to the token's command hash.
 5. For an approve: the request runs inside the session's checkout, and `PhoneScope` still allows it.
 
-`HostEngine.decideFromPhone` then calls `HostEngine.decide` as `.phone`, which holds the approve to everything any allow is held to ([rules-and-decisions.md](rules-and-decisions.md#deciding)). An answer that could not be stored or delivered is reported as `failed`, not as decided.
+`HostEngine.decideFromPhone` then calls `HostEngine.decide` as `.phone`, which holds the approve to everything any allow is held to ([rules-and-decisions.md](rules-and-decisions.md#deciding)). An answer that could not be stored or delivered is reported as `failed`, not as decided. An approve of a request that changed since it was shown is denied: the outcome is `changed`, and the phone gets a push, "PROJECT · not approved from the phone: the request changed, so it was denied".
 
 ### What the phone may approve
 
@@ -152,7 +152,7 @@ Both topics are treated as public. Whoever runs the server or learns a topic can
 - It is exactly one runner from `PhoneScope.runners`: `npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`. Plain words may follow. No option, no shell syntax, nothing absolute, no `..`.
 - Nothing in it looks like a credential.
 
-Everything else gets Deny alone: a plan, a form, a request with notes, a request for more permissions. A question is never offered to the phone, not even to skip it.
+Everything else gets Deny alone: a plan, a form, a request with notes, a request for more permissions. The one note that does not count is the session offer (`for the session: …`): the phone only ever allows once. A question is never offered to the phone, not even to skip it.
 
 ### When the phone is asked
 
