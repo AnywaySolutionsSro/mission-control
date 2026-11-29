@@ -116,9 +116,17 @@ struct CodexHostileOutputTests {
         #expect((mcp?.detail?.utf8.count ?? .max) <= CodexShown.detailBytes)
         // A delta is bounded before it is passed on, and a plan stops growing at its bound.
         let delta = mapper.map(M.notification("item/agentMessage/delta", ["itemId": "a3", "delta": huge]), at: t0)
-        #expect(delta == [.textDelta(itemId: "a3", text: String(repeating: "x", count: CodexEventMapper.maxDeltaCharacters))])
+        #expect(delta == [.textDelta(itemId: "a3", text: String(repeating: "x", count: CodexEventMapper.maxDeltaBytes))])
+        // The cut is by bytes and never splits a scalar.
+        let wide = mapper.map(M.notification("item/agentMessage/delta", ["itemId": "a4", "delta": .string(String(repeating: "é", count: 40_000))]), at: t0)
+        #expect(wide == [.textDelta(itemId: "a4", text: String(repeating: "é", count: CodexEventMapper.maxDeltaBytes / 2))])
         #expect(mapper.map(M.notification("item/plan/delta", ["itemId": "p1", "delta": .string("one\n")]), at: t0).count == 1)
         #expect(mapper.map(M.notification("item/plan/delta", ["itemId": "p1", "delta": .string(String(repeating: "y\n", count: 40_000))]), at: t0).isEmpty)
+        // Once a piece did not fit, nothing later is added: the plan never has a hole in it.
+        #expect(mapper.map(M.notification("item/plan/delta", ["itemId": "p1", "delta": "after the hole\n"]), at: t0).isEmpty)
+        // A long plan keeps its start.
+        let longPlan = "first\n" + String(repeating: "x", count: 40_000)
+        #expect(rows(mapper.map(M.completed(["type": "plan", "id": "p3", "text": .string(longPlan)]), at: t0)).first?.kind.planSteps?.first?.title == "first")
         let steps = (1...200).map { "step \($0)" }.joined(separator: "\n")
         guard case .plan(let shown)? = rows(mapper.map(M.completed(["type": "plan", "id": "p2", "text": .string(steps)]), at: t0)).first?.kind else {
             Issue.record("a plan expected"); return
@@ -165,24 +173,24 @@ struct CodexHostileOutputTests {
         #expect(mapper.delivered.count == CodexEventMapper.maxDelivered)
     }
 
-    @Test func theCostOfADeltaDoesNotGrowWithTheConversation() {
-        // The same deltas after 2 000 and after 20 000 earlier items: the work is counted,
-        // not timed. Each delta touches one table entry, whatever came before.
-        func deltas(after earlier: Int) -> Int {
-            var mapper = M.mapperInTurn()
-            for index in 0..<earlier {
-                _ = mapper.map(M.completed(["type": "agentMessage", "id": .string("old\(index)"), "text": "x"]), at: t0)
-            }
-            let before = mapper.seen.count
-            var events = 0
-            for _ in 0..<1_000 {
-                events += mapper.map(M.notification("item/agentMessage/delta", ["itemId": "live", "delta": "x"]), at: t0).count
-            }
-            #expect(mapper.seen.count <= before + 1)
-            return events
+    @Test func aDeltaAddsNoStateWhateverCameBefore() {
+        // After 20 000 earlier items, 1 000 deltas of one reply add one remembered id and
+        // nothing else: every table is at the size it had, so no delta can cost more with
+        // a longer conversation.
+        var mapper = M.mapperInTurn()
+        for index in 0..<20_000 {
+            _ = mapper.map(M.completed(["type": "agentMessage", "id": .string("old\(index)"), "text": "x"]), at: t0)
         }
-        #expect(deltas(after: 2_000) == 1_000)
-        #expect(deltas(after: 20_000) == 1_000)
+        #expect(mapper.seen.count == CodexEventMapper.maxTrackedItems)
+        var events = 0
+        for _ in 0..<1_000 {
+            events += mapper.map(M.notification("item/agentMessage/delta", ["itemId": "live", "delta": "x"]), at: t0).count
+        }
+        #expect(events == 1_000)
+        #expect(mapper.seen.count == CodexEventMapper.maxTrackedItems)
+        #expect(mapper.running.count == 0)
+        #expect(mapper.plans.count == 0)
+        #expect(mapper.open.isEmpty)
     }
 
     @Test func aHistoryPageIsBounded() {
@@ -208,5 +216,12 @@ struct CodexHostileOutputTests {
         #expect(CodexEventMapper.stats(for: "/ws/other/a.swift", in: named) == CodexDiffStats(added: 9))
         #expect(CodexEventMapper.stats(for: "/ws/b.swift", in: named) == nil)
         #expect(CodexEventMapper.stats(for: "", in: named) == nil)
+    }
+}
+
+private extension TimelineItem.Kind {
+    var planSteps: [PlanStep]? {
+        guard case .plan(let steps) = self else { return nil }
+        return steps
     }
 }

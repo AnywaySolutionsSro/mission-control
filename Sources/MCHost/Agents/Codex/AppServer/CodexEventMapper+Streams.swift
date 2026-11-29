@@ -86,8 +86,8 @@ extension CodexEventMapper {
     /// A plan's text as steps, one per line that says something; `nil` when none does.
     static func planKind(_ text: String) -> TimelineItem.Kind? {
         var stream = PlanStream()
-        let steps = stream.grow(by: CodexShown.head(text, maxBytes: maxPlanBytes - 1) + "\n") ?? []
-        return steps.isEmpty ? nil : .plan(steps)
+        guard let steps = stream.grow(by: CodexShown.head(text, maxBytes: maxPlanBytes - 1) + "\n"), !steps.isEmpty else { return nil }
+        return .plan(steps)
     }
 
     /// One line of a plan without its Markdown marker: a heading's `#`, a bullet, a number,
@@ -190,7 +190,7 @@ struct PlanStream: Sendable {
         for complete in lines.dropLast() where steps.count < CodexEventMapper.maxPlanSteps {
             if let step = CodexEventMapper.planStep(complete) { steps.append(step) }
         }
-        line = String(lines.last ?? "")
+        line = lines.suffix(1).joined()
         let unfinished = steps.count < CodexEventMapper.maxPlanSteps ? CodexEventMapper.planStep(Substring(line)) : nil
         return steps + (unfinished.map { [$0] } ?? [])
     }

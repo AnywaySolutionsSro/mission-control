@@ -140,6 +140,15 @@ struct CodexEventMapperTests {
             == [.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false))])
     }
 
+    @Test func anErrorBetweenTurnsIsNotTheNextTurnsFailure() {
+        var mapper = CodexEventMapper(sessionId: "s1")
+        let stale = M.notification("error", ["error": ["message": "Old trouble", "codexErrorInfo": "unauthorized"], "willRetry": false])
+        #expect(mapper.map(stale, at: t0) == [.notice(.authRequired)])
+        _ = mapper.map(M.notification("turn/started", ["turn": ["id": "t1"]]), at: t0)
+        #expect(mapper.map(M.notification("turn/completed", ["turn": ["id": "t1", "status": "failed"]]), at: t1)
+            == [.turnEnded(TurnEnd(outcome: .failed(.other, "The turn failed"), startedByAgent: false))])
+    }
+
     // MARK: The process ending
 
     @Test func theProcessEndingClosesEverything() throws {
@@ -167,7 +176,6 @@ struct CodexEventMapperTests {
 
     @Test func theThreadIsReadyOnlyWithAUuid() {
         var mapper = CodexEventMapper(sessionId: "s1")
-        #expect(mapper.sessionId == "s1")
         for bad in ["thr-1", "../../etc/passwd", "-rf", "", M.thread + " ", M.thread + "\n", "01a223fb00007000800000000000000000001"] {
             #expect(mapper.threadOpened(["thread": ["id": .string(bad)], "model": "gpt-6.2-astra"], mode: .rules, subscription: "chatgpt").isEmpty)
         }

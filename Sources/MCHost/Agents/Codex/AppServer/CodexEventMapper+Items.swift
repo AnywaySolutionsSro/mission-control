@@ -160,8 +160,9 @@ extension CodexEventMapper {
         guard !readingHistory, accepts(change.id, as: .tool) else { return events }
         // A change Codex sent that could not be read is missing from `change`, and one without
         // a `diff` reads as an empty one: either way the patch is not whole.
-        let sent = WireField.array(raw, "changes") ?? []
-        let isWhole = sent.count == change.changes.count && sent.allSatisfy { WireField.string($0, "diff") != nil }
+        let isWhole = WireField.array(raw, "changes").map { sent in
+            sent.count == change.changes.count && sent.allSatisfy { WireField.string($0, "diff") != nil }
+        } == true
         let known = patches.value(change.id)
         let input = isWhole ? Self.patchInput(change) : nil
         patches.set(change.id, Patch(

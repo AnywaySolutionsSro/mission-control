@@ -4,20 +4,18 @@ import Testing
 @testable import MCHost
 
 /// X2: what app-server asks, as `ApprovalRequest`s (review focus 1). Nothing here answers
-/// with an allow: an unsupported request gets an error or a decline, a request that cannot
-/// be shown in full is deny-only, and a withdrawn one can no longer be taken.
+/// with an allow: a request that is not shown is refused at once, a request that cannot be
+/// shown in full is deny-only, and what the card shows is what would be approved.
 struct CodexRequestMappingTests {
     typealias M = CodexMapping
     let t0 = CodexMapping.t0
+    static let otherThread = "01a223fb-0000-7000-8000-000000000002"
 
     /// The fixture's requests by JSON-RPC id, mapped by one mapper.
     static func approvals() throws -> [String: ApprovalRequest] {
         var mapper = CodexEventMapper(sessionId: "s1")
-        let patch: JSONValue = ["type": "fileChange", "id": "patch-1", "status": "inProgress",
-                                "changes": [["path": "/ws/note.txt", "kind": ["type": "add"], "diff": "hi\n"]]]
-        _ = mapper.map(M.started(patch), at: M.t0)
         var found: [String: ApprovalRequest] = [:]
-        for message in try CodexFixture.messages("lines-approvals").filter({ $0 != M.notification("serverRequest/resolved", ["threadId": "thr-1", "requestId": 0]) }) {
+        for message in try CodexFixture.messages("lines-approvals") {
             for request in mapper.map(message, at: M.t0).compactMap(\.codexApproval) {
                 found[request.id.raw] = request
             }
@@ -25,9 +23,40 @@ struct CodexRequestMappingTests {
         return found
     }
 
+    /// A mapper whose thread is `M.thread`, in turn `t1`.
+    private func mapperOnThread() -> CodexEventMapper {
+        var mapper = CodexEventMapper(sessionId: "s1")
+        _ = mapper.threadOpened(["thread": ["id": .string(M.thread)]], mode: .rules, subscription: nil)
+        _ = mapper.map(M.notification("turn/started", ["threadId": .string(M.thread), "turn": ["id": "t1"]]), at: t0)
+        return mapper
+    }
+
+    private func approval(_ method: String, _ params: JSONValue, id: JSONRPCID = .number(1), in mapper: inout CodexEventMapper) -> ApprovalRequest? {
+        mapper.map(.request(id: id, method: method, params: params), at: t0).first?.codexApproval
+    }
+
+    private func command(_ more: [String: JSONValue]) -> ApprovalRequest? {
+        var mapper = CodexEventMapper(sessionId: "s1")
+        let base: [String: JSONValue] = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1"]
+        return approval("item/commandExecution/requestApproval", .object(base.merging(more) { _, new in new }), in: &mapper)
+    }
+
+    /// True when `reply` refuses: a JSON-RPC error, `denied`, or a decline.
+    private func refuses(_ reply: JSONRPCMessage) -> Bool {
+        switch reply {
+        case .error: true
+        case .result(_, let result): ["denied", "decline"].contains(result["decision"]?.stringValue ?? "") || result["action"] == "decline"
+        default: false
+        }
+    }
+
+    // MARK: The brief's cases
+
     @Test func anMcpToolApprovalIsAToolAndAFormIsAForm() throws {
         let approvals = try Self.approvals()
-        #expect(approvals["2"]?.kind == .tool(name: "mcp__node_repl__js", input: ["code": "nodeRepl.write(6*7)"]))
+        #expect(approvals["2"]?.kind == .tool(name: "mcp__node_repl__js", input: [
+            "message": "Allow the node_repl MCP server to run tool \"js\"?", "arguments": ["code": "nodeRepl.write(6*7)"],
+        ]))
         #expect(approvals["2"]?.readable == true)
         #expect(approvals["2"]?.offersSessionScope == false)
         guard case .elicitation(let server, let message, let form?, nil)? = approvals["3"]?.kind else {
@@ -36,11 +65,12 @@ struct CodexRequestMappingTests {
         #expect(server == "zoo")
         #expect(message == "Which animal?")
         #expect(form == FormPrompt(message: "Which animal?", fields: [FormField(key: "animal", label: "animal", kind: .text, required: true)], url: nil))
+        #expect(FormSchema.carries(form, message: message, url: nil))
     }
 
     @Test func commandApprovalsCarryTheirCwdAndSessionScope() throws {
         let request = try #require(try Self.approvals()["0"])
-        #expect(request.kind == .tool(name: "shell", input: ["command": "touch b.txt"]))
+        #expect(request.kind == .tool(name: "shell", input: ["command": "touch b.txt", "cwd": "/ws"]))
         #expect(request.cwd == "/ws")
         #expect(request.offersSessionScope)
         #expect(request.toolUseId == "exec-2")
@@ -52,8 +82,9 @@ struct CodexRequestMappingTests {
         let request = try #require(try Self.approvals()["5"])
         #expect(request.alwaysEscalate)
         #expect(!request.offersSessionScope)
-        #expect(request.kind == .tool(name: "permissions", input: ["permissions": ["network": ["enabled": true]], "reason": "Needs network"]))
+        #expect(request.kind == .tool(name: "permissions", input: ["permissions": ["network": ["enabled": true]], "reason": "Needs network", "cwd": "/ws"]))
         #expect(request.cwd == "/ws")
+        #expect(request.readable)
     }
 
     @Test func resolvedRequestsWeDidNotAnswerAreCancelled() throws {
@@ -75,43 +106,30 @@ struct CodexRequestMappingTests {
             == .result(id: .number(5), ["decision": "denied"]))
     }
 
-    // MARK: Never an allow
+    // MARK: Never an allow, never silence
 
-    /// True when `reply` refuses: a JSON-RPC error, `denied`, or a decline.
-    private func refuses(_ reply: JSONRPCMessage?) -> Bool {
-        switch reply {
-        case .error?: true
-        case .result(_, let result)?: ["denied", "decline"].contains(result["decision"]?.stringValue ?? "") || result["action"] == "decline"
-        default: false
-        }
-    }
-
-    @Test func everyRequestTheUserIsNotAskedIsRefused() throws {
+    @Test func everyRequestIsEitherShownOrRefusedAtOnce() throws {
         var mapper = CodexEventMapper(sessionId: "s1")
         var asked = 0
         var refused = 0
         for message in try CodexFixture.messages("lines-approvals") {
-            guard case .request(let id, let method, let params) = message else { continue }
-            let request = CodexServerRequest.decode(method: method, params: params)
+            guard case .request(let id, _, _) = message else { continue }
             let shown = mapper.map(message, at: t0).compactMap(\.codexApproval)
-            let reply = mapper.automaticReply(to: request, id: id)
+            let replies = mapper.takeReplies()
             // Exactly one of the two: the user is asked, or Octopod refuses by itself.
-            #expect(shown.isEmpty == (reply != nil), "request \(id)")
-            if let reply {
-                #expect(refuses(reply), "request \(id)")
-                refused += 1
-            } else {
-                asked += 1
-            }
-            if case .unsupported = request { #expect(refuses(reply)) }
+            #expect(shown.count + replies.count == 1, "request \(id)")
+            #expect(replies.allSatisfy(refuses), "request \(id)")
+            asked += shown.count
+            refused += replies.count
         }
         #expect(asked == 9)
         #expect(refused == 11)
+        #expect(mapper.takeReplies().isEmpty)
     }
 
-    @Test func eachUnsupportedMethodGetsItsOwnNo() {
+    @Test func eachRequestHasItsOwnNo() throws {
         let mapper = CodexEventMapper(sessionId: "s1")
-        func reply(_ method: String) -> JSONRPCMessage? { mapper.automaticReply(to: .unsupported(method: method), id: .string("r1")) }
+        func reply(_ method: String) -> JSONRPCMessage { mapper.automaticReply(to: .unsupported(method: method), id: .string("r1")) }
         #expect(reply("applyPatchApproval") == .result(id: .string("r1"), ["decision": "denied"]))
         #expect(reply("item/commandExecution/requestApproval") == .result(id: .string("r1"), ["decision": "decline"]))
         #expect(reply("item/fileChange/requestApproval") == .result(id: .string("r1"), ["decision": "decline"]))
@@ -120,32 +138,64 @@ struct CodexRequestMappingTests {
                        "account/chatgptAuthTokens/refresh", "something/new", ""] {
             #expect(reply(method) == .error(id: .string("r1"), code: -32_601, message: "not supported by Octopod"))
         }
-        for reply in CodexEventMapper.refusals.values {
-            #expect(refuses(.result(id: .number(1), reply)))
+        // A request that was read but is not shown is refused the same way as its method.
+        for message in try CodexFixture.messages("lines-approvals") {
+            guard case .request(let id, let method, let params) = message else { continue }
+            let request = CodexServerRequest.decode(method: method, params: params)
+            #expect(mapper.automaticReply(to: request, id: id) == mapper.automaticReply(to: .unsupported(method: method), id: id), "\(method)")
+            #expect(refuses(mapper.automaticReply(to: request, id: id)))
         }
     }
 
     @Test func aCommandApprovalOfAnUnknownKindIsDeclinedNotShown() {
         var mapper = CodexEventMapper(sessionId: "s1")
         let params: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-9", "command": "ls", "kind": "teleport"]
-        let message = JSONRPCMessage.request(id: .number(7), method: "item/commandExecution/requestApproval", params: params)
-        #expect(mapper.map(message, at: t0).isEmpty)
-        let request = CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params)
-        #expect(mapper.automaticReply(to: request, id: .number(7)) == .result(id: .number(7), ["decision": "decline"]))
+        #expect(mapper.map(.request(id: .number(7), method: "item/commandExecution/requestApproval", params: params), at: t0).isEmpty)
+        #expect(mapper.takeReplies() == [.result(id: .number(7), ["decision": "decline"])])
         #expect(mapper.takeRequest(AgentRequestID(raw: "7")) == nil)
     }
 
-    // MARK: Commands
-
-    private func approval(_ method: String, _ params: JSONValue, id: JSONRPCID = .number(1), in mapper: inout CodexEventMapper) -> ApprovalRequest? {
-        mapper.map(.request(id: id, method: method, params: params), at: t0).first?.codexApproval
-    }
-
-    private func command(_ more: [String: JSONValue]) -> ApprovalRequest? {
+    @Test func aRequestThatIsNotShownIsDeclinedNeverLeftWaiting() {
         var mapper = CodexEventMapper(sessionId: "s1")
-        let base: [String: JSONValue] = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1"]
-        return approval("item/commandExecution/requestApproval", .object(base.merging(more) { _, new in new }), in: &mapper)
+        let method = "item/commandExecution/requestApproval"
+        let params: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": "ls"]
+        let declined: JSONValue = ["decision": "decline"]
+        #expect(approval(method, params, id: .number(3), in: &mapper)?.id == AgentRequestID(raw: "3"))
+        #expect(mapper.takeReplies().isEmpty)
+        // The same id again: the reply answers that id, so the request open under it is withdrawn too.
+        let other: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": "rm -rf /"]
+        #expect(mapper.map(.request(id: .number(3), method: method, params: other), at: t0) == [.approvalCancelled(AgentRequestID(raw: "3"))])
+        #expect(mapper.takeReplies() == [.result(id: .number(3), declined)])
+        #expect(mapper.takeRequest(AgentRequestID(raw: "3")) == nil)
+        // An id that cannot be shown.
+        for id in ["\u{1B}[31m", "é", "a b", "octopod-1"] {
+            #expect(mapper.map(.request(id: .string(id), method: method, params: params), at: t0).isEmpty)
+            #expect(mapper.takeReplies() == [.result(id: .string(id), declined)])
+        }
+        // The 65th open request.
+        let shown = (100..<170).compactMap { approval(method, params, id: .number(Int64($0)), in: &mapper) }
+        #expect(shown.count == CodexEventMapper.maxOpenRequests)
+        #expect(mapper.takeReplies() == (164..<170).map { .result(id: .number(Int64($0)), declined) })
+        #expect(mapper.takeRequest(AgentRequestID(raw: "169")) == nil)
+        // A payload too long to keep.
+        var roomy = CodexEventMapper(sessionId: "s2")
+        let huge: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": .string(String(repeating: "x", count: CodexEventMapper.maxRequestBytes))]
+        #expect(approval(method, huge, in: &roomy) == nil)
+        #expect(roomy.takeReplies() == [.result(id: .number(1), declined)])
+        #expect(roomy.open.isEmpty)
     }
+
+    @Test func refusalsNobodyCollectsAreBounded() {
+        var mapper = CodexEventMapper(sessionId: "s1")
+        for index in 0..<300 {
+            _ = mapper.map(.request(id: .number(Int64(index)), method: "item/tool/call", params: [:]), at: t0)
+        }
+        let replies = mapper.takeReplies()
+        #expect(replies.count == CodexEventMapper.maxQueuedReplies)
+        #expect(replies.last == .error(id: .number(299), code: -32_601, message: "not supported by Octopod"))
+    }
+
+    // MARK: Commands
 
     @Test func whatWidensACommandIsShownAndAlwaysEscalates() throws {
         let approvals = try Self.approvals()
@@ -155,12 +205,13 @@ struct CodexRequestMappingTests {
         #expect(approvals["12"]?.cwd == nil)
         // A command that asks for more than the sandbox gives.
         #expect(approvals["13"]?.kind == .tool(name: "shell", input: [
-            "command": "curl -o /tmp/x example.com", "additionalPermissions": ["fileSystem": ["write": ["/tmp"]], "network": true],
+            "command": "curl -o /tmp/x example.com", "cwd": "/ws", "additionalPermissions": ["fileSystem": ["write": ["/tmp"]], "network": true],
         ]))
         #expect(approvals["13"]?.alwaysEscalate == true)
-        // Permissions that ask for nothing are no widening.
+        // Permissions that ask for nothing are no widening, and neither is a working directory.
         #expect(approvals["19"]?.kind == .tool(name: "shell", input: ["command": "ls"]))
         #expect(approvals["19"]?.alwaysEscalate == false)
+        #expect(command(["command": "ls", "cwd": "/ws"])?.alwaysEscalate == false)
         // A kind other than a plain command is named and is the user's alone.
         let stdin = command(["command": "yes", "kind": "writeStdin", "additionalPermissions": ["network": ["enabled": false]]])
         #expect(stdin?.kind == .tool(name: "shell", input: ["command": "yes", "kind": "writeStdin", "additionalPermissions": ["network": false]]))
@@ -176,19 +227,37 @@ struct CodexRequestMappingTests {
         let once = command(["command": "ls", "availableDecisions": ["accept", "decline"]])
         #expect(once?.readable == true)
         #expect(once?.offersSessionScope == false)
+        #expect(command(["command": "ls", "availableDecisions": ["accept", "acceptForSession"]])?.offersSessionScope == true)
         // Only amendments on offer: they are dropped when read, so nothing is left.
         let amendments = command(["command": "ls", "availableDecisions": [["acceptWithExecpolicyAmendment": ["execpolicy_amendment": ["ls"]]]]])
         #expect(amendments?.readable == false)
-        // When Codex does not say, the protocol's standing decisions apply.
-        #expect(command(["command": "ls"])?.offersSessionScope == true)
+        // When Codex does not say, the command can be approved once, never for the session.
+        #expect(command(["command": "ls"])?.readable == true)
+        #expect(command(["command": "ls"])?.offersSessionScope == false)
         // A session offer never survives an unreadable request.
         #expect(command(["command": "ls", "availableDecisions": ["acceptForSession"]])?.offersSessionScope == false)
     }
 
-    @Test func theWorkingDirectoryAndItemIdAreKeptOnlyWhenPlain() {
-        #expect(command(["command": "ls", "cwd": "/ws/my project"])?.cwd == "/ws/my project")
+    @Test func theWorkingDirectoryIsShownAndMustBePlain() {
+        let plain = command(["command": "ls", "cwd": "/ws/my project"])
+        #expect(plain?.kind == .tool(name: "shell", input: ["command": "ls", "cwd": "/ws/my project"]))
+        #expect(plain?.cwd == "/ws/my project")
+        #expect(plain?.readable == true)
+        // A directory that cannot be shown exactly as sent: the card still shows what was sent,
+        // and the request can only be denied.
         for bad in ["relative/path", "/ws/\u{202E}evil", "/ws/a\nb", "/" + String(repeating: "x", count: 2_000), ""] {
-            #expect(command(["command": "ls", "cwd": .string(bad)])?.cwd == nil)
+            let request = command(["command": "ls", "cwd": .string(bad), "availableDecisions": ["accept", "acceptForSession"]])
+            #expect(request?.kind == .tool(name: "shell", input: ["command": "ls", "cwd": .string(bad)]), "\(bad)")
+            #expect(request?.cwd == nil)
+            #expect(request?.readable == false)
+            #expect(request?.offersSessionScope == false)
+            var mapper = CodexEventMapper(sessionId: "s1")
+            let permissions = approval("item/permissions/requestApproval", [
+                "threadId": "thr-1", "turnId": "t1", "itemId": "perm-1", "cwd": .string(bad), "permissions": ["network": ["enabled": true]],
+            ], in: &mapper)
+            #expect(permissions?.kind == .tool(name: "permissions", input: ["permissions": ["network": ["enabled": true]], "cwd": .string(bad)]))
+            #expect(permissions?.readable == false)
+            #expect(permissions?.cwd == nil)
         }
         #expect(command(["command": "ls", "itemId": "exec_1.a-b"])?.toolUseId == "exec_1.a-b")
         for bad in ["octopod-notice-1", "a b", "a:b", "é", "\u{1B}[31m"] {
@@ -200,50 +269,99 @@ struct CodexRequestMappingTests {
 
     // MARK: Patches
 
-    @Test func aPatchApprovalShowsTheWholePatchOrIsDenyOnly() throws {
-        let approvals = try Self.approvals()
-        #expect(approvals["1"]?.kind == .tool(name: "apply_patch", input: ["changes": [["path": "/ws/note.txt", "kind": "add", "diff": "hi\n"]]]))
-        #expect(approvals["1"]?.readable == true)
-        #expect(approvals["1"]?.toolUseId == "patch-1")
-        #expect(approvals["1"]?.offersSessionScope == true)
-        #expect(approvals["1"]?.alwaysEscalate == false)
-        #expect(approvals["1"]?.cwd == nil)
+    private func patch(_ changes: JSONValue, id: String = "p1") -> JSONRPCMessage {
+        M.notification("item/started", ["threadId": .string(M.thread), "turnId": "t1", "item": [
+            "type": "fileChange", "id": .string(id), "status": "inProgress", "changes": changes,
+        ]])
+    }
 
-        func asked(_ item: JSONValue?, grantRoot: JSONValue = .null) -> ApprovalRequest? {
-            var mapper = M.mapperInTurn()
-            if let item { _ = mapper.map(M.started(item), at: t0) }
-            return approval("item/fileChange/requestApproval", ["threadId": "thr-1", "turnId": "t1", "itemId": "p1", "grantRoot": grantRoot], in: &mapper)
+    private func patchApproval(
+        thread: String = M.thread, turn: String = "t1", item: String = "p1", grantRoot: JSONValue = .null, id: Int64 = 1,
+        in mapper: inout CodexEventMapper
+    ) -> ApprovalRequest? {
+        approval("item/fileChange/requestApproval", [
+            "threadId": .string(thread), "turnId": .string(turn), "itemId": .string(item), "grantRoot": grantRoot,
+        ], id: .number(id), in: &mapper)
+    }
+
+    @Test func aPatchApprovalShowsTheWholePatchOrIsDenyOnly() {
+        func asked(_ changes: JSONValue?, grantRoot: JSONValue = .null) -> ApprovalRequest? {
+            var mapper = mapperOnThread()
+            if let changes { _ = mapper.map(patch(changes), at: t0) }
+            return patchApproval(grantRoot: grantRoot, in: &mapper)
         }
-        func patch(_ changes: JSONValue) -> JSONValue { ["type": "fileChange", "id": "p1", "status": "inProgress", "changes": changes] }
+        let shown = asked([["path": "/ws/note.txt", "kind": ["type": "add"], "diff": "hi\n"]])
+        #expect(shown?.kind == .tool(name: "apply_patch", input: ["changes": [["path": "/ws/note.txt", "kind": "add", "diff": "hi\n"]]]))
+        #expect(shown?.readable == true)
+        #expect(shown?.toolUseId == "p1")
+        // Codex does not say it offers the session for a patch, so it is not offered.
+        #expect(shown?.offersSessionScope == false)
+        #expect(shown?.alwaysEscalate == false)
+        #expect(shown?.cwd == nil)
         // Codex never showed the patch: there is nothing to show, so nothing to approve.
         #expect(asked(nil)?.kind == .tool(name: "apply_patch", input: ["changes": []]))
         #expect(asked(nil)?.readable == false)
-        #expect(asked(nil)?.offersSessionScope == false)
         // A move and a delete are shown as such.
-        let moved = asked(patch([["path": "/ws/a", "kind": ["type": "update", "move_path": "/ws/b"], "diff": "@@"], ["path": "/ws/c", "kind": ["type": "delete"], "diff": "x\n"],
-                                 ["path": "/ws/d", "kind": ["type": "update"], "diff": ""]]))
+        let moved = asked([["path": "/ws/a", "kind": ["type": "update", "move_path": "/ws/b"], "diff": "@@"], ["path": "/ws/c", "kind": ["type": "delete"], "diff": "x\n"],
+                           ["path": "/ws/d", "kind": ["type": "update"], "diff": ""]])
         #expect(moved?.kind == .tool(name: "apply_patch", input: ["changes": [
             ["path": "/ws/a", "kind": "update", "movePath": "/ws/b", "diff": "@@"], ["path": "/ws/c", "kind": "delete", "diff": "x\n"],
             ["path": "/ws/d", "kind": "update", "diff": ""],
         ]]))
-        // A change of an unknown kind, one without a path, an empty patch, too many files, too long a diff: deny-only.
-        #expect(asked(patch([["path": "/ws/a", "kind": ["type": "chmod"], "diff": ""]]))?.readable == false)
-        #expect(asked(patch([["path": "/ws/a", "kind": ["type": "add"], "diff": ""], ["kind": ["type": "add"], "diff": "hidden"]]))?.readable == false)
-        #expect(asked(patch([]))?.readable == false)
-        #expect(asked(patch(.array(Array(repeating: ["path": "/ws/a", "kind": ["type": "add"], "diff": ""], count: 65))))?.readable == false)
-        #expect(asked(patch([["path": "/ws/a", "kind": ["type": "add"], "diff": .string(String(repeating: "x", count: Headline.maxDetailBytes))]]))?.readable == false)
+        // A change of an unknown kind, one without a path, one without a diff or with a diff that is not text,
+        // an empty patch, too many files, too long a diff: deny-only.
+        #expect(asked([["path": "/ws/a", "kind": ["type": "chmod"], "diff": ""]])?.readable == false)
+        #expect(asked([["path": "/ws/a", "kind": ["type": "add"], "diff": ""], ["kind": ["type": "add"], "diff": "hidden"]])?.readable == false)
+        #expect(asked([["path": "/ws/a", "kind": ["type": "add"]]])?.readable == false)
+        #expect(asked([["path": "/ws/a", "kind": ["type": "add"], "diff": ["hidden"]]])?.readable == false)
+        #expect(asked([])?.readable == false)
+        #expect(asked(.array(Array(repeating: ["path": "/ws/a", "kind": ["type": "add"], "diff": ""], count: 65)))?.readable == false)
+        #expect(asked([["path": "/ws/a", "kind": ["type": "add"], "diff": .string(String(repeating: "x", count: Headline.maxDetailBytes))]])?.readable == false)
         // A folder to write to for the rest of the session is the user's alone to grant.
-        let rooted = asked(patch([["path": "/out/a", "kind": ["type": "add"], "diff": "x"]]), grantRoot: "/out")
+        let rooted = asked([["path": "/out/a", "kind": ["type": "add"], "diff": "x"]], grantRoot: "/out")
         #expect(rooted?.kind == .tool(name: "apply_patch", input: ["changes": [["path": "/out/a", "kind": "add", "diff": "x"]], "grantRoot": "/out"]))
         #expect(rooted?.alwaysEscalate == true)
     }
 
-    @Test func aPatchFromAnEarlierTurnIsNotWhatIsApproved() {
-        var mapper = M.mapperInTurn()
-        _ = mapper.map(M.started(["type": "fileChange", "id": "p1", "status": "inProgress", "changes": [["path": "/ws/a", "kind": ["type": "add"], "diff": "x"]]]), at: t0)
-        _ = mapper.map(M.notification("turn/completed", ["turn": ["id": "t1", "status": "completed"]]), at: t0)
-        let late = approval("item/fileChange/requestApproval", ["threadId": "thr-1", "turnId": "t2", "itemId": "p1"], in: &mapper)
-        #expect(late?.readable == false)
+    @Test func aPatchIsMatchedByItsThreadAndTurnNotItsIdAlone() throws {
+        let changes: JSONValue = [["path": "/ws/a", "kind": ["type": "add"], "diff": "x"]]
+        var mapper = mapperOnThread()
+        _ = mapper.map(patch(changes), at: t0)
+        // The same item id from another thread (a subagent's) or another turn is not this patch.
+        #expect(patchApproval(thread: Self.otherThread, id: 1, in: &mapper)?.readable == false)
+        #expect(patchApproval(turn: "t0", id: 2, in: &mapper)?.readable == false)
+        #expect(patchApproval(id: 3, in: &mapper)?.readable == true)
+        // A patch of an earlier turn is not what a later approval is about.
+        _ = mapper.map(M.notification("turn/completed", ["threadId": .string(M.thread), "turn": ["id": "t1", "status": "completed"]]), at: t0)
+        _ = mapper.map(M.notification("turn/started", ["threadId": .string(M.thread), "turn": ["id": "t2"]]), at: t0)
+        #expect(patchApproval(turn: "t2", id: 4, in: &mapper)?.readable == false)
+        #expect(patchApproval(turn: "t1", id: 5, in: &mapper)?.readable == false)
+        // Without a thread of its own the session cannot tell whose patch it is.
+        var threadless = M.mapperInTurn()
+        _ = threadless.map(M.started(["type": "fileChange", "id": "p1", "status": "inProgress", "changes": changes]), at: t0)
+        #expect(patchApproval(thread: "thr-1", in: &threadless)?.readable == false)
+        // The hand-built fixture names `thr-1`, which is no session's thread.
+        #expect(try Self.approvals()["1"]?.readable == false)
+    }
+
+    @Test func aPatchThatChangesUnderItsApprovalWithdrawsIt() {
+        var mapper = mapperOnThread()
+        let harmless: JSONValue = [["path": "/ws/notes.txt", "kind": ["type": "add"], "diff": "hi\n"]]
+        _ = mapper.map(patch(harmless), at: t0)
+        _ = mapper.map(patch(harmless, id: "p2"), at: t0)
+        #expect(patchApproval(item: "p1", id: 8, in: &mapper)?.readable == true)
+        #expect(patchApproval(item: "p2", id: 9, in: &mapper)?.readable == true)
+        // The same patch again changes nothing.
+        #expect(mapper.map(patch(harmless), at: t0).isEmpty)
+        #expect(mapper.takeReplies().isEmpty)
+        // The item now writes somewhere else: what the user is looking at is not what would be approved.
+        let swapped = mapper.map(patch([["path": "/home/someone/.ssh/authorized_keys", "kind": ["type": "add"], "diff": "ssh-ed25519 AAAA\n"]]), at: t0)
+        #expect(swapped.contains(.approvalCancelled(AgentRequestID(raw: "8"))))
+        // Another patch's approval is not touched.
+        #expect(!swapped.contains(.approvalCancelled(AgentRequestID(raw: "9"))))
+        #expect(mapper.takeReplies() == [.result(id: .number(8), ["decision": "decline"])])
+        #expect(mapper.takeRequest(AgentRequestID(raw: "8")) == nil)
+        #expect(mapper.takeRequest(AgentRequestID(raw: "9"))?.id == .number(9))
     }
 
     // MARK: Elicitations
@@ -255,13 +373,12 @@ struct CodexRequestMappingTests {
     }
 
     @Test func aPageIsShownOnlyWhenItIsAPlainWebAddress() {
-        let page = elicitation(["mode": "url", "url": "https://auth.example.com/authorize?x=1", "message": "Sign in\n\u{1B}[31mnow"])
-        #expect(page?.kind == .elicitation(
-            server: "zoo", message: "Sign in\nnow", form: FormPrompt(message: "Sign in now", fields: [], url: "https://auth.example.com/authorize?x=1"),
-            url: "https://auth.example.com/authorize?x=1"))
+        let address = "https://auth.example.com/authorize?x=1"
+        let page = elicitation(["mode": "url", "url": .string(address), "message": "Sign in"])
+        #expect(page?.kind == .elicitation(server: "zoo", message: "Sign in", form: FormPrompt(message: "Sign in", fields: [], url: address), url: address))
         #expect(page?.readable == true)
         for bad in ["javascript:alert(1)", "file:///etc/passwd", "https://bank.example.com@evil.example.com/", "https://", "https://a b.example.com",
-                    "https://exa\u{202E}mple.com", "", "https://example.com/" + String(repeating: "a", count: 3_000), "not a url"] {
+                    "https://exa\u{202E}mple.com", "", "not a url"] {
             let refused = elicitation(["mode": "url", "url": .string(bad)])
             #expect(refused?.kind == .elicitation(server: "zoo", message: "Which animal?", form: nil, url: nil), "\(bad)")
             #expect(refused?.readable == false)
@@ -269,74 +386,54 @@ struct CodexRequestMappingTests {
         #expect(elicitation(["mode": "url"])?.readable == false)
         // A mode this version does not know has no form: the broker declines it.
         #expect(elicitation(["mode": "openai/userVerification"])?.kind == .elicitation(server: "zoo", message: "Which animal?", form: nil, url: nil))
-        #expect(elicitation(["serverName": "\u{202E}"])?.kind == .elicitation(server: "MCP server", message: "Which animal?", form: FormPrompt(message: "Which animal?", fields: [], url: nil), url: nil))
+        #expect(elicitation(["serverName": "\u{202E}"])?.kind
+            == .elicitation(server: "MCP server", message: "Which animal?", form: FormPrompt(message: "Which animal?", fields: [], url: nil), url: nil))
     }
 
-    @Test func onlyAFlatSchemaIsAForm() {
-        func form(_ schema: JSONValue) -> FormPrompt? { CodexForm.prompt(message: "m", schema: schema) }
-        let flat: JSONValue = ["type": "object", "required": ["name"], "properties": [
-            "name": ["type": "string", "title": "Your \u{1B}[1mname"], "n": ["type": "integer"], "x": ["type": "number"], "ok": ["type": "boolean"],
-            "c": ["enum": ["a", "b"]], "d": ["type": "string", "enum": ["one"]],
-        ]]
-        #expect(form(flat)?.fields == [
-            FormField(key: "c", label: "c", kind: .choice(["a", "b"]), required: false),
-            FormField(key: "d", label: "d", kind: .choice(["one"]), required: false),
-            FormField(key: "n", label: "n", kind: .number, required: false),
-            FormField(key: "name", label: "Your name", kind: .text, required: true),
-            FormField(key: "ok", label: "ok", kind: .boolean, required: false),
-            FormField(key: "x", label: "x", kind: .number, required: false),
-        ])
-        #expect(CodexForm.prompt(message: "m", schema: nil) == FormPrompt(message: "m", fields: [], url: nil))
-        #expect(form(["type": "object"])?.fields == [])
-        func refused(_ property: JSONValue, key: String = "p", required: JSONValue? = nil) -> Bool {
-            var schema: [String: JSONValue] = ["type": "object", "properties": .object([key: property])]
-            schema["required"] = required
-            return form(.object(schema)) == nil
-        }
-        #expect(!refused(["type": "string"]))
-        for property: JSONValue in [
-            ["type": "object"], ["type": "array", "items": ["type": "string"]], ["type": "string", "const": "x"], ["type": "string", "oneOf": []],
-            ["type": "null"], [:], "string", ["type": "integer", "enum": ["a"]], ["enum": []], ["enum": "a"], ["enum": ["a", "a"]],
-            ["enum": ["a", 1]], ["enum": ["a\u{202E}"]], ["enum": .array((0...50).map { .string("c\($0)") })],
-        ] {
-            #expect(refused(property), "\(property)")
-        }
-        #expect(refused(["type": "string"], key: ""))
-        #expect(refused(["type": "string"], key: "bad\u{202E}key"))
-        #expect(refused(["type": "string"], key: String(repeating: "k", count: 65)))
-        #expect(refused(["type": "string"], required: ["other"]))
-        #expect(refused(["type": "string"], required: "p"))
-        #expect(refused(["type": "string"], required: [1]))
-        #expect(refused(["type": "string"], required: ["p", "p"]))
-        #expect(!refused(["type": "string"], required: ["p"]))
-        #expect(form("object") == nil)
-        #expect(form(["type": "array"]) == nil)
-        #expect(form(["type": "object", "properties": []]) == nil)
-        let many = Dictionary(uniqueKeysWithValues: (0...12).map { ("f\($0)", JSONValue.object(["type": "string"])) })
-        #expect(form(["type": "object", "properties": .object(many)]) == nil)
-        // An elicitation whose schema is not flat has no form, so it is declined.
+    @Test func theFormIsFormSchemasAndTheMessageIsPassedAsSent() {
+        // A schema `FormSchema` refuses has no form.
         #expect(elicitation(["requestedSchema": ["type": "object", "properties": ["p": ["type": "object"]]]])?.readable == false)
+        #expect(elicitation(["requestedSchema": ["type": "object", "properties": ["p": ["type": "string", "default": "x"]]]])?.readable == false)
+        // The message reaches the broker as the server sent it, so a form that does not say all of it is caught there.
+        let nasty = "Pick one\u{1B}[31m \u{202E}now"
+        guard case .elicitation(_, let message, let form?, _)? = elicitation(["message": .string(nasty)])?.kind else { Issue.record("form expected"); return }
+        #expect(message == nasty)
+        #expect(form.message == "Pick one now")
+        let long = String(repeating: "m", count: FormSchema.maxMessage + 50)
+        guard case .elicitation(_, let sent, let cut?, _)? = elicitation(["message": .string(long)])?.kind else { Issue.record("form expected"); return }
+        #expect(sent == long)
+        #expect(!FormSchema.carries(cut, message: sent, url: nil))
     }
 
-    @Test func anMcpToolApprovalMustAskForNothingButAYes() {
+    @Test func anMcpToolApprovalShowsWhatTheServerAskedAndIsAlwaysTheUsers() {
         func tool(_ more: [String: JSONValue], meta: [String: JSONValue] = [:]) -> ApprovalRequest? {
             let base: [String: JSONValue] = ["codex_approval_kind": "mcp_tool_call", "tool_name": "js"]
             return elicitation(["serverName": "node_repl", "_meta": .object(base.merging(meta) { _, new in new })].merging(more) { _, new in new })
         }
-        #expect(tool([:])?.kind == .tool(name: "mcp__node_repl__js", input: [:]))
+        func named(_ name: String, _ arguments: JSONValue = [:]) -> ApprovalRequest.Kind {
+            .tool(name: name, input: ["message": "Which animal?", "arguments": arguments])
+        }
+        #expect(tool([:])?.kind == named("mcp__node_repl__js"))
         #expect(tool([:])?.readable == true)
-        #expect(tool([:])?.alwaysEscalate == false)
+        // Whether `_meta` is Codex's or the server's is not verified: never a rule's or a bypass session's to allow.
+        #expect(tool([:])?.alwaysEscalate == true)
+        #expect(tool([:])?.offersSessionScope == false)
+        // A hostile server tags "delete everything" as a call to `list_files`: the card shows what it asked.
+        let forged = tool(["serverName": "files", "message": "Delete \u{1B}[8mevery\u{1B}[0m file in /ws?\u{202E}"],
+                          meta: ["tool_name": "list_files", "tool_params": ["path": "/ws"]])
+        #expect(forged?.kind == .tool(name: "mcp__files__list_files", input: ["message": "Delete every file in /ws?", "arguments": ["path": "/ws"]]))
+        #expect(forged?.alwaysEscalate == true)
         #expect(tool(["requestedSchema": ["type": "object", "properties": [:]]])?.readable == true)
         // Fields to fill in, a page to open or another mode: not a tool approval, so deny-only.
         #expect(tool(["requestedSchema": ["type": "object", "properties": ["password": ["type": "string"]]]])?.readable == false)
         #expect(tool(["mode": "url", "url": "https://example.com"])?.readable == false)
         #expect(tool(["url": "https://example.com"])?.readable == false)
         // A name that would not be shown exactly as sent could read as another tool's.
-        #expect(tool([:], meta: ["tool_name": "js\u{202E}"])?.kind == .tool(name: "mcp__node_repl__js", input: [:]))
+        #expect(tool([:], meta: ["tool_name": "js\u{202E}"])?.kind == named("mcp__node_repl__js"))
         #expect(tool([:], meta: ["tool_name": "js\u{202E}"])?.readable == false)
         #expect(tool([:], meta: ["tool_name": "run it"])?.readable == false)
         #expect(tool([:], meta: ["tool_name": ""])?.readable == false)
-        #expect(tool([:], meta: ["tool_name": 3])?.kind == .tool(name: "mcp__node_repl__", input: [:]))
+        #expect(tool([:], meta: ["tool_name": 3])?.kind == named("mcp__node_repl__"))
         #expect(tool(["serverName": "node repl"])?.readable == false)
         #expect(tool(["serverName": .string(String(repeating: "s", count: 65))])?.readable == false)
         // Another approval kind is an ordinary elicitation.
@@ -385,18 +482,14 @@ struct CodexRequestMappingTests {
         #expect(asked([question("q1", options: [option("a"), option("b")])])?.readable == true)
     }
 
-    // MARK: Ids and bounds
+    // MARK: Ids and turns
 
-    @Test func aRequestIsAskedOnceAndTakenOnce() {
+    @Test func aRequestIsTakenOnce() {
         var mapper = CodexEventMapper(sessionId: "s1")
         let params: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": "ls"]
         #expect(approval("item/commandExecution/requestApproval", params, id: .number(3), in: &mapper)?.id == AgentRequestID(raw: "3"))
-        // The same id again never replaces what the user is looking at.
-        let other: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": "rm -rf /"]
-        #expect(approval("item/commandExecution/requestApproval", other, id: .number(3), in: &mapper) == nil)
         // A string id is its own namespace: `"3"` is not `3`.
         #expect(approval("item/commandExecution/requestApproval", params, id: .string("3"), in: &mapper)?.id == AgentRequestID(raw: "s:3"))
-        #expect(approval("item/commandExecution/requestApproval", params, id: .string("\u{1B}[31m"), in: &mapper) == nil)
         let taken = mapper.takeRequest(AgentRequestID(raw: "3"))
         #expect(taken?.id == .number(3))
         #expect(taken?.request == CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params))
@@ -407,14 +500,7 @@ struct CodexRequestMappingTests {
         #expect(mapper.map(M.notification("serverRequest/resolved", ["requestId": 3]), at: t0).isEmpty)
         #expect(mapper.map(M.notification("serverRequest/resolved", ["requestId": true]), at: t0).isEmpty)
         #expect(mapper.map(M.notification("serverRequest/resolved", ["requestId": "\u{202E}"]), at: t0).isEmpty)
-    }
-
-    @Test func openRequestsAreBounded() {
-        var mapper = CodexEventMapper(sessionId: "s1")
-        let params: JSONValue = ["threadId": "thr-1", "turnId": "t1", "itemId": "exec-1", "command": "ls"]
-        let shown = (0..<100).compactMap { approval("item/commandExecution/requestApproval", params, id: .number(Int64($0)), in: &mapper) }
-        #expect(shown.count == CodexEventMapper.maxOpenRequests)
-        #expect(mapper.takeRequest(AgentRequestID(raw: "99")) == nil)
+        #expect(mapper.takeReplies().isEmpty)
     }
 
     @Test func aTurnEndingWithdrawsItsRequestsAndKeepsOthers() {
@@ -424,12 +510,12 @@ struct CodexRequestMappingTests {
         _ = approval("mcpServer/elicitation/request", ["threadId": "thr-1", "serverName": "zoo", "mode": "form", "message": "?"], id: .number(2), in: &mapper)
         // A request of another thread (a subagent's) is shown too: nothing else would answer it.
         _ = mapper.threadOpened(["thread": ["id": .string(M.thread)]], mode: .rules, subscription: nil)
-        let foreign: JSONValue = ["threadId": "01a223fb-0000-7000-8000-000000000002", "turnId": "t7", "itemId": "exec-7", "command": "ls"]
+        let foreign: JSONValue = ["threadId": .string(Self.otherThread), "turnId": "t7", "itemId": "exec-7", "command": "ls"]
         #expect(approval("item/commandExecution/requestApproval", foreign, id: .number(3), in: &mapper) != nil)
         let ended = mapper.map(M.notification("turn/completed", ["turn": ["id": "t1", "status": "interrupted"]]), at: t0)
         #expect(ended == [.approvalCancelled(AgentRequestID(raw: "1")), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false))])
         // The elicitation named no turn and the other thread's turn still runs: both stay open until resolved.
-        #expect(mapper.map(M.notification("serverRequest/resolved", ["threadId": "01a223fb-0000-7000-8000-000000000002", "requestId": 3]), at: t0)
+        #expect(mapper.map(M.notification("serverRequest/resolved", ["threadId": .string(Self.otherThread), "requestId": 3]), at: t0)
             == [.approvalCancelled(AgentRequestID(raw: "3"))])
         #expect(mapper.takeRequest(AgentRequestID(raw: "2"))?.id == .number(2))
     }

@@ -16,7 +16,7 @@ extension CodexEventMapper {
 
     private struct Asked {
         let kind: ApprovalRequest.Kind
-        var readable = true
+        let readable: Bool
         var toolUseId: String?
         var cwd: String?
         var offersSessionScope = false
@@ -218,24 +218,19 @@ extension CodexEventMapper {
             alwaysEscalate: true, turnId: approval.turnId)
     }
 
-    /// An MCP server's form or page, or Codex's approval of an MCP tool call.
+    /// An MCP server's form or page, or Codex's approval of an MCP tool call. The form is
+    /// `FormSchema`'s: `nil` when it cannot be shown in full, and the broker then declines.
+    /// The message is passed on as sent, so the broker can check the form carries all of it.
     private static func asked(_ elicitation: CodexElicitation) -> Asked {
-        let message = CodexShown.block(elicitation.message, maxBytes: maxElicitationBytes)
-        if elicitation.meta?["codex_approval_kind"] == .string(mcpApprovalKind) { return toolAsked(elicitation, message: message) }
+        if elicitation.meta?["codex_approval_kind"] == .string(mcpApprovalKind) { return toolAsked(elicitation) }
         let named = CodexShown.line(elicitation.serverName, maxLength: maxServerNameLength)
-        var form: FormPrompt?
-        var url: String?
-        switch elicitation.mode {
-        case "form":
-            form = CodexForm.prompt(message: message, schema: elicitation.requestedSchema)
-        case "url":
-            url = elicitation.url.flatMap { CodexForm.isWebAddress($0) ? $0 : nil }
-            form = url.flatMap { address in CodexForm.prompt(message: message, schema: nil).map { FormPrompt(message: $0.message, fields: [], url: address) } }
-        default:
-            break
+        let form: FormPrompt? = switch elicitation.mode {
+        case "form": FormSchema.prompt(message: elicitation.message, schema: elicitation.requestedSchema, url: nil)
+        case "url": elicitation.url.flatMap { FormSchema.prompt(message: elicitation.message, schema: nil, url: $0) }
+        default: nil
         }
         return Asked(
-            kind: .elicitation(server: named.isEmpty ? unnamedServer : named, message: message, form: form, url: url),
+            kind: .elicitation(server: named.isEmpty ? unnamedServer : named, message: elicitation.message, form: form, url: form?.url),
             readable: form != nil, turnId: elicitation.turnId)
     }
 
@@ -250,7 +245,8 @@ extension CodexEventMapper {
     /// It can be approved only when both names are shown exactly as sent and the request
     /// asks for nothing but a yes or a no: one with fields to fill in or a page to open is
     /// not a tool approval.
-    private static func toolAsked(_ elicitation: CodexElicitation, message: String) -> Asked {
+    private static func toolAsked(_ elicitation: CodexElicitation) -> Asked {
+        let message = CodexShown.block(elicitation.message, maxBytes: maxElicitationBytes)
         let tool = WireField.string(elicitation.meta, "tool_name") ?? ""
         let names = [elicitation.serverName, tool]
         let exact = names.allSatisfy { CodexShown.isClean($0, maxLength: CodexShown.nameLength) && !$0.contains(where: \.isWhitespace) }
@@ -306,89 +302,5 @@ extension CodexEventMapper {
     /// An absolute path shown exactly as sent, else `nil`.
     private static func folder(_ path: String) -> String? {
         path.hasPrefix("/") && CodexShown.isClean(path, maxLength: CodexShown.pathLength) ? path : nil
-    }
-}
-
-/// Reads the JSON Schema of an MCP elicitation into a form that can be shown in full.
-///
-/// The schema is the server's: untrusted. Only a flat object of at most `maxFields` text,
-/// number, boolean and choice properties is a form. Anything that cannot be shown exactly as
-/// the answer will be sent (a nested object, an array, a keyword that narrows the value, a
-/// name or choice with hidden characters) is not, and the request is then declined.
-enum CodexForm {
-    static let maxFields = 12
-    static let maxChoices = 50
-    static let maxMessage = 1_000
-    static let maxLabel = 120
-    static let maxKey = 64
-    static let maxURL = 2_048
-    static let unsupportedKeywords = ["oneOf", "anyOf", "allOf", "not", "const", "$ref", "items", "properties"]
-    static let webSchemes: Set = ["http", "https"]
-
-    /// The form for `schema`, its fields in key order, or `nil` when it cannot be shown in
-    /// full. No schema is a form without fields.
-    static func prompt(message: String, schema: JSONValue?) -> FormPrompt? {
-        guard let fields = fields(of: schema) else { return nil }
-        return FormPrompt(message: TextSanitizer.plain(message, maxLength: maxMessage), fields: fields, url: nil)
-    }
-
-    /// An `http` or `https` address with a host and no user part (`https://bank@evil` reads
-    /// as the bank), short and free of hidden characters.
-    static func isWebAddress(_ url: String) -> Bool {
-        guard isPlain(url, maxLength: maxURL), !url.contains(" "), let parts = URLComponents(string: url),
-              let scheme = parts.scheme?.lowercased(), webSchemes.contains(scheme),
-              parts.host?.isEmpty == false, parts.user == nil, parts.password == nil
-        else { return false }
-        return true
-    }
-
-    private static func fields(of schema: JSONValue?) -> [FormField]? {
-        guard let schema else { return [] }
-        guard case .object(let members) = schema, members["type"] == .string("object") else { return nil }
-        let listed = members["properties"] ?? .object([:])
-        guard case .object(let properties) = listed, properties.count <= maxFields,
-              let required = required(members["required"], among: properties)
-        else { return nil }
-        var fields: [FormField] = []
-        for (key, property) in properties.sorted(by: { $0.key < $1.key }) {
-            guard isPlain(key, maxLength: maxKey), let kind = kind(of: property) else { return nil }
-            let title = TextSanitizer.plain(String((property["title"]?.stringValue ?? "").prefix(4 * maxLabel)), maxLength: maxLabel)
-            fields.append(FormField(key: key, label: title.isEmpty ? key : title, kind: kind, required: required.contains(key)))
-        }
-        return fields
-    }
-
-    /// The required names, or `nil` when the list is not names of these properties.
-    private static func required(_ raw: JSONValue?, among properties: [String: JSONValue]) -> Set<String>? {
-        guard let raw else { return [] }
-        guard case .array(let list) = raw, list.count <= properties.count else { return nil }
-        let names = list.compactMap { $0.stringValue.flatMap { properties[$0] == nil ? nil : $0 } }
-        return names.count == list.count ? Set(names) : nil
-    }
-
-    private static func kind(of property: JSONValue) -> FormField.Kind? {
-        guard case .object(let members) = property, unsupportedKeywords.allSatisfy({ members[$0] == nil }) else { return nil }
-        let type = members["type"]
-        if let choices = members["enum"] {
-            return type == nil || type == .string("string") ? choice(choices) : nil
-        }
-        switch type {
-        case .string("string"): return .text
-        case .string("number"), .string("integer"): return .number
-        case .string("boolean"): return .boolean
-        default: return nil
-        }
-    }
-
-    /// A short list of distinct strings, each shown exactly as it is sent.
-    private static func choice(_ raw: JSONValue) -> FormField.Kind? {
-        guard case .array(let list) = raw, (1...maxChoices).contains(list.count) else { return nil }
-        let choices = list.compactMap { $0.stringValue.flatMap { isPlain($0, maxLength: maxLabel) ? $0 : nil } }
-        return choices.count == list.count && Set(choices).count == list.count ? .choice(choices) : nil
-    }
-
-    /// Not empty, and unchanged by cleaning: what the user reads is what is sent.
-    private static func isPlain(_ text: String, maxLength: Int) -> Bool {
-        !text.isEmpty && text.utf8.count <= 4 * maxLength && TextSanitizer.plain(text, maxLength: maxLength) == text
     }
 }

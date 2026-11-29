@@ -126,7 +126,7 @@ struct CodexItemMappingTests {
             ["path": "/ws/a.swift", "kind": ["type": "update", "move_path": "/ws/b.swift"], "diff": "@@ -1,2 +1,2 @@\n-old\n+new\n same\n"],
         ]]
         #expect(mapper.map(M.completed(one), at: t0) == [.item(TimelineItem(id: "p1", at: t0, kind: .toolCall(ToolCall(
-            toolUseId: "p1", name: "Edit", summary: "/ws/a.swift → /ws/b.swift", detail: "@@ -1,2 +1,2 @@\n-old\n+new\n same\n",
+            toolUseId: "p1", name: "Patch", summary: "/ws/a.swift → /ws/b.swift", detail: "@@ -1,2 +1,2 @@\n-old\n+new\n same\n",
             status: .succeeded, filePath: "/ws/a.swift", linesAdded: 1, linesRemoved: 1))))])
         let several: JSONValue = ["type": "fileChange", "id": "p2", "status": "inProgress", "changes": [
             ["path": "/ws/new.txt", "kind": ["type": "add"], "diff": "a\nb\n"],
@@ -231,6 +231,8 @@ struct CodexItemMappingTests {
     @Test func aPlanStreamsAsStepsNeverAsAssistantText() {
         var mapper = M.mapperInTurn()
         func delta(_ text: String) -> JSONRPCMessage { M.notification("item/plan/delta", ["itemId": "plan-1", "delta": .string(text)]) }
+        // A line that says nothing shows nothing.
+        #expect(mapper.map(M.notification("item/plan/delta", ["itemId": "plan-0", "delta": "\n\n"]), at: t0).isEmpty)
         // Nothing is shown until a line completes.
         #expect(mapper.map(delta("# Plan"), at: t0).isEmpty)
         let first = mapper.map(delta("\n1. Add the"), at: t0)
