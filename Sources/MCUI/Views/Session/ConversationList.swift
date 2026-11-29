@@ -76,7 +76,8 @@ struct ConversationList: View {
         .onChange(of: cursorId, cursorMoved)
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
-                newItemsPill
+                JumpToLatestPill(unseenCount: follow.unseenCount, onJump: jumpToLatest)
+                    .arrives(.jumpPill)
             }
         }
     }
@@ -128,21 +129,6 @@ struct ConversationList: View {
         }
         .buttonStyle(PillStyle(kind: .quiet))
         .frame(maxWidth: .infinity)
-    }
-
-    private var newItemsPill: some View {
-        Button(action: jumpToLatest) {
-            Text(verbatim: TailFollowLogic.pillTitle(unseen: follow.unseenCount))
-                .font(Typography.bodyEmphasis)
-                .foregroundStyle(Palette.accent)
-                .padding(.horizontal, Metrics.md + 2)
-                .frame(height: Metrics.controlHeight)
-                .flatLayer(Capsule(), fill: Palette.surface, stroke: Palette.strokeStrong)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: TailFollowLogic.pillAccessibilityLabel(unseen: follow.unseenCount)))
-        .padding(.bottom, Metrics.md)
     }
 
     func phaseChanged(_ old: ScrollPhase, _ new: ScrollPhase) {

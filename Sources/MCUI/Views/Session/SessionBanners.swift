@@ -147,6 +147,7 @@ struct SessionBanners: View {
                 SessionBannerRow(
                     banner: banner, agentName: AgentBadge.style(for: agent).label, now: now,
                     button: actions.button(for: banner))
+                    .arrives(.banner)
             }
         }
     }

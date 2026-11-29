@@ -47,6 +47,7 @@ struct TerminalHandoffBar: View {
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.title))
+        .arrives(.banner)
     }
 }
 
@@ -93,6 +94,7 @@ struct OpenInTerminalConfirmBar: View {
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.title))
+        .arrives(.banner)
     }
 }
 

@@ -74,6 +74,7 @@ These work while the card has the keyboard (it shows the focus ring and the keys
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
 | ⌘K | Open or close the command palette |
+| End or ⌘↓ | While "↓ Latest" or "↓ N new" shows: go back to the newest message |
 
 On the conversation, `j` and `k` move through the turns and `o` or Return opens or folds a tool strip. Any other letter goes into the composer.
 

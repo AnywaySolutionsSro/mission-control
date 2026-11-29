@@ -63,10 +63,10 @@ struct TailFollowStateTests {
         #expect(TailFollowLogic.pillAccessibilityLabel(unseen: 7) == "7 new items, jump to the latest")
     }
 
-    @Test func nearBottomAllowsASmallSlack() {
+    @Test func nearBottomAllowsFortyPoints() {
         #expect(TailFollowLogic.isNearBottom(offsetY: 600, containerHeight: 400, contentHeight: 1_000))
-        #expect(TailFollowLogic.isNearBottom(offsetY: 552, containerHeight: 400, contentHeight: 1_000))
-        #expect(!TailFollowLogic.isNearBottom(offsetY: 551, containerHeight: 400, contentHeight: 1_000))
+        #expect(TailFollowLogic.isNearBottom(offsetY: 560, containerHeight: 400, contentHeight: 1_000))
+        #expect(!TailFollowLogic.isNearBottom(offsetY: 559, containerHeight: 400, contentHeight: 1_000))
         let geometry = ScrollGeometry(
             contentOffset: CGPoint(x: 0, y: 100), contentSize: CGSize(width: 800, height: 2_000),
             contentInsets: EdgeInsets(), containerSize: CGSize(width: 800, height: 600)

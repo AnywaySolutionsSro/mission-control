@@ -30,13 +30,14 @@ enum Interaction {
         return isHovered ? Palette.textPrimary : Palette.textSecondary
     }
 
-    /// New rows rise and fade in; under Reduce Motion they simply appear.
+    /// New rows rise and fade in (`Motion.Token.bubbleArrive`); under Reduce Motion they
+    /// simply appear.
     @MainActor static func rowTransition(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .identity : .opacity.combined(with: .offset(y: Metrics.sm))
+        Motion.transition(.bubbleArrive, reduceMotion: reduceMotion)
     }
 
     static func rowAnimation(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : Motion.card
+        Motion.animation(.bubbleArrive, reduceMotion: reduceMotion)
     }
 }
 

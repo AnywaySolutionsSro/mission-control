@@ -44,6 +44,8 @@ struct SessionView: View {
         }
         .overlay(alignment: .top) { commandTransients }
         .sheet(isPresented: isPanelShown, content: panelSheet)
+        // Each session has its own view: the next one fades in as the last goes at once.
+        .arrives(.sessionSwitch)
     }
 
     // MARK: Commands
@@ -126,6 +128,7 @@ struct SessionView: View {
                     actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp))
                     .column()
                     .region(.banners)
+                    .arrives(.banner)
             }
             // An ended session has no "now" (its last status would mislead); the header says Ended.
             if !isEnded {
@@ -164,6 +167,7 @@ struct SessionView: View {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
                     .region(.approval)
+                    .arrivesAsCard()
             }
             if let output = model.commandOutputs[session.id] {
                 CommandOutputView(

@@ -36,11 +36,8 @@ struct TailFollowState: Equatable {
     }
 }
 
-/// The list's scroll decisions as pure functions.
+/// The list's scroll decisions as pure functions. The rules themselves are `TailFollower`'s.
 enum TailFollowLogic {
-    /// How close to the bottom still counts as "at the bottom", in points.
-    static let nearBottomSlack: CGFloat = 48
-
     static func isNearBottom(_ geometry: ScrollGeometry) -> Bool {
         isNearBottom(
             offsetY: geometry.contentOffset.y,
@@ -49,8 +46,15 @@ enum TailFollowLogic {
         )
     }
 
+    /// Within `TailFollower.followDistance` (40 pt) of the bottom.
     static func isNearBottom(offsetY: CGFloat, containerHeight: CGFloat, contentHeight: CGFloat) -> Bool {
-        offsetY + containerHeight >= contentHeight - nearBottomSlack
+        TailFollower.isNearBottom(distanceFromBottom: distanceFromBottom(
+            offsetY: offsetY, containerHeight: containerHeight, contentHeight: contentHeight))
+    }
+
+    /// How far the list's bottom edge is above the content's bottom, in points.
+    static func distanceFromBottom(offsetY: CGFloat, containerHeight: CGFloat, contentHeight: CGFloat) -> CGFloat {
+        contentHeight - (offsetY + containerHeight)
     }
 
     /// Only the user's own scrolling changes follow-tail; our `scrollTo`, a row growing, or

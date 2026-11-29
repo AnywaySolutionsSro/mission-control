@@ -20,12 +20,16 @@ struct InlineApprovals: View {
                 if model.showsApprovalHint(for: front.id) {
                     ApprovalHint()
                 }
+                // Each card is its own view: the next one arrives as the answered one resolves.
                 frontCard(front, position: cards.count > 1 ? (1, cards.count) : nil)
+                    .id(front.id)
+                    .arrivesAsCard()
                     .focusRing(
                         model.isApprovalFocused(front.id),
                         shape: RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous))
                 ForEach(cards.dropFirst()) { card in
                     QueuedApprovalRow(model: model, card: card)
+                        .arrivesAsCard()
                 }
             }
         }

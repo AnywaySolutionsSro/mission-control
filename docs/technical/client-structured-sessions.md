@@ -232,8 +232,9 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   sheet, and a click on it closes them (`tapBackdrop`).
   - On close it lingers, clear, for `backdropLinger` (0.3 s, the exit transition), so the
     rest of a double-click lands nowhere. `lingerBackdrop` runs as the view's task.
-  - Transitions are `CommandMotion`: `Motion.quick` with a slight scale, or a 0.1 s fade
-    under Reduce Motion.
+  - Transitions are `CommandMotion`, which is the `paletteOpen` motion token (see
+    "Motion"). The field takes the keyboard as it is inserted, so keys typed during the
+    spring are kept.
 - **Caret.** `ComposerEditorCoordinator.show` keeps the caret when text is only appended.
   When a completion or a palette row fills the composer, `ComposerEditor.caretRequest` goes
   up (`Composer.acceptedCount`, `AppModel.composerCaretRequest`). `place` then discards and
@@ -549,9 +550,60 @@ animated.
 
 ### Scrolling
 
+The rules are `TailFollower`'s (`Sources/MCUI/Model/Timeline/TailFollower.swift`):
+
+- `followDistance` is 40 pt. `scrolled(distanceFromBottom:byUser:)` follows again within
+  it (a bounce past the bottom counts; NaN does not), and away from it only the user's own
+  scroll stops following. `TailFollowLogic.isNearBottom` measures the list against it.
+- `contentGrew(by:aboveViewport:)` returns a `ScrollAdjustment`: `.followToBottom` for growth
+  below while following, `.offsetWithoutAnimation(delta)` for growth above, `.none`
+  otherwise (and for a delta that is not positive and finite). A reading user is never
+  pulled down.
+- `showsJumpToLatest` is true while not following.
+
 `ConversationList.sizeChangeAnchor` anchors the list to its bottom only while it follows. While
 the user reads history there is no size-change anchor, and the list's `ScrollPosition` (by row
-id, with `scrollTargetLayout`) keeps the row in view where it is.
+id, with `scrollTargetLayout`) keeps the row in view where it is; rows loaded above
+("Show earlier") move the offset with no animation.
+
+`JumpToLatestPill` (`Sources/MCUI/Views/Session/JumpToLatestPill.swift`) shows "↓ Latest" or
+"↓ N new" while the list does not follow. A click, End or ⌘↓ (`JumpToLatestPill.keys`) scrolls
+to the newest row and calls `onJumpToLatest`. The keys are the pill's own button shortcuts, so
+they work only while it is shown.
+
+### Motion
+
+`Sources/MCUI/Theme/Motion+Session.swift` names the session view's motion as
+`Motion.Token`s. Each token is a spring (`Motion.animation(_:reduceMotion:)`); a spring that
+gets a new target carries on from where it is, so a second change redirects the first.
+
+| Token | Spring | Transition | Used by |
+|---|---|---|---|
+| `bubbleArrive` | 0.25 s | fade, rise 8 pt | conversation rows (`Interaction.rowTransition`) |
+| `cardArrive` | 0.25 s | fade, rise 8 pt | approval, plan and form cards, queued rows |
+| `cardResolve` | 0.2 s | fade, scale 0.97 | a card leaving once answered |
+| `paletteOpen` | 0.16 s | fade, scale 0.98 from the top | palette, argument sheet (`CommandMotion`) |
+| `completionOpen` | 0.16 s | fade, scale 0.98 from the bottom | `MentionPickerView` |
+| `sessionSwitch` | 0.16 s | fade in; the old view goes at once | `SessionView` |
+| `banner` | 0.25 s | fade, drop 8 pt | `SessionBanners`, `TerminalHandoffBar`, `OpenInTerminalConfirmBar` |
+| `jumpPill` | 0.2 s | fade, scale 0.9 from the bottom | `JumpToLatestPill` |
+
+- `Motion.transition(_:reduceMotion:)` builds the transition from `transitionKind` and
+  `removalKind`, and attaches the token's animation to it. A view therefore moves with its
+  token whatever update inserts it, and no animation spreads to its neighbours.
+  `ArrivalTransition` (`.arrives(_:)`, `.arrivesAsCard()`) applies it under the
+  environment's Reduce Motion setting.
+- Only the session switch removes without a transition, so one fade at most is in flight
+  when sessions are switched quickly.
+- The front approval card is keyed by its decision id, so the next card arrives as the
+  answered one resolves.
+- Under Reduce Motion a token is a 0.1 s `easeOut` fade, or nothing (`bubbleArrive`). It never
+  scales or moves anything.
+- `MotionPolicy.animation(for:reduceMotion:)` is nil for `.streamedText`, `.readingLine`,
+  `.caret` and `.contentAboveViewport`. Streamed text is kept still by
+  `MarkdownBlocksView.still`.
+- Nothing waits for a token: views are inserted at once and take input from their first
+  frame.
 
 ### Memory
 
