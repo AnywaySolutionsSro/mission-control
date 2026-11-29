@@ -52,7 +52,7 @@ public actor ClaudeSession: AgentSession {
     let clock: @Sendable () -> Date
     let requestTimeout: Duration
     let log: @Sendable (String) -> Void
-    let queue: AgentEventQueue
+    nonisolated let queue: AgentEventQueue
     let sent: ClaudeSentMessages
     /// How often the deadlines are checked against the clock.
     let tick: Duration

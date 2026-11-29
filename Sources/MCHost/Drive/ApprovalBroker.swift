@@ -67,6 +67,8 @@ public enum ApprovalBroker {
     /// `DecisionRecord.toolName` of a plan and of a form.
     public static let planTool = "ExitPlanMode"
     public static let formTool = "Elicitation"
+    /// The first line of a form's detail, before the MCP server's name.
+    public static let formSource = "From: "
     /// Shown for a tool the agent did not name.
     public static let unnamedTool = "(unnamed tool)"
     public static let maxToolName = 128
@@ -111,10 +113,16 @@ public enum ApprovalBroker {
             let cut = Headline.truncate(text, maxBytes: Headline.maxDetailBytes)
             return Shown(
                 toolName: planTool, detail: cut, detailTruncated: cut != text, denyOnly: !request.readable || cut != text)
-        case .elicitation(_, let message, let form, let url):
-            guard let form else { return Shown(toolName: formTool, detail: "", detailTruncated: false, denyOnly: true) }
-            let whole = request.readable && FormSchema.isShownInFull(form) && FormSchema.carries(form, message: message, url: url)
-            return Shown(toolName: formTool, detail: FormSchema.plainText(form), detailTruncated: false, denyOnly: !whole)
+        case .elicitation(let server, let message, let form, let url):
+            // The server's name is part of what the user reads and of the record an answer
+            // must match. One that cleaning changed, or that is cut, could read as another's.
+            let name = TextSanitizer.plain(String(server.prefix(4 * FormSchema.maxKey)), maxLength: FormSchema.maxKey)
+            let from = formSource + name
+            guard let form else { return Shown(toolName: formTool, detail: from, detailTruncated: false, denyOnly: true) }
+            let whole = request.readable && !server.isEmpty && name == server
+                && FormSchema.isShownInFull(form) && FormSchema.carries(form, message: message, url: url)
+            return Shown(
+                toolName: formTool, detail: from + "\n" + FormSchema.plainText(form), detailTruncated: false, denyOnly: !whole)
         }
     }
 

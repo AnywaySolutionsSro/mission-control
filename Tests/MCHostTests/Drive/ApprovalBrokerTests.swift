@@ -236,13 +236,13 @@ struct ApprovalBrokerTests {
         let form = FormSchemaTests.prompt
         for (agent, mode) in [(AgentKind.claude, PermissionMode.rules), (.codex, .bypass), (.claude, .bypass)] {
             let draft = box.asked(
-                .elicitation(server: "zoo\u{1B}[31m", message: "Who?", form: form, url: nil), agent: agent, mode: mode,
+                .elicitation(server: "zoo", message: "Who?", form: form, url: nil), agent: agent, mode: mode,
                 offersSessionScope: true)
             #expect(draft?.form == form)
             #expect(draft?.toolName == ApprovalBroker.formTool)
             #expect(draft?.headline == "proj · zoo asks: Who?")
             #expect(draft?.ruleReason == ApprovalBroker.formReason)
-            #expect(draft?.detail == FormSchema.plainText(form))
+            #expect(draft?.detail == "From: zoo\n" + FormSchema.plainText(form))
             #expect(draft?.denyOnly == false)
             #expect(draft?.offersSessionScope == false)
             // Not a flat form: declined at once, never accepted.
@@ -276,6 +276,21 @@ struct ApprovalBrokerTests {
             #expect(draft?.denyOnly == true)
             #expect(draft?.form == nil)
         }
+        // The server's name is part of the card. One that cleaning changes, that is cut or
+        // that is missing could read as another server's: deny-only.
+        let longName = String(repeating: "z", count: FormSchema.maxKey + 1)
+        for name in ["zoo\u{1B}[31m", "z\u{202E}oo", longName, ""] {
+            let draft = box.asked(.elicitation(server: name, message: "Who?", form: form, url: nil))
+            #expect(draft?.denyOnly == true, "\(name.count)")
+            #expect(draft?.form == nil)
+            #expect(draft?.detail.hasPrefix("From: ") == true)
+            #expect(draft?.detail.contains("\u{1B}") == false && draft?.detail.contains("\u{202E}") == false)
+        }
+        #expect(box.asked(.elicitation(server: "zoo\u{1B}[31m", message: "Who?", form: form, url: nil))?.headline == "proj · zoo asks: Who?")
+        let fits = String(repeating: "z", count: FormSchema.maxKey)
+        #expect(box.asked(.elicitation(server: fits, message: "Who?", form: form, url: nil))?.denyOnly == false)
+        // No form at all still names who asked.
+        #expect(ApprovalBroker.shown(ApprovalAnswerTests.request(.elicitation(server: "zoo", message: "m", form: nil, url: nil))).detail == "From: zoo")
         let bare = FormPrompt(message: "", fields: [], url: nil)
         #expect(box.asked(.elicitation(server: " ", message: "", form: bare, url: nil))?.headline == "proj · An MCP server asks")
     }

@@ -123,19 +123,21 @@ enum SessionHarness {
         AgentInput(clientId: id, text: text, mentions: [], queueForNextTurn: queue)
     }
 
-    /// A session over a fixture such as `claude/turn`.
+    /// A session over a fixture such as `claude/turn`. `strict: false` when the test answers
+    /// otherwise than the recording did.
     static func make(
         _ fixture: String, spec: AgentLaunchSpec = spec(), clock: SessionClock = SessionClock(),
-        timeout: Duration = .seconds(30), log: SessionLog = SessionLog()
+        timeout: Duration = .seconds(30), log: SessionLog = SessionLog(), strict: Bool = true
     ) -> (ClaudeSession, ScriptedTransport) {
-        make(AgentScript.fixture(fixture), spec: spec, clock: clock, timeout: timeout, log: log)
+        make(AgentScript.fixture(fixture), spec: spec, clock: clock, timeout: timeout, log: log, strict: strict)
     }
 
     static func make(
         _ script: AgentScript, spec: AgentLaunchSpec = spec(), clock: SessionClock = SessionClock(),
-        timeout: Duration = .seconds(30), log: SessionLog = SessionLog()
+        timeout: Duration = .seconds(30), log: SessionLog = SessionLog(), strict: Bool = true
     ) -> (ClaudeSession, ScriptedTransport) {
-        let transport = ScriptedTransport(script)
+        // Not strict: the test leaves the script on purpose, and a mismatch is no issue.
+        let transport = ScriptedTransport(script, recordsIssues: strict)
         return (session(transport, spec: spec, clock: clock, timeout: timeout, log: log), transport)
     }
 
@@ -226,12 +228,12 @@ enum SessionHarness {
     }
 
     /// The failure `body` throws, or nil.
-    static func failure(_ body: () async throws(AgentFailure) -> Void) async -> AgentFailure? {
+    static func failure(_ body: @Sendable () async throws -> Void) async -> AgentFailure? {
         do {
             try await body()
             return nil
         } catch {
-            return error
+            return error as? AgentFailure
         }
     }
 }

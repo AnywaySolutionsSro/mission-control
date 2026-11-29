@@ -87,10 +87,15 @@ struct ClaudeEventMapperTests {
         #expect(mapper.map(H.result(), at: t0).last == H.ended(.completed))
     }
 
+    /// An id the API or the CLI made: 20 or more letters and digits that are not all zeros.
+    static let recordedId = #"\b(toolu|msg|req)_(?!0{20})[A-Za-z0-9]{20,}"#
+
     @Test func theRecordedLinesNameNoPersonalData() throws {
+        // Every file under the folder, at any depth. The scripts have their own scan
+        // (`AgentScriptTests.fixturesNameNoPersonalData`).
         let folder = ClaudeFixtures.url("claude")
-        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            .filter { $0.hasSuffix(".jsonl") || $0.hasSuffix(".json") }
+        let names = (FileManager.default.enumerator(atPath: folder.path)?.allObjects as? [String] ?? [])
+            .filter { !$0.hasSuffix(".agentscript") && !folder.appendingPathComponent($0).hasDirectoryPath }
         #expect(names.count >= 6)
         for name in names {
             // The malformed lines hold bytes that are not UTF-8, on purpose.
@@ -100,8 +105,16 @@ struct ClaudeEventMapperTests {
             for (pattern, what) in AgentScriptTests.personalPatterns {
                 #expect(text.range(of: pattern, options: .regularExpression) == nil, "\(name) holds \(what)")
             }
-            let recorded = #"\b(toolu|msg|req)_(?!0{20})[A-Za-z0-9]{20,}"#
-            #expect(text.range(of: recorded, options: .regularExpression) == nil, "\(name) holds a recorded id")
+            #expect(text.range(of: Self.recordedId, options: .regularExpression) == nil, "\(name) holds a recorded id")
+        }
+    }
+
+    @Test func theRecordedIdScanCatchesARealLookingId() {
+        for leak in ["toolu_01A9bCdEfGhIjKlMnOpQrStU", "msg_01XyZ7abcDEF89ghiJKL0mnoP", #"{"id":"req_011CabcdEFGH2345ijklMNOP"}"#] {
+            #expect(leak.range(of: Self.recordedId, options: .regularExpression) != nil, "\(leak)")
+        }
+        for placeholder in ["msg_000000000000000000000101", "toolu_01", "toolu_f1", "request_id", "msg_01"] {
+            #expect(placeholder.range(of: Self.recordedId, options: .regularExpression) == nil, "\(placeholder)")
         }
     }
 

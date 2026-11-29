@@ -192,4 +192,15 @@ struct ClaudeOutboundTests {
         #expect(names.contains("allow"))
         #expect(names.contains("apply_flag_settings"))
     }
+
+    @Test func aRefusalIsAnErrorAndNeverAnAllow() throws {
+        let line = ClaudeOutbound.refuse(requestId: "h1").line(requestId: "ignored")
+        let value = try JSONDecoder().decode(JSONValue.self, from: line)
+        #expect(value == [
+            "type": "control_response",
+            "response": ["subtype": "error", "request_id": "h1", "error": "Octopod does not handle this request."],
+        ])
+        #expect(ClaudeOutbound.refuse(requestId: "h1").name == "refuse")
+        #expect(!String(decoding: line, as: UTF8.self).contains("allow"))
+    }
 }

@@ -23,7 +23,6 @@ extension ClaudeSession {
     /// What the CLI is told about a request Octopod could not show.
     static let refusedDenial = "Octopod could not show this request, so it was denied."
     static let maxDenialBytes = 4 << 10
-    static let maxFormValueBytes = 4 << 10
     /// The modes approving a plan may switch to. Never bypass.
     static let planSwitchModes: Set<PermissionMode> = [.rules, .acceptEdits]
 
@@ -117,9 +116,11 @@ extension ClaudeSession {
                   let input = QuestionPrompt.updatedInput(raw: raw, answers: tidy)
             else { throw .refused(doesNotFit) }
             return Reply(message: .allow(requestId: id, updatedInput: input, sessionSuggestions: []))
-        case (.elicitation(_, _, let form, _), .form(accepted: true, let values)):
-            guard shown.readable else { throw .refused(denyOnly) }
-            return Reply(message: .elicitationResult(requestId: id, accepted: true, content: try content(values, for: form)))
+        case (.elicitation(_, _, let form?, _), .form(accepted: true, let values)):
+            guard shown.readable, let checked = FormSchema.validated(values, for: form) else { throw .refused(doesNotFit) }
+            // A page to open has no fields, and its acceptance no content.
+            let content: JSONValue? = form.fields.isEmpty ? nil : .object(checked)
+            return Reply(message: .elicitationResult(requestId: id, accepted: true, content: content))
         default:
             throw .refused(doesNotFit)
         }
@@ -144,29 +145,6 @@ extension ClaudeSession {
         let granted = members.filter { ClaudeEventMapper.planMembers.contains($0.key) }
         return Reply(
             message: .allow(requestId: id, updatedInput: .object(granted), sessionSuggestions: []), switchMode: mode)
-    }
-
-    /// A form's values: only keys the form has, each a bounded string, number or Boolean. A
-    /// page to open (no form) takes no values.
-    private static func content(_ values: [String: JSONValue], for form: FormPrompt?) throws(AgentFailure) -> JSONValue? {
-        guard let form else {
-            guard values.isEmpty else { throw .refused(doesNotFit) }
-            return nil
-        }
-        let keys = Set(form.fields.map(\.key))
-        for (key, value) in values {
-            guard keys.contains(key), isFormValue(value) else { throw .refused(doesNotFit) }
-        }
-        return .object(values)
-    }
-
-    private static func isFormValue(_ value: JSONValue) -> Bool {
-        switch value {
-        case .string(let text): text.utf8.count <= maxFormValueBytes
-        case .number(let number): number.isFinite
-        case .bool: true
-        default: false
-        }
     }
 
     /// The user's note, cleaned and bounded; Octopod's own words when there is none.

@@ -27,6 +27,8 @@ struct ControlCorrelator {
 
     var isEmpty: Bool { pending.isEmpty }
     var count: Int { pending.count }
+    /// Requests whose caller is waiting (for tests).
+    var waiters: Int { pending.values.count { $0.waiter != nil } }
 
     /// A request id no earlier request of this session had.
     mutating func next() -> String {

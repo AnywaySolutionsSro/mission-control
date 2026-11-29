@@ -96,7 +96,7 @@ struct ClaudeSessionTests {
         #expect(transport.stopCalls == 1)
     }
 
-    @Test(arguments: ["bypassPermissions", "auto", ""])
+    @Test(arguments: ["bypassPermissions", "auto", "dontAsk"])
     func aModeTheLaunchCouldNotProduceFailsTheHandshake(mode: String) async {
         let reply = H.reply.replacingOccurrences(of: #""default""#, with: #""\#(mode)""#)
         let (session, transport) = H.make(H.script(reply: reply))
@@ -111,7 +111,7 @@ struct ClaudeSessionTests {
         let events = await H.events(session) { if case .catalog = $0 { true } else { false } }
         #expect(events.first == .ready(AgentReady(
             conversationId: H.sid, model: H.model, mode: .bypass, cliVersion: "2.1.332", subscription: "Claude Ultra")))
-        guard case .catalog(let catalog)? = events.last else { return Issue.record("no catalog") }
+        guard case .catalog(let catalog)? = events.last else { Issue.record("no catalog"); return }
         #expect(catalog.modes == [.rules, .acceptEdits, .plan, .bypass])
         let waiting = Task { try await session.apply(.mode(.bypass)) }
         await H.eventually("the mode request") { transport.written.count == 2 }
@@ -211,12 +211,18 @@ struct ClaudeSessionTests {
         let upper = "00000000-0000-4000-8000-00000000ABCD"
         let other = "00000000-0000-4000-8000-0000000000ff"
         let result = H.send(#"{"type":"result","subtype":"success","is_error":false}"#)
-        let script = H.script([H.expectUser, H.initLine(), result, H.initLine(session: other), result])
-        let (session, transport) = H.make(script, spec: H.spec(conversation: .resume(id: upper)), )
-        _ = transport
+        let script = H.script([H.expectUser, H.initLine(session: upper.lowercased()), result, H.initLine(session: other), result])
+        let (session, transport) = H.make(script, spec: H.spec(conversation: .resume(id: upper)))
         try await session.start()
-        _ = upper
-        _ = session
+        _ = try await session.send(H.input("hi"))
+        var ends = 0
+        let events = await H.events(session) { event in
+            if H.isTurnEnd(event) { ends += 1 }
+            return ends == 2
+        }
+        #expect(events.filter(H.isTurnStart).count == 2)
+        #expect(transport.stopCalls == 0)
+        #expect(try await session.send(H.input("more", id: H.second)) == .startedTurn)
     }
 
     @Test func aForkIsReadyOnlyWhenItsFirstInitNamesTheNewConversation() async throws {
@@ -226,7 +232,7 @@ struct ClaudeSessionTests {
         try await session.start()
         _ = try await session.send(H.input("hi"))
         let events = await H.events(session) { if case .ready = $0 { true } else { false } }
-        guard case .catalog? = events.first else { return Issue.record("the catalog comes first") }
+        guard case .catalog? = events.first else { Issue.record("the catalog comes first"); return }
         #expect(events.dropFirst() == [
             .turnStarted(id: nil),
             .ready(AgentReady(conversationId: forked, model: H.model, mode: .rules, cliVersion: "2.1.332", subscription: "Claude Ultra")),
