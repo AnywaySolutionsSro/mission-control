@@ -228,7 +228,11 @@ struct CodexResendTests {
         let message = UUID()
         let sending = Task { await D.failure { _ = try await session.send(codexInput("go", id: message)) } }
         #expect(await codexEventually { transport.written.last?["method"] == "turn/start" })
-        clock.set(R.hostTime.addingTimeInterval(31))
+        // The deadline runs from when the line was written: the clock is moved until it has passed.
+        #expect(await codexEventually {
+            clock.set(clock.read().addingTimeInterval(31))
+            return await session.correlator.isEmpty
+        })
         #expect(await sending.value == .timedOut("turn/start"))
         // The answer arrives after all: the message was taken.
         let id = try #require(transport.written.last?["id"])

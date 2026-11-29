@@ -199,7 +199,13 @@ struct CodexDurableTests {
         transport.live.silence()
         let sending = Task { await D.failure { _ = try await session.send(codexInput("go")) } }
         #expect(await codexEventually { transport.written.last?["method"] == "turn/start" })
-        clock.set(R.hostTime.addingTimeInterval(31))
+        // Nothing times out while the clock stands: it is moved until the deadline, which
+        // was set when the write returned, has passed.
+        #expect(!(await session.correlator.isEmpty))
+        #expect(await codexEventually {
+            clock.set(clock.read().addingTimeInterval(31))
+            return await session.correlator.isEmpty
+        })
         #expect(await sending.value == .timedOut("turn/start"))
         await session.detach()
     }
