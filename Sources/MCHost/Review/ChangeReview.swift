@@ -68,6 +68,8 @@ public struct ChangeReview: Sendable {
 
     /// What a file's diff says when git's patch for it also held other files, which are left out.
     public static let otherFilesNote = "Changes to other files under this path are not shown."
+    /// What a file's diff says when only its mode changed, so it has no hunks.
+    public static let modeChangedNote = "The file's mode changed; its content did not."
 
     /// stdout of a successful call. A call that fails to run or exits non-zero throws.
     func run(root: URL, _ command: [String]) async throws -> Data {
@@ -140,7 +142,8 @@ public struct ChangeReview: Sendable {
     /// One listed file's hunks. Untracked files are read whole as one added hunk; binary,
     /// sensitive and oversized files come back without hunks and say why. When git's
     /// patch for the file also holds other files (the file became a folder), only the file's
-    /// own sections are shown, and the diff's `note` says that the rest is not.
+    /// own sections are shown, and the diff's `note` says that the rest is not. Those
+    /// sections alone are measured against `ReviewLimits.maxDiffBytes`.
     public func fileDiff(
         sessionId: String, root: URL, path: String, base: ReviewBase, startCommit: String?, reader: ReviewFileReader
     ) async throws(ReviewError) -> FileDiff {
@@ -162,11 +165,18 @@ public struct ChangeReview: Sendable {
         } catch {
             throw .gitFailed
         }
-        guard patch.count <= ReviewLimits.maxDiffBytes else { return answer(tooLarge: true) }
-        let parsed = GitChangeParser.patch(patch, of: names)
+        // Only the file's own sections count: a large file beside it does not hide its diff.
+        let cut = GitChangeParser.sections(patch, of: names)
+        let others = cut.others ? Self.otherFilesNote : nil
+        guard cut.own.count <= ReviewLimits.maxDiffBytes else {
+            return FileDiff(sessionId: sessionId, path: path, base: base, hunks: [], tooLarge: true, note: others)
+        }
+        let parsed = GitChangeParser.patch(cut.own)
+        let modeOnly = parsed.hunks.isEmpty && !parsed.binary && GitChangeParser.modeChanged(cut.own)
+        let notes = [modeOnly ? Self.modeChangedNote : nil, others].compactMap { $0 }
         return FileDiff(
             sessionId: sessionId, path: path, base: base, hunks: parsed.hunks, binary: parsed.binary,
-            note: parsed.others ? Self.otherFilesNote : nil)
+            note: notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
     private func untrackedDiff(

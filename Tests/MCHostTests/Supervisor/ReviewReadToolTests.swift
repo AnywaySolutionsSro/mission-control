@@ -80,13 +80,18 @@ import Testing
         #expect(ReviewReadTools.group.tools.map(\.name) == ["session_changes", "session_diff", "read_artifact", "pull_request"])
         #expect(ReviewReadTools.group.guidance
             == "A session's changes may live in its own worktree: use session_changes and session_diff, not read_file, to see them. "
-            + "Each call of these tools, read_artifact and pull_request counts as one of the run's git commands: read the files "
-            + "that matter, not all of them.")
+            + "Each call of these two and of read_artifact counts as one of the run's git commands: read the files that matter, "
+            + "not all of them. pull_request asks GitHub, which a run may do twice in all.")
         #expect(ReviewReadTools.group.tools.allSatisfy { $0.isReadOnly && $0.kinds == [.chat] })
         #expect(ReviewReadTools.group.tools.map(\.needsProject) == [false, false, false, true])
-        for tool in ReviewReadTools.group.tools {
-            if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
+        let costs = ReviewReadTools.group.tools.map { tool -> String in
+            switch tool.cost {
+            case .none: "none"
+            case .subprocess: "subprocess"
+            case .external: "external"
+            }
         }
+        #expect(costs == ["subprocess", "subprocess", "subprocess", "external"])
         let project = try TempProject()
         defer { project.cleanup() }
         let offered = { (context: ToolContext) in SupervisorTools.registry.offered(in: context).map(\.name) }
@@ -217,9 +222,12 @@ import Testing
         let note = "Changes to other files under this path are not shown."
         #expect(try ReviewReadTools.describe(diff([Self.hunk], note: note)).get()
             == "(\(note))\n@@ -1,2 +1,2 @@ func main()\n one\n-two\n+TWO\n\\ No newline at end of file")
-        #expect(try ReviewReadTools.describe(diff(note: note)).get() == "(\(note))\n(no differences)")
+        // Without hunks the note is the whole answer: a change of mode is not "no differences".
+        #expect(try ReviewReadTools.describe(diff(note: note)).get() == "(\(note))")
+        #expect(try ReviewReadTools.describe(diff(note: "The file's mode changed; its content did not.")).get()
+            == "(The file's mode changed; its content did not.)")
         // The note is the host's, and still one cleaned line; a refusal says nothing else.
-        #expect(try ReviewReadTools.describe(diff(note: "left\u{202E} out\n@@ -1 +1 @@")).get() == "(left out @@ -1 +1 @@)\n(no differences)")
+        #expect(try ReviewReadTools.describe(diff(note: "left\u{202E} out\n@@ -1 +1 @@")).get() == "(left out @@ -1 +1 @@)")
         #expect(ReviewReadTools.describe(diff(binary: true, note: note)) == .failure(ToolRefusal("binary file, not shown")))
     }
 
@@ -395,8 +403,11 @@ import Testing
             ("read_session_timeline", [:]),
         ]
         // A project thread: its own sessions, and no other's, whatever the id.
-        let thread = ToolContext(kind: .chat, projectPath: "/p/demo", allowsProposals: true, sessions: sessions, app: app)
+        let thread = ToolContext(kind: .chat, projectPath: "/p/demo", isProjectThread: true, sessions: sessions, app: app)
         #expect(thread.readableSessions.map(\.id) == ["mine"])
+        // It lists its own sessions only, also when asked for another project's by name.
+        #expect(text(await call("list_sessions", [:], thread)).split(separator: "\n").map { $0.prefix(4) } == ["mine"])
+        #expect(text(await call("list_sessions", ["project": "other"], thread)) == "(none)")
         for (name, input) in calls {
             for id in ["theirs", "nested", "cased"] {
                 #expect(await call(name, input.merging(["sessionId": id]) { $1 }, thread) == .refused(AppReadTools.unknownSession.reason), "\(name) \(id)")
@@ -408,30 +419,56 @@ import Testing
         }
         #expect(asked.withLock { $0 } == ["changes:mine", "diff:mine", "text:mine", "artifacts:mine", "timeline:mine"])
         // The supervisor panel, with or without a project attached, reads every session.
+        // What decides is the flag, not whether the run may propose.
+        for panel in [
+            ToolContext(kind: .chat, projectPath: "/p/demo", allowsPanelProposals: true, sessions: sessions, app: app),
+            ToolContext(kind: .chat, projectPath: "/p/demo", allowsProposals: true, sessions: sessions, app: app),
+        ] {
+            #expect(panel.readableSessions.map(\.id) == ["mine", "theirs", "nested", "cased"])
+            #expect(text(await call("list_sessions", [:], panel)).split(separator: "\n").count == 4)
+        }
+        let quiet = ToolContext(kind: .chat, projectPath: "/p/demo", isProjectThread: true, sessions: sessions, app: app)
+        #expect(!quiet.allowsProposals && quiet.readableSessions.map(\.id) == ["mine"])
         let panel = ToolContext(kind: .chat, projectPath: "/p/demo", allowsPanelProposals: true, sessions: sessions, app: app)
-        #expect(panel.readableSessions.map(\.id) == ["mine", "theirs", "nested", "cased"])
         #expect(text(await call("session_changes", ["sessionId": "theirs"], panel)).hasPrefix("no files changed"))
         #expect(text(await call("read_session_timeline", ["sessionId": "theirs"], panel)) == "User: hi")
     }
 
-    @Test func everyReadDrawsOnTheRunsGitCommands() async throws {
-        let project = try TempProject()
-        defer { project.cleanup() }
+    @Test func aProjectsOwnRunIsMarkedSoAndThePanelsIsNot() async throws {
+        try await withService { h in
+            try h.store.upsert(SupervisorToolRegistryTests.session("mine-1", project: h.path))
+            try h.store.upsert(SupervisorToolRegistryTests.session("theirs-1", project: "/p/other"))
+            let list = Responses.message([SupervisorProposalFlowTests.use("list_sessions", .object([:]))], stop: "tool_use")
+            // The project's thread lists its own sessions only.
+            h.http.enqueue(.reply(list), .reply(Responses.text("One.")))
+            #expect(await h.service.handle(.sendThreadMessage(projectPath: h.path, text: "Which sessions?", ideaId: nil), client: nil) == [])
+            await h.service.waitForRuns()
+            let thread = try #require(h.http.requests.last).text
+            #expect(thread.contains("mine-1 · ") && !thread.contains("theirs-1"))
+            // The panel, looking at the same project, lists every session.
+            h.http.enqueue(.reply(list), .reply(Responses.text("Two.")))
+            let context = SupervisorContext(area: .project, projectPath: h.path, item: "demo", excerpt: "x")
+            #expect(await h.service.handle(.sendSupervisorMessage(text: "Which sessions?", context: context), client: nil) == [])
+            await h.service.waitForRuns()
+            let panel = try #require(h.http.requests.last).text
+            #expect(panel.contains("mine-1 · ") && panel.contains("theirs-1 · "))
+        }
+    }
+
+    @Test func theSessionReadsDrawOnTheRunsGitCommands() async throws {
         let reads = SupervisorLogs.Box<Int>(0)
         let app = SupervisorAppAccess(
-            git: { _ in reads.withLock { $0 += 1 }; return self.info() },
             changes: { _, base in reads.withLock { $0 += 1 }; return self.list([], total: 0, base: base) },
             fileDiff: { _, _, _ in reads.withLock { $0 += 1 }; return self.diff() },
             artifactText: { _, _, _ in reads.withLock { $0 += 1 }; return "text" })
-        let run = context(app, files: ProjectFiles(root: project.root))
+        let run = context(app)
         var allowance = RunAllowance(kind: .chat)
         let calls: [(String, JSONValue)] = [
             ("session_changes", .object(["sessionId": .string("s")])),
             ("session_diff", .object(["sessionId": .string("s"), "path": .string("a")])),
             ("read_artifact", .object(["sessionId": .string("s"), "path": .string("a.md")])),
-            ("pull_request", .object([:])),
         ]
-        for round in 0..<6 {
+        for round in 0..<8 {
             for (name, input) in calls {
                 if case .refused(let reason) = await SupervisorTools.registry.call(name, input: input, context: run, allowance: &allowance) {
                     Issue.record("\(name) in round \(round): \(reason)")
@@ -460,16 +497,25 @@ import Testing
             return self.info()
         })
         let run = context(app, files: ProjectFiles(root: project.root))
-        // The pull request is read live, as a git command of the run: two are allowed here.
-        var allowance = RunAllowance(bytes: 1 << 10, subprocesses: 2)
+        // The pull request is read live from GitHub: a run may ask twice.
+        var allowance = RunAllowance(kind: .chat)
+        #expect(allowance.external == 2)
         for _ in 0..<2 {
             #expect(await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &allowance)
                 == .text("no pull request for this branch"))
         }
         #expect(await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &allowance)
-            == .refused(RunAllowance.noSubprocesses))
+            == .refused(RunAllowance.noExternal))
         #expect(reads.withLock { $0 } == 2)
-        // It leaves the two GitHub reads of git_status alone.
-        #expect(allowance.external == 2)
+        // git_status draws on the same two reads, in either order; the git commands are untouched.
+        #expect(await SupervisorTools.registry.call("git_status", input: .object([:]), context: run, allowance: &allowance)
+            == .refused(RunAllowance.noExternal))
+        #expect(allowance.subprocesses == RunAllowance.subprocessesPerRun)
+        var mixed = RunAllowance(kind: .chat)
+        _ = await SupervisorTools.registry.call("git_status", input: .object([:]), context: run, allowance: &mixed)
+        _ = await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &mixed)
+        #expect(await SupervisorTools.registry.call("pull_request", input: .object([:]), context: run, allowance: &mixed)
+            == .refused(RunAllowance.noExternal))
+        #expect(reads.withLock { $0 } == 4)
     }
 }

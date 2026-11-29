@@ -60,6 +60,9 @@ struct ToolContext: Sendable {
     var ideas: [SupervisorIdea] = []
     /// Whether this run's reply can carry a proposal the user may act on (a project thread).
     var allowsProposals = false
+    /// Whether the run is one project's own (its thread, its summary, its ideas), not the
+    /// supervisor panel's. Such a run reads the sessions of its project only.
+    var isProjectThread = false
     /// Whether the reply can carry a proposal the panel shows (a clean-up).
     var allowsPanelProposals = false
     var projects: [ProjectInfo] = []
@@ -77,10 +80,10 @@ struct ToolContext: Sendable {
 }
 
 extension ToolContext {
-    /// The sessions a tool may read by id. A project thread (a run that may propose) reads
-    /// the sessions of its own project only; the supervisor panel reads every session.
+    /// The sessions a tool may list or read by id. A project's own run (`isProjectThread`)
+    /// reads the sessions of its project only; the supervisor panel reads every session.
     var readableSessions: [SessionInfo] {
-        allowsProposals ? sessions.filter { $0.projectPath == projectPath } : sessions
+        isProjectThread ? sessions.filter { $0.projectPath == projectPath } : sessions
     }
 }
 

@@ -154,7 +154,7 @@ The definitions offered to one run may total at most `SupervisorTools.definition
 | Git processes (`subprocesses`) | 24 | 24 | 24 |
 | GitHub-backed reads (`external`) | 2 | 2 | 2 |
 
-A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`; each git read tool costs `.subprocess`: one per call, however many git processes the call starts. The four tools of [Sessions' work](#sessions-work) cost `.subprocess` each too. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`; each git read tool costs `.subprocess`: one per call, however many git processes the call starts. Of the tools of [Sessions' work](#sessions-work), the three session reads cost `.subprocess` each and `pull_request` costs `.external`, so it shares the two GitHub reads with `git_status`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
 
 1. refuses a tool that is unknown or not offered to the run;
 2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
@@ -261,7 +261,7 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 | Tool | Does |
 |---|---|
 | `list_projects` | The projects: name, live sessions, whether it has a logo |
-| `list_sessions` | The sessions: id, name, project, status, agent, task |
+| `list_sessions` | The sessions: id, name, project, status, agent, task. In a project's own run, that project's sessions only (`ToolContext.readableSessions`) |
 | `list_decisions` | Approval requests, each led by its id: waiting first, then the latest decided, at most 60. A request that touches secrets is listed without its command, and with `shownHeadline` |
 | `get_usage` | The subscription's limits and each session's context use and cost estimate |
 | `list_artifacts` | The files a session produced |
@@ -372,9 +372,9 @@ Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTes
 | `session_changes` | no | subprocess | `sessionId`, `base?` | Lists the files a session changed: status letter, path, lines added and removed |
 | `session_diff` | no | subprocess | `sessionId`, `path`, `base?` | One changed file's hunks as unified text |
 | `read_artifact` | no | subprocess | `sessionId`, `path` | The text of one artifact the session produced |
-| `pull_request` | yes | subprocess | none | The pull request of the project's branch and its CI checks |
+| `pull_request` | yes | external | none | The pull request of the project's branch and its CI checks |
 
-Every call starts git on the host (the review's diff, the artifact listing, the Git panel's status read), so each costs one of the run's 24 git processes, also when it then refuses. The guidance says so, so the model reads the files that matter.
+Every call of the three session reads starts git on the host (the review's diff, the artifact listing), so each costs one of the run's 24 git processes, also when it then refuses. `pull_request` runs the Git panel's status read, which asks GitHub, so it costs one of the run's two GitHub reads, like `git_status`. The guidance says both, so the model reads the files that matter.
 
 The tools run no git and no `gh` of their own. They read through three more closures of `SupervisorAppAccess` (`changes`, `fileDiff`, `artifactText`) and the existing `git` closure. `Sources/MCHost/Engine/HostEngine+SupervisorReads.swift` serves the three new ones from the services the app's Review and Artifacts panels use, so the supervisor sees no more than the user sees there.
 
@@ -382,7 +382,7 @@ The tools run no git and no `gh` of their own. They read through three more clos
 
 Input rules, checked before the engine is asked:
 
-- `sessionId` must be the id of a session the run may read: `ToolContext.readableSessions` (`Tools/SupervisorTool.swift`). A project thread (a run with `allowsProposals`) reads only the sessions whose `projectPath` is the run's project, compared exactly. The supervisor panel reads every session, with or without a project attached. `AppReadTools.session` applies this, so it also holds for `list_artifacts` and `read_session_timeline`. Anything else is "refused: no session of this app has that id". A session the host stopped running since reads the same.
+- `sessionId` must be the id of a session the run may read: `ToolContext.readableSessions` (`Tools/SupervisorTool.swift`). A project's own run has `ToolContext.isProjectThread` set (`SupervisorService.perform` sets it on the task for the thread, the summary and the ideas of a project; the panel's run never has it). Such a run reads only the sessions whose `projectPath` is the run's project, compared exactly. The supervisor panel reads every session, with or without a project attached. The flag is its own: it does not follow from whether the run may propose. `AppReadTools.session` applies this, so it also holds for `list_artifacts` and `read_session_timeline`, and `list_sessions` lists the same sessions. Anything else is "refused: no session of this app has that id". A session the host stopped running since reads the same.
 - `base` is `sessionStart` (the default, also for an absent or null value), `head` or `upstream`, spelled exactly. Anything else is refused (`ReviewReadTools.unknownBase`). The wire's lenient decoding of `ReviewBase`, where an unknown value reads as `head`, is not used.
 - `path` is 1 to 1 024 bytes on one line with no hidden characters (`ReviewReadTools.path`). A listing prints paths cleaned, so a path that holds control or format characters cannot be asked for.
 
@@ -396,7 +396,7 @@ Input rules, checked before the engine is asked:
 
 - `HostEngine.supervisorFileDiff` sends `fileDiff` to `handleReview`. The review only serves a file its change list holds, and refuses an invalid path, a sensitive name (`SensitiveNames`, either name of a rename) and a path outside the session's directory.
 - Git's patch for a path can hold other files: a pathspec that names a folder matches every file under it, so a file that became a folder, or was renamed into a folder of its own name, comes with the files under that folder. `GitChangeParser.patch(_:of:)` keeps only the file's own sections and drops the rest unread; the diff then carries a note. See [Git and review](git-and-review.md#computing-changes). The tool prints that note first, in brackets and cleaned to one line: `(Changes to other files under this path are not shown.)`.
-- The review's refusal passes through as "refused: …". A binary file is "binary file, not shown"; an oversized diff is "the diff is too large to show". No hunks reads as "(no differences)".
+- The review's refusal passes through as "refused: …". A binary file is "binary file, not shown"; an oversized diff is "the diff is too large to show". A diff with no hunks and no note reads as "(no differences)". With a note and no hunks, the note in brackets is the whole answer: a file whose mode changed and whose content did not reads "(The file's mode changed; its content did not.)".
 - Otherwise the hunks are unified text: the `@@` header, then each line with a space, `+`, `-` or `\` in front. A line break inside one line becomes a space, so a line cannot start another line. The text is cleaned with `SupervisorText.clean` and cut at 24 KiB (`maxDiffBytes`).
 
 `read_artifact`:
@@ -413,7 +413,7 @@ Input rules, checked before the engine is asked:
 `pull_request` (`ReviewReadTools.describe(pullRequest:)`):
 
 - It reads `SupervisorAppAccess.git` for the run's project: `HostEngine.supervisorGit`, which runs the Git panel's status read (`GitService.info`, `Sources/MCHost/Git/GitService.swift`) afresh. Nothing is cached: every call runs what one refresh of the Git panel runs, once. That is git's status and log reads, the listing of kept worktrees, and, when `gh` is installed, `gh auth status --hostname github.com` and then `gh pr view <branch> --json …` for the checked-out branch.
-- So a model's tool call does reach `gh` and GitHub, with the Git panel's fixed arguments and the branch name git reports (`BranchName.isSafe`). The tool passes nothing of its input along: it takes none. The ruling for this tool is a `.subprocess` cost, so the bound is the run's 24 git processes, not its two GitHub reads.
+- So a model's tool call does reach `gh` and GitHub, with the Git panel's fixed arguments and the branch name git reports (`BranchName.isSafe`). The tool passes nothing of its input along: it takes none. The tool costs `.external`: a run may make two GitHub-backed reads in all, counting `git_status` and `pull_request` together, and the third is refused unrun.
 - It describes the project's own checkout. A session in a worktree has its own branch; its pull request is not read by this tool.
 - Output, at most 6 KiB (`maxPullBytes`): `pull request #12: Fix login`, then `state: open · review: approved · mergeable`, then `checks: 1 passed, 1 failed`, then the names of failed and pending checks. At most 50 names in all (`maxChecks`), failed first; `… N more` counts the rest. Titles and check names are cleaned to one line (`SupervisorText.line`), 200 and 120 bytes.
 - Without a pull request it says "no pull request for this branch", or "GitHub is not available: signedOut" (the `GitHubAccess` value, with the host's reason when there is one). When git itself cannot be read it says "git cannot be read: …".

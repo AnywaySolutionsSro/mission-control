@@ -125,6 +125,17 @@ import Testing
         #expect(!GitChangeParser.patch(Data(("diff --git a/x.txt b/x.txt\n" + Self.patch).utf8), of: ["x.txt"]).others)
     }
 
+    @Test func aFilesOwnSectionsAreCutOutAndSayAChangeOfMode() {
+        let cut = GitChangeParser.sections(Data((Self.other + Self.own + Self.other).utf8), of: ["conf"])
+        #expect(String(decoding: cut.own, as: UTF8.self) == Self.own && cut.others)
+        #expect(GitChangeParser.sections(Data(), of: ["conf"]) == (Data(), false))
+        let mode = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+        #expect(GitChangeParser.modeChanged(Data(mode.utf8)))
+        #expect(!GitChangeParser.modeChanged(Data(Self.own.utf8)))
+        // A line of a hunk that reads like one is content.
+        #expect(!GitChangeParser.modeChanged(Data("diff --git a/a b/a\n@@ -1 +1 @@\n-old mode 100644\n+ old mode 1\n".utf8)))
+    }
+
     @Test func aHeaderIsComparedWhole() {
         // A longer, shorter, differently prefixed or differently quoted header is another file's.
         for header in [

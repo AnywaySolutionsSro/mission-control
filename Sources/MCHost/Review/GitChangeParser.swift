@@ -72,18 +72,18 @@ enum GitChangeParser {
 
     private static let headerMarker = Array("diff --".utf8)
 
-    /// The hunks of the one file called `names` (its path, and before it the old path of a
-    /// rename) in a patch git printed for those names as pathspecs, and whether the patch
+    /// The sections of the one file called `names` (its path, and before it the old path of
+    /// a rename) in a patch git printed for those names as pathspecs, and whether the patch
     /// held anything else. A pathspec that names a folder matches every file under it: when
     /// a file became a folder, or was renamed into a folder of its own name, the output holds
     /// the files under that folder too.
     ///
     /// The patch is cut into sections at the lines that start with `diff --`. A section is
     /// the file's own only when that line is, byte for byte, a header git writes for these
-    /// names (`headers(for:)`). Only those sections are parsed. Every other section, and
-    /// anything before the first header, is dropped unread. `others` says that another
-    /// file's section was dropped, or that the patch had content and no header at all.
-    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool, others: Bool) {
+    /// names (`headers(for:)`). Every other section, and anything before the first header,
+    /// is left out. `others` says that another file's section was left out, or that the
+    /// patch had content and no header at all.
+    static func sections(_ output: Data, of names: [String]) -> (own: Data, others: Bool) {
         let expected = Set(headers(for: names).map { Array($0.utf8) })
         let newline = UInt8(ascii: "\n")
         var own = Data()
@@ -105,9 +105,19 @@ enum GitChangeParser {
             }
         }
         // Lines git prints before a file's header (an unmerged path) are no other file's.
-        let others = foreign || (loose && !headed)
-        let parsed = patch(own)
-        return (parsed.hunks, parsed.binary, others)
+        return (own, foreign || (loose && !headed))
+    }
+
+    /// The hunks of the file's own sections (`sections(_:of:)`), which alone are parsed.
+    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool, others: Bool) {
+        let cut = sections(output, of: names)
+        let parsed = patch(cut.own)
+        return (parsed.hunks, parsed.binary, cut.others)
+    }
+
+    /// Whether a file's own sections say its mode changed (`old mode`, `new mode`).
+    static func modeChanged(_ own: Data) -> Bool {
+        own.split(separator: UInt8(ascii: "\n")).contains { $0.starts(with: Array("old mode ".utf8)) }
     }
 
     /// Every `diff --git` line git writes for a patch between two of `names`, given the

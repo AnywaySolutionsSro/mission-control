@@ -6,8 +6,9 @@ import MCProtocol
 ///
 /// Nothing here runs git or `gh` itself. Changes and diffs come from the app's own review,
 /// artifacts from `ArtifactService`, and the pull request from the Git panel's own status
-/// read, all through `SupervisorAppAccess`. Each of those starts git (and the status read
-/// `gh`), so every tool costs one of the run's git commands. Every name, title and line was written by a
+/// read, all through `SupervisorAppAccess`. The three session tools start git, so each
+/// costs one of the run's git commands; the status read also asks GitHub through `gh`, so
+/// `pull_request` costs one of the run's GitHub reads, like `git_status`. Every name, title and line was written by a
 /// session, a repository or GitHub: it is cleaned and bounded here, and the agent fences it.
 enum ReviewReadTools {
     static let sessionChanges = "session_changes"
@@ -40,8 +41,9 @@ enum ReviewReadTools {
     static let group = SupervisorToolGroup(
         name: "review", tools: all,
         guidance: "A session's changes may live in its own worktree: use \(sessionChanges) and \(sessionDiff), not "
-            + "\(SupervisorTools.readFile), to see them. Each call of these tools, \(readArtifact) and \(pullRequest) "
-            + "counts as one of the run's git commands: read the files that matter, not all of them.")
+            + "\(SupervisorTools.readFile), to see them. Each call of these two and of \(readArtifact) counts as one of "
+            + "the run's git commands: read the files that matter, not all of them. \(pullRequest) asks GitHub, which a "
+            + "run may do twice in all.")
 
     private static let sessionId = SupervisorTool.string("A session id from list_sessions")
     private static let base = SupervisorTool.string(
@@ -82,7 +84,7 @@ enum ReviewReadTools {
         },
         tool(
             pullRequest, "The pull request of the project's current branch, as the Git panel shows it: state, review, mergeability and CI checks.",
-            needsProject: true
+            needsProject: true, cost: .external
         ) { _, context in
             guard let info = await context.app.git(context.projectPath) else { return .failure(noGit) }
             return .success(describe(pullRequest: info))
@@ -91,12 +93,12 @@ enum ReviewReadTools {
 
     private static func tool(
         _ name: String, _ description: String, _ properties: [String: JSONValue] = [:], required: [String] = [],
-        needsProject: Bool = false,
+        needsProject: Bool = false, cost: SupervisorTool.Cost = .subprocess,
         _ run: @escaping @Sendable (JSONValue, ToolContext) async -> Result<String, ToolRefusal>
     ) -> SupervisorTool {
         SupervisorTool(
             name: name, description: description, inputSchema: SupervisorTool.schema(properties, required: required),
-            kinds: [.chat], needsProject: needsProject, cost: .subprocess, handler: .read(run))
+            kinds: [.chat], needsProject: needsProject, cost: cost, handler: .read(run))
     }
 
     // MARK: - Input
@@ -164,7 +166,7 @@ enum ReviewReadTools {
     // MARK: - One file's diff
 
     /// The hunks as unified text, at most `maxDiffBytes` bytes, after the review's note in
-    /// brackets when it left something out. What the review refuses (a sensitive, unknown,
+    /// brackets (something left out, a change of mode only). What the review refuses (a sensitive, unknown,
     /// binary or oversized file) stays refused.
     static func describe(_ diff: FileDiff) -> Result<String, ToolRefusal> {
         if let refusal = diff.refusal {
@@ -173,7 +175,8 @@ enum ReviewReadTools {
         if diff.binary { return .failure(binaryDiff) }
         if diff.tooLarge { return .failure(diffTooLarge) }
         var lines = diff.note.map { ["(" + SupervisorText.line($0, maxBytes: maxNameBytes) + ")"] } ?? []
-        guard !diff.hunks.isEmpty else { return .success((lines + ["(no differences)"]).joined(separator: "\n")) }
+        // Without hunks the note is the answer (a mode change); "no differences" is for none.
+        guard !diff.hunks.isEmpty else { return .success(lines.first ?? "(no differences)") }
         var bytes = 0
         // Stops once there is more than the limit: the rest would be cut anyway.
         hunks: for hunk in diff.hunks {

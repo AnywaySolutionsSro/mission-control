@@ -30,11 +30,11 @@ enum AppReadTools {
             return .success(listing(lines))
         },
         tool(
-            listSessions, "List the sessions the app runs: id, name, project, status, agent and task.",
+            listSessions, "List the sessions the app runs (in a project's thread: that project's): id, name, project, status, agent and task.",
             ["project": SupervisorTool.string("Only sessions of the project with this name")]
         ) { input, context in
             let wanted = input["project"]?.stringValue?.lowercased()
-            let lines = context.sessions.filter { wanted == nil || projectName($0.projectPath).lowercased() == wanted }
+            let lines = context.readableSessions.filter { wanted == nil || projectName($0.projectPath).lowercased() == wanted }
                 .prefix(maxListed).map(describe)
             return .success(listing(lines))
         },

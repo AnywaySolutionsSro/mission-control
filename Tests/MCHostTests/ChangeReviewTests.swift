@@ -258,7 +258,7 @@ import Testing
         let huge = try await review { throw ProcessRunnerError.outputTooLarge }
             .fileDiff(sessionId: "s", root: root, path: "x.txt", base: .head, startCommit: nil, reader: reader)
         #expect(huge.tooLarge)
-        let big = try await review { FakeGit.ok(String(repeating: "x", count: ReviewLimits.maxDiffBytes + 1)) }
+        let big = try await review { FakeGit.ok("diff --git a/x.txt b/x.txt\n" + String(repeating: "x", count: ReviewLimits.maxDiffBytes)) }
             .fileDiff(sessionId: "s", root: root, path: "x.txt", base: .head, startCommit: nil, reader: reader)
         #expect(big.tooLarge)
         await #expect(throws: ReviewError.gitFailed) {
@@ -345,6 +345,52 @@ import Testing
             try repo.write("conf/app.txt", body + "more\n")
             let alone = try await diff(repo, "conf/app.txt")
             #expect(alone.refusal == nil && alone.note == nil && text(alone).hasSuffix("line 20\nmore"))
+        }
+    }
+
+    @Test func aLargeFileBesideItDoesNotHideAFilesOwnDiff() async throws {
+        try await withRepo { repo in
+            try repo.write("conf", "one\ntwo\n")
+            try repo.commitAll()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/big.txt", String(repeating: "x\n", count: ReviewLimits.maxDiffBytes))
+            try repo.git("add", "-A")
+            let own = try await diff(repo, "conf")
+            #expect(!own.tooLarge && own.note == ChangeReview.otherFilesNote)
+            #expect(own.hunks.flatMap(\.lines).map(\.text) == ["one", "two"])
+            // The large file itself is still too large, and a large own section still is.
+            #expect(try await diff(repo, "conf/big.txt").tooLarge)
+        }
+        try await withRepo { repo in
+            try repo.write("conf", String(repeating: "y\n", count: ReviewLimits.maxDiffBytes))
+            try repo.commitAll()
+            try FileManager.default.removeItem(at: repo.url.appendingPathComponent("conf"))
+            try repo.write("conf/small.txt", "s\n")
+            try repo.git("add", "-A")
+            let own = try await diff(repo, "conf")
+            #expect(own.tooLarge && own.hunks.isEmpty && own.note == ChangeReview.otherFilesNote)
+        }
+    }
+
+    @Test func aChangeOfModeOnlySaysSo() async throws {
+        try await withRepo { repo in
+            try repo.git("config", "core.fileMode", "true")
+            try repo.write("run.sh", "echo hi\n")
+            try repo.write("both.sh", "echo one\n")
+            try repo.commitAll()
+            let url = repo.url
+            #expect(chmod(url.appendingPathComponent("run.sh").path, 0o755) == 0)
+            #expect(chmod(url.appendingPathComponent("both.sh").path, 0o755) == 0)
+            try repo.write("both.sh", "echo two\n")
+            #expect(chmod(url.appendingPathComponent("both.sh").path, 0o755) == 0)
+            let listing = try await review.changes(root: url, base: .head, startCommit: nil)
+            #expect(listing.files.first { $0.path == "run.sh" } == ChangedFile(path: "run.sh", status: .modified, added: 0, removed: 0))
+            let mode = try await diff(repo, "run.sh")
+            #expect(mode.hunks.isEmpty && mode.note == "The file's mode changed; its content did not." && mode.refusal == nil)
+            #expect(try ReviewReadTools.describe(mode).get() == "(The file's mode changed; its content did not.)")
+            // A file whose content changed too shows its hunks and needs no note.
+            let both = try await diff(repo, "both.sh")
+            #expect(both.note == nil && both.hunks.count == 1)
         }
     }
 
