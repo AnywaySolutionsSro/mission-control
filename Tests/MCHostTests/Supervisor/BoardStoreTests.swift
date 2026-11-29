@@ -170,14 +170,15 @@ import Testing
         let (probe, adapter) = (first.steps[0], first.steps[1])
         try board.setManual(.done, step: probe.id)
         try board.link(step: adapter.id, sessionId: "s-1")
+        // A new status raises the revision too.
         try board.setGoal(id, status: .paused, follows: true)
         let next = Self.draft("Ship the brain, v2", goalId: id, steps: [
             Self.step("Adapter, renamed", after: [1], stepId: adapter.id), Self.step("Probe", stepId: probe.id),
             Self.step("Ship", stepId: probe.id), Self.step("Docs", stepId: UUID()),
-        ], base: 3)
+        ], base: 4)
         let saved = try board.save(next, id: UUID(), at: t0.addingTimeInterval(60))
         #expect(saved.goal == Goal(id: id, title: "Ship the brain, v2", projectPath: "/p/demo", status: .paused, follows: true,
-                                   createdAt: t0, revision: 4))
+                                   createdAt: t0, revision: 5))
         #expect(saved.steps.map(\.title) == ["Adapter, renamed", "Probe", "Ship", "Docs"])
         #expect(saved.steps[0].id == adapter.id && saved.steps[0].sessionId == "s-1" && saved.steps[0].manual == .todo)
         #expect(saved.steps[1].id == probe.id && saved.steps[1].manual == .done)

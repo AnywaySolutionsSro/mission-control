@@ -190,7 +190,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)). `supervisorAssistant` says the host serves the [assistant's messages](#the-assistants-messages); `HostFeature.current` holds it. `ClientMessage.requiredFeature` names the feature a message needs (`supervisorAssistant` for those ten, nil for every other), and `isServed(by:)` says whether a host that announced a set of features serves it (`Sources/MCProtocol/AssistantMessages.swift`). A client sends none of them to a host that does not announce it.
 - `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`, and `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
@@ -214,8 +214,9 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
 | Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
 | Timeline | `watchTimeline`, `unwatchTimeline` |
-| Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage`, `runHookTest` |
+| Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage`, `runHookTest`, `addSupervisorNote`, `deleteSupervisorNote` |
 | Suggestions | `openSuggestions`, `closeSuggestions`, `dismissSuggestion`, `snoozeSuggestion`, `muteSuggestions`, `runSuggestedUpdate`, `openSoftwareUpdate` |
+| Supervisor assistant (`supervisorAssistant`) | `openBoard`, `closeBoard`, `saveGoal`, `setStep`, `removeGoal`, `followGoal`, `actOnProposal`, `dismissProposalRecord`, `editNote`, `confirmNote` |
 | Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
 | Review | `listChanges`, `fileDiff`, `readFile` |
@@ -243,6 +244,7 @@ All cases of `ServerMessage`.
 | Timeline | `timeline` |
 | Structured sessions | `sessionCatalog`, `fileMatches`, `commandOutput`, `inputState` |
 | Supervisor | `projectState`, `ideaUpdated`, `threadMessage`, `projectSummary`, `supervisorBudget`, `newSessionDraft`, `supervisorThread` |
+| Supervisor assistant | `boardState`, `goalUpdated`, `goalRemoved`, `proposalUpdated`, `globalNotes` |
 | Suggestions | `suggestions`, `updateProgress` |
 | Agents | `agentInventory`, `sessionLifecycle`, `loginPrompt`, `loginCompleted`, `loginFailed`, `signInTerminal`, `agentUpdate` |
 | Git | `gitInfo`, `gitActionPreview`, `gitActionResult` |
@@ -303,7 +305,7 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `hookTest` | `agent` (`AgentKind`), `event`, `command` (redacted by the host), `source` (`~` for the home folder), `sample` (the JSON its stdin gets), `projectFile?` (left out when false) | supervisor tools v2 (doctor) |
 | `configChange` | `files` (1 to 4 `ConfigFileChange`: `target`, `displayPath`, `isNew`, `executable`, `diff`, `baseSHA256?`, `newSHA256`), `backupFolder`, `projectPath?` | environment doctor (S18) |
 
-The host does not send the last five yet, nor a note's optional fields. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
+The host sends `savePlan` (`propose_plan`), `retireNote` and `saveNote` with its optional fields (`propose_note`, `propose_note_retire`). It sends no `startBrief` or `startBriefs` while the delegation tools are off ([supervisor.md](supervisor.md#delegation-tools)), and no `giveGrant`. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
 
 `runHookTest(messageId:proof:)` is the click on a `hookTest` card. It carries only the message's id: the host runs the test it stored with that message, once, and answers with an error (its subject names `runHookTest` and the message id) or nothing. The message comes back with `started` set, then the result arrives as a `threadMessage`. A host that predates it cannot decode the line and drops it.
 
@@ -315,9 +317,9 @@ An older or newer peer:
 - a known case with a control, git action or verdict this version does not know, or with a missing field, fails to decode, and the message also reads as having no action. The message itself always arrives.
 - an assistant case fails to decode the same way when it asks for more than it may: a brief whose `mode` is not `plan` or `rules`, a brief with an unknown `isolation` or agent, a text that is empty or over its bound (`BoardLimits`), a batch that is empty or holds more than 4 briefs, a plan of more than 40 steps or with a step that depends on itself or on a position outside the plan, a retirement whose reason or replacement is over a note's 500 bytes, or a grant outside `SupervisorGrant.Limits`. A `saveNote` with a reason over 500 bytes fails too; an unknown `kind` or `scope` reads as `fact` or `project`.
 
-`SupervisorProposal.doneBy` (`SupervisorProposal.Actor`) is `{"user":{}}` or `{"grant":{"id":"<uuid>"}}`. Any other shape, a second key or a missing `id` fails to decode. No message carries a `SupervisorProposal` yet.
+`SupervisorProposal.doneBy` (`SupervisorProposal.Actor`) is `{"user":{}}` or `{"grant":{"id":"<uuid>"}}`. Any other shape, a second key or a missing `id` fails to decode. `proposalUpdated` carries a `SupervisorProposal` ([The assistant's messages](#the-assistants-messages)).
 
-`StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
+`StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` and `briefIndex` beside `messageId` and `ideaId`. Both are left out when nil and an older client does not send them. `proposalId` names a proposal record, `briefIndex` the brief of it the start carries out (its position in a batch; absent means 0). The host checks and records such a start ([supervisor.md](supervisor.md#briefs-acted-on-by-id)).
 
 `ClientMessage.addSupervisorNote(projectPath:text:)` saves a note for a listed project and `deleteSupervisorNote(projectPath:id:)` deletes one. The host answers nothing on success and pushes `projectState` to every client on the project page; otherwise it answers one error ("unknown project", "a note is at most 500 bytes", "empty note", "that looks like a secret", "that note is already saved", "this project already has 20 notes", "unknown note", "store failure"). A host that predates them answers "unsupported message" (`LineCodec.decodeKnown`). See [supervisor.md](supervisor.md#notes-on-the-wire-and-on-the-page).
 
@@ -328,6 +330,32 @@ An older or newer peer:
 The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggestion`s in feed order, the count of the rest, and at most 200 `SuggestionMute`s (`kind`, `subject`; a nil subject is the whole kind; a kind this version does not know reads as `unknown`). The host sends it on `openSuggestions` and again whenever the feed or the mutes change. An update's progress is `updateProgress(id:state:logTail:)`; `UpdateState` is `running`, `succeeded`, `failed(status:)` (124: stopped after 15 minutes; 126: did not run to its end) or `refused(_:)` with the reason. `logTail` is the whole log so far, at most 64 KiB of clean lines. `snoozeSuggestion` takes `days` 1 or 7 only. `runSuggestedUpdate(id:facts:proof:)` carries the item's facts as the card showed them; the host runs nothing unless they are still the stored and the freshly checked ones. `logTail` arrives while the update runs, at most every 250 ms. See [supervisor.md](supervisor.md#acting-on-a-suggestion).
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
+
+### The assistant's messages
+
+Sent only to a host that announces `HostFeature.supervisorAssistant`; a host without a supervisor answers each with "supervisor not available". See [supervisor.md](supervisor.md#the-board-on-the-wire) and [Proposal records](supervisor.md#proposal-records).
+
+| Client message | Answer |
+|---|---|
+| `openBoard`, `closeBoard` | Subscribes to or leaves the board. The answer is empty; the client's channel then gets `boardState`, then a `goalUpdated` for each goal that did not fit it |
+| `saveGoal(Goal)` | A new goal with no steps, or a new title, status or Follow for an existing one. Nothing on success |
+| `setStep(id:status:)` | The user's mark (`ManualStatus`) on a step |
+| `removeGoal(id:)` | Removes a goal and its plan; board clients get `goalRemoved` |
+| `followGoal(id:on:)` | The goal's Follow switch |
+| `actOnProposal(id:selection:proof:)` | Carries out a proposal record by its id. A plan or a note: nothing on success. A brief or a batch: one `newSessionDraft` per chosen brief. `selection` (positions; nil is every brief) and `proof` (unused so far) default to nil |
+| `dismissProposalRecord(id:)` | Dismisses an open record |
+| `editNote(id:text:)`, `confirmNote(id:)` | Changes or confirms a note, project or global. Nothing on success |
+
+Errors are plain text: "unknown proposal", "that proposal was already carried out", "that proposal was dismissed", "that proposal is out of date; ask the Supervisor again" (with the reason in brackets when the check at the click failed), "the plan changed since this was drafted; ask the Supervisor to draft it again", "choose which sessions to start", "those sessions were already started", "grants are not available yet", "unknown goal", "unknown step", "the goal changed since you last saw it", the notes' errors above, and "store failure". A structured error names the proposal, goal, step or note id as its item (`Sources/MCProtocol/HostError+Requests.swift`).
+
+| Server message | When |
+|---|---|
+| `boardState([GoalWithSteps])` | After `openBoard`, before any `goalUpdated` to that client: open goals first, each step with its host-derived status. One line of at most `BoardWire.maxStateBytes` (64 KiB): the goals that do not fit, from the first one that does not, follow as `goalUpdated` (`BoardWire.messages`) |
+| `goalUpdated(GoalWithSteps)`, `goalRemoved(UUID)` | To every board client after each change |
+| `proposalUpdated(SupervisorProposal)` | To the thread's clients after the message that proposes it, after `projectState` or `supervisorThread` for the shown messages that have a record, and whenever its state changes |
+| `globalNotes([SupervisorNote])` | To the panel's clients: on `openSupervisor` when there are global notes, and after each change of them |
+
+`newSessionDraft` has two optional fields, `brief` (`SessionBrief`) and `origin` (`StartOrigin`). A brief's draft carries both; an older host sends neither and an older client ignores them. `deleteSupervisorNote` with an empty `projectPath` deletes a global note.
 
 ## Structured sessions (version 3)
 

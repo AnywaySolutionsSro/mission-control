@@ -45,6 +45,12 @@ public struct SupervisorAppAccess: Sendable {
     /// A session's latest tool calls and notices, oldest first, at most `limit`, raw (the
     /// tool cleans them); none for a session the host does not know or has not been fed.
     public var sessionActivity: @Sendable (_ sessionId: String, _ limit: Int) async -> [TimelineItem] = { _, _ in [] }
+    /// The catalog of the agent's most recently active session the host holds (its commands,
+    /// models and efforts); nil when it holds none.
+    public var catalog: @Sendable (_ agent: AgentKind) async -> SessionCatalog? = { _ in nil }
+    /// When a client last asked for one of the session's file diffs (the review opened); nil
+    /// when the host has no record of it.
+    public var reviewOpenedAt: @Sendable (_ sessionId: String) async -> Date? = { _ in nil }
     /// One fresh sample of the Studio's health, with the load of these sessions only; nil when
     /// the host cannot take one.
     public var health: @Sendable (_ sessionIds: [String]) async -> StudioHealth? = { _ in nil }

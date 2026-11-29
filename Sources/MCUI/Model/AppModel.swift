@@ -481,8 +481,14 @@ public final class AppModel {
         case .supervisorBudget(let budget):
             applySupervisor(budget: budget)
             dashboardData.budget = budget
-        case .newSessionDraft(let path, let prompt):
+        case .newSessionDraft(let path, let prompt, _, _):
+            // A brief's draft (`brief`, `origin`) is drawn by the assistant's cards; until then
+            // it opens like any other draft, without them.
             applyDraft(projectPath: path, prompt: prompt)
+        case .boardState, .goalUpdated, .goalRemoved, .proposalUpdated, .globalNotes:
+            // The assistant's board, proposal records and global notes: drawn by its views, which
+            // this client does not have yet. It sends no request that asks for them.
+            return
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
         case .pong, .ports, .forwardAuthorized, .signInLinks, .suggestions, .updateProgress:

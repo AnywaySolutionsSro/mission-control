@@ -56,6 +56,13 @@ public actor SupervisorService {
     var busy: Set<String> = []
     var runs: [UUID: Task<Void, Never>] = [:]
     var lastBudget: SupervisorBudget?
+    /// What each finished session left to review, as last counted (`SupervisorService+Review`).
+    var reviewCounts = ReviewCounts()
+    /// The review counts in flight, per session, and those waiting their turn.
+    var reviewTasks: [String: Task<Void, Never>] = [:]
+    var reviewQueue: [SessionInfo] = []
+    /// Raised by `cancelReviewCounts`, so a count started before it is not kept.
+    var reviewGeneration = 0
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
@@ -143,6 +150,7 @@ public actor SupervisorService {
 
     deinit {
         initiativeLoop.stop()
+        for task in reviewTasks.values { task.cancel() }
     }
 
     /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
@@ -165,6 +173,7 @@ public actor SupervisorService {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
                 return [.projectState(state), .supervisorBudget(await budget())]
+                    + proposalReplies(for: state.thread, in: project.path)
             } catch {
                 return [.error(HostErrorText.storeFailure)]
             }
@@ -192,6 +201,16 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal:
+            return await handleBoard(message, client: client)
+        case .actOnProposal(let id, let selection, let proof):
+            return await actOnProposal(id, selection: selection, proof: proof, client: client)
+        case .dismissProposalRecord(let id):
+            return dismissProposalRecord(id)
+        case .editNote(let id, let text):
+            return editNote(id, text: text)
+        case .confirmNote(let id):
+            return confirmNote(id)
         case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             // The suggestions feed (`SupervisorService+Initiative`).
@@ -367,6 +386,7 @@ public actor SupervisorService {
         for path in subscribers.keys {
             subscribers[path]?[clientId] = nil
         }
+        cancelUnwatchedReviewCounts()
     }
 
     func broadcast(_ message: ServerMessage, to path: String) {
@@ -381,7 +401,8 @@ public actor SupervisorService {
         guard budget != lastBudget else { return }
         lastBudget = budget
         var sent: Set<UUID> = []
-        for (path, clients) in subscribers {
+        // A client that opened only the board is not shown the budget.
+        for (path, clients) in subscribers where path != Self.boardKey {
             for (id, client) in clients where !sent.contains(id) {
                 sent.insert(id)
                 if !client.send(.supervisorBudget(budget)) { subscribers[path]?[id] = nil }

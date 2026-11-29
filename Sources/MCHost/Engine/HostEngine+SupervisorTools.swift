@@ -67,6 +67,16 @@ extension HostEngine {
         lifecycleRuntime.inventory
     }
 
+    /// The catalog of the agent's most recently active session whose catalog the host holds:
+    /// the agent's last known commands, models and efforts. Nil when no such session is listed,
+    /// or the sessions cannot be read.
+    public func supervisorCatalog(agent: AgentKind) -> SessionCatalog? {
+        guard let listed = try? store.sessions() else { return nil }
+        return listed.filter { $0.agent == agent && compose.catalogs[$0.id] != nil }
+            .max { ($0.lastActivity, $0.id) < ($1.lastActivity, $1.id) }
+            .flatMap { compose.catalogs[$0.id] }
+    }
+
     /// The session's messages as the supervisor's own wiring reads them; none without one.
     public func supervisorReads(sessionId: String) async -> [String] {
         await supervisor?.app.sessionTimeline(sessionId) ?? []
@@ -98,6 +108,8 @@ extension SupervisorAppAccess {
         access.agents = { await engine()?.supervisorAgents() ?? [] }
         access.sessionState = { await engine()?.supervisorSessionState(sessionId: $0) }
         access.sessionActivity = { await engine()?.supervisorSessionActivity(sessionId: $0, limit: $1) ?? [] }
+        access.catalog = { await engine()?.supervisorCatalog(agent: $0) }
+        access.reviewOpenedAt = { engine()?.reviewOpenings.date(for: $0) }
         access.health = { await engine()?.supervisorHealth(sessionIds: $0, using: studio) }
         access.ports = { await engine()?.supervisorPorts(sessionIds: $0, using: studio) }
         access.sessionWork = { await engine()?.supervisorSessionWork(sessionId: $0) }
