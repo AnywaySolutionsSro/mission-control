@@ -87,7 +87,13 @@ struct FormCardTests {
         let empty = FormPrompt(message: "", fields: [FormField(key: "c", label: "C", kind: .choice([]), required: false)], url: nil)
         let long = FormPrompt(message: "", fields: [FormField(
             key: "c", label: "C", kind: .choice((0...FormCardModel.Limits.choices).map(String.init)), required: false)], url: nil)
-        for prompt in [many, twice, empty, long] {
+        let noKey = FormPrompt(message: "", fields: [FormField(key: "", label: "A", kind: .boolean, required: false)], url: nil)
+        let longKey = FormPrompt(message: "", fields: [FormField(
+            key: String(repeating: "k", count: FormCardModel.Limits.key + 1), label: "A", kind: .boolean, required: false)], url: nil)
+        let longValue = FormPrompt(message: "", fields: [FormField(
+            key: "c", label: "C", kind: .choice([String(repeating: "v", count: FormCardModel.Limits.choiceValue + 1)]),
+            required: false)], url: nil)
+        for prompt in [many, twice, empty, long, noKey, longKey, longValue] {
             let form = FormCardModel(prompt)
             #expect(!form.isComplete)
             #expect(form.answers == nil)
@@ -265,10 +271,21 @@ struct FormCardTests {
         #expect(sent.all.isEmpty)
     }
 
+    @Test func labelsKeepEmojiAndCombiningMarksButLoseControls() {
+        let prompt = FormPrompt(message: "Pick \u{1B}[31mred\u{1B}[0m", fields: [FormField(
+            key: "café", label: "Cafe\u{0301} ☕️\u{202E}", kind: .choice(["🚀 ship", "e\u{0301}"]), required: true)], url: nil)
+        let form = FormCardModel(prompt)
+        #expect(!form.message.contains("\u{1B}"))
+        #expect(form.fields[0].label.contains("☕"))
+        #expect(form.fields[0].label.hasPrefix("Caf"))
+        #expect(!form.fields[0].label.contains("\u{202E}"))
+        #expect(form.setting("café", choice: 0).answers == ["café": .string("🚀 ship")])
+    }
+
     @Test func numbersArePlainDecimalsOnly() {
         #expect(FormCardModel.number("-12") == -12)
         #expect(FormCardModel.number("3.5") == 3.5)
-        for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", ""] {
+        for text in ["0x10", "1e3", "inf", "nan", "+1", "1.", ".5", "1 2", "", "-", "١٢", String(repeating: "9", count: 65)] {
             #expect(FormCardModel.number(text) == nil)
         }
     }

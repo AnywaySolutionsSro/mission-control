@@ -27,8 +27,8 @@ This manual describes what you see and do. The [README](../../README.md) covers 
 5. [Projects and project sources](projects.md)
 6. [Sessions](sessions.md): starting, naming, switching, resuming, ending, the terminal
 7. [The conversation and the composer](conversation-and-composer.md): attachments, slash commands, queued messages
-8. [Approvals](approvals.md): rules, permission modes, phone approvals
-9. [Questions and plans](questions-and-plans.md); for plan approval, forms and "for this session", see [Plans, forms and "for this session"](approval-cards.md)
+8. [Approvals](approvals.md): rules, permission modes, phone approvals, plans, forms and "for this session"
+9. [Questions and plans](questions-and-plans.md)
 10. [Agents and sign-in](agents-and-sign-in.md): signing Claude and Codex in, updates, defaults
 11. [The project page and the supervisor](project-page-and-supervisor.md): summary, ideas, chat, proposal cards, budget
 12. [Git, worktrees and change review](git-and-review.md)

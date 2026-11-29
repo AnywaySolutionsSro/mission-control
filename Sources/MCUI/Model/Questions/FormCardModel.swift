@@ -20,6 +20,9 @@ public struct FormCardModel: Equatable, Sendable {
         public static let url = 240
         /// Characters the user may type into one field.
         public static let value = 4_000
+        /// UTF-8 bytes of a key or a choice value: what is sent back must be bounded too.
+        public static let key = 128
+        public static let choiceValue = 1_024
     }
 
     public struct Choice: Equatable, Sendable {
@@ -99,9 +102,10 @@ public struct FormCardModel: Equatable, Sendable {
     /// told apart by their position ("main · 2"), so the user never picks blind.
     static func choices(_ options: ArraySlice<String>) -> [Choice] {
         let labels = options.map { CardText.plain($0, maxLength: Limits.label) }
+        let counts = Dictionary(labels.map { ($0, 1) }, uniquingKeysWith: +)
         return zip(options, labels).enumerated().map { index, pair in
             let (value, label) = pair
-            let shared = labels.filter { $0 == label }.count > 1
+            let shared = counts[label, default: 0] > 1
             return Choice(value: value, label: shared ? "\(label) · \(index + 1)" : label)
         }
     }
@@ -111,8 +115,10 @@ public struct FormCardModel: Equatable, Sendable {
             return false
         }
         return prompt.fields.allSatisfy { field in
+            guard (1...Limits.key).contains(field.key.utf8.count) else { return false }
             guard case .choice(let options) = field.kind else { return true }
             return !options.isEmpty && options.count <= Limits.choices
+                && options.allSatisfy { $0.utf8.count <= Limits.choiceValue }
         }
     }
 
@@ -202,10 +208,13 @@ public struct FormCardModel: Equatable, Sendable {
         }
     }
 
+    /// Digits with an optional leading `-` and fraction, built once.
+    nonisolated(unsafe) private static let decimal = /-?[0-9]+(\.[0-9]+)?/
+
     /// A plain decimal (`-12`, `3.5`) as a finite number; nothing else: no hex, exponent,
     /// `inf`, `nan`, sign `+` or spaces.
     static func number(_ text: String) -> Double? {
-        guard text.wholeMatch(of: /-?[0-9]{1,300}(\.[0-9]{1,300})?/) != nil, let number = Double(text), number.isFinite
+        guard text.utf8.count <= 64, (try? decimal.wholeMatch(in: text)) != nil, let number = Double(text), number.isFinite
         else { return nil }
         return number
     }

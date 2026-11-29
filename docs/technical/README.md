@@ -28,8 +28,7 @@ Start with [architecture.md](architecture.md).
 |---|---|
 | [host-engine.md](host-engine.md) | `HostEngine`: its state, entry points, every extension and its responsibility, the maintenance loop |
 | [store.md](store.md) | The host folder, the SQLite store, tables, audit triggers, retention, migrations, configuration files |
-| [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions |
-| [approval-cards.md](approval-cards.md) | The client's plan, form and scoped approval cards, what `decide` admits, decision-key intents, secret answers |
+| [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions, the client's plan, form and scoped approval cards |
 | [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
 | [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: the driver contracts so far, and pointers to the spec |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
