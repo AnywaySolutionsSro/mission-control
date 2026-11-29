@@ -29,10 +29,14 @@ enum SessionReducer {
     /// A model name is shown in one chip.
     static let maxModelLength = 80
 
-    static func reduce(_ event: AgentEvent, session: SessionInfo, hasPendingDecision: Bool) -> SessionDelta {
+    /// - Parameter knownConversationId: the conversation the session is bound to, if any
+    ///   (`SessionInfo` does not carry it); `ready` reports one only when it differs.
+    static func reduce(
+        _ event: AgentEvent, session: SessionInfo, hasPendingDecision: Bool, knownConversationId: String? = nil
+    ) -> SessionDelta {
         switch event {
         case .ready(let ready):
-            return readied(ready, session: session)
+            return readied(ready, session: session, known: knownConversationId)
         case .turnStarted:
             return SessionDelta(status: change(to: hasPendingDecision ? .waitingOnMe : .working, from: session))
         case .turnEnded(let end):
@@ -56,11 +60,11 @@ enum SessionReducer {
 
     /// The handshake binds the conversation and reports the mode and model the agent really
     /// runs with. A session that had errored or was interrupted has a live agent again.
-    private static func readied(_ ready: AgentReady, session: SessionInfo) -> SessionDelta {
+    private static func readied(_ ready: AgentReady, session: SessionInfo, known: String?) -> SessionDelta {
         let revived = session.status == .errored || session.status == .interrupted
         let reported = SessionMetrics(model: ready.model, contextUsedPercent: nil, costUSD: nil)
         return SessionDelta(
-            status: revived ? .idle : nil, metrics: merged(reported, into: session), conversationId: ready.conversationId,
+            status: revived ? .idle : nil, metrics: merged(reported, into: session), conversationId: ready.conversationId == known ? nil : ready.conversationId,
             mode: ready.mode == session.permissionMode ? nil : ready.mode)
     }
 

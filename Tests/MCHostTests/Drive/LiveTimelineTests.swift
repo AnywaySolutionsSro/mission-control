@@ -87,15 +87,17 @@ struct LiveTimelineTests {
         _ = live.apply(.item(running("z")), at: t0)
         #expect(live.apply(.item(user), at: t0) == [user])
         // Only the tool that replaced the stream still runs.
-        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["x", "notice-1"])
+        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["x", "octopod-notice-1"])
     }
 
     @Test func aFinishedToolIsNoLongerOpen() {
         var live = LiveTimeline()
         _ = live.apply(.item(running("t1")), at: t0)
+        // Reported running again (its input grew): still one open call.
+        _ = live.apply(.item(running("t1")), at: t0)
         let done = TimelineItem(id: "t1", at: t0, kind: .toolCall(ToolCall(toolUseId: "t1", name: "Bash", summary: "ls", status: .succeeded)))
         #expect(live.apply(.item(done), at: t0) == [done])
-        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["notice-1"])
+        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["octopod-notice-1"])
     }
 
     // MARK: Closing
@@ -104,9 +106,9 @@ struct LiveTimelineTests {
         var live = LiveTimeline()
         _ = live.apply(.item(running("t1")), at: t0)
         let closed = live.closeOpenItems(reason: "Interrupted", at: t1)
-        #expect(closed.map(\.id) == ["t1", "notice-1"])              // a per-session counter: a replay rebuilds the same ids
+        #expect(closed.map(\.id) == ["t1", "octopod-notice-1"])              // a per-session counter: a replay rebuilds the same ids
         #expect(closed[0].toolCall?.status == .failed)
-        #expect(closed[1] == TimelineItem(id: "notice-1", at: t1, kind: .notice(text: "Interrupted")))
+        #expect(closed[1] == TimelineItem(id: "octopod-notice-1", at: t1, kind: .notice(text: "Interrupted")))
         // Everything else about the call stays as it was.
         let call = closed[0].toolCall
         #expect(call?.name == "Bash"); #expect(call?.summary == "ls"); #expect(call?.detail == "out")
@@ -115,7 +117,7 @@ struct LiveTimelineTests {
         #expect(call?.parentToolUseId == "task-1"); #expect(call?.userModified == true)
         #expect(closed[0].at == t0)
         // Closed once: the next close has only its notice.
-        #expect(live.closeOpenItems(reason: "Crashed", at: t1).map(\.id) == ["notice-2"])
+        #expect(live.closeOpenItems(reason: "Crashed", at: t1).map(\.id) == ["octopod-notice-2"])
     }
 
     @Test func closingPushesUnsentTextAndEndsTheStream() {
@@ -124,7 +126,7 @@ struct LiveTimelineTests {
         _ = live.apply(.textDelta(itemId: "m1", text: "Hel"), at: t0)
         _ = live.apply(.textDelta(itemId: "m1", text: "lo"), at: t0 + 0.01)
         _ = live.apply(.item(running("t1")), at: t0)
-        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["m1", "t1", "notice-1"])
+        #expect(live.closeOpenItems(reason: "Interrupted", at: t1).map(\.id) == ["m1", "t1", "octopod-notice-1"])
         #expect(live.flush(at: t1 + 1).isEmpty)
         #expect(live.apply(.textDelta(itemId: "m1", text: "late"), at: t1 + 1).isEmpty)
     }
@@ -161,7 +163,8 @@ struct LiveTimelineTests {
 
     @Test func rawTextStopsGrowingPastItsBound() {
         var live = LiveTimeline()
-        _ = live.apply(.textDelta(itemId: "m1", text: "start"), at: t0)
+        // One byte, so the 5-byte escapes below fill the raw bound exactly.
+        _ = live.apply(.textDelta(itemId: "m1", text: "s"), at: t0)
         // Escapes vanish when sanitized, so they don't count against the shown text, but the
         // raw text kept for them is bounded too.
         let escapes = String(repeating: "\u{1B}[31m", count: 1 << 14)
@@ -169,7 +172,10 @@ struct LiveTimelineTests {
             _ = live.apply(.textDelta(itemId: "m1", text: escapes), at: t0 + 0.01)
         }
         _ = live.apply(.textDelta(itemId: "m1", text: "never shown"), at: t0 + 0.02)
-        #expect(live.flush(at: t1) == [text("m1", "start…")])
+        #expect(live.flush(at: t1) == [text("m1", "s…")])
+        // Cut: it never changes again, so it is never returned again.
+        _ = live.apply(.textDelta(itemId: "m1", text: "more"), at: t1 + 1)
+        #expect(live.flush(at: t1 + 2).isEmpty)
     }
 
     @Test func itemTextIsSanitizedToo() {
@@ -197,5 +203,113 @@ struct LiveTimelineTests {
         #expect(closed.count == LiveTimeline.maxTracked + 1)
         #expect(closed.first?.id == "t1")
     }
-}
 
+    // MARK: Fix round 1
+
+    @Test func manySmallDeltasCostLinearTime() {
+        var live = LiveTimeline()
+        let delta = "abcdefgh"
+        let count = LiveTimeline.maxRawBytes / delta.utf8.count
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            for index in 0..<count {
+                _ = live.apply(.textDelta(itemId: "m1", text: delta), at: index == 0 ? t0 : t0 + 0.01)
+            }
+        }
+        // Copying the text on every delta took about 5 s here; appending in place takes a
+        // fraction of a second, even on a loaded machine.
+        #expect(elapsed < .seconds(2))
+        #expect(live.rawBytes == LiveTimeline.maxRawBytes)
+    }
+
+    @Test func aMessageAtTheShownCapIsReturnedOnceMore() {
+        var live = LiveTimeline()
+        let chunk = String(repeating: "y", count: 1 << 10)
+        for index in 0..<300 {
+            _ = live.apply(.textDelta(itemId: "big", text: chunk), at: index == 0 ? t0 : t0 + 0.01)
+        }
+        let capped = live.flush(at: t1)
+        #expect(capped.count == 1)
+        guard case .assistantText(let text) = capped.first?.kind else { Issue.record("no text"); return }
+        #expect(text.hasSuffix("…"))
+        // The shown text can't change any more: more deltas return nothing, ever.
+        #expect(live.apply(.textDelta(itemId: "big", text: chunk), at: t1 + 1).isEmpty)
+        #expect(live.flush(at: t1 + 2).isEmpty)
+    }
+
+    @Test func aDeltaThatCrossesTheRawBoundKeepsWhatFits() {
+        var live = LiveTimeline()
+        // Escapes fill the raw text without reaching the shown cap: 5 × 209 714 + 4 = 1 MiB - 2.
+        let filler = String(repeating: "\u{1B}[31m", count: 209_714) + "abcd"
+        #expect(filler.utf8.count == LiveTimeline.maxRawBytes - 2)
+        _ = live.apply(.textDelta(itemId: "m1", text: filler), at: t0)
+        // Two bytes of room: "b" and "c" fit, "é" (two bytes) does not.
+        _ = live.apply(.textDelta(itemId: "m1", text: "bcé"), at: t0 + 0.01)
+        #expect(live.rawBytes == LiveTimeline.maxRawBytes)
+        _ = live.apply(.textDelta(itemId: "m2", text: "x"), at: t0)
+        _ = live.apply(.textDelta(itemId: "m2", text: String(repeating: "é", count: LiveTimeline.maxRawBytes)), at: t0 + 0.01)
+        #expect(live.rawBytes == 2 * LiveTimeline.maxRawBytes - 1)
+    }
+
+    @Test func theSessionsRawTextIsBounded() {
+        var live = LiveTimeline()
+        // A full stream of raw text that shows as one character (sanitizing stays cheap).
+        let full = String(repeating: "\u{1B}[31m", count: 209_715) + "z"
+        #expect(full.utf8.count == LiveTimeline.maxRawBytes)
+        let streams = LiveTimeline.maxSessionRawBytes / LiveTimeline.maxRawBytes + 8
+        // The oldest has unsent text when it is closed: that text goes out as it closes.
+        _ = live.apply(.textDelta(itemId: "s0", text: "first"), at: t0)
+        _ = live.apply(.textDelta(itemId: "s0", text: " unsent"), at: t0 + 0.01)
+        var closedOldest: [TimelineItem] = []
+        for index in 1..<streams {
+            let out = live.apply(.textDelta(itemId: "s\(index)", text: full), at: t0)
+            closedOldest += out.filter { $0.id == "s0" }
+            #expect(live.rawBytes <= LiveTimeline.maxSessionRawBytes)
+        }
+        #expect(closedOldest == [text("s0", "first unsent")])
+        // A closed stream takes no more deltas.
+        #expect(live.apply(.textDelta(itemId: "s0", text: "late"), at: t1).isEmpty)
+        #expect(live.apply(.textDelta(itemId: "s1", text: "late"), at: t1).isEmpty)
+    }
+
+    @Test func anEvictedStreamTakesNoMoreDeltas() {
+        var live = LiveTimeline()
+        _ = live.apply(.textDelta(itemId: "s0", text: "a"), at: t0)
+        _ = live.apply(.textDelta(itemId: "s0", text: "b"), at: t0 + 0.01)
+        var evicted: [TimelineItem] = []
+        for index in 1...LiveTimeline.maxTracked {
+            evicted += live.apply(.textDelta(itemId: "s\(index)", text: "x"), at: t0).filter { $0.id == "s0" }
+        }
+        // Its unsent text went out as it was forgotten; a late fragment can't overwrite it.
+        #expect(evicted == [text("s0", "ab")])
+        #expect(live.apply(.textDelta(itemId: "s0", text: "fragment"), at: t1).isEmpty)
+        // A clean one leaves without an item.
+        var quiet = LiveTimeline()
+        for index in 0...LiveTimeline.maxTracked {
+            #expect(quiet.apply(.textDelta(itemId: "q\(index)", text: "x"), at: t0).map(\.id) == ["q\(index)"])
+        }
+    }
+
+    @Test func aBlankReasonGetsADefaultNotice() {
+        var live = LiveTimeline()
+        let closed = live.closeOpenItems(reason: " \u{1B}[0m\n", at: t1)
+        #expect(closed == [TimelineItem(id: "octopod-notice-1", at: t1, kind: .notice(text: LiveTimeline.defaultNotice))])
+    }
+
+    @Test func withStatusKeepsEveryOtherField() throws {
+        let call = ToolCall(
+            toolUseId: "t1", name: "Bash", summary: "ls", detail: "out", status: .running, durationMs: 3, filePath: "/tmp/a",
+            linesAdded: 1, linesRemoved: 2, question: QuestionPrompt(items: []), parentToolUseId: "task-1", userModified: true)
+        let failed = call.with(status: .failed)
+        #expect(failed.status == .failed)
+        let before = Mirror(reflecting: call).children
+        let after = Mirror(reflecting: failed).children
+        // A new stored property fails this until `with(status:)` and this fixture carry it.
+        #expect(before.count == 12)
+        for (old, new) in zip(before, after) where old.label != "status" {
+            #expect(old.label == new.label)
+            #expect(String(describing: old.value) == String(describing: new.value))
+            #expect(String(describing: old.value) != "nil")
+        }
+    }
+}

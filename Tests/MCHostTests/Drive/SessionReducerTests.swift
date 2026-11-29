@@ -85,6 +85,13 @@ struct SessionReducerTests {
         #expect(reduce(.ready(same), Self.idle) == SessionDelta(conversationId: "c1"))
     }
 
+    @Test func readyReportsTheConversationOnlyWhenItChanged() {
+        let ready = AgentReady(conversationId: "c1", model: nil, mode: .rules, cliVersion: nil, subscription: nil)
+        #expect(SessionReducer.reduce(.ready(ready), session: Self.idle, hasPendingDecision: false, knownConversationId: "c1") == SessionDelta())
+        #expect(SessionReducer.reduce(.ready(ready), session: Self.idle, hasPendingDecision: false, knownConversationId: "c0")
+            == SessionDelta(conversationId: "c1"))
+    }
+
     @Test func readyAfterACrashOrARelaunchIsIdle() {
         let ready = AgentReady(conversationId: "c1", model: nil, mode: .rules, cliVersion: nil, subscription: nil)
         #expect(reduce(.ready(ready), Self.session(.errored)).status == .idle)

@@ -11,6 +11,8 @@ import MCProtocol
 ///   else from `flush`.
 /// - Streamed text is the agent's: it is kept raw (bounded), so an escape sequence split
 ///   across deltas is still recognised, and sanitized as a whole before it is returned.
+///   A cut stream (at its raw bound, or with its shown text at the cap) never changes
+///   again, so it is not returned again.
 /// - An item with a streamed item's id is the final version: it replaces the streamed one
 ///   and later deltas for that id are dropped. An item may replace one of another kind.
 /// - `closeOpenItems` ends a turn that died: running tool calls fail, unsent text goes out,
@@ -23,45 +25,32 @@ struct LiveTimeline {
     /// Raw text kept per stream. Escapes and hidden scalars drop out when sanitized, so more
     /// than `maxTextBytes` is kept, but not without bound: past this, deltas are dropped.
     static let maxRawBytes = 4 * maxTextBytes
+    /// Raw text kept across a session's streams (spec §8a.2: 32 MB of timeline per session).
+    /// Past it the oldest other streams are closed as they stand.
+    static let maxSessionRawBytes = 32 << 20
     /// Streams, running tool calls and finished streams followed at once; past this the
     /// oldest is forgotten (it stays in the store as it was last returned).
     static let maxTracked = 1_024
     /// A notice is one thin row.
     static let maxNoticeLength = 200
+    /// What a notice says when the caller gave no reason.
+    static let defaultNotice = "The turn ended early."
+    /// Notice ids live apart from the agent's item ids.
+    static let noticePrefix = "octopod-notice-"
 
-    private struct Stream {
-        /// When its first delta came: the item's time.
-        let at: Date
-        var raw = ""
-        var rawBytes = 0
-        /// Deltas were dropped at `maxRawBytes`.
-        var cut = false
-        var pushedAt: Date
-        /// Grown since it was last returned.
-        var dirty = false
-
-        /// Keeps `text` unless the raw text would pass `maxRawBytes`; from then on it is cut.
-        mutating func append(_ text: String) {
-            let bytes = text.utf8.count
-            guard !cut, rawBytes + bytes <= LiveTimeline.maxRawBytes else {
-                cut = true
-                return
-            }
-            raw += text
-            rawBytes += bytes
-        }
-    }
-
-    private var streams = Recent<Stream>(capacity: maxTracked)
+    private var streams = Recent<StreamState>(capacity: maxTracked)
     private var running = Recent<(at: Date, call: ToolCall)>(capacity: maxTracked)
-    /// Streams whose final item came: their late deltas are dropped.
+    /// Streams that ended (a final item, a close, a budget or tracking limit): their late
+    /// deltas are dropped, so they cannot overwrite the stored item with a fragment.
     private var finished = Recent<Void>(capacity: maxTracked)
+    /// Raw bytes held by every open stream.
+    private(set) var rawBytes = 0
     private var notices = 0
 
     /// Items ready to store now. Events other than `item` and `textDelta` add none.
     mutating func apply(_ event: AgentEvent, at now: Date) -> [TimelineItem] {
         switch event {
-        case .item(let item): [receive(item)]
+        case .item(let item): receive(item)
         case .textDelta(let itemId, let text): grow(itemId, by: text, at: now)
         default: []
         }
@@ -70,68 +59,76 @@ struct LiveTimeline {
     /// The grown items whose interval has passed, in the order their streams began.
     mutating func flush(at now: Date) -> [TimelineItem] {
         var due: [TimelineItem] = []
-        for (id, var stream) in streams.entries where stream.dirty && Self.isDue(stream, at: now) {
-            stream.dirty = false
-            stream.pushedAt = now
-            streams.set(id, stream)
-            due.append(Self.item(id, stream))
+        for id in streams.keys {
+            if let item = streams.update(id, { $0.takeIfDue(id, at: now) }).flatMap({ $0 }) { due.append(item) }
         }
         return due
     }
 
     /// The turn died: unsent text, then every running tool call as failed, then a notice
-    /// with `reason` (its id from a per-session counter: `notice-1`, `notice-2`, …).
+    /// with `reason` (its id from a per-session counter: `octopod-notice-1`, `-2`, …).
     mutating func closeOpenItems(reason: String, at now: Date) -> [TimelineItem] {
         var closed: [TimelineItem] = []
         for (id, stream) in streams.removeAll() {
-            finished.set(id, ())
-            if stream.dirty { closed.append(Self.item(id, stream)) }
+            if let item = retire(id, stream) { closed.append(item) }
         }
         for (id, open) in running.removeAll() {
-            closed.append(TimelineItem(id: id, at: open.at, kind: .toolCall(open.call.failed)))
+            closed.append(TimelineItem(id: id, at: open.at, kind: .toolCall(open.call.with(status: .failed))))
         }
         notices += 1
         let text = TextSanitizer.plain(reason, maxLength: Self.maxNoticeLength)
-        closed.append(TimelineItem(id: "notice-\(notices)", at: now, kind: .notice(text: text)))
+        let notice = TimelineItem.Kind.notice(text: text.isEmpty ? Self.defaultNotice : text)
+        closed.append(TimelineItem(id: Self.noticePrefix + String(notices), at: now, kind: notice))
         return closed
     }
 
     // MARK: - Items and deltas
 
-    private mutating func receive(_ item: TimelineItem) -> TimelineItem {
-        if streams.remove(item.id) != nil { finished.set(item.id, ()) }
+    private mutating func receive(_ item: TimelineItem) -> [TimelineItem] {
+        if let stream = streams.remove(item.id) { _ = retire(item.id, stream) }
         if case .toolCall(let call) = item.kind, call.status == .running {
             running.set(item.id, (item.at, call))
         } else {
             running.remove(item.id)
         }
-        return Self.sanitized(item)
+        return [Self.sanitized(item)]
     }
 
     private mutating func grow(_ id: String, by text: String, at now: Date) -> [TimelineItem] {
         guard finished[id] == nil else { return [] }
         // A delta for a running tool's id makes it text: the tool is no longer open.
         running.remove(id)
-        guard var stream = streams[id] else {
-            var fresh = Stream(at: now, pushedAt: now)
-            fresh.append(text)
-            streams.set(id, fresh)
-            return [Self.item(id, fresh)]
+        var out: [TimelineItem] = []
+        // In place: the raw text is never copied per delta.
+        if let grown = streams.update(id, { $0.grow(id, by: text, at: now) }) {
+            rawBytes += grown.added
+            if let item = grown.item { out.append(item) }
+        } else {
+            var fresh = StreamState(at: now)
+            let started = fresh.start(id, with: text)
+            rawBytes += started.added
+            if let evicted = streams.set(id, fresh), let item = retire(evicted.0, evicted.1) { out.append(item) }
+            out.append(started.item)
         }
-        stream.append(text)
-        stream.dirty = !Self.isDue(stream, at: now)
-        if !stream.dirty { stream.pushedAt = now }
-        streams.set(id, stream)
-        return stream.dirty ? [] : [Self.item(id, stream)]
+        return out + keepWithinBudget(sparing: id)
     }
 
-    private static func isDue(_ stream: Stream, at now: Date) -> Bool {
-        now >= stream.pushedAt.addingTimeInterval(flushInterval)
+    /// Closes the oldest other streams, as they stand, until the session's raw text fits.
+    private mutating func keepWithinBudget(sparing current: String) -> [TimelineItem] {
+        var closed: [TimelineItem] = []
+        while rawBytes > Self.maxSessionRawBytes, let oldest = streams.keys.first(where: { $0 != current }) {
+            if let item = retire(oldest, streams.remove(oldest)!) { closed.append(item) }
+        }
+        return closed
     }
 
-    private static func item(_ id: String, _ stream: Stream) -> TimelineItem {
-        let raw = stream.cut ? stream.raw + "…" : stream.raw
-        return TimelineItem(id: id, at: stream.at, kind: .assistantText(text: TextSanitizer.multiline(raw, maxBytes: maxTextBytes)))
+    /// The stream has ended: its late deltas are dropped, its text is released, and what it
+    /// still had to show is returned.
+    private mutating func retire(_ id: String, _ stream: StreamState) -> TimelineItem? {
+        finished.set(id, ())
+        rawBytes -= stream.rawBytes
+        var last = stream
+        return stream.dirty ? last.render(id) : nil
     }
 
     /// The item with its text sanitized and bounded. Tool calls and plans come bounded from
@@ -146,23 +143,104 @@ struct LiveTimeline {
         return TimelineItem(id: item.id, at: item.at, kind: kind)
     }
 
-    private static func clean(_ text: String) -> String {
+    static func clean(_ text: String) -> String {
         TextSanitizer.multiline(text, maxBytes: maxTextBytes)
     }
 }
 
-private extension ToolCall {
-    /// The same call, ended as failed.
-    var failed: ToolCall {
+/// One streamed message: its raw text and when it was last returned.
+struct StreamState {
+    /// Within this many bytes of `maxTextBytes` the shown text is taken as cut.
+    static let capSlack = 8
+
+    /// When its first delta came: the item's time.
+    let at: Date
+    private(set) var raw = ""
+    private(set) var rawBytes = 0
+    /// It takes no more text: the raw bound was reached, or the shown text is at the cap.
+    private(set) var cut = false
+    private(set) var pushedAt: Date
+    /// Grown since it was last returned.
+    private(set) var dirty = false
+
+    init(at: Date) {
+        self.at = at
+        pushedAt = at
+    }
+
+    /// The first delta: returned at once.
+    mutating func start(_ id: String, with text: String) -> (item: TimelineItem, added: Int) {
+        let added = append(text)
+        return (render(id), added)
+    }
+
+    /// A later delta: the item when it is due, and the raw bytes kept. Nothing changes, and
+    /// nothing is returned, once the stream is cut.
+    mutating func grow(_ id: String, by text: String, at now: Date) -> (item: TimelineItem?, added: Int) {
+        let wasCut = cut
+        let added = append(text)
+        guard added > 0 || cut != wasCut else { return (nil, 0) }
+        dirty = true
+        return (takeIfDue(id, at: now), added)
+    }
+
+    mutating func takeIfDue(_ id: String, at now: Date) -> TimelineItem? {
+        guard dirty, now >= pushedAt.addingTimeInterval(LiveTimeline.flushInterval) else { return nil }
+        dirty = false
+        pushedAt = now
+        return render(id)
+    }
+
+    /// The sanitized item. Text that reached the cap marks the stream cut, with an ellipsis.
+    mutating func render(_ id: String) -> TimelineItem {
+        var text = LiveTimeline.clean(cut ? raw + "…" : raw)
+        if !cut, text.utf8.count > LiveTimeline.maxTextBytes - Self.capSlack {
+            cut = true
+            text = LiveTimeline.clean(raw + "…")
+        }
+        return TimelineItem(id: id, at: at, kind: .assistantText(text: text))
+    }
+
+    /// Keeps what fits under `maxRawBytes` (whole scalars); past it the stream is cut.
+    /// Returns the bytes kept.
+    private mutating func append(_ text: String) -> Int {
+        guard !cut else { return 0 }
+        let room = LiveTimeline.maxRawBytes - rawBytes
+        var kept = text
+        if text.utf8.count > room {
+            kept = Self.prefix(of: text, bytes: room)
+            cut = true
+        }
+        raw += kept
+        rawBytes += kept.utf8.count
+        return kept.utf8.count
+    }
+
+    private static func prefix(of text: String, bytes limit: Int) -> String {
+        var kept = String.UnicodeScalarView()
+        var bytes = 0
+        for scalar in text.unicodeScalars {
+            bytes += String(scalar).utf8.count
+            guard bytes <= limit else { break }
+            kept.append(scalar)
+        }
+        return String(kept)
+    }
+}
+
+extension ToolCall {
+    /// The same call with another status; every other field is kept (a test checks each
+    /// stored property).
+    func with(status: Status) -> ToolCall {
         ToolCall(
-            toolUseId: toolUseId, name: name, summary: summary, detail: detail, status: .failed, durationMs: durationMs,
+            toolUseId: toolUseId, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved, question: question,
             parentToolUseId: parentToolUseId, userModified: userModified)
     }
 }
 
 /// Values by id in insertion order, at most `capacity`: past it, the oldest is forgotten.
-private struct Recent<Value> {
+struct Recent<Value> {
     let capacity: Int
     private(set) var keys: [String] = []
     private var values: [String: Value] = [:]
@@ -173,11 +251,20 @@ private struct Recent<Value> {
 
     subscript(key: String) -> Value? { values[key] }
 
-    /// Stores `value`; a new key goes last.
-    mutating func set(_ key: String, _ value: Value) {
-        guard values.updateValue(value, forKey: key) == nil else { return }
+    /// Stores `value`; a new key goes last. Returns the entry forgotten to make room.
+    @discardableResult
+    mutating func set(_ key: String, _ value: Value) -> (String, Value)? {
+        guard values.updateValue(value, forKey: key) == nil else { return nil }
         keys.append(key)
-        if keys.count > capacity { values[keys.removeFirst()] = nil }
+        guard keys.count > capacity else { return nil }
+        let oldest = keys.removeFirst()
+        return (oldest, values.removeValue(forKey: oldest)!)
+    }
+
+    /// Changes the value in place (no copy of what it holds); `nil` when there is none.
+    mutating func update<Result>(_ key: String, _ body: (inout Value) -> Result) -> Result? {
+        guard values[key] != nil else { return nil }
+        return body(&values[key]!)
     }
 
     @discardableResult
@@ -187,14 +274,9 @@ private struct Recent<Value> {
         return value
     }
 
-    /// Every entry in insertion order.
-    var entries: [(String, Value)] {
-        keys.map { ($0, values[$0]!) }
-    }
-
     /// Every entry in insertion order; none is left.
     mutating func removeAll() -> [(String, Value)] {
-        let all = entries
+        let all = keys.map { ($0, values[$0]!) }
         keys = []
         values = [:]
         return all
