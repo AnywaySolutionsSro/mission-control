@@ -8,26 +8,34 @@ struct Leftover: Sendable, Equatable {
     /// The repository a worktree belongs to, and its branch.
     var project: String?
     var branch: String?
+
+    /// The class the scanner put it in; `never` for an item that names none it knows.
+    var cleanupClass: CleanupClass {
+        item.cleanupClass.flatMap(CleanupClass.init(rawValue:)) ?? .never
+    }
+
+    func with(bytes: Int64) -> Leftover {
+        let sized = HousekeepingItem(
+            kind: item.kind, path: item.path, bytes: bytes, isSafe: item.isSafe, isAutomatic: item.isAutomatic, note: item.note,
+            cleanupClass: item.cleanupClass)
+        return Leftover(item: sized, project: project, branch: branch)
+    }
 }
 
-/// Finds what AI work left on the Studio, and decides on the host (never by a model, never
-/// by a client) what may be removed:
+/// Finds what AI work left on the Studio and gathers the facts `CleanupClass` decides on (on
+/// the host: never a model, never a client): git worktrees of the listed projects, the
+/// build folders at the top of each checkout, and Claude Code's scratchpads.
 ///
-/// - a git worktree only when no session uses it, it is not locked, nothing in it changed
-///   in the last day, it has no uncommitted or untracked changes, and its HEAD is contained
-///   in another branch that still exists;
-/// - a build folder only when git ignores it (so it holds nothing tracked: it can be made
-///   again) and no session works in its checkout;
-/// - a Claude scratchpad only when it is a week old and no session runs in its project.
-///
-/// Everything must really lie inside `DiskScope`, and nothing reached through a symlink
-/// counts. Whatever git cannot answer reads as "not safe".
+/// An item is in the `never` class, whatever else holds, when it is under an exclusion, is a
+/// link or reached through one (its real path differs from its path), lies outside
+/// `DiskScope`, is on another volume or is not the user's (`outOfBounds`). Whatever git
+/// cannot answer reads as the unsafe value.
 struct LeftoverScanner: Sendable {
     static let buildFolders = [".build", "build", "DerivedData", "node_modules", "dist", ".next", "target", ".venv"]
     /// A worktree touched more recently than this may be in use by something the host does not run.
-    static let quietTime: TimeInterval = 86_400
-    /// How long a project is idle, or a scratchpad old, before it counts.
-    static let idleTime: TimeInterval = 7 * 86_400
+    static let quietTime = CleanupClass.dayQuiet
+    static let excludedNote = "under a folder housekeeping is told never to touch"
+    static let linkNote = "a link, or reached through one: never followed"
 
     let git: GitRunner
     let scope: DiskScope
@@ -36,6 +44,24 @@ struct LeftoverScanner: Sendable {
     let now: Date
     /// Sizes measured after this are cut short.
     let deadline: Date
+    /// The real paths of the worktrees in the app's registry whose session ended.
+    let appWorktrees: Set<String>
+    /// The folders the user said never to touch, resolved; "/" when an entry cannot be
+    /// read as a folder, so that a broken list excludes everything instead of nothing.
+    let excluded: [String]
+
+    init(
+        git: GitRunner, scope: DiskScope, liveDirectories: [String], now: Date, deadline: Date,
+        appWorktrees: Set<String> = [], excluded: [String] = []
+    ) {
+        self.git = git
+        self.scope = scope
+        self.liveDirectories = liveDirectories
+        self.now = now
+        self.deadline = deadline
+        self.appWorktrees = Set(appWorktrees.map(DiskScope.canonical))
+        self.excluded = excluded.map { Self.exclusion($0, home: scope.home) }
+    }
 
     struct Worktree: Equatable {
         let path: String
@@ -54,7 +80,7 @@ struct LeftoverScanner: Sendable {
                 if let leftover = await leftover(worktree, of: project) { found.append(leftover) }
             }
             for root in [project] + worktrees.map(\.path) {
-                found += await buildFolders(in: root)
+                found += await buildFolders(in: root, of: project)
             }
         }
         found += scratchpads()
@@ -65,6 +91,16 @@ struct LeftoverScanner: Sendable {
             return leftover.with(bytes: size.bytes)
         }
         return (measured.sorted { ($1.item.bytes, $0.item.path) < ($0.item.bytes, $1.item.path) }, complete)
+    }
+
+    private static func leftover(
+        _ kind: HousekeepingItem.Kind, _ path: String, _ classed: (CleanupClass, note: String), outside: String?
+    ) -> HousekeepingItem {
+        // The classifier knows only "out of scope"; the scanner knows which rule it was.
+        let note = outside.flatMap { classed.note == CleanupClass.outsideNote ? $0 : nil } ?? classed.note
+        return HousekeepingItem(
+            kind: kind, path: path, bytes: 0, isSafe: classed.0 != .never, isAutomatic: classed.0.isAutomatic,
+            note: SupervisorText.line(note, maxBytes: 200), cleanupClass: classed.0.rawValue)
     }
 
     // MARK: - Worktrees
@@ -93,21 +129,23 @@ struct LeftoverScanner: Sendable {
 
     func leftover(_ worktree: Worktree, of project: String) async -> Leftover? {
         guard DiskMeter.type(of: worktree.path) == S_IFDIR else { return nil }
-        let isClean = await isClean(worktree.path)
-        let merged = await mergedInto(worktree, in: project)
-        let blocker: String? =
-            if isLive(worktree.path) { "a session is using it" }
-            else if worktree.isLocked { "git has it locked" }
-            else if !isInScope(worktree.path) { "outside the folders housekeeping may touch" }
-            else if !isQuiet(worktree.path, for: Self.quietTime) { "changed in the last day" }
-            else if !isClean { "has uncommitted or untracked changes" }
-            else if merged == nil { "its commits are in no other branch" }
-            else { nil }
-        let note = blocker ?? "clean, merged into \([merged].compactMap { $0 }.joined()), no session uses it"
-        let item = HousekeepingItem(
-            kind: .worktree, path: worktree.path, bytes: 0, isSafe: blocker == nil, isAutomatic: blocker == nil,
-            note: SupervisorText.line(note, maxBytes: 200))
+        // Removing a worktree also changes its repository: an excluded project keeps its worktrees.
+        let outside = outOfBounds(worktree.path) ?? (isExcluded(project) ? Self.excludedNote : nil)
+        let isAppMade = isAppWorktree(worktree.path)
+        let remote = await remote(of: worktree, in: project)
+        let facts = WorktreeFacts(
+            isAppMade: isAppMade, sessionEnded: isAppMade, isLive: isLive(worktree.path), isLocked: worktree.isLocked,
+            inScope: outside == nil, quietForADay: quietTime(of: worktree.path) >= Self.quietTime,
+            isClean: await isClean(worktree.path), mergedInto: await mergedInto(worktree, in: project),
+            hasRemote: remote.exists, isOnRemote: remote.hasHead)
+        let item = Self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
         return Leftover(item: item, project: project, branch: worktree.branch)
+    }
+
+    /// Made by the app for a session that ended: in the registry's list, and really under
+    /// the app's own worktrees folder (a record cannot name a folder anywhere else).
+    func isAppWorktree(_ path: String) -> Bool {
+        appWorktrees.contains(path) && DiskScope.isInside(path, scope.appSupport + "/worktrees")
     }
 
     /// No uncommitted change and no untracked file that git does not ignore.
@@ -121,55 +159,61 @@ struct LeftoverScanner: Sendable {
     /// A branch other than the worktree's own that contains its HEAD, if any exists (the
     /// main one when it is among them).
     private func mergedInto(_ worktree: Worktree, in project: String) async -> String? {
-        let arguments = ["branch", "--format=%(refname:short)", "--contains", worktree.head]
-        // (Without a HEAD git answers with an error: in no branch.)
-        let listed = try? await git.git(arguments, in: project)
+        // (Git's listing is text: a HEAD that is not a commit hash is in no branch.)
+        guard CommitHash.isValid(worktree.head) else { return nil }
+        let listed = try? await git.git(["branch", "--format=%(refname:short)", "--contains", worktree.head], in: project)
         guard listed?.status == 0, let text = listed?.stdoutText else { return nil }
         let others = text.split(separator: "\n").map(String.init).filter { $0 != worktree.branch && !$0.hasPrefix("(") }
         return (Self.mainBranches + others).first(where: others.contains)
     }
 
+    /// Whether the repository has a remote, and whether a remote-tracking branch contains
+    /// the worktree's HEAD (so nothing in it is unpushed). When git cannot say, it reads as
+    /// a remote that does not have the commits.
+    private func remote(of worktree: Worktree, in project: String) async -> (exists: Bool, hasHead: Bool) {
+        guard let remotes = try? await git.git(["remote"], in: project), remotes.status == 0 else { return (true, false) }
+        let exists = remotes.stdoutText.contains { !$0.isWhitespace }
+        guard exists, CommitHash.isValid(worktree.head) else { return (exists, false) }
+        let listed = try? await git.git(["branch", "-r", "--format=%(refname:short)", "--contains", worktree.head], in: project)
+        return (true, listed?.status == 0 && listed?.stdoutText.contains { !$0.isWhitespace } == true)
+    }
+
     // MARK: - Build folders
 
-    /// The regenerable folders at the top of a checkout no session works in.
-    private func buildFolders(in root: String) async -> [Leftover] {
+    /// The regenerable folders at the top of a checkout no session works in. One that is a
+    /// link is listed and never a candidate.
+    private func buildFolders(in root: String, of project: String) async -> [Leftover] {
         guard !isLive(root) else { return [] }
         var found: [Leftover] = []
         for name in Self.buildFolders {
             let path = root + "/" + name
-            guard DiskMeter.type(of: path) == S_IFDIR else { continue }
+            guard [S_IFDIR, S_IFLNK].contains(DiskMeter.type(of: path)) else { continue }
+            let outside = outOfBounds(path, under: root) ?? (isExcluded(project) ? Self.excludedNote : nil)
             let ignored = (try? await git.git(["check-ignore", "-q", name], in: root))?.status == 0
-            let blocker: String? =
-                if !isInScope(path) { "outside the folders housekeeping may touch" }
-                else if !ignored { "git does not ignore it: it may hold source" }
-                else { nil }
-            let item = HousekeepingItem(
-                kind: .buildFolder, path: path, bytes: 0, isSafe: blocker == nil,
-                isAutomatic: blocker == nil && isQuiet(root, for: Self.idleTime),
-                note: blocker ?? "ignored by git (it can be built again), no session works here")
-            found.append(Leftover(item: item))
+            let classed = CleanupClass.buildFolder(
+                inAppWorktree: isAppWorktree(root), ignoredByGit: ignored, isLive: false, inScope: outside == nil,
+                quiet: quietTime(of: root))
+            found.append(Leftover(item: Self.leftover(.buildFolder, path, classed, outside: outside)))
         }
         return found
     }
 
     // MARK: - Scratchpads
 
-    /// `<scratch root>/<escaped project path>/<session id>`: a session's scratch folder.
+    /// `<scratch root>/<escaped project path>/<session id>`: a session's scratch folder. A
+    /// link in that place is skipped.
     private func scratchpads() -> [Leftover] {
         let live = Set(liveDirectories.map(Self.escaped))
         var found: [Leftover] = []
         for project in Self.children(of: scope.scratchRoot) {
             for session in Self.children(of: scope.scratchRoot + "/" + project) {
                 let path = scope.scratchRoot + "/" + project + "/" + session
-                var info = stat()
-                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { continue }
-                let blocker: String? =
-                    if live.contains(project) { "a session runs in its project" }
-                    else if !isQuiet(path, for: Self.idleTime) { "used in the last week" }
-                    else { nil }
-                found.append(Leftover(item: HousekeepingItem(
-                    kind: .scratchpad, path: path, bytes: 0, isSafe: blocker == nil, isAutomatic: false,
-                    note: blocker ?? "a scratch folder of a session that ended over a week ago")))
+                guard DiskMeter.type(of: path) == S_IFDIR else { continue }
+                let outside = outOfBounds(path, under: scope.scratchRoot) ?? (isExcluded(scratchProject: project) ? Self.excludedNote : nil)
+                // (Whose it is was checked with the bounds.)
+                let classed = outside.map { (CleanupClass.never, note: $0) }
+                    ?? CleanupClass.scratchpad(projectIsLive: live.contains(project), age: quietTime(of: path), ownedByUser: true)
+                found.append(Leftover(item: Self.leftover(.scratchpad, path, classed, outside: outside)))
             }
         }
         return found
@@ -190,23 +234,48 @@ struct LeftoverScanner: Sendable {
         liveDirectories.contains { DiskScope.isInside($0, path) }
     }
 
-    /// The path, with symlinks resolved, is itself and lies in the scope.
-    func isInScope(_ path: String) -> Bool {
-        DiskScope.realPath(path).map { $0 == path && scope.isAllowed($0) } == true
+    /// Why housekeeping must never touch `path`, nil when it may: it is under no exclusion,
+    /// is its own real path (no link on the way), lies in the scope, is on a volume of this
+    /// Mac (the one `root` is on, for a folder inside a checkout) and belongs to the user.
+    func outOfBounds(_ path: String, under root: String? = nil) -> String? {
+        if isExcluded(path) { return Self.excludedNote }
+        guard DiskScope.realPath(path) == path else { return Self.linkNote }
+        guard scope.isAllowed(path) else { return CleanupClass.outsideNote }
+        let (here, above) = (Self.status(of: path), root.flatMap(Self.status))
+        guard PathGuard.isLocal(flags: PathGuard.mountFlags(of: path)), root == nil || here?.st_dev == above?.st_dev else {
+            return "on another volume"
+        }
+        guard here?.st_uid == getuid() else { return "not owned by you" }
+        return nil
     }
 
-    /// Neither the folder nor anything directly in it changed within `interval`.
-    func isQuiet(_ path: String, for interval: TimeInterval) -> Bool {
+    private static func status(of path: String) -> stat? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info : nil
+    }
+
+    /// An exclusion as the scanner compares it: `~` opened, trailing slashes dropped,
+    /// symlinks resolved. Anything that is not then an absolute path excludes everything.
+    static func exclusion(_ raw: String, home: String) -> String {
+        var path = raw == "~" || raw.hasPrefix("~/") ? home + raw.dropFirst() : raw
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path.hasPrefix("/") ? DiskScope.canonical(path) : "/"
+    }
+
+    func isExcluded(_ path: String) -> Bool {
+        excluded.contains { $0 == "/" || DiskScope.isInside(path, $0) }
+    }
+
+    /// A scratch folder is named by its project's escaped path, which cannot be turned
+    /// back: one that could belong to an excluded folder, or to anything under it, counts.
+    func isExcluded(scratchProject name: String) -> Bool {
+        excluded.contains { $0 == "/" || name == Self.escaped($0) || name.hasPrefix(Self.escaped($0) + "-") }
+    }
+
+    /// How long neither the folder nor anything directly in it has changed; 0 when it cannot be read.
+    func quietTime(of path: String) -> TimeInterval {
         let entries = [path] + Self.children(of: path).map { path + "/" + $0 }
-        return !entries.compactMap(DiskMeter.modified).contains { now.timeIntervalSince($0) < interval }
-    }
-}
-
-extension Leftover {
-    func with(bytes: Int64) -> Leftover {
-        let sized = HousekeepingItem(
-            kind: item.kind, path: item.path, bytes: bytes, isSafe: item.isSafe, isAutomatic: item.isAutomatic, note: item.note)
-        return Leftover(item: sized, project: project, branch: branch)
+        return entries.compactMap(DiskMeter.modified).map { now.timeIntervalSince($0) }.min() ?? 0
     }
 }
 

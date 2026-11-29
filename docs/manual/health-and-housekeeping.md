@@ -50,7 +50,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 ### Automatic clean-up
 
-**Settings › Projects › Housekeeping › Clean up safe leftovers automatically** (on the Studio, off by default) lets the daily scan remove two kinds of item by itself: worktrees that are clean and merged, and build folders of projects idle for a week. Everything else waits for your click. Scratchpads are never removed automatically. You get a notification when it freed something ("Automatically freed …").
+**Settings › Projects › Housekeeping › Clean up safe leftovers automatically** (on the Studio, off by default) lets the daily scan remove two kinds of item by itself: build folders of projects idle for a week, and scratchpads a week old whose project has no session. Both go to the Trash. Everything else waits for your click, including worktrees you made yourself. You get a notification when it freed something ("Automatically freed …").
 
 ## Keep the Studio available
 

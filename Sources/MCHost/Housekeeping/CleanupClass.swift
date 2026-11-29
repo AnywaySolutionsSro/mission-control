@@ -1,0 +1,113 @@
+import Foundation
+
+/// What housekeeping may do with one leftover, decided by the host per item (never by a
+/// model, never by a client). Everything but `needsReview` and `never` may be removed
+/// without asking; `needsReview` waits for the user's click; `never` is not removed at all.
+///
+/// The classifiers below are pure over facts the scanner gathered. They fail closed: every
+/// fact has to hold for an automatic class, and a fact that could not be established is
+/// passed as the unsafe value.
+enum CleanupClass: String, Sendable, CaseIterable {
+    /// A worktree the app made for a session that ended, with nothing unmerged or unpushed.
+    case appWorktree
+    /// A build folder at the top of such a worktree.
+    case appBuildFolder
+    /// A build folder in a project's own checkout or a worktree the user made.
+    case buildFolder
+    /// A Claude Code session's scratch folder.
+    case scratchpad
+    /// A folder under the app's data folder that the app can recreate.
+    case appCache
+    /// The journal folder of a broker that has ended.
+    case brokerJournal
+    /// Safe by the rules, but not the app's to take by itself.
+    case needsReview
+    case never
+
+    enum Removal: Equatable, Sendable {
+        /// `git worktree remove`, then `git branch -d`: git refuses what is not clean and merged.
+        case git
+        /// To the Trash, where it can be put back.
+        case trash
+        /// Deleted for good: only what the app made and can make again.
+        case permanent
+        case none
+    }
+
+    var removal: Removal {
+        switch self {
+        case .appWorktree: .git
+        case .buildFolder, .scratchpad: .trash
+        case .appBuildFolder, .appCache, .brokerJournal: .permanent
+        case .needsReview, .never: .none
+        }
+    }
+
+    /// What an automatic run may take.
+    var isAutomatic: Bool {
+        removal != .none
+    }
+}
+
+/// What git and the registry said about one worktree; classification is pure over this.
+struct WorktreeFacts: Equatable, Sendable {
+    /// In the app's `WorktreeRegistry`, and really under the app's worktrees folder.
+    var isAppMade: Bool
+    /// The registry record's session is gone.
+    var sessionEnded: Bool
+    /// A session the host knows works in it.
+    var isLive: Bool
+    var isLocked: Bool
+    /// Its real path is itself, inside `DiskScope`, under no exclusion, the user's, on this volume.
+    var inScope: Bool
+    var quietForADay: Bool
+    /// `git status --porcelain` is empty: nothing uncommitted, nothing untracked.
+    var isClean: Bool
+    /// Another local branch that contains its HEAD.
+    var mergedInto: String?
+    var hasRemote: Bool
+    /// A remote-tracking branch contains its HEAD.
+    var isOnRemote: Bool
+}
+
+extension CleanupClass {
+    static let outsideNote = "outside the folders housekeeping may touch"
+    /// A worktree or an app worktree's build folder is left alone for this long after a change.
+    static let dayQuiet: TimeInterval = 86_400
+    /// A project's build folder, or a scratchpad, for this long.
+    static let weekQuiet: TimeInterval = 7 * 86_400
+
+    static func worktree(_ facts: WorktreeFacts) -> (CleanupClass, note: String) {
+        if facts.isLive { return (.never, "a session is using it") }
+        if facts.isLocked { return (.never, "git has it locked") }
+        if !facts.inScope { return (.never, outsideNote) }
+        if !facts.quietForADay { return (.never, "changed in the last day") }
+        if !facts.isClean { return (.never, "has uncommitted or untracked changes") }
+        guard let merged = facts.mergedInto else { return (.never, "its commits are in no other branch") }
+        if facts.isAppMade, !facts.sessionEnded { return (.never, "its session has not ended") }
+        if facts.hasRemote, !facts.isOnRemote { return (.needsReview, "clean, merged into \(merged) here, but not pushed") }
+        if !facts.isAppMade { return (.needsReview, "clean, merged into \(merged), no session uses it") }
+        return (.appWorktree, "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended")
+    }
+
+    /// `quiet` is how long nothing at the top of the checkout changed.
+    static func buildFolder(
+        inAppWorktree: Bool, ignoredByGit: Bool, isLive: Bool, inScope: Bool, quiet: TimeInterval
+    ) -> (CleanupClass, note: String) {
+        if isLive { return (.never, "a session works in this checkout") }
+        if !inScope { return (.never, outsideNote) }
+        if !ignoredByGit { return (.never, "git does not ignore it: it may hold source") }
+        let note = "ignored by git (it can be built again), no session works here"
+        // (A time that is not a number fails the comparison: it reads as not quiet.)
+        guard quiet >= (inAppWorktree ? dayQuiet : weekQuiet) else { return (.needsReview, note) }
+        return (inAppWorktree ? .appBuildFolder : .buildFolder, note)
+    }
+
+    /// `age` is how long nothing in the scratchpad changed.
+    static func scratchpad(projectIsLive: Bool, age: TimeInterval, ownedByUser: Bool) -> (CleanupClass, note: String) {
+        if !ownedByUser { return (.never, "not owned by you") }
+        if projectIsLive { return (.never, "a session runs in its project") }
+        guard age >= weekQuiet else { return (.never, "used in the last week") }
+        return (.scratchpad, "a scratch folder of a session that ended over a week ago")
+    }
+}
