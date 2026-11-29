@@ -18,6 +18,8 @@ public final class ClientOutbox: Sendable {
     public let messages: AsyncStream<ServerMessage>
     private let continuation: AsyncStream<ServerMessage>.Continuation
     private let connection = Mutex(ConnectionPresence.local)
+    /// Lines waiting in the writer's push lane, as the writer last reported.
+    private let pushBacklog = Atomic<Int>(0)
 
     /// Who is on the other end: local until `mc-relay` announced a laptop (`ControlServer`).
     public var presence: ConnectionPresence { connection.withLock { $0 } }
@@ -44,8 +46,20 @@ public final class ClientOutbox: Sendable {
         continuation.finish()
     }
 
+    /// The writer says how many lines wait in its push lane (`ClientWriter`).
+    func notePushBacklog(_ lines: Int) {
+        pushBacklog.store(lines, ordering: .relaxed)
+    }
+
+    /// How many more messages this client takes now without risk of being cut off: half
+    /// the push lane, less what waits in it. A producer that can pace itself (the timeline)
+    /// asks before it sends, so a slow link gets history at the rate it can carry.
+    public var room: Int {
+        max(OutboundScheduler.Lane.push.capacity / 2 - pushBacklog.load(ordering: .relaxed), 0)
+    }
+
     /// This client as the timeline service sees it.
     public var timelineClient: TimelineClient {
-        TimelineClient(id: id) { [self] in send($0) }
+        TimelineClient(id: id, room: { [self] in room }) { [self] in send($0) }
     }
 }

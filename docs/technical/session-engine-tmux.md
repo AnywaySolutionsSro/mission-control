@@ -145,7 +145,7 @@ The conversation shown in the session view is read from the agent's own transcri
 
 - `TranscriptTailer` follows one file from a byte offset. The file must be a regular file owned by this user, opened without following a symlink, in a directory under the allowed root. A line is at most 4 MiB. One poll reads at most 16 MiB.
 - A `TimelineParser` turns lines into `TimelineItem`s: `userMessage`, `assistantText`, `toolCall`, `plan`. Every string is sanitised and bounded in the parser.
-- `TimelineService` tails a session while at least one client watches it. It keeps at most 5 000 items per session. It pushes at most one `timeline` message per 100 ms and session, with at most 256 items and 256 KiB of encoded items.
+- `TimelineService` tails a session while at least one client watches it. It keeps at most 5 000 items per session. Every 100 ms it pushes up to 256 KiB per watcher, in `timeline` messages of at most 256 items and 32 KiB of encoded items, and no more messages than the client has room for (see [remote-link.md](remote-link.md#chunk-sizes)).
 - `ClientMessage.watchTimeline(sessionId:after:)` starts the stream. The first answer has `reset: true`.
 - `BackgroundTaskWatch` reads Claude's background shells from the same transcript, whether or not anyone watches. They show as `SessionInfo.backgroundTasks`.
 

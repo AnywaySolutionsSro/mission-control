@@ -441,7 +441,7 @@ public final class AppShell {
         }
         undoKeyMonitor = nil
         coordinator?.stopHost()
-        // Forwards first: they ride the shared master closed next.
+        // Forwards first, each on a connection of its own; then the masters.
         model.ports.stopAll()
         sshMaster?.exitBlocking()
         // The app's key has a master of its own (`SSHOptions.controlPath`).
