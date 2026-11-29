@@ -37,7 +37,7 @@ See [Notifications](notifications.md) and [Approving from the phone](approvals.m
 
 ## Projects
 
-- **Project sources**: where the Studio finds projects (see [Projects and project sources](projects.md)).
+- **Projects**, **Suggestions** and **Project sources**: the projects you added, the repositories your sources suggest, and the folders that suggest them (see [Projects and project sources](projects.md)).
 - On the Studio, **Housekeeping › Clean up safe leftovers automatically** (see [Automatic clean-up](health-and-housekeeping.md#automatic-clean-up)).
 - **New sessions › Separate worktree by default** (see [Separate worktrees](git-and-review.md#separate-worktrees)).
 

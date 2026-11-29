@@ -151,7 +151,8 @@ struct LifecycleHarness {
         let config = HostConfig(
             projectRoots: [projects.path], ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "t", enabled: false),
             claudePath: Fake.claude, tmuxPath: "/opt/homebrew/bin/tmux",
-            defaultAgent: defaults.0, claudeDefaults: defaults.1, codexDefaults: defaults.2)
+            defaultAgent: defaults.0, claudeDefaults: defaults.1, codexDefaults: defaults.2
+        ).addingProjects([demo.path])
         let environment = AgentInventory.Environment(
             home: home, isExecutable: { $0 == Fake.claude || (codexInstalled && $0 == codex) },
             readFile: { path, _ in path.hasSuffix("/.codex/version.json") ? versionFile.text.map { Data($0.utf8) } : nil })

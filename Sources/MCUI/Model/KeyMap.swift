@@ -46,6 +46,15 @@ public enum KeyIntent: Equatable, Sendable {
     case nextSession, previousSession, nextNeedingYou
     /// Names the open session (`⌘⇧R`, W4-NAME).
     case renameSession
+
+    /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
+    /// has the keyboard. Never a decision.
+    var isWindowShortcut: Bool {
+        switch self {
+        case .newSession, .focusSearch, .showArea: true
+        default: false
+        }
+    }
 }
 
 /// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the

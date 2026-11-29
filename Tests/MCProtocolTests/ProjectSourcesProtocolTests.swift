@@ -65,3 +65,32 @@ struct ProjectSourcesProtocolTests {
             == "mc-presence-1|source-add|auto|1|\(PresenceStatement.hash("~/a"))|1800000000")
     }
 }
+
+/// P1: a folder source's suggestions travel in its status; an older host sends none, and a
+/// peer never takes more than `maxSuggestions`.
+struct ProjectSuggestionsProtocolTests {
+    @Test func suggestionsRoundTripAndMayBeMissing() throws {
+        let source = ProjectSource(path: "~/code")
+        let status = ProjectSourceStatus(
+            source: source, projectCount: 1, suggestions: [ProjectInfo(name: "app", path: "/Users/me/code/app")])
+        #expect(try JSONDecoder().decode(ProjectSourceStatus.self, from: JSONEncoder().encode(status)) == status)
+        let older = Data(#"{"source":{"path":"~/code"},"projectCount":2,"sharedCount":0}"#.utf8)
+        let decoded = try JSONDecoder().decode(ProjectSourceStatus.self, from: older)
+        #expect(decoded == ProjectSourceStatus(source: source, projectCount: 2))
+        #expect(decoded.suggestions.isEmpty)
+    }
+
+    @Test func tooManySuggestionsAreCut() throws {
+        let many = (0..<(ProjectSourceLimits.maxSuggestions + 5)).map { ProjectInfo(name: "p\($0)", path: "/p\($0)") }
+        let status = ProjectSourceStatus(source: ProjectSource(path: "/p"), projectCount: many.count, suggestions: many)
+        #expect(status.suggestions.count == ProjectSourceLimits.maxSuggestions)
+        let json = try JSONEncoder().encode(["source": ProjectSource(path: "/p")])
+        var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        object["projectCount"] = many.count
+        object["suggestions"] = many.map { ["name": $0.name, "path": $0.path] }
+        let decoded = try JSONDecoder().decode(
+            ProjectSourceStatus.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.suggestions.count == ProjectSourceLimits.maxSuggestions)
+        #expect(decoded.sharedCount == 0 && decoded.problem == nil)
+    }
+}
