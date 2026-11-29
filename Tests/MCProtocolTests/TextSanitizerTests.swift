@@ -97,16 +97,16 @@ private func scalars(_ s: String) -> [UInt32] { s.unicodeScalars.map(\.value) }
         #expect(TextSanitizer.plain("a" + invisible + "b", maxLength: 50) == "ab")
     }
 
-    @Test func capsCombiningMarksAtTwoPerBase() {
-        let output = TextSanitizer.plain("a\u{301}\u{301}\u{301}\u{20DD}e\u{301}", maxLength: 50)
-        #expect(scalars(output) == [0x61, 0x301, 0x301, 0x65, 0x301])
+    @Test func capsCombiningMarksAtFourPerBase() {
+        let output = TextSanitizer.plain("a\u{301}\u{301}\u{301}\u{301}\u{20DD}e\u{301}", maxLength: 50)
+        #expect(scalars(output) == [0x61, 0x301, 0x301, 0x301, 0x301, 0x65, 0x301])
     }
 
     @Test func zalgoIsBoundedInBytes() {
         let input = "a" + String(repeating: "\u{301}", count: 10_000)
         let output = TextSanitizer.plain(input, maxLength: 50)
         #expect(output.utf8.count <= 200)
-        #expect(scalars(output) == [0x61, 0x301, 0x301])
+        #expect(scalars(output) == [0x61, 0x301, 0x301, 0x301, 0x301])
     }
 
     @Test func byteCapTruncatesWideCharacters() {
@@ -183,8 +183,8 @@ private func scalars(_ s: String) -> [UInt32] { s.unicodeScalars.map(\.value) }
     }
 
     @Test func excessCombiningMarksBecomeTokens() {
-        let revealed = TextSanitizer.reveal("a\u{301}\u{301}\u{301}\u{301}", maxLength: 50)
-        #expect(scalars(revealed.text) == scalars("a\u{301}\u{301}\\u{0301}\\u{0301}"))
+        let revealed = TextSanitizer.reveal("a\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", maxLength: 50)
+        #expect(scalars(revealed.text) == scalars("a\u{301}\u{301}\u{301}\u{301}\\u{0301}\\u{0301}"))
         #expect(revealed.hadHiddenCharacters)
     }
 

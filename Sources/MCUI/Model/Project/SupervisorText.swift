@@ -12,7 +12,6 @@ enum SupervisorText {
         static let title = 120
         static let rationale = 1_200
         static let prompt = 4_096
-        static let promptPreview = 360
         static let summary = 8_000
         static let message = 4_000
         static let reason = 160
@@ -26,16 +25,25 @@ enum SupervisorText {
     /// Multi-line text, each line sanitized; `maxLength` bounds the whole result, which ends
     /// in `…` when anything was cut.
     static func multiline(_ s: String, maxLength: Int) -> String {
+        multilineResult(s, maxLength: maxLength).text
+    }
+
+    /// `multiline`, with whether a sanitizer limit changed any line (`SanitizedText.capped`),
+    /// from the same pass that made the text. A capped text is shown but never sent.
+    static func multilineResult(_ s: String, maxLength: Int) -> (text: String, capped: Bool) {
         let bounded = String(s.unicodeScalars.prefix(maxLength * scanFactor))
         var budget = maxLength
         var lines: [String] = []
+        var capped = false
         var cut = bounded.unicodeScalars.count < s.unicodeScalars.count
         for raw in bounded.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             guard budget > 0, lines.count < Limits.lines else {
                 cut = true
                 break
             }
-            let text = CardText.plain(String(raw), maxLength: budget)
+            let result = plainLine(String(raw), maxLength: budget)
+            let text = result.text
+            capped = capped || result.capped
             if text.isEmpty, lines.last?.isEmpty ?? true {
                 continue
             }
@@ -47,7 +55,15 @@ enum SupervisorText {
             lines.removeLast()
         }
         let text = lines.joined(separator: "\n")
-        return cut && !text.hasSuffix("…") ? text + "…" : text
+        return (cut && !text.hasSuffix("…") ? text + "…" : text, capped)
+    }
+
+    /// One line as `CardText.plain` makes it (the same bounded prefix), with its flag.
+    private static func plainLine(_ s: String, maxLength: Int) -> SanitizedText {
+        let scalars = s.unicodeScalars
+        let limit = maxLength * scanFactor
+        let input = scalars.count > limit ? String(scalars.prefix(limit)) : s
+        return TextSanitizer.plainResult(input, maxLength: maxLength)
     }
 
     /// A line's leading spaces (a tab counts four), capped, so lists and code keep their shape.

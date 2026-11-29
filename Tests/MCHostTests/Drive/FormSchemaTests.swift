@@ -293,6 +293,34 @@ struct FormSchemaTests {
         #expect(FormSchema.prompt(message: "m", schema: schema(padded), url: nil)?.fields.first?.label == longest)
     }
 
+    /// A text a sanitizer limit changed (a Character over its bound, a stack past three
+    /// viramas) is never shown as whole: not carried, not plain, and a title declines the form.
+    @Test func aCappedTextIsNeverWhole() throws {
+        let capped = "Run " + String(repeating: "\u{1100}", count: 40) + " then delete"
+        let stacked = "Run " + "SeeTheInstallation".unicodeScalars.map { String($0) }.joined(separator: "\u{094D}")
+        for message in [capped, stacked] {
+            let form = try #require(FormSchema.prompt(message: message, schema: nil, url: nil))
+            #expect(!FormSchema.carries(form, message: message, url: nil))
+            #expect(!FormSchema.isShownInFull(FormPrompt(message: message, fields: [], url: nil)))
+            let schema = JSONValue.object([
+                "type": .string("object"), "properties": .object(["a": .object(["type": .string("string"), "title": .string(message)])]),
+            ])
+            #expect(FormSchema.prompt(message: "m", schema: schema, url: nil) == nil)
+        }
+    }
+
+    /// Texts compare as UTF-8: a canonically equal message or address is not the same one.
+    @Test func carriedTextsCompareByteForByte() {
+        let composed = "Caf\u{00E9}", decomposed = "Cafe\u{0301}"
+        #expect(!FormSchema.carries(FormPrompt(message: composed, fields: [], url: nil), message: decomposed, url: nil))
+        #expect(FormSchema.carries(FormPrompt(message: composed, fields: [], url: nil), message: composed, url: nil))
+        let page = FormPrompt(message: "m", fields: [], url: "https://example.com/" + composed)
+        #expect(!FormSchema.carries(page, message: "m", url: "https://example.com/" + decomposed))
+        #expect(FormSchema.carries(page, message: "m", url: "https://example.com/" + composed))
+        #expect(!FormSchema.carries(page, message: "m", url: nil))
+        #expect(!FormSchema.carries(FormPrompt(message: "m", fields: [], url: nil), message: "m", url: "https://example.com"))
+    }
+
     /// A message over the cap is cut in the form: the user would not read all of it.
     @Test func aCutMessageIsNotCarried() throws {
         let exact = String(repeating: "m", count: FormSchema.maxMessage)
