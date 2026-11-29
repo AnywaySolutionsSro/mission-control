@@ -180,6 +180,96 @@ struct CodexRestorePolicyTests {
         await known.detach()
     }
 
+    @Test func aRetriedStartUnderAnotherModeLeavesThePolicyUnknown() async throws {
+        // The first line went out in bypass and may have landed. The mode is plan by the time
+        // the message is sent again: the same ids carry another policy now.
+        let (session, transport) = try await D.launched(mode: .bypass)
+        let message = UUID()
+        transport.failWrites([.notRunning])
+        await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(codexInput("go", id: message)) }
+        try await session.apply(.mode(.plan))
+        #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
+        // Which line Codex took is not known, so neither is what it runs with.
+        #expect(await session.appliedPolicy == nil)
+        await #expect(throws: AgentFailure.refused(CodexSession.modeChangedMidTurn)) { _ = try await session.send(codexInput("later", queue: true)) }
+        let starts = transport.writes.filter { $0.line["method"] == "turn/start" }
+        #expect(starts.count == 2 && starts[0].line["id"] == starts[1].line["id"] && starts[0].id == starts[1].id)
+        await session.detach()
+        // The same mode both times: the policy is the one both lines carried.
+        let (same, again) = try await D.launched(mode: .bypass)
+        again.failWrites([.notRunning])
+        await #expect(throws: AgentFailure.notRunning) { _ = try await same.send(codexInput("go", id: message)) }
+        #expect(try await same.send(codexInput("go", id: message)) == .startedTurn)
+        #expect(await same.appliedPolicy == same.currentPolicy)
+        #expect(await same.appliedPolicy != nil)
+        await same.detach()
+    }
+
+    @Test func aCutJournalTakesThePolicyFromTheHostsRecord() async throws {
+        // Idle, and what is kept is the pinned handshake and a gap: the journal no longer
+        // says what Codex runs with. The host stored it and hands it back.
+        let rules = CodexLaunch.policy(mode: .rules, folderTrusted: true)
+        let stored = CodexPolicy(CodexSession.AppliedPolicy(approval: rules.approval, sandbox: rules.sandbox, collaboration: rules.collaboration))
+        let replay = L.cut([])
+        let (session, transport) = D.make(replay: replay, lastAppliedPolicy: stored)
+        try await session.start()
+        #expect(await session.appliedPolicy == session.currentPolicy)
+        // A review starts a turn without a policy of its own: it is allowed.
+        _ = try? await session.perform(.review(.uncommitted))
+        #expect(transport.writes.contains { $0.line["method"] == "review/start" })
+        await session.detach()
+        // Without the record the policy is not known, and the review is refused.
+        let (unknown, none) = D.make(replay: replay)
+        try await unknown.start()
+        #expect(await unknown.appliedPolicy == nil)
+        await #expect(throws: AgentFailure.refused(CodexSession.modeChanged)) { _ = try await unknown.perform(.review(.uncommitted)) }
+        #expect(none.writes.isEmpty)
+        await unknown.detach()
+        // A record that is not the spec's policy, or not one Octopod sends, allows nothing either.
+        for record in [CodexPolicy(approval: "never", sandbox: "workspaceWrite", network: false, collaboration: "default"),
+                       CodexPolicy(approval: "on-request", sandbox: "dangerFullAccess", network: false, collaboration: "default")] {
+            let (other, _) = D.make(replay: replay, lastAppliedPolicy: record)
+            try await other.start()
+            await #expect(throws: AgentFailure.refused(CodexSession.modeChanged)) { _ = try await other.perform(.review(.uncommitted)) }
+            await other.detach()
+        }
+        // The journal's own word wins over the record: a `turn/start` after the gap.
+        let later = TransportReplay(records: replay.records + [
+            R.record(101, .hostToAgent, Self.start(60, mode: .rules)), R.record(102, .agentToHost, Self.accepted(60, turn: "turn-9")),
+        ], gaps: [19...100], exit: nil)
+        let (journal, _) = D.make(replay: later, lastAppliedPolicy: CodexPolicy(approval: "never", sandbox: "workspaceWrite", network: false, collaboration: "default"))
+        try await journal.start()
+        #expect(await journal.appliedPolicy == journal.currentPolicy)
+        await journal.detach()
+    }
+
+    @Test func everyChangeOfThePolicyIsToldToTheHost() async throws {
+        let (session, transport) = try await D.launched(mode: .rules)
+        let events = CodexEvents(session.events)
+        try await session.apply(.mode(.plan))
+        _ = try await session.send(codexInput("plan it"))
+        transport.live.feed(L.turnEnd())
+        try await session.apply(.mode(.rules))
+        _ = try await session.send(codexInput("again"))
+        _ = try await session.send(codexInput("and more"))
+        await session.detach()
+        await events.waitForEnd()
+        let told = events.all.compactMap { event -> CodexPolicy?? in if case .policy(let policy) = event { policy } else { nil } }
+        // The thread's load, the turn in plan mode, the turn back in `rules`; a steer changes nothing.
+        #expect(told == [
+            CodexPolicy(approval: "on-request", sandbox: "workspaceWrite", network: false, collaboration: "default"),
+            CodexPolicy(approval: "on-request", sandbox: "readOnly", network: false, collaboration: "plan"),
+            CodexPolicy(approval: "on-request", sandbox: "workspaceWrite", network: false, collaboration: "default"),
+        ])
+        // What is told can be stored and read back as it is.
+        let stored = try JSONEncoder().encode(told.compactMap { $0 })
+        #expect(try JSONDecoder().decode([CodexPolicy].self, from: stored) == told.compactMap { $0 })
+        #expect(told.compactMap { $0?.applied }.count == 3)
+        #expect(CodexPolicy(approval: "on-request", sandbox: "readOnly", network: true, collaboration: "plan").applied?.sandbox == .readOnly(network: true))
+        #expect(CodexPolicy(approval: "on-request", sandbox: "readOnly", network: false, collaboration: "pair").applied == nil)
+        #expect(CodexPolicy(approval: "untrusted", sandbox: "readOnly", network: false, collaboration: "plan").applied == nil)
+    }
+
     // MARK: The queue
 
     @Test func aQueuedMessageIsKnownAgainAndCanBeTakenBack() async throws {
@@ -359,7 +449,7 @@ struct CodexRestorePolicyTests {
         await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(codexInput("go", id: message)) }
         #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
         let starts = transport.writes.filter { $0.line["method"] == "turn/start" }
-        #expect(starts.map(\.id) == [message, message, message])
+        #expect(starts.map(\.id) == Array(repeating: CodexSession.derivedId("start", message.uuidString.lowercased(), ""), count: 3))
         #expect(starts[0].line["id"] != starts[1].line["id"] && starts[1].line["id"] == starts[2].line["id"])
         await session.detach()
     }

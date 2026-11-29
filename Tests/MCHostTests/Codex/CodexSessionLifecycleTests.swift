@@ -218,7 +218,7 @@ import Testing
         transport.feed(["method": "turn/started", "params": ["turn": ["id": "turn-1"]]])
         await events.wait { $0.contains(.turnStarted(id: "turn-1")) }
         // None of that became an event or an answer.
-        #expect(events.all.count == 4, "ready, metrics, catalog and the turn: \(events.all)")
+        #expect(events.all.count == 5, "the policy, ready, metrics, catalog and the turn: \(events.all)")
         #expect(!transport.written.contains { $0["method"] == nil })
         _ = await session.stop()
         let summary = try #require(log.lines.last)

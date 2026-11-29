@@ -137,12 +137,14 @@ enum CodexDurable {
 
     static func make(
         replay: TransportReplay?, held: Bool = false, folderTrusted: Bool = true, mode: PermissionMode = .rules,
-        conversation: AgentLaunchSpec.Conversation? = nil, clock: CodexSetClock = CodexSetClock(CodexRestore.hostTime),
+        conversation: AgentLaunchSpec.Conversation? = nil, lastAppliedPolicy: CodexPolicy? = nil,
+        clock: CodexSetClock = CodexSetClock(CodexRestore.hostTime),
         timeout: Duration = .seconds(30), writeTimeout: Duration = .milliseconds(200), log: CodexLog = CodexLog()
     ) -> (CodexSession, CodexDurableDouble) {
         let transport = CodexDurableDouble(replay, held: held)
         let session = CodexSession(
-            spec: H.spec(folderTrusted: folderTrusted, mode: mode, conversation: conversation), transport: transport,
+            spec: H.spec(folderTrusted: folderTrusted, mode: mode, conversation: conversation, lastAppliedPolicy: lastAppliedPolicy),
+            transport: transport,
             clock: { clock.read() }, requestTimeout: timeout, writeTimeout: writeTimeout, stopWait: .milliseconds(20),
             log: { log.add($0) })
         return (session, transport)
@@ -155,10 +157,10 @@ enum CodexDurable {
     /// A session over a broker that just launched the process, with the handshake done: the
     /// hand transport answers it. The reader is at `position` when the handshake ends.
     static func launched(
-        at position: Int64 = 17, clock: CodexSetClock = CodexSetClock(CodexRestore.hostTime), writeTimeout: Duration = .milliseconds(200),
-        log: CodexLog = CodexLog()
+        at position: Int64 = 17, mode: PermissionMode = .rules, clock: CodexSetClock = CodexSetClock(CodexRestore.hostTime),
+        writeTimeout: Duration = .milliseconds(200), log: CodexLog = CodexLog()
     ) async throws -> (CodexSession, CodexDurableDouble) {
-        let (session, transport) = make(replay: nil, clock: clock, writeTimeout: writeTimeout, log: log)
+        let (session, transport) = make(replay: nil, mode: mode, clock: clock, writeTimeout: writeTimeout, log: log)
         transport.move(to: position)
         try await session.start()
         return (session, transport)

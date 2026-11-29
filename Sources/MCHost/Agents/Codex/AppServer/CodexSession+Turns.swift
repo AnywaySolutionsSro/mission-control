@@ -29,25 +29,29 @@ extension CodexSession {
         let parts = try await self.parts(of: input)
         try requireRunning()
         let clientId = input.clientId.uuidString.lowercased()
-        // The message's own id is its write id: a message that is sent again is written once.
-        // The start that follows a steer that found no turn is another line, under another id.
-        var writeId = input.clientId
+        // A message's steer (or queue add) goes out under the message's own id, and its
+        // `turn/start` always under another one made from it: the two lines of one message
+        // never share a write id, so the broker never takes the second for the first.
+        let startId = Self.derivedId("start", clientId, "")
+        // Nil: an id of its own. The message's own id went out with a steer that was refused.
+        var steerId: UUID? = input.clientId
         // A steer whose fate is unknown is written again as it was: into its turn, under its ids.
         var steer: (turn: String, id: Int64)?
         switch try await resend(input.clientId) {
         case .done(let receipt): return receipt
-        case .startAnew: writeId = Self.derivedId("start", clientId, "")
+        case .startAnew: steerId = nil
         case .write: break
         case .retry(let known):
-            writeId = known.writeId
             switch known.kind {
             case .queue:
                 try await queue(parts, for: input.clientId, id: known.requestId)
                 return .queued
             case .start:
-                try await startTurn(parts, clientId: clientId, writeId: writeId, id: known.requestId)
+                try await startTurn(parts, clientId: clientId, writeId: known.writeId, id: known.requestId)
                 return .startedTurn
-            case .steer(let turn): steer = (turn, known.requestId)
+            case .steer(let turn):
+                steer = (turn, known.requestId)
+                steerId = known.writeId
             }
         }
         if steer == nil, input.queueForNextTurn, currentTurnId != nil {
@@ -56,16 +60,15 @@ extension CodexSession {
         }
         if let turn = steer?.turn ?? currentTurnId {
             let method = CodexMethod.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId)
-            switch await call(method, writeId: writeId, id: steer?.id) {
+            switch await call(method, writeId: steerId, id: steer?.id) {
             case .result: return .injected
             case .failed(let failure): throw failure
             case .error(let code, let message):
                 guard code == Self.noActiveTurnCode, message.contains(Self.noActiveTurnText) else { throw Self.refusal(code) }
                 count("steer-found-no-turn")
-                writeId = Self.derivedId("start", clientId, "")
             }
         }
-        try await startTurn(parts, clientId: clientId, writeId: writeId)
+        try await startTurn(parts, clientId: clientId, writeId: startId)
         return .startedTurn
     }
 
@@ -86,7 +89,6 @@ extension CodexSession {
             if !mayHaveLanded(error), !journaled.values.contains(Self.turnStartMethod) { awaitingOwnTurn = false }
             throw error
         }
-        appliedPolicy = AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: policy.collaboration)
     }
 
     /// `turn/interrupt` for the turn that runs. With no turn there is nothing to interrupt.
@@ -167,9 +169,14 @@ extension CodexSession {
         guard correlator.open(id, name: method.name, deadline: deadline) else { return .failed(.refused("too many requests")) }
         // Watched from before the write: the deadline covers the write too.
         watch()
-        if let sent = Self.sentMessage(method, requestId: id, writeId: writeId) { resent.wrote(sent.client, sent.message) }
+        let message = JSONRPCMessage.request(id: .number(id), method)
+        let writeId = writeId ?? self.writeId(of: message)
+        if let sent = Self.sentMessage(method, requestId: id, writeId: writeId) {
+            // A line that is written again keeps what the session knows of the first one.
+            if given == nil { resent.wrote(sent.client, sent.message) } else { resent.retried(id, policy: sent.message.policy) }
+        }
         do {
-            try await write(.request(id: .number(id), method), name: method.name, id: writeId)
+            try await write(message, name: method.name, id: writeId)
         } catch {
             correlator.discard(id)
             // A first write that reached nothing: the message was never written.

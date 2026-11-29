@@ -27,6 +27,7 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexShown.swift` | the text bounds (`CodexShown`) and the bounded table (`CodexRecentTable`) |
 | `CodexSession.swift` | `CodexSession`: the actor, its line pump, its end and its log |
 | `CodexSession+Start.swift` | `start()`, what a failed start does to the process, and the reads a restore finishes live |
+| `CodexPolicy.swift` | `CodexPolicy`: the policy app-server runs with, as the host stores it |
 | `CodexSession+Resend.swift` | messages an earlier host wrote (`CodexSentMessages`), and its requests that have no answer yet |
 | `CodexSession+Handshake.swift` | the handshake and the folder-trust check |
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
@@ -656,10 +657,10 @@ journal, and every live send adds to it. `send` looks there first (`resend`):
 
 | The journal says | `send` |
 |---|---|
-| nothing of this message | writes it, under the client's id |
+| nothing of this message | writes it: a steer or a queue add under the client's id, a start under its start id |
 | accepted | returns `startedTurn`, `injected` or `queued`, and writes nothing |
 | no answer yet | waits for that answer, then as the other rows |
-| a steer that found no turn, and no start after it | writes the start (or a steer, when a turn runs now) under `derivedId("start", …)`, as the live path does |
+| a steer that found no turn, and no start after it | writes the start under its start id; when a turn runs now, a steer under an id of its own. This also holds after a start that the broker refused to write: the steer's refusal stands again |
 | refused otherwise | throws `refused("rpc error <code>")`, and writes nothing |
 | no answer, and none is waited for any more (it expired, or a live write may have landed) | writes the same line again, under the JSON-RPC id and the write id it had (`Resend.retry`). A broker that has the first one drops this one, so nothing is doubled; the answer to that id is then waited for as ever |
 
@@ -667,11 +668,31 @@ A wait that ends without an answer throws `timedOut(<method>)`, or `notRunning` 
 session ended. A live write that reached nothing (a refusal of the broker's) is forgotten:
 the next send is a new line.
 
-**The policy across a restore.** `appliedPolicy`, what Codex last got as the policy to run
-with, is never taken from the launch spec in a fold. It is what the journaled thread load
-asked for, then what each accepted journaled `turn/start` carried (`loadPolicy`,
-`turnPolicy`). A line whose policy is not one Octopod sends leaves it unknown (nil), and so
-does a gap, unless the same turn runs after it. While it is unknown or differs from the
+An answer that arrives after its request timed out or expired is still read for what became
+of the message (`messageAnswered`): the next send of it then writes nothing.
+
+**The policy Codex runs with.** `appliedPolicy` is what app-server was last told to run with.
+It is set when a line is read, in line order: by the thread's reply, and by every accepted
+`turn/start`, to the policy that line carried (`CodexSentMessage.policy`). When a start was
+written again under the same ids with another policy (`Resend.retry` after a mode change),
+which line Codex took is not known, and the policy is nil. Every change is emitted as
+`AgentEvent.policy(CodexPolicy?)`; `CodexPolicy` (`CodexPolicy.swift`) is the approval policy,
+the sandbox and the collaboration mode as the wire names them, and is `Codable`. The host
+stores the last one and hands it back in `AgentLaunchSpec.lastAppliedPolicy`.
+
+**The policy across a restore.** In a fold `appliedPolicy` is never taken from the spec's
+mode. It is, in this order:
+
+1. what the journal says: the journaled thread load, then each accepted journaled
+   `turn/start` (`loadPolicy`, `turnPolicy`). A line whose policy is not one Octopod sends
+   makes it unknown (nil);
+2. across a gap, the same policy when the same turn runs after it;
+3. when a gap left it unknown and no later line said it: `spec.lastAppliedPolicy`, the
+   host's own record. A record that is not one Octopod sends reads as none;
+4. otherwise nil.
+
+So an idle session restored from a journal that was cut allows a review when the host hands
+its record back, and refuses it without one. While it is unknown or differs from the
 spec's, the guards of [Turns under an old policy](#turns-under-an-old-policy) hold: a queue
 add and a review are refused, and a turn the session did not start is interrupted. The fold
 itself interrupts and takes back nothing; `holdToPolicy` does that once, after it.
@@ -727,8 +748,9 @@ applies an id once, so a line that is written again is not doubled.
 
 | Line | Its id |
 |---|---|
-| a message (`turn/start`, or `turn/steer` into a running turn) | the message's `clientId` |
-| the `turn/start` that follows a steer that found no turn | `derivedId("start", <clientId>, "")` |
+| a message steered into a running turn (`turn/steer`), or queued (`thread/queue/add`) | the message's `clientId` |
+| a message's `turn/start`, always | `derivedId("start", <clientId>, "")`. A steer and a start of one message never share a write id, so the broker never takes the second for the first |
+| a steer of a message whose earlier steer found no turn | the id made from its own JSON-RPC id, as any other request |
 | any other request of Octopod's | `derivedId("request", <JSON-RPC id>, "")`. A restore never reuses a JSON-RPC id |
 | an answer or a refusal | `derivedId("answer", <request id>, <SHA-256 of the request's line>)`. Every host that read the line, live or from the journal, makes the same id; a later request under the same JSON-RPC id is another line, so its answer is another write |
 | `initialized` | `derivedId("notification", "initialized", "")` |

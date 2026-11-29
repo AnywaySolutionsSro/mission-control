@@ -94,9 +94,11 @@ extension CodexSession {
         var turnIsWider = false
         /// The policy the journaled thread load asked for, when it can be read.
         var loadPolicy: AppliedPolicy?
-        /// The policy Codex ran with when a gap began: it still holds when the same turn
-        /// runs after the gap.
-        var policyBeforeGap: AppliedPolicy?
+        /// A gap was skipped, and nothing since has said whether the policy known before it
+        /// still holds: neither a line of the same turn nor an accepted `turn/start`.
+        var policyUnsettled = false
+        /// The policy is not known because of a gap, and no line since has said it.
+        var policyIsTheGaps = false
     }
 
     /// One thing a replay says, at its place in the journal.
@@ -201,6 +203,10 @@ extension CodexSession {
         } else {
             announceCatalog(through: folded)
         }
+        // A gap nothing settled: a turn may have begun and ended among the missing lines.
+        if restoring.policyUnsettled { forgetPolicy() }
+        // The journal no longer says what Codex runs with: the host's own record does.
+        if restoring.policyIsTheGaps { appliedPolicy = spec.lastAppliedPolicy?.applied }
         if restoring.turnIsWider { publish([.notice(.warning(Self.widerTurnWarning))]) }
         let state = restoring
         restoring = Restoring()
@@ -239,14 +245,19 @@ extension CodexSession {
     /// that begins is still the user's. A request whose answer the gap holds expires by
     /// itself (`armJournaledExpiry`).
     ///
-    /// The policy Codex runs with is not known across a gap: a `turn/start` among the missing
-    /// lines may have changed it. It is known again when the same turn runs after the gap
-    /// (`reconcileTurn`), or with the next accepted `turn/start`.
+    /// The policy Codex runs with may not be the one known before the gap: a `turn/start`
+    /// among the missing lines may have changed it. It still holds when the same turn runs
+    /// after the gap; otherwise it is unknown (`forgetPolicy`) until a line says it again.
     private func skipped() {
         count("replay-gap")
-        if !restoring.turnUnknown { restoring.policyBeforeGap = appliedPolicy }
         restoring.turnUnknown = true
+        restoring.policyUnsettled = true
+    }
+
+    /// What Codex runs with is not known any more, because of a gap.
+    private func forgetPolicy() {
         appliedPolicy = nil
+        restoring.policyIsTheGaps = true
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -428,8 +439,10 @@ extension CodexSession {
     private func reconcileTurn(_ line: Data, at time: Date) {
         guard restoring.turnUnknown, let named = Self.turnNamed(by: line, thread: mapper.threadId) else { return }
         restoring.turnUnknown = false
-        // The same turn runs as before the gap: so does its policy.
-        if mapper.activeTurnId == named.turn { appliedPolicy = restoring.policyBeforeGap }
+        // Another turn than the one known before the gap: its `turn/start` is among the
+        // missing lines, and so is the policy it carried.
+        if mapper.activeTurnId != named.turn, startingTurnId != named.turn { forgetPolicy() }
+        restoring.policyUnsettled = false
         // The turn a `turn/start` was answered with is not the one that runs: it is over.
         if let started = startingTurnId, started != named.turn {
             startingTurnId = nil

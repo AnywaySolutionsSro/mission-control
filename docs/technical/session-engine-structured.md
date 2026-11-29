@@ -27,9 +27,9 @@ two protocols.
 | `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
 | `DurableTransport.swift` | `DurableTransport` (protocol): idempotent writes, `position`, `failure`, pin, checkpoint, `gaps` and `degradation` of a transport behind a broker. See [session-broker.md](session-broker.md#brokertransport) |
 | `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
-| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
+| `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice`. `AgentEvent.policy(CodexPolicy?)` is Codex's: what app-server was last told to run with, emitted on every change for the host to store |
 | `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |
-| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure` |
+| `AgentLaunchSpec.swift` | `AgentLaunchSpec`, `AgentFailure`. `lastAppliedPolicy` is the Codex policy the host stored, used by a restore whose journal was cut; see [codex-app-server.md](codex-app-server.md#restore) |
 | `AgentCommand.swift` | `AgentCommand`, a type alias for the wire's `SessionCommand` |
 | `AgentRuntime.swift` | `AgentRuntime`: the closures that make transports and sessions, and the clock |
 

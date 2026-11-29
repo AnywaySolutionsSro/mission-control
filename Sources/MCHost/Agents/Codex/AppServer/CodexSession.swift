@@ -174,7 +174,14 @@ public actor CodexSession: AgentSession {
     /// The client ids of the messages whose `thread/queue/add` is not answered yet.
     var queueing: Set<String> = []
     /// What Codex last got as the policy to run with (`requireAppliedPolicy`).
-    var appliedPolicy: AppliedPolicy?
+    /// Every change is told to the host (`AgentEvent.policy`), which stores it for a restore.
+    var appliedPolicy: AppliedPolicy? {
+        didSet {
+            restoring.policyIsTheGaps = false
+            restoring.policyUnsettled = false
+            if appliedPolicy != oldValue { publish([.policy(appliedPolicy.map(CodexPolicy.init))]) }
+        }
+    }
     /// The turn the session interrupted because it began under a policy that no longer holds.
     var stoppedTurn: String?
     /// A compaction the user asked for has not been reported as done.
@@ -341,17 +348,19 @@ public actor CodexSession: AgentSession {
     private func answered(_ id: JSONRPCID, _ reply: RPCCorrelator.Reply) {
         guard case .number(let number) = id else { return count("unexpected-response") }
         if let method = correlator.resolve(number, reply) {
-            resent.answered(number, reply)
+            messageAnswered(number, method: method, reply)
             if Self.turnStartMethods.contains(method) { turnStartAnswered(reply) }
             if method == Self.queueAddMethod, case .result(let added) = reply { queueAnswered(added) }
             if Self.threadLoadMethods.contains(method), case .result(let opened) = reply { threadLoaded(opened) }
         } else if let method = journaled.removeValue(forKey: number) {
             if method == Self.turnStartMethod { turnStartAnswered(reply) }
             journaledReply(method, reply)
-            settled(journaled: number, reply)
-        } else if !restoring.folding {
+            settled(journaled: number, method: method, reply)
+        } else {
+            // Late: its request timed out or expired. What became of a message is known now.
+            messageAnswered(number, method: nil, reply)
             // In a journal an answer without its request is one whose request a gap holds.
-            count("unexpected-response")
+            if !restoring.folding { count("unexpected-response") }
         }
     }
 

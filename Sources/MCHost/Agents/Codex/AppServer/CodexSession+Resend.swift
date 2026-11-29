@@ -32,6 +32,9 @@ struct CodexSentMessage: Sendable, Equatable {
     let requestId: Int64
     let kind: Kind
     let writeId: UUID
+    /// The policy a `turn/start` carried; nil when it could not be read, and once a second
+    /// line with another policy went out under the same ids: which one Codex took is not known.
+    var policy: CodexSession.AppliedPolicy?
     /// Nil while no answer was read: the line is unanswered, or what became of it is unknown.
     var outcome: Outcome?
 }
@@ -44,6 +47,8 @@ struct CodexSentMessages: Sendable {
     private var byClient: [UUID: CodexSentMessage] = [:]
     private var byRequest: [Int64: UUID] = [:]
     private var order: [UUID] = []
+    /// The line a message had before its last one, while that last one may still be forgotten.
+    private var replaced: [UUID: CodexSentMessage] = [:]
 
     var count: Int { byClient.count }
 
@@ -51,9 +56,14 @@ struct CodexSentMessages: Sendable {
         byClient[clientId]
     }
 
+    func message(request requestId: Int64) -> CodexSentMessage? {
+        byRequest[requestId].flatMap { byClient[$0] }
+    }
+
     mutating func wrote(_ clientId: UUID, _ message: CodexSentMessage) {
         if let earlier = byClient[clientId] {
             byRequest[earlier.requestId] = nil
+            replaced[clientId] = earlier
         } else {
             order.append(clientId)
         }
@@ -61,7 +71,15 @@ struct CodexSentMessages: Sendable {
         byRequest[message.requestId] = clientId
         guard order.count > Self.limit else { return }
         let oldest = order.removeFirst()
+        replaced[oldest] = nil
         if let gone = byClient.removeValue(forKey: oldest) { byRequest[gone.requestId] = nil }
+    }
+
+    /// The same line went out again under the ids it had, with `policy`. When that is
+    /// another policy than the first line's, which one Codex took is not known.
+    mutating func retried(_ requestId: Int64, policy: CodexSession.AppliedPolicy?) {
+        guard let clientId = byRequest[requestId], byClient[clientId]?.policy != policy else { return }
+        byClient[clientId]?.policy = nil
     }
 
     /// The request `requestId` was answered, when it is one of a message. A reply that is
@@ -71,11 +89,18 @@ struct CodexSentMessages: Sendable {
         byClient[clientId]?.outcome = outcome
     }
 
-    /// A line that reached nothing: the message was never written.
+    /// A line that reached nothing. The line the message had before it stands again (the
+    /// steer that found no turn, before a start that could not be written); without one the
+    /// message was never written.
     mutating func forget(_ requestId: Int64) {
         guard let clientId = byRequest.removeValue(forKey: requestId) else { return }
-        byClient[clientId] = nil
-        order.removeAll { $0 == clientId }
+        guard let earlier = replaced.removeValue(forKey: clientId) else {
+            byClient[clientId] = nil
+            order.removeAll { $0 == clientId }
+            return
+        }
+        byClient[clientId] = earlier
+        byRequest[earlier.requestId] = clientId
     }
 }
 
@@ -137,17 +162,32 @@ extension CodexSession {
     }
 
     /// The message a request of Octopod's carries, when it is one: who sent it, and the line
-    /// as `resent` keeps it. `writeId` is the id the line goes out under; nil is the client's.
-    static func sentMessage(_ method: CodexMethod, requestId: Int64, writeId: UUID?) -> (client: UUID, message: CodexSentMessage)? {
-        let named: (client: String?, kind: CodexSentMessage.Kind)
+    /// as `resent` keeps it. `writeId` is the id the line goes out under.
+    static func sentMessage(_ method: CodexMethod, requestId: Int64, writeId: UUID) -> (client: UUID, message: CodexSentMessage)? {
+        let named: (client: String?, kind: CodexSentMessage.Kind, policy: AppliedPolicy?)
         switch method {
-        case .turnStart(let turn): named = (turn.clientId, .start)
-        case .turnSteer(_, let turn, _, let clientId): named = (clientId, .steer(turn: turn))
-        case .queueAdd(_, let clientId, _): named = (clientId, .queue)
+        case .turnStart(let turn):
+            named = (turn.clientId, .start, AppliedPolicy(approval: turn.approvalPolicy, sandbox: turn.sandbox, collaboration: turn.mode))
+        case .turnSteer(_, let turn, _, let clientId): named = (clientId, .steer(turn: turn), nil)
+        case .queueAdd(_, let clientId, _): named = (clientId, .queue, nil)
         default: return nil
         }
         guard let client = named.client.flatMap(UUID.init(uuidString:)) else { return nil }
-        return (client, CodexSentMessage(requestId: requestId, kind: named.kind, writeId: writeId ?? client, outcome: nil))
+        return (client, CodexSentMessage(requestId: requestId, kind: named.kind, writeId: writeId, policy: named.policy, outcome: nil))
+    }
+
+    /// The answer to a request, for the message it may carry: what became of the message is
+    /// known, and an accepted `turn/start` is the policy Codex runs with now. `method` is
+    /// nil for an answer whose request is no longer waited for.
+    /// - The policy is the one the line carried. It is nil (not known) when the line could
+    ///   not be read, when another policy went out under the same ids, and when the session
+    ///   holds no line for the request.
+    func messageAnswered(_ id: Int64, method: String?, _ reply: RPCCorrelator.Reply) {
+        resent.answered(id, reply)
+        guard case .result = reply else { return }
+        let message = resent.message(request: id)
+        guard method == Self.turnStartMethod || message?.kind == .start else { return }
+        appliedPolicy = message?.policy
     }
 
     /// A message line of an earlier host, read from the journal: `writeId` is the id its
@@ -162,7 +202,8 @@ extension CodexSession {
             guard let turn = WireField.id(params, "expectedTurnId") else { return }
             kind = .steer(turn: turn)
         }
-        resent.wrote(client, CodexSentMessage(requestId: id, kind: kind, writeId: writeId ?? client, outcome: nil))
+        let policy = kind == .start ? Self.turnPolicy(params) : nil
+        resent.wrote(client, CodexSentMessage(requestId: id, kind: kind, writeId: writeId ?? client, policy: policy, outcome: nil))
     }
 
     /// True when the policy a journaled `turn/start` carried is wider than what this
@@ -186,8 +227,8 @@ extension CodexSession {
     }
 
     /// The request `id` of an earlier host has its answer, or will get none.
-    func settled(journaled id: Int64, _ reply: RPCCorrelator.Reply) {
-        resent.answered(id, reply)
+    func settled(journaled id: Int64, method: String, _ reply: RPCCorrelator.Reply) {
+        messageAnswered(id, method: method, reply)
         folded(extra: journaledExtras.removeValue(forKey: id), reply)
         for waiter in journalWaiters.removeValue(forKey: id) ?? [] { waiter.resume(returning: reply) }
     }
@@ -202,7 +243,7 @@ extension CodexSession {
         let waited = journaled
         journaled = [:]
         for (id, method) in waited {
-            settled(journaled: id, .failed(failure ?? .timedOut(method.isEmpty ? Self.journaledRequest : method)))
+            settled(journaled: id, method: method, .failed(failure ?? .timedOut(method.isEmpty ? Self.journaledRequest : method)))
         }
         if failure == nil, waited.values.contains(Self.turnStartMethod) { awaitingOwnTurn = false }
     }
@@ -234,8 +275,6 @@ extension CodexSession {
     /// What a request of an earlier host means to the session once it is answered, beyond
     /// its answer itself.
     enum JournaledExtra: Sendable, Equatable {
-        /// A `turn/start`: the policy it told Codex to run with, nil when it cannot be read.
-        case policy(AppliedPolicy?)
         /// A `thread/queue/add` for the message with this client id.
         case queueAdd(String)
         /// A `thread/queue/delete` of this entry.
@@ -245,7 +284,6 @@ extension CodexSession {
     /// Notes what a journaled request will mean when its answer is read.
     func noteExtra(_ id: Int64, method: String, params: JSONValue) {
         switch method {
-        case Self.turnStartMethod: journaledExtras[id] = .policy(Self.turnPolicy(params))
         case Self.queueAddMethod:
             guard let key = WireField.string(params, "clientUserMessageId")?.lowercased(), UUID(uuidString: key) != nil else { return }
             journaledExtras[id] = .queueAdd(key)
@@ -258,14 +296,10 @@ extension CodexSession {
     }
 
     /// The answer to a journaled request, for what the session keeps beyond it:
-    /// - an accepted `turn/start` is the policy Codex runs with now. One that cannot be read
-    ///   leaves it unknown (nil), and X4's guards then refuse what would run without a
-    ///   policy of its own;
     /// - an accepted `thread/queue/add` is a message that waits in the thread's queue;
     /// - a `thread/queue/delete` that deleted takes that message out again (`dropped`).
     private func folded(extra: JournaledExtra?, _ reply: RPCCorrelator.Reply) {
         switch (extra, reply) {
-        case (.policy(let policy)?, .result): appliedPolicy = policy
         case (.queueAdd(let key)?, .result(let added)):
             queueAnswered(added)
             queueing.remove(key)

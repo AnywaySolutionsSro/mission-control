@@ -184,12 +184,13 @@ struct CodexHarness {
     static func spec(
         folderTrusted: Bool = true, mode: PermissionMode = .rules, conversation: AgentLaunchSpec.Conversation? = nil,
         model: String? = nil, effort: String? = nil, environment: [String: String] = ["PATH": "/usr/bin:/bin"],
-        extraDirectories: [String] = []
+        extraDirectories: [String] = [], lastAppliedPolicy: CodexPolicy? = nil
     ) -> AgentLaunchSpec {
         let spec = AgentLaunchSpec(
             sessionId: "s1", agent: .codex, executable: URL(fileURLWithPath: executable),
             workingDirectory: URL(fileURLWithPath: cwd), conversation: conversation ?? .new(id: thread), mode: mode,
-            model: model, effort: effort, extraDirectories: extraDirectories, folderTrusted: folderTrusted, environment: environment)
+            model: model, effort: effort, extraDirectories: extraDirectories, folderTrusted: folderTrusted, environment: environment,
+            lastAppliedPolicy: lastAppliedPolicy)
         HomeGuard.assertIsolated(spec)
         return spec
     }

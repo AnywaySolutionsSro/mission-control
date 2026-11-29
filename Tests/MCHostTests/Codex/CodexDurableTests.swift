@@ -35,9 +35,10 @@ struct CodexDurableTests {
         #expect(transport.writes.count == 9)
         #expect(transport.writes.first?.id == CodexSession.derivedId("request", "1", ""))
         #expect(transport.writes[1] == .init(id: CodexSession.derivedId("notification", "initialized", ""), line: ["method": "initialized"]))
-        // A message: the id the client gave it.
+        // A message that starts a turn: an id made from the client's, kept for its `turn/start`.
         _ = try await session.send(codexInput("go", id: R.message))
-        #expect(transport.writes.last?.id == R.message && transport.writes.last?.line["method"] == "turn/start")
+        #expect(transport.writes.last?.id == CodexSession.derivedId("start", R.message.uuidString.lowercased(), ""))
+        #expect(transport.writes.last?.line["method"] == "turn/start")
         // An answer: made from the request's id and its line.
         transport.live.feed(CodexLines.ask(0))
         #expect(await events.wait { !$0.compactMap(\.codexApproval).isEmpty })
@@ -49,7 +50,7 @@ struct CodexDurableTests {
         transport.live.feed(odd)
         #expect(await codexEventually { transport.writes.count == 12 })
         #expect(transport.writes.last?.id == CodexSession.derivedId("answer", "s:x1", Self.digest(odd)))
-        // A second message joins the turn, under its own id.
+        // A second message joins the turn, under the id the client gave it.
         let second = UUID()
         #expect(try await session.send(codexInput("more", id: second)) == .injected)
         #expect(transport.writes.last?.id == second && transport.writes.last?.line["method"] == "turn/steer")
@@ -208,7 +209,7 @@ struct CodexDurableTests {
         let events = CodexEvents(session.events)
         transport.failWrites([.notRunning])
         await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(codexInput("go", id: R.message)) }
-        #expect(transport.writes.last?.id == R.message)
+        #expect(transport.writes.last?.id == CodexSession.derivedId("start", R.message.uuidString.lowercased(), ""))
         #expect(await session.mayHaveLanded(.notRunning))
         #expect(await session.mayHaveLanded(.timedOut("write")))
         #expect(!(await session.mayHaveLanded(.refused("disk full"))))

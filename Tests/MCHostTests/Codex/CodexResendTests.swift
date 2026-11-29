@@ -131,7 +131,7 @@ struct CodexResendTests {
         var sent = CodexSentMessages()
         let ids = (0...CodexSentMessages.limit).map { _ in UUID() }
         func line(_ request: Int64, _ kind: CodexSentMessage.Kind, _ id: UUID) -> CodexSentMessage {
-            CodexSentMessage(requestId: request, kind: kind, writeId: id, outcome: nil)
+            CodexSentMessage(requestId: request, kind: kind, writeId: id, policy: nil, outcome: nil)
         }
         for (index, id) in ids.enumerated() { sent.wrote(id, line(Int64(index), .steer(turn: "turn-1"), id)) }
         #expect(sent.count == CodexSentMessages.limit && sent.message(ids[0]) == nil)
@@ -155,11 +155,91 @@ struct CodexResendTests {
         // client's unless another is given. One without a client id, or no message, is not kept.
         let client = ids[3].uuidString.lowercased()
         let steer = CodexMethod.turnSteer(threadId: "t", expectedTurnId: "turn-1", input: [], clientId: client)
-        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: nil)?.message == line(7, .steer(turn: "turn-1"), ids[3]))
-        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: ids[4])?.message.writeId == ids[4])
-        #expect(CodexSession.sentMessage(.queueAdd(threadId: "t", clientId: "not-a-uuid", input: []), requestId: 7, writeId: nil) == nil)
-        #expect(CodexSession.sentMessage(.turnSteer(threadId: "t", expectedTurnId: "u", input: [], clientId: nil), requestId: 7, writeId: nil) == nil)
-        #expect(CodexSession.sentMessage(.modelList, requestId: 7, writeId: nil) == nil)
+        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: ids[4])?.message == line(7, .steer(turn: "turn-1"), ids[4]))
+        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: ids[4])?.client == ids[3])
+        #expect(CodexSession.sentMessage(.queueAdd(threadId: "t", clientId: "not-a-uuid", input: []), requestId: 7, writeId: ids[4]) == nil)
+        #expect(CodexSession.sentMessage(.turnSteer(threadId: "t", expectedTurnId: "u", input: [], clientId: nil), requestId: 7, writeId: ids[4]) == nil)
+        #expect(CodexSession.sentMessage(.modelList, requestId: 7, writeId: ids[4]) == nil)
+        // A line that is forgotten gives way to the one the message had before it.
+        sent.wrote(ids[5], line(950, .start, ids[5]))
+        sent.forget(950)
+        #expect(sent.message(ids[5])?.requestId == 5 && sent.message(request: 5)?.kind == .steer(turn: "turn-1"))
+        #expect(sent.message(request: 950) == nil)
+        // A second line under the same ids with another policy: which one was taken is not known.
+        let rules = CodexSession.AppliedPolicy(approval: .onRequest, sandbox: .workspaceWrite(network: false), collaboration: .standard)
+        sent.wrote(ids[6], CodexSentMessage(requestId: 960, kind: .start, writeId: ids[6], policy: rules, outcome: nil))
+        sent.retried(960, policy: rules)
+        #expect(sent.message(request: 960)?.policy == rules)
+        sent.retried(960, policy: nil)
+        sent.retried(961, policy: nil)
+        #expect(sent.message(request: 960)?.policy == nil)
+    }
+
+    @Test func aRefusedSteerThenAStartThatCouldNotBeWrittenIsDeliveredOnTheNextSend() async throws {
+        // The turn the session knows is over for app-server: the steer finds no turn. The
+        // start that follows is refused by the broker, so nothing reached the process.
+        let (session, transport) = D.make(replay: Self.midTurn)
+        try await session.start()
+        let message = UUID()
+        transport.live.silence()
+        transport.live.onWrite { line in
+            guard let id = line["id"], let method = line["method"]?.stringValue else { return nil }
+            if method == "turn/steer" {
+                transport.failWrites([.writeFailed(errno: EDQUOT)])
+                transport.live.feed(CodexLines.turnEnd())
+                transport.live.feed(["id": id, "error": ["code": -32_600, "message": "no active turn to steer"]])
+            } else if method == "turn/start" {
+                transport.live.feed(["id": id, "result": ["turn": ["id": "turn-2"]]])
+            }
+            return nil
+        }
+        await #expect(throws: AgentFailure.refused("journal full")) { _ = try await session.send(codexInput("go", id: message)) }
+        // Sent again: the steer's refusal still stands, so the start goes out, under the id a
+        // start always has. The steer had the message's own id: the two never share one.
+        #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
+        let startId = CodexSession.derivedId("start", message.uuidString.lowercased(), "")
+        #expect(transport.writes.map(\.line["method"]) == ["turn/steer", "turn/start", "turn/start"])
+        #expect(transport.writes.map(\.id) == [message, startId, startId])
+        #expect(transport.written.count { $0["method"] == "turn/start" } == 1)
+        // A third send writes nothing.
+        #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
+        #expect(transport.writes.count == 3)
+        await session.detach()
+    }
+
+    @Test func aSteerAfterARefusedSteerHasAnIdOfItsOwn() async throws {
+        // The steer of this message found no turn, in the journal. A turn runs now.
+        let message = UUID()
+        let none: JSONValue = ["id": 30, "error": ["code": -32_600, "message": "no active turn to steer"]]
+        let (session, transport) = D.make(replay: R.replay(Self.midTurn, then: [(.hostToAgent, CodexLines.steer(30, message)), (.agentToHost, none)]))
+        try await session.start()
+        #expect(try await session.send(codexInput("go", id: message)) == .injected)
+        let steer = try #require(transport.writes.first)
+        #expect(steer.line["method"] == "turn/steer")
+        // Neither the message's own id (the refused steer had it) nor a start's.
+        #expect(steer.id != message && steer.id != CodexSession.derivedId("start", message.uuidString.lowercased(), ""))
+        await session.detach()
+    }
+
+    @Test func anAnswerThatComesAfterItsRequestTimedOutIsStillWhatBecameOfTheMessage() async throws {
+        let clock = CodexSetClock(R.hostTime)
+        let (session, transport) = try await D.launched(clock: clock)
+        transport.live.silence()
+        let message = UUID()
+        let sending = Task { await D.failure { _ = try await session.send(codexInput("go", id: message)) } }
+        #expect(await codexEventually { transport.written.last?["method"] == "turn/start" })
+        clock.set(R.hostTime.addingTimeInterval(31))
+        #expect(await sending.value == .timedOut("turn/start"))
+        // The answer arrives after all: the message was taken.
+        let id = try #require(transport.written.last?["id"])
+        transport.live.feed(["id": id, "result": ["turn": ["id": "turn-1"]]])
+        #expect(await codexEventually { await session.resent.message(message)?.outcome == .accepted })
+        let written = transport.writes.count
+        #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
+        #expect(transport.writes.count == written)
+        // And the policy it carried is the one Codex runs with.
+        #expect(await session.appliedPolicy == session.currentPolicy)
+        await session.detach()
     }
 
     // MARK: A turn with a wider policy
