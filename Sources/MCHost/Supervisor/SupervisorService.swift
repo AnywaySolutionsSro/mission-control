@@ -226,6 +226,10 @@ public actor SupervisorService {
         case .startBriefs(let briefs): briefs.reduce(0) { $0 + bytes(of: $1) }
         case .retireNote(_, let reason, let replacement): reason.utf8.count + (replacement?.utf8.count ?? 0) + 64
         case .giveGrant(let grant): grant.projectPath.utf8.count + briefOverheadBytes
+        case .configChange(let files, let folder, let projectPath):
+            files.reduce(folder.utf8.count + (projectPath?.utf8.count ?? 0)) {
+                $0 + $1.target.utf8.count + $1.displayPath.utf8.count + $1.diff.utf8.count + configFileOverheadBytes
+            }
         case .unknown, nil: 0
         }
     }
@@ -236,6 +240,17 @@ public actor SupervisorService {
     static let dependencyBytes = 3
     /// Room for a brief's (or a grant's) ids, names and keys.
     static let briefOverheadBytes = 192
+    /// Room for a config file's two hashes, its flags and its keys.
+    static let configFileOverheadBytes = 256
+
+    /// The config change the supervisor proposed in message `messageId` of the global thread
+    /// (where the doctor answers), as the host stored it; nil for an unknown message, one of
+    /// a project's thread, the user's, or one proposing anything else.
+    public func configChange(messageId: UUID) throws -> (files: [ConfigFileChange], backupFolder: String, projectPath: String?)? {
+        guard let message = try ledger.message(id: messageId, projectPath: Self.globalKey), message.role == .supervisor,
+              case .configChange(let files, let folder, let projectPath)? = message.action else { return nil }
+        return (files, folder, projectPath)
+    }
 
     /// The text a brief carries, plus room for the rest.
     private static func bytes(of brief: SessionBrief) -> Int {

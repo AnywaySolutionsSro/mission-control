@@ -221,8 +221,9 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Artifacts | `listArtifacts`, `pinArtifact`, `unpinArtifact`, `readArtifactChunk`, `prepareArtifactDownload`, `readDownloadChunk`, `releaseArtifactDownload` |
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
+| Doctor | `applyConfigChange`, `undoConfigChange` (only the message id; the host applies the change it stored) |
 
-Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
+Nine messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `applyConfigChange` and `undoConfigChange` (always, from a laptop; the statement is `configChange(messageId:undo:)`, signed as `config-change|apply` or `config-change|undo` and the message id). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
@@ -248,6 +249,7 @@ All cases of `ServerMessage`.
 | Artifacts | `artifacts`, `artifactChunk`, `artifactPrepared`, `artifactError` |
 | Attachments | `attachmentProgress`, `attachmentStored`, `attachmentError` |
 | Housekeeping | `housekeeping`, `housekeepingResult` |
+| Doctor | `configChangeState` (`applied` or `undone`; after a click, and after `supervisorThread` for each change applied before) |
 
 `FileDiff` has an optional `note`: a sentence from the host about what it left out of a diff it does show. It is absent when nothing was left out, and an older peer ignores it.
 
@@ -294,6 +296,7 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `startBriefs` | `briefs` (1 to 4 `SessionBrief`) | supervisor assistant |
 | `retireNote` | `noteId`, `reason`, `replacement?` | supervisor assistant |
 | `giveGrant` | `grant` (`GrantDraft`) | supervisor assistant |
+| `configChange` | `files` (1 to 4 `ConfigFileChange`: `target`, `displayPath`, `isNew`, `executable`, `diff`, `baseSHA256?`, `newSHA256`), `backupFolder`, `projectPath?` | environment doctor (S18) |
 
 The host does not send the last five yet, nor a note's optional fields. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
 

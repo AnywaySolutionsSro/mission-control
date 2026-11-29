@@ -57,7 +57,8 @@ extension HostEngine {
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             guard let supervisor else { return [.error("supervisor not available")] }
-            return await supervisor.handle(message, client: client)
+            let replies = await supervisor.handle(message, client: client)
+            return replies + configChangeStates(in: replies)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
         case .scanLeftovers, .cleanUpLeftovers:
@@ -113,6 +114,8 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
+        case .applyConfigChange, .undoConfigChange:
+            return await handleConfigChange(message)
         }
     }
 

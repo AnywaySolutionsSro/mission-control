@@ -183,7 +183,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions. It reads and advises; it changes nothing, runs nothing and proposes nothing yet.
+- The doctor can list your projects and sessions. It reads and advises, and it can propose a fix to a settings file as a card (see [Applying a fix and undoing it](#applying-a-fix-and-undoing-it)). It changes nothing and runs nothing by itself.
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -220,6 +220,39 @@ The doctor never asks you to paste a secret. If a redacted value matters, it say
 
 Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
 
+#### Applying a fix and undoing it
+
+When the doctor knows the fix, it can propose it as a **Proposed change** card in the panel. Nothing is written until you click **Apply change**.
+
+It can change only these files:
+
+- `~/.claude/settings.json` and `~/.codex/config.toml`;
+- in the project you are on: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `AGENTS.md` and `CLAUDE.md`.
+
+What it may change in them:
+
+- In Claude Code settings: hooks, enabled plugins, and which of the project's MCP servers are on or off. Never permissions, the model, environment values or `apiKeyHelper`.
+- In `.mcp.json`: the MCP servers, but never a server's environment values or headers.
+- In `~/.codex/config.toml`: the `[features]` switches and whether an MCP server is enabled. Nothing else.
+- `AGENTS.md` and `CLAUDE.md`: any text without a secret in it.
+
+For anything else, such as a permission rule, the doctor describes the fix and you make it yourself.
+
+The card shows:
+
+- each file with what happens to it ("2 lines changed", "new file · 41 lines");
+- the whole change as a diff: lines starting with `-` are removed, lines starting with `+` are added. The lines around a change show setting names, with values as `‹redacted›`, so no secret of the file is shown;
+- where the backup goes: "Backup: config-backups/… in Octopod's data folder (kept 30 days)";
+- "Sessions pick this up when they next start." Sessions that run now keep what they loaded.
+
+**Apply change** stays disabled until you open the whole diff with **Show all**. From a MacBook the card says "from a laptop: needs your presence", and the click asks for Touch ID.
+
+When you click it, the Studio checks the change again. If a file changed after the card was drawn, nothing is written and you see "The file changed; ask again." Otherwise the Studio backs up every file, then writes them all. If one cannot be written, every file is put back.
+
+After it is applied the card shows **Applied** and **Undo**. Undo puts back each file that is still exactly as the change left it, and removes a file the change created. A file you edited since is left alone; the message names it and where its backup is, so you can restore it by hand. After an undo the card shows **Undone**.
+
+Backups are in the `config-backups` folder of Octopod's data folder on the Studio (`~/Library/Application Support/Octopod`), one folder per change, removed after 30 days.
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -234,7 +267,7 @@ What it can look at today:
 | **Doctor** (in the panel) | Your projects and sessions, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). In Doctor mode it can propose a change to the agents' settings files. Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 

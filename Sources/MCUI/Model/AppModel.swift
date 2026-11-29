@@ -512,6 +512,8 @@ public final class AppModel {
             applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
+        case .configChangeState(let messageId, let state):
+            supervisorPanel.configChanges[messageId] = state
         }
     }
 

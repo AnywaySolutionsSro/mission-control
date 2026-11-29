@@ -53,6 +53,9 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`:
+    /// a proof for one message, or for an apply, never fits another.
+    case configChange(messageId: UUID, undo: Bool)
 
     static let version = "mc-presence-1"
 
@@ -109,6 +112,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .configChange(let messageId, let undo): ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased()]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

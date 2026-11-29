@@ -90,12 +90,14 @@ public struct ActionProposals: Equatable, Sendable {
     public let note: NoteProposalModel?
     public let sessionControl: SessionControlProposalModel?
     public let decisionReview: DecisionReviewProposalModel?
+    public let configChange: ConfigChangeProposalModel?
 
     init(_ action: ThreadAction?, projectPath: String) {
         gitAction = action.flatMap(GitActionProposalModel.init)
         note = action.flatMap { NoteProposalModel($0, projectPath: projectPath) }
         sessionControl = action.flatMap(SessionControlProposalModel.init)
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
+        configChange = action.flatMap(ConfigChangeProposalModel.init)
     }
 }
 

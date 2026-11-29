@@ -203,7 +203,7 @@ import Testing
                     #expect(outcome == .refused("unknown tool or missing arguments"), "\(kind) \(name)")
                 }
             }
-            #expect(SupervisorTools.registry.offered(in: home.context(project: false)).map(\.name).suffix(6) == Self.names[...])
+            #expect(SupervisorTools.registry.offered(in: home.context(project: false)).map(\.name).suffix(7).dropLast() == Self.names[...])
         }
     }
 
