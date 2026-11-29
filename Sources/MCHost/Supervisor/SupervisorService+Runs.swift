@@ -171,6 +171,7 @@ extension SupervisorService {
                 try ledger.insert(idea, runId: run.id)
                 broadcast(.ideaUpdated(idea), to: run.projectPath)
             }
+            recordHead(headSha, of: run)
             return nil
         case .text(let text, let action):
             if case .chat(let message) = work {
@@ -188,6 +189,17 @@ extension SupervisorService {
                 broadcast(.projectSummary(summary), to: run.projectPath)
             }
             return nil
+        }
+    }
+
+    /// Records the HEAD an ideas run saw once it stored its ideas, so scheduled ideas wait for
+    /// a new commit (`SupervisorService+Scheduled`). A failure is logged; the run still counts.
+    private func recordHead(_ headSha: String?, of run: SupervisorStore.Run) {
+        guard let headSha else { return }
+        do {
+            try ledger.recordIdeasHead(headSha, projectPath: run.projectPath, at: clock())
+        } catch {
+            log("supervisor: cannot record the HEAD an ideas run saw: \(error)")
         }
     }
 
@@ -238,6 +250,8 @@ extension SupervisorService {
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
+        // Switching scheduled ideas off stops a scheduled run before its next request.
+        if run.origin == .scheduled, !config.scheduledIdeas { return "scheduled ideas were switched off" }
         if let until = backoffUntil, clock() < until { return "the API is rate limited" }
         let inputs = await budgetInputs()
         guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }

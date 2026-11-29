@@ -59,6 +59,8 @@ struct InitiativeState: Sendable {
     var ticking = false
     /// The feed each subscribed project was last sent.
     var sentFeeds: [String: [Suggestion]] = [:]
+    /// When scheduled ideas next read each project with git (`SupervisorService+Scheduled`).
+    var nextLook: [String: Date] = [:]
 }
 
 /// The loop's task and the checks' process groups, kept outside the actor's isolation so

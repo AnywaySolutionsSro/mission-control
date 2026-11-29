@@ -43,7 +43,8 @@ extension SupervisorService {
             }
         }
         // Scheduled ideas only at a quiet moment, never forced (`SupervisorService+Scheduled`).
-        if isQuiet { _ = await runScheduledIdeasIfDue() }
+        // The check may have taken a while: the Studio is asked again first.
+        if isQuiet, await !app.heavyWork(), await app.quiet() { _ = await runScheduledIdeasIfDue() }
         initiative.ticking = false
         pushChangedFeeds()
     }

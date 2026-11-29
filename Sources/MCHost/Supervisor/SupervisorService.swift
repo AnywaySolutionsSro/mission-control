@@ -335,7 +335,9 @@ public actor SupervisorService {
 
     func budget() async -> SupervisorBudget {
         let inputs = await budgetInputs()
-        let (state, reason) = BudgetPolicy.state(inputs)
+        var (state, reason) = BudgetPolicy.state(inputs)
+        // A stuck scheduled run is said where the budget is shown (Settings › Supervisor).
+        if state == .active, config.scheduledIdeas, stuckScheduledRun() { reason = Self.stuckScheduledReason }
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,

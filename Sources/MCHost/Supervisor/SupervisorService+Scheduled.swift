@@ -15,20 +15,27 @@ extension SupervisorService {
     /// The latest commit time read as a time at all (about the year 36 800).
     static let maxCommitSeconds: Int64 = 1 << 40
 
+    /// One project the policy is asked about, with what starting it needs.
+    struct ScheduledCandidate: Sendable {
+        let project: ProjectInfo
+        let facts: ScheduledIdeasPolicy.Project
+    }
+
     /// Starts the scheduled ideas run of the due project that has waited longest, and returns
     /// its path; none when no project is due. Nothing starts with scheduled ideas switched off
     /// (`SupervisorConfig.scheduledIdeas`), without a usable key, with the supervisor off,
     /// past the warning threshold, at the daily ceiling, while another scheduled run is in
-    /// flight, or for a project the supervisor is busy with or whose ideas the user muted or
-    /// snoozed (`ideasPaused`). The caller (`initiativeTick`) calls it only at quiet moments.
+    /// flight (or stuck: `stuckScheduledRun`), or for a project the supervisor is busy with or
+    /// whose ideas the user muted or snoozed (`ideasPaused`). The caller (`initiativeTick`)
+    /// calls it only at quiet moments.
     func runScheduledIdeasIfDue() async -> [String] {
         guard config.scheduledIdeas else { return [] }
         if case .refuse = BudgetPolicy.admit(await budgetInputs(), origin: .scheduled, reservationUSD: 0) { return [] }
         let now = clock()
-        let candidates: [ScheduledIdeasPolicy.Project]
+        let candidates: [ScheduledCandidate]
         let spent: Double
         do {
-            guard try !ledger.scheduledRunInFlight() else { return [] }
+            guard try ledger.scheduledRunsInFlight().isEmpty else { return [] }
             spent = try ledger.scheduledSpend(since: calendar.startOfDay(for: now))
             guard ScheduledIdeasPolicy.hasRoom(spentTodayUSD: spent) else { return [] }
             candidates = try await scheduledCandidates(now: now)
@@ -36,34 +43,40 @@ extension SupervisorService {
             log("supervisor: scheduled ideas cannot read their records: \(error)")
             return []
         }
-        let listed = await listedProjects()
-        for path in ScheduledIdeasPolicy.due(candidates, spentTodayUSD: spent, now: now) {
-            // A due project has a HEAD (`ScheduledIdeasPolicy`).
-            guard let project = listed.first(where: { $0.path == path }),
-                  let head = candidates.first(where: { $0.path == path })?.head,
-                  await refusal(path: path, origin: .scheduled) == nil
-            else { continue }
+        let byPath = Dictionary(candidates.map { ($0.project.path, $0) }, uniquingKeysWith: { first, _ in first })
+        for path in ScheduledIdeasPolicy.due(candidates.map(\.facts), spentTodayUSD: spent, now: now) {
+            guard let candidate = byPath[path], await refusal(path: path, origin: .scheduled) == nil else { continue }
             // From here to the launch nothing suspends.
-            return startScheduled(project, head: head)
+            return startScheduled(candidate.project)
         }
         return []
     }
 
-    /// The listed projects that are not busy, whose ideas are not muted or snoozed and that had
-    /// no ideas run in the last day, with what the policy needs. Only those are read with git.
-    private func scheduledCandidates(now: Date) async throws -> [ScheduledIdeasPolicy.Project] {
+    /// The listed projects that are not busy, whose ideas are not muted or snoozed, that had
+    /// no ideas run in the last day and that are not waiting for their next look, with what
+    /// the policy needs. Only those are read with git; one read and found not due waits
+    /// `lookAgainAfter` for the next.
+    private func scheduledCandidates(now: Date) async throws -> [ScheduledCandidate] {
         let activity = sessionActivity()
-        var candidates: [ScheduledIdeasPolicy.Project] = []
-        for project in await listedProjects().prefix(Self.maxScheduledProjects) where !busy.contains(project.path) {
+        let listed = Array(await listedProjects().prefix(Self.maxScheduledProjects))
+        let paths = Set(listed.map(\.path))
+        initiative.nextLook = initiative.nextLook.filter { paths.contains($0.key) }
+        var candidates: [ScheduledCandidate] = []
+        for project in listed where !busy.contains(project.path) && (initiative.nextLook[project.path] ?? .distantPast) <= now {
             let lastRun = try ledger.lastIdeasRun(projectPath: project.path)
             guard !ScheduledIdeasPolicy.ranRecently(lastRun, now: now),
                   try !ideasPaused(projectPath: project.path, now: now)
             else { continue }
             let lastHead = try ledger.lastIdeasHead(projectPath: project.path)
             let (head, committed) = await headAndCommitTime(project.path)
-            let latest = [activity[project.path], committed].compactMap { $0 }.max()
-            candidates.append(ScheduledIdeasPolicy.Project(
-                path: project.path, head: head, lastIdeasHead: lastHead, lastIdeasAt: lastRun, lastActivity: latest))
+            // A time after now is unknown.
+            let latest = [activity[project.path], committed].compactMap { $0 }.filter { $0 <= now }.max()
+            let facts = ScheduledIdeasPolicy.Project(
+                path: project.path, head: head, lastIdeasHead: lastHead, lastIdeasAt: lastRun, lastActivity: latest)
+            if !ScheduledIdeasPolicy.isDue(facts, now: now) {
+                initiative.nextLook[project.path] = now.addingTimeInterval(ScheduledIdeasPolicy.lookAgainAfter)
+            }
+            candidates.append(ScheduledCandidate(project: project, facts: facts))
         }
         return candidates
     }
@@ -84,19 +97,32 @@ extension SupervisorService {
         }
     }
 
-    /// Launches the run (re-checking that no scheduled run started meanwhile) and records the
-    /// HEAD it saw. Synchronous: called right after `refusal` admitted it.
-    private func startScheduled(_ project: ProjectInfo, head: String) -> [String] {
-        guard (try? ledger.scheduledRunInFlight()) == false,
+    /// Launches the run after checking again, from the live state, everything that could have
+    /// changed while the candidates were read: the switch, a scheduled run in flight, a mute or
+    /// snooze, and an ideas run of the project. Synchronous: called right after `refusal`
+    /// admitted it. The HEAD is recorded when the run stores its ideas, not here.
+    private func startScheduled(_ project: ProjectInfo) -> [String] {
+        let now = clock()
+        guard config.scheduledIdeas, (try? ledger.scheduledRunsInFlight().isEmpty) == true,
+              (try? ideasPaused(projectPath: project.path, now: now)) == false,
+              (try? ScheduledIdeasPolicy.ranRecently(ledger.lastIdeasRun(projectPath: project.path), now: now)) == false,
               launch(.ideas, project: project, origin: .scheduled, client: nil).isEmpty
         else { return [] }
-        do {
-            try ledger.recordIdeasHead(head, projectPath: project.path, at: clock())
-        } catch {
-            log("supervisor: cannot record the HEAD of a scheduled ideas run: \(error)")
-        }
         return [project.path]
     }
+
+    /// Whether the ledger holds a scheduled run as `running` that no task of this host runs:
+    /// its end could not be written. Scheduled ideas then stay stopped until the next start
+    /// settles it (`abandonInFlight`); the budget's reason says so.
+    func stuckScheduledRun() -> Bool {
+        guard let inFlight = try? ledger.scheduledRunsInFlight() else { return false }
+        let live = Set(runs.keys.map(\.uuidString))
+        return inFlight.contains { !live.contains($0) }
+    }
+
+    /// The budget's reason while a scheduled run is stuck.
+    static let stuckScheduledReason =
+        "Scheduled ideas are paused: a scheduled run did not finish cleanly. Restarting Octopod clears it."
 
     /// Each project's latest session activity, by its exact path. None when the sessions
     /// cannot be read (then no project reads as active through its sessions).

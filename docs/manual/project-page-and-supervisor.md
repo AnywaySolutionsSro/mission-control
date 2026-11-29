@@ -89,8 +89,9 @@ The supervisor also proposes ideas without being asked, so you find a few fresh 
 
 - **When.** At most once a day for each project, and only for a project that is active (a session or a commit in the last 7 days) and has new commits since the supervisor last had ideas for it by itself. It waits for a quiet moment (no session working, the Mac not busy or hot) and works on one project at a time. If you pressed **Ask for ideas** in the last day, it waits.
 - **What it costs.** It uses the cheaper Haiku model, at most $0.30 a run and at most 3 ideas. All of it together spends at most $1.50 a day (about $45 a month), counted in **This period** like everything else. It stops once spending passes **Warn at**.
+- **If a run fails**, it tries again the next day. If one could not finish cleanly, **This period** in Settings says "Scheduled ideas are paused: a scheduled run did not finish cleanly. Restarting Octopod clears it."
 - **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
-- **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
+- **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). A run already working stops before its next step. Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
 - **Muting.** If you mute ideas in the suggestions ("Don't suggest this again" for the whole kind), the supervisor has no ideas by itself at all, and spends nothing on them.
 
 ## Thread

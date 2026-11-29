@@ -68,6 +68,8 @@ private extension Int {
             p("c", head: "2", last: "1", ranAgo: -2.h, activeAgo: 1.d),
             // Exactly seven days ago is still active; exactly a day ago is a day.
             p("d", head: "2", last: "1", ranAgo: 24.h, activeAgo: 7.d),
+            // Activity after now is unknown.
+            p("e", head: "2", last: "1", ranAgo: 30.h, activeAgo: -1.h),
         ], spentTodayUSD: 0, now: now) == ["d"])
     }
 
@@ -119,7 +121,13 @@ private extension Int {
         h.clock.advance(by: 25.h)
         git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now.addingTimeInterval(-3600))
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        // Read and found unchanged: the next look is an hour later, so a new commit waits for it.
+        let probes = git.probes
         git.set(h.path, head: ScheduledGit.head2, committed: h.clock.now.addingTimeInterval(-3600))
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(git.probes == probes)
+        h.clock.advance(by: 1.h)
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("Another")])))
         #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
         await h.service.waitForRuns()
         #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == ScheduledGit.head2)
@@ -204,9 +212,10 @@ private extension Int {
         git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
         try h.store.rawDatabase.execute(
             "CREATE TRIGGER no_heads BEFORE INSERT ON supervisor_ideas_heads BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
         #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
         await h.service.waitForRuns()
-        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: cannot record the HEAD of a scheduled ideas run:") })
+        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: cannot record the HEAD an ideas run saw:") })
         // The ledger still holds the run: nothing more that day.
         h.clock.advance(by: 2.h)
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
@@ -266,6 +275,7 @@ private extension Int {
         // The snooze ends: the other project starts; the muted one never does.
         h2.clock.advance(by: 1.d + 1)
         for path in [mine.root.path, other.root.path] { git.set(path, head: ScheduledGit.head1, committed: h2.clock.now) }
+        h2.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
         #expect(await h2.service.runScheduledIdeasIfDue() == [other.root.path])
         await h2.service.waitForRuns()
         h2.clock.advance(by: 2.d)
@@ -321,6 +331,9 @@ private extension Int {
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
         try h.store.upsert(SessionInfo(
             id: "s-1", name: "mine", projectPath: h.path, status: .idle, lastActivity: h.clock.now.addingTimeInterval(-2.d), task: nil))
+        // Found inactive an hour ago: looked at again only now.
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        h.clock.advance(by: 1.h)
         #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
         await h.service.waitForRuns()
     }
@@ -358,30 +371,166 @@ private extension Int {
         #expect(git.probes == probes)
     }
 
+    /// A service with an initiative loop (no checks) on `h`'s store, with `app` and `calendar`.
+    static func loopService(_ h: ServiceHarness, git: ScheduledGit, app: SupervisorAppAccess, calendar: Calendar = TestCalendar.utc)
+        -> SupervisorService
+    {
+        let clock = h.clock
+        return SupervisorService(
+            store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [h.project.info] },
+            timeline: { _ in [] }, app: app, runner: git.fake, http: h.http, clock: { clock.now }, calendar: calendar,
+            log: { _ in },
+            initiative: InitiativeSetup(
+                checks: [], runner: CheckRunner(""), tools: InitiativeFixtures.none,
+                sleep: { try? await Task.sleep(for: .seconds(3600)) }))
+    }
+
     @Test func theInitiativeTickStartsScheduledIdeasOnlyWhenQuiet() async throws {
         let git = ScheduledGit()
         let h = try ServiceHarness(git: git.fake)
         defer { h.cleanup() }
         git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
-        let quiet = Mutex(false)
+        // Quiet answers in turn: false; true then false (asked again before ideas); heavy work; true twice.
+        let answers = Mutex([false, true, false, true, true, true])
+        let heavy = Mutex([false, false, false, true, false, false])
         var app = SupervisorAppAccess()
-        app.quiet = { quiet.withLock { $0 } }
-        let clock = h.clock
-        let service = SupervisorService(
-            store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [h.project.info] },
-            timeline: { _ in [] }, app: app, runner: git.fake, http: h.http, clock: { clock.now }, calendar: TestCalendar.utc,
-            log: { _ in },
-            initiative: InitiativeSetup(
-                checks: [], runner: CheckRunner(""), tools: InitiativeFixtures.none,
-                sleep: { try? await Task.sleep(for: .seconds(3600)) }))
+        app.quiet = { answers.withLock { $0.isEmpty ? false : $0.removeFirst() } }
+        app.heavyWork = { heavy.withLock { $0.isEmpty ? false : $0.removeFirst() } }
+        let service = Self.loopService(h, git: git, app: app)
         defer { service.stopInitiative() }
         await service.initiativeTick()
         #expect(git.probes == 0)
-        quiet.withLock { $0 = true }
+        // Quiet for the checks, but no longer when the ideas would start.
+        await service.initiativeTick()
+        #expect(git.probes == 0)
+        // Heavy work (housekeeping) at the tick: not quiet.
+        await service.initiativeTick()
+        #expect(git.probes == 0)
         await service.initiativeTick()
         await service.waitForRuns()
         #expect(h.http.requests.count == 1)
         #expect(h.http.requests.first?.json["model"] == .string("claude-haiku-5-5"))
+    }
+
+    @Test func theDayFollowsTheServiceCalendar() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        var auckland = Calendar(identifier: .gregorian)
+        auckland.timeZone = TimeZone(identifier: "Pacific/Auckland")!
+        // 08:00 UTC is 21:00 in Auckland. $1.25 spent at 12:00 Auckland time, the day before in UTC.
+        try h.prefillScheduled(1.25, at: h.clock.now.addingTimeInterval(-9.h))
+        let service = Self.loopService(h, git: git, app: .quietForTests(true), calendar: auckland)
+        defer { service.stopInitiative() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        #expect(await service.runScheduledIdeasIfDue().isEmpty)
+        // In UTC the spending was yesterday's: the harness's service starts at once.
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
+    }
+
+    @Test func aNewDayInAnotherTimeZoneHasRoomAgain() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        var auckland = Calendar(identifier: .gregorian)
+        auckland.timeZone = TimeZone(identifier: "Pacific/Auckland")!
+        try h.prefillScheduled(1.25, at: h.clock.now.addingTimeInterval(-9.h))
+        let service = Self.loopService(h, git: git, app: .quietForTests(true), calendar: auckland)
+        defer { service.stopInitiative() }
+        // 01:00 the next day in Auckland.
+        h.clock.advance(by: 4.h)
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        #expect(await service.runScheduledIdeasIfDue() == [h.path])
+        await service.waitForRuns()
+    }
+
+    @Test func aFailedRunWaitsADayAndRunsAgainOnTheSameHead() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        h.http.enqueue(.reply(Responses.error(500)))
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
+        #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == nil)
+        h.clock.advance(by: 2.h)
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        h.clock.advance(by: 1.d)
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
+        #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == ScheduledGit.head1)
+    }
+
+    @Test func anOnDemandRunRecordsItsHead() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head2, committed: h.clock.now)
+        h.http.enqueue(.reply(Responses.ideas([Responses.idea("One")])))
+        #expect(await h.service.handle(.requestIdeas(projectPath: h.path), client: nil) == [])
+        await h.service.waitForRuns()
+        #expect(try SupervisorStore(store: h.store).lastIdeasHead(projectPath: h.path) == ScheduledGit.head2)
+        // A day later, nothing new: no scheduled run.
+        h.clock.advance(by: 25.h)
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+    }
+
+    @Test func switchingOffStopsARunningScheduledRun() async throws {
+        let git = ScheduledGit()
+        let http = FakeHTTP([.reply(Responses.toolUse("list_dir", .object([:])))], hold: true)
+        let h = try ServiceHarness(http: http, git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        #expect(await eventually { http.held == 1 })
+        await h.service.reconfigure(budget: SupervisorBudgetConfig(billingDay: 1, scheduledIdeas: false))
+        http.release(10)
+        await h.service.waitForRuns()
+        #expect(http.requests.count == 1)
+        let rows = try h.store.rawDatabase.query("SELECT status, error FROM supervisor_runs") { [try $0.text(0), try $0.optionalText(1) ?? ""] }
+        #expect(rows == [["error", "scheduled ideas were switched off"]])
+    }
+
+    @Test func aStuckScheduledRunIsShownAndStartsNothing() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        // A scheduled row left `running` with no task behind it (its end could not be written).
+        try h.store.rawDatabase.execute(
+            "INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status) VALUES (?, '/elsewhere', 'ideas', 'scheduled', 'm', ?, 'running')",
+            [.text(UUID().uuidString), .real(h.clock.now.timeIntervalSince1970)])
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(await h.service.budgetSnapshot().reason == SupervisorService.stuckScheduledReason)
+        // Switched off, it no longer matters.
+        await h.service.reconfigure(budget: SupervisorBudgetConfig(billingDay: 1, scheduledIdeas: false))
+        #expect(await h.service.budgetSnapshot().reason == nil)
+    }
+
+    @Test func aRunningScheduledRunIsNotStuck() async throws {
+        let git = ScheduledGit()
+        let http = FakeHTTP(hold: true)
+        let h = try ServiceHarness(http: http, git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        #expect(await h.service.budgetSnapshot().reason == nil)
+        http.release(10)
+        await h.service.waitForRuns()
+    }
+
+    @Test func aBogusFutureSessionDoesNotHideARealCommit() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now.addingTimeInterval(-1.d))
+        try h.store.upsert(SessionInfo(
+            id: "s-f", name: "f", projectPath: h.path, status: .idle, lastActivity: h.clock.now.addingTimeInterval(30.d), task: nil))
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
     }
 }
 
@@ -411,11 +560,15 @@ final class ScheduledGit: Sendable {
 
     var fake: SupervisorFakeGit {
         SupervisorFakeGit { [self] args in
-            guard args.contains("--format=%H %ct") else { return SupervisorFakeGit.standard(args) }
-            probeCount.withLock { $0 += 1 }
             let answer = answers.withLock { answers in
                 answers.first { entry in args.contains { $0 == entry.key || $0.hasSuffix("=" + entry.key) } }?.value
             }
+            // The gatherer's HEAD (what an ideas run records) is the project's own.
+            if args.contains("rev-parse"), args.contains("HEAD"), !args.contains("--abbrev-ref"), let head = answer?.split(separator: " ").first {
+                return ProcessResult(status: 0, stdout: Data((head + "\n").utf8), stderr: Data())
+            }
+            guard args.contains("--format=%H %ct") else { return SupervisorFakeGit.standard(args) }
+            probeCount.withLock { $0 += 1 }
             guard let output = answer else {
                 return ProcessResult(status: 128, stdout: Data(), stderr: Data("fatal\n".utf8))
             }

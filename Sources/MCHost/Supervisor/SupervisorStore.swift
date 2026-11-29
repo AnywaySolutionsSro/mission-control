@@ -180,8 +180,9 @@ struct SupervisorStore: Sendable {
 
     // MARK: - Scheduled ideas
 
-    /// The HEAD each project's last scheduled ideas run saw. Appended to `Migrations.all`;
-    /// idempotent (`IF NOT EXISTS`) like the others.
+    /// The HEAD each project's last successful ideas run saw (any origin). Appended to
+    /// `Migrations.all` after the structured-sessions migration; idempotent (`IF NOT EXISTS`),
+    /// so it is safe in either order.
     static let ideasHeadsMigration = [
         """
         CREATE TABLE IF NOT EXISTS supervisor_ideas_heads (
@@ -200,10 +201,10 @@ struct SupervisorStore: Sendable {
         }
     }
 
-    /// Whether a scheduled run is in flight.
-    func scheduledRunInFlight() throws -> Bool {
+    /// The scheduled runs the ledger has in flight (`running`), at most 16.
+    func scheduledRunsInFlight() throws -> [String] {
         try store.withDatabase { db in
-            try db.query("SELECT COUNT(*) FROM supervisor_runs WHERE origin = 'scheduled' AND status = 'running'") { $0.int(0) }[0] > 0
+            try db.query("SELECT id FROM supervisor_runs WHERE origin = 'scheduled' AND status = 'running' LIMIT 16") { try $0.text(0) }
         }
     }
 
@@ -216,7 +217,7 @@ struct SupervisorStore: Sendable {
         }
     }
 
-    /// The HEAD the project's last scheduled ideas run saw.
+    /// The HEAD the project's last successful ideas run saw.
     func lastIdeasHead(projectPath: String) throws -> String? {
         try store.withDatabase { db in
             try db.query(
@@ -225,7 +226,7 @@ struct SupervisorStore: Sendable {
         }
     }
 
-    /// Records the HEAD a scheduled ideas run of the project saw.
+    /// Records the HEAD an ideas run of the project saw, once it stored its ideas.
     func recordIdeasHead(_ head: String, projectPath: String, at: Date) throws {
         try store.withDatabase { db in
             try db.execute(

@@ -14,6 +14,8 @@ enum ScheduledIdeasPolicy {
     static let minInterval: TimeInterval = 86_400
     /// A project is active when its last session activity or commit is this recent.
     static let activeWithin: TimeInterval = 7 * 86_400
+    /// A project read and found not due is read again no sooner than this.
+    static let lookAgainAfter: TimeInterval = 3600
 
     /// One project as the service read it. `nil` means unknown, which is never due.
     struct Project: Equatable, Sendable {
@@ -24,7 +26,7 @@ enum ScheduledIdeasPolicy {
         let lastIdeasHead: String?
         /// When the project's last ideas run (of any origin) started.
         let lastIdeasAt: Date?
-        /// The latest of its sessions' activity and its last commit.
+        /// The latest of its sessions' activity and its last commit. A time after `now` is unknown.
         let lastActivity: Date?
     }
 
@@ -38,6 +40,15 @@ enum ScheduledIdeasPolicy {
             .map(\.path)
     }
 
+    /// Whether the project, as read, is due now (the spending aside).
+    static func isDue(_ project: Project, now: Date) -> Bool {
+        guard let head = project.head, head != project.lastIdeasHead,
+              !ranRecently(project.lastIdeasAt, now: now),
+              let activity = project.lastActivity
+        else { return false }
+        return activity <= now && now.timeIntervalSince(activity) <= activeWithin
+    }
+
     /// Whether one more scheduled run, at its whole cap, fits under the daily ceiling. A
     /// spending that is not a finite, non-negative number leaves no room.
     static func hasRoom(spentTodayUSD: Double) -> Bool {
@@ -49,13 +60,5 @@ enum ScheduledIdeasPolicy {
     static func ranRecently(_ lastIdeasAt: Date?, now: Date) -> Bool {
         guard let lastIdeasAt else { return false }
         return now.timeIntervalSince(lastIdeasAt) < minInterval
-    }
-
-    private static func isDue(_ project: Project, now: Date) -> Bool {
-        guard let head = project.head, head != project.lastIdeasHead,
-              !ranRecently(project.lastIdeasAt, now: now),
-              let activity = project.lastActivity
-        else { return false }
-        return now.timeIntervalSince(activity) <= activeWithin
     }
 }
