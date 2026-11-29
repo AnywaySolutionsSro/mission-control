@@ -57,9 +57,10 @@ final class ShellRig {
             notificationCenter: center,
             loginService: loginService ? login : nil,
             isAppActive: { false },
-            activateApp: { [unowned self] in activations += 1 },
-            makeRuntime: { [unowned self] paths, hook, loginItem in
-                runtimes.append((paths, hook, loginItem != nil))
+            // Held weakly: the app may outlive the rig, and a late call must not trap.
+            activateApp: { [weak self] in self?.activations += 1 },
+            makeRuntime: { [weak self] paths, hook, loginItem in
+                self?.runtimes.append((paths, hook, loginItem != nil))
                 return HostRuntime(
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()

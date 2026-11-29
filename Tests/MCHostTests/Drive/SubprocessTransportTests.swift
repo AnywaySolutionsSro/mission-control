@@ -202,7 +202,15 @@ struct SubprocessTransportTests {
         // Descriptors of the test process without close-on-exec, at numbers the child would
         // not open by itself: none may reach it.
         let low = open("/dev/null", O_RDONLY)
-        let leaked = [fcntl(low, F_DUPFD, 100), fcntl(low, F_DUPFD, 200)]
+        // Never 255: `/bin/sh` keeps its own script there, so the probe below would find it
+        // open. In a full parallel run this process can hold every number from 200 to 254.
+        func copy(from minimum: Int32) -> Int32 {
+            let first = fcntl(low, F_DUPFD, minimum)
+            guard first == 255 else { return first }
+            defer { close(first) }
+            return fcntl(low, F_DUPFD, 256)
+        }
+        let leaked = [copy(from: 100), copy(from: 200)]
         defer { ([low] + leaked).forEach { close($0) } }
         #expect(leaked.allSatisfy { $0 >= 100 && fcntl($0, F_GETFD) & FD_CLOEXEC == 0 })
         let running = try RunningScript("read line")
@@ -215,7 +223,8 @@ struct SubprocessTransportTests {
         // in). The plan's brief says 4; macOS's `ls` holds one more.
         #expect(try await lines(of: "ls /dev/fd | wc -l").first == "5")
         let probe = leaked.map { "[ -e /dev/fd/\($0) ] && echo \($0) is open" }.joined(separator: "\n")
-        #expect(try await lines(of: probe + "\n[ -e /dev/fd/1 ] && echo checked") == ["checked"])
+        let seen = try await lines(of: probe + "\n[ -e /dev/fd/1 ] && echo checked")
+        #expect(seen == ["checked"], "leaked \(leaked)")
     }
 
     @Test func theChildGetsExactlyTheGivenEnvironmentArgumentsAndFolder() async throws {
