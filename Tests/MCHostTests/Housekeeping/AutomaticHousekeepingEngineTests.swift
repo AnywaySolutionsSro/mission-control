@@ -423,8 +423,8 @@ extension StreamRecorder {
         #expect(result.failed == [r.scratchpad + ": the cleanup log cannot be written: nothing is removed"])
         // The one removal the cleanup log does not hold is named in the host's log.
         let line = try #require(r.logs.lines.first { $0.hasPrefix("host: the cleanup log could not be written, housekeeping stops") })
-        #expect(line.hasSuffix("Removed and not logged: buildFolder (trashed) \(HostEngine.pathHash(r.userBuild)) \(r.userBuild)"))
-        #expect(HostEngine.pathHash(r.userBuild).count == 12 && HostEngine.pathHash("/a") != HostEngine.pathHash("/b"))
+        #expect(line.hasSuffix("Removed and not logged: buildFolder (trashed) \(HousekeepingWire.pathHash(r.userBuild)) \(r.userBuild)"))
+        #expect(HousekeepingWire.pathHash(r.userBuild).count == 12 && HousekeepingWire.pathHash("/a") != HousekeepingWire.pathHash("/b"))
     }
 
     @Test func eachRemovalIsLoggedAsItCompletes() async throws {

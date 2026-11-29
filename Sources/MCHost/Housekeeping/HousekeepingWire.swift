@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MCProtocol
 
@@ -15,15 +16,31 @@ enum HousekeepingWire {
     /// A report is cut down until its JSON is at most this long.
     static let maxReportBytes = 512 << 10
     static let cutPathNote = "its path is too long to act on from here"
+    static let cutAutomaticNote = "its path is too long to pick here; an automatic run may still remove it"
+    /// What a cut path starts with. A real path is absolute, so it never starts like this.
+    static let cutMark = "…"
 
-    /// The item as it is sent. One whose path is too long is sent cut (so is its id, which
-    /// then names no leftover: a click cannot pick it) and not as safe; the host's own
-    /// runs work on the whole path.
+    /// The item as it is sent. One whose path is too long is sent with `cutPath` (so its id
+    /// names no leftover and a click cannot pick it), as not safe, with a note that says
+    /// whether an automatic run may still remove it; the host's own runs work on the whole path.
     static func item(_ item: HousekeepingItem) -> HousekeepingItem {
         guard item.path.utf8.count > maxPathBytes else { return item }
         return HousekeepingItem(
-            kind: item.kind, path: SupervisorText.bounded(item.path, maxBytes: maxPathBytes), bytes: item.bytes, isSafe: false,
-            isAutomatic: false, note: cutPathNote, cleanupClass: item.cleanupClass)
+            kind: item.kind, path: cutPath(item.path), bytes: item.bytes, isSafe: false, isAutomatic: item.isAutomatic,
+            note: item.isAutomatic ? cutAutomaticNote : cutPathNote, cleanupClass: item.cleanupClass)
+    }
+
+    /// A path too long to send, cut to `maxPathBytes`: `…<hash of the whole path> <its start>…`.
+    /// It can equal no real path (it does not start with "/"), and two long paths that
+    /// start alike still differ by their hash.
+    static func cutPath(_ path: String) -> String {
+        let head = cutMark + pathHash(path) + " "
+        return head + SupervisorText.bounded(path, maxBytes: maxPathBytes - head.utf8.count)
+    }
+
+    /// The first 12 hex digits of the SHA-256 of a path: enough to tell two paths apart.
+    static func pathHash(_ path: String) -> String {
+        String(SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
     }
 
     /// What a clean-up did: at most `maxListed` cleaned paths and as many reasons, each cut
@@ -39,8 +56,8 @@ enum HousekeepingWire {
             trashedBytes: cleaned.reduce(0) { $0 + ($1.trashed ? $1.bytes : 0) }, cleanedCount: cleaned.count, failedCount: failed.count)
     }
 
-    /// The report cut down until its JSON fits `maxBytes`: first the log's records, then the
-    /// items, halved each time. A report that lost anything says it is not complete.
+    /// The report cut down until its wire line fits `maxBytes`: first the log's records, then
+    /// the items, halved each time. A report that lost anything says it is not complete.
     static func fitted(_ report: HousekeepingReport, maxBytes: Int = maxReportBytes) -> HousekeepingReport {
         var fitted = report
         while size(of: fitted) > maxBytes, !(fitted.recentCleanups.isEmpty && fitted.items.isEmpty) {
@@ -54,8 +71,9 @@ enum HousekeepingWire {
         return fitted
     }
 
-    /// The report's length as JSON, which is what a wire line holds; over any limit when it cannot be written.
+    /// The length of the line that carries the report, encoded as the wire encodes it
+    /// (`LineCodec`, the message's envelope included); over any limit when it cannot be encoded.
     static func size(of report: HousekeepingReport) -> Int {
-        (try? JSONEncoder().encode(report))?.count ?? .max
+        (try? LineCodec.encode(ServerMessage.housekeeping(report)))?.count ?? .max
     }
 }

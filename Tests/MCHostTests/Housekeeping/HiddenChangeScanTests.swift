@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -64,6 +66,65 @@ import Testing
         #expect(await !HiddenChangeScan(timeout: 0.2).showsNone(URL(fileURLWithPath: "/bin/sleep"), ["30"]))
         // (Killed at the deadline, not waited out.)
         #expect(Date().timeIntervalSince(started) < 15)
+    }
+
+    @Test func aReadThatFailsIsNotTheEndOfACleanListing() async throws {
+        let clean = try file(listing(["H a", "H b"]))
+        defer { try? FileManager.default.removeItem(at: clean.deletingLastPathComponent()) }
+        struct Broken: Error {}
+        #expect(await !HiddenChangeScan(read: { _, _ in throw Broken() }).showsNone(Self.cat, [clean.path]))
+        // A read that answers nothing at all is the end, as an empty one is.
+        #expect(await HiddenChangeScan(read: { _, _ in nil }).showsNone(Self.cat, ["/dev/null"]))
+    }
+
+    /// What the process holds in memory right now, in bytes.
+    static func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return Int(info.phys_footprint)
+    }
+
+    @Test func aLargeListingIsReadWithoutBeingKept() async throws {
+        // 200 MiB of records, read to the end. Kept chunks would add all of it to the
+        // process; released ones add one chunk. Each chunk also reports how many are alive.
+        let record = Data("H a-file-with-a-name-of-some-length.txt".utf8) + [0]
+        let block = Data((0..<((1 << 20) / record.count)).flatMap { _ in record })
+        let big = try file(Data())
+        defer { try? FileManager.default.removeItem(at: big.deletingLastPathComponent()) }
+        let handle = try FileHandle(forWritingTo: big)
+        for _ in 0..<200 { try handle.write(contentsOf: block) }
+        try handle.close()
+
+        let live = Mutex<(now: Int, most: Int, read: Int)>((0, 0, 0))
+        let scan = HiddenChangeScan(read: { handle, count in
+            guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else { return nil }
+            live.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1), $0.read + chunk.count) }
+            // (A copy whose storage says when it is freed.)
+            let bytes = UnsafeMutableRawPointer.allocate(byteCount: chunk.count, alignment: 1)
+            chunk.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: chunk.count)
+            return Data(bytesNoCopy: bytes, count: chunk.count, deallocator: .custom { pointer, _ in
+                pointer.deallocate()
+                live.withLock { $0.now -= 1 }
+            })
+        })
+        let before = Self.footprint()
+        let peak = Mutex(before)
+        let sampler = Task {
+            while !Task.isCancelled {
+                peak.withLock { $0 = max($0, Self.footprint()) }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        #expect(await scan.showsNone(Self.cat, [big.path]))
+        sampler.cancel()
+        #expect(live.withLock { $0.read } >= 199 << 20)
+        // One chunk alive at a time, and none left.
+        #expect(live.withLock { $0.most } == 1 && live.withLock { $0.now } == 0)
+        // The process grew by far less than the listing (other tests run beside this one: the bound is loose).
+        #expect(peak.withLock { $0 } - before < 120 << 20)
     }
 
     @Test func aRepositoryOfThirtyThousandFilesIsCheckedInFull() async throws {

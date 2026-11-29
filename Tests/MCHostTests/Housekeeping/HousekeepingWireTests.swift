@@ -23,8 +23,21 @@ import Testing
             kind: .scratchpad, path: Self.hostile(5_000, "end"), bytes: 7, isSafe: true, isAutomatic: true, note: "n", cleanupClass: "scratchpad")
         let sent = HousekeepingWire.item(long)
         #expect(sent.path.utf8.count <= HousekeepingWire.maxPathBytes && sent.path.hasSuffix("…") && sent.id == "scratchpad:" + sent.path)
-        #expect(sent.id != long.id && !sent.isSafe && !sent.isAutomatic && sent.note == "its path is too long to act on from here")
-        #expect(sent.bytes == 7 && sent.kind == .scratchpad && sent.cleanupClass == "scratchpad")
+        #expect(sent.path.hasPrefix("…" + HousekeepingWire.pathHash(long.path) + " /"))
+        #expect(sent.id != long.id && !sent.isSafe && sent.bytes == 7 && sent.kind == .scratchpad && sent.cleanupClass == "scratchpad")
+        // It says truthfully whether an automatic run may still take it.
+        #expect(sent.isAutomatic && sent.note == "its path is too long to pick here; an automatic run may still remove it")
+        let review = HousekeepingWire.item(HousekeepingItem(
+            kind: .worktree, path: long.path, bytes: 7, isSafe: true, isAutomatic: false, note: "n", cleanupClass: "needsReview"))
+        #expect(!review.isAutomatic && !review.isSafe && review.note == "its path is too long to act on from here")
+        // A cut path is no real path, and two long paths that start alike are still two ids.
+        let twin = HousekeepingWire.item(HousekeepingItem(
+            kind: .scratchpad, path: Self.hostile(5_000, "other"), bytes: 7, isSafe: true, isAutomatic: true, note: "n"))
+        #expect(twin.id != sent.id && twin.path.dropFirst(14) == sent.path.dropFirst(14))
+        #expect(!sent.path.hasPrefix("/") && HousekeepingWire.pathHash("/a").count == 12)
+        // Even a real folder named like a cut path keeps its own id: it starts with "/".
+        let real = HousekeepingItem(kind: .scratchpad, path: "/" + sent.path, bytes: 1, isSafe: true, isAutomatic: true, note: "n")
+        #expect(HousekeepingWire.item(real).id != sent.id)
     }
 
     @Test func aResultOfThousandsOfRemovalsListsAHundredAndCountsTheRest() throws {
@@ -58,17 +71,19 @@ import Testing
         }
         let cleaned = (0..<8_000).map { (path: Self.hostile(1_000, "c\($0)"), bytes: Int64(1), trashed: true) }
         let last = HousekeepingWire.result(at: Date(timeIntervalSince1970: 5), automatic: true, cleaned: cleaned, failed: cleaned.map { ($0.path, "x") })
-        func report(items: [HousekeepingItem], records: [CleanupRecord], at: Date = Date(timeIntervalSince1970: 9)) -> HousekeepingReport {
+        func report(items: [HousekeepingItem], records: [CleanupRecord]) -> HousekeepingReport {
             HousekeepingReport(
-                scannedAt: at, volumeTotalBytes: 10, volumeFreeBytes: 5, items: items,
+                scannedAt: Date(timeIntervalSince1970: 9), volumeTotalBytes: 10, volumeFreeBytes: 5, items: items,
                 totals: [HousekeepingTotal(label: "Claude transcripts", path: "/t", bytes: 9)], isComplete: true, lastCleanup: last,
                 recentCleanups: records, needsReviewBytes: 77)
         }
         let worst = report(items: items, records: records)
-        #expect(HousekeepingWire.size(of: worst) > 1 << 20)
+        #expect(try JSONEncoder().encode(worst).count > 1 << 20)
         let fitted = HousekeepingWire.fitted(worst)
-        #expect(try wireBytes(.housekeeping(fitted)) <= HousekeepingWire.maxReportBytes + 64)
-        #expect(HousekeepingWire.size(of: fitted) <= HousekeepingWire.maxReportBytes && !fitted.isComplete)
+        // Measured as the wire writes it, envelope and all.
+        #expect(try wireBytes(.housekeeping(fitted)) <= HousekeepingWire.maxReportBytes && !fitted.isComplete)
+        #expect(try HousekeepingWire.size(of: fitted) == wireBytes(.housekeeping(fitted)))
+        #expect(HousekeepingWire.size(of: worst) == .max)
         // Records go first, then items; the rest of the report stays.
         #expect(fitted.recentCleanups.isEmpty && fitted.items.count < items.count && !fitted.items.isEmpty)
         #expect(fitted.items == Array(items.prefix(fitted.items.count)))
@@ -80,9 +95,9 @@ import Testing
         // A report that fits is sent as it is.
         let small = report(items: Array(items.prefix(1)), records: Array(records.prefix(1)))
         #expect(HousekeepingWire.fitted(small) == small && small.isComplete)
-        // One that cannot be written at all loses everything that can go, and the loop ends.
-        let broken = HousekeepingWire.fitted(report(items: items, records: records, at: Date(timeIntervalSinceReferenceDate: .nan)))
-        #expect(broken.items.isEmpty && broken.recentCleanups.isEmpty && !broken.isComplete)
+        // One that can never fit loses everything that can go, and the loop ends.
+        let bare = HousekeepingWire.fitted(worst, maxBytes: 10)
+        #expect(bare.items.isEmpty && bare.recentCleanups.isEmpty && !bare.isComplete && bare.lastCleanup == last)
         #expect(HousekeepingWire.fitted(report(items: [], records: []), maxBytes: 10).lastCleanup == last)
     }
 }

@@ -132,8 +132,8 @@ On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent f
 **Clean** (`LeftoverScanner.isClean`) means all of:
 
 - `git status --porcelain --untracked-files=all` prints nothing, run with `LeftoverScanner.cleanOptions`: `-c status.showUntrackedFiles=all -c core.trustctime=true -c core.checkStat=default`. They override what the repository's or the user's config could hide from both `git status` and `git worktree remove`: untracked files (`status.showUntrackedFiles=no`), and an edit of the same size with its modification time put back (`core.trustctime=false`, `core.checkStat=minimal`);
-- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened `git ls-files -v -z` and reads it as a stream, keeping none of it, so a repository of any size is checked. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
-- git answered both. The listing counts as clean only when it ended without a hit and git exited with 0. A timeout (60 s), more than 256 MiB of output, or a git that cannot be started reads as not clean.
+- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened `git ls-files -v -z` and reads it as a stream, so a repository of any size is checked: one 64 KiB chunk is held at a time, and each is released before the next is read. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
+- git answered both. The listing counts as clean only when it ended without a hit and git exited with 0. A timeout (60 s), a read that fails, more than 256 MiB of output, or a git that cannot be started reads as not clean.
 
 `isClean` is asked last of a worktree's facts, so the least time passes between that answer and a removal. Git compares change times by the second: an edit made in the same second as the last index refresh, with its size and modification time kept, is not seen.
 
@@ -190,7 +190,7 @@ A path counts by where it really is. Symlinks are resolved first. `DiskMeter` me
 
 **What is chosen** (`HostEngine.inOrder`). An item that lies inside another chosen item is dropped: git takes a worktree whole, and deleting a build folder in it first would change the worktree's date and make it fail its own check. Its size is counted once, in the item that holds it. Items go in this order: Trash, permanent, git.
 
-**The log comes first.** Before anything is removed, the engine proves that `CleanupLog` can be written (an append of nothing). If it cannot, nothing is removed: a scheduled run has only scanned, and a click gets each item back with "the cleanup log cannot be written". Each removal is appended to the log as it completes. If an append fails, that removal is the last of the run, and the host's log names it: its class, its outcome, a short hash of its path (`HostEngine.pathHash`) and the path. The host's log keeps paths readable (see [resilience.md](resilience.md#logging)).
+**The log comes first.** Before anything is removed, the engine proves that `CleanupLog` can be written (an append of nothing). If it cannot, nothing is removed: a scheduled run has only scanned, and a click gets each item back with "the cleanup log cannot be written". Each removal is appended to the log as it completes. If an append fails, that removal is the last of the run, and the host's log names it: its class, its outcome, a short hash of its path (`HousekeepingWire.pathHash`) and the path. The host's log keeps paths readable (see [resilience.md](resilience.md#logging)).
 
 **Classified again.** `LeftoverCleaner.remove` trusts nothing from the scan. For each item, at its turn:
 
@@ -240,9 +240,9 @@ A failure to remove is not a record: it is in `HousekeepingResult.failed` and in
 
 **Always one wire line.** A folder name can be long and made of characters JSON writes as six bytes each. `HousekeepingWire` (`Sources/MCHost/Housekeeping/HousekeepingWire.swift`) keeps what is sent under the 1 MiB line (`LineCodec.maxLineBytes`):
 
-- an item whose path is over 1 024 bytes is sent with the path cut and marked "…". Its `id` is cut with it, so it names no leftover and a click cannot pick it; it is sent as not safe, with the note "its path is too long to act on from here". The host's own runs use the whole path;
+- an item whose path is over 1 024 bytes is sent with a cut path (`HousekeepingWire.cutPath`): `…<12 hex digits of the SHA-256 of the whole path> <the start of the path>…`. It starts with "…", so it equals no real path, and two long paths that start alike differ by the hash. Its `id` is built from it, so it names no leftover and a click cannot pick it. It is sent as not safe; `isAutomatic` stays what it is, and the note says "its path is too long to pick here; an automatic run may still remove it" or, when it is not automatic, "its path is too long to act on from here". The host's own runs use the whole path;
 - a result's cleaned paths are cut to 256 bytes and its "path: why not" lines to 384;
-- the host measures the report's JSON and cuts it down until it is at most 512 KiB: first the log's records, then the items, halved each time. A report that lost anything has `isComplete` false.
+- the host measures the report's wire line, encoded as the wire encodes it (`LineCodec`, envelope included), and cuts it down until it is at most 512 KiB: first the log's records, then the items, halved each time. A report that lost anything has `isComplete` false.
 
 ### The supervisor's view
 

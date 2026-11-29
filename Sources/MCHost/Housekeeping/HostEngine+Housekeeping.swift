@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import MCProtocol
 
@@ -188,15 +187,10 @@ extension HostEngine {
             // The one removal the cleanup log does not hold is named here instead: its class, a
             // short hash of its path, and the path (the host's log keeps paths readable).
             log("host: the cleanup log could not be written, housekeeping stops: \(error). Removed and not logged: "
-                + "\(leftover.cleanupClass.rawValue) (\(outcome.rawValue)) \(Self.pathHash(item.path)) "
+                + "\(leftover.cleanupClass.rawValue) (\(outcome.rawValue)) \(HousekeepingWire.pathHash(item.path)) "
                 + SupervisorText.line(item.path, maxBytes: Self.loggedPathBytes))
             return false
         }
-    }
-
-    /// The first 12 hex digits of the SHA-256 of a path: enough to tell two removals apart.
-    static func pathHash(_ path: String) -> String {
-        String(SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
     }
 
     /// The registry forgets the worktree git just removed, as `GitService` does when it
