@@ -14,9 +14,6 @@ import Testing
         defer { t.h.cleanup() }
         let session = try await t.started()
         #expect(await t.open(session.id) == [])
-        // In the terminal, the conversation's files were looked at once (a client watched).
-        await t.engine.seedColdHistory(of: try #require(try t.h.session(session.id)))
-        #expect(await !t.engine.timelineWillBeSeededAgain(session.id))
         let events = await t.h.subscribe()
         #expect(await t.comeBack(session.id) == [])
         #expect(t.order.all.suffix(2) == ["tmux.kill-session", "tmux.list"])
@@ -117,10 +114,18 @@ import Testing
         try t.h.store.upsert(session)
         t.tmux.set { $0.windows = [session.name]; $0.panes[session.name] = [4_242] }
         t.processes.run(4_242, startedAt: TerminalHandoffTests.started)
+        // A client watched the session while it was in the terminal: the conversation's files
+        // were looked for once, and would not be looked for again.
+        try t.h.store.saveLaunch(LaunchRecord(
+            sessionId: session.id, agent: .claude, conversationId: HandoffHarness.conversation, workingDirectory: session.projectPath))
+        await t.engine.seedColdHistory(of: session)
+        #expect(await !t.engine.timelineWillBeSeededAgain(session.id))
         #expect(await t.comeBack(session.id) == [])
         // The agent in the window ignored its end and was killed by the identity read from it.
         #expect(t.processes.killed == [4_242])
         #expect(t.drive(session.id) == .structured)
+        // The return forgets that look: what the terminal wrote is read at the next watch.
+        #expect(await t.engine.timelineWillBeSeededAgain(session.id))
     }
 
     @Test func aTerminalThatWillNotCloseKeepsTheConversation() async throws {
