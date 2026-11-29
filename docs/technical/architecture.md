@@ -3,7 +3,7 @@
 Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, and lets the user answer their permission requests from the app, on the Studio itself or from a laptop.
 
 - One Swift package, `Package.swift`, Swift 6 language mode, macOS 26.
-- One app, `Octopod`, and two helper executables, `mc-hook` and `mc-relay`.
+- One app, `Octopod`, and three helper executables: `mc-hook`, `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); nothing starts it yet).
 - No server and no TCP listener. Everything goes through Unix sockets in one private folder, and through ssh.
 
 [targets.md](targets.md) lists every target. The user's view is in the manual: [../manual/README.md](../manual/README.md).

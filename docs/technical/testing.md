@@ -27,11 +27,12 @@ Other checks:
 
 ### What is excluded
 
-`IGNORE_REGEX` excludes three things from the gate:
+`IGNORE_REGEX` excludes four things from the gate:
 
 - build products (`/.build/`);
 - tests (`/Tests/`);
-- the `@main` wiring file, `Sources/Octopod/OctopodApp.swift`.
+- the `@main` wiring file, `Sources/Octopod/OctopodApp.swift`;
+- the broker executable's `main`, `Sources/octopod-agentd/main.swift`: two statements that call `BrokerMain.run`, which is measured.
 
 Everything else in `Sources/` is measured. That is why each executable's logic lives in a library target.
 
