@@ -23,8 +23,8 @@ import Testing
     }
 
     func call(_ name: String, _ input: JSONValue = .object([:]), _ context: ToolContext) async -> ToolOutcome {
-        var remaining = SupervisorTools.maxRunBytes
-        return await Self.registry.call(name, input: input, context: context, remaining: &remaining)
+        var allowance = RunAllowance(kind: .chat)
+        return await Self.registry.call(name, input: input, context: context, allowance: &allowance)
     }
 
     func text(_ outcome: ToolOutcome) -> String {
@@ -67,16 +67,18 @@ import Testing
         }
         // A project thread: everything.
         #expect(names(ToolContext(kind: .chat, files: files, allowsProposals: true))
-            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"])
+            == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name))
         // The panel with a project attached: reads only.
-        #expect(names(ToolContext(kind: .chat, files: files)) == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads)
+        #expect(names(ToolContext(kind: .chat, files: files))
+            == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name))
         // The panel may also propose a clean-up, and nothing else.
         #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
         // The panel without one: the app only.
         #expect(names(ToolContext(kind: .chat)) == JSONValue.appToolNames + JSONValue.housekeepingReads)
-        // A summary and an ideas run read the project's files, nothing else.
-        #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true)) == ["read_file", "list_dir", "search"])
-        #expect(names(ToolContext(kind: .ideas, files: files)) == ["read_file", "list_dir", "search", "submit_ideas"])
+        // A summary and an ideas run read the project's files and its committed history, nothing else.
+        #expect(names(ToolContext(kind: .summary, files: files, allowsProposals: true)) == ["read_file", "list_dir", "search", "git_log"])
+        #expect(names(ToolContext(kind: .ideas, files: files))
+            == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "submit_ideas"])
         #expect(names(ToolContext(kind: .summary)).isEmpty)
         #expect(SupervisorAgent.body(
             SupervisorTask(kind: .summary, system: "s", user: "u", files: nil, fence: UntrustedFence()), messages: [], last: false
@@ -89,8 +91,8 @@ import Testing
         #expect(await call("search", .object(["pattern": .string("x")]), ToolContext(kind: .chat))
             == .refused("unknown tool or missing arguments"))
         #expect(await call("list_sessions", .object([:]), ToolContext(kind: .summary)) == .refused("unknown tool or missing arguments"))
-        var remaining = 0
-        #expect(await Self.registry.call("list_projects", input: .null, context: ToolContext(), remaining: &remaining)
+        var allowance = RunAllowance(bytes: 0)
+        #expect(await Self.registry.call("list_projects", input: .null, context: ToolContext(), allowance: &allowance)
             == .refused("refused: this run has read all it may"))
     }
 
@@ -261,12 +263,12 @@ import Testing
         let context = ToolContext(
             kind: .chat, files: ProjectFiles(root: project.root), projectPath: "/p/demo", allowsProposals: true,
             sessions: [Self.session("s-1")])
-        var remaining = 0
+        var allowance = RunAllowance(bytes: 0)
         let input: JSONValue = .object(["sessionId": .string("s-1"), "text": .string("Carry on.")])
-        #expect(await Self.registry.call("propose_session_reply", input: input, context: context, remaining: &remaining)
+        #expect(await Self.registry.call("propose_session_reply", input: input, context: context, allowance: &allowance)
             == .proposal(.replyToSession(sessionId: "s-1", text: "Carry on.")))
-        #expect(remaining == 0)
-        #expect(await Self.registry.call("propose_session", input: .object([:]), context: context, remaining: &remaining)
+        #expect(allowance.bytes == 0)
+        #expect(await Self.registry.call("propose_session", input: .object([:]), context: context, allowance: &allowance)
             == .refused("refused: give an ideaId or a prompt"))
     }
 }
@@ -351,7 +353,7 @@ import Testing
             #expect(await h.service.handle(.sendSupervisorMessage(text: "Find a logo", context: context), client: nil) == [])
             await h.service.waitForRuns()
             let panel = h.http.requests[1].json
-            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.panelToolNames)
+            #expect(panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.panelToolNames + GitReadTools.all.map(\.name))
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

@@ -10,19 +10,19 @@ Press ⌘N, **New session** in the window, or **File › New Session**. The New 
 
 ![New session](../../Tests/MCUITests/__Snapshots__/ViewSnapshotTests/newSessionComposer.new-session-light.png)
 
-Work through the steps. Return moves on; Tab and Shift-Tab move between steps; ⌘Return starts from any step.
+Work through the steps in order. Return moves to the next step, every step included; Tab and Shift-Tab move between steps; ⌘Return starts from any step.
 
 1. **Project**: pick it with the arrow keys (or `j` and `k`), or type the start of its name to jump to it. With no projects yet, the panel offers **Add project…**.
 2. **Agent**: Claude or Codex, with ← → or `1`–`2`. This step appears only when both are installed.
-3. **Permissions**: **Rules engine**, **Accept edits** or **Allow everything**, with ← → or `1`–`3`. See [Permission modes](approvals.md#permission-modes).
-4. **Name** (optional): reach it with Tab or a click; Return from Permissions skips it.
+3. **Permissions**: **Rules engine**, **Accept edits** or **Allow everything**, with ← → or `1`–`3`. A digit picks the mode and moves on. See [Permission modes](approvals.md#permission-modes).
+4. **Name** (optional): type a name, or leave it empty. Return moves on to the prompt; a name Octopod can't use is explained under the field first.
 5. **First prompt** (optional): "What should Claude work on? (optional)". Return starts; Shift-Return adds a line.
 
 Press **Start session** (⌘Return), or **Cancel** (Escape). Clicking outside the panel also cancels.
 
 **Options** (click to open) shows the model, the effort and **Separate worktree** (see [Separate worktrees](git-and-review.md#separate-worktrees)). Each starts on **Default**.
 
-A first prompt must not start with "-" and must have at least two words: Claude would read the first as an option and a single word as a command.
+A first prompt must not start with "-" and must have at least two words: the chosen agent would read the first as an option and a single word as a command. The message under the prompt names that agent, for example "Write at least two words: Codex reads a single word as a command."
 
 Octopod remembers the last project and the permission mode. The agent, model, effort and worktree start from your defaults in Settings each time (see [Agents and sign-in](agents-and-sign-in.md#defaults-for-new-sessions)).
 
@@ -87,9 +87,9 @@ Ending stops the agent and closes the session on the Studio. Its attachments are
 Every session's conversation is saved by the agent, so you can carry on later in a new session.
 
 - **From an ended session:** the composer is replaced by "Session ended. Its conversation stays here to read. Resume it to carry on where it stopped." Press **Resume**.
-- **Any saved conversation:** choose **Session › Resume a Conversation…**, or **Resume** at the top of the New session panel. Pick the project, then the conversation (its first prompt, agent and age), and press **Resume**.
+- **Any saved conversation:** choose **Session › Resume a Conversation…**, or **Resume** at the top of the New session panel. Pick the project, then the permission mode, then the conversation (its first prompt, agent and age), and press **Resume**.
 
-A resumed session uses the permission mode you last picked in New session. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
+Resuming an ended session with **Resume** keeps that session's own permission mode. Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
 
 ## Restart a session to apply an update
 

@@ -6,9 +6,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Files excluded from the gate: build products, tests, and the @main wiring file.
+# Files excluded from the gate: build products, tests, the @main wiring file, and the
+# broker executable's few lines of main (its logic is in MCHost and is measured).
 # Anchored on path separators so a source path merely containing "Tests" is still measured.
-IGNORE_REGEX='(/\.build/|/Tests/|/OctopodApp\.swift$)'
+IGNORE_REGEX='(/\.build/|/Tests/|/OctopodApp\.swift$|/octopod-agentd/main\.swift$)'
 
 # Swift Testing runs tests concurrently inside one process, and by default the profile
 # counters are bumped with plain load/add/store. Racing increments are lost, and because

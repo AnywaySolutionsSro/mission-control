@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MCUI
 import SwiftUI
@@ -29,9 +30,31 @@ enum Startup {
     }
 }
 
+/// Holds quitting until what an Undo toast holds back has reached the host (or 2 s passed).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var shell: AppShell?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let shell = Self.shell else { return .terminateNow }
+        Task {
+            await shell.prepareToQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 struct OctopodApp: App {
-    @State private var shell = AppShell(
-        environment: .live(notifications: UNUserNotificationCenter.current, options: Startup.options))
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var shell: AppShell
+
+    init() {
+        let shell = AppShell(
+            environment: .live(notifications: UNUserNotificationCenter.current, options: Startup.options))
+        _shell = State(initialValue: shell)
+        AppDelegate.shell = shell
+    }
 
     var body: some Scene {
         Window("Octopod", id: AppShell.windowID) { ShellView(shell: shell) }

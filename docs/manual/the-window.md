@@ -11,7 +11,7 @@ The sidebar on the left lists the areas, then your projects, then the connection
 | **Home** | ⌘0 | An overview: what needs you, sessions, usage, housekeeping and projects. |
 | **Inbox** | ⌘1 | Everything waiting on you. Its count turns amber when anything waits. |
 | **Sessions** | ⌘2 | The running sessions, and the open one. |
-| **Decided for you** | ⌘3 | Recent decisions, with who decided and why. |
+| **Decided for you** | ⌘3 | Recent decisions made without you (by a rule, or on expiry), with why. |
 | **Dashboard** | ⌘4 | Usage, Studio health, sessions and housekeeping. |
 
 Below the areas, **Projects** lists your projects with a count of live sessions. Click one to open its [project page](project-page-and-supervisor.md).
@@ -60,7 +60,9 @@ The Sessions area lists the running sessions beside the open one. Pick a session
 
 ## Decided for you
 
-This area shows the recent decisions: the request, the outcome, who decided it and when. The decider reads **rule · NAME** for a rule, **you** for you, and **you · phone** for a phone approval. Requests that the rules allowed without asking appear here too, with the rule's name.
+This area shows the recent decisions that were made without you: the request, the outcome, who decided it and when. The decider reads **rule · NAME** when a rule allowed or denied the request without asking, and **host** when a request expired unanswered. What you decide yourself, in the app or from the phone, is not listed here.
+
+When nothing has been decided for you yet, the area says "Nothing decided for you yet".
 
 ## Dashboard
 
@@ -80,3 +82,5 @@ Octopod also has a menu bar item: the small octopus mark, the same one beside th
 ## Toasts
 
 Short messages appear at the bottom of the window: a confirmation such as "Sent to NAME", or a reason something wasn't done, such as "Not connected to the host — couldn’t send."
+
+Removing a project source or dismissing an idea shows a toast with **Undo**. The change shows at once but is sent only when the toast closes, so **Undo** takes it back with nothing sent. ⌘Z does the same while the toast shows, unless a text field or an artifact's web preview has the keyboard, an input method is composing, or the New session panel is open: there ⌘Z undoes your typing as usual. What has the keyboard counts at the moment you press ⌘Z. The toast stays about 8 seconds, longer while the pointer is on it, but never more than 30 seconds. Closing it, another toast and closing the window send the change at once. Quitting Octopod sends it too. While connected, Octopod waits up to 2 seconds for the Studio's answer, then quits; if the Studio hasn't answered by then, the change may not have been made. When not connected, Octopod quits at once and the change is not made. If the Studio can't be reached, the change is undone and a message says so. Settings shows its toasts in its own window.

@@ -17,6 +17,7 @@ Octopod (app) ──► MCUI ──► MCClient ──► MCSocket ──► MCP
 
 mc-hook  ──► MCHookKit  ──► MCSocket, MCProtocol
 mc-relay ──► MCRelayKit ──► MCProtocol
+octopod-agentd ──► MCHost
 ```
 
 Rules the graph keeps:
@@ -109,7 +110,7 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 | `Attachments/` | `AttachmentService`, `AttachmentImage`, `AttachmentFiles` |
 | `Ports/` | `PortWatcher`, `PortScanner`, `ListenerParser`, `ProcessTree` |
 | `Health/` | `HealthMonitor`, `HealthSampler`, `HealthParsers`, `CodexLimitsReader` |
-| `Housekeeping/` | `LeftoverScanner`, `LeftoverCleaner`, `DiskScope` |
+| `Housekeeping/` | `LeftoverScanner`, `CleanupClass`, `HousekeepingSchedule`, `LeftoverCleaner`, `SafeRemover`, `HiddenChangeScan`, `HousekeepingWire`, `CleanupLog`, `OwnedCaches`, `LoadProbe`, `DiskScope` |
 | `Notify/` | `NtfyNotifier`, `NtfyConfig`, `NtfySubscriber`, `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope`, `KeychainSecretStore` |
 | `Attention/` | `AttentionPush`, `PushGate` |
 | `Logos/` | `LogoFinder`, `LogoRasterizer`, `ProjectLogoStore` |
@@ -191,12 +192,14 @@ See [updates.md](updates.md).
 | `Octopod` | `Octopod` | `Sources/Octopod/OctopodApp.swift` | `MCUI`, `MCHost` |
 | `mc-hook` | `mc-hook` | `Sources/mc-hook/main.swift` | `MCHookKit` |
 | `mc-relay` | `mc-relay` | `Sources/mc-relay/main.swift` | `MCRelayKit` |
+| `octopod-agentd` | `octopod-agentd` | `Sources/octopod-agentd/main.swift` | `MCHost` |
 
 Each `main` is wiring only. The logic lives in a library target so it can be tested.
 
-- `OctopodApp.swift` moves the renamed data folder, tries the headless host, then starts the SwiftUI app. It is the one source file excluded from the coverage gate.
+- `OctopodApp.swift` moves the renamed data folder, tries the headless host, then starts the SwiftUI app. It is excluded from the coverage gate, and so is `octopod-agentd/main.swift`.
 - `mc-hook/main.swift` calls `HookRunner.runCommand` and exits with its code.
 - `mc-relay/main.swift` ignores `SIGPIPE` and calls `Relay.run`.
+- `octopod-agentd/main.swift` ignores `SIGPIPE` and calls `BrokerMain.run` (`Sources/MCHost/Broker/BrokerMain.swift`). See [session-broker.md](session-broker.md#the-broker-process-octopod-agentd).
 
 ## Test targets
 

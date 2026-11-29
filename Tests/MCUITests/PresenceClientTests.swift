@@ -125,7 +125,7 @@ struct PresenceClientTests {
         model.startSession(projectPath: "/p", prompt: nil, permissionMode: .rules)
         #expect(sent.all.contains { if case .startSession(_, _, .rules, _, _, _, _, nil, _, _) = $0 { true } else { false } })
         model.newSessionPermissionMode = .acceptEdits
-        model.resume(projectPath: "/p", agent: .claude, conversationId: "c")
+        model.resume(projectPath: "/p", agent: .claude, conversationId: "c", mode: .acceptEdits)
         #expect(await until { sent.all.contains { if case .resumeConversation(_, _, _, .acceptEdits, _, _, .some) = $0 { true } else { false } } })
         #expect(signer.signed == [.start(projectPath: "/p", mode: .bypass), .start(projectPath: "/p", mode: .acceptEdits)])
         // Declined: nothing starts.

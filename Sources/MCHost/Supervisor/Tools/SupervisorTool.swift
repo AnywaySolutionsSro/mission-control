@@ -17,6 +17,8 @@ public struct SupervisorAppAccess: Sendable {
     public var leftovers: @Sendable () async -> HousekeepingReport?
     /// Names and sizes under a folder; nil for one housekeeping may not look at.
     public var diskUsage: @Sendable (_ path: String, _ depth: Int) async -> String?
+    /// The worktree a session works in; nil for a session without one of its own.
+    public var sessionDirectory: @Sendable (_ sessionId: String) async -> String? = { _ in nil }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },
@@ -52,6 +54,54 @@ struct ToolContext: Sendable {
     var sessions: [SessionInfo] = []
     var decisions: [DecisionRecord] = []
     var app = SupervisorAppAccess()
+    /// Read-only git for the run's git tools (never a raw process runner); nil when none is given.
+    var git: (any SupervisorGitReading)?
+    /// A listed project by its name, for the tools that look at another project.
+    var project: @Sendable (_ name: String) -> ProjectLookup = { _ in .unknown }
+    /// The supervisor's own records (ideas, summary, budget).
+    var reads = SupervisorSelfReads()
+    /// The user's home folder, shown as "~" in the paths a tool returns.
+    var home = ""
+}
+
+/// A project named by the model, matched exactly (case-insensitive) against the projects the
+/// host lists. Nothing else can be opened: a path or an unlisted name is unknown.
+enum ProjectLookup: Sendable {
+    case found(ProjectInfo, ProjectFiles)
+    case unknown
+    /// More than one listed project has that name.
+    case ambiguous
+
+    static let unknownReason = "refused: no listed project has that name"
+    static let ambiguousReason = "refused: more than one project has that name"
+
+    /// The listed project called `name`, with its files.
+    static func match(_ name: String, in projects: [ProjectInfo]) -> ProjectLookup {
+        let matches = projects.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        guard matches.count == 1, let project = matches.first else { return matches.isEmpty ? .unknown : .ambiguous }
+        guard let files = ProjectFiles(root: URL(fileURLWithPath: project.path)) else { return .unknown }
+        return .found(project, files)
+    }
+}
+
+/// The supervisor's own records, read through the service's ledger. Reads only.
+struct SupervisorSelfReads: Sendable {
+    /// A project's ideas, each with its dismissal reason when it was dismissed.
+    var ideas: @Sendable (_ projectPath: String) async -> [(idea: SupervisorIdea, dismissReason: String?)]
+    /// The project's latest summary.
+    var summary: @Sendable (_ projectPath: String) async -> ProjectSummary?
+    /// The supervisor's spending this period.
+    var budget: @Sendable () async -> SupervisorBudget?
+
+    init(
+        ideas: @escaping @Sendable (_ projectPath: String) async -> [(idea: SupervisorIdea, dismissReason: String?)] = { _ in [] },
+        summary: @escaping @Sendable (_ projectPath: String) async -> ProjectSummary? = { _ in nil },
+        budget: @escaping @Sendable () async -> SupervisorBudget? = { nil }
+    ) {
+        self.ideas = ideas
+        self.summary = summary
+        self.budget = budget
+    }
 }
 
 /// Why a tool call produced nothing; told to the model as an error result.
@@ -75,6 +125,15 @@ struct SupervisorTool: Sendable {
         case propose(@Sendable (JSONValue, ToolContext) async -> Result<ThreadAction, ToolRefusal>)
     }
 
+    /// What one call takes from the run's allowance besides its output bytes.
+    enum Cost: Sendable {
+        case none
+        /// It starts a git process.
+        case subprocess
+        /// It reaches GitHub through the app's own `gh` call.
+        case external
+    }
+
     let name: String
     let description: String
     /// A JSON Schema object.
@@ -85,6 +144,8 @@ struct SupervisorTool: Sendable {
     let needsProject: Bool
     /// A proposing tool whose card the supervisor panel shows too, not only a project thread.
     var worksInPanel = false
+    /// Spent from the run's allowance before the handler runs.
+    var cost: Cost = .none
     let handler: Handler
 
     var isReadOnly: Bool {
