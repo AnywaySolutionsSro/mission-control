@@ -205,8 +205,11 @@ struct AppCoordinatorTests {
     }
 
     @Test func aHostThatCannotStartIsShownAndNothingConnects() async throws {
-        let root = try HostRoot()
+        // A folder that is not private: the host refuses to start.
+        let root = try HostRoot(writeConfig: false)
         defer { root.cleanUp() }
+        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
+        chmod(root.paths.root.path, 0o755)
         let model = AppModel()
         var connections = 0
         let coordinator = AppCoordinator(
@@ -215,10 +218,10 @@ struct AppCoordinatorTests {
                 connections += 1
                 return connection(to: ScriptedChannel())
             },
-            host: makeRuntime(root, hook: nil), notifications: router(model)
+            host: makeRuntime(root), notifications: router(model)
         )
         await coordinator.start()
-        #expect(model.connection == .failed("mc-hook is missing next to the app."))
+        #expect(model.connection == .failed("Its folder must be a private (0700) directory owned by you."))
         #expect(connections == 0)
         await coordinator.stop()
     }

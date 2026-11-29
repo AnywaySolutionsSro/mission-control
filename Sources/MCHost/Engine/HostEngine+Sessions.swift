@@ -20,6 +20,8 @@ extension HostEngine {
     }
 
     static let startFailed = "could not start session"
+    static let unknownAgentReason = "unknown agent"
+    static let codexMissingReason = "codex not found"
 
     /// Validates the request, stores the session, starts its agent and hands it the prompt
     /// (spec §6.1). Any failure after the session was stored rolls it back: the agent is

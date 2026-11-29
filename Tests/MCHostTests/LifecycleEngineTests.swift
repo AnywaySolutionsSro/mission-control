@@ -46,8 +46,11 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             #expect(await h.engine.handle(
                 .startSession(projectPath: h.projectPath, prompt: nil, model: "opus", effort: "high")).isEmpty)
             let id = try #require(try h.store.sessions().first?.id)
-            #expect(h.runner.calls.first?.suffix(6) == ["--session-id", id, "--model", "opus", "--effort", "high"])
-            #expect(try h.store.launch(sessionId: id) == SessionLaunch(sessionId: id, conversationId: id, model: "opus", effort: "high"))
+            #expect(h.recorder.specs.map(\.model) == ["opus"])
+            #expect(h.recorder.specs.map(\.effort) == ["high"])
+            #expect(h.recorder.specs.map(\.conversation) == [.new(id: id)])
+            #expect(try h.store.launchRecord(sessionId: id)?.model == "opus")
+            #expect(try h.store.launchRecord(sessionId: id)?.effort == "high")
         }
     }
 }
@@ -86,9 +89,12 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             _ = await h.engine.handle(.listAgents)
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
             let id = try #require(try h.store.sessions().first?.id)
-            #expect(h.tmux.calls.first?.suffix(4) == ["--model", "sonnet", "--effort", "low"])
-            #expect(try h.launch(id) == SessionLaunch(
-                sessionId: id, conversationId: id, model: "sonnet", effort: "low", launchedVersion: "2.1.332"))
+            #expect(h.recorder.specs.map(\.model) == ["sonnet"])
+            #expect(h.recorder.specs.map(\.effort) == ["low"])
+            // The version is the one the agent reported at its handshake.
+            #expect(await eventually {
+                (try? h.launch(id)) == SessionLaunch(sessionId: id, model: "sonnet", effort: "low", launchedVersion: "2.1.332")
+            })
         }
     }
 
@@ -96,16 +102,8 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
         try await withLifecycle(defaults: (nil, AgentDefaults(model: "gpt-6"), nil)) { h in
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
             let id = try #require(try h.store.sessions().first?.id)
-            #expect(h.tmux.calls.first?.suffix(2) == ["--session-id", id])
-        }
-    }
-
-    @Test func aFailedLaunchRecordIsOnlyLogged() async throws {
-        try await withLifecycle { h in
-            try h.store.rawDatabase.execute(
-                "CREATE TRIGGER fail_launch BEFORE INSERT ON session_launch BEGIN SELECT RAISE(ABORT, 'broken'); END")
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
-            #expect(try h.store.sessions().count == 1)
+            #expect(h.recorder.specs.map(\.model) == [nil])
+            #expect(h.recorder.specs.map(\.conversation) == [.new(id: id)])
         }
     }
 

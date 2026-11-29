@@ -204,8 +204,8 @@ struct StructuredWireTests {
     @Test func theProtocolIsVersionThreeAndAnnouncesStructuredSessions() {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
-        // Announced only once the engine drives sessions through the structured drivers.
-        #expect(HostFeature.current == [.ping, .linkAck])
+        // Announced now that the engine drives sessions through the structured drivers.
+        #expect(HostFeature.current == [.ping, .linkAck, .structuredSessions])
     }
 
     // MARK: Catalog

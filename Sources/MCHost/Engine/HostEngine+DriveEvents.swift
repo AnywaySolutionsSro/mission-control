@@ -20,7 +20,19 @@ extension HostEngine {
     static let flushDelay: Duration = .milliseconds(50)
 
     /// One event of the driver of `sessionId`. An event of a session that is gone is dropped.
+    ///
+    /// What the event changes about the session is read, decided and stored without a
+    /// suspension in between, so nothing a client does meanwhile is overwritten by an older
+    /// copy. What follows from it (pushes, notices, the lifecycle state) comes after.
     func handle(_ event: AgentEvent, from sessionId: String) async {
+        switch event {
+        case .item, .textDelta:
+            // Nothing of the session's row changes: a streamed delta never reads the store.
+            guard drive.driven.contains(sessionId) else { return }
+            return await feedTimeline(event, of: sessionId)
+        default:
+            break
+        }
         let found: SessionInfo?
         do {
             found = try session(sessionId)
@@ -30,14 +42,12 @@ extension HostEngine {
         }
         // With what the engine keeps beside the row, so the reducer sees what changes.
         guard let session = found?.with(backgroundTasks: backgroundTasks[sessionId]) else { return }
-        await feedTimeline(event, of: sessionId)
         switch event {
         case .ready(let ready):
-            guard await readied(ready, session) else { return }
+            guard bindConversation(ready.conversationId, to: sessionId) else { return await conversationRefused(session) }
+            readied(ready, session)
         case .turnStarted:
             keepConversation(of: sessionId)
-        case .approval(let request):
-            await approvalArrived(request, session: session)
         case .approvalCancelled(let id):
             // Before the reducer: with nothing pending any more the session works again.
             if let decision = pending.cancel(id, sessionId: sessionId) {
@@ -47,16 +57,22 @@ extension HostEngine {
             limits[session.agent] = reported
         case .notice(let notice):
             noticed(notice, session)
-        case .exited(let exit):
-            guard await !lostContact(exit, session) else { return }
+        case .exited:
+            guard await !lostContact(session) else { return }
         default:
             break
         }
         let delta = SessionReducer.reduce(
             event, session: session, hasPendingDecision: hasPendingDecision(sessionId), knownConversationId: nil)
-        let updated = await apply(delta, to: session)
-        if case .turnEnded(let end) = event { await turnEnded(end, updated) }
-        if case .exited(let exit) = event { await agentExited(exit, was: session, now: updated) }
+        let updated = commit(delta, to: session)
+        if delta.needsLogin == true { await signInRequired(of: session.agent) }
+        switch event {
+        case .ready: await signedIn(updated)
+        case .approval(let request): await approvalArrived(request, session: updated)
+        case .turnEnded(let end): await turnEnded(end, updated)
+        case .exited(let exit): await agentExited(exit, was: session, now: updated)
+        default: break
+        }
     }
 
     // MARK: The timeline
@@ -64,12 +80,7 @@ extension HostEngine {
     /// Items are stored at once. Streamed text is stored when `LiveTimeline` returns it: the
     /// first delta of an item at once, later ones when the flush that is then scheduled runs.
     private func feedTimeline(_ event: AgentEvent, of sessionId: String) async {
-        let isDelta: Bool
-        switch event {
-        case .item: isDelta = false
-        case .textDelta: isDelta = true
-        default: return
-        }
+        let isDelta = if case .textDelta = event { true } else { false }
         // Changed in place: a copy per delta would copy the text streamed so far each time.
         let items = drive.timelines[sessionId, default: LiveTimeline()].apply(event, at: clock())
         if isDelta, items.isEmpty { scheduleFlush(of: sessionId) }
@@ -93,9 +104,9 @@ extension HostEngine {
     /// (or the turn ended), so everything grown is due whatever the engine's clock says.
     func flushTimeline(of sessionId: String) async {
         drive.flushes.removeValue(forKey: sessionId)?.cancel()
-        guard drive.timelines[sessionId] != nil else { return }
         let due = clock().addingTimeInterval(LiveTimeline.flushInterval)
-        await store(drive.timelines[sessionId, default: LiveTimeline()].flush(at: due), of: sessionId)
+        guard let grown = drive.timelines[sessionId]?.flush(at: due) else { return }
+        await store(grown, of: sessionId)
     }
 
     /// Ends what the timeline still shows as running, with one notice that says why.
@@ -108,7 +119,8 @@ extension HostEngine {
     // MARK: The session
 
     /// Stores and announces what the event changed, and returns the session as it is now.
-    private func apply(_ delta: SessionDelta, to session: SessionInfo) async -> SessionInfo {
+    /// A turn that finished takes the session's pending decisions with it.
+    private func commit(_ delta: SessionDelta, to session: SessionInfo) -> SessionInfo {
         if let tasks = delta.background { backgroundTasks[session.id] = tasks }
         let updated = session.applying(delta, at: clock())
         if updated != session || delta.background != nil {
@@ -122,7 +134,6 @@ extension HostEngine {
                 log("host: updating session \(session.id) failed: \(error)")
             }
         }
-        if delta.needsLogin == true { await signInRequired(of: session.agent) }
         if delta.finishedTurn { expireDecisions(of: session, reason: Self.turnEndedReason) }
         return updated
     }
@@ -136,28 +147,25 @@ extension HostEngine {
         }
     }
 
-    /// The handshake is done: the conversation is bound, the session runs unrestricted
-    /// until its agent says otherwise, and its agent is signed in. False when the agent
-    /// reports a conversation the session may not hold: it is then stopped, and the session
-    /// says why.
-    private func readied(_ ready: AgentReady, _ session: SessionInfo) async -> Bool {
-        guard bindConversation(ready.conversationId, to: session.id) else {
-            log("host: the agent of session \(session.id) reported a conversation it may not hold; stopped")
-            dropAgent(of: session.id)
-            await closeTimeline(of: session.id, reason: Self.conversationTakenNotice)
-            _ = setStatus(of: session.id, to: .errored)
-            return false
-        }
+    /// The handshake is done and its conversation is bound: the session runs unrestricted
+    /// until its agent says otherwise, and the CLI version it reported is kept.
+    private func readied(_ ready: AgentReady, _ session: SessionInfo) {
         if drive.restrictions.removeValue(forKey: session.id) != nil { announce(session) }
-        if let version = ready.cliVersion.flatMap(AgentVersion.parse) {
-            do {
-                try store.setLaunchedVersion(version.description, sessionId: session.id)
-            } catch {
-                log("host: storing the agent version of session \(session.id) failed: \(error)")
-            }
+        guard let version = ready.cliVersion.flatMap(AgentVersion.parse) else { return }
+        do {
+            try store.setLaunchedVersion(version.description, sessionId: session.id)
+        } catch {
+            log("host: storing the agent version of session \(session.id) failed: \(error)")
         }
-        await signedIn(session)
-        return true
+    }
+
+    /// The agent reports a conversation the session may not hold (`bindConversation`): it is
+    /// stopped, and the session says why.
+    private func conversationRefused(_ session: SessionInfo) async {
+        log("host: the agent of session \(session.id) reported a conversation it may not hold; stopped")
+        dropAgent(of: session.id)
+        _ = setStatus(of: session.id, to: .errored)
+        await closeTimeline(of: session.id, reason: Self.conversationTakenNotice)
     }
 
     /// A turn ended by its result. Its last streamed text is stored; a turn that did not

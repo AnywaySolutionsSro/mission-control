@@ -24,35 +24,9 @@ import Testing
         ])
     }
 
-    @Test(arguments: [
-        (PermissionMode?.none, PermissionMode.rules, "default"),
-        (.rules, .rules, "default"),
-        (.acceptEdits, .acceptEdits, "acceptEdits"),
-        (.bypass, .bypass, "bypassPermissions"),
-    ])
-    func startSessionLaunchesClaudeInTheChosenMode(
-        _ requested: PermissionMode?, _ stored: PermissionMode, _ flag: String
-    ) async throws {
-        try await withHarness { h in
-            let recorder = await h.subscribe()
-            let replies = await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: "fix the bug", permissionMode: requested))
-            #expect(replies.isEmpty)
-            let session = try #require(try h.store.sessions().first)
-            #expect(session.permissionMode == stored)
-            let settings = h.paths.settingsDir.appendingPathComponent(session.id + ".json")
-            let call = try #require(h.runner.calls.first)
-            #expect(Array(call.suffix(9)) == [
-                "/opt/claude/bin/claude", "--settings", settings.path, "--permission-mode", flag,
-                "--session-id", session.id, "--", "fix the bug",
-            ])
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.permissionMode == stored } })
-        }
-    }
-
     @Test func theModeSurvivesStatusChangesAndReachesSnapshots() async throws {
         try await withHarness { h in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .bypass))
+            _ = await h.startInTerminal(mode: .bypass)
             let id = try #require(try h.store.sessions().first?.id)
             _ = await h.engine.handleHook(h.event(.stop, session: id))
             let idle = try #require(try h.session(id))
@@ -90,27 +64,4 @@ import Testing
         #expect(throws: StoreError.self) { try store.sessions() }
     }
 
-    /// A database from before the column keeps its sessions; they ask through the rules.
-    @Test func migratingASecondSchemaDatabaseGivesItsSessionsTheRules() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-mode-\(UUID().uuidString).sqlite"
-        defer {
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
-        }
-        do {
-            let raw = try Store(path: path).rawDatabase
-            try raw.execute("DROP TABLE sessions")
-            try raw.execute("DROP TABLE session_launch")
-            for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
-                try raw.execute(statement)
-            }
-            try raw.execute(
-                "INSERT INTO sessions (id, name, project_path, status, last_activity) VALUES ('old', 'n', '/p', 'idle', 1)")
-            try raw.execute("PRAGMA user_version = 2")
-        }
-        let reopened = try Store(path: path)
-        let old = try #require(try reopened.sessions().first)
-        #expect(old.id == "old")
-        #expect(old.permissionMode == .rules)
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Int64(Migrations.all.count)])
-    }
 }

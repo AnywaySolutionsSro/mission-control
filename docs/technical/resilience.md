@@ -84,9 +84,9 @@ A descendant of an agent that made its own session (`setsid`) is in another grou
 
 ## Interrupted sessions
 
-At start no stored session has an agent: a quit stops them, and a crash leaves at most orphans, which were just reaped. `HostEngine.recoverSessions` (`Sources/MCHost/Resilience/HostEngine+Recovery.swift`) therefore looks at every stored session.
+At start no stored session has an agent: a quit stops them, and a crash leaves at most orphans, which were just reaped. `HostEngine.recoverSessions` (`Sources/MCHost/Resilience/HostEngine+Recovery.swift`) therefore does two things.
 
-- Its pending decisions expire with the reason `session interrupted by a restart`. Approvals are asked again after a resume.
+- Every pending decision expires with the reason `session interrupted by a restart`, whatever session it was for. Approvals are asked again after a resume.
 - A session that was `working` or `waitingOnMe` becomes `interrupted`. Its conversation gets a notice that says whether Octopod or the Studio restarted (`HostEngine.restartNotice`).
 - Every other session keeps its status. It has no agent until it is next used.
 

@@ -16,6 +16,9 @@ struct DriveState {
     var flushes: [String: Task<Void, Never>] = [:]
     /// Sessions this run has driven: their timeline is what the engine fed it.
     var driven: Set<String> = []
+    /// The pump of an agent the engine let go of from inside that pump (`dropAgent`): the
+    /// session gets no new agent until the old one's last event was handled.
+    var draining: [String: Task<Void, Never>] = [:]
     var restrictions: [String: SessionRestriction] = [:]
     /// Sessions whose broker was lost: what their agent does is not known, so nothing is
     /// started for them until the brokers were scanned.
@@ -83,6 +86,7 @@ extension HostEngine {
         // I4 adds the terminal's side of the invariant (tmux has no window for the session).
         guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
         guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
+        if let draining = drive.draining.removeValue(forKey: session.id) { await draining.value }
         let conversation = try launchConversation(of: session)
         let spec = try await launchSpec(for: session, conversation: conversation)
         let box = TransportBox()
@@ -146,18 +150,20 @@ extension HostEngine {
             executable = path
         case .unknown: throw .unsupported("unknown agent")
         }
-        let record: LaunchRecord?
+        let stored: LaunchRecord?
         do {
-            record = try store.launchRecord(sessionId: session.id)
+            stored = try store.launchRecord(sessionId: session.id)
         } catch {
             throw .refused(Self.storeCode)
         }
-        let directory = record?.workingDirectory ?? checkoutRoot(of: session).path
+        // Every stored session has a record: its folder is its project until a launch says otherwise.
+        guard let record = stored else { throw .refused(Self.sessionEndedCode) }
+        let directory = record.workingDirectory
         guard directory.hasPrefix("/") else { throw .launchFailed("working directory") }
         return AgentLaunchSpec(
             sessionId: session.id, agent: session.agent, executable: URL(fileURLWithPath: executable),
             workingDirectory: URL(fileURLWithPath: directory), conversation: conversation, mode: session.permissionMode,
-            model: record?.model, effort: record?.effort, extraDirectories: [], folderTrusted: true,
+            model: record.model, effort: record.effort, extraDirectories: [], folderTrusted: true,
             environment: AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath()))
     }
 
@@ -237,8 +243,9 @@ extension HostEngine {
     /// Lets go of the session's agent from inside its own pump: it is no longer the
     /// session's, and is stopped without waiting.
     func dropAgent(of sessionId: String) {
-        guard let (driver, _) = registry.remove(sessionId) else { return }
-        Task { _ = await driver.stop() }
+        let dropped = registry.remove(sessionId)
+        drive.draining[sessionId] = dropped?.1
+        Task { _ = await dropped?.0.stop() }
     }
 
     /// A removed session's drive state.
@@ -246,6 +253,7 @@ extension HostEngine {
         drive.timelines[sessionId] = nil
         drive.flushes.removeValue(forKey: sessionId)?.cancel()
         drive.driven.remove(sessionId)
+        drive.draining[sessionId] = nil
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
         backgroundTasks[sessionId] = nil

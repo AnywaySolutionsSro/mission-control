@@ -37,6 +37,38 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         #expect(await h.engine.interruptedSessionIds() == ["a", "c"])
     }
 
+    @Test func aStoreThatFailsAtStartFailsTheStart() async throws {
+        let h = try EngineHarness()
+        defer { h.cleanup() }
+        try h.addSession(status: .working)
+        try h.breakUpdates("sessions")
+        await #expect(throws: (any Error).self) { try await h.engine.start() }
+        #expect(try h.session()?.status == .working)
+    }
+
+    @Test func aDecisionOfASessionThatIsGoneExpiresAtStartToo() async throws {
+        let h = try EngineHarness()
+        defer { h.cleanup() }
+        let orphan = try h.pendingDecision(for: "no-such-session")
+        let events = await h.subscribe()
+        try await h.engine.start()
+        let expired = try #require(try h.decision(orphan.id))
+        #expect(expired.status == .expired)
+        #expect(await events.waitFor { $0.contains(.decisionResolved(expired)) })
+        events.cancel()
+    }
+
+    @Test func aStoreThatCannotListSessionsHasNoneToResume() async throws {
+        let lines = DriveLog()
+        let h = try EngineHarness(log: lines.sink)
+        defer { h.cleanup() }
+        try h.addSession(status: .interrupted)
+        #expect(await h.engine.interruptedSessionIds() == ["s-1"])
+        try h.store.rawDatabase.execute("DROP TABLE session_titles")
+        #expect(await h.engine.interruptedSessionIds().isEmpty)
+        #expect(lines.contains("listing interrupted sessions failed"))
+    }
+
     @Test func aRebootSaysSo() async throws {
         let h = try await EngineHarness(restoring: [working("a")], cause: .reboot)
         defer { h.cleanup() }
@@ -108,6 +140,12 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         defer { h.cleanup() }
         #expect(await SessionRecovery.resumeAll(using: h.engine, log: { _ in }) == 1)
         #expect(h.recorder.specs.map(\.sessionId) == ["a"])
+        // One that cannot be resumed is logged and not counted: here no driver is left for it.
+        // (The first still reads interrupted, its stub never completed a handshake, and has its agent.)
+        try h.store.upsert(working("c").inProject(h.project).with(status: .interrupted, lastActivity: h.clock.now))
+        let lines = DriveLog()
+        #expect(await SessionRecovery.resumeAll(using: h.engine, log: lines.sink) == 1)
+        #expect(lines.contains("auto-resume of session c failed"))
     }
 
     @Test func orphansOfTheLastRunAreKilledAndEveryRecordedProcessIsForgotten() async throws {
@@ -159,6 +197,12 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         try await h.engine.start()
         #expect(lines.contains("looking for orphaned agents failed"))
         // Forgetting and recording a process fail the same way: logged, and the session goes on.
+        let named = OrphanReaper.Probe(startTime: { _ in nil }, executable: { _ in "/real/bin/node" }, pgid: { _ in nil }, killGroup: { _, _ in })
+        let scripted = try EngineHarness(log: lines.sink, orphanProbe: named)
+        defer { scripted.cleanup() }
+        try scripted.store.rawDatabase.execute("ALTER TABLE sessions RENAME COLUMN pgid TO gone")
+        _ = try await scripted.engine.ensureRunning(try scripted.addSession(id: DriveScripts.sessionId(1), status: .idle))
+        #expect(lines.contains("recording the process of session \(DriveScripts.sessionId(1)) failed"))
         let stub = StubAgent()
         let other = try EngineHarness(log: lines.sink, drivers: StubDrivers([stub]).drivers)
         defer { other.cleanup() }

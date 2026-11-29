@@ -101,7 +101,8 @@ struct HostRuntimeTests {
         try await runtime.start() // idempotent
         #expect(root.mode(root.paths.root) == 0o700)
         #expect(root.mode(root.paths.controlSocket) == 0o600)
-        #expect(root.mode(root.paths.hookSocket) == 0o600)
+        // Sessions are driven as child processes: nothing listens for hooks.
+        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
         #expect(runtime.controlSocketPath == root.paths.controlSocket.path)
 
         let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
@@ -159,12 +160,24 @@ struct HostRuntimeTests {
         #expect(runner.calls.first?.prefix(2) == ["-L", TerminalCommand.tmuxServer])
     }
 
-    @Test func refusesToStartWithoutTheHook() async throws {
+    /// No session needs `mc-hook`: a host without one starts and serves, and only installs
+    /// no relay. Stopping it stops the sessions' agents, which `sessionsStopped` waits for.
+    @Test func hostRuntimeStartsWithoutAHookBinary() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }
-        await #expect(throws: HostRuntimeError.hookMissing) {
-            try await makeRuntime(root, hook: nil).start()
-        }
+        let box = LogBox()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: nil, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
+            powerAssertions: NoPowerAssertions(), log: { line in box.lines.withLock { $0.append(line) } })
+        await runtime.sessionsStopped() // nothing to wait for before any stop
+        try await runtime.start()
+        #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
+        #expect(HostRuntimeError.hookMissing.message == "mc-hook is missing next to the app.")
+        runtime.stop()
+        await runtime.sessionsStopped()
+        #expect(box.lines.withLock { $0 }.contains("host: stopped 0 agents for the quit"))
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
 
@@ -176,17 +189,6 @@ struct HostRuntimeTests {
         await #expect(throws: HostRuntimeError.failed("Its folder must be a private (0700) directory owned by you.")) {
             try await makeRuntime(root).start()
         }
-    }
-
-    @Test func aSocketThatCannotBeBoundStopsTheOtherServer() async throws {
-        let root = try HostRoot()
-        defer { root.cleanUp() }
-        // A directory where the hook socket goes makes binding it fail after control started.
-        try FileManager.default.createDirectory(at: root.paths.hookSocket, withIntermediateDirectories: false)
-        await #expect(throws: HostRuntimeError.self) {
-            try await makeRuntime(root).start()
-        }
-        #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
 
     /// F5: a second instance claims the host folder first and, finding it taken, opens
@@ -381,20 +383,26 @@ struct HeadlessHostTests {
     }
 
     @Test func aHostThatCannotStartExitsNonZero() async throws {
-        let root = try HostRoot()
+        // A folder that is not private stops the start before anything else is touched.
+        let root = try HostRoot(writeConfig: false)
         defer { root.cleanUp() }
+        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
+        chmod(root.paths.root.path, 0o755)
         var reported: [String] = []
         let code = await HeadlessHost.run(makeRuntime(root, hook: nil), until: {}, report: { reported.append($0) })
         #expect(code == 1)
-        #expect(reported == ["octopod: host failed to start: mc-hook is missing next to the app."])
+        #expect(reported == ["octopod: host failed to start: Its folder must be a private (0700) directory owned by you."])
     }
 
     @Test func hostOnlyLaunchStartsTheHostAndExitsWhenTerminated() async throws {
-        let root = try HostRoot()
+        // This launch builds a real host (real tmux, real login shell). Its folder is not
+        // private, so it refuses to start before it touches anything: nothing of it runs.
+        let root = try HostRoot(writeConfig: false)
         defer { root.cleanUp() }
+        try FileManager.default.createDirectory(at: root.paths.root, withIntermediateDirectories: true)
+        chmod(root.paths.root.path, 0o755)
         let exit = Exit()
         let release = AsyncStream<Void>.makeStream()
-        // The test executable's directory has no mc-hook, so the host refuses to start.
         let launched = HeadlessHost.launch(
             options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root)),
             executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl"),
