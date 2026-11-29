@@ -20,6 +20,12 @@ struct ExpandableText: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
                 .help(help)
+            if gate.isChecking {
+                Label(Self.checking, systemImage: "hourglass")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .help("Octopod is checking that the whole text fits on the card.")
+            }
             if let refusal = gate.refusal {
                 Label(refusal, systemImage: "exclamationmark.triangle")
                     .font(Typography.small.weight(.semibold))
@@ -37,6 +43,8 @@ struct ExpandableText: View {
             }
         }
     }
+
+    static let checking = "Checking…"
 
     static func showAllTitle(_ gate: FullTextGate) -> String {
         "Show all (\(gate.lineCount) " + (gate.lineCount == 1 ? "line)" : "lines)")

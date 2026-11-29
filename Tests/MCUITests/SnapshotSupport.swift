@@ -188,6 +188,8 @@ struct Canvas<Content: View>: View {
 @MainActor
 enum Models {
     static func typical(connection: ConnectionState = .connected) -> AppModel {
+        // Cards measure their text where they are drawn, so a snapshot never shows "Checking…".
+        CardLayoutStore.shared.measuresInline = true
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.apply(connection)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))

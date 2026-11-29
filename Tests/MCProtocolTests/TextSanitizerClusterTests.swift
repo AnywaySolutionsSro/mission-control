@@ -58,21 +58,23 @@ import Testing
     }
 
     /// A virama (canonical combining class 9) joins the next base into a stack; a stack
-    /// keeps three. Glued after every letter, the rest are dropped and the run wraps again.
+    /// keeps five. Glued after every letter, the rest are dropped and the run wraps again.
     @Test(arguments: ["\u{094D}", "\u{0CCD}", "\u{0DCA}", "\u{17D2}", "\u{1039}", "\u{0BCD}", "\u{A9C0}", "\u{1B44}"] as [Unicode.Scalar])
-    func viramaStacksKeepThree(_ virama: Unicode.Scalar) {
+    func viramaStacksKeepFive(_ virama: Unicode.Scalar) {
         let result = TextSanitizer.plainResult(Self.glued("SeeTheInstallationNotes", virama), maxLength: 4_000)
         #expect(result.capped)
         #expect(result.text.unicodeScalars.filter { $0 == virama }.count == ScalarFilter.maxViramasPerStack)
     }
 
+    /// Kannada: stdlib does not join its stacks into one Character, so only the virama
+    /// count bounds them (a Devanagari stack is also bounded by its Character's scalars).
     @Test func aStackEndsAtASpaceOrABaseWithoutAVirama() {
-        let stack = String(repeating: "\u{0915}\u{094D}", count: 3) + "\u{0915}"
+        let stack = String(repeating: "\u{0C95}\u{0CCD}", count: 5) + "\u{0C95}"
         #expect(!Self.capped(stack))
-        #expect(Self.capped("\u{0915}\u{094D}" + stack))
+        #expect(Self.capped("\u{0C95}\u{0CCD}" + stack))
         #expect(!Self.capped(stack + " " + stack))
         #expect(!Self.capped(stack + stack))
-        #expect(!Self.capped(stack + "\u{0915}\u{093F}" + stack))
+        #expect(!Self.capped(stack + "\u{0C95}\u{0CBF}" + stack))
     }
 
     /// An escape sequence between two halves never hides a longer stack: the flag comes from

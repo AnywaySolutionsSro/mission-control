@@ -69,6 +69,6 @@ import Testing
 
     @Test func excessCombiningMarksAreDropped() {
         let zalgo = "a" + String(repeating: "\u{301}", count: 50)
-        #expect(TextSanitizer.multiline(zalgo, maxBytes: 100) == "a\u{301}\u{301}")
+        #expect(TextSanitizer.multiline(zalgo, maxBytes: 100) == "a\u{301}\u{301}\u{301}\u{301}")
     }
 }

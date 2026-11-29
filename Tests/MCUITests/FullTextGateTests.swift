@@ -267,11 +267,14 @@ extension AppModel {
 
 /// Gates on text the sanitizer kept whole, for tests about lines and bytes.
 extension FullTextGate {
+    @MainActor
     init(_ text: String) {
-        self.init(text, intact: true)
+        self.init(text, intact: true, layout: CardLayoutStore.shared.measureNow(text))
     }
 
+    @MainActor
     static func opened(_ text: String, openedText: String?) -> FullTextGate {
-        opened(text, openedText: openedText, intact: true)
+        CardLayoutStore.shared.measureNow(text)
+        return opened(text, openedText: openedText, intact: true)
     }
 }

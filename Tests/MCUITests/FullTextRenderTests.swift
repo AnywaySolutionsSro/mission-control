@@ -34,12 +34,16 @@ struct FullTextRenderTests {
         "ok\n" + String(repeating: "\u{12219}", count: 60), "https://example.com/" + String(repeating: "abcdefghij0123456789", count: 29),
         String(repeating: "word\u{00A0}", count: 120), String(repeating: "नमस्ते दुनिया क्षमा करें ", count: 10),
         String(repeating: "ಕನ್ನಡ ಭಾಷೆ ಸ್ತ್ರೀ ", count: 10), String(repeating: "abc" + "שלום" + "123" + "مرحبا", count: 30),
+        String(repeating: "ក្ក្ក្ក ", count: 10), String(repeating: "က္က္က္က ", count: 10),
+        String(repeating: "\u{1242B}", count: 20), String(repeating: "a\u{0300}\u{0301}\u{0302}\u{0303} ", count: 20),
     ]
 
     static let widths: [CGFloat] = [CardTextLayout.minCardWidth, SupervisorPanelOverlay.width - 2 * Metrics.lg]
     static let pad: CGFloat = 200
+    static let verticalPad: CGFloat = 40
 
-    /// Darkness of each pixel against the well (0 for the well itself), and alpha outside it.
+    /// Darkness of each pixel in the well's rows against the well (0 for the well itself), and
+    /// the alpha of ink beside, above or below the well.
     struct Ink {
         let inside: Double
         let outside: Double
@@ -57,12 +61,12 @@ struct FullTextRenderTests {
         return (image, buffer)
     }
 
-    static func ink(_ view: some View, wellFrom left: Int, to right: Int) -> Ink {
+    static func ink(_ view: some View, wellFrom left: Int, to right: Int, top: Int = 0) -> Ink {
         guard let (image, buffer) = pixels(view) else { return Ink(inside: 0, outside: .infinity) }
         let width = image.width
         func luminance(_ i: Int) -> Double { (Double(buffer[i]) + Double(buffer[i + 1]) + Double(buffer[i + 2])) / 765 }
         // The well's own colour, just inside its top edge, clear of the text.
-        let well = luminance((3 * width + left + 12) * 4)
+        let well = luminance(((top + 3) * width + left + 12) * 4)
         var inside = 0.0
         var outside = 0.0
         for y in 0..<image.height {
@@ -72,9 +76,14 @@ struct FullTextRenderTests {
             let inWell = buffer[edge + 3] == 255 && abs(luminance(edge) - well) < 0.02
             for x in 0..<width {
                 let i = (y * width + x) * 4
-                if x >= left, x < right {
-                    guard inWell else { continue }
+                if x >= left, x < right, inWell {
                     inside += max(0, well - luminance(i))
+                } else if x >= left, x < right {
+                    // Above or below the well: only ink that is not the well's own edge.
+                    let alpha = Double(buffer[i + 3]) / 255
+                    if alpha > 0, abs(luminance(i) / alpha - well) > 0.1 {
+                        outside += alpha
+                    }
                 } else {
                     outside += Double(buffer[i + 3]) / 255
                 }
@@ -99,10 +108,15 @@ struct FullTextRenderTests {
         let card = ExpandableText(gate: gate, help: "", expand: {})
             .frame(width: textWidth)
             .padding(.horizontal, pad)
-        let drawn = ink(card, wellFrom: Int(pad), to: Int(pad + textWidth))
+            .padding(.vertical, verticalPad)
+        let drawn = ink(card, wellFrom: Int(pad), to: Int(pad + textWidth), top: Int(verticalPad))
         guard let (image, _) = pixels(reference(gate.shownText)) else { return false }
         let whole = ink(reference(gate.shownText), wellFrom: 0, to: image.width)
         return drawn.outside < 1 && drawn.inside >= 0.93 * whole.inside
+    }
+
+    init() {
+        CardLayoutStore.shared.measuresInline = true
     }
 
     func replyGate(_ model: AppModel, _ raw: String) throws -> (FullTextGate, Bool) {
@@ -159,6 +173,43 @@ struct FullTextRenderTests {
         }
     }
 
+    nonisolated static let scripts = [
+        "བསྒྲུབས", "اللَّٰهُ", "בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים", "त्स्न्य", "क्ष्म्य", "स्त्र्य",
+        "ಸ್ತ್ರೀ", "ভ্রাতৃ", "ភាសាខ្មែរ ស្ត្រី", "မြန်မာ", "Tiếng Việt",
+    ]
+
+    /// Real words of scripts with stacked marks are sent: the limits leave them whole and
+    /// the layout check passes them.
+    @Test(arguments: scripts)
+    func legitimateScriptsAreSent(_ word: String) throws {
+        let model = Models.projectPage(state: F.state(ideas: [], thread: []))
+        let raw = "Please reply with: " + word
+        #expect(!TextSanitizer.multilineResult(raw, maxBytes: 4_000).capped)
+        let (gate, enabled) = try replyGate(model, raw)
+        #expect(enabled, "\(word)")
+        #expect(gate.text == raw)
+    }
+
+    /// 2048 flags in one line: the run is cut to sixteen before anything is laid out, so the
+    /// text is shown capped and never measured or sent.
+    @Test func aLongRunOfFlagsIsCutBeforeLayout() throws {
+        let flags = String(repeating: "\u{1F1F5}\u{1F1F1}", count: 1_024)
+        let result = TextSanitizer.multilineResult("ok\n" + flags, maxBytes: 16_000)
+        #expect(result.capped)
+        let indicators = result.text.unicodeScalars.filter { (0x1F1E6...0x1F1FF).contains($0.value) }
+        #expect(indicators.count == 16)
+        let reply = try #require(ReplyProposalModel(.replyToSession(sessionId: "s", text: "ok\n" + flags)))
+        #expect(!reply.intact)
+        let store = CardLayoutStore(width: 100) { _, _ in
+            Issue.record("a capped text is never measured")
+            return .fits
+        }
+        #expect(!FullTextGate(reply.text, intact: reply.intact, layout: reply.intact ? store.verdict(for: reply.text) : .overflows).allowsAction)
+        // Sixteen, a space, sixteen: two runs, both kept.
+        let two = String(repeating: "\u{1F1F5}", count: 16) + " " + String(repeating: "\u{1F1F5}", count: 16)
+        #expect(!TextSanitizer.plainResult(two, maxLength: 200).capped)
+    }
+
     /// A proposal whose prompt is capped is never started, even with the right prompt.
     @Test func aCappedPromptIsNeverStarted() throws {
         let raw = "ok\na" + String(repeating: "\u{0903}", count: 30)
@@ -177,29 +228,75 @@ struct FullTextRenderTests {
 /// The layout authority, and the widths it is measured at.
 @MainActor
 struct CardTextLayoutTests {
+    init() {
+        CardLayoutStore.shared.measuresInline = true
+    }
+
     @Test func whatDoesNotLayOutIsNotSendable() {
         let glued = FullTextRenderTests.words.unicodeScalars.map { String($0) }.joined(separator: "\u{0CCD}")
+        #expect(CardTextLayout.verdict(glued) == .overflows)
         let gate = FullTextGate(glued, intact: true)
         #expect(!gate.fitsLayout && !gate.allowsAction)
         #expect(gate.refusal == FullTextGate.layoutRefusal)
         #expect(FullTextGate("plain", intact: false).refusal == FullTextGate.cappedRefusal)
         #expect(FullTextGate("plain", intact: true).refusal == nil)
-        #expect(CardTextLayout.fits("") && CardTextLayout.fits("a\n\nb"))
+        #expect(FullTextGate("plain", intact: true, layout: .tooSlow).refusal == FullTextGate.slowRefusal)
+        let checking = FullTextGate("plain", intact: true, layout: .pending)
+        #expect(checking.isChecking && !checking.allowsAction && checking.refusal == nil && checking.approvedText == nil)
+        #expect(!FullTextGate("plain", intact: false, layout: .pending).isChecking)
+        #expect(CardTextLayout.measure("", width: 10) && CardTextLayout.measure("a\n\nb", width: CardTextLayout.minTextWidth))
         #expect(CardTextLayout.measure(String(repeating: "x", count: 900), width: CardTextLayout.minTextWidth))
         #expect(!CardTextLayout.measure("abc", width: 1))
     }
 
-    @Test func resultsAreCachedByContentAndWidth() {
-        let text = "cache " + UUID().uuidString
-        #expect(CardTextLayout.fits(text))
-        #expect(CardTextLayout.fits(text))
-        #expect(!CardTextLayout.fits(text, width: 2))
-        let cache = LayoutCache()
-        for n in 0...LayoutCache.capacity {
-            cache.store(true, for: LayoutCache.Key(digest: SHA256.hash(data: Data([UInt8(n % 256), UInt8(n / 256)])), width: 1))
+    /// While the verdict is pending the card says so and allows nothing.
+    @Test func aCardChecksBeforeItAllows() {
+        let gate = FullTextGate("Fix the typo.", intact: true, layout: .pending)
+        #expect(ExpandableText.checking == "Checking…")
+        let checking = FullTextRenderTests.pixels(ExpandableText(gate: gate, help: "", expand: {}).frame(width: 300))
+        let ready = FullTextRenderTests.pixels(
+            ExpandableText(gate: FullTextGate("Fix the typo.", intact: true, layout: .fits), help: "", expand: {}).frame(width: 300))
+        #expect((checking?.0.height ?? 0) > (ready?.0.height ?? 0))
+        #expect(!gate.allowsAction)
+    }
+
+    /// A measurement over its budget refuses instead of being waited for.
+    @Test func aMeasurementOverItsBudgetIsTooSlow() {
+        #expect(CardTextLayout.verdict("Fix the typo.", budget: .zero) == .tooSlow)
+        #expect(CardTextLayout.verdict("Fix the typo.") == .fits)
+    }
+
+    /// Ink that reaches far into the next line's box is refused; stacks that CoreText gives a
+    /// taller line (three-deep Khmer and Myanmar, tall cuneiform) are not.
+    @Test func inkOverANeighbouringLineIsRefused() {
+        let towering = String(repeating: "a\u{0300}\u{0301}\u{0302}\u{0303} ", count: 20)
+        #expect(!CardTextLayout.measure(towering, width: CardTextLayout.minTextWidth))
+        for text in [
+            String(repeating: "ក្ក្ក្ក ", count: 10), String(repeating: "က္က္က္က ", count: 10),
+            String(repeating: "\u{1242B}", count: 20), String(repeating: "\u{12219}", count: 20),
+        ] {
+            #expect(CardTextLayout.measure(text, width: CardTextLayout.minTextWidth), "\(text.prefix(4))")
         }
-        #expect(cache.value(for: LayoutCache.Key(digest: SHA256.hash(data: Data([0, 0])), width: 1)) == nil)
-        #expect(cache.value(for: LayoutCache.Key(digest: SHA256.hash(data: Data([UInt8(LayoutCache.capacity % 256), 2])), width: 1)) == true)
+    }
+
+    /// Measured off the main thread: pending until the verdict arrives, then kept.
+    @Test func verdictsArriveLaterAndAreKept() async {
+        let calls = CallCounter()
+        let store = CardLayoutStore(width: 100) { text, _ in
+            calls.increment()
+            return text == "wide" ? .overflows : .fits
+        }
+        #expect(store.verdict(for: "short") == .pending)
+        #expect(store.verdict(for: "short") == .pending)
+        await store.settle()
+        #expect(store.verdict(for: "short") == .fits)
+        #expect(calls.count == 1)
+        #expect(store.measureNow("wide") == .overflows && store.verdict(for: "wide") == .overflows)
+        for n in 0...CardLayoutStore.capacity {
+            store.measureNow("text \(n)")
+        }
+        #expect(store.verdicts.count < 10)
+        #expect(store.verdicts.count <= CardLayoutStore.capacity)
     }
 
     /// The narrowest window still gives the supervisor column, the panel and the dock room
@@ -212,5 +309,20 @@ struct CardTextLayoutTests {
         #expect(SupervisorPanelOverlay.width >= CardTextLayout.minPanelWidth)
         #expect(HomeLayout.dockWidth >= CardTextLayout.minPanelWidth)
         #expect(CardTextLayout.minTextWidth == CardTextLayout.minCardWidth - 52)
+    }
+}
+
+/// Counts calls from any thread.
+final class CallCounter: @unchecked Sendable {
+    // Guarded by `lock`.
+    private var value = 0
+    private let lock = NSLock()
+
+    var count: Int {
+        lock.withLock { value }
+    }
+
+    func increment() {
+        lock.withLock { value += 1 }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import CryptoKit
 import Foundation
+import Observation
 
 /// The real layout is the authority on whether a card draws its text whole. Text rules
 /// cannot predict how CoreText shapes a script (a virama after every Latin letter makes one
@@ -27,19 +28,21 @@ enum CardTextLayout {
     static let minPanelWidth: CGFloat = minCardWidth + 2 * Metrics.lg
     /// Points of ink or advance a line may pass its width by (antialiasing, side bearings).
     static let tolerance: CGFloat = 1
+    /// How far a line's ink may reach past its own line box, as a share of the line's height,
+    /// before it would overprint its neighbour.
+    static let verticalTolerance: CGFloat = 0.25
+    /// Time one measurement may take; a slower text is refused rather than waited for.
+    static let budget: Duration = .milliseconds(50)
     private static let tallFrame: CGFloat = 10_000_000
 
-    private static let cache = LayoutCache()
-
-    /// `text` lays out whole at `width` (cached by the SHA-256 of its UTF-8 and the width).
-    static func fits(_ text: String, width: CGFloat = minTextWidth) -> Bool {
-        let key = LayoutCache.Key(digest: SHA256.hash(data: Data(text.utf8)), width: width)
-        if let known = cache.value(for: key) {
-            return known
-        }
-        let result = measure(text, width: width)
-        cache.store(result, for: key)
-        return result
+    /// The verdict on `text` at `width`, measured now, on the calling thread: slower than
+    /// `budget` is `.tooSlow`. `CardLayoutStore` runs it off the main thread.
+    static func verdict(_ text: String, width: CGFloat = minTextWidth, budget: Duration = budget) -> LayoutVerdict {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let fits = measure(text, width: width)
+        guard clock.now - start <= budget else { return .tooSlow }
+        return fits ? .fits : .overflows
     }
 
     static func measure(_ text: String, width: CGFloat) -> Bool {
@@ -53,37 +56,103 @@ enum CardTextLayout {
         return covered && lines.allSatisfy { fits($0, width: width) }
     }
 
+    /// The line's advance and ink stay within `width`, and its ink within its own box (less
+    /// than `verticalTolerance` of its height above or below), so it overprints no neighbour.
     private static func fits(_ line: CTLine, width: CGFloat) -> Bool {
-        let advance = CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let advance = CTLineGetTypographicBounds(line, &ascent, &descent, &leading) - CTLineGetTrailingWhitespaceWidth(line)
         let ink = CTLineGetImageBounds(line, nil)
-        let inkFits = ink.isNull || (ink.minX >= -tolerance && ink.maxX <= width + tolerance)
+        let reach = (ascent + descent + leading) * verticalTolerance
+        let inkFits = ink.isNull || (ink.minX >= -tolerance && ink.maxX <= width + tolerance
+            && ink.maxY <= ascent + reach && ink.minY >= -descent - reach)
         return advance <= width + tolerance && inkFits
     }
 }
 
-/// A bounded, thread-safe memo of layout results.
-final class LayoutCache: @unchecked Sendable {
-    struct Key: Hashable {
+/// What the layout check says about a text.
+public enum LayoutVerdict: Equatable, Sendable {
+    /// Being measured: the action waits, the card says "Checking…".
+    case pending
+    case fits
+    case overflows
+    /// The measurement took longer than `CardTextLayout.budget`.
+    case tooSlow
+}
+
+/// Layout verdicts by text, measured off the main thread so no text can freeze the window,
+/// and kept (by the SHA-256 of the UTF-8 and the width, 512 at most) for the card's next
+/// body and the action's re-check. Observed: a card redraws when its verdict arrives.
+@MainActor
+@Observable
+public final class CardLayoutStore {
+    struct Key: Hashable, Sendable {
         let digest: SHA256.Digest
         let width: CGFloat
+
+        init(_ text: String, width: CGFloat) {
+            digest = SHA256.hash(data: Data(text.utf8))
+            self.width = width
+        }
     }
 
+    public static let shared = CardLayoutStore()
     static let capacity = 512
 
-    // Guarded by `lock`.
-    private var results: [Key: Bool] = [:]
-    private let lock = NSLock()
+    private(set) var verdicts: [Key: LayoutVerdict] = [:]
+    @ObservationIgnored private var inFlight: [Key: Task<Void, Never>] = [:]
+    @ObservationIgnored let width: CGFloat
+    @ObservationIgnored let measure: @Sendable (String, CGFloat) -> LayoutVerdict
+    /// Tests measure on the calling thread, so snapshots never show "Checking…".
+    @ObservationIgnored var measuresInline = false
 
-    func value(for key: Key) -> Bool? {
-        lock.withLock { results[key] }
+    init(width: CGFloat = CardTextLayout.minTextWidth,
+         measure: @escaping @Sendable (String, CGFloat) -> LayoutVerdict = { CardTextLayout.verdict($0, width: $1) }) {
+        self.width = width
+        self.measure = measure
     }
 
-    func store(_ value: Bool, for key: Key) {
-        lock.withLock {
-            if results.count >= Self.capacity {
-                results.removeAll(keepingCapacity: true)
-            }
-            results[key] = value
+    /// The known verdict on `text`, else `.pending` with a measurement started.
+    public func verdict(for text: String) -> LayoutVerdict {
+        let key = Key(text, width: width)
+        if let known = verdicts[key] {
+            return known
         }
+        if measuresInline {
+            return measureNow(text)
+        }
+        if inFlight[key] == nil {
+            let measure = measure
+            let width = width
+            inFlight[key] = Task.detached(priority: .userInitiated) { [weak self] in
+                let verdict = measure(text, width)
+                await self?.store(verdict, for: key)
+            }
+        }
+        return .pending
+    }
+
+    /// Measures `text` here and keeps the verdict.
+    @discardableResult
+    func measureNow(_ text: String) -> LayoutVerdict {
+        let verdict = measure(text, width)
+        store(verdict, for: Key(text, width: width))
+        return verdict
+    }
+
+    /// Waits for every measurement started so far.
+    func settle() async {
+        for task in Array(inFlight.values) {
+            await task.value
+        }
+    }
+
+    private func store(_ verdict: LayoutVerdict, for key: Key) {
+        if verdicts.count >= Self.capacity {
+            verdicts.removeAll(keepingCapacity: true)
+        }
+        verdicts[key] = verdict
+        inFlight[key] = nil
     }
 }

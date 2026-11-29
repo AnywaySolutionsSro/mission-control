@@ -1,8 +1,9 @@
 /// Classifies scalars for `TextSanitizer`: hidden (control, format, private-use,
 /// unassigned, line/paragraph separator, every default-ignorable code point such as
 /// U+034F, U+17B4, U+180B and the Hangul fillers, tags, variation selectors), whitespace,
-/// visible, or excess: a nonspacing or enclosing mark beyond two per base, a spacing mark
-/// beyond three per base, or a virama beyond three per stack.
+/// visible, or excess: a nonspacing or enclosing mark beyond four per base, a spacing mark
+/// beyond three per base, a virama beyond five per stack, or a regional indicator beyond
+/// sixteen in a row. The layout check (`CardTextLayout`) decides the rest.
 struct ScalarFilter {
     enum Kind: Equatable {
         case visible
@@ -13,11 +14,14 @@ struct ScalarFilter {
         case excess
     }
 
-    static let maxMarksPerBase = 2
+    static let maxMarksPerBase = 4
     /// Spacing combining marks (Mc) one base keeps.
     static let maxSpacingMarksPerBase = 3
     /// Viramas one stack keeps: a longer stack draws as an unbreakable or overprinted run.
-    static let maxViramasPerStack = 3
+    static let maxViramasPerStack = 5
+    /// Regional indicators in a row: a long run is costly to lay out (seconds for a thousand).
+    static let maxRegionalIndicatorRun = 16
+    private static let regionalIndicators: ClosedRange<UInt32> = 0x1F1E6...0x1F1FF
 
     private static let invisibleCategories: Set<Unicode.GeneralCategory> = [
         .control, .format, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator,
@@ -38,6 +42,7 @@ struct ScalarFilter {
     /// virama joins the stack instead of starting a new one.
     private var viramasInStack = 0
     private var afterVirama = false
+    private var regionalIndicatorRun = 0
 
     /// True for scalars that are never shown as-is: whitespace controls included.
     static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
@@ -51,11 +56,18 @@ struct ScalarFilter {
     mutating func classify(_ scalar: Unicode.Scalar) -> Kind {
         if scalar.properties.isWhitespace {
             reset(continuingStack: false)
+            regionalIndicatorRun = 0
             return .whitespace
         }
         if Self.isInvisible(scalar) {
             return .hidden
         }
+        guard !Self.regionalIndicators.contains(scalar.value) else {
+            reset(continuingStack: false)
+            regionalIndicatorRun += 1
+            return regionalIndicatorRun > Self.maxRegionalIndicatorRun ? .excess : .visible
+        }
+        regionalIndicatorRun = 0
         if scalar.properties.canonicalCombiningClass == .virama {
             return virama()
         }
