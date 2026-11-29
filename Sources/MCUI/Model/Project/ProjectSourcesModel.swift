@@ -52,8 +52,16 @@ public final class ProjectSourcesModel {
     public internal(set) var addingProject: String?
     /// Why the last project add was refused.
     public internal(set) var projectError: String?
-    /// The project just removed, while its undo is offered.
+    /// The project just removed, while its undo is offered (only once the Studio's list
+    /// confirms the removal, and only for a project inside a folder source).
     public internal(set) var removed: ProjectSource?
+    /// A removal sent and not yet confirmed by the Studio's list, and whether it may be undone.
+    public internal(set) var pendingRemoval: (source: ProjectSource, undoable: Bool)?
+    /// A project outside every folder source whose removal waits for a second press: it
+    /// could not be added back from here.
+    public internal(set) var confirmingRemoval: String?
+    /// An undo pressed while another add was in flight: sent once that one is answered.
+    public internal(set) var queuedAdd: String?
     /// Bumped when the suggestions list should take the keyboard.
     public internal(set) var suggestionsFocusToken = 0
 
@@ -186,6 +194,11 @@ public final class ProjectSourcesModel {
     func noteError(_ text: String) -> Bool {
         if addingProject != nil {
             addingProject = nil
+            projectError = text
+            return true
+        }
+        if pendingRemoval != nil {
+            pendingRemoval = nil
             projectError = text
             return true
         }

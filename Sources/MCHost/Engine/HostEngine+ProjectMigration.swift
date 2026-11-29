@@ -31,6 +31,8 @@ extension HostEngine {
         }
         let added = migrated.count - kept.count
         log("host: moved to explicit projects: \(added) added, \(config.projectSources.count - kept.count) worktrees dropped")
+        // Written as explicit projects; applied (flag included) even when the write fails,
+        // and a reload of the unchanged file then migrates again (`reconfigure`).
         _ = writeSources(migrated)
         useProjectSources(migrated)
     }

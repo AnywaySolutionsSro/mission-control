@@ -90,20 +90,99 @@ struct ProjectListModelTests {
         #expect(sources.projectError == nil)
     }
 
-    @Test func removingOffersAnUndoThatAddsItBack() {
+    /// The list as the Studio sends it once `~/code/site` is removed.
+    static let withoutSite = [statuses[0], statuses[2]]
+
+    @Test func removingOffersAnUndoOnceTheStudioConfirmsIt() {
         let model = model()
         let sources = model.projectSources
         model.removeProject(Self.explicit)
         #expect(sent.all.last == .removeProjectSource(path: "~/code/site"))
-        #expect(sources.removed == Self.explicit.source)
+        #expect(sources.removed == nil) // not before the Studio's list says so
+        model.apply(.projectSources(Self.statuses)) // an unrelated broadcast: still there
+        #expect(sources.removed == nil && sources.pendingRemoval != nil)
+        model.apply(.projectSources(Self.withoutSite))
+        #expect(sources.removed == Self.explicit.source && sources.pendingRemoval == nil)
         model.undoProjectRemoval()
         #expect(sent.all.last == .addProjectSource(path: "~/code/site", kind: .project, depth: 1))
         #expect(sources.removed == nil)
         model.undoProjectRemoval() // nothing left to undo
         #expect(sent.all.count == 2)
-        model.removeProject(Self.explicit)
+        sources.removed = Self.explicit.source
         sources.dismissUndo()
         #expect(sources.removed == nil)
+    }
+
+    @Test func aRefusedRemovalSaysWhyAndOffersNoUndo() {
+        let model = model()
+        let sources = model.projectSources
+        model.removeProject(Self.explicit)
+        model.apply(.error("That folder isn’t a project source."))
+        #expect(sources.pendingRemoval == nil && sources.removed == nil)
+        #expect(sources.projectError == "That folder isn’t a project source.")
+        #expect(model.toast == nil)
+    }
+
+    @Test func aProjectOutsideTheSourcesIsRemovedOnlyOnASecondPressWithoutUndo() {
+        let model = model()
+        let sources = model.projectSources
+        let loose = ProjectSourceStatus(source: ProjectSource(path: "/srv/loose", kind: .project), projectCount: 1)
+        model.apply(.projectSources(Self.statuses + [loose]))
+        #expect(!sources.isInsideFolder(loose) && sources.isInsideFolder(Self.explicit))
+        model.removeProject(loose)
+        #expect(sent.all.isEmpty && sources.confirmingRemoval == "/srv/loose")
+        sources.cancelRemoval()
+        #expect(sources.confirmingRemoval == nil)
+        model.removeProject(loose)
+        model.removeProject(loose)
+        #expect(sent.all == [.removeProjectSource(path: "/srv/loose")])
+        model.apply(.projectSources(Self.statuses))
+        #expect(sources.removed == nil && sources.pendingRemoval == nil)
+    }
+
+    @Test func anUndoDuringAnotherAddIsQueuedNotDropped() {
+        let model = model()
+        let sources = model.projectSources
+        model.removeProject(Self.explicit)
+        model.apply(.projectSources(Self.withoutSite))
+        model.addProject(Self.web.path)
+        model.undoProjectRemoval()
+        #expect(sources.queuedAdd == "~/code/site" && sent.all.count == 2)
+        // The first add is answered: the undo goes out.
+        model.apply(.projectSources(Self.withoutSite))
+        #expect(sent.all.last == .addProjectSource(path: "~/code/site", kind: .project, depth: 1))
+        #expect(sources.queuedAdd == nil)
+        // Also after a refusal.
+        sources.queuedAdd = Self.app.path
+        model.apply(.error("No."))
+        #expect(sent.all.last == .addProjectSource(path: Self.app.path, kind: .project, depth: 1))
+        model.flushQueuedProjectAdd() // nothing queued: nothing sent
+        #expect(sent.all.count == 4)
+    }
+
+    @Test func aDeclinedTouchIDLeavesNothingInFlight() async {
+        let signer = FakePresenceSigner()
+        signer.declines = true
+        let model = model(signer: signer)
+        let sources = model.projectSources
+        model.addProject(Self.app.path)
+        #expect(await eventually { model.toast?.message == AppModel.presenceRefusedMessage })
+        #expect(sent.all.isEmpty && sources.addingProject == nil)
+        model.removeProject(Self.explicit)
+        #expect(await eventually { signer.signed.count == 2 })
+        #expect(sources.pendingRemoval == nil)
+        // The next unrelated error is not taken for the add or the removal.
+        model.apply(.error("something else"))
+        #expect(model.toast?.message == "something else" && sources.projectError == nil)
+        // And the list is not locked: the next add goes out.
+        signer.declines = false
+        model.addProject(Self.app.path)
+        #expect(await eventually { sent.all.count == 1 })
+    }
+
+    @Test func theUndoShortcutLeavesTextFieldsAlone() {
+        #expect(ProjectUndoBar.shortcut(textFocused: false) == KeyboardShortcut("z", modifiers: .command))
+        #expect(ProjectUndoBar.shortcut(textFocused: true) == nil)
     }
 
     @Test func offlineNothingIsSent() {

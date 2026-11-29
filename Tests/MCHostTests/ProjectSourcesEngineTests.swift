@@ -93,6 +93,37 @@ import Testing
         #expect(await supervisor.project(h.projectPath) != nil)
     }
 
+    @Test func aFolderPreviewLeavesOutProjectsAlreadyAdded() async throws {
+        let (h, tree) = try await rig()
+        defer { h.cleanup(); tree.cleanup() }
+        try tree.folder("outer/work/a", git: true)
+        try tree.folder("outer/work/b", git: true)
+        _ = await h.engine.handle(.addProjectSource(path: "~/outer/work", kind: .folder))
+        _ = await h.engine.handle(.addProjectSource(path: "~/outer/work/a", kind: .project))
+        #expect(await h.engine.handle(.previewProjectSource(path: "~/outer", kind: .folder, depth: 2))
+            == [.projectSourcePreview(ProjectSourcePreview(path: "~/outer", kind: .folder, depth: 2, projectCount: 1, sampleNames: ["b"]))])
+        #expect(HostEngine.previewed(ProjectScanner(sources: []).report(), kind: .folder) == (0, []))
+    }
+
+    /// The entry gates read the explicit entries only: no folder is walked for them.
+    @Test func theGatesWalkNoFolder() async throws {
+        let (h, tree) = try await rig()
+        defer { h.cleanup(); tree.cleanup() }
+        let locked = try tree.folder("locked/inner", git: true).deletingLastPathComponent()
+        _ = await h.engine.handle(.addProjectSource(path: locked.path, kind: .folder))
+        let entries = await h.engine.explicitEntries()
+        #expect(entries.map(\.source.kind) == [.project] && entries.map(\.url.path) == [h.projectPath])
+        // A folder source that can't be read changes nothing for them.
+        #expect(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o755) }
+        #expect(await h.engine.scanProjects().map(\.name) == ["demo"])
+    }
+
+    @Test func aFullSettingsFileSaysSo() {
+        #expect(HostEngine.saveProblem(HostConfigError.tooLarge("/c")) == HostEngine.settingsFull)
+        #expect(HostEngine.saveProblem(HostConfigError.writeFailed("/c")) == HostEngine.sourcesNotSaved)
+    }
+
     @Test func previewAndBrowseChangeNothing() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }

@@ -167,13 +167,19 @@ struct ProjectSourcesUITests {
         ProjectSuggestionRow(model: model, project: site, index: 0, isHighlighted: true).add()
         #expect(sources.addingProject == site.path)
         render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // "Adding…"
-        let row = ExplicitProjectRow(model: model, status: sources.explicitProjects[0])
-        row.remove()
-        #expect(sources.removed == sources.explicitProjects[0].source)
+        // `~/cad/followme` lies outside every folder source: it asks first.
+        let outside = ExplicitProjectRow(model: model, status: sources.explicitProjects[0])
+        outside.remove()
+        #expect(sources.confirmingRemoval == "~/cad/followme")
+        render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // Keep / Remove
+        outside.cancel()
+        #expect(sources.confirmingRemoval == nil)
+        #expect(ExplicitProjectRow.detail(sources.explicitProjects[0], confirming: true) == ExplicitProjectRow.outsideWarning)
+        sources.removed = sources.explicitProjects[1].source
         render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // the undo bar
         ProjectUndoBar(model: model, path: "~/x").undo()
         #expect(sources.removed == nil)
-        model.removeProject(sources.explicitProjects[0])
+        sources.removed = sources.explicitProjects[1].source
         await ProjectListCard(model: model, undoAfter: .zero).dismissLater()
         #expect(sources.removed == nil)
         sources.projectError = "No."

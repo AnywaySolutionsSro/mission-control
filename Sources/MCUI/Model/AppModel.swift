@@ -363,7 +363,7 @@ public final class AppModel {
         case .error(let text):
             agents.requestFailed()
             supervisorPanel.noteError()
-            guard !projectSources.noteError(text) else { return }
+            guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
             guard !applyTimelineError(text), !isQuietError(text) else { return }
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
@@ -414,6 +414,7 @@ public final class AppModel {
             logos.apply(candidates: items, of: path)
         case .projectSources, .projectSourcePreview, .directoryListing:
             _ = projectSources.apply(message)
+            flushQueuedProjectAdd()
         case .sessionCatalog, .fileMatches, .commandOutput, .inputState:
             // Structured sessions: nothing shows these until the client model for them lands.
             return

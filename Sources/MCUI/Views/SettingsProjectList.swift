@@ -37,10 +37,14 @@ struct ProjectListCard: View {
     }
 }
 
-/// One explicit project: its name, its path on the Studio, and Remove.
+/// One explicit project: its name, its path on the Studio, and Remove. A project outside
+/// every folder source asks once more first: its removal can't be undone here.
 struct ExplicitProjectRow: View {
     let model: AppModel
     let status: ProjectSourceStatus
+
+    static let outsideWarning = "Outside your sources: removing it can’t be undone here."
+    private var isConfirming: Bool { model.projectSources.confirmingRemoval == status.source.path }
 
     var body: some View {
         HStack(spacing: Metrics.md) {
@@ -53,20 +57,29 @@ struct ExplicitProjectRow: View {
                     .font(Typography.body.weight(.medium))
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
-                Text(verbatim: status.problem.map { status.source.path + " · " + $0 } ?? status.source.path)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(status.problem == nil ? Palette.textSecondary : Palette.warning)
+                Text(verbatim: Self.detail(status, confirming: isConfirming))
+                    .font(isConfirming ? Typography.small : Typography.monoSmall)
+                    .foregroundStyle(status.problem == nil && !isConfirming ? Palette.textSecondary : Palette.warning)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             Spacer(minLength: Metrics.md)
-            Button(action: remove) {
-                Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Palette.textTertiary)
+            if isConfirming {
+                Button(action: cancel) { PillLabel(title: "Keep", symbol: nil, key: nil) }
+                    .buttonStyle(PillStyle(kind: .quiet))
+                    .fixedSize()
+                Button(action: remove) { PillLabel(title: "Remove", symbol: nil, key: nil) }
+                    .buttonStyle(PillStyle(kind: .outline))
+                    .fixedSize()
+            } else {
+                Button(action: remove) {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Palette.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove from Projects (the folder is not touched)")
             }
-            .buttonStyle(.plain)
-            .help("Remove from Projects (the folder is not touched)")
         }
         .padding(.horizontal, Metrics.md)
         .frame(height: 44)
@@ -75,6 +88,16 @@ struct ExplicitProjectRow: View {
 
     func remove() {
         model.removeProject(status)
+    }
+
+    func cancel() {
+        model.projectSources.cancelRemoval()
+    }
+
+    /// The path (with its problem), or the warning while a removal waits for confirmation.
+    static func detail(_ status: ProjectSourceStatus, confirming: Bool) -> String {
+        if confirming { return outsideWarning }
+        return status.problem.map { status.source.path + " · " + $0 } ?? status.source.path
     }
 }
 
@@ -91,9 +114,14 @@ struct ProjectUndoBar: View {
                 PillLabel(title: "Undo", symbol: nil, key: "⌘Z")
             }
             .buttonStyle(PillStyle(kind: .outline))
-            .keyboardShortcut("z", modifiers: .command)
+            .keyboardShortcut(Self.shortcut(textFocused: model.isTextInputFocused))
             .fixedSize()
         }
+    }
+
+    /// ⌘Z, except while a text field (the path field) has the keyboard: there it undoes typing.
+    static func shortcut(textFocused: Bool) -> KeyboardShortcut? {
+        textFocused ? nil : KeyboardShortcut("z", modifiers: .command)
     }
 
     func undo() {

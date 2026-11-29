@@ -17,6 +17,8 @@ public enum HostConfigError: Error, Equatable, Sendable {
     case invalidDefault(String)
     /// Too many project sources, or details for a source that is not listed.
     case invalidSource(String)
+    /// The file would be larger than `load` accepts (`maxFileBytes`).
+    case tooLarge(String)
 }
 
 /// The host's settings, stored as JSON with mode 0600.
@@ -172,7 +174,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
     /// Writes the config atomically with mode 0600; never one too large for `load`.
     public func save(to url: URL) throws {
         let data = try JSONEncoder().encode(self)
-        guard data.count <= Self.maxFileBytes else { throw HostConfigError.writeFailed(url.path) }
+        guard data.count <= Self.maxFileBytes else { throw HostConfigError.tooLarge(url.path) }
         let temporary = url.path + ".tmp-" + UUID().uuidString
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw HostConfigError.writeFailed(url.path) }

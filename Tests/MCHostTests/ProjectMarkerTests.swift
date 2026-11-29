@@ -110,4 +110,18 @@ extension SourceTree {
         #expect(!ProjectMarker.isWorktreeContainer(try tree.folder("empty").path))
         #expect(!ProjectMarker.isWorktreeContainer(tree.path + "/missing"))
     }
+
+    /// Files sorted before it never hide a worktree: folders are picked before the bound.
+    @Test func aRepositoryWhoseOnlyFolderIsAWorktreeIsAContainer() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        try tree.folder("repo", git: true)
+        for index in 0..<(ProjectMarker.maxContainerChildren + 6) {
+            try tree.file(String(format: "repo/a%03d.txt", index))
+        }
+        try tree.worktree("repo/zz-feature")
+        #expect(ProjectMarker.isWorktreeContainer(tree.path + "/repo"))
+        let report = ProjectScanner(sources: folderSources([tree.root])).report()
+        #expect(report.suggestions.isEmpty)
+    }
 }

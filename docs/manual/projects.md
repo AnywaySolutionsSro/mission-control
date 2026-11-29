@@ -36,13 +36,16 @@ The Studio refuses, with a message that says why:
 - your home folder;
 - a project that is already in the list;
 - more than 200 projects;
+- a settings file that would grow past what the Studio reads: "The Studio's settings file is full: remove a project or source, or use shorter paths.";
 - anything a source can't be (see below).
 
 ## Remove a project
 
-Press the minus button on its row in **Projects**. It only leaves the list: its folder and files are not touched. For six seconds a bar offers **Undo** (⌘Z), which adds it back.
+Press the minus button on its row in **Projects**. It only leaves the list: its folder and files are not touched. Once the Studio confirms it, a bar offers **Undo** for six seconds, which adds it back. ⌘Z presses Undo too, except while you type in the path field (there it undoes your typing).
 
-Sessions that already run in it keep running and stay in the sidebar.
+A project outside every source (one added before this version) can't be added back from here. Its row first says "Outside your sources: removing it can't be undone here." Press **Remove** to confirm, or **Keep**.
+
+Your sessions in a removed project are still yours: they keep running and stay in the sidebar, and you can still restart them, and they resume after the Studio restarts. Only new sessions need a listed project, including one started from a past conversation.
 
 ## Project sources
 
@@ -77,7 +80,7 @@ The first time the Studio starts with this version, it keeps as projects the fol
 
 ## Projects without git
 
-A project doesn't need to be a git repository. Add it by its path. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
+A project doesn't need to be a git repository. Add it by its path and pick **Project** as its kind: **Detect** only treats a folder without git as a project when it has no subfolders. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
 
 ## Where projects appear
 

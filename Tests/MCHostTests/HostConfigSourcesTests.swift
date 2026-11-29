@@ -45,8 +45,9 @@ struct HostConfigSourcesTests {
         let older = Data(#"{"projectRoots":["~/code"],"ntfy":{"server":"https://ntfy.sh","topic":"t","enabled":false},"claudePath":"/c","tmuxPath":"/t"}"#.utf8)
         var decoded = try JSONDecoder().decode(HostConfig.self, from: older)
         #expect(decoded.explicitProjects == nil)
+        // The setter leaves the flag alone: only the host's writers set it.
         decoded.setProjectSources(decoded.projectSources)
-        #expect(decoded.explicitProjects == true)
+        #expect(decoded.explicitProjects == nil)
         config.setProjectSources([])
         let again = try JSONDecoder().decode(HostConfig.self, from: JSONEncoder().encode(config))
         #expect(again.explicitProjects == true)
@@ -61,7 +62,7 @@ struct HostConfigSourcesTests {
         let long = "/" + String(repeating: "a", count: ProjectSourceLimits.maxPathBytes - 8)
         config.setProjectSources((0..<40).map { ProjectSource(path: long + "\($0)", kind: .project) })
         let url = folder.appendingPathComponent("config.json")
-        #expect(throws: HostConfigError.writeFailed(url.path)) { try config.save(to: url) }
+        #expect(throws: HostConfigError.tooLarge(url.path)) { try config.save(to: url) }
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 }

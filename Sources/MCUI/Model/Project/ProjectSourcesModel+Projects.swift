@@ -14,7 +14,26 @@ extension ProjectSourcesModel {
             .filter { seen.insert($0.path).inserted }
             .sorted { ($0.name, $0.path) < ($1.name, $1.path) }
         addingProject = nil
+        confirmRemoval()
         highlight(highlightedSuggestion)
+    }
+
+    /// Once the list no longer holds the project being removed, its undo is offered.
+    private func confirmRemoval() {
+        guard let pending = pendingRemoval, !explicitProjects.contains(where: { $0.source == pending.source }) else {
+            return
+        }
+        pendingRemoval = nil
+        if pending.undoable { removed = pending.source }
+    }
+
+    /// Whether `status` lies inside a folder source, so it can be added back from here.
+    func isInsideFolder(_ status: ProjectSourceStatus) -> Bool {
+        folderSources.contains { status.source.path.hasPrefix($0.source.path + "/") }
+    }
+
+    public func cancelRemoval() {
+        confirmingRemoval = nil
     }
 
     /// Puts the keyboard on suggestion `index`, kept inside the list.

@@ -14,9 +14,8 @@ extension HostConfig {
     }
 
     /// Replaces the sources, keeping only the details that differ from the default. The
-    /// sources are then in the explicit-projects format (P1).
+    /// explicit-projects flag is left as it is: the writers set it (P1).
     public mutating func setProjectSources(_ sources: [ProjectSource]) {
-        explicitProjects = true
         projectRoots = sources.map(\.path)
         let special = sources.filter { $0.kind != .folder || $0.depth != ProjectSourceLimits.depths.lowerBound }
         projectSourceDetails = special.isEmpty ? nil : special

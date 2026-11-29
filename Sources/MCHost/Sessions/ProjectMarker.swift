@@ -15,8 +15,10 @@ enum ProjectMarker: Equatable, Sendable {
 
     /// A `.git` file is a line or two; anything longer is not git's.
     static let maxGitFileBytes = 4_096
-    /// Children a container check looks at, at most.
+    /// Child folders a container check looks at, at most.
     static let maxContainerChildren = 64
+    /// Names a container check examines to find them, at most.
+    static let maxContainerNames = 4_096
 
     /// The marker of the folder at `folder` (an absolute path).
     static func of(_ folder: String) -> ProjectMarker {
@@ -46,8 +48,9 @@ enum ProjectMarker: Equatable, Sendable {
     /// such as `octopod-wt`): never suggested, nor looked inside.
     static func isWorktreeContainer(_ folder: String) -> Bool {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return false }
-        let children = names.filter { !$0.hasPrefix(".") }.sorted().prefix(maxContainerChildren)
-            .map { folder + "/" + $0 }.filter(isRealDirectory)
+        // Folders first, then the bound: files sorted before a worktree never hide it.
+        let children = names.filter { !$0.hasPrefix(".") }.sorted().prefix(maxContainerNames)
+            .map { folder + "/" + $0 }.filter(isRealDirectory).prefix(maxContainerChildren)
         let worktrees = children.filter { of($0) == .linkedWorktree }.count
         return worktrees * 2 > children.count
     }

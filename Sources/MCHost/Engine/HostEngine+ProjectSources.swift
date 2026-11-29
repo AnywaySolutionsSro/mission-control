@@ -11,6 +11,7 @@ import MCProtocol
 extension HostEngine {
     static let notASource = "That folder isn’t a project source."
     static let sourcesNotSaved = "The Studio couldn’t save its settings."
+    static let settingsFull = "The Studio’s settings file is full: remove a project or source, or use shorter paths."
     static let worktreeNeedsGit = "A separate worktree needs a git repository: this project folder has none."
 
     var sourceGuard: ProjectSourceGuard { ProjectSourceGuard(home: projectHome) }
@@ -22,6 +23,17 @@ extension HostEngine {
     func scanSources() -> ProjectScanReport {
         migrateToExplicitProjects()
         return scanner(config.projectSourceURLs(home: projectHome)).report()
+    }
+
+    /// The explicit projects alone, without walking any folder: what every entry gate checks.
+    func scanExplicitProjects() -> [ProjectInfo] {
+        migrateToExplicitProjects()
+        return scanner(explicitEntries()).report().projects
+    }
+
+    /// The explicit-project entries, expanded.
+    func explicitEntries() -> [(source: ProjectSource, url: URL)] {
+        config.projectSourceURLs(home: projectHome).filter { $0.source.kind == .project }
     }
 
     func scanner(_ sources: [(source: ProjectSource, url: URL)]) -> ProjectScanner {
@@ -37,10 +49,13 @@ extension HostEngine {
             let checks = sourceGuard
             return [.directoryListing(await Task.detached { checks.browse(path) }.value)]
         case .previewProjectSource(let path, let kind, let depth):
+            migrateToExplicitProjects()
             return [.projectSourcePreview(await previewSource(path, kind: kind, depth: depth))]
         case .addProjectSource(let path, let kind, let depth, let confirmHome, _):
+            migrateToExplicitProjects()
             return addSource(path, kind: kind, depth: depth, confirmHome: confirmHome == true)
         case .removeProjectSource(let path, _):
+            migrateToExplicitProjects()
             return removeSource(path)
         default:
             return [.error("not a project source message")]
@@ -55,16 +70,24 @@ extension HostEngine {
                 path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound, refusal: refusal.message)
         case .success(let (source, needsConfirmation)):
             let entry = (source, URL(fileURLWithPath: HostConfig.expand(source.path, home: projectHome)))
-            let scanner = scanner([entry])
-            let projects = await Task.detached {
-                let report = scanner.report()
-                return report.projects + report.suggestions
-            }.value
+            // The explicit projects come first, so a folder's preview leaves them out.
+            let scanner = scanner(explicitEntries() + [entry])
+            let found = await Task.detached { Self.previewed(scanner.report(), kind: source.kind) }.value
             return ProjectSourcePreview(
-                path: path, kind: source.kind, depth: source.depth, projectCount: projects.count,
-                sampleNames: Array(projects.map(\.name).prefix(ProjectSourceLimits.maxSampleNames)),
+                path: path, kind: source.kind, depth: source.depth, projectCount: found.count,
+                sampleNames: Array(found.names.prefix(ProjectSourceLimits.maxSampleNames)),
                 needsConfirmation: needsConfirmation)
         }
+    }
+
+    /// What the previewed entry (the last scanned) adds: itself as a project, or a folder's
+    /// new suggestions.
+    nonisolated static func previewed(_ report: ProjectScanReport, kind: ProjectSourceKind) -> (count: Int, names: [String]) {
+        guard let status = report.statuses.last else { return (0, []) }
+        guard kind == .folder else {
+            return (status.projectCount, [(status.source.path as NSString).lastPathComponent])
+        }
+        return (status.projectCount, status.suggestions.map(\.name))
     }
 
     func addSource(_ path: String, kind: ProjectSourceKind?, depth: Int?, confirmHome: Bool) -> [ServerMessage] {
@@ -93,23 +116,31 @@ extension HostEngine {
 
     /// Writes `sources` into the config file as it is now, then applies and announces them.
     private func saveSources(_ sources: [ProjectSource]) -> [ServerMessage] {
-        guard writeSources(sources) else { return [.error(Self.sourcesNotSaved)] }
+        if let problem = writeSources(sources) { return [.error(problem)] }
         useProjectSources(sources)
         return announceSources()
     }
 
-    /// Writes `sources` into the config file as it is now; false (logged) when it cannot.
-    func writeSources(_ sources: [ProjectSource]) -> Bool {
+    /// Writes `sources` into the config file as it is now, as explicit projects; why it
+    /// could not (logged), or nil.
+    func writeSources(_ sources: [ProjectSource]) -> String? {
         do {
             var current = try HostConfig.load(from: paths.config)
             current.setProjectSources(sources)
+            current.explicitProjects = true
             try current.validate()
             try current.save(to: paths.config)
-            return true
+            return nil
         } catch {
             log("host: saving the project sources failed: \(error)")
-            return false
+            return Self.saveProblem(error)
         }
+    }
+
+    /// What the user reads when the sources can't be saved: the full file named as such.
+    nonisolated static func saveProblem(_ error: any Error) -> String {
+        if case HostConfigError.tooLarge = error { return settingsFull }
+        return sourcesNotSaved
     }
 
     /// The sources and the projects, rescanned, to every client (and as the reply).

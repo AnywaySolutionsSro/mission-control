@@ -67,4 +67,27 @@ import Testing
         #expect(logs.all.contains { $0.hasPrefix("host: saving the project sources failed") })
         #expect(await h.engine.handle(.listProjects) == [.projects([ProjectInfo(name: "demo", path: h.projectPath)])])
     }
+
+    /// A reload of a file the migration could not write migrates again, never drops it.
+    @Test func aReloadOfTheUnwrittenFileMigratesAgain() async throws {
+        let h = try EngineHarness(legacyProjects: [])
+        defer { h.cleanup() }
+        try h.addSession(id: "s-1")
+        let demo = [ProjectInfo(name: "demo", path: h.projectPath)]
+        #expect(await h.engine.knownProjects() == demo) // migrated; no file to write
+        await h.engine.reconfigure(h.config, notifier: nil) // the legacy file, reloaded
+        #expect(await h.engine.knownProjects() == demo)
+    }
+
+    /// A change is applied to the migrated list: removing a migrated project works at once.
+    @Test func aChangeFirstMigrates() async throws {
+        let h = try EngineHarness(legacyProjects: [])
+        defer { h.cleanup() }
+        try h.config.save(to: h.paths.config)
+        try h.addSession(id: "s-1")
+        let replies = await h.engine.handle(.removeProjectSource(path: h.projectPath))
+        #expect(replies.last == .projects([]))
+        let saved = try HostConfig.load(from: h.paths.config)
+        #expect(saved.explicitProjects == true && saved.projectSources == h.config.projectSources)
+    }
 }
