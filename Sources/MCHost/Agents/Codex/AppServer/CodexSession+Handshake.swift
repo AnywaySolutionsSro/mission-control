@@ -3,12 +3,14 @@ import MCProtocol
 
 /// The handshake of spec §4.3 and what it must find, in this order:
 ///
-/// 1. the launch spec is one a session can start from (no fork, safe model and effort);
+/// 1. the launch spec is one a session can start from (no fork, safe model and effort):
+///    checked by `start()` before the process is spawned;
 /// 2. `initialize`: the supported Codex minor, then `initialized`;
 /// 3. `account/read`: the ChatGPT subscription;
 /// 4. `config/read`, only when the spec says the folder is trusted: Codex's config must hold
 ///    a `trusted` entry for the folder itself;
-/// 5. `thread/start` or `thread/resume`, with the policy of the mode and of that trust;
+/// 5. `thread/start` or `thread/resume`, with the policy of the mode and of that trust. Its
+///    reply is checked, and `ready` emitted, when the line is read (`threadLoaded`);
 /// 6. the optional reads: `account/rateLimits/read`, `model/list`,
 ///    `collaborationMode/list`, `skills/list`.
 ///
@@ -25,26 +27,34 @@ extension CodexSession {
     static let maxEfforts = 16
 
     func handshake() async throws(AgentFailure) {
-        let resumed = try launchedThread()
         try await greet()
         try await requireSubscription()
         trusted = try await folderIsTrusted()
         guard trusted || mode != .bypass else { throw .refused(Self.untrustedFolder) }
-        let ready = try await openThread(resuming: resumed)
+        // What `ready` reports is the policy that really runs: an untrusted folder accepts no edits.
+        if !trusted, mode == .acceptEdits { mode = .rules }
+        try await openThread()
         let reads = await readOptional([.accountRateLimitsRead, .modelList, .collaborationModeList, .skillsList(cwd: cwd)])
         try requireStarting()
         phase = .running
         let limits = reads[0].map { mapper.limitsReported($0["rateLimits"], at: clock()) } ?? []
         let catalog = Self.catalog(sessionId: spec.sessionId, models: reads[1], modes: reads[2], skills: reads[3], trusted: trusted)
-        let warned: [AgentEvent] = spec.folderTrusted && !trusted ? [.notice(.warning(Self.untrustedFolderWarning))] : []
-        publish(ready + [.catalog(catalog)] + limits + warned)
+        publish([.catalog(catalog)] + limits + warnings())
         note("ready: \(trusted ? "trusted" : "untrusted") folder")
     }
 
-    /// The thread to resume, or `nil` for a new one. Checked before anything is sent: a fork
-    /// is not loaded at launch (the engine resumes the thread `thread/fork` returns), a
-    /// thread id is a UUID, and a model or effort is a plain option name.
-    private func launchedThread() throws(AgentFailure) -> String? {
+    /// What the session does differently from what its spec asked, as warning codes.
+    private func warnings() -> [AgentEvent] {
+        var codes: [String] = []
+        if spec.folderTrusted, !trusted { codes.append(Self.untrustedFolderWarning) }
+        if !spec.extraDirectories.isEmpty { codes.append(Self.extraDirectoriesWarning) }
+        return codes.map { .notice(.warning($0)) }
+    }
+
+    /// The thread to resume, or `nil` for a new one. Checked before the process is spawned:
+    /// a fork is not loaded at launch (the engine resumes the thread `thread/fork` returns),
+    /// a thread id is a UUID, and a model or effort is a plain option name.
+    func launchedThread() throws(AgentFailure) -> String? {
         guard model.map(LaunchRecord.isSafeOption) ?? true else { throw .launchFailed("unsafe model") }
         guard effort.map(LaunchRecord.isSafeOption) ?? true else { throw .launchFailed("unsafe effort") }
         guard cwd.hasPrefix("/"), CodexShown.isClean(cwd, maxLength: CodexShown.pathLength) else {
@@ -96,25 +106,34 @@ extension CodexSession {
         }
     }
 
-    /// Loads the thread with the policy of the mode and the folder's trust, and returns
-    /// `ready` and `metrics`. The thread must be the one asked for, and in a folder that is
-    /// not trusted Codex must report the read-only sandbox, or the session stops.
-    private func openThread(resuming resumed: String?) async throws(AgentFailure) -> [AgentEvent] {
+    /// Loads the thread with the policy of the mode and the folder's trust. Its reply is
+    /// judged by `threadLoaded` when the line is read; what that found is thrown here.
+    private func openThread() async throws(AgentFailure) {
         let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
         let params = CodexThreadParams(
             cwd: cwd, sandbox: policy.threadSandbox, approvalPolicy: policy.approval, model: model, effort: effort,
             hooksEnabled: hooksEnabled)
-        let opened = try await request(resumed.map { .threadResume(id: $0, params) } ?? .threadStart(params))
+        _ = try await request(resumedThread.map { .threadResume(id: $0, params) } ?? .threadStart(params))
+        if let threadFailure { throw threadFailure }
+    }
+
+    /// The reply to `thread/start` or `thread/resume`, read in line order: `ready` and
+    /// `metrics` go out before anything the thread then says. The thread must be the one
+    /// asked for, and Codex must report the sandbox that was asked for (read-only in a
+    /// folder that is not trusted, and never a wider one than the mode's), or the session
+    /// stops and nothing is announced.
+    func threadLoaded(_ opened: JSONValue) {
         let ready = mapper.threadOpened(opened, mode: mode, subscription: Self.subscriptionAccount)
-        guard let loaded = mapper.threadId else { throw .handshakeFailed("unreadable thread") }
-        guard resumed.map({ $0.lowercased() == loaded.lowercased() }) ?? true else { throw .handshakeFailed("thread mismatch") }
-        guard trusted || WireField.string(opened["sandbox"], "type") == Self.readOnlySandbox else {
-            throw .handshakeFailed("sandbox is not read-only")
+        guard let loaded = mapper.threadId else { return threadFailure = .handshakeFailed("unreadable thread") }
+        guard resumedThread.map({ $0.lowercased() == loaded.lowercased() }) ?? true else {
+            return threadFailure = .handshakeFailed("thread mismatch")
         }
+        let asked = CodexLaunch.policy(mode: mode, folderTrusted: trusted).sandbox.json["type"]
+        guard opened["sandbox"]?["type"] == asked else { return threadFailure = .handshakeFailed("unexpected sandbox") }
         thread = loaded
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")
-        return ready
+        publish(ready)
     }
 
     /// One result per method, `nil` for a read that was refused. After one that timed out, or

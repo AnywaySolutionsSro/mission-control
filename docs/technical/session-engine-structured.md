@@ -633,15 +633,16 @@ the engine does not start one yet.
   optional reads. It stops the process when the Codex minor is not `0.172`, when the account
   is not the ChatGPT subscription (`apiKeyInUse`), or when the thread is not the one asked for.
 - **Folder trust:** a folder is loaded writable only when `AgentLaunchSpec.folderTrusted` is
-  true and Codex's `config/read` holds a `trusted` entry for the folder itself
-  (`CodexTrust.recordsTrust`). Otherwise the thread and every turn are read-only and ask
+  true and Codex's `config/read` shows a `trusted` entry for the folder itself in the
+  user's own config layer (`CodexTrust.recordsTrust`). Otherwise the thread and every turn are read-only and ask
   before everything, and bypass is refused.
 - **Turns:** `send` is `turn/start`, or `turn/steer` while a turn runs. Every turn carries
   its whole policy.
 - **Answers:** only for a request that is open, once, never an allow on an error path. A
   request whose answer could not be written is shown again.
-- **Bounds:** every request has a deadline on the injected clock, and events wait in a
-  bounded queue that holds the reading back.
+- **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
+  are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
+  the reading back. A process that stops reading its input ends the session.
 - **Not yet:** commands, file search, history, queued messages and a fork at launch throw
   `unsupported`.
 

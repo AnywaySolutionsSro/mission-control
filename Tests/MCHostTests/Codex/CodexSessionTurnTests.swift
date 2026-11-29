@@ -284,9 +284,13 @@ import Testing
     @Test func noModeWidensAnUntrustedFolder() async throws {
         let turns = (1...3).flatMap { CodexStep.turnStarts("turn-\($0)") + [CodexStep.turnEnds("turn-\($0)")] }
         let harness = try await H.started([], then: turns, folderTrusted: false)
-        for (index, mode) in [PermissionMode.rules, .acceptEdits, .plan].enumerated() {
+        for (index, mode) in [PermissionMode.rules, .plan, .rules].enumerated() {
             try await harness.session.apply(.mode(mode))
-            await #expect(throws: AgentFailure.refused("Codex does not trust this folder")) { try await harness.session.apply(.mode(.bypass)) }
+            for wider in [PermissionMode.bypass, .acceptEdits] {
+                await #expect(throws: AgentFailure.refused("Codex does not trust this folder")) { try await harness.session.apply(.mode(wider)) }
+            }
+            // A refused mode changes nothing: the mode is still the one applied before.
+            #expect(await harness.session.mode == mode)
             _ = try await harness.session.send(codexInput("edit"))
             #expect(harness.written.last?["params"]?["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
             #expect(harness.written.last?["params"]?["approvalPolicy"] == "on-request")
@@ -325,6 +329,79 @@ import Testing
             ["type": "text", "text": .string(text), "text_elements": []],
             ["type": "localImage", "path": .string(H.cwd + "/shots/-a b🙂.png")],
         ])
+    }
+
+    /// A file, skill or app the user named is not structured input here: the session says so, once.
+    @Test func mentionsThatAreSentOnlyAsTextAreSaidOnce() async throws {
+        let harness = try await H.started([], then: CodexStep.turnStarts() + [CodexStep.expect("turn/steer"), CodexStep.reply(["turnId": "turn-1"]), CodexStep.turnEnds()])
+        let image = Mention(kind: .image, name: "shot", path: "shot.png")
+        let file = Mention(kind: .file, name: "main", path: "Sources/main.swift")
+        _ = try await harness.session.send(codexInput("look at @shot", mentions: [image]))
+        _ = try await harness.session.send(codexInput("and @main", mentions: [file, Mention(kind: .skill, name: "review", path: nil)]))
+        await #expect(throws: AgentFailure.refused("empty message")) { _ = try await harness.session.send(codexInput("", mentions: [file])) }
+        await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
+        #expect(harness.events.notices == [.warning(CodexSession.mentionsAsTextWarning)])
+        #expect(harness.written.last?["params"]?["input"] == [["type": "text", "text": "and @main", "text_elements": []]])
+    }
+
+    // MARK: A process that stopped reading
+
+    @Test func aWriteThatNeverReturnsEndsTheSessionInsteadOfHoldingTheCaller() async throws {
+        let harness = try await H.started([], then: CodexStep.turnStarts(), writeTimeout: .milliseconds(60))
+        harness.transport.hang { $0["method"] == "turn/start" }
+        await #expect(throws: AgentFailure.timedOut("write")) { _ = try await harness.session.send(codexInput("go")) }
+        await harness.events.waitForEnd()
+        #expect(harness.events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        #expect(harness.transport.inner.stopCalls == 1)
+        #expect(harness.log.lines.contains("codex session s1: write timed out: turn/start"))
+        #expect(harness.log.lines.contains("codex session s1: stopped: timed out: write"))
+        // Nothing is tried after that: every call fails at once, with the reason.
+        harness.transport.hang(nil)
+        await #expect(throws: AgentFailure.timedOut("write")) { _ = try await harness.session.send(codexInput("again")) }
+        await #expect(throws: AgentFailure.timedOut("write")) { try await harness.session.interrupt() }
+        #expect(!harness.methods.contains("turn/start"))
+    }
+
+    @Test func aStuckWriteFailsEveryCallThatWaits() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started(writeTimeout: .milliseconds(80))
+        transport.silence()
+        let waiting = Task { await session.call(.modelList) }
+        #expect(await codexEventually { transport.written.filter { $0["method"] == "model/list" }.count == 2 })
+        transport.onWrite { _ in await CodexHarness.never() }
+        await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
+        #expect(await waiting.value == .failed(.timedOut("write")))
+        await events.waitForEnd()
+        #expect(transport.stopCalls == 1)
+        // `write` itself refuses from now on.
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.write(.initialized, name: "initialized") }
+    }
+
+    @Test func twoWritesStuckAtOnceEndTheSessionOnce() async throws {
+        let (session, transport, events, log) = try await CodexHandTransport.started(writeTimeout: .milliseconds(80))
+        transport.onWrite { _ in await CodexHarness.never() }
+        async let first: Void? = try? session.write(.initialized, name: "one")
+        async let second: Void? = try? session.write(.initialized, name: "two")
+        #expect(await first == nil); #expect(await second == nil)
+        await events.waitForEnd()
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        #expect(log.lines.filter { $0.hasSuffix("stopped: timed out: write") }.count == 1)
+        #expect(log.lines.filter { $0.contains("write timed out") }.count == 2)
+        #expect(transport.stopCalls == 1)
+    }
+
+    /// The deadline of a request runs from before its write: a request whose write is slow
+    /// is already late when the write returns.
+    @Test func aRequestsDeadlineCoversItsWrite() async throws {
+        let clock = CodexClock()
+        let (session, transport, _, _) = try await CodexHandTransport.started(clock: clock)
+        transport.silence()
+        transport.onWrite { _ in
+            clock.advance(by: 31)
+            try? await Task.sleep(for: .milliseconds(250))
+            return nil
+        }
+        #expect(await session.call(.modelList) == .failed(.timedOut("model/list")))
+        _ = await session.stop()
     }
 
     @Test func anImageAloneIsAMessage() async throws {

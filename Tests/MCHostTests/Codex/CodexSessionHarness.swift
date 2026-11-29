@@ -43,6 +43,7 @@ final class CodexRefusingTransport: AgentTransport, @unchecked Sendable {
     let inner: ScriptedTransport
     private let lock = NSLock()
     private var refusal: (@Sendable (JSONValue) -> TransportFailure?)?
+    private var hangs: (@Sendable (JSONValue) -> Bool)?
     private var refusedLines = 0
 
     init(_ script: AgentScript) {
@@ -57,10 +58,16 @@ final class CodexRefusingTransport: AgentTransport, @unchecked Sendable {
         lock.withLock { self.refusal = refusal }
     }
 
+    /// From now on the write of a line `hangs` picks never returns. `nil` lets every write return again.
+    func hang(_ hangs: (@Sendable (JSONValue) -> Bool)?) {
+        lock.withLock { self.hangs = hangs }
+    }
+
     func start() throws(TransportFailure) -> AsyncStream<TransportEvent> { try inner.start() }
 
     func write(_ line: Data) async throws(TransportFailure) {
         let value = (try? JSONDecoder().decode(JSONValue.self, from: line)) ?? .null
+        if lock.withLock({ hangs })?(value) == true, let failure = await CodexHarness.never() { throw failure }
         let failure = lock.withLock { () -> TransportFailure? in
             guard let failure = refusal?(value) else { return nil }
             refusedLines += 1
@@ -153,14 +160,30 @@ struct CodexHarness {
 
     static func spec(
         folderTrusted: Bool = true, mode: PermissionMode = .rules, conversation: AgentLaunchSpec.Conversation? = nil,
-        model: String? = nil, effort: String? = nil, environment: [String: String] = ["PATH": "/usr/bin:/bin"]
+        model: String? = nil, effort: String? = nil, environment: [String: String] = ["PATH": "/usr/bin:/bin"],
+        extraDirectories: [String] = []
     ) -> AgentLaunchSpec {
         let spec = AgentLaunchSpec(
             sessionId: "s1", agent: .codex, executable: URL(fileURLWithPath: executable),
             workingDirectory: URL(fileURLWithPath: cwd), conversation: conversation ?? .new(id: thread), mode: mode,
-            model: model, effort: effort, extraDirectories: [], folderTrusted: folderTrusted, environment: environment)
+            model: model, effort: effort, extraDirectories: extraDirectories, folderTrusted: folderTrusted, environment: environment)
         HomeGuard.assertIsolated(spec)
         return spec
+    }
+
+    /// A `config/read` result whose user layer and merged table both hold `projects` (path → trust level).
+    static func trustRead(_ projects: [String: String], layer: String = "user", disabled: JSONValue = .null) -> JSONValue {
+        let table = JSONValue.object(projects.mapValues { ["trust_level": .string($0)] })
+        return [
+            "config": ["projects": table], "origins": [:],
+            "layers": [["name": ["type": .string(layer)], "version": "v", "config": ["projects": table], "disabledReason": disabled]],
+        ]
+    }
+
+    /// A write that never returns, as into the full pipe of a process that stopped reading.
+    static func never() async -> TransportFailure? {
+        try? await Task.sleep(for: .seconds(3_600))
+        return .notRunning
     }
 
     /// The steps of several fixtures, one after another, then `more`.
@@ -172,25 +195,27 @@ struct CodexHarness {
     static func make(
         _ fixtures: [String], then more: [AgentScript.Step] = [], folderTrusted: Bool = true, mode: PermissionMode = .rules,
         conversation: AgentLaunchSpec.Conversation? = nil, model: String? = nil, effort: String? = nil,
-        clock: CodexClock = CodexClock(), requestTimeout: Duration = .seconds(30), hooksEnabled: Bool = true
+        clock: CodexClock = CodexClock(), requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
+        stopWait: Duration = .seconds(5), hooksEnabled: Bool = true
     ) -> CodexHarness {
         let transport = CodexRefusingTransport(script(fixtures, then: more))
         let log = CodexLog()
         let session = CodexSession(
             spec: spec(folderTrusted: folderTrusted, mode: mode, conversation: conversation, model: model, effort: effort),
-            transport: transport, clock: { clock.read() }, requestTimeout: requestTimeout, hooksEnabled: hooksEnabled,
-            log: { log.add($0) })
+            transport: transport, clock: { clock.read() }, requestTimeout: requestTimeout, writeTimeout: writeTimeout,
+            stopWait: stopWait, hooksEnabled: hooksEnabled, log: { log.add($0) })
         return CodexHarness(session: session, transport: transport, clock: clock, log: log, events: CodexEvents(session.events))
     }
 
     /// A started session: the handshake for the folder's trust, then `fixtures` and `more`.
     static func started(
         _ fixtures: [String] = [], then more: [AgentScript.Step] = [], folderTrusted: Bool = true, mode: PermissionMode = .rules,
-        model: String? = nil, effort: String? = nil, clock: CodexClock = CodexClock()
+        model: String? = nil, effort: String? = nil, clock: CodexClock = CodexClock(), writeTimeout: Duration = .seconds(10),
+        stopWait: Duration = .seconds(5)
     ) async throws -> CodexHarness {
         let harness = make(
             (folderTrusted ? trustedStart : untrustedStart) + fixtures, then: more, folderTrusted: folderTrusted, mode: mode,
-            model: model, effort: effort, clock: clock)
+            model: model, effort: effort, clock: clock, writeTimeout: writeTimeout, stopWait: stopWait)
         try await harness.session.start()
         return harness
     }
@@ -322,7 +347,7 @@ final class CodexHandTransport: AgentTransport, @unchecked Sendable {
         switch method {
         case "initialize": ["userAgent": "octopod/0.172.0"]
         case "account/read": ["account": ["type": "chatgpt"]]
-        case "config/read": ["config": ["projects": [CodexHarness.cwd: ["trust_level": "trusted"]]]]
+        case "config/read": CodexHarness.trustRead([CodexHarness.cwd: "trusted"])
         case "thread/start": ["thread": ["id": .string(CodexHarness.thread)], "model": "gpt-6.2-astra", "sandbox": ["type": "workspaceWrite"]]
         case "turn/start": ["turn": ["id": "turn-1"]]
         default: [:]
@@ -331,19 +356,27 @@ final class CodexHandTransport: AgentTransport, @unchecked Sendable {
 
     func closeInput() async {}
 
+    /// What `stop` reports: how the "process" ended.
+    static let stoppedExit = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "", lost: 2)
+
     func stop(grace: Duration) async -> AgentExit {
         lock.withLock { stops += 1 }
-        end(ScriptedTransport.requestedExit)
-        return ScriptedTransport.requestedExit
+        end(Self.stoppedExit)
+        return Self.stoppedExit
     }
 
     func identity() async -> ProcessIdentity? { nil }
 
     /// A started session over a hand transport, in a trusted folder.
-    static func started(clock: CodexClock = CodexClock()) async throws -> (CodexSession, CodexHandTransport, CodexEvents, CodexLog) {
+    static func started(
+        clock: CodexClock = CodexClock(), requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10),
+        stopWait: Duration = .seconds(5)
+    ) async throws -> (CodexSession, CodexHandTransport, CodexEvents, CodexLog) {
         let transport = CodexHandTransport()
         let log = CodexLog()
-        let session = CodexSession(spec: CodexHarness.spec(), transport: transport, clock: { clock.read() }, log: { log.add($0) })
+        let session = CodexSession(
+            spec: CodexHarness.spec(), transport: transport, clock: { clock.read() }, requestTimeout: requestTimeout,
+            writeTimeout: writeTimeout, stopWait: stopWait, log: { log.add($0) })
         let events = CodexEvents(session.events)
         try await session.start()
         return (session, transport, events, log)

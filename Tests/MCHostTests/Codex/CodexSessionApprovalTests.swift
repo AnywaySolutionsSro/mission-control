@@ -15,8 +15,9 @@ import Testing
     private static let deny = ApprovalAnswer.deny(message: nil)
 
     /// A started session in a turn, with `asks` already sent by app-server.
-    private func asked(_ asks: [AgentScript.Step], folderTrusted: Bool = true) async throws -> CodexHarness {
-        let harness = try await H.started([], then: CodexStep.turnStarts() + asks, folderTrusted: folderTrusted)
+    private func asked(_ asks: [AgentScript.Step], folderTrusted: Bool = true, writeTimeout: Duration = .seconds(10)) async throws
+        -> CodexHarness {
+        let harness = try await H.started([], then: CodexStep.turnStarts() + asks, folderTrusted: folderTrusted, writeTimeout: writeTimeout)
         _ = try await harness.session.send(codexInput("go"))
         return harness
     }
@@ -387,59 +388,74 @@ import Testing
         #expect(harness.log.lines.contains { $0.contains("refused-request=6") })
     }
 
-    @Test func aRefusalThatCouldNotBeWrittenIsWrittenWithALaterLine() async throws {
-        let clock = CodexClock()
-        let (session, transport, events, _) = try await CodexHandTransport.started(clock: clock)
+    private static func toolCall(_ id: Int) -> JSONValue {
+        ["id": .number(Double(id)), "method": "item/tool/call", "params": [:]]
+    }
+
+    /// Refusals are written from a task of their own and retried on a timer: no further line is needed.
+    @Test func aRefusalThatCouldNotBeWrittenIsTriedAgainByItself() async throws {
+        let (session, transport, _, log) = try await CodexHandTransport.started(requestTimeout: .milliseconds(80))
         let attempts = Mutex(0)
         transport.onWrite { line in
             guard line["error"] != nil else { return nil }
-            attempts.withLock { $0 += 1 }
-            return .writeFailed(errno: EAGAIN)
+            return attempts.withLock { count in
+                count += 1
+                return count <= 2 ? .writeFailed(errno: EAGAIN) : nil
+            }
         }
-        transport.feed(["id": 6, "method": "item/tool/call", "params": [:]])
-        transport.feed(["id": 7, "method": "item/tool/call", "params": [:]])
-        transport.feed(["method": "turn/started", "params": ["turn": ["id": "turn-1"]]])
-        await events.wait { $0.contains(.turnStarted(id: "turn-1")) }
-        #expect(!transport.written.contains { $0["error"] != nil })
-        // A failing write is slow: it is tried once, not once per line.
-        #expect(attempts.withLock { $0 } == 1)
-        // Nor is it tried again before a second has passed, even when writes would work.
-        transport.onWrite(nil)
-        clock.advance(by: 0.9)
-        transport.feed(["method": "turn/completed", "params": ["turn": ["id": "turn-1", "status": "completed"]]])
-        await events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
-        transport.feed(["method": "turn/started", "params": ["turn": ["id": "turn-2"]]])
-        await events.wait { $0.contains(.turnStarted(id: "turn-2")) }
-        #expect(!transport.written.contains { $0["error"] != nil })
-        clock.advance(by: 0.1)
-        transport.feed(["method": "turn/completed", "params": ["turn": ["id": "turn-2", "status": "completed"]]])
+        transport.feed(Self.toolCall(6))
+        transport.feed(Self.toolCall(7))
         #expect(await codexEventually { transport.written.filter { $0["error"] != nil }.count == 2 })
         #expect(transport.written.suffix(2).map { $0["id"] } == [6, 7])
+        #expect(attempts.withLock { $0 } == 4)
         _ = await session.stop()
+        #expect(log.lines.last?.contains("refused-request=2") == true)
     }
 
-    @Test func onlySoManyRefusalsWaitToBeWritten() async throws {
-        let clock = CodexClock()
-        let (session, transport, events, _) = try await CodexHandTransport.started(clock: clock)
+    @Test func aRefusalTheTransportCanNeverCarryIsDroppedAndCounted() async throws {
+        let (session, transport, _, log) = try await CodexHandTransport.started()
+        transport.onWrite { $0["id"] == 6 && $0["error"] != nil ? .lineTooLong(bytes: 9 << 20) : nil }
+        transport.feed(Self.toolCall(6))
+        transport.feed(Self.toolCall(7))
+        #expect(await codexEventually { transport.written.contains { $0["id"] == 7 && $0["error"] != nil } })
+        #expect(!transport.written.contains { $0["id"] == 6 && $0["error"] != nil })
+        #expect(await codexEventually { await session.unsentReplies.isEmpty })
+        _ = await session.stop()
+        let summary = try #require(log.lines.last)
+        #expect(summary.contains("refusal-dropped=1")); #expect(summary.contains("refused-request=1"))
+    }
+
+    /// Reading goes on while a refusal's write hangs; the hung write then ends the session.
+    @Test func aRefusalWhoseWriteNeverReturnsDoesNotStopTheReadingAndEndsTheSession() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started(writeTimeout: .milliseconds(300))
+        transport.onWrite { line in line["error"] != nil ? await CodexHarness.never() : nil }
+        transport.feed(Self.toolCall(6))
+        transport.feed(["method": "turn/started", "params": ["turn": ["id": "turn-1"]]])
+        // The line after the refused request is read while the refusal is still being written.
+        #expect(await events.wait { $0.contains(.turnStarted(id: "turn-1")) })
+        #expect(await session.failure == nil)
+        await events.waitForEnd()
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        #expect(transport.stopCalls == 1)
+        await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
+    }
+
+    /// More refusals waiting than a reading process could ever leave: the session ends and
+    /// says so, rather than drop one unseen.
+    @Test func oneRefusalTooManyEndsTheSession() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started()
         transport.onWrite { $0["error"] != nil ? .writeFailed(errno: EAGAIN) : nil }
-        let extra = 10
-        for id in 0..<(CodexSession.maxUnsentReplies + extra) {
-            transport.feed(["id": .number(Double(id)), "method": "item/tool/call", "params": [:]])
-        }
+        for id in 0..<CodexSession.maxUnsentReplies { transport.feed(Self.toolCall(id)) }
         transport.feed(["method": "turn/started", "params": ["turn": ["id": "turn-1"]]])
         await events.wait { $0.contains(.turnStarted(id: "turn-1")) }
         #expect(await session.unsentReplies.count == CodexSession.maxUnsentReplies)
-        transport.onWrite(nil)
-        clock.advance(by: 1)
-        transport.feed(["method": "turn/completed", "params": ["turn": ["id": "turn-1", "status": "completed"]]])
-        #expect(await codexEventually { transport.written.filter { $0["error"] != nil }.count >= CodexSession.maxUnsentReplies })
-        _ = await session.stop()
-        let refusals = transport.written.filter { $0["error"] != nil }
-        // The oldest were dropped; the rest went out in order.
-        #expect(refusals.count == CodexSession.maxUnsentReplies)
-        #expect(refusals.map { $0["id"] } == (extra..<(CodexSession.maxUnsentReplies + extra)).map { JSONValue.number(Double($0)) })
-        #expect(refusals.first?["id"] == .number(Double(extra)))
-        _ = await session.stop()
+        #expect(await session.failure == nil)
+        transport.feed(Self.toolCall(CodexSession.maxUnsentReplies))
+        await events.waitForEnd()
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        #expect(transport.stopCalls == 1)
+        #expect(!transport.written.contains { $0["error"] != nil })
+        await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
     }
 
     // MARK: An answer that could not be written
@@ -495,6 +511,65 @@ import Testing
         await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(request.id, with: Self.once) }
         #expect(!transport.written.contains { $0["result"] != nil })
         _ = await session.stop()
+    }
+
+    @Test func anAnswerThatFailedAfterCodexClosedTheRequestWithdrawsIt() async throws {
+        let (session, transport, events, request) = try await handAsked(Self.handCommand)
+        transport.onWrite { line in
+            guard line["result"] != nil else { return nil }
+            // Codex closes this request, and another one that nobody is answering.
+            transport.feed(["method": "serverRequest/resolved", "params": ["requestId": 99]])
+            transport.feed(["method": "serverRequest/resolved", "params": ["requestId": 0]])
+            transport.feed(["method": "hook/completed", "params": ["run": ["eventName": "stop", "status": "failed"]]])
+            await events.wait { !$0.filter { if case .notice = $0 { true } else { false } }.isEmpty }
+            return .writeFailed(errno: EAGAIN)
+        }
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(request.id, with: Self.once) }
+        // Codex no longer waits for it: it is withdrawn, not shown again.
+        #expect(await events.wait { $0.contains(.approvalCancelled(request.id)) })
+        #expect(events.approvals.count == 1)
+        #expect(await session.mapper.open.isEmpty)
+        #expect(await session.answering.isEmpty)
+        transport.onWrite(nil)
+        _ = await session.stop()
+    }
+
+    @Test func anAnswerThatFailedWhenNoMoreRequestsMayBeOpenIsDeclinedAndWithdrawn() async throws {
+        let (session, transport, events, request) = try await handAsked(Self.handCommand)
+        let limit = CodexEventMapper.maxOpenRequests
+        transport.onWrite { line in
+            guard line["result"] == ["decision": "accept"] else { return nil }
+            for id in 1...limit {
+                var ask = Self.handCommand
+                if case .object(var members) = ask {
+                    members["id"] = .number(Double(id))
+                    ask = .object(members)
+                }
+                transport.feed(ask)
+            }
+            await events.wait { $0.compactMap(\.codexApproval).count == limit + 1 }
+            return .writeFailed(errno: EAGAIN)
+        }
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(request.id, with: Self.once) }
+        #expect(await events.wait { $0.contains(.approvalCancelled(request.id)) })
+        #expect(await session.mapper.open.count == limit)
+        // It was never allowed: Codex gets a decline for it.
+        #expect(await codexEventually { transport.written.contains { $0["id"] == 0 && $0["result"] == ["decision": "decline"] } })
+        #expect(!transport.written.contains { $0["result"] == ["decision": "accept"] })
+        _ = await session.stop()
+    }
+
+    @Test func anAnswerWhoseWriteNeverReturnsEndsTheSession() async throws {
+        let harness = try await asked([CodexStep.command(0)], writeTimeout: .milliseconds(60))
+        let request = try await harness.approval()
+        harness.transport.hang { $0["result"] != nil }
+        await #expect(throws: AgentFailure.timedOut("write")) { try await harness.session.answer(request.id, with: Self.once) }
+        await harness.events.waitForEnd()
+        #expect(harness.events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The end of the process withdrew what was open; the request is not shown again.
+        #expect(harness.events.approvals.count == 1)
+        #expect(harness.answer(to: 0) == nil)
+        #expect(harness.transport.inner.stopCalls == 1)
     }
 
     @Test func anAnswerThatFailedBecauseTheProcessEndedShowsNothingMore() async throws {

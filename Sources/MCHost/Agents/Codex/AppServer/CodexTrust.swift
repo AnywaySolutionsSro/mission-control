@@ -11,10 +11,13 @@ import MCProtocol
 ///
 /// Two readings, on purpose:
 /// - `level` is the design's rule: the nearest entry for the folder or one of its parents.
+///   It is for showing and for a first guess. It is **not** a gate for a writable load: it
+///   does not look at which config layer an entry came from.
 /// - `recordsTrust` is what a session loads a thread writable by: an entry for the folder
-///   itself. Codex looks the folder itself up first, so such an entry is enough whatever
-///   else Codex also accepts. Whether a parent's entry is enough is Codex's own rule (it
-///   resolves the Git repository's root), which this code does not repeat.
+///   itself, byte for byte, in the user's own config layer. Codex looks the folder itself
+///   up first, so such an entry is enough whatever else Codex also accepts. Whether a
+///   parent's entry is enough is Codex's own rule (it resolves the Git repository's root),
+///   which this code does not repeat.
 public enum CodexTrust {
     public enum Level: Sendable, Equatable {
         case trusted, untrusted
@@ -27,6 +30,8 @@ public enum CodexTrust {
     static let trustedValue = "trusted"
     static let trustKey = "trust_level"
     private static let tablePrefix = "[projects."
+    /// `ConfigLayerSource.type` of the user's own config file.
+    static let userLayer = "user"
 
     /// From the user's `config.toml`, as read by the caller (at most 1 MiB; `nil` or longer
     /// reads as untrusted). A bounded line scan for `[projects."<path>"]` tables, the form
@@ -48,8 +53,9 @@ public enum CodexTrust {
     }
 
     /// From the result of `config/read`: `config.projects[<path>].trust_level`. `nil` when
-    /// the result has no `config` object, so nothing can be said (the session then takes the
-    /// folder as untrusted). A missing or null `projects` table means no folder is trusted.
+    /// the result has no `config` object, so nothing can be said. A missing or null
+    /// `projects` table means no folder is trusted. Not a gate for a writable load: use
+    /// `recordsTrust`.
     public static func level(cwd: String, configRead: JSONValue) -> Level? {
         guard case .object(let config)? = configRead["config"] else { return nil }
         guard case .object(let projects)? = config["projects"] else { return .untrusted }
@@ -57,12 +63,31 @@ public enum CodexTrust {
         return decide(cwd: cwd, entries: entries)
     }
 
-    /// True when the `config/read` result holds an entry for exactly this folder and it says
-    /// `trusted`. Several spellings of the folder (`/a`, `/a/`) must all say so.
+    /// True when the `config/read` result (read with its layers) shows that the user's own
+    /// config records this very folder as trusted. All of these must hold:
+    /// - `cwd` is a plain absolute path, written the way `normalized` writes it;
+    /// - a layer of type `user` (the user's `config.toml`) that is not disabled has a
+    ///   `projects` entry whose key is byte-equal to `cwd` and says `trusted`. A project's own
+    ///   `.codex/config.toml`, a session flag or any other layer never counts: a repository
+    ///   must not be able to declare itself trusted;
+    /// - the merged `config.projects` has that same entry, so no layer overrides it;
+    /// - no other spelling of the folder (`/a/`, `//a`), in the merged table or in a user
+    ///   layer, says anything but `trusted`. Other spellings can only veto.
     static func recordsTrust(cwd: String, configRead: JSONValue) -> Bool {
-        guard let folder = normalized(cwd), case .object(let projects)? = configRead["config"]?["projects"] else { return false }
-        let own = projects.filter { normalized($0.key) == folder }
-        return !own.isEmpty && own.allSatisfy { WireField.string($0.value, trustKey) == trustedValue }
+        guard normalized(cwd) == cwd, case .object(let merged)? = configRead["config"]?["projects"],
+              let layers = WireField.array(configRead, "layers")
+        else { return false }
+        let userTables = layers.compactMap { layer -> [String: JSONValue]? in
+            guard WireField.string(layer["name"], "type") == userLayer, WireField.value(layer, "disabledReason") == nil,
+                  case .object(let projects)? = layer["config"]?["projects"]
+            else { return nil }
+            return projects
+        }
+        let says: ([String: JSONValue]) -> Bool = { WireField.string($0[cwd], trustKey) == trustedValue }
+        let vetoes: ([String: JSONValue]) -> Bool = { table in
+            table.contains { normalized($0.key) == cwd && WireField.string($0.value, trustKey) != trustedValue }
+        }
+        return says(merged) && userTables.contains(where: says) && !vetoes(merged) && !userTables.contains(where: vetoes)
     }
 
     /// The nearest entry for `cwd` or a parent decides; several spellings of that nearest

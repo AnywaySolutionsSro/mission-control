@@ -50,13 +50,30 @@ import Testing
         #expect(!harness.log.lines.joined().contains("panicked"))
     }
 
-    @Test func aStreamThatEndsWithoutAnExitIsALostProcess() async throws {
+    /// The stream ending without `exited` is not the end's last word: the transport is asked.
+    @Test func aStreamThatEndsWithoutAnExitKeepsTheTransportsExit() async throws {
         let (session, transport, events, _) = try await CodexHandTransport.started()
         _ = try await session.send(codexInput("go"))
         transport.end()
         await events.waitForEnd()
-        #expect(events.all.suffix(2) == [.turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(CodexSession.lostExit)])
+        #expect(events.all.suffix(2) == [
+            .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(CodexHandTransport.stoppedExit),
+        ])
+        #expect(transport.stopCalls == 1)
         await #expect(throws: AgentFailure.notRunning) { try await session.interrupt() }
+        #expect(await session.stop() == CodexHandTransport.stoppedExit)
+    }
+
+    /// Lines the broker lost at the end are part of the exit, in the event and in what `stop` returns.
+    @Test func linesLostAtTheEndAreReported() async throws {
+        let (session, transport, events, _) = try await CodexHandTransport.started()
+        let lossy = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "\u{1B}[31mjournal full", lost: 7)
+        transport.end(lossy)
+        await events.waitForEnd()
+        let cleaned = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "journal full", lost: 7)
+        #expect(events.all.last == .exited(cleaned))
+        #expect(await session.stop() == cleaned)
+        #expect(cleaned.lost == 7)
     }
 
     // MARK: Stop
@@ -94,16 +111,41 @@ import Testing
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
+    /// The clock stands still and nothing answers: real time bounds the wait, and the
+    /// transport is stopped all the same.
     @Test func stopDoesNotWaitForeverForATurnThatNeverEnds() async throws {
-        // Every reading of the clock moves it on a second: the wait for the turn's end runs out.
-        let clock = CodexClock(step: 1)
-        let harness = try await H.started([], then: CodexStep.turnStarts() + [CodexStep.expect("turn/interrupt"), CodexStep.reply([:])], clock: clock)
+        let harness = try await H.started([], then: CodexStep.turnStarts() + [CodexStep.expect("turn/interrupt")], stopWait: .milliseconds(80))
         _ = try await harness.session.send(codexInput("sleep"))
         let exit = await harness.session.stop()
         #expect(exit == ScriptedTransport.requestedExit)
         #expect(harness.methods.last == "turn/interrupt")
+        #expect(harness.transport.inner.stopCalls == 1)
         await harness.events.waitForEnd()
         #expect(harness.events.all.suffix(2) == [.turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(exit)])
+    }
+
+    @Test func stopIsNotHeldByAnInterruptWhoseWriteNeverReturns() async throws {
+        let harness = try await H.started([], then: CodexStep.turnStarts(), stopWait: .milliseconds(80))
+        _ = try await harness.session.send(codexInput("sleep"))
+        harness.transport.hang { $0["method"] == "turn/interrupt" }
+        let exit = await harness.session.stop()
+        #expect(exit == ScriptedTransport.requestedExit)
+        #expect(harness.transport.inner.stopCalls == 1)
+        #expect(!harness.methods.contains("turn/interrupt"))
+    }
+
+    /// Once `stop()` began, only the ends are still told: what the interrupted turn wrote
+    /// meanwhile is not kept for a consumer that may never read it.
+    @Test func afterStopBeganOnlyTheEndsAreTold() async throws {
+        let harness = try await H.started(["codex/interrupt"])
+        _ = try await harness.session.send(codexInput("sleep"))
+        await harness.events.wait { $0.contains { $0.codexToolCall != nil } }
+        let before = harness.events.all.count
+        _ = await harness.session.stop()
+        await harness.events.waitForEnd()
+        #expect(Array(harness.events.all.dropFirst(before)) == [
+            .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(ScriptedTransport.requestedExit),
+        ])
     }
 
     @Test func aConsumerThatCancelsTakesTheProcessWithIt() async throws {
@@ -196,7 +238,7 @@ import Testing
         }
         #expect(await codexEventually { session.queue.waitingWriters == 1 })
         let exit = await session.stop()
-        #expect(exit == ScriptedTransport.requestedExit)
+        #expect(exit == CodexHandTransport.stoppedExit)
         #expect(transport.stopCalls == 1)
     }
 

@@ -156,27 +156,76 @@ import Testing
         #expect(CodexTrust.level(cwd: "/a", configRead: read) == .untrusted)
     }
 
-    /// What a session loads a thread writable by: the folder's own entry, nothing wider.
-    @Test func onlyTheFoldersOwnEntryRecordsItsTrust() {
-        func recorded(_ cwd: String, _ projects: JSONValue) -> Bool {
-            CodexTrust.recordsTrust(cwd: cwd, configRead: ["config": ["projects": projects]])
+    private static func table(_ projects: [String: String]) -> JSONValue {
+        .object(projects.mapValues { ["trust_level": .string($0)] })
+    }
+
+    /// A `config/read` result: the merged table, and one layer per (type, table).
+    private static func read(merged: [String: String], layers: [(String, [String: String])]) -> JSONValue {
+        [
+            "config": ["projects": table(merged)],
+            "layers": .array(layers.map { ["name": ["type": .string($0.0)], "config": ["projects": table($0.1)], "disabledReason": .null] }),
+        ]
+    }
+
+    /// What a session loads a thread writable by: the folder's own entry in the user's own config.
+    @Test func onlyTheUsersOwnEntryForTheFolderItselfRecordsItsTrust() {
+        func recorded(_ cwd: String, _ projects: [String: String]) -> Bool {
+            CodexTrust.recordsTrust(cwd: cwd, configRead: Self.read(merged: projects, layers: [("user", projects)]))
         }
-        let projects: JSONValue = ["/work/app": ["trust_level": "trusted"], "/work/other": ["trust_level": "untrusted"], "/": ["trust_level": "trusted"]]
+        let projects = ["/work/app": "trusted", "/work/other": "untrusted", "/": "trusted"]
         #expect(recorded("/work/app", projects))
-        #expect(recorded("/work/app/", projects))
         #expect(recorded("/", projects))
-        // A parent's entry, a child's, a sibling's: not this folder's.
-        for cwd in ["/work/app/sub", "/work", "/work/other", "/work/application", "/elsewhere", "", "work/app", "/work/app/../app", "/Work/App"] {
+        // A parent's entry, a child's, a sibling's, another spelling of the folder: not this folder's.
+        for cwd in ["/work/app/sub", "/work", "/work/other", "/work/application", "/elsewhere", "", "work/app", "/work/app/../app", "/Work/App", "/work/app/", "//work/app"] {
             #expect(!recorded(cwd, projects), "\(cwd)")
         }
-        #expect(!recorded("/a", ["/a": ["trust_level": "trusted"], "/a/": ["trust_level": "untrusted"]]))
-        #expect(!recorded("/a", ["/a": ["trust_level": "trusted"], "//a": [:]]))
-        #expect(recorded("/a", ["/a": ["trust_level": "trusted"], "/a/": ["trust_level": "trusted"]]))
-        for unreadable: JSONValue in [.null, [:], "all", [["/a"]], ["/a": "trusted"], ["/a": ["trust_level": true]], ["/a": ["trust_level": "Trusted"]]] {
-            #expect(!recorded("/a", unreadable), "\(unreadable)")
+        // The key must be the folder byte for byte; another spelling counts for nothing but can veto.
+        #expect(!recorded("/a", ["/a/": "trusted"]))
+        #expect(!recorded("/a", ["/a": "trusted", "/a/": "untrusted"]))
+        #expect(!recorded("/a", ["/a": "trusted", "//a": "Trusted"]))
+        #expect(recorded("/a", ["/a": "trusted", "/a/": "trusted"]))
+        #expect(!recorded("/a", ["/a": "Trusted"]))
+    }
+
+    @Test func aRepositoryCannotDeclareItselfTrusted() {
+        let own = ["/a": "trusted"]
+        func recorded(merged: [String: String] = own, _ layers: [(String, [String: String])]) -> Bool {
+            CodexTrust.recordsTrust(cwd: "/a", configRead: Self.read(merged: merged, layers: layers))
         }
-        #expect(!CodexTrust.recordsTrust(cwd: "/a", configRead: ["projects": ["/a": ["trust_level": "trusted"]]]))
-        #expect(!CodexTrust.recordsTrust(cwd: "/a", configRead: .null))
+        #expect(recorded([("user", own)]))
+        #expect(recorded([("system", [:]), ("user", own), ("project", own)]))
+        // Every layer that is not the user's own config file.
+        for layer in ["project", "sessionFlags", "system", "mdm", "enterpriseManaged", "packagedDefaults", "legacyManagedConfigTomlFromFile", "User", ""] {
+            #expect(!recorded([(layer, own)]), "\(layer)")
+        }
+        #expect(!recorded([]))
+        #expect(!recorded([("user", [:]), ("project", own)]))
+        #expect(!recorded([("user", ["/a": "untrusted"]), ("project", own)]))
+        // The user's layer says so, but what is in force does not, or another spelling there disagrees.
+        #expect(!recorded(merged: ["/a": "untrusted"], [("user", own)]))
+        #expect(!recorded(merged: [:], [("user", own)]))
+        #expect(!recorded(merged: ["/a": "trusted", "/a/": "untrusted"], [("user", own)]))
+        #expect(!recorded([("user", ["/a": "trusted", "/a/": "untrusted"])]))
+        // Two user layers: one that records the trust is enough, unless the other disagrees.
+        #expect(recorded([("user", [:]), ("user", own)]))
+        #expect(!recorded([("user", ["/a/": "untrusted"]), ("user", own)]))
+    }
+
+    @Test func aConfigReadWithoutReadableLayersRecordsNothing() {
+        let table: JSONValue = ["/a": ["trust_level": "trusted"]]
+        let layer: JSONValue = ["name": ["type": "user"], "config": ["projects": table], "disabledReason": .null]
+        #expect(CodexTrust.recordsTrust(cwd: "/a", configRead: ["config": ["projects": table], "layers": [layer]]))
+        let unreadable: [JSONValue] = [
+            ["config": ["projects": table]], ["config": ["projects": table], "layers": .null], ["config": ["projects": table], "layers": "user"],
+            ["layers": [layer]], ["config": ["projects": .null], "layers": [layer]], .null, [:],
+            ["config": ["projects": table], "layers": [["name": "user", "config": ["projects": table]]]],
+            ["config": ["projects": table], "layers": [["name": ["type": "user"], "config": ["projects": "all"]]]],
+            ["config": ["projects": table], "layers": [["name": ["type": "user"], "config": ["projects": table], "disabledReason": "untrusted"]]],
+            ["config": ["projects": table], "layers": [["name": ["type": "user"], "config": ["projects": ["/a": "trusted"]]]]],
+            ["config": ["projects": table], "layers": [["name": ["type": "user"], "config": ["projects": ["/a": ["trust_level": true]]]]]],
+        ]
+        for result in unreadable { #expect(!CodexTrust.recordsTrust(cwd: "/a", configRead: result), "\(result)") }
     }
 
     @Test func aLongProjectsTableIsReadToItsEnd() {

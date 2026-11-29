@@ -31,6 +31,8 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
 
+The bounded event queue (`AgentEventQueue`) and `BoundedWork` are shared with the Claude driver: `Sources/MCHost/Drive/AgentEventQueue.swift`.
+
 ## Decoding
 
 Every inbound line is untrusted.
@@ -318,25 +320,32 @@ again, so no API key and no `CODEX_HOME` reaches the child whatever the caller p
 
 ### Handshake
 
-`start()` runs these steps in order. Steps 1 to 5 must succeed; on any failure the process
+`start()` runs these steps in order. Step 1 is checked before the process is spawned: a
+spec that fails it spawns nothing. Steps 2 to 5 must succeed; on a failure there the process
 is stopped before `start()` throws.
 
 | # | Step | Fails with |
 |---|---|---|
-| 1 | The launch spec is checked before anything is sent: a model and an effort that pass `LaunchRecord.isSafeOption`, a working directory that is an absolute path without hidden characters, a resumed thread id that is a UUID, and no fork | `launchFailed`, `handshakeFailed("thread id")`, `unsupported("fork at launch")` |
+| 1 | The launch spec: a model and an effort that pass `LaunchRecord.isSafeOption`, a working directory that is an absolute path without hidden characters, a resumed thread id that is a UUID, and no fork | `launchFailed`, `handshakeFailed("thread id")`, `unsupported("fork at launch")` |
 | 2 | `initialize` (with `experimentalApi`), then `initialized`. `userAgent` must name Codex `0.172.x` | `versionUnsupported(found:supported:)` |
 | 3 | `account/read`. `account.type` must be `chatgpt`. No account emits `notice(.authRequired)` | `apiKeyInUse`; `handshakeFailed("not signed in")` |
-| 4 | `config/read`, only when the spec says the folder is trusted (see [Folder trust](#folder-trust)) | the process ending, or a timeout |
-| 5 | `thread/start`, or `thread/resume` for `.resume`, with `CodexLaunch.policy` for the mode and the trust, the spec's model and effort, and the `config` map | `handshakeFailed("unreadable thread")`, `("thread mismatch")`, `("sandbox is not read-only")` |
+| 4 | `config/read` with `includeLayers: true`, only when the spec says the folder is trusted (see [Folder trust](#folder-trust)) | the process ending, or a timeout |
+| 5 | `thread/start`, or `thread/resume` for `.resume`, with `CodexLaunch.policy` for the mode and the trust, the spec's model and effort, and the `config` map | `handshakeFailed("unreadable thread")`, `("thread mismatch")`, `("unexpected sandbox")` |
 | 6 | `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list` | nothing: each is optional |
 
 - A fork is not loaded at launch. The engine resumes the thread that `thread/fork` returns.
 - A resumed thread must come back under the id that was asked for.
-- In a folder that is not trusted, the thread's reply must report the `readOnly` sandbox, or
-  the session stops.
-- After step 6 the session emits `ready` and `metrics` (from the mapper's `threadOpened`),
-  then `catalog`, then `limits`. `ready.subscription` is `chatgpt`: nothing else of the
-  account is kept. Notifications that arrive during the handshake are emitted as they come.
+- The thread's reply must report the sandbox that was asked for: `readOnly` in a folder
+  that is not trusted and in plan mode, `workspaceWrite` otherwise. Any other one
+  (`dangerFullAccess`, say) stops the session.
+- The thread's reply is judged when its line is read (`threadLoaded`). `ready` and `metrics`
+  go out then, before anything the thread says next. A reply that is not accepted announces
+  nothing. `catalog` and `limits` follow after step 6.
+- `ready.mode` is the mode that really runs. In a folder that is not trusted, a spec that
+  asks for `acceptEdits` runs as `rules`, and one that asks for `bypass` is refused.
+- `ready.subscription` is `chatgpt`: nothing else of the account is kept.
+- Non-empty `extraDirectories` are not passed on (the wire subset has no parameter for
+  them). The session says so with `notice(.warning("codex-extra-directories-ignored"))`.
 - A read of step 6 that is refused leaves its part empty. After one that times out, or when
   the process is gone, the rest are not sent.
 - The process ending during the handshake fails `start()` with
@@ -361,12 +370,21 @@ readings:
   text as the caller read it: at most 1 MiB, a line scan for `[projects."<path>"]` tables
   (the form Codex writes), nothing inside a multi-line string, and any other spelling is
   not recognised. Nothing in `Sources/` calls these two yet.
-- `CodexTrust.recordsTrust(cwd:configRead:)` is true only when `config/read` holds a
-  `trusted` entry for the folder itself. This is what the session uses.
+- `CodexTrust.recordsTrust(cwd:configRead:)` is what the session uses. It reads a
+  `config/read` result with its layers, and is true only when all of these hold:
+  - the folder is a plain absolute path, written without a trailing slash;
+  - a layer of type `user` (the user's own `config.toml`) that is not disabled has a
+    `projects` entry whose key is byte-equal to the folder and says `trusted`. A project's
+    `.codex/config.toml`, session flags and every other layer never count, so a repository
+    cannot declare itself trusted;
+  - the merged `config.projects` has the same entry, so no layer overrides it;
+  - no other spelling of the folder (`/a/`, `//a`), in the merged table or a user layer,
+    says anything else. Another spelling can only veto.
 
-In both, a path must be absolute without `.` or `..` parts, paths are compared as written
-(the caller passes the real path), two spellings of one folder must agree, and anything
-unreadable is untrusted.
+`level` is not a gate for a writable load: it does not look at which layer an entry came
+from. In `level`, a path must be absolute without `.` or `..` parts, paths are compared as
+written (the caller passes the real path), two spellings of one folder must agree, and
+anything unreadable is untrusted.
 
 A session treats its folder as trusted only when both hold:
 
@@ -388,8 +406,9 @@ An untrusted session:
 
 - loads its thread `read-only` with `on-request`, and sends every turn with the `readOnly`
   sandbox and `on-request`, in every mode;
-- refuses to start in `bypass`, and `apply(.mode(.bypass))` throws
-  `refused("Codex does not trust this folder")`;
+- refuses to start in `bypass`, and starts as `rules` when asked for `acceptEdits`;
+- throws `refused("Codex does not trust this folder")` for `apply(.mode(.bypass))` and
+  `apply(.mode(.acceptEdits))`;
 - offers only `rules` and `plan` in its catalog.
 
 ### Turns
@@ -408,7 +427,8 @@ An untrusted session:
 - A message is at most 1 MiB of text and 64 mentions. An image mention becomes a
   `localImage` under the working directory: its path must be relative, without `.`, `..`
   or empty parts and without hidden characters. The path is not resolved; the engine checks
-  what a mention points at. Other mentions ride in the text.
+  what a mention points at. Other mentions ride in the text only; the first time that
+  happens the session emits `notice(.warning("codex-mentions-sent-as-text"))`.
 - `interrupt` writes `turn/interrupt` for the running turn, and does nothing when none runs.
 - `apply` changes the mode, the model or the effort for the next turn. A model or effort
   must pass `LaunchRecord.isSafeOption`.
@@ -444,12 +464,16 @@ request open.
   is not cleaned, stored or logged. Two questions under one id cannot be answered, only
   skipped.
 - If the write fails, the request is put back and emitted again as `approval`, so it can be
-  answered again. When its turn ended meanwhile, `approvalCancelled` is emitted instead.
-  Nothing is emitted when the process ended (its end withdrew everything) or when Codex
-  sent the same id again meanwhile (the new request stands).
-- The mapper's refusals (`takeReplies`) are written after every notification and request.
-  One that cannot be written is kept (at most 256) and tried again with a later line, but
-  not within one second of a failed write.
+  answered again. `approvalCancelled` is emitted instead when Codex closed the request
+  meanwhile (`serverRequest/resolved`), when its turn ended, or when 64 requests are open
+  already; in that last case Codex also gets a decline for it. Nothing is emitted when the
+  process ended (its end withdrew everything) or when Codex sent the same id again
+  meanwhile (the new request stands).
+- The mapper's refusals (`takeReplies`) are written from a task of their own, oldest first,
+  so a slow write never stops the reading. A write that fails while the process lives is
+  tried again after a pause (one second with the default timeouts), without waiting for
+  another line. A refusal the transport can never carry is dropped and counted in the log
+  (`refusal-dropped`). At most 256 wait: one more ends the session as unresponsive.
 
 ### Requests, deadlines and the end
 
@@ -459,17 +483,27 @@ request open.
   answer that arrives later is counted and dropped. At most 64 requests are open at once.
 - A JSON-RPC error throws `refused("rpc error <code>")`. Its message is never logged or
   passed on.
-- A write that fails throws `notRunning`, or `refused("line too long")` for a line the
-  transport cannot carry.
+- Every write is bounded in real time by `writeTimeout` (10 s by default), through
+  `BoundedWork.run(within:)`. A write that fails throws `notRunning`, or
+  `refused("line too long")` for a line the transport cannot carry. The first write that
+  does not return in time marks the input as stuck: the session emits
+  `notice(.warning("unresponsive"))`, fails every waiting call with `timedOut("write")`
+  and stops the process. Later writes fail at once with the same error.
+- A request's deadline is set, and watched, from before its write.
 - Before each line the session waits for room in `AgentEventQueue` (4 096 events). A
   consumer that does not read therefore stops the reading, and the transport's own bounds
   push back on the process.
-- `stop()` interrupts a running turn, waits at most 5 s for it to end, then stops the
-  transport with a 5 s grace. It is safe to call at any time and more than once. A consumer
-  that cancels the event stream stops the transport too.
+- `stop()` first lets the reading run free of the consumer (`drain`); from then on only
+  `turnEnded` and `exited` are still emitted. It sends `turn/interrupt` for a running turn
+  from a task of its own, and waits at most `stopWait` (5 s by default) for the turn to end,
+  on the injected clock and in real time. It then always stops the transport, with a 5 s
+  grace. It is safe to call at any time and more than once. A consumer that cancels the
+  event stream stops the session the same way, without the interrupt.
 - When the process ends, every waiting call throws `notRunning`, the mapper closes the
   turn and withdraws the open requests, and `exited` is the last event. Its stderr tail is
-  cleaned by `CodexShown.tail`. A stream that ends without `exited` counts as a crash.
+  cleaned by `CodexShown.tail`, and `AgentExit.lost` passes through unchanged. When the
+  stream ends without `exited`, the session asks the transport how the process ended
+  (`stop(grace: .zero)`) and reports that.
 - The log gets counts and Octopod's own words: never a line's text, an error's message, an
   answer or an account detail.
 

@@ -13,6 +13,8 @@ extension CodexSession {
     /// What app-server answers a `turn/steer` that finds no turn to steer.
     static let noActiveTurnCode = -32_600
     static let noActiveTurnText = "no active turn"
+    /// The modes a session in a folder that is not trusted can be in.
+    static let untrustedModes: Set<PermissionMode> = [.rules, .plan]
 
     // MARK: Messages
 
@@ -69,6 +71,11 @@ extension CodexSession {
             parts.append(.localImage(path: path))
         }
         guard !parts.isEmpty else { throw .refused("empty message") }
+        // Said once: a file, skill, agent or app the user named is sent only as the text names it.
+        if !warnedAboutMentions, input.mentions.contains(where: { $0.kind != .image }) {
+            warnedAboutMentions = true
+            publish([.notice(.warning(Self.mentionsAsTextWarning))])
+        }
         return parts
     }
 
@@ -104,12 +111,13 @@ extension CodexSession {
     // MARK: Settings
 
     /// Mode, model and effort are part of every `turn/start`: a change holds from the next
-    /// turn on. Bypass is refused in a folder that is not trusted (spec §7.3).
+    /// turn on. In a folder that is not trusted, the modes that write without asking
+    /// (`acceptEdits`, `bypass`) are refused (spec §7.3).
     public func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {
         try requireRunning()
         switch change {
         case .mode(let wanted):
-            guard wanted != .bypass || trusted else { throw .refused(Self.untrustedFolder) }
+            guard trusted || Self.untrustedModes.contains(wanted) else { throw .refused(Self.untrustedFolder) }
             mode = wanted
         case .model(let name):
             guard LaunchRecord.isSafeOption(name) else { throw .refused("unsafe model") }
@@ -167,13 +175,14 @@ extension CodexSession {
         let id = correlator.next()
         let deadline = clock().addingTimeInterval(Self.seconds(timeout ?? requestTimeout))
         guard correlator.open(id, name: method.name, deadline: deadline) else { return .failed(.refused("too many requests")) }
+        // Watched from before the write: the deadline covers the write too.
+        watch()
         do {
             try await write(.request(id: .number(id), method), name: method.name)
         } catch {
             correlator.discard(id)
             return .failed(error)
         }
-        watch()
         return await withCheckedContinuation { correlator.await(id, $0) }
     }
 
@@ -191,16 +200,35 @@ extension CodexSession {
         .refused("rpc error \(code)")
     }
 
-    /// Writes one line. A line the transport cannot carry is `refused`; any other failure
-    /// means the process is not there.
+    /// Writes one line, waiting at most `writeTimeout` of real time: a process that stopped
+    /// reading its input blocks the transport's write, and must not block the caller. A
+    /// line the transport cannot carry is `refused`, one that was not written in time is
+    /// `timedOut("write")` (it may still be written later), and any other failure means the
+    /// process is not there. The first write that times out ends the session
+    /// (`unresponsive`); after it no write is tried.
     func write(_ message: JSONRPCMessage, name: String) async throws(AgentFailure) {
+        guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = try Self.line(of: message)
-        do {
-            try await transport.write(line)
-        } catch {
+        let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
+            do throws(TransportFailure) {
+                try await transport.write(line)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        switch outcome {
+        case .finished(nil): return
+        case .finished(.lineTooLong?):
             note("write failed: \(name)")
-            if case .lineTooLong = error { throw .refused("line too long") }
+            throw .refused("line too long")
+        case .finished:
+            note("write failed: \(name)")
             throw .notRunning
+        case .late:
+            note("write timed out: \(name)")
+            unresponsive()
+            throw .timedOut(Self.writeStep)
         }
     }
 

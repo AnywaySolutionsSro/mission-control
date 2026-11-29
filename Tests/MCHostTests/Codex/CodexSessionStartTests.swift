@@ -73,6 +73,32 @@ import Testing
         #expect(!harness.log.lines.joined().contains("redacted"))
     }
 
+    /// `ready` goes out when the thread's reply is read, before anything the thread then says.
+    @Test func readyComesBeforeWhatTheThreadSaysNext() async throws {
+        let harness = try await H.started(folderTrusted: false)
+        _ = await harness.session.stop()
+        await harness.events.waitForEnd()
+        let events = harness.events.all
+        let ready = try #require(events.firstIndex { if case .ready = $0 { true } else { false } })
+        // The recorded handshake reports an MCP server starting right after `thread/started`.
+        let servers = try #require(events.firstIndex { if case .mcp = $0 { true } else { false } })
+        let catalog = try #require(events.firstIndex { if case .catalog = $0 { true } else { false } })
+        #expect(ready < servers); #expect(servers < catalog)
+    }
+
+    @Test func extraDirectoriesAreNotPassedOnAndTheSessionSaysSo() async throws {
+        let transport = ScriptedTransport(H.script(H.untrustedStart))
+        let session = CodexSession(
+            spec: H.spec(folderTrusted: false, extraDirectories: ["/tmp/octopod-scripted-extra"]), transport: transport,
+            clock: { CodexMapping.t0 }, log: { _ in })
+        let events = CodexEvents(session.events)
+        try await session.start()
+        await events.wait { !$0.filter { if case .notice = $0 { true } else { false } }.isEmpty }
+        #expect(events.notices == [.warning(CodexSession.extraDirectoriesWarning)])
+        #expect(!transport.written.map { ScriptMatcher.text($0) }.joined().contains("octopod-scripted-extra"))
+        _ = await session.stop()
+    }
+
     @Test func aSecondStartIsRefused() async throws {
         let harness = try await H.started()
         await #expect(throws: AgentFailure.refused("already started")) { try await harness.session.start() }
@@ -139,6 +165,8 @@ import Testing
         let (unsent, quiet) = await failure(conversation: .resume(id: "thr-1"))
         #expect(unsent == .handshakeFailed("thread id"))
         #expect(quiet.methods.isEmpty)
+        #expect(quiet.transport.inner.stopCalls == 0)
+        #expect(quiet.transport.inner.unmetExpectations == ["step 1: not reached"])
         let named = CodexStep.reply(["thread": ["id": "thr-1"], "model": "m", "sandbox": ["type": "readOnly"]])
         #expect(await failure(then: [CodexStep.expect("thread/start"), named]).0 == .handshakeFailed("unreadable thread"))
     }
@@ -147,7 +175,11 @@ import Testing
         let (thrown, harness) = await failure(conversation: .fork(id: H.thread, at: nil))
         #expect(thrown == .unsupported("fork at launch"))
         #expect(harness.methods.isEmpty)
-        #expect(harness.transport.inner.stopCalls == 1)
+        // Nothing was spawned, so there is nothing to stop; the stream still ends.
+        #expect(harness.transport.inner.stopCalls == 0)
+        await harness.events.waitForEnd()
+        #expect(harness.events.all == [.exited(CodexSession.lostExit)])
+        #expect(harness.log.lines.contains("codex session s1: launch refused: fork at launch"))
     }
 
     @Test func anUnsafeModelOrEffortIsNeverSent() async {
@@ -174,7 +206,8 @@ import Testing
             let session = CodexSession(spec: spec, transport: transport, clock: { CodexMapping.t0 }, log: { _ in })
             await #expect(throws: AgentFailure.launchFailed("working directory"), "\(folder)") { try await session.start() }
             #expect(transport.written.isEmpty)
-            #expect(transport.stopCalls == 1)
+            #expect(transport.stopCalls == 0)
+            #expect(transport.unmetExpectations.isEmpty)
         }
     }
 
@@ -260,16 +293,40 @@ import Testing
     }
 
     @Test func aFolderCodexDoesNotTrustIsLoadedReadOnlyWhateverTheSpecSays() async throws {
+        let own = [H.cwd: "trusted"]
+        var overridden = H.trustRead(own)
+        var shadowed = H.trustRead(own)
+        var unlayered = H.trustRead(own)
+        if case .object(var members) = overridden {
+            members["config"] = ["projects": [.init(H.cwd): ["trust_level": "untrusted"]]]
+            overridden = .object(members)
+        }
+        if case .object(var members) = shadowed {
+            members["config"] = ["projects": [.init(H.cwd): ["trust_level": "trusted"], .init(H.cwd + "/"): ["trust_level": "untrusted"]]]
+            shadowed = .object(members)
+        }
+        if case .object(var members) = unlayered {
+            members["layers"] = .null
+            unlayered = .object(members)
+        }
         let answers: [AgentScript.Step] = [
-            CodexStep.reply(["config": ["projects": .null]]),
-            CodexStep.reply(["config": ["projects": ["/tmp/octopod-scripted": ["trust_level": "untrusted"]]]]),
-            CodexStep.reply(["config": ["projects": ["/tmp/octopod": ["trust_level": "trusted"]]]]),
+            CodexStep.reply(["config": ["projects": .null], "layers": []]),
+            CodexStep.reply(H.trustRead([H.cwd: "untrusted"])),
+            CodexStep.reply(H.trustRead(["/tmp/octopod": "trusted"])),
             // A parent's entry is not the folder's own: Codex decides what a parent covers, not Octopod.
-            CodexStep.reply(["config": ["projects": ["/tmp": ["trust_level": "trusted"], "/": ["trust_level": "trusted"]]]]),
-            CodexStep.reply(["config": ["projects": [
-                "/tmp/octopod-scripted": ["trust_level": "trusted"], "/tmp/octopod-scripted/": ["trust_level": "untrusted"],
-            ]]]),
-            CodexStep.reply(["projects": ["/tmp/octopod-scripted": ["trust_level": "trusted"]]]),
+            CodexStep.reply(H.trustRead(["/tmp": "trusted", "/": "trusted"])),
+            // Another spelling of the folder is not its entry, and one that disagrees is a veto.
+            CodexStep.reply(H.trustRead([H.cwd + "/": "trusted"])),
+            CodexStep.reply(H.trustRead([H.cwd: "trusted", H.cwd + "/": "untrusted"])),
+            CodexStep.reply(shadowed),
+            // Only the user's own config counts: a repository cannot declare itself trusted.
+            CodexStep.reply(H.trustRead(own, layer: "project")),
+            CodexStep.reply(H.trustRead(own, layer: "sessionFlags")),
+            CodexStep.reply(H.trustRead(own, disabled: "untrusted project")),
+            CodexStep.reply(unlayered),
+            // A layer above the user's says otherwise.
+            CodexStep.reply(overridden),
+            CodexStep.reply(["projects": [.init(H.cwd): ["trust_level": "trusted"]]]),
             CodexStep.error(-32_601, "no such method"),
         ]
         for answer in answers {
@@ -293,6 +350,15 @@ import Testing
         #expect(!harness.methods.contains("config/read"))
         let load = try #require(harness.written.first { $0["method"] == "thread/start" })
         #expect(load["params"]?["sandbox"] == "read-only")
+        // `ready` names the mode that really runs: an untrusted folder accepts no edits by itself.
+        await harness.events.wait { $0.contains { if case .ready = $0 { true } else { false } } }
+        let modes = harness.events.all.compactMap { event -> PermissionMode? in
+            if case .ready(let ready) = event { ready.mode } else { nil }
+        }
+        #expect(modes == [.rules])
+        await #expect(throws: AgentFailure.refused("Codex does not trust this folder")) {
+            try await harness.session.apply(.mode(.acceptEdits))
+        }
         // The spec said so itself: there is nothing to warn about.
         _ = await harness.session.stop()
         await harness.events.waitForEnd()
@@ -314,10 +380,33 @@ import Testing
         for sandbox: JSONValue in [["type": "workspaceWrite"], ["type": "dangerFullAccess"], "readOnly", .null] {
             let reply = CodexStep.reply(["thread": ["id": .string(H.thread)], "model": "m", "sandbox": sandbox])
             let (thrown, harness) = await failure(then: [CodexStep.expect("thread/start"), reply])
-            #expect(thrown == .handshakeFailed("sandbox is not read-only"), "\(sandbox)")
+            #expect(thrown == .handshakeFailed("unexpected sandbox"), "\(sandbox)")
             #expect(harness.transport.inner.stopCalls == 1)
             await #expect(throws: AgentFailure.notRunning) { _ = try await harness.session.send(codexInput("edit")) }
+            // Nothing was announced for a thread that was not accepted.
+            await harness.events.waitForEnd()
+            #expect(!harness.events.all.contains { if case .ready = $0 { true } else { false } })
         }
+    }
+
+    /// A trusted folder's thread must report the sandbox its mode asked for, too.
+    @Test func aThreadWithAnotherSandboxThanItsModeStopsTheSession() async throws {
+        func load(_ sandbox: JSONValue, mode: PermissionMode) async -> AgentFailure? {
+            let reply = CodexStep.reply(["thread": ["id": .string(H.thread)], "model": "m", "sandbox": sandbox])
+            let steps = Array(AgentScript.fixture("codex/handshake-trusted").steps.prefix(8))
+                + [CodexStep.expect(mode == .plan ? "thread/start" : "thread/start"), reply] + AgentScript.fixture("codex/handshake-reads").steps
+            let harness = H.make([], then: steps, mode: mode)
+            do throws(AgentFailure) {
+                try await harness.session.start()
+                return nil
+            } catch { return error }
+        }
+        #expect(await load(["type": "dangerFullAccess"], mode: .rules) == .handshakeFailed("unexpected sandbox"))
+        #expect(await load(["type": "externalSandbox"], mode: .bypass) == .handshakeFailed("unexpected sandbox"))
+        #expect(await load(["type": "readOnly"], mode: .rules) == .handshakeFailed("unexpected sandbox"))
+        #expect(await load(["type": "workspaceWrite"], mode: .plan) == .handshakeFailed("unexpected sandbox"))
+        #expect(await load(["type": "workspaceWrite"], mode: .acceptEdits) == nil)
+        #expect(await load(["type": "readOnly"], mode: .plan) == nil)
     }
 
     // MARK: Failures on the way
@@ -345,11 +434,13 @@ import Testing
         // While Codex is asked about the folder's trust.
         let (asking, _) = await failure(keeping: 7, then: [.exit(1, stderr: "")], folderTrusted: true)
         #expect(asking == .handshakeFailed("process ended"))
-        // After the thread is loaded, during the optional reads: no `ready` is ever said.
+        // After the thread is loaded, during the optional reads: `ready` was said, and then the end.
         let (reading, harness) = await failure(keeping: 12, then: [CodexStep.expect("account/rateLimits/read"), .exit(0, stderr: "")])
         #expect(reading == .handshakeFailed("process ended"))
         await harness.events.waitForEnd()
-        #expect(!harness.events.all.contains { if case .ready = $0 { true } else { false } })
+        #expect(harness.events.all.contains { if case .ready = $0 { true } else { false } })
+        #expect(!harness.events.all.contains { if case .catalog = $0 { true } else { false } })
+        #expect(harness.events.all.last == .exited(ScriptedTransport.idleExit))
         #expect(harness.methods.last == "account/rateLimits/read")
     }
 
@@ -358,7 +449,7 @@ import Testing
         let (thrown, harness) = await failure(keeping: 12, then: [CodexStep.expect("account/rateLimits/read"), key])
         #expect(thrown == .apiKeyInUse)
         await harness.events.waitForEnd()
-        #expect(!harness.events.all.contains { if case .ready = $0 { true } else { false } })
+        #expect(!harness.events.all.contains { if case .catalog = $0 { true } else { false } })
         #expect(harness.methods.last == "account/rateLimits/read")
         await #expect(throws: AgentFailure.apiKeyInUse) { _ = try await harness.session.send(codexInput("hi")) }
     }

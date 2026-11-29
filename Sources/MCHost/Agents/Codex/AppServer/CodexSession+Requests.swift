@@ -26,7 +26,7 @@ extension CodexSession {
     /// The request stops being open before its answer is written, so Codex's
     /// `serverRequest/resolved` for it withdraws nothing. If the write then fails, the
     /// request is open again and is shown again (`approval`), or is withdrawn
-    /// (`approvalCancelled`) when its turn ended meanwhile: it is never lost.
+    /// (`approvalCancelled`) when it can no longer be answered: it is never lost unseen.
     public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
         try requireRunning()
         guard let open = mapper.open.first(where: { $0.key == id.raw }), let asked = shown[id.raw] else {
@@ -36,20 +36,31 @@ extension CodexSession {
         let result = try Self.reply(to: open.request, shown: asked, with: answer, live: live)
         _ = mapper.takeRequest(id)
         shown[id.raw] = nil
+        answering[id.raw] = false
         do {
             try await write(.result(id: open.id, result), name: "answer")
         } catch {
-            resurface(open, asked)
+            let closed = answering[id.raw] == true
+            answering[id.raw] = nil
+            resurface(open, asked, closed: closed)
             throw error
         }
+        answering[id.raw] = nil
         count("answered")
     }
 
-    /// Puts back a request whose answer was not written. Nothing is shown for a session
-    /// that ended (its end withdrew everything) or when Codex sent the id again meanwhile.
-    private func resurface(_ open: CodexEventMapper.OpenRequest, _ asked: ApprovalRequest) {
+    /// Puts back a request whose answer was not written.
+    /// - Nothing is shown for a session that ended (its end withdrew everything) or when
+    ///   Codex sent the id again meanwhile (the new request stands).
+    /// - It is withdrawn (`approvalCancelled`) when Codex closed it meanwhile or its turn ended.
+    /// - It is withdrawn and declined when as many requests are open as may be.
+    private func resurface(_ open: CodexEventMapper.OpenRequest, _ asked: ApprovalRequest, closed: Bool) {
         guard phase == .running, failure == nil, !mapper.open.contains(where: { $0.key == open.key }) else { return }
-        guard open.turnId == nil || open.turnId == mapper.activeTurnId else {
+        guard !closed, open.turnId == nil || open.turnId == mapper.activeTurnId else {
+            return publish([.approvalCancelled(asked.id)])
+        }
+        guard mapper.open.count < CodexEventMapper.maxOpenRequests else {
+            refuse([mapper.automaticReply(to: open.request, id: open.id)])
             return publish([.approvalCancelled(asked.id)])
         }
         mapper.open.append(open)
