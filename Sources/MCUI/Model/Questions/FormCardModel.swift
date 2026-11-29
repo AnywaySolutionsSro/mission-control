@@ -35,13 +35,12 @@ public struct FormCardModel: Equatable, Sendable {
         case unsupported
     }
 
-    public struct Field: Equatable, Sendable, Identifiable {
+    public struct Field: Equatable, Sendable {
         /// The server's key, which the answer is sent under.
         public let key: String
         public let label: String
         public let kind: Kind
         public let required: Bool
-        public var id: String { key }
     }
 
     /// What the user entered in one field.

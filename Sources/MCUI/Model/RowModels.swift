@@ -28,7 +28,7 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     /// Claude's `AskUserQuestion`: drawn as a question card, answered, never approved.
     public var question: QuestionCardModel?
     /// A plan or a form: approved on its own card only, where it is shown in full.
-    public var decidedOnItsCard = false
+    public let decidedOnItsCard: Bool
     let searchKey: String
 
     /// One-click approval outside the inbox is only offered when the whole command
