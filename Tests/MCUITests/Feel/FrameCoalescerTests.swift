@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import MCProtocol
+import SwiftUI
 import Testing
 @testable import MCUI
 
@@ -51,6 +53,31 @@ struct FrameCoalescerTests {
         // Held long after one: due at once.
         coalescer.push(grow("m1", 3), at: t0 + 5)
         #expect(coalescer.drain(at: t0 + 5).count == 1)
+    }
+
+    /// A wall clock can be set back. Nothing held waits more than a frame, and a hand-out
+    /// time that now lies in the future is not believed.
+    @Test func aClockThatMovesBackNeverStallsTheStream() throws {
+        var coalescer = FrameCoalescer<TimelineItem>()
+        let frame = coalescer.frame
+        var passed = [coalescer.passes(at: t0)]
+        // An hour back, right after a hand-out: the update passes, it is not held for an hour.
+        passed.append(coalescer.passes(at: t0 - 3_600))
+        #expect(passed == [true, true])
+        // Held after a hand-out that is now in the future: due within one frame of now.
+        _ = coalescer.flush(at: t0)
+        coalescer.push(grow("m1", 1), at: t0 - 7_200)
+        #expect(abs(try #require(coalescer.deadline).timeIntervalSince(t0 - 7_200) - frame) < 1e-5)
+        #expect(abs(try #require(coalescer.delay(at: t0 - 7_200)) - frame) < 1e-5)
+        // The clock moves back again while it is held: the frame is over, and the wait to
+        // schedule is still at most one frame.
+        #expect(try #require(coalescer.delay(at: t0 - 9_000)) == frame)
+        #expect(coalescer.drain(at: t0 - 9_000) == [grow("m1", 1)])
+        // Forward by a day while something is held: due at once.
+        coalescer.push(grow("m1", 2), at: t0)
+        #expect(coalescer.delay(at: t0 + 86_400) == 0)
+        #expect(coalescer.drain(at: t0 + 86_400).count == 1)
+        #expect(coalescer.delay(at: t0) == nil)
     }
 
     @Test func theFirstUpdateOfAFramePassesStraightThrough() {
@@ -242,12 +269,36 @@ struct TimelineFlowTests {
         #expect(L.text(of: "m-last", in: model) == "two")
     }
 
-    @Test func theWindowsClockTurnsTheGateOnAndTheFrameEndsByItself() async {
+    /// The model's clock is a wall clock. Set back in the middle of a stream, every update
+    /// still reaches the store within one frame of real time.
+    @Test func theStreamKeepsFlowingWhenTheClockMovesBack() {
+        let model = model(items: 10)
+        let store = model.timeline(for: L.sessionId)
+        send(model, [F.assistant("m-last", 0, "one")])
+        send(model, [F.assistant("m-last", 0, "two")])
+        frames.endFrame()
+        #expect(L.text(of: "m-last", in: model) == "two")
+        // An hour back. The next update is applied at once: the last hand-out is in the future.
+        clock.advance(-3_600)
+        let version = store.version
+        send(model, [F.assistant("m-last", 0, "three")])
+        #expect(store.version == version + 1)
+        // Back again while one is held: the hand-out is asked for within one frame.
+        send(model, [F.assistant("m-last", 0, "four")])
+        clock.advance(-3_600)
+        send(model, [F.assistant("m-last", 0, "five")])
+        #expect(frames.delays.allSatisfy { $0 >= 0 && $0 <= FeelBudget.frame.timeInterval })
+        #expect(frames.delays.count == 2)
+        frames.endFrame()
+        #expect(L.text(of: "m-last", in: model) == "five")
+        #expect(model.timelineFlow.coalescer.isEmpty)
+    }
+
+    @Test func theWindowTurnsTheGateOnAndTheFrameEndsByItself() async {
         let model = L.model(items: 10)
-        let ticking = Task { await model.runClock(interval: .seconds(3_600)) }
-        while !model.timelineFlow.isCoalescing { await Task.yield() }
-        ticking.cancel()
-        await ticking.value
+        #expect(!model.timelineFlow.isCoalescing)
+        model.coalesceTimelineFrames()
+        #expect(model.timelineFlow.isCoalescing)
         // The real scheduler: the held update is applied after the frame, with no help.
         // (The model's clock stands still, so the frame that loaded the conversation is open.)
         let version = model.timeline(for: L.sessionId).version
@@ -265,5 +316,15 @@ struct TimelineFlowTests {
         var ran = false
         await TimelineFlow.run(after: -1) { ran = true }.value
         #expect(ran)
+    }
+
+    /// The window is what turns the gate on: a root view that appears.
+    @Test func aRootViewThatAppearsTurnsTheGateOn() {
+        let model = L.model(items: 10)
+        let host = NSHostingView(rootView: RootView(model: model, terminalHost: nil))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 700), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        #expect(model.timelineFlow.isCoalescing)
     }
 }

@@ -136,35 +136,65 @@ struct TimelineMemoryTests {
     @Test func aReloadIsAskedOnlyOfAHostThatIsWatchingTheSession() {
         let model = model(items: 10)
         let before = sent.all.count
-        model.reloadTimeline(L.otherSessionId)
+        #expect(!model.reloadTimeline(L.otherSessionId))
         model.apply(ConnectionState.reconnecting(attempt: 1))
-        model.reloadTimeline(L.sessionId)
+        #expect(!model.reloadTimeline(L.sessionId))
         #expect(sent.all.count == before)
+        #expect(model.toast?.message == AppModel.reloadNeedsLinkMessage)
     }
 
-    @Test func aConversationOverItsByteBudgetLosesItsOldestRows() {
+    /// Without a connection "Show earlier" says so, and expects no answer: a later reset
+    /// opens the usual window.
+    @Test func showEarlierWithoutALinkSaysSoAndExpectsNothing() {
+        let model = model(items: 2_000)
+        let store = model.timeline(for: L.sessionId)
+        model.select(session: L.otherSessionId)
+        clock.advance(601)
+        model.tick()
+        model.select(session: L.sessionId)
+        model.apply(ConnectionState.reconnecting(attempt: 1))
+        model.dismissToast()
+        store.showEarlier()
+        #expect(model.toast?.message == AppModel.reloadNeedsLinkMessage)
+        #expect(!store.isReloadingEarlier)
+        #expect(store.windowSize == 200)
+        // A store no model owns has nobody to ask.
+        let lone = TimelineStore(sessionId: "s")
+        lone.merge((0..<300).map { F.user("u-\($0)", 0, "x") })
+        lone.keepLastWindow()
+        lone.showEarlier()
+        #expect(!lone.isReloadingEarlier)
+    }
+
+    @Test func aConversationOverItsByteBudgetSetsItsOldestRowsAside() {
         let store = TimelineStore(sessionId: "s")
         store.merge((0..<600).map { F.assistant("m-\($0)", TimeInterval($0), String(repeating: "x", count: 10_000)) })
         let each = TimelineMemory.messageBytes(String(repeating: "x", count: 10_000), isUser: false)
         #expect(store.footprint == 600 * each)
-        // Within budget: nothing goes.
+        // At its budget: nothing goes.
         store.shrink(toBytes: 600 * each)
         #expect(store.rowCount == 600)
-        store.shrink(toBytes: 400 * each + 1)
-        #expect(store.rowCount == 400)
-        #expect(store.rows.first?.id == "m-200")
-        #expect(store.footprint <= 400 * each + 1)
-        // Rows dropped for memory are gone, not set aside: nothing to show earlier beyond the window.
-        #expect(store.setAsideCount == 0)
-        #expect(store.hiddenCount == 200)
-        // The last window always stays, whatever the budget.
+        // One byte over: down to nine tenths, so the next rows do not shrink it again.
+        store.shrink(toBytes: 600 * each - 1)
+        #expect(store.rowCount == 539)
+        #expect(store.rows.first?.id == "m-61")
+        #expect(store.footprint <= Int(Double(600 * each - 1) * TimelineStore.shrinkTarget))
+        store.merge((600..<640).map { F.assistant("m-\($0)", TimeInterval($0), String(repeating: "x", count: 10_000)) })
+        store.shrink(toBytes: 600 * each - 1)
+        #expect(store.rowCount == 579)
+        // The rows are set aside, not lost: "Show earlier" counts them.
+        #expect(store.setAsideCount == 61)
+        #expect(store.hiddenCount == 61 + 379)
+        // The open window always stays, whatever the budget.
+        store.showEarlier()
+        #expect(store.windowSize == 400)
         store.shrink(toBytes: 0)
-        #expect(store.rowCount == TimelineStore.Limits.window)
-        store.keepLastWindow()
-        #expect(store.setAsideCount == 0)
-        // A late update of a dropped row is ignored.
+        #expect(store.rowCount == 400)
+        #expect(store.visibleRows.count == 400)
+        #expect(store.setAsideCount == 240)
+        // A late update of a row set aside is ignored.
         store.merge([F.assistant("m-0", 0, "late")])
-        #expect(store.rowCount == TimelineStore.Limits.window)
+        #expect(store.rowCount == 400)
     }
 
     @Test func theModelShrinksAnyConversationOverTheSessionBudget() {
@@ -172,11 +202,30 @@ struct TimelineMemoryTests {
         let store = model.timeline(for: L.sessionId)
         let big = String(repeating: "x", count: 60_000)
         let rows = FeelBudget.clientBytesPerSession / TimelineMemory.messageBytes(big, isUser: false) + 50
-        model.apply(.timeline(sessionId: L.sessionId, items: (0..<rows).map { F.assistant("big-\($0)", 0, big) }, reset: true))
+        let items = (0..<rows).map { F.assistant("big-\($0)", 0, big) }
+        model.apply(.timeline(sessionId: L.sessionId, items: items, reset: true))
         #expect(TimelineMemory.bytes(of: store) > FeelBudget.clientBytesPerSession)
         model.tick()
-        #expect(TimelineMemory.bytes(of: store) <= FeelBudget.clientBytesPerSession)
+        #expect(TimelineMemory.bytes(of: store) <= FeelBudget.clientBytesPerSession * 9 / 10)
         #expect(store.rowCount >= TimelineStore.Limits.window)
         #expect(store.visibleRows.last?.id == "big-\(rows - 1)")
+        let aside = store.setAsideCount
+        #expect(aside > 50)
+        // Under its budget now: the next tick takes nothing more.
+        model.tick()
+        #expect(store.setAsideCount == aside)
+        // "Show earlier" pages through the rows held, then brings the rest back from the host.
+        while store.rowCount > store.visibleRows.count { store.showEarlier() }
+        let before = sent.all.count
+        store.showEarlier()
+        #expect(sent.all.count == before + 1)
+        #expect(store.isReloadingEarlier)
+        let window = store.windowSize
+        model.apply(.timeline(sessionId: L.sessionId, items: items, reset: true))
+        #expect(store.windowSize == window + 200)
+        #expect(store.setAsideCount == 0)
+        // The rows just paged to stay, even over the budget.
+        model.tick()
+        #expect(store.visibleRows.count == rows)
     }
 }

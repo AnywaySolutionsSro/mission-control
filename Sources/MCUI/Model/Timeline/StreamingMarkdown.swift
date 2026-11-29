@@ -5,7 +5,7 @@ import Synchronization
 /// Renders a reply that grows, parsing only what can still change (spec §8a.2).
 ///
 /// Every `update` returns exactly what `MarkdownRenderer.render` returns for the same text.
-/// The blocks are kept in two parts: the closed ones, which more text can no longer change,
+/// The blocks are kept in two arrays: the closed ones, which more text can no longer change,
 /// and the open tail. While the text only grows, an update sanitizes and parses the tail
 /// alone, so its cost follows the open block, not the reply. Any other change (a rewritten
 /// reply) starts over.
@@ -21,12 +21,14 @@ import Synchronization
 /// escape introducer and no line break other than a line feed. Text with one is still
 /// rendered correctly, but nothing after the last closed block closes any more: each update
 /// then parses from there (bounded by `MarkdownRenderer.Limits.sourceBytes`). A source over
-/// that limit is rendered whole on every change.
+/// that limit is rendered whole; once the sanitizer cut it, text added to it is not rendered
+/// again, because nothing drawn can change.
 struct StreamingMarkdown {
-    /// Closed blocks, then the open tail.
-    private(set) var blocks: [MarkdownBlock] = []
-    /// How many of `blocks`, from the start, are closed.
-    private(set) var closedCount = 0
+    /// The blocks more text can no longer change. Only ever appended to between resets, so
+    /// a rendering that holds this array is not copied when the tail changes.
+    private(set) var closed: [MarkdownBlock] = []
+    /// The blocks after them: parsed again on every change.
+    private(set) var open: [MarkdownBlock] = []
     /// Changes whenever the closed blocks are thrown away; unique in the process. Two
     /// renderings with one generation share their closed blocks.
     private(set) var generation = StreamingMarkdown.nextGeneration()
@@ -34,6 +36,10 @@ struct StreamingMarkdown {
     private(set) var source = ""
     /// UTF-8 bytes of source the last update sanitized and parsed.
     private(set) var lastParsedBytes = 0
+
+    /// Closed blocks, then the open tail. Builds a new array: for tests and one-off use.
+    var blocks: [MarkdownBlock] { closed + open }
+    var closedCount: Int { closed.count }
 
     /// Where the open tail starts in `source`, in UTF-8 bytes.
     private var committed = 0
@@ -47,9 +53,13 @@ struct StreamingMarkdown {
     private var isCapped = false
     /// The source was past the size limit and rendered whole.
     private var isWhole = false
+    /// The whole source was cut by the sanitizer: text added to it changes nothing.
+    private var isCut = false
 
     private static let generations = Atomic<Int>(0)
-    private static let sentinel = "X"
+    /// Sanitized in front of a tail: a visible character, so the sanitizer keeps what
+    /// follows, and a line break, so the tail starts a line as it does in the source.
+    private static let sentinel = "X\n"
     private static let lineFeed = UInt8(ascii: "\n")
 
     static func nextGeneration() -> Int {
@@ -58,23 +68,31 @@ struct StreamingMarkdown {
 
     /// The blocks of `text`, and how many of them this update parsed.
     mutating func update(_ text: String) -> (blocks: [MarkdownBlock], reparsed: Int) {
-        guard text != source else { return (blocks, 0) }
-        guard text.utf8.count <= MarkdownRenderer.Limits.sourceBytes else { return renderWhole(text) }
-        if isWhole || !Self.extends(text, source) {
+        let reparsed = advance(to: text)
+        return (blocks, reparsed)
+    }
+
+    /// Moves on to `text` and returns how many blocks that parsed. `closed` and `open` are
+    /// then the blocks of `text`.
+    mutating func advance(to text: String) -> Int {
+        guard text != source else { return 0 }
+        let grows = Self.extends(text, source)
+        guard text.utf8.count <= MarkdownRenderer.Limits.sourceBytes else { return renderWhole(text, grows: grows) }
+        if isWhole || !grows {
             reset()
         }
         isPlain = isPlain && Self.isPlain(text, from: scanned)
         scanned = text.utf8.count
         source = text
-        guard !isCapped else { return (blocks, 0) }
+        guard !isCapped else { return 0 }
         return parseTail()
     }
 
     // MARK: Parsing
 
     private mutating func reset() {
-        blocks = []
-        closedCount = 0
+        closed = []
+        open = []
         generation = Self.nextGeneration()
         committed = 0
         weight = 0
@@ -82,34 +100,54 @@ struct StreamingMarkdown {
         isPlain = true
         isCapped = false
         isWhole = false
+        isCut = false
     }
 
-    /// A source past the limit is cut by the sanitizer, so no part of it is stable.
-    private mutating func renderWhole(_ text: String) -> (blocks: [MarkdownBlock], reparsed: Int) {
+    /// A source past the limit is cut by the sanitizer, so no part of it is known to be
+    /// stable and it is rendered whole. Once it was cut, text added to it cannot change
+    /// what is drawn (the sanitizer stops reading at the limit), as long as no escape
+    /// introducer could still reach back: then nothing is rendered again.
+    private mutating func renderWhole(_ text: String, grows: Bool) -> Int {
+        let wasPlain = grows && isPlain && Self.isPlain(text, from: scanned)
+        if isWhole, isCut, wasPlain {
+            scanned = text.utf8.count
+            source = text
+            return 0
+        }
         reset()
         isWhole = true
+        isPlain = Self.isPlain(text, from: 0)
+        scanned = text.utf8.count
         source = text
         lastParsedBytes = MarkdownRenderer.Limits.sourceBytes
-        blocks = MarkdownRenderer.render(text)
-        return (blocks, blocks.count)
+        isCut = Self.isCut(text)
+        open = MarkdownRenderer.render(text)
+        return open.count
     }
 
-    private mutating func parseTail() -> (blocks: [MarkdownBlock], reparsed: Int) {
+    /// True when the sanitizer cuts `text` at the renderer's limit.
+    static func isCut(_ text: String) -> Bool {
+        let limit = MarkdownRenderer.Limits.sourceBytes
+        return TextSanitizer.multiline(text, maxBytes: limit) != TextSanitizer.multiline(text, maxBytes: text.utf8.count)
+    }
+
+    private mutating func parseTail() -> Int {
         let tail = Self.suffix(of: source, from: committed)
         lastParsedBytes = tail.utf8.count
         let clean = Self.sanitized(tail, isStart: committed == 0)
         var parser = MarkdownBlockParser(
             lines: clean.text.split(separator: "\n", omittingEmptySubsequences: false), weight: weight)
-        let parsed = parser.parse()
-        blocks.replaceSubrange(closedCount..., with: parsed)
-        let closing = isPlain ? Self.closedPrefix(of: parsed, parser: parser) : (count: 0, resume: 0)
+        open = parser.parse()
+        let parsed = open.count
+        let closing = isPlain ? Self.closedPrefix(of: open, parser: parser) : (count: 0, resume: 0)
         if let offset = closing.count > 0 ? Self.offset(ofLine: closing.resume + clean.skippedLines, in: tail) : nil {
-            closedCount += closing.count
-            weight = parsed[..<closing.count].reduce(weight) { $0 + MarkdownBlockParser.weight(of: $1) }
+            weight = open[..<closing.count].reduce(weight) { $0 + MarkdownBlockParser.weight(of: $1) }
+            closed.append(contentsOf: open[..<closing.count])
+            open.removeFirst(closing.count)
             committed += offset
         }
-        isCapped = isPlain && parser.isTruncated && closedCount == blocks.count - 1
-        return (blocks, parsed.count)
+        isCapped = isPlain && parser.isTruncated && open.count == 1
+        return parsed
     }
 
     /// How many of `parsed`, from the start, more text can no longer change, and the line
@@ -130,12 +168,12 @@ struct StreamingMarkdown {
     // MARK: Text
 
     /// The tail as the renderer would see it inside the whole source: sanitized behind a
-    /// sentinel, so leading whitespace (a list's or a code line's indentation) is kept as
-    /// it is after a line break. At the start of the source the leading whitespace goes, as
+    /// sentinel (a character and a line break), so leading whitespace (a list's or a code
+    /// line's indentation) is kept as it is after a line break. At the start of the source the leading whitespace goes, as
     /// the sanitizer trims it; `skippedLines` counts the line breaks that went with it.
     static func sanitized(_ tail: String, isStart: Bool) -> (text: String, skippedLines: Int) {
         let clean = TextSanitizer.multiline(sentinel + tail, maxBytes: tail.utf8.count + sentinel.utf8.count)
-        var scalars = Substring(clean).unicodeScalars.dropFirst()
+        var scalars = Substring(clean).unicodeScalars.dropFirst(sentinel.unicodeScalars.count)
         var skipped = 0
         while isStart, let first = scalars.first, first == " " || first == "\n" || first == "\t" {
             skipped += first == "\n" ? 1 : 0

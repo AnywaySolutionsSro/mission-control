@@ -425,7 +425,6 @@ public final class AppModel {
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
-            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -704,11 +703,8 @@ public final class AppModel {
         trimTimelines()
     }
 
-    /// Advances `now` every `interval` until the task is cancelled. The window runs this, so
-    /// it also turns on the per-frame gate for timeline items: a model no window draws
-    /// applies every batch at once.
+    /// Advances `now` every `interval` until the task is cancelled.
     public func runClock(interval: Duration = .seconds(1)) async {
-        timelineFlow.isCoalescing = true
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }

@@ -63,6 +63,21 @@ struct StreamingWorkTests {
         #expect(TimelineRowView(row: user).agentName == "Claude")
     }
 
+    /// A bubble drawn again formats its date once.
+    @Test func aTooltipsDateIsFormattedOnce() {
+        let date = Date(timeIntervalSince1970: 1_800_000_123)
+        let text = BubbleText.timestamp(date)
+        #expect(text == date.formatted(date: .abbreviated, time: .shortened))
+        let held = BubbleText.timestampCount
+        #expect(BubbleText.timestamp(date) == text)
+        #expect(BubbleText.timestampCount == held)
+        // Bounded: full, it starts over.
+        for offset in 0...BubbleText.timestampsKept {
+            _ = BubbleText.timestamp(date.addingTimeInterval(TimeInterval(offset + 1)))
+        }
+        #expect(BubbleText.timestampCount <= BubbleText.timestampsKept)
+    }
+
     // MARK: Markdown
 
     /// The conversation's own path: a reply that grows is parsed from its last closed
@@ -80,6 +95,10 @@ struct StreamingWorkTests {
             #expect(rendering.closedCount == 4)
         }
         #expect(cache.rendering(for: text, row: "m-1").blocks == MarkdownRenderer.render(text))
+        // The closed blocks are one array, shared by every rendering: none was copied.
+        let last = cache.rendering(for: text + " and on", row: "m-1")
+        #expect(first.closed.withUnsafeBufferPointer { $0.baseAddress } == last.closed.withUnsafeBufferPointer { $0.baseAddress })
+        text += " and on"
         #expect(cache.count == 0)
         #expect(cache.streamCount == 1)
         // Two more rows push it out: its final blocks become a finished entry.
@@ -158,7 +177,9 @@ struct StreamingWorkTests {
         let generation = try #require(rendering.generation)
         #expect(MarkdownBlocksView.stamp(of: rendering, at: 3) == MarkdownBlockStamp(generation: generation, index: 3))
         #expect(MarkdownBlocksView.stamp(of: rendering, at: 4) == nil)
-        #expect(MarkdownBlocksView.stamp(of: MarkdownRendering(blocks: view.blocks, closedCount: 5), at: 0) == nil)
+        #expect(MarkdownBlocksView.stamp(of: MarkdownRendering(closed: view.blocks, open: [], generation: nil), at: 0) == nil)
+        #expect(rendering.count == 5 && rendering.closedCount == 4)
+        #expect((0..<5).map(rendering.block(at:)) == view.blocks)
         #expect(MarkdownBlocksView(blocks: [.rule]).rendering.generation == nil)
     }
 
@@ -318,6 +339,36 @@ struct NestedCallBoundTests {
         #expect(try task().children.count == limit - trimmed + 26)
         #expect(try task().hiddenChildren == trimmed)
         #expect(store.rowCount == 1)
+    }
+
+    /// Finished calls are forgotten before running ones, and a forgotten failure still counts.
+    @Test func runningCallsAreForgottenLastAndFailuresStayCounted() throws {
+        let limit = TimelineStore.Limits.childrenPerCall, trimmed = TimelineStore.Limits.childrenTrimmed
+        let store = TimelineStore(sessionId: "s")
+        func status(_ index: Int) -> ToolCall.Status {
+            index < 10 ? .running : (index < 13 ? .failed : .succeeded)
+        }
+        store.merge([F.tool("task", 0, Self.call("task", status: .running))])
+        store.merge((0..<limit).map { F.tool("c-\($0)", 1, Self.call("child-\($0)", parent: "task", status: status($0))) })
+        guard case .tools(_, let calls) = store.visibleRows.first else { throw Missing() }
+        let task = calls[0]
+        // The ten oldest still run: they stay. The fifty oldest finished ones went, three failed.
+        #expect(task.children.prefix(10).map(\.id) == (0..<10).map { "child-\($0)" })
+        #expect(task.children[10].id == "child-\(10 + trimmed)")
+        #expect(task.children.count == limit - trimmed)
+        #expect(task.hiddenChildren == trimmed && task.hiddenFailed == 3)
+        let summary = ToolStepsSummary(calls)
+        #expect(summary.failed == 3)
+        #expect(summary.isRunning)
+        #expect(summary.steps == limit + 1)
+        // A running call that stayed gets its result where it now is.
+        store.merge([F.tool("c-9", 2, Self.call("child-9", parent: "task", status: .failed))])
+        guard case .tools(_, let after) = store.visibleRows.first else { throw Missing() }
+        #expect(after[0].children[9].status == .failed)
+        #expect(ToolStepsSummary(after).failed == 4)
+        // The count of failures never exceeds the count forgotten.
+        #expect(ToolCallRow(Self.call("x"), hiddenChildren: 2, hiddenFailed: 9).hiddenFailed == 2)
+        #expect(ToolCallRow(Self.call("x"), hiddenChildren: 2, hiddenFailed: -1).hiddenFailed == 0)
     }
 
     struct Missing: Error {}

@@ -1,14 +1,31 @@
 import Foundation
 @testable import MCUI
 
-/// Timings for the feel budgets. Wall-clock numbers say as much about the machine as about
-/// the code, so every test that uses one multiplies its budget by `FeelBudget.headroom`,
-/// or compares two timings as a ratio; the counts in `StreamingWorkTests` carry the proof.
+/// Timings for the feel budgets (spec §8a.2: "main-thread cost per applied update").
+///
+/// The cost is measured as the CPU time of the calling thread (`CLOCK_THREAD_CPUTIME_ID`):
+/// what the work itself took. Time the thread spent waiting for a processor is not in it,
+/// so a busy machine does not make a run look slow, and no run has to be thrown away.
+/// Every test still multiplies its budget by `FeelBudget.headroom` (the gate's build is
+/// instrumented), and the counts in `StreamingWorkTests` carry the proof.
 struct PerfHarness {
-    /// Each of `runs` timings of `body`, in the order taken.
+    /// CPU time the calling thread has used so far.
+    static func threadTime() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
+    }
+
+    /// The CPU time `body` takes on this thread.
+    static func cost(_ body: () -> Void) -> Duration {
+        let start = threadTime()
+        body()
+        return threadTime() - start
+    }
+
+    /// Each of `runs` costs of `body`, in the order taken.
     static func timings(of runs: Int, _ body: () -> Void) -> [Duration] {
-        let clock = ContinuousClock()
-        return (0..<runs).map { _ in clock.measure(body) }
+        (0..<runs).map { _ in cost(body) }
     }
 
     static func median(of runs: Int = 20, _ body: () -> Void) -> Duration {
@@ -19,16 +36,14 @@ struct PerfHarness {
         timings(of: runs, body).max() ?? .zero
     }
 
-    /// The fastest of `runs`: other work on the machine only ever adds time, so the minimum
-    /// is the closest to what the work itself costs. For ratios.
+    /// The cheapest of `runs`, for ratios.
     static func fastest(of runs: Int = 20, _ body: () -> Void) -> Duration {
         timings(of: runs, body).min() ?? .zero
     }
 
-    /// How long each of `count` frames took; `body` gets the frame's number.
+    /// What each of `count` frames cost; `body` gets the frame's number.
     static func frames(_ count: Int, _ body: (Int) -> Void) -> [Duration] {
-        let clock = ContinuousClock()
-        return (0..<count).map { frame in clock.measure { body(frame) } }
+        (0..<count).map { frame in cost { body(frame) } }
     }
 }
 

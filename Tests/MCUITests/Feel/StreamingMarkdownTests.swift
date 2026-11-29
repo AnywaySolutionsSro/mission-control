@@ -190,6 +190,137 @@ struct StreamingMarkdownTests {
         #expect(streaming.closedCount == 1)
     }
 
+    // MARK: Generated documents
+
+    /// Lines a reply is made of, every block kind and the awkward ones among them.
+    static let fragments: [String] = [
+        "", "", "", "Plain prose that goes on for a while.", "more of the same paragraph", "# Heading", "## Sub ##", "####### seven",
+        "- item", "- item two", "  - nested", "    continued line", "* star", "+ plus", "1. one", "2) two", "10. ten", "-", "1.",
+        "> quote", ">> deeper", ">", "```", "```swift", "~~~", "````", "let a = 1", "    indented", "\ttabbed", "---", "***", "_ _ _",
+        "| a | b |", "|---|---|", "| 1 | 2 |", "a | b", "**bold** and `code` and [link](https://example.com)", "é\u{301}\u{301}\u{301}x",
+        "zero\u{200B}width", "\u{202E}rtl", "👩‍👩‍👧 family", "trailing spaces   ", "   leading spaces", "<b>html</b>", "\\# escaped",
+    ]
+
+    /// Fragments that take the incremental path away (escape introducers, other line breaks).
+    static let hostileFragments: [String] = [
+        "red \u{1B}[31mtext\u{1B}[0m", "title \u{1B}]0;x", "bell \u{07} here", "carriage\rreturn", "form\u{0C}feed", "next\u{85}line",
+        "separator\u{2028}here", "c1 \u{9B}31m", "nul\u{0}",
+    ]
+
+    struct Generator {
+        var seed: UInt64
+
+        mutating func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % bound
+        }
+
+        /// A document of `lines` lines; about one in `hostileEvery` is hostile (0: none).
+        mutating func document(lines: Int, hostileEvery: Int) -> String {
+            (0..<lines).map { _ in
+                if hostileEvery > 0, next(hostileEvery) == 0 {
+                    return StreamingMarkdownTests.hostileFragments[next(StreamingMarkdownTests.hostileFragments.count)]
+                }
+                return StreamingMarkdownTests.fragments[next(StreamingMarkdownTests.fragments.count)]
+            }.joined(separator: next(9) == 0 ? "\r\n" : "\n")
+        }
+    }
+
+    /// Streams `source` in chunks of 1 to `maxChunk` scalars and checks every step; returns
+    /// how many blocks were closed at the end.
+    static func stream(_ source: String, maxChunk: Int, generator: inout Generator, _ label: String) -> Int {
+        let scalars = Array(source.unicodeScalars)
+        var streaming = StreamingMarkdown()
+        var end = 0
+        while end < scalars.count {
+            end = min(scalars.count, end + 1 + generator.next(maxChunk))
+            var view = String.UnicodeScalarView()
+            view.append(contentsOf: scalars[..<end])
+            let prefix = String(view)
+            let blocks = streaming.update(prefix).blocks
+            if blocks != MD.render(prefix) {
+                Issue.record("\(label): differs at \(end) of \(scalars.count) scalars")
+                return -1
+            }
+        }
+        return streaming.closedCount
+    }
+
+    /// Documents made of ordinary Markdown lines: the same blocks as the whole renderer
+    /// at every step, and most of them closed by the end (the incremental path is in use).
+    @Test(arguments: 0..<40)
+    func generatedDocumentsStreamAsTheWholeRendererRenders(_ seed: Int) {
+        var generator = Generator(seed: UInt64(seed) &* 2_654_435_761 &+ 17)
+        let source = generator.document(lines: 60, hostileEvery: 0)
+        let closed = Self.stream(source, maxChunk: 40, generator: &generator, "seed \(seed)")
+        // Not every document closes blocks (one made a single open fence does not).
+        #expect(closed >= 0)
+        #expect(closed <= MD.render(source).count)
+    }
+
+    /// The same with hostile lines mixed in, one scalar at a time and in large chunks.
+    @Test(arguments: 0..<24)
+    func hostileStreamsRenderAsTheWholeRendererRenders(_ seed: Int) {
+        var generator = Generator(seed: UInt64(seed) &* 40_503 &+ 99)
+        let source = generator.document(lines: 40, hostileEvery: 6)
+        #expect(Self.stream(source, maxChunk: seed % 2 == 0 ? 1 : 200, generator: &generator, "seed \(seed)") >= 0)
+    }
+
+    /// Across the generated documents the incremental path does close blocks: the test
+    /// above is not passing because everything is parsed again each time.
+    @Test func generatedDocumentsCloseMostOfTheirBlocks() {
+        var closed = 0, total = 0
+        for seed in 0..<12 {
+            var generator = Generator(seed: UInt64(seed) &* 2_654_435_761 &+ 17)
+            let source = generator.document(lines: 60, hostileEvery: 0)
+            guard !source.contains("\r") else { continue }
+            closed += max(0, Self.stream(source, maxChunk: 40, generator: &generator, "seed \(seed)"))
+            total += MD.render(source).count
+        }
+        #expect(total > 50)
+        #expect(closed * 2 > total, "\(closed) of \(total) blocks closed")
+    }
+
+    /// A reply past the size limit in bytes (text in a script of three bytes a character):
+    /// once the sanitizer cut it, more text is not rendered again.
+    @Test func aCutSourceIsNotRenderedAgainAsItGrows() {
+        var streaming = StreamingMarkdown()
+        let paragraph = String(repeating: "漢字の段落", count: 40) + "\n\n"
+        var text = String(repeating: paragraph, count: 120)
+        #expect(text.utf8.count > MD.Limits.sourceBytes && text.unicodeScalars.count < 65_536)
+        let whole = streaming.update(text)
+        #expect(whole.blocks == MD.render(text) && whole.reparsed == whole.blocks.count)
+        for _ in 0..<5 {
+            text += paragraph
+            let more = streaming.update(text)
+            #expect(more.reparsed == 0)
+            #expect(more.blocks == MD.render(text))
+        }
+        // An escape introducer could reach back over what was drawn: rendered again.
+        text += "\u{1B}[0m"
+        let hostile = streaming.update(text)
+        #expect(hostile.reparsed == hostile.blocks.count && hostile.blocks == MD.render(text))
+        text += "more"
+        #expect(streaming.update(text).reparsed > 0)
+        // A rewritten reply of that size is rendered again, too.
+        let other = "# Other\n\n" + text
+        let rewritten = streaming.update(other)
+        #expect(rewritten.reparsed == rewritten.blocks.count && rewritten.blocks == MD.render(other))
+    }
+
+    /// Past the limit in bytes but not once sanitized (hidden characters): nothing was cut,
+    /// so more text does change what is drawn, and it is rendered.
+    @Test func aLongSourceThatIsNotCutKeepsRendering() {
+        var streaming = StreamingMarkdown()
+        var text = "start\n\n" + String(repeating: "\u{200B}", count: 30_000) + "end"
+        #expect(text.utf8.count > MD.Limits.sourceBytes)
+        #expect(!StreamingMarkdown.isCut(text))
+        #expect(streaming.update(text).blocks == MD.render(text))
+        text += " and more\n\nlast"
+        let more = streaming.update(text)
+        #expect(more.reparsed == 3 && more.blocks == MD.render(text))
+    }
+
     // MARK: The byte helpers
 
     @Test func extendsComparesBytes() {
@@ -228,5 +359,8 @@ struct StreamingMarkdownTests {
         #expect(start.text == "# T    x")
         #expect(start.skippedLines == 2)
         #expect(StreamingMarkdown.sanitized("", isStart: true).text.isEmpty)
+        // A tail that is all whitespace leaves nothing, and a mark at its start stays a mark.
+        #expect(StreamingMarkdown.sanitized("  \n ", isStart: false).text.isEmpty)
+        #expect(StreamingMarkdown.sanitized("\u{301}a", isStart: false).text == "\u{301}a")
     }
 }

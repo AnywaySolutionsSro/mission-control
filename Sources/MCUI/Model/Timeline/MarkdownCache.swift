@@ -4,22 +4,41 @@ import Synchronization
 
 /// Rendered Markdown and how much of it is settled: what a view needs to skip the blocks
 /// that cannot have changed.
+///
+/// The blocks come in two arrays, closed then open. While a reply grows, its renderings
+/// share the closed array, so nothing is copied for the blocks that did not change.
 public struct MarkdownRendering: Sendable {
-    public let blocks: [MarkdownBlock]
-    /// How many of `blocks`, from the start, are closed (more text cannot change them).
-    public let closedCount: Int
+    /// The blocks more text cannot change.
+    public let closed: [MarkdownBlock]
+    /// The blocks after them.
+    public let open: [MarkdownBlock]
     /// Two renderings with the same generation have the same closed blocks; nil when the
     /// rendering names none.
     public let generation: Int?
 
-    public init(blocks: [MarkdownBlock], closedCount: Int = 0, generation: Int? = nil) {
-        self.blocks = blocks
-        self.closedCount = closedCount
+    /// Finished text: nothing is named closed.
+    public init(blocks: [MarkdownBlock]) {
+        self.init(closed: [], open: blocks, generation: nil)
+    }
+
+    public init(closed: [MarkdownBlock], open: [MarkdownBlock], generation: Int?) {
+        self.closed = closed
+        self.open = open
         self.generation = generation
     }
 
     init(_ markdown: StreamingMarkdown) {
-        self.init(blocks: markdown.blocks, closedCount: markdown.closedCount, generation: markdown.generation)
+        self.init(closed: markdown.closed, open: markdown.open, generation: markdown.generation)
+    }
+
+    public var closedCount: Int { closed.count }
+    public var count: Int { closed.count + open.count }
+    /// Every block in order, as a new array.
+    public var blocks: [MarkdownBlock] { closed + open }
+
+    /// The block at `index` (0 ..< `count`).
+    public func block(at index: Int) -> MarkdownBlock {
+        index < closed.count ? closed[index] : open[index - closed.count]
     }
 }
 
@@ -92,7 +111,7 @@ public final class MarkdownCache: Sendable {
             guard var stream = streams.removeValue(forKey: id) else { return nil }
             clock += 1
             stream.used = clock
-            _ = stream.markdown.update(source)
+            _ = stream.markdown.advance(to: source)
             streams[id] = stream
             return MarkdownRendering(stream.markdown)
         }
@@ -153,7 +172,7 @@ public final class MarkdownCache: Sendable {
         let key = Self.key(source)
         if let cached = state.withLock({ $0.lookUp(key) }) { return MarkdownRendering(blocks: cached) }
         var markdown = StreamingMarkdown()
-        _ = markdown.update(source)
+        _ = markdown.advance(to: source)
         state.withLock { $0.hold(markdown, for: id, limits: limits) }
         return MarkdownRendering(markdown)
     }

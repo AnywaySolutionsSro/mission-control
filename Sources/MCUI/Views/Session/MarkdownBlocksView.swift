@@ -40,12 +40,15 @@ public struct MarkdownBlocksView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
-                MarkdownBlockView(block: block, pasteboard: pasteboard, stamp: Self.stamp(of: rendering, at: offset))
-                    .equatable()
-            }
+            ForEach(0..<rendering.count, id: \.self, content: block)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The view of the block at `offset`, compared before it is drawn again.
+    func block(_ offset: Int) -> EquatableView<MarkdownBlockView> {
+        MarkdownBlockView(block: rendering.block(at: offset), pasteboard: pasteboard, stamp: Self.stamp(of: rendering, at: offset))
+            .equatable()
     }
 
     /// Takes the implicit animation out of a transaction: streamed text is never animated

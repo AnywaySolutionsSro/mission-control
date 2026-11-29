@@ -11,6 +11,9 @@ import MCProtocol
 ///   later than its opening.
 /// - `passes` is the leading edge: with nothing held and no hand-out in the last frame, the
 ///   caller applies its update at once, and that counts as this frame's hand-out.
+/// - The clock may jump (a wall clock that is set). Nothing held ever waits more than one
+///   frame from when the frame opened, and a clock that moved back ends the frame: a
+///   hand-out time in the future is not believed.
 ///
 /// Pure: time comes in as an argument.
 struct FrameCoalescer<Update: Identifiable> {
@@ -18,8 +21,9 @@ struct FrameCoalescer<Update: Identifiable> {
     private let replaces: (Update, Update) -> Bool
     private var held: [Update] = []
     private var places: [Update.ID: Int] = [:]
-    /// When `drain` first returns what is held; nil with nothing held.
-    private(set) var deadline: Date?
+    /// When the open frame opened and when `drain` first returns what is held; nil with
+    /// nothing held.
+    private var open: (since: Date, deadline: Date)?
     private var lastHandOut: Date?
 
     /// `replaces(old, new)` says whether `new` may take `old`'s place (they share an id).
@@ -30,10 +34,19 @@ struct FrameCoalescer<Update: Identifiable> {
 
     var count: Int { held.count }
     var isEmpty: Bool { held.isEmpty }
+    /// When `drain` first returns what is held: at most one frame after the frame opened.
+    var deadline: Date? { open?.deadline }
+
+    /// How long from `now` until what is held is due: never negative, never over one frame.
+    func delay(at now: Date) -> TimeInterval? {
+        open.map { min(frame, max(0, $0.deadline.timeIntervalSince(now))) }
+    }
 
     mutating func push(_ update: Update, at now: Date) {
-        if held.isEmpty {
-            deadline = lastHandOut.map { max(now, $0.addingTimeInterval(frame)) } ?? now.addingTimeInterval(frame)
+        if open == nil {
+            let frameEnd = now.addingTimeInterval(frame)
+            let afterLast = lastHandOut.map { max(now, $0.addingTimeInterval(frame)) } ?? frameEnd
+            open = (now, min(afterLast, frameEnd))
         }
         if let place = places[update.id], replaces(held[place], update) {
             held[place] = update
@@ -43,9 +56,10 @@ struct FrameCoalescer<Update: Identifiable> {
         }
     }
 
-    /// Everything held, once the frame is over; nothing before.
+    /// Everything held, once the frame is over (or the clock moved back past its opening);
+    /// nothing before.
     mutating func drain(at now: Date) -> [Update] {
-        guard let deadline, now >= deadline else { return [] }
+        guard let open, now >= open.deadline || now < open.since else { return [] }
         return flush(at: now)
     }
 
@@ -54,16 +68,18 @@ struct FrameCoalescer<Update: Identifiable> {
         defer {
             held = []
             places = [:]
-            deadline = nil
+            open = nil
         }
         lastHandOut = now
         return held
     }
 
     /// True when an update arriving now needs no holding: nothing is held and the last
-    /// hand-out is at least a frame old. The caller applies it, which is this frame's hand-out.
+    /// hand-out is at least a frame old, or lies in the future (the clock moved back). The
+    /// caller applies it, which is this frame's hand-out.
     mutating func passes(at now: Date) -> Bool {
-        guard held.isEmpty, lastHandOut.map({ now.timeIntervalSince($0) >= frame }) ?? true else { return false }
+        let elapsed = lastHandOut.map(now.timeIntervalSince) ?? frame
+        guard held.isEmpty, elapsed >= frame || elapsed < 0 else { return false }
         lastHandOut = now
         return true
     }
@@ -74,8 +90,8 @@ struct FrameCoalescer<Update: Identifiable> {
 final class TimelineFlow {
     typealias Scheduler = @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void
 
-    /// Off until something draws the conversation (`AppModel.runClock`): a model nothing
-    /// draws applies every batch at once.
+    /// Off until a window draws the conversation (`AppModel.coalesceTimelineFrames`, called
+    /// by `RootView`): a model nothing draws applies every batch at once.
     var isCoalescing = false
     var coalescer = FrameCoalescer<TimelineItem>(replaces: TimelineFlow.replaces)
     /// A hand-out is scheduled for the end of the open frame.

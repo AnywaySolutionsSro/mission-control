@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 /// Bubble sizing, words and timestamps as plain values.
 enum BubbleText {
@@ -20,10 +21,26 @@ enum BubbleText {
         "\(agentName): \(text)"
     }
 
+    /// Formatted timestamps kept, so a bubble drawn again (a reply that streams) formats
+    /// its date once. Emptied when full.
+    static let timestampsKept = 512
+    private static let timestamps = Mutex<[Date: String]>([:])
+
     /// The hover tooltip: when the message was sent.
     static func timestamp(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .shortened)
+        timestamps.withLock { kept in
+            if let known = kept[date] { return known }
+            if kept.count >= timestampsKept {
+                kept = [:]
+            }
+            let text = date.formatted(date: .abbreviated, time: .shortened)
+            kept[date] = text
+            return text
+        }
     }
+
+    /// Timestamps kept now.
+    static var timestampCount: Int { timestamps.withLock(\.count) }
 }
 
 /// Places one subview at most `fraction` of the proposed width, on the speaker's side.

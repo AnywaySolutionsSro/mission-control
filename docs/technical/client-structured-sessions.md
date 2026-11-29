@@ -260,11 +260,13 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     children and counts the rest ("12 earlier steps"). A click on the count shows every
     child the store keeps, and "Show fewer" goes back.
   - The store keeps fewer than `TimelineStore.Limits.childrenPerCall` (250) children per
-    call. At 250, the oldest 50 are forgotten like trimmed rows and counted in
-    `ToolCallRow.hiddenChildren`. A late result for a forgotten child is ignored.
+    call. At 250, 50 are forgotten like trimmed rows: the oldest finished ones first, and
+    running ones only when there are not enough finished. They are counted in
+    `ToolCallRow.hiddenChildren`, and the failed ones among them in `hiddenFailed`. A late
+    result for a forgotten child is ignored.
   - Nested calls count as steps: `ToolCallRow.stepCount` is the call, its children and its
-    forgotten children. `ToolStepsSummary` (steps, running, failed, edits) and
-    `ToolText.stripLabel` count them.
+    forgotten children. `ToolStepsSummary` counts children in its steps, running, failed and
+    edits, and forgotten children in its steps and failed. `ToolText.stripLabel` counts them.
 - **Edited calls.** `ToolCall.userModified == true` shows "edited" on the capsule
   (`ToolCallRow.isEdited`).
 - **`lastBuiltRowIds`** lists the rows built anew in the last update, not taken from the row
@@ -281,8 +283,8 @@ reaching a store. Signpost names are static strings.
 ### One update per frame
 
 `AppModel.applyTimeline` (`Model/AppModel+Timeline.swift`) hands the watched store at most one
-batch per frame while `TimelineFlow.isCoalescing` is on. `AppModel.runClock` turns it on: the
-window runs that loop, so a model no window draws applies every batch at once.
+batch per frame while `TimelineFlow.isCoalescing` is on. `RootView` turns it on when it appears
+(`AppModel.coalesceTimelineFrames`). A model no window draws applies every batch at once.
 
 - `FrameCoalescer` (`Model/Timeline/FrameCoalescer.swift`) is the gate. It is a pure value;
   time is an argument. The frame is `FeelBudget.frame` (16.667 ms).
@@ -295,6 +297,10 @@ window runs that loop, so a model no window draws applies every batch at once.
   without the gate.
 - The model asks for one hand-out at the frame's end (`TimelineFlow.schedule`, one
   `Task.sleep`). It then applies everything held as one `merge`.
+- The model's clock is a wall clock and may be set. The wait is clamped to one frame
+  (`FrameCoalescer.delay`), the timer runs on real time, and a last hand-out that lies in the
+  future is ignored. So a clock that moves back never holds the stream for more than a frame.
+- `commitTimeline` is the one place that calls `dropStaleRewind` for a timeline batch.
 - A reset drops what is held, because it carries the whole conversation, and is applied at
   once.
 - `syncWatch` applies what is held before it leaves a session. Nothing received is dropped.
@@ -315,6 +321,8 @@ window runs that loop, so a model no window draws applies every batch at once.
   empties the cache when the bubble's content changes.
 - `SettledMentions` shows a reply's artifact chips for its text once the text has rested for
   300 ms. While the reply streams, the mentions are not searched on every update.
+- `BubbleText.timestamp` keeps up to 512 formatted tooltip dates, so a bubble drawn again
+  formats its date once.
 
 ### Markdown that grows
 
@@ -327,13 +335,15 @@ Its output is always the output of `MarkdownRenderer.render` for the same text.
   `MarkdownBlockParser.spans` gives the lines of each block. A list is closed when the next
   block starts before the last line. Any other block is closed when the line that ended it
   comes before the last line.
-- The tail is sanitized behind a one-character sentinel, so indentation after a line break
-  is kept as the whole text would keep it.
+- The tail is sanitized behind a sentinel (`"X\n"`: a visible character and a line break),
+  so the tail starts a line and its indentation is kept as the whole text would keep it.
 - Blocks close only while the text has no C0 or C1 control other than tab and line feed, and
   no U+2028 or U+2029 (`isPlain`). An escape introducer can still swallow what follows it,
   and other line breaks would break the mapping from sanitized lines to source bytes. Text
   with one is still rendered correctly, from its last closed block on every update.
-- A source over `MarkdownRenderer.Limits.sourceBytes` is rendered whole on every change.
+- A source over `MarkdownRenderer.Limits.sourceBytes` is rendered whole. Once the sanitizer
+  cut it (`isCut`), text added to it is not rendered again: the sanitizer stops reading at the
+  limit, so nothing drawn can change. An escape introducer in the text ends that shortcut.
 - At the block limit, with every block closed, nothing more is parsed.
 
 `MarkdownCache` (`Model/Timeline/MarkdownCache.swift`) has two bounded stores.
@@ -343,6 +353,9 @@ Its output is always the output of `MarkdownRenderer.render` for the same text.
 - **Rows being drawn**, by row id (`rendering(for:row:)`): one `StreamingMarkdown` for each of
   the 8 rows used last. A row not held is looked up as finished text first. When a row
   leaves, its final blocks become a finished entry. The states in between never do.
+
+`MarkdownRendering` carries the blocks as two arrays, `closed` and `open`. Renderings of one
+growing reply share the closed array, so an update copies no closed block.
 
 `MarkdownBlocksView` (`Views/Session/MarkdownBlocksView.swift`) draws each block as
 `MarkdownBlockView(…).equatable()`. A closed block carries a `MarkdownBlockStamp` (the
@@ -363,14 +376,18 @@ id, with `scrollTargetLayout`) keeps the row in view where it is.
 
 - A session neither shown nor watched for `FeelBudget.idleTimeline` (10 minutes) keeps its
   last 200 rows (`TimelineStore.keepLastWindow`). `lastId` stays, so reopening watches with
-  `after`. The rows set aside are counted in `hiddenCount`. "Show earlier" on them calls
-  `onReloadEarlier`: the model sends `watchTimeline(after: nil)`, and the reset that answers
-  opens the window 200 rows wider and leaves the scroll position alone.
+  `after`.
 - `TimelineMemory` (`Model/Timeline/TimelineMemory.swift`) estimates what a store holds: the
   UTF-8 bytes of every string, twice where a sanitized copy is kept, plus 256 bytes per row
-  and 512 per call. A store over `FeelBudget.clientBytesPerSession` (40 MiB) drops its oldest
-  rows (`shrink(toBytes:)`), but never its last 200. Those rows are gone, like rows past the
-  item cap.
+  and 512 per call. A store over `FeelBudget.clientBytesPerSession` (40 MiB) sets its oldest
+  rows aside until it is at 90% of the budget (`shrink(toBytes:)`, `shrinkTarget`), so it is
+  not shrunk again by every row. The rows of the open window, at least 200, always stay.
+- Rows set aside either way are counted in `setAsideCount` and `hiddenCount`. "Show earlier"
+  first pages through the rows held. Then it calls `onReloadEarlier`: the model sends
+  `watchTimeline(after: nil)`, and the reset that answers opens the window 200 rows wider
+  and leaves the scroll position alone.
+- Without a connection (or for a session not watched) `AppModel.reloadTimeline` shows the
+  toast "Earlier messages load when the Studio is connected." and the store expects no answer.
 
 ## Terminal hand-off
 

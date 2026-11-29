@@ -91,7 +91,7 @@ extension AppModel {
             return store
         }
         let store = TimelineStore(sessionId: id)
-        store.onReloadEarlier = { [weak self] in self?.reloadTimeline(id) }
+        store.onReloadEarlier = { [weak self] in self?.reloadTimeline(id) ?? false }
         timelines[id] = store
         while timelineOrder.count > Self.timelineCacheSize {
             let evicted = timelineOrder.removeFirst()
@@ -143,7 +143,7 @@ extension AppModel {
     /// Items for the watched session; anything else (a late answer for a session no longer
     /// watched) is dropped, it is fetched again with `after` on the next watch.
     ///
-    /// While the gate is on (`TimelineFlow.isCoalescing`), the store sees at most one batch
+    /// The window turns the gate on (`coalesceTimelineFrames`). While it is on, the store sees at most one batch
     /// per frame (spec §8a.2). A batch arriving a frame or more after the last one is applied
     /// at once. Later ones in the same frame are held, a newer item replacing a held one with
     /// its id, and applied together when the frame ends. A reset drops what is held (it
@@ -167,12 +167,20 @@ extension AppModel {
         scheduleTimelineFlush(at: now)
     }
 
-    /// Asks for one hand-out when the open frame ends, unless one is already asked for.
+    /// A window draws this model: from now on the watched conversation gets at most one
+    /// batch per frame. Without it (tests, a headless host) every batch is applied at once.
+    public func coalesceTimelineFrames() {
+        timelineFlow.isCoalescing = true
+    }
+
+    /// Asks for one hand-out when the open frame ends, unless one is already asked for. The
+    /// wait is never over one frame, whatever the model's clock does: the timer that ends
+    /// the frame runs on real time.
     private func scheduleTimelineFlush(at now: Date) {
         let flow = timelineFlow
-        guard !flow.isScheduled, let deadline = flow.coalescer.deadline else { return }
+        guard !flow.isScheduled, let delay = flow.coalescer.delay(at: now) else { return }
         flow.isScheduled = true
-        flow.schedule(deadline.timeIntervalSince(now)) { [weak self] in
+        flow.schedule(delay) { [weak self] in
             flow.isScheduled = false
             self?.flushTimeline()
         }
@@ -204,7 +212,8 @@ extension AppModel {
             }
             noteShown(items, in: sessionId, reset: reset)
         }
-        // A batch applied at the frame's end moves the conversation on like any other.
+        // Here and nowhere else: a batch applied at the frame's end moves the conversation on
+        // like one applied at once.
         dropStaleRewind()
     }
 
@@ -212,7 +221,7 @@ extension AppModel {
 
     /// Once per tick (spec §8a.2). A session neither shown nor watched for
     /// `FeelBudget.idleTimeline` keeps only its last window; any conversation over
-    /// `FeelBudget.clientBytesPerSession` loses its oldest rows.
+    /// `FeelBudget.clientBytesPerSession` has its oldest rows set aside.
     func trimTimelines() {
         let flow = timelineFlow
         let now = clock()
@@ -232,11 +241,18 @@ extension AppModel {
         }
     }
 
-    /// "Show earlier" on rows set aside while the session was idle: the host sends the
-    /// whole conversation again. Only for the watched session, while connected.
-    func reloadTimeline(_ sessionId: String) {
-        guard sessionId == watchedSessionId, connection == .connected else { return }
+    static let reloadNeedsLinkMessage = "Earlier messages load when the Studio is connected."
+
+    /// "Show earlier" on rows set aside: the host sends the whole conversation again. Only
+    /// for the watched session, while connected; otherwise it says why nothing loads, and
+    /// returns false.
+    func reloadTimeline(_ sessionId: String) -> Bool {
+        guard sessionId == watchedSessionId, connection == .connected else {
+            showToast(.info, Self.reloadNeedsLinkMessage)
+            return false
+        }
         onSend(.watchTimeline(sessionId: sessionId, after: nil))
+        return true
     }
 
     /// A conversation kept from the last time the host was reachable, shown while it is away

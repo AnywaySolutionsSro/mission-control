@@ -3,9 +3,9 @@ import MCProtocol
 import Testing
 @testable import MCUI
 
-/// Spec §8a.2 on the clock. The gate allows `FeelBudget.headroom` times each budget (R19):
-/// the counts in `StreamingWorkTests` and the ratios here are what cannot flake.
-/// Serialized, so the timings do not compete with one another.
+/// Spec §8a.2 on the clock: the main thread's own cost (`PerfHarness`, thread CPU time), so
+/// every run counts, the worst one included. The gate allows `FeelBudget.headroom` times
+/// each budget (R19). Serialized, so the timings do not compete with one another.
 @MainActor
 @Suite(.serialized)
 struct StreamingTimingTests {
@@ -22,10 +22,10 @@ struct StreamingTimingTests {
         let model = L.model(items: 5_000, streaming: "m-last")
         let cache = MarkdownCache()
         applyDelta(model, cache: cache)
-        let timings = PerfHarness.timings(of: 40) { applyDelta(model, cache: cache) }.sorted()
-        #expect(timings[20] <= FeelBudget.applyUpdateMedian * FeelBudget.headroom, "median \(timings[20])")
-        // The worst of forty, less the two that the machine most likely took.
-        #expect(timings[37] <= FeelBudget.applyUpdateWorst * FeelBudget.headroom, "worst \(timings[37])")
+        let median = PerfHarness.median { applyDelta(model, cache: cache) }
+        #expect(median <= FeelBudget.applyUpdateMedian * FeelBudget.headroom, "median \(median)")
+        let worst = PerfHarness.worst { applyDelta(model, cache: cache) }
+        #expect(worst <= FeelBudget.applyUpdateWorst * FeelBudget.headroom, "worst \(worst)")
     }
 
     @Test func costDoesNotGrowWithConversationLength() {
@@ -72,7 +72,11 @@ struct StreamingTimingTests {
         let version = store.version
         // 60 simulated frames. Each receives the deltas of 16.7 ms (33 characters, in three
         // messages) and applies them once, when the frame ends.
+        var work: [(updates: Int, rows: [String], parsed: Int, bytes: Int)] = []
+        var streaming = StreamingMarkdown()
+        _ = streaming.update(text)
         let timings = PerfHarness.frames(60) { frame in
+            let before = store.version
             for piece in 0..<3 {
                 let delta = L.delta(frame)
                 text += String(delta.dropFirst(piece * 11).prefix(11))
@@ -81,15 +85,20 @@ struct StreamingTimingTests {
             clock.advance(FeelBudget.frame.timeInterval)
             frames.endFrame()
             _ = cache.rendering(for: L.text(of: "m-last", in: model), row: "m-last")
+            let parsed = streaming.advance(to: L.text(of: "m-last", in: model))
+            work.append((store.version - before, store.lastBuiltRowIds, parsed, streaming.lastParsedBytes))
         }
-        // At most two store updates per frame: the one that passes, and the hand-out.
-        #expect(store.version - version <= 120)
+        #expect(store.version - version == 60)
         #expect(L.text(of: "m-last", in: model) == text)
         #expect(text.count == L.opening.count + 60 * 33)
-        let limit = FeelBudget.frame * FeelBudget.headroom
-        let average = timings.reduce(Duration.zero, +) / 60
-        #expect(average <= limit, "average frame \(average)")
-        #expect(timings.sorted()[57] <= limit * 2, "slow frame \(timings.sorted()[57])")
+        #expect(timings.max()! <= FeelBudget.frame * FeelBudget.headroom, "slowest frame \(timings.max()!)")
+        #expect(timings.filter { $0 > FeelBudget.frame * 2 * FeelBudget.headroom }.isEmpty)
+        // The same sixty frames as work, which no machine changes: one store update, one
+        // row built and one block parsed per frame, and no byte read outside the open
+        // paragraph (its 34 bytes at the start, and what streamed since).
+        #expect(work.allSatisfy { $0.updates == 1 && $0.rows == ["m-last"] && $0.parsed == 1 })
+        #expect(work.enumerated().allSatisfy { $1.bytes == 34 + 33 * ($0 + 1) })
+        #expect(work.count == 60)
     }
 
     @Test func theHeadroomIsFiveInTheGateAndOneWhenStrict() {
