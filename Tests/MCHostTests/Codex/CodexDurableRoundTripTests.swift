@@ -7,7 +7,7 @@ import Testing
 /// X5, end to end: a `CodexSession` over a real `BrokerTransport`, a real broker with its
 /// socket and journal on a temporary data root (`RoundTrip`), and a `/bin/sh` process that
 /// answers as an app-server does. The "app" quits and comes back twice.
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.realProcesses, .timeLimit(.minutes(3)))
 struct CodexDurableRoundTripTests {
     private typealias H = CodexHarness
     private typealias R = CodexRestore
@@ -142,7 +142,13 @@ struct CodexDurableRoundTripTests {
         #expect(try await first.send(codexInput("go", id: R.message)) == .startedTurn)
         #expect(await shown.wait { !$0.compactMap(\.codexApproval).isEmpty })
         let request = try #require(shown.approvals.first)
+        // A cut never passes the open request. Whether the place of rest before the turn
+        // was noted depends on which lines came after the handshake, so the first call may
+        // cut there; no place of rest lies beyond the request, so a second one cuts nothing.
+        _ = await first.checkpoint()
         #expect(!(await first.checkpoint()))
+        let kept = try #require(JournalReader.read(directory: h.folder, limits: .init()))
+        #expect(kept.records.contains { String(decoding: $0.line, as: UTF8.self).contains("requestApproval") })
         await first.detach()
         await shown.waitForEnd()
         #expect(!shown.all.contains { Self.isExit($0) || $0 == .approvalCancelled(request.id) })

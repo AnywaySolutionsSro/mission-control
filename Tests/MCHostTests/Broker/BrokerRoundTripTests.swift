@@ -97,7 +97,7 @@ struct RoundTrip {
     }
 }
 
-@Suite struct BrokerRoundTripTests {
+@Suite(.realProcesses) struct BrokerRoundTripTests {
     private static let crashed = AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "")
 
     private func line(_ text: String) -> Data { Data(text.utf8) }
