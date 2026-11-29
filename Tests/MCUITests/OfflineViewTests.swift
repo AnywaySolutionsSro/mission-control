@@ -11,7 +11,7 @@ import Testing
 struct OfflineViewTests {
     static let utc = TimeZone(identifier: "UTC")!
 
-    /// The typical model, reconnecting, with one verdict and one message queued.
+    /// The typical model, reconnecting, with one verdict queued and one message held.
     static func queued() -> AppModel {
         let model = Models.typical()
         model.apply(.reconnecting(attempt: 2))
@@ -85,7 +85,7 @@ struct OfflineViewTests {
         let model = Self.queued()
         let chip = QueuedActionChip(model: model, action: model.queuedActions[0])
         chip.cancel()
-        #expect(model.queuedActions.count == 1)
+        #expect(model.queuedActions.isEmpty)
         #expect(model.pending.contains { $0.id == Fixtures.id(1) })
     }
 }

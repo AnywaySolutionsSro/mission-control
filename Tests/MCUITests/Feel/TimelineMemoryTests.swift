@@ -127,9 +127,10 @@ struct TimelineMemoryTests {
         store.showEarlier()
         #expect(store.windowSize == 600)
         #expect(sent.all.count == before + 1)
-        // An ordinary reset goes back to the tail window, and never pulls a reader down.
+        // An ordinary reset (a resync after a drop) keeps a reader's window, and never pulls
+        // them down (N1).
         model.apply(.timeline(sessionId: L.sessionId, items: all, reset: true))
-        #expect(store.windowSize == 200)
+        #expect(store.windowSize == 600)
         #expect(!store.follower.isFollowing)
     }
 

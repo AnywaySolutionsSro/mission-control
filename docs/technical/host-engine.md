@@ -86,7 +86,7 @@ Four things call into the engine.
 | `Engine/HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
 | `Engine/SessionRegistry.swift` | The live drivers and their conversations |
 | `Engine/OrphanReaper.swift` | Killing the agents a dead host left behind |
-| `Engine/HostEngine+Compose.swift`, `ComposeState.swift` | `sendText`, `cancelInput`, `interrupt`, input states |
+| `Engine/HostEngine+Compose.swift`, `ComposeState.swift`, `RecentInputs.swift` | `sendText`, `cancelInput`, `interrupt`, input states |
 | `Engine/HostEngine+Commands.swift`, `SessionExport.swift` | `runCommand`, `searchFiles`, export, added folders, Codex forks |
 | `Engine/HostEngine+Modes.swift` | `setSessionMode` |
 | `Engine/HostEngine+Catalog.swift` | Each session's `sessionCatalog` |

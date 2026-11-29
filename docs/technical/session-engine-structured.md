@@ -1690,7 +1690,8 @@ The client messages of a structured session reach its driver through these files
 
 | File | What it holds |
 |---|---|
-| `ComposeState.swift` | `ComposeState`: tracked messages by `clientId`, catalogs, MCP servers, searches per client, added folders, forks |
+| `ComposeState.swift` | `ComposeState`: tracked messages (`inputs`), catalogs, MCP servers, searches per client, added folders, forks |
+| `RecentInputs.swift` | `RecentInputs`: the messages tracked by `clientId`, the connection each answers, and what a repeat gets |
 | `HostEngine+Compose.swift` | `sendText`, `cancelInput`, `interruptSession`, mention checks, `inputStateArrived` |
 | `HostEngine+Commands.swift` | `runCommand`, `searchFiles`, the host's own commands (export, add a folder, a Codex fork) |
 | `HostEngine+Modes.swift` | `setSessionMode`, `modeStatement` |
@@ -1704,23 +1705,29 @@ The client messages of a structured session reach its driver through these files
 
 1. The text is normalised (`normalizeLineBreaks`), capped at `HostEngine.maxTextBytes` ("text too long") and refused with control characters ("invalid characters").
 2. Mentions (`checkedMentions`): only known kinds (`[Mention].known`), at most 64, names up to 256 bytes without control characters, paths up to 4 096 bytes. A path is relative (`ClaudeReplies.isRelativePath`: no `..`, `.`, empty part or hidden character), except an image of the session's upload folder, named by its absolute path (`isUpload`: a file directly in `<root>/attachments/<sessionId>/`). Anything else is "invalid mention".
-3. A blank message without mentions is "empty message". A session open in a terminal answers "this conversation is open in a terminal".
-4. A `clientId` the engine already tracks is acknowledged with its last known `inputState` and not sent again. The same id for another session is "invalid message".
-5. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
-6. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
+3. A blank message without mentions is "empty message".
+4. A `clientId` the engine already tracks is a repeat (a client resending after its link dropped, spec §7a row 3). It is never sent again, whatever became of the session since (`RecentInputs.repeatAnswer`):
+   - a known state is answered with that `inputState`;
+   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeater`);
+   - a send whose write timed out is acknowledged as `queued`;
+   - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
+   A repeat from a connection makes that connection the message's: the agent's later word about it goes there.
+5. Then the session: a store failure, an unknown session, or a session open in a terminal ("this conversation is open in a terminal") refuses it.
+6. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
+7. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
 
 A failed send:
 
 - `timedOut` may still have landed: the answer is the error `HostEngine.mayNotHaveBeenSent` and no state, so nothing invites a blind resend. A repeat of the id is acknowledged as `queued`.
 - Any other failure answers `inputState(.dropped)` and an error. A driver's refusal "Use the command palette for /x" (a typed palette-only command) is passed on as that hint (`paletteHint`); every other failure says `AgentFailure.message`.
 
-A message without a `clientId` (an older client) gets no `inputState`.
+Every refusal of a message with a `clientId` before it reached an agent (steps 1–3 and 5) is answered `inputState(.dropped)` first, then the error, so the client's chip never waits for a word that will not come. The session id is echoed back only when it is 1–128 bytes; otherwise the error goes alone. A refused message is not tracked: the same id may be sent again. A message without a `clientId` (an older client) gets no `inputState`.
 
-`ComposeState` keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
+`RecentInputs` keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
 
 ### Input states, taking back and interrupting
 
-- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, and to no other (`inputStateArrived`).
+- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it last, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
 - `interrupt` calls `AgentSession.interrupt` on the live agent. A session without one has nothing to interrupt; nothing is started for it.
 

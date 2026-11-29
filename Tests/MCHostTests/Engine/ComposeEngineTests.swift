@@ -74,7 +74,9 @@ import Testing
         #expect(await send(h, id, "once", clientId: clientId) == [.inputState(sessionId: id, clientId: clientId, state: .delivered)])
         #expect(drivers.launched[0].calls.inputs.map(\.text) == ["fix the bug", "once"])
         // The same id for another session is not a resend.
-        #expect(await send(h, other, "once", clientId: clientId) == [.error("invalid message")])
+        #expect(await send(h, other, "once", clientId: clientId) == [
+            .inputState(sessionId: other, clientId: clientId, state: .dropped), .error("invalid message"),
+        ])
         #expect(drivers.launched[1].calls.inputs.isEmpty)
     }
 
@@ -92,12 +94,12 @@ import Testing
         defer { h.cleanup() }
         let id = try await h.start()
         let over = String(repeating: "t", count: HostEngine.maxTextBytes + 1)
-        #expect(await send(h, id, over) == [.error("text too long")])
+        #expect(await send(h, id, over, clientId: nil) == [.error("text too long")])
         for text in ["hi\u{0}", "\u{1B}[2J", "x\u{90}y", "a\u{7F} b"] {
-            #expect(await send(h, id, text) == [.error("invalid characters")])
+            #expect(await send(h, id, text, clientId: nil) == [.error("invalid characters")])
         }
-        #expect(await send(h, id, " \n\t ") == [.error("empty message")])
-        #expect(await send(h, "nope", "hello") == [.error("unknown session")])
+        #expect(await send(h, id, " \n\t ", clientId: nil) == [.error("empty message")])
+        #expect(await send(h, "nope", "hello", clientId: nil) == [.error("unknown session")])
         #expect(drivers.last?.calls.inputs.isEmpty == true)
         // Line breaks are normalised first, and the cap counts the normalised text.
         let fits = String(repeating: "x\r\n", count: HostEngine.maxTextBytes / 2)
@@ -117,10 +119,10 @@ import Testing
             [Mention(kind: .file, name: "a", path: "a/./b")], [Mention(kind: .image, name: "a", path: "/tmp/shot.png")],
         ]
         for mentions in refused {
-            #expect(await send(h, id, "look", mentions: mentions) == [.error("invalid mention")])
+            #expect(await send(h, id, "look", clientId: nil, mentions: mentions) == [.error("invalid mention")])
         }
         let many = (0...HostEngine.maxMentions).map { Mention(kind: .agent, name: "a\($0)", path: nil) }
-        #expect(await send(h, id, "look", mentions: many) == [.error("too many mentions")])
+        #expect(await send(h, id, "look", clientId: nil, mentions: many) == [.error("too many mentions")])
         #expect(drivers.last?.calls.inputs.isEmpty == true)
         // An upload of this session is named by its host path; unknown kinds are dropped.
         let upload = h.paths.root.appendingPathComponent("attachments/\(id)/shot-0a1b2c3d.png").path
@@ -131,10 +133,10 @@ import Testing
         _ = await send(h, id, "", mentions: mentions)
         #expect(drivers.last?.calls.inputs.last?.mentions == Array(mentions.prefix(3)))
         let long = Mention(kind: .file, name: "a", path: String(repeating: "a/", count: 2_100))
-        #expect(await send(h, id, "look", mentions: [long]) == [.error("invalid mention")])
+        #expect(await send(h, id, "look", clientId: nil, mentions: [long]) == [.error("invalid mention")])
         // Another session's upload, or one in a folder below, is not this session's.
         for path in [h.paths.root.appendingPathComponent("attachments/other/shot.png").path, upload + "/x", upload.replacingOccurrences(of: "shot", with: "../shot")] {
-            #expect(await send(h, id, "look", mentions: [Mention(kind: .image, name: "s", path: path)]) == [.error("invalid mention")])
+            #expect(await send(h, id, "look", clientId: nil, mentions: [Mention(kind: .image, name: "s", path: path)]) == [.error("invalid mention")])
         }
     }
 
@@ -203,7 +205,7 @@ import Testing
         defer { h.cleanup() }
         let id = try await h.start()
         try h.store.rawDatabase.execute("DROP TABLE sessions")
-        #expect(await send(h, id, "hello") == [.error("store failure")])
+        #expect(await send(h, id, "hello", clientId: nil) == [.error("store failure")])
     }
 
     // MARK: Taking a message back
@@ -286,31 +288,5 @@ import Testing
         #expect(await h.engine.handle(.interrupt(sessionId: id)).isEmpty)
         #expect(drivers.launched.count == 1)
         #expect(await h.engine.handle(.interrupt(sessionId: "nope")) == [.error("unknown session")])
-    }
-
-    // MARK: Tracking
-
-    @Test func trackingIsBoundedAndKeepsTheNewest() {
-        var state = ComposeState()
-        let ids = (0..<(ComposeState.maxTracked * 3)).map { _ in UUID() }
-        for id in ids { state.track(id, sessionId: "s", client: nil) }
-        #expect(state.sent.count <= ComposeState.maxTracked)
-        #expect(state.sent[ids.last!] != nil)
-        #expect(state.sent[ids.first!] == nil)
-        state.track(ids.last!, sessionId: "other", client: nil)
-        #expect(state.sent[ids.last!]?.sessionId == "s")
-        // A final state stays final.
-        state.note(ids.last!, .delivered)
-        state.note(ids.last!, .queued)
-        #expect(state.sent[ids.last!]?.state == .delivered)
-        state.note(ids.last!, .dropped)
-        state.note(ids.last!, .delivered)
-        #expect(state.sent[ids.last!]?.state == .dropped)
-        state.note(UUID(), .dropped)
-        // Without a word on a message, the caller's own answer stands.
-        #expect(state.state(of: UUID(), or: .queued) == .queued)
-        #expect(state.state(of: ids.last!, or: .queued) == .dropped)
-        #expect(state.settled(ids.last!) == .dropped)
-        #expect(state.settled(UUID()) == .delivered)
     }
 }

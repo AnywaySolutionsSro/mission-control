@@ -27,7 +27,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom. It
 Escape in the composer closes what is open; otherwise it interrupts a working agent; otherwise it does nothing, and the keyboard stays. Escape twice within half a second, with the agent idle and the composer empty, asks to rewind the conversation to your last message: ↑ and ↓ pick an earlier or later message, Return confirms, Escape cancels, and typing closes the question. Tab never leaves the composer.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
-- Your message appears at the bottom of the conversation the moment you press Return. While the agent works, its new replies appear above your message until the host confirms it; then your message takes its place in the conversation. Until then it is dimmed, with one line saying what became of it. Two exceptions: while the connection is coming back, the message waits with the other queued actions and appears when it is sent; and while the conversation is still loading, it appears together with the conversation. The line under it says:
+- Your message appears at the bottom of the conversation the moment you press Return. While the agent works, its new replies appear above your message until the host confirms it; then your message takes its place in the conversation. Until then it is dimmed, with one line saying what became of it. Two exceptions: while the connection is coming back, the message waits above the composer (see [While the Studio is out of reach](#while-the-studio-is-out-of-reach)) and appears when it is sent; and while the conversation is still loading, it appears together with the conversation. The line under it says:
 
 | The line says | What it means | What you can do |
 |---|---|---|
@@ -63,7 +63,18 @@ A message whose first word is a command only the palette runs (for example `/mcp
 - Switching Claude into **Allow everything** restarts its agent once, on the same conversation.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
-The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.
+The composer reads **Disconnected** only when the connection has failed for good (for example **Update Octopod on this Mac**), and **Session ended** for an ended session. While the link is only coming back, you keep typing and sending.
+
+### While the Studio is out of reach
+
+When the laptop loses the Studio (the lid closes, Wi-Fi changes, the network drops):
+
+- Nothing shows for the first second. If the link is still down after that, a small **Reconnecting…** chip appears at the top of the window. It goes away by itself when the Studio is back. Nothing else moves, and where you are typing and reading stays put.
+- You keep typing. Return still sends: the message waits above the composer with **Waiting for the Studio** and a **Cancel** button. **Cancel** puts its text back into the composer.
+- When the Studio is back, your waiting messages go in the order you sent them, after any approvals you gave meanwhile. A message you sent just before the link dropped, which the Studio never confirmed, goes again; the Studio takes each message only once, so nothing is typed twice. A Studio that doesn't confirm messages is never sent one twice: that message shows **Not confirmed** instead.
+- At most 50 messages can wait. The next one is refused with "Too many messages are waiting for the Studio", and stays in the composer.
+- Waiting messages don't expire. A message for a session that ended meanwhile is not sent, and a note says so.
+- The conversation catches up with what you missed: no message is lost or shown twice. If you were reading further up, you stay there.
 
 ![The composer](../../Tests/MCUITests/__Snapshots__/ComposerSnapshotTests/multiLineDraftWithModelAndContext.composer-multiline-light.png)
 

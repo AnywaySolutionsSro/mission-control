@@ -257,8 +257,8 @@ extension AppModel {
     // MARK: Sessions
 
 
-    /// Sends `text` to the session, or queues it while the link comes back. False when
-    /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
+    /// Sends `text` to the session, or holds it while the link comes back. False when
+    /// nothing went (a failed link, blank text, a gone session, too many held messages): the
     /// caller keeps the text.
     @discardableResult
     public func sendText(sessionId: String, text: String, mentions: [Mention] = []) -> Bool {
