@@ -114,6 +114,9 @@ public struct ToolCall: Codable, Sendable, Hashable {
     /// had no newline, was not cut and holds no `$'…'` quoting). `nil` when it did not, for
     /// every other tool, and from an older host: then `summary` may be only part of it.
     public let summaryIsWhole: Bool?
+    /// A subagent call: the tokens its subagent used, as last reported (`TokenCount`). `nil`
+    /// for every other tool, when the agent did not say, and from an older host.
+    public let tokens: Int?
 
     public init(
         toolUseId: String,
@@ -128,7 +131,8 @@ public struct ToolCall: Codable, Sendable, Hashable {
         question: QuestionPrompt? = nil,
         parentToolUseId: String? = nil,
         userModified: Bool? = nil,
-        summaryIsWhole: Bool? = nil
+        summaryIsWhole: Bool? = nil,
+        tokens: Int? = nil
     ) {
         self.toolUseId = toolUseId
         self.name = name
@@ -143,15 +147,17 @@ public struct ToolCall: Codable, Sendable, Hashable {
         self.parentToolUseId = parentToolUseId
         self.userModified = userModified
         self.summaryIsWhole = summaryIsWhole
+        self.tokens = TokenCount.valid(tokens)
     }
 
     private enum CodingKeys: String, CodingKey {
         case toolUseId, name, summary, detail, status, durationMs, filePath, linesAdded, linesRemoved, question
-        case parentToolUseId, userModified, summaryIsWhole
+        case parentToolUseId, userModified, summaryIsWhole, tokens
     }
 
     /// The fields an older host also sent decode as before; a `question` that does not
-    /// decode reads as none, and so do `parentToolUseId` and `userModified`.
+    /// decode reads as none, and so do `parentToolUseId`, `userModified` and `tokens` (also
+    /// when out of bounds).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         toolUseId = try container.decode(String.self, forKey: .toolUseId)
@@ -167,6 +173,7 @@ public struct ToolCall: Codable, Sendable, Hashable {
         parentToolUseId = (try? container.decodeIfPresent(String.self, forKey: .parentToolUseId)) ?? nil
         userModified = (try? container.decodeIfPresent(Bool.self, forKey: .userModified)) ?? nil
         summaryIsWhole = (try? container.decodeIfPresent(Bool.self, forKey: .summaryIsWhole)) ?? nil
+        tokens = TokenCount.valid((try? container.decodeIfPresent(Int.self, forKey: .tokens)) ?? nil)
     }
 }
 

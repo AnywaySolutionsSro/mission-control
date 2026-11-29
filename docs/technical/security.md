@@ -61,6 +61,7 @@ Each of these is true of the code today. A change that breaks one is a security 
 - A question is answered, never approved. The phone never answers one.
 - `HostEngine.handle` calls `presenceRefusal` before anything else.
 - The supervisor never decides. `propose_decision_review` returns a request's id, a suggestion and a reason; the client draws its own record in the Inbox's `DecisionCard`, and only the user's click on it calls `AppModel.decide`. The tool refuses to suggest `allow` unless `DecisionReviewTools.mayAllow` holds: pending, `ruleReason == HostEngine.undecidedReason`, not secret-related, not truncated, and no question, plan or form. See [supervisor.md](supervisor.md#decision-review-tools).
+- The supervisor never controls a session. `propose_session_control` returns a session id, one of five controls (interrupt, compact, model or effort, stop a task, resume; none widens what the session may do) and a reason, checked against the session's live state; a session in a terminal is refused. Only the user's click on `SessionControlCard` sends, once, through the session's own intent, after `AppModel.controlAvailability` checks the state again; with a current host the client sends only `recordProposalControl`, and the host claims the card once across clients and runs the stored control through `handle`, with every check of the control's own request. A model or effort change shows the current and the proposed model and effort, and no grant ever covers it (`GrantGate` admits interrupt and compact only). See [supervisor.md](supervisor.md#session-control-tools).
 
 ### Input from a client
 
@@ -99,7 +100,15 @@ Each of these is true of the code today. A change that breaks one is a security 
 
 - The host folder and everything private in it is 0700 or 0600, checked before use, never loosened.
 - Files are opened with `O_NOFOLLOW` where a link could be planted.
-- The host never modifies the user's agent configuration under `~/.claude` or `~/.codex`. It reads transcripts and rollouts there.
+- The host never modifies the user's agent configuration under `~/.claude` or `~/.codex`, with one exception: the doctor's config change card (`CLAUDE.md`). It reads transcripts and rollouts there.
+- The doctor's config change (`Sources/MCHost/Doctor/ConfigChange*.swift`, `ConfigWriter.swift`, `ConfigBackups.swift`, `Engine/HostEngine+ConfigChange.swift`) writes only after the user clicks Apply on a card that showed the whole diff:
+  - only `~/.claude/settings.json`, `~/.codex/config.toml` and, in the attached project, `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `AGENTS.md` and `CLAUDE.md`, by their real paths inside the home or the project;
+  - never code that runs on the Mac, a permission, a credential or an environment value. What may change is an allowlist: in Claude settings only `enabledMcpjsonServers` (names removed) and `disabledMcpjsonServers` (names added); in `.mcp.json` only whole servers removed; in `config.toml` only `features.*` and `mcp_servers.*.enabled` (turned off), each to a bare `true` or `false`; `AGENTS.md` and `CLAUDE.md` any text without a secret. Hooks, plugins, an MCP server's command, arguments, URL or type, and a new server are never changed. JSON is checked by value and on every changed line; TOML by every key's full path and value (`ConfigChangeToml`): a file the scanner cannot read to the end or holds a line it cannot read, a result that says a key or the features twice, a changed line of any other shape, and a moved header that re-parents a key are refused;
+  - a changed line that holds anything shaped like a secret is refused, and unchanged lines in the diff are redacted, so the card never shows a token of the file;
+  - the host builds the change and its diff; the click carries only the message id, and the host takes the change from its own message, checks every rule again, checks each file's SHA-256 against the one the diff was made from, and replays the diff;
+  - all files or none: backups first (in `<app data>/config-backups/`, folders 700, files 600, 30 days), then each file's hash checked once more and a temporary sibling renamed over it, with its mode, owner and group; a failure puts back what was written. Undo is all or none too, and only while every file is as the change wrote it. A change older than 30 days is neither applied nor undone;
+  - from a laptop the click needs a presence proof bound to the message, to apply or undo, and to the files' new hashes;
+  - tests use a temporary home through injected roots, and `ConfigWriter` refuses any path in the account's real home when the process runs tests.
 - The supervisor's doctor reads agent configuration (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, a project's `.claude/` and `.mcp.json`, hook scripts) for the model, and only through `AgentConfigRoots` and `ConfigRedactor` (`Sources/MCHost/Doctor/`):
   - a config file is shown as an outline whose values come from a per-target allowlist. No allowlist holds an environment, a header, an argument, a URL or a credential helper. A permission rule shows its tool and first word only, and the status line's command its first word;
   - the commands of hooks and MCP servers are on the allowlist and are free text. They, hook scripts and the project's ordinary files pass a filter that redacts what is shaped like a secret (see Known gaps);
@@ -108,7 +117,7 @@ Each of these is true of the code today. A change that breaks one is a security 
   - `~/.codex/auth.json`, `~/.claude/.credentials.json`, keychains, any name holding `auth`, `credential`, `token` or `secret`, anything `SensitiveNames` refuses and anything outside the home and the attached project are never opened, by the path as written and by where it leads;
   - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it. It and the shells' startup files are never read as hook scripts;
   - the home folder is given to `SupervisorService` by `HostRuntime`; nothing in the supervisor looks one up;
-  - nothing is written. See [supervisor.md](supervisor.md#doctor-tools).
+  - its read tools write nothing. See [supervisor.md](supervisor.md#doctor-tools).
 - **A hook test runs the user's own hook as the user** (`runHookTest`, spec §15.3, ruling R25). It is not a sandbox, and the card says so. What limits it:
   - it runs only after the user's click on a card that showed the command (redacted), its config file and the whole sample, with a presence proof from a laptop that signs that content (`PresenceStatement.hookTest(messageId:agent:event:source:command:sample:projectFile:)`, rebuilt by the host from what it stored);
   - the click names only the message. The host stores the command redacted and finds the hook again in the config at the click: exactly one hook of that event, in that file, that reads the same once redacted. It runs that hook's real command, which never leaves the host. The model names a hook by index, never a command. Each test runs once;
@@ -139,12 +148,16 @@ The working agreement asks for security first. When a change touches any of thes
 - `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
 - `AgentConfigRoots`, `ConfigTarget.shownKeyPaths`, `ConfigRedactor`, `TomlOutline` and `HookCatalog.readableScript` (what of the agents' config reaches the model);
+- `WritableTarget`, `ConfigChangePolicy`, `ConfigChangeLines`, `ConfigWriter` and `HostEngine+ConfigChange` (what of the agents' config the app writes);
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
 
 ## Known gaps
 
 - **Redaction by shape.** The doctor's second filter (`ConfigRedactor.redactLine`) guesses. What is shown as free text depends on it alone: the `command` of a hook and of an MCP server in a config file, a hook script, and an ordinary file of the project read in a doctor run. A secret there under a name the filter does not know, and with no known shape (a short password as a plain argument, for example), is sent to the model as it is. Other config values do not depend on it: environments, headers and arguments are never shown, permission rules and the status line show their first word, and agent config read as a file shows keys only.
+- **Config change lines.** Whether a changed line of a config change may be shown depends on the same shape filter: a short secret with no known shape, on a changed line, would be shown on the card. It cannot be written into a protected key.
+- **Config change context.** Unchanged lines around a change are shown with keys only (JSON), as `key = ‹redacted›` (TOML) or through the shape filter (`AGENTS.md`, `CLAUDE.md`, and JSON lines under an editable key). A plain secret in a Markdown file next to a change is shown as it is.
+- **Agent instructions.** A config change may rewrite `AGENTS.md` or `CLAUDE.md`, which every agent working in the project reads, and the project's committed files reach its repository. The card says so with a chip ("Changes instructions every agent reads", "Shared with the project's repository"); the user reads the whole diff before Apply works.
 - **Project paths.** The outline of `~/.codex/config.toml` keeps table headers, so the paths of the projects Codex trusts reach the model.
 - **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
 - **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.

@@ -81,14 +81,13 @@ enum FollowTools {
         guidance: "Before you call work reviewed or ready, read `\(sessionChecks)` and `\(shipReadiness)`. "
             + "They are the host's facts; a session's own claim is not.")
 
-    private static let sessionId = SupervisorTool.string("A session id from list_sessions")
+    private static let sessionId = SupervisorTool.sessionIdField
 
     static let all: [SupervisorTool] = [
         tool(
             sessionChecks,
-            "The last checks a session ran (scripts/check.sh, swift test, npm test, pytest, cargo test, go test, make test, "
-                + "or a project's own from its notes): time, command, duration, passed or failed, and whether files "
-                + "changed since. No output.",
+            "The last checks a session ran (known test runners, or a project's own from its notes): time, command, "
+                + "duration, passed or failed, and whether files changed since. No output.",
             ["sessionId": sessionId], required: ["sessionId"]
         ) { input, context in
             guard let session = AppReadTools.session(input, context) else { return .failure(AppReadTools.unknownSession) }
@@ -98,15 +97,14 @@ enum FollowTools {
         },
         tool(
             shipReadiness,
-            "Host facts on whether a session's checkout (or, without sessionId, the project's own) is ready to ship: "
-                + "clean tree, commits ahead and behind, a check passed after the last change, whether the user opened "
-                + "Review since. Never asks GitHub; pull_request does.",
-            ["sessionId": SupervisorTool.string("A session id from list_sessions; leave out for the project's checkout")],
+            "Whether a session's checkout (without sessionId, the project's) is ready to ship: clean tree, commits "
+                + "ahead and behind, a check passed since the last change, Review opened since. No GitHub (see pull_request).",
+            ["sessionId": SupervisorTool.string("From list_sessions; leave out for the project's checkout")],
             cost: .subprocess, readiness),
         tool(
             attention,
-            "What needs the user now, ranked: pending decisions (oldest first), sessions waiting on the user, errored or "
-                + "interrupted sessions, steps ready for review, and sessions that may be stuck.",
+            "What needs the user now, ranked: pending decisions, sessions waiting on them, errored or interrupted "
+                + "sessions, steps ready for review, sessions that may be stuck.",
             [:], attentionList),
     ]
 

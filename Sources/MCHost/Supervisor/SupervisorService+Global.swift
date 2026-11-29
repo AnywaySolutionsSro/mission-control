@@ -21,7 +21,9 @@ extension SupervisorService {
             guard let client else { return [.error("no client channel")] }
             subscribers[Self.globalKey, default: [:]][client.id] = client
             do {
-                return [.supervisorThread(try globalState()), .supervisorBudget(await budget())]
+                let thread = try globalState()
+                return [.supervisorThread(thread), .supervisorBudget(await budget())]
+                    + proposalReplies(for: thread, in: Self.globalKey) + globalNotesReply()
             } catch {
                 return [.error(HostErrorText.storeFailure)]
             }
@@ -128,6 +130,7 @@ extension SupervisorService {
         busy.remove(Self.globalKey)
         await broadcastBudget()
         runs[run.id] = nil
+        cancelUnwatchedReviewCounts()
     }
 
     /// Nil on success, else why the run produced nothing.
@@ -175,6 +178,7 @@ extension SupervisorService {
                 return HostErrorText.storeFailure
             }
             broadcast(.threadMessage(reply), to: Self.globalKey)
+            recordProposal(of: reply, thread: Self.globalKey)
             return nil
         }
     }

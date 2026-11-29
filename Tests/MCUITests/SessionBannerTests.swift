@@ -86,9 +86,11 @@ struct SessionBannerTests {
             .untrustedFolder, .mcpNeedsAuth(["x"]),
         ])
         #expect(banners(Self.session(.interrupted)) == [.interrupted])
-        // The limit shows only for a Claude session it stopped, and not once both windows reset.
+        // The limit shows only for a Claude session no turn runs in, and not once both windows
+        // reset. An errored session the host did not say crashed shows no crash.
         #expect(banners(Self.session(.errored, agent: .codex), usage: usage).isEmpty)
-        #expect(banners(Self.session(.idle, agent: .claude), usage: usage).isEmpty)
+        #expect(banners(Self.session(.idle, agent: .claude), usage: usage) == [.usageLimit(resetsAt: Self.now.addingTimeInterval(3_600))])
+        #expect(banners(Self.session(.working, agent: .claude), usage: usage).isEmpty)
         let reset = SubscriptionUsage(
             fiveHourPercent: 100, fiveHourResetsAt: Self.now.addingTimeInterval(-1), sevenDayPercent: nil, sevenDayResetsAt: nil,
             observedAt: Self.now)
@@ -121,7 +123,8 @@ struct SessionBannerTests {
 
         var done: [String] = []
         let actions = SessionBannerActions(
-            openInTerminal: { done.append("terminal") }, signIn: { done.append("sign-in") }, openMcp: { done.append("mcp") })
+            openInTerminal: { done.append("terminal") }, signIn: { done.append("sign-in") }, openMcp: { done.append("mcp") },
+            resume: { done.append("resume") })
         for banner in cases {
             actions.button(for: banner)?.perform()
         }

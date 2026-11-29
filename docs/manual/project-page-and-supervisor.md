@@ -125,6 +125,7 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
 | **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
+| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | One button that does that to the session, once. See [Interrupt, compact, model, stop a task, resume](#interrupt-compact-model-stop-a-task-resume). |
 | **Review request** | The approval card from the Inbox, with the supervisor's suggestion beside it. **Approve** or **Deny** there, as in the Inbox. See [Reviewing a request](#reviewing-a-request). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
@@ -148,6 +149,27 @@ It never shows a command. To go ahead:
 
 ![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
+### Interrupt, compact, model, stop a task, resume
+
+Ask the supervisor to stop a session, to compact it, to switch its model or effort, to stop one of its background tasks, or to resume a session the Studio's restart interrupted, and it proposes it as a card, in a project's Thread or in the supervisor panel. It proposes these only when you ask, and only after looking at what the session is doing now.
+
+| Card | What it shows | The button | Ready while |
+|---|---|---|---|
+| **Proposed: interrupt** | The session and its status (not yet how long it has been working) | **Interrupt session** | the session is working or waiting on you |
+| **Proposed: compact** | The session, how full its context is, and the instructions for the summary in full | **Compact** | the session runs in Octopod (not in a terminal) |
+| **Proposed: change model** | The session, and its model and effort now → proposed | **Change model** | the session lists that model and effort and can change now |
+| **Proposed: stop a task** | The session, and the task's kind and summary as the session reports them | **Stop task** | the session still lists that task |
+| **Proposed: resume** | The session, "Interrupted", and when it was last active | **Resume session** | the session is still interrupted |
+
+- **The button does what the session's own control does.** Interrupt is the session's Interrupt, Compact is the palette's compact, Change model is the composer's model menu, Stop task is Stop in its background work, and Resume session is Resume. Every check applies as there. None of these asks for Touch ID.
+- **Each card works once.** After you press it, the card reads **Sent** and its button is gone, on every Mac connected to the Studio and after Octopod restarts.
+- **It checks again when you press it.** When the session is no longer in that state, the card says why instead of showing its button, and nothing is sent. For example: "The session is not working any more.", "That task has finished.", "The session is open in a terminal.", "The session has ended." When the session already runs the proposed model, it reads "Already on this model."
+- **Long instructions open first.** Compact's instructions longer than 8 lines or 600 bytes show **Show all**; **Compact** stays disabled until you used it.
+- **What you read is Octopod's.** The session's name, status, model and task come from what the Studio reports, not from the supervisor. "The supervisor says: …" is its reason, an opinion.
+- The supervisor can't propose to end a session or to change its permission mode, and a session open in a terminal gets no proposal.
+
+![Session control cards](../../Tests/MCUITests/__Snapshots__/SessionControlCardTests/theCardInEachState.session-control-light.png)
+
 ### Reviewing a request
 
 Ask the supervisor about a request that waits for you ("is this safe to approve?", "what is waiting for me?") and it can put that request in front of you as a **Review request** card, in a project's Thread or in the supervisor panel.
@@ -170,7 +192,7 @@ Ask the supervisor about a request that waits for you ("is this safe to approve?
 
 Every proposal card shows the whole text it would send before its button does anything.
 
-- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session** and **Start session** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
+- **A long text opens first.** A proposed message, a proposed session's prompt, an idea's prompt, a proposed note or compact's instructions longer than 8 lines or 600 bytes shows its first part and **Show all (N lines)**. **Send to session**, **Start session**, **Save note** and **Compact** (and the start keys `s`, `1`–`3`) stay disabled until you used **Show all**. Once they are enabled, every character they would send is on the card: nothing is below the fold or cut off at the card's edge. Look-alike letters are not marked, so read the text before you send it.
 - **Altered text can't be sent.** When the supervisor's text holds characters that could not be shown faithfully (a character too long to wrap, a stack of too many letters), the card shows the text with "Some characters were removed from this text, so it can't be sent." and its button stays disabled.
 - **Each text is checked first.** For a moment after a card appears it says "Checking…" and its button is disabled, while Octopod checks that the whole text fits on the card.
 - **Text that doesn't fit can't be sent.** When part of a text would run past the edge of a card or over the line next to it, the card says "Part of this text can't be shown on a card, so it can't be sent." A text that takes too long to check says "This text is too slow to lay out, so it can't be sent." In both cases its button stays disabled. After 30 seconds, a text that was too slow is checked again the next time its card is drawn or its button is used, so it can become sendable once the Mac is less busy.
@@ -179,15 +201,9 @@ Every proposal card shows the whole text it would send before its button does an
 - **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
-Newer supervisors can propose more kinds of cards. In this version they show what is proposed, and "Open this in a newer Octopod" where the button will be:
+The supervisor panel shows the session control and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
 
-| Card | What it shows |
-|---|---|
-| **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
-
-The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
-
-![A proposed note with Save note, the session control cards, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
+![A proposed note with Save note, the session control cards with their buttons, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
 ### The start picker
 
@@ -214,7 +230,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)).
+- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing by itself. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)), and it can propose a fix to a settings file, which is written only when you click (see [Applying a fix and undoing it](#applying-a-fix-and-undoing-it)).
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -277,6 +293,45 @@ The hook is your own code, and it may do anything you can do: read and write you
 
 ![Hook test cards](../../Tests/MCUITests/__Snapshots__/HookTestCardTests/theCardShowsCommandSourceWholeSampleFolderTimeoutAndTheNotASandboxLine.hook-test-cards-light.png)
 
+#### Applying a fix and undoing it
+
+When the doctor knows the fix, it can propose it as a **Proposed change** card in the panel. Nothing is written until you click **Apply change**.
+
+It can change only these files:
+
+- `~/.claude/settings.json` and `~/.codex/config.toml`;
+- in the project you are on: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `AGENTS.md` and `CLAUDE.md`.
+
+What it may change in them:
+
+- In Claude Code settings: hooks, enabled plugins, and which of the project's MCP servers are on or off. Never permissions, the model, environment values or `apiKeyHelper`.
+- In `.mcp.json`: the MCP servers, but never a server's environment values or headers.
+- In `~/.codex/config.toml`: the `[features]` switches and whether an MCP server is enabled. Nothing else.
+- `AGENTS.md` and `CLAUDE.md`: any text without a secret in it.
+
+For anything else, such as a permission rule, the doctor describes the fix and you make it yourself.
+
+The card shows:
+
+- each file with what happens to it ("2 lines changed", "new file · 41 lines");
+- the whole change as a diff: lines starting with `-` are removed, lines starting with `+` are added. The lines around a change show setting names, with values as `‹redacted›`, so no secret of the file is shown;
+- where the backup goes: "Backup: config-backups/… in Octopod's data folder (kept 30 days)";
+- "Sessions pick this up when they next start." Sessions that run now keep what they loaded;
+- **Changes instructions every agent reads** when it changes `AGENTS.md` or `CLAUDE.md`: every agent working in the project follows those files;
+- **Shared with the project's repository** when it changes a file the project usually commits (`.claude/settings.json`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`): the change can reach everyone who uses the repository.
+
+**Apply change** stays disabled until you open the whole diff with **Show all**. From a MacBook the card says "from a laptop: needs your presence", and the click asks for Touch ID.
+
+When you click it, the Studio checks the change again. If a file changed after the card was drawn, nothing is written and you see "The file changed; ask again." Otherwise the Studio backs up every file, then writes them all, checking each once more just before (an agent may have rewritten it). If one cannot be written, every file is put back.
+
+After it is applied the card shows **Applied** and **Undo**. Undo puts every file back as it was, and removes a file the change created, but only while every file is still exactly as the change left it. If you or an agent edited one since, nothing is undone; the message names the file and where the backup is, so you can restore it by hand. After an undo the card shows **Undone**.
+
+A change more than 30 days old shows **Too old to apply or undo**: its backup is gone. Ask the doctor again.
+
+From a MacBook, Touch ID confirms that exact change: a confirmation for one change never fits another.
+
+Backups are in the `config-backups` folder of Octopod's data folder on the Studio (`~/Library/Application Support/Octopod`), one folder per change, removed after 30 days.
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -287,11 +342,11 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, the Mac Studio's disk, its health and the ports sessions listen on, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
 | **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, a control of a session (interrupt, compact, model, stop a task, resume), and a waiting request to review (the panel can propose a clean-up, a control of a session and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 
@@ -307,12 +362,12 @@ It sees file content one file at a time: the changes one commit or one branch ma
 
 It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
 
-One answer reads git at most 24 times.
+One answer reads git, sessions' work and the Studio's health and ports at most 24 times in all.
 
 Its limits:
 
 - It never reads files that look like secrets, or git's own data.
-- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history, sessions' work (changes, diffs, artifacts) and the Studio's health and ports at most 24 times in all. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
 
@@ -361,6 +416,15 @@ In the Thread and in the supervisor panel you can ask what a session is doing ri
 
 Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
 
+### The Studio's health and ports
+
+In the Thread and in the supervisor panel you can ask how the Mac Studio is doing, for example "Why is the Studio slow?" or "Which port is the login session's dev server on?".
+
+- **Health.** Each time it looks, the Studio takes a fresh reading: how busy the processor is, how much memory is used and whether the Mac is short of it (memory pressure), how much disk space is free, and whether it is running hot. It also sees the busiest sessions, at most 20, each with the processor and memory its processes use. A reading the Mac does not give is said as unknown, and free disk space is known once housekeeping is set up.
+- **Ports.** It sees the TCP ports a session's processes listen on (a dev server, for example): the port, the program's name, and whether it listens on this Mac only (`127.0.0.1`, `::1`) or on every address (`*`). Ask about one session, or about all of them. It lists at most 60 ports. When sessions run very many programs, the look can leave some sessions out, and it is told so. If the Studio cannot tell which programs belong to a session (for example a session still starting), it says ports are not available rather than that there are none. It sees program names only, never their command lines; a program name that looks like it holds a secret is shown as "withheld".
+
+In a project's Thread it sees only that project's sessions, though the processor, memory, disk and heat are the whole Studio's. A look gives up after 15 seconds and says it is not available. Each look starts a few small system programs on the Studio (`ps`, `sysctl`, `vm_stat`, `lsof`) and counts as one of the 24 reads an answer may make of git, sessions' work and the Studio. Looking never changes anything: it does not stop a program, free memory or open a port to your laptop.
+
 ### What needs me? Is this ready to ship?
 
 In the Thread and in the supervisor panel you can ask two ready-made questions. The answers come from what the Studio itself saw, not from what a session says about its own work.
@@ -392,12 +456,24 @@ The Studio checks a few things on its own, at quiet moments: when no session is 
 | macOS | daily | Updates in **Software Update**; a security update is urgent |
 | Disk | hourly, even while sessions work | Free space under the low-disk threshold (urgent under half of it) |
 | Clean-up | hourly | Leftovers housekeeping does not remove by itself, 100 MB or more |
+| Codex | hourly, even while sessions work, from what **Settings › Agents** last saw | An update, with the same **Update** as in Settings; a Codex this Octopod does not support |
+| Environment | when Octopod starts, then every 6 hours | Problems the Doctor's check-up finds in the agents' setup, and MCP servers that need sign-in or failed |
+
+**Codex.** "Update Codex 0.172.1 → 0.172.3" uses the app's own **Update**. When you click it, the Studio looks again first: if a newer Codex came out since the suggestion was made, the update does not run, and you see "The update on offer changed since the suggestion was made; look at it again before updating." This Octopod works with one Codex minor version only (0.172):
+
+- If the Codex on the Studio is newer, for example 0.180, you see "Codex 0.180 is not supported by this Octopod", with no button. Codex sessions cannot start until Octopod supports it or Codex 0.172 is installed again.
+- If it is older, for example 0.160, you see "Codex 0.160 is not supported by this Octopod", and, when an update to 0.172 is on offer, an **Update** suggestion beside it.
+- If an update would bring a newer minor, you see the same warning with "do not update yet", and no **Update**.
+
+There is no suggestion for Claude Code: it updates itself, and its sessions offer a restart when a newer build is installed.
+
+**Environment.** Each problem is one suggestion, for example "A hook names a file that does not exist" or "MCP server github needs sign-in". Its button opens the **Doctor** with a first message written by Octopod; you send it. A problem in your own agent settings is shown on Home; a problem of a project's settings, or of an MCP server that the project's own files set up and one of its running sessions reports, is shown on that project's page. Your own MCP servers, plugins and connectors are shown on Home, once. Dismissing one project's item does not hide another project's.
 
 The project's new ideas are suggestions too. A check that waits more than 12 hours for a quiet moment runs anyway; the wait counts from when Octopod started at the earliest, so after a long time off no check is pushed through at once. A check that fails tries again after 6 hours at the earliest; it never shows a suggestion about itself.
 
 Checking never installs, upgrades or changes anything, and nothing runs with an administrator password. Homebrew is not asked to update itself first, so its list is as fresh as Homebrew's last update. A check runs in a private folder of the app with a fixed set of environment variables (only your proxy settings are passed on), so your shell's settings do not change what it finds. When you quit Octopod, any check still running is stopped. A check that runs anyway after 12 hours runs at low priority, and never while housekeeping is working.
 
-To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas, for now); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
+To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas and environment problems); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
 ## The project logo
 

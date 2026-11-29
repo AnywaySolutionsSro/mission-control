@@ -7,12 +7,14 @@ extension AppModel {
         sessions.filter { $0.status == .interrupted }.map(SessionRowModel.init)
     }
 
-    /// Asks the host to resume one interrupted session's conversation. Nothing is re-sent
-    /// to the agent; approvals are asked again.
+    /// Asks the host to resume one interrupted or crashed session's conversation. Nothing is
+    /// re-sent to the agent; approvals are asked again.
     public func resume(sessionId: String) {
-        guard sessions.contains(where: { $0.id == sessionId && $0.status == .interrupted }) else { return }
+        guard sessions.contains(where: { $0.id == sessionId && Self.resumable.contains($0.status) }) else { return }
         onSend(.resumeSession(sessionId: sessionId))
     }
+
+    static let resumable: Set<SessionStatus> = [.interrupted, .errored]
 
     /// Resumes every interrupted session.
     public func resumeAllInterrupted() {

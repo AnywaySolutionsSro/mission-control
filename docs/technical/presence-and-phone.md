@@ -108,6 +108,7 @@ Settings › Security on the Studio lists the devices (`HostRuntime.clients`).
 
 - `NtfyConfig.kinds` selects the kinds that reach the phone. Without it, the defaults are approvals, questions, errors and login.
 - `PushGate` lets a non-approval push through at most once per session and kind in two minutes. Approvals are never coalesced.
+- Two `errored` pushes have their own headlines (`AttentionPush`): an agent that crashed, "<project>'s agent crashed · resume it in the app" (`crashedHeadline`), and sessions the Studio paused, "The Studio's disk is full · sessions are paused" (`pausedHeadline`). The pause is one push for the whole Studio: it is coalesced under one key (`HostEngine.diskPushKey`), whichever sessions pause.
 - A `stopFailure` hook maps its error to a kind: `authentication_failed` and `oauth_org_not_allowed` mean `loginRequired`; `rate_limit`, `billing_error` and `account_on_hold` mean `limitReached`.
 
 ## Approve from phone

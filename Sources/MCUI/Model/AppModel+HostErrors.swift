@@ -19,7 +19,9 @@ extension AppModel {
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
            let sessionId = subject.sessionId {
             // The refusal stays on the task's row; the toast below says it too.
-            agentStopAnswered(in: sessionId, requestId: nil, refusal: CardText.plain(error.message, maxLength: Limits.toast))
+            // A host that names the request settles that stop; an older one settles the oldest.
+            agentStopAnswered(
+                in: sessionId, requestId: subject.requestId, refusal: CardText.plain(error.message, maxLength: Limits.toast))
         }
         if subject.answers(RequestName.interrupt), let sessionId = subject.sessionId {
             // Nothing was interrupted: the toast that said it was sent is replaced by why.
@@ -36,6 +38,10 @@ extension AppModel {
         }
         if subject.answers(RequestName.runHookTest), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
             supervisorPanel.noteHookTestFailed(id)
+        }
+        if subject.answers(RequestName.recordProposalControl), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            // Claimed by another client, or refused: the card follows the host's record again.
+            controlClaimFailed(id, CardText.plain(error.message, maxLength: Limits.toast))
         }
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)

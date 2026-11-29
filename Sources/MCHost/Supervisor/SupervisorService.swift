@@ -56,6 +56,13 @@ public actor SupervisorService {
     var busy: Set<String> = []
     var runs: [UUID: Task<Void, Never>] = [:]
     var lastBudget: SupervisorBudget?
+    /// What each finished session left to review, as last counted (`SupervisorService+Review`).
+    var reviewCounts = ReviewCounts()
+    /// The review counts in flight, per session, and those waiting their turn.
+    var reviewTasks: [String: Task<Void, Never>] = [:]
+    var reviewQueue: [SessionInfo] = []
+    /// Raised by `cancelReviewCounts`, so a count started before it is not kept.
+    var reviewGeneration = 0
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
@@ -73,7 +80,8 @@ public actor SupervisorService {
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
     /// With `initiativeFolder` the service runs its initiative checks there (the app's own
     /// host); without it, none run and the feed only reads the store. `home` is the user's
-    /// home folder for the run's tools; it has no default that looks one up. `git` is the
+    /// home folder for the run's tools and the environment check; it has no default that
+    /// looks one up. `git` is the
     /// host's git (`GitTools`), which `runner` runs; it has no default either.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
@@ -91,7 +99,10 @@ public actor SupervisorService {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
             git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
-            initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
+            initiative: initiativeFolder.flatMap {
+                InitiativeSetup.standard(
+                    app: app, folder: $0, sources: .stored(home: home, projects: projects, store: store), log: log)
+            })
     }
 
     init(
@@ -139,6 +150,7 @@ public actor SupervisorService {
 
     deinit {
         initiativeLoop.stop()
+        for task in reviewTasks.values { task.cancel() }
     }
 
     /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
@@ -161,6 +173,7 @@ public actor SupervisorService {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
                 return [.projectState(state), .supervisorBudget(await budget())]
+                    + proposalReplies(for: state.thread, in: project.path)
             } catch {
                 return [.error(HostErrorText.storeFailure)]
             }
@@ -188,6 +201,16 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal:
+            return await handleBoard(message, client: client)
+        case .actOnProposal(let id, let selection, let proof):
+            return await actOnProposal(id, selection: selection, proof: proof, client: client)
+        case .dismissProposalRecord(let id):
+            return dismissProposalRecord(id)
+        case .editNote(let id, let text):
+            return editNote(id, text: text)
+        case .confirmNote(let id):
+            return confirmNote(id)
         case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             // The suggestions feed (`SupervisorService+Initiative`).
@@ -251,6 +274,10 @@ public actor SupervisorService {
         case .startBriefs(let briefs): briefs.reduce(0) { $0 + bytes(of: $1) }
         case .retireNote(_, let reason, let replacement): reason.utf8.count + (replacement?.utf8.count ?? 0) + 64
         case .giveGrant(let grant): grant.projectPath.utf8.count + briefOverheadBytes
+        case .configChange(let files, let folder, let projectPath):
+            files.reduce(folder.utf8.count + (projectPath?.utf8.count ?? 0)) {
+                $0 + $1.target.utf8.count + $1.displayPath.utf8.count + $1.diff.utf8.count + configFileOverheadBytes
+            }
         // A sample and a command are mostly quotes and backslashes in the worst case: twice their bytes as JSON.
         case .hookTest(_, let event, let command, let source, let sample, _):
             event.utf8.count + 2 * (command.utf8.count + sample.utf8.count) + source.utf8.count + briefOverheadBytes
@@ -264,6 +291,17 @@ public actor SupervisorService {
     static let dependencyBytes = 3
     /// Room for a brief's (or a grant's) ids, names and keys.
     static let briefOverheadBytes = 192
+    /// Room for a config file's two hashes, its flags and its keys.
+    static let configFileOverheadBytes = 256
+
+    /// The config change the supervisor proposed in message `messageId` of the global thread
+    /// (where the doctor answers), as the host stored it; nil for an unknown message, one of
+    /// a project's thread, the user's, or one proposing anything else.
+    public nonisolated func configChange(messageId: UUID) throws -> (files: [ConfigFileChange], backupFolder: String, projectPath: String?)? {
+        guard let message = try ledger.message(id: messageId, projectPath: Self.globalKey), message.role == .supervisor,
+              case .configChange(let files, let folder, let projectPath)? = message.action else { return nil }
+        return (files, folder, projectPath)
+    }
 
     /// The text a brief carries, plus room for the rest.
     private static func bytes(of brief: SessionBrief) -> Int {
@@ -348,6 +386,7 @@ public actor SupervisorService {
         for path in subscribers.keys {
             subscribers[path]?[clientId] = nil
         }
+        cancelUnwatchedReviewCounts()
     }
 
     func broadcast(_ message: ServerMessage, to path: String) {
@@ -362,7 +401,8 @@ public actor SupervisorService {
         guard budget != lastBudget else { return }
         lastBudget = budget
         var sent: Set<UUID> = []
-        for (path, clients) in subscribers {
+        // A client that opened only the board is not shown the budget.
+        for (path, clients) in subscribers where path != Self.boardKey {
             for (id, client) in clients where !sent.contains(id) {
                 sent.insert(id)
                 if !client.send(.supervisorBudget(budget)) { subscribers[path]?[id] = nil }

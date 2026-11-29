@@ -19,9 +19,9 @@ enum SuggestionTools {
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: listSuggestions,
-            description: "The suggestions feed: outdated packages, macOS updates, disk pressure, clean-up to review and "
-                + "new ideas, urgent first (urgency · kind · title). scope: all (the default in the supervisor panel) or "
-                + "project (the default, and the only scope, in a project's conversation).",
+            description: "The suggestions feed, urgent first (urgency · kind · title): outdated packages, macOS updates, "
+                + "disk pressure, clean-up to review, new ideas. scope: all (the panel's default) or project (the only "
+                + "one in a project's thread).",
             inputSchema: SupervisorTool.schema([
                 "scope": .object(["type": .string("string"), "enum": .array([.string("all"), .string("project")])]),
             ]),

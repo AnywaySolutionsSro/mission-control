@@ -25,8 +25,8 @@ import Testing
         let items = await h.timelineItems(id)
         #expect(items.map(\.id) == ["tool-1", LiveTimeline.noticePrefix + "1"])
         // The last line of its stderr, cleaned: no escape sequence reaches the conversation.
-        #expect(items.last?.kind == .notice(text: "The agent stopped unexpectedly. fatal: out of memory"))
-        #expect(h.poster.posted == ["demo stopped with an error"])
+        #expect(items.last?.kind == .notice(text: "The agent stopped unexpectedly. It last wrote: “fatal: out of memory”"))
+        #expect(h.poster.posted == [AttentionPush.crashedHeadline(project: "demo")])
         // Resume starts a new process on the same conversation; nothing is left to drive it.
         #expect(await h.engine.handle(.resumeSession(sessionId: id)) == [.error("This agent cannot do that.")])
     }
@@ -35,7 +35,7 @@ import Testing
         #expect(HostEngine.crashNotice(stderrTail: "") == "The agent stopped unexpectedly.")
         #expect(HostEngine.crashNotice(stderrTail: "\n\n") == "The agent stopped unexpectedly.")
         let long = HostEngine.crashNotice(stderrTail: String(repeating: "é", count: 5_000))
-        #expect(long.count <= HostEngine.crashNotice.count + 1 + HostEngine.maxCrashDetail)
+        #expect(long.count <= HostEngine.crashNotice.count + 1 + HostEngine.crashDetailLead.count + 2 + HostEngine.maxCrashDetail)
     }
 
     @Test func anAgentThatEndsByItselfLeavesTheSessionInterruptedNeverIdle() async throws {
@@ -194,7 +194,7 @@ import Testing
         let notices = await h.timelineItems(id).map(\.kind)
         #expect(notices.count == 3)
         #expect(notices.last == .notice(text: HostEngine.crashLoopNotice))
-        #expect(notices.first == .notice(text: "The agent stopped unexpectedly. fatal: out of memory"))
+        #expect(notices.first == .notice(text: "The agent stopped unexpectedly. It last wrote: “fatal: out of memory”"))
         // Nothing starts it by itself any more…
         await #expect(throws: AgentFailure.refused(HostEngine.crashLoopCode)) { try await h.engine.ensureRunning(session) }
         // …but the user's own Resume does, and the count starts again.
@@ -205,7 +205,7 @@ import Testing
         _ = try await h.engine.ensureRunning(session)
         // Crashes more than a minute apart are not a loop.
         #expect(await h.engine.isCrashLooping(id) == false)
-        h.clock.advance(by: HostEngine.crashWindow)
+        h.clock.advance(by: CrashLoop.window)
         await h.engine.noteCrash(of: id)
         #expect(await h.engine.isCrashLooping(id) == false)
     }

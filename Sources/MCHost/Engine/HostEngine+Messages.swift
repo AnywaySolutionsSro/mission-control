@@ -38,6 +38,8 @@ extension HostEngine {
         case .renameSession(let sessionId, let title):
             return renameSession(sessionId, title: title)
         case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
+            // A paused session reads its agent no more: the message is refused, saying why.
+            if let refusal = pauseRefusal(sessionId) { return refusal }
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
         case .sendNow(let sessionId, _):
@@ -57,9 +59,15 @@ extension HostEngine {
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
              .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage, .addSupervisorNote,
              .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
-             .runSuggestedUpdate, .openSoftwareUpdate:
+             .runSuggestedUpdate, .openSoftwareUpdate,
+             .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .actOnProposal, .dismissProposalRecord,
+             .editNote, .confirmNote:
             guard let supervisor else { return [.error("supervisor not available")] }
-            return await supervisor.handle(message, client: client)
+            let replies = await supervisor.handle(message, client: client)
+            return replies + configChangeStates(in: replies)
+        case .recordProposalControl(let messageId, let projectPath, let proof, let requestId):
+            let carried = ClaimedControl.Carried(proof: proof, requestId: requestId)
+            return await runProposedControl(messageId, projectPath: projectPath, carrying: carried, client: client)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }
@@ -125,6 +133,8 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
+        case .applyConfigChange, .undoConfigChange:
+            return await handleConfigChange(message)
         }
     }
 

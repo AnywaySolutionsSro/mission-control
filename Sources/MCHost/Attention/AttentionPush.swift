@@ -47,6 +47,20 @@ public enum AttentionPush {
         return .errored
     }
 
+    /// The push for a session whose agent crashed (kind `errored`).
+    public static func crashedHeadline(project: String) -> String {
+        project + "'s agent crashed · resume it in the app"
+    }
+
+    /// The push for sessions the Studio paused (kind `errored`): one for the whole Studio,
+    /// so it names no project.
+    public static func pausedHeadline(_ reason: SessionPause) -> String {
+        switch reason {
+        case .diskFull: "The Studio's disk is full · sessions are paused"
+        case .unknown: "The Studio can't save a session's record · it is paused"
+        }
+    }
+
     /// The headline for a kind other than `approval` (which names the tool, see `Headline`).
     public static func headline(_ kind: AttentionKind, project: String) -> String {
         switch kind {

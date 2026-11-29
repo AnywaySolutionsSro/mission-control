@@ -325,10 +325,14 @@ extension CodexSession {
         return .done
     }
 
-    /// `thread/backgroundTerminals/list`, told as `background` when it changed. A read that
-    /// fails or cannot be read throws, and what was told before stays.
+    /// `thread/backgroundTerminals/list`, told as `background` when it changed. Each terminal
+    /// is dated when the host first saw it listed, and keeps that date while it is listed. A
+    /// read that fails or cannot be read throws, and what was told before stays.
     func refreshBackground() async throws(AgentFailure) {
-        let listed = try readable(CodexReplies.background(try await request(.backgroundTerminalsList(threadId: thread))))
+        let read = try readable(CodexReplies.background(try await request(.backgroundTerminalsList(threadId: thread))))
+        let now = clock()
+        let known = Dictionary(background.map { ($0.id, $0.startedAt) }, uniquingKeysWith: { first, _ in first })
+        let listed = read.map { $0.with(startedAt: known[$0.id] ?? now) }
         guard listed != background else { return }
         background = listed
         publish([.background(listed)])

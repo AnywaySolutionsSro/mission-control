@@ -114,7 +114,8 @@ struct BoardStore: Sendable {
         try changeStep(step, "session_id = ?", .text(sessionId))
     }
 
-    /// Changes a goal's status, its "Follow" switch, or both (nil leaves one as it is).
+    /// Changes a goal's status, its "Follow" switch, or both (nil leaves one as it is). A
+    /// different status raises the goal's revision.
     /// Reopening a closed goal is refused (`.full`) while `BoardLimits.goals` are open.
     func setGoal(_ id: UUID, status: Goal.Status?, follows: Bool?) throws {
         try store.withDatabase { db in
@@ -128,8 +129,15 @@ struct BoardStore: Sendable {
                     throw Failure.full
                 }
                 try db.execute(
-                    "UPDATE supervisor_goals SET status = coalesce(?, status), follows = coalesce(?, follows) WHERE id = ?",
-                    [status.map { .text($0.rawValue) } ?? .null, follows.map { .int($0 ? 1 : 0) } ?? .null, .text(id.uuidString)])
+                    // A new status raises the revision (it stays at `Int64.max` rather than overflow), so a
+                    // plan drafted before a goal was closed or reopened is `.changed`.
+                    """
+                    UPDATE supervisor_goals SET status = coalesce(?1, status), follows = coalesce(?2, follows),
+                        revision = revision + (?1 IS NOT NULL AND ?1 != status AND revision < ?4)
+                    WHERE id = ?3
+                    """,
+                    [status.map { .text($0.rawValue) } ?? .null, follows.map { .int($0 ? 1 : 0) } ?? .null, .text(id.uuidString),
+                     .int(Int64.max)])
             }
         }
     }

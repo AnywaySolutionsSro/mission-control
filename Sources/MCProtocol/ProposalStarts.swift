@@ -35,16 +35,20 @@ public struct StartOrigin: Codable, Sendable, Hashable {
     /// The proposal record (`SupervisorProposal`) it carries out. Absent from older clients;
     /// a host that predates it ignores it.
     public let proposalId: UUID?
+    /// Which brief of the proposal it starts: its position in a batch, 0 (or absent) for a
+    /// single brief. Absent from older clients.
+    public let briefIndex: Int?
 
-    public init(messageId: UUID?, ideaId: UUID?, proposalId: UUID? = nil) {
+    public init(messageId: UUID?, ideaId: UUID?, proposalId: UUID? = nil, briefIndex: Int? = nil) {
         self.messageId = messageId
         self.ideaId = ideaId
         self.proposalId = proposalId
+        self.briefIndex = briefIndex
     }
 
-    /// The origin of a session started from a proposal record.
-    public init(proposal: UUID) {
-        self.init(messageId: nil, ideaId: nil, proposalId: proposal)
+    /// The origin of a session started from a proposal record, for its brief at `brief`.
+    public init(proposal: UUID, brief: Int? = nil) {
+        self.init(messageId: nil, ideaId: nil, proposalId: proposal, briefIndex: brief)
     }
 }
 

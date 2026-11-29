@@ -7,10 +7,15 @@ extension ClientMessage {
         Mirror(reflecting: self).children.first?.label ?? String(describing: self)
     }
 
-    /// The subject of an error answering this request: its name, and the session, path and
-    /// item it names.
+    /// The subject of an error answering this request: its name, the session, path and item
+    /// it names, and the id it carried for its answer.
     public var errorSubject: HostErrorSubject {
-        HostErrorSubject(request: requestName, sessionId: namedSession, path: namedPath, itemId: namedItem)
+        HostErrorSubject(request: requestName, sessionId: namedSession, path: namedPath, itemId: namedItem, requestId: answerId)
+    }
+
+    /// The id a `runCommand` carries for its answer (`commandOutput.requestId`).
+    private var answerId: UUID? {
+        if case .runCommand(_, _, _, let requestId) = self { requestId } else { nil }
     }
 
     private var namedSession: String? {
@@ -39,8 +44,10 @@ extension ClientMessage {
              .previewGitAction(.project(let path), _), .fetchProjectLogo(let path), .findProjectLogos(let path),
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
-             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _):
+             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _):
             path
+        case .saveGoal(let goal):
+            goal.projectPath
         default:
             nil
         }
@@ -52,13 +59,17 @@ extension ClientMessage {
              .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
              .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
-             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _):
+             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _),
+             .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
+             .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _):
             id.uuidString
+        case .saveGoal(let goal):
+            goal.id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
             id
         case .runCommand(_, let command, _, _):
             command.name.rawValue
-        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _),
              .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue
@@ -86,9 +97,13 @@ public enum RequestName {
     public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let runHookTest = "runHookTest"
+    public static let recordProposalControl = "recordProposalControl"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"
     public static let addProjectSource = "addProjectSource"
     public static let removeProjectSource = "removeProjectSource"
     public static let addSupervisorNote = "addSupervisorNote"
+    public static let actOnProposal = "actOnProposal"
+    public static let saveGoal = "saveGoal"
+    public static let editNote = "editNote"
 }

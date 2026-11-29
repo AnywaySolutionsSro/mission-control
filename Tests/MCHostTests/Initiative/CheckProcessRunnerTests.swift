@@ -32,6 +32,13 @@ import Testing
         try #require(pid_t(text(Data(contentsOf: folder.appendingPathComponent(name))).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
+    /// The kernel's status of `pid` (`SRUN`, `SSTOP`, …); nil when there is no such process.
+    static func processStatus(_ pid: pid_t) -> UInt32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info.pbi_status : nil
+    }
+
     static func gone(_ pid: pid_t) async -> Bool {
         await eventually { kill(pid, 0) == -1 && errno == ESRCH }
     }
@@ -99,6 +106,8 @@ import Testing
     /// cannot lower a forced check back to 10.
     static var hostNice: Int32 { getpriority(PRIO_PROCESS, 0) }
     static var forcedNice: Int32 { max(10, hostNice) }
+    /// The highest scheduling priority (`ps -o pri`) of the Darwin background band.
+    static let backgroundBand = 4
 
     @Test func aForcedCheckRunsAtBackgroundPriority() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -125,6 +134,61 @@ import Testing
         for run in found {
             #expect(run.nice == "\(run.forced ? Self.forcedNice : Self.hostNice)")
         }
+    }
+
+    /// Blocks until the script has written `name` in the folder (it moves the file into
+    /// place whole), or about 30 seconds have passed.
+    func awaitFile(_ name: String) {
+        let path = folder.appendingPathComponent(name).path
+        for _ in 0..<3_000 where !FileManager.default.fileExists(atPath: path) { usleep(10_000) }
+    }
+
+    /// A leader that forks at once (FLK10): its child is in the background too, even when it
+    /// forks before the runner gets the leader back. The stand-in spawn returns only after
+    /// the child has reported its nice value.
+    @Test func aForcedChecksChildrenAreBackgroundFromTheStart() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var late = runner()
+        let wait = awaitFile
+        late.spawn = { spec, background throws(TransportFailure) in
+            let child = try Spawn.process(spec, background: background)
+            wait("child-nice")
+            return child
+        }
+        let script = "sh -c 'ps -o nice=,pri= -p $$' > n.tmp && mv n.tmp child-nice; read x; cat child-nice"
+        let result = try await CheckPriority.$isBackground.withValue(true) { try await sh(script, late) }
+        let fields = text(result.stdout).split(whereSeparator: \.isWhitespace).map(String.init)
+        #expect(fields.first == "\(Self.forcedNice)")
+        // The Darwin background band: its scheduling priority is 4 at most.
+        #expect(fields.count == 2 && (Int(fields[1]) ?? .max) <= Self.backgroundBand, "\(fields)")
+    }
+
+    /// A background child whose priority cannot be lowered never runs: it is killed and
+    /// collected while still suspended, and the start fails.
+    @Test func aChildThatCannotBeLoweredIsKilledAndCollected() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let spec = TransportSpec(
+            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo ran > ran"], environment: Self.environment,
+            workingDirectory: folder)
+        let seen = SupervisorLogs.Box<pid_t>(0)
+        let status = SupervisorLogs.Box<UInt32?>(nil)
+        #expect(throws: TransportFailure.spawnFailed(errno: EPERM)) {
+            _ = try Spawn.process(spec, background: true) { pid in
+                seen.withLock { $0 = pid }
+                status.withLock { $0 = Self.processStatus(pid) }
+                return EPERM
+            }
+        }
+        // It was stopped before its first instruction when the lowering failed.
+        #expect(status.withLock { $0 } == UInt32(SSTOP))
+        let pid = seen.withLock { $0 }
+        #expect(pid > 0)
+        // Collected: no zombie is left with that id, and the script never ran.
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("ran").path))
+        // The live step reports the failing call's error: no process has this id, so nothing
+        // is lowered or signalled.
+        #expect(Spawn.lowerPriority(Int32.max) == ESRCH)
     }
 
     @Test func quittingKillsTheChecksStillRunning() async throws {
@@ -242,8 +306,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         var quitting = runner()
         let groups = groups
-        quitting.spawn = { spec throws(TransportFailure) in
-            let child = try Spawn.process(spec)
+        quitting.spawn = { spec, background throws(TransportFailure) in
+            let child = try Spawn.process(spec, background: background)
             groups.killAll()
             return child
         }

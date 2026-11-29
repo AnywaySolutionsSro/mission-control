@@ -23,6 +23,8 @@ extension SupervisorStore {
         case message, idea
         /// A thread proposal the user dismissed: recorded with no session.
         case dismissed
+        /// A session control the user sent from its card: recorded with its session.
+        case control
     }
 
     /// Records that proposal `id` started `sessionId`. The first start is kept: a later one
@@ -36,6 +38,15 @@ extension SupervisorStore {
                 """,
                 [.text(id.uuidString), .text(kind.rawValue), .text(projectPath), .text(sessionId),
                  .real(at.timeIntervalSince1970)])
+        }
+    }
+
+    /// Removes the record of proposal `id` of kind `kind` (a session control the engine refused).
+    func removeStart(_ id: UUID, kind: ProposalKind, projectPath: String) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "DELETE FROM supervisor_proposal_starts WHERE proposal_id = ? AND kind = ? AND project_path = ?",
+                [.text(id.uuidString), .text(kind.rawValue), .text(projectPath)])
         }
     }
 

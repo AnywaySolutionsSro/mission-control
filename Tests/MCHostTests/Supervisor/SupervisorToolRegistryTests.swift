@@ -49,8 +49,8 @@ import Testing
         }
         // Exactly the proposing tools are not read-only, and none of them can do anything.
         let mutating = tools.filter { $0["annotations"]?["readOnlyHint"] == .bool(false) }.compactMap { $0["name"]?.stringValue }
-        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_plan"] + JSONValue.memoryProposals)
-        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_decision_review", "propose_hook_test", "propose_plan"] + JSONValue.memoryProposals)
+        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.memoryProposals)
+        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.memoryProposals)
         // Nothing serves the registry to sessions.
         #expect(!SupervisorToolRegistry.isExposedToSessions)
         let read = try #require(Self.registry.tool(named: "read_file"))
@@ -70,7 +70,7 @@ import Testing
             == Self.projectTools + JSONValue.appToolNames + Self.proposing + JSONValue.housekeepingReads + ["propose_cleanup"]
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
             + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
-            + ["propose_decision_review", "list_suggestions"]
+            + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"]
             + JSONValue.planTools + JSONValue.memoryProposals + JSONValue.followTools)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
@@ -374,7 +374,7 @@ import Testing
                 panel.toolNames == SupervisorToolRegistryTests.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
                     + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + JSONValue.liveSessionReads
-                    + ["propose_decision_review", "list_suggestions"] + JSONValue.planTools
+                    + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools
                     + JSONValue.followTools)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)

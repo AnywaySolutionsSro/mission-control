@@ -376,15 +376,18 @@ extension JSONValue {
     /// A session's live state and activity, and the agents' CLIs (the `sessions` group), offered
     /// between the supervisor's own records and its suggestions feed.
     static let liveSessionReads = ["session_state", "session_activity", "agent_status"]
-    /// `selfReads` and `selfReadsWithProject` with the live session reads in their place.
-    static let selfAndSessionReads = Array(selfReads.dropLast()) + liveSessionReads + ["list_suggestions"]
-    static let selfAndSessionReadsWithProject = Array(selfReadsWithProject.dropLast()) + liveSessionReads + ["list_suggestions"]
+    /// The Studio's health and sessions' ports (the `studio` group), offered after the
+    /// decision review proposal and before the suggestions feed.
+    static let studioReads = ["studio_health", "session_ports"]
+    /// `selfReads` and `selfReadsWithProject` with the live session reads and the Studio reads in their place.
+    static let selfAndSessionReads = Array(selfReads.dropLast()) + liveSessionReads + studioReads + ["list_suggestions"]
+    static let selfAndSessionReadsWithProject = Array(selfReadsWithProject.dropLast()) + liveSessionReads + studioReads + ["list_suggestions"]
     /// The memory proposals, offered to a project thread.
     static let memoryProposals = ["propose_note", "propose_note_retire"]
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
-    /// its own records, the live session reads, the decision review proposal and the board.
+    /// its own records, the live session reads, the decision review proposal, the Studio reads and the board.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
-        + selfReads.dropLast() + liveSessionReads + ["propose_decision_review", "list_suggestions"] + planTools + followTools
+        + selfReads.dropLast() + liveSessionReads + ["propose_session_control", "propose_decision_review"] + studioReads + ["list_suggestions"] + planTools + followTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
     /// What a session's checks say, whether a checkout is ready to ship and what needs the user.

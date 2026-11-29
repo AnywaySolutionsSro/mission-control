@@ -8,13 +8,13 @@ enum CardSurface {
 
 /// One of the v2 proposal cards.
 enum ActionCardKind: Hashable {
-    case gitAction, note, sessionControl, decisionReview, hookTest
+    case gitAction, note, sessionControl, decisionReview, hookTest, configChange
 }
 
 /// The v2 proposal cards of one supervisor message (spec §8). The panel shows session
-/// control, decision review and the doctor's hook test only (and v1's clean-up, drawn by the
-/// panel itself); a project's thread shows the first four. A hook test comes from the
-/// doctor, which only the panel runs.
+/// control, decision review and the doctor's hook test and config change only (and v1's
+/// clean-up, drawn by the panel itself); a project's thread shows the first four. The
+/// doctor's cards come from the doctor, which only the panel runs.
 struct ThreadActionCards: View {
     let model: AppModel
     let messageId: UUID
@@ -39,6 +39,9 @@ struct ThreadActionCards: View {
         if surface == .panel, proposals.hookTest != nil {
             kinds.append(.hookTest)
         }
+        if surface == .panel, proposals.configChange != nil {
+            kinds.append(.configChange)
+        }
         return kinds
     }
 
@@ -55,11 +58,13 @@ struct ThreadActionCards: View {
         case .note:
             proposals.note.map { NoteCard(model: model, messageId: messageId, proposal: $0) }
         case .sessionControl:
-            proposals.sessionControl.map { SessionControlCard(model: model, proposal: $0) }
+            proposals.sessionControl.map { SessionControlCard(model: model, messageId: messageId, proposal: $0) }
         case .decisionReview:
             proposals.decisionReview.map { DecisionReviewCard(model: model, proposal: $0) }
         case .hookTest:
             proposals.hookTest.map { HookTestCard(model: model, messageId: messageId, proposal: $0) }
+        case .configChange:
+            proposals.configChange.map { ConfigChangeCard(model: model, messageId: messageId, proposal: $0) }
         }
     }
 }
