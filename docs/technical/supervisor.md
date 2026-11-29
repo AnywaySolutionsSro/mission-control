@@ -20,7 +20,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
-| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `HardenedGit`, sandboxed, with the repository's programs switched off |
 | `SupervisorGit`, `GitRef` | `SupervisorGit.swift`, `SupervisorGit+Text.swift`, `GitRef.swift` | The git tools' reads: which requests they make, what they refuse, how the output is cut. See [Git read tools](#git-read-tools) |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift`, `ProjectFiles+Tree.swift` | What a run may read of a project |
@@ -194,13 +194,13 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
   What remains: this is a scoping check, not the security boundary, which is that nothing runs. Two ways past it are left: symlinks deeper inside `objects` or `refs` (a fan-out folder, a pack file, `refs/heads`) can make git read another repository's objects or refs, and whoever can write the project's `.git` while a read runs can change which repository git reads. Either way, git only reads; nothing runs.
 - **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
 - **No author renamed.** Only a `.mailmap` in the work tree could still reach author names. `log` and `show` get `--no-mailmap`, and a format that applies a mailmap (`%aN`, `%aE`, `%aL`, `%cN`, `%cE`, `%cL`, `mailmap`) is refused, so no content of the working tree reaches the output.
-- **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
+- **No repository program.** Every git goes through `HardenedGit.run` as a read of history alone ([git-and-review.md](git-and-review.md#hardening)): in the sandbox that lets git start only its own programs, with the whole `GitHardening`. `log`, `show` and `diff` also get:
   - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
   - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
-  - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
+  - every filter the configs name emptied (`clean`, `smudge` and `process` set to nothing, `required` off), the names, from included files too, found with `git config --list --show-scope --null --includes` and passed back through the environment, where any name is safe;
   - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
 
-  `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
+  `.git/info/attributes` may still name a driver or a filter; none of their programs can start. A config that cannot be listed or answered in full refuses the read. The host also overrides `diff.srcPrefix` and `diff.dstPrefix`, so a repository cannot reshape the headers the git tools read.
 - **Bounded answer.** A read returns at most 4 MiB (`HardenedSupervisorGit.maxOutputBytes`). A larger answer, or one past the runner's own output limit (`SystemProcessRunner.outputLimit`, which bounds what is held while git runs), is refused as too large.
 - **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff`, `merge-base` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
 
@@ -556,6 +556,62 @@ Input rules, checked before the engine is asked:
 `Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
 
 
+## Cards
+
+The client draws a supervisor message's proposal as a card under it (spec §8). A card only offers: the click sends a request the app already sends elsewhere.
+
+### Card models
+
+`Sources/MCUI/Model/Supervisor/ActionCardModels.swift` turns the v2 actions into models, once, when a message arrives. `ThreadBubbleModel.actions` (the project thread) and `SupervisorBubbleModel.actions` (the panel) hold them as `ActionProposals`. A user's message has none.
+
+- `GitActionProposalModel`: the `GitTarget` and `GitAction`. Nil when the session id or project path is empty, over its bound (128 or 4 096 bytes), or would be changed by `TextSanitizer.plain`.
+- `NoteProposalModel`: the text, through `SupervisorText.multiline`, cut to `SupervisorNoteLimits.maxBytes` UTF-8 bytes on a Character boundary, ending in `…` when cut. Nil for another project's note or an empty one.
+- `SessionControlProposalModel`: the session id and the control. Compact's instructions are sanitized like a prompt; empty ones become none. A task id, model or effort that sanitizing would change is refused, not rewritten, and a model change with neither value is nil.
+- `DecisionReviewProposalModel`: the decision id and the suggestion.
+- The reasons of the last two go through `SupervisorText.multiline` and are cut to 300 bytes (`ActionCardLimits.reasonBytes`).
+
+"Would be changed by sanitizing" compares the value with an uncut `TextSanitizer.plain(value, maxLength: value.utf8.count + 1)`, so a cut never passes for a match.
+
+### The full-text gate
+
+`Sources/MCUI/Model/Supervisor/FullTextGate.swift` decides whether a card has drawn all of what its button sends (spec §8.1).
+
+- A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
+- Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
+- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen`, `intact` and `fitsLayout`: an allow-list.
+- `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- `layout` is the verdict of `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it, every line's typographic width and ink stay within the width (1 point of tolerance), and no line's ink reaches more than a quarter of its height above or below its own line box, where it would overprint a neighbour.
+- `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). A text that is not intact is never measured.
+- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict and refuses with "This prompt can't be started: it can't be shown whole on a card."
+- No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
+- Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
+- `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
+
+`Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
+
+What is guaranteed: when a gated button is enabled, CoreText laid all of the text out within the narrowest card's width, no line wider than it, and the card draws that text verbatim at that width or wider. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads (glue, viramas after Latin letters, native stacks, escapes, huge clusters, wide glyphs) through `ExpandableText` with `ImageRenderer` and compares the ink in the well with the text drawn unwrapped. What is not guaranteed: that the user reads it, that a glyph looks unlike another (look-alike letters stay), or that SwiftUI shapes a script exactly as CoreText does where that test has no payload for it.
+
+The gate guards these buttons:
+
+- `ReplyProposalCard` (`Views/Project/ConfirmationCards.swift`). `canSend` needs the gate open. `send()` checks it again, and checks that the page's live proposal is still the one drawn.
+- `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
+- A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
+- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+
+### The v2 cards
+
+`Views/Supervisor/Cards/ThreadActionCards.swift` draws a message's `ActionProposals` for a `CardSurface`. `ThreadActionCards.kinds` lists what is drawn:
+
+- On `.project` (`ProjectThread.swift`): git action, note, session control and decision review.
+- On `.panel` (`SupervisorPanel.swift`): session control and decision review only. The panel draws v1's clean-up card itself.
+
+`CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
+
+`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+
+- the session's name and status (`SessionRowModel`), or "Session ended";
+- the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
 ## Sessions started from proposals
 
 A session started from a proposal carries a `StartOrigin` in `startSession`.
@@ -593,7 +649,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Before a run: project context
 
-`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
+`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
 

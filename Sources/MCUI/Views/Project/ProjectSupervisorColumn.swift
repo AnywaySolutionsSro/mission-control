@@ -2,12 +2,17 @@ import MCProtocol
 import SwiftUI
 
 /// The right column: the supervisor's ideas, then the thread, with the composer below.
-/// Until the supervisor is set up it explains where to do that instead.
+/// Until the supervisor is set up it explains where to do that instead. It is never
+/// narrower than `CardTextLayout.minColumnWidth`, the width the cards' text is measured at.
 struct ProjectSupervisorColumn: View {
     let model: AppModel
     let page: ProjectPageStore
 
     var body: some View {
+        content.frame(minWidth: CardTextLayout.minColumnWidth)
+    }
+
+    @ViewBuilder private var content: some View {
         if page.isNotConfigured {
             SupervisorNotConfigured()
         } else {
@@ -90,13 +95,25 @@ struct SupervisorNotConfigured: View {
     }
 }
 
-/// One idea: kind and business-logic badges, title, rationale, the proposed prompt's start,
+/// One idea: kind and business-logic badges, title, rationale, the prompt a start sends,
 /// and Start session / Discuss / Dismiss. Start session (`s`) opens the permission picker
-/// in place of the buttons; picking a mode starts the session.
+/// in place of the buttons; picking a mode starts the session. A long prompt must be opened
+/// ("Show all") before Start, its picker or its keys do anything.
 struct IdeaCard: View {
     let model: AppModel
     let idea: IdeaCardModel
     let isDiscussing: Bool
+    /// The prompt the user opened with "Show all"; it counts only while it is this prompt.
+    @State private var openedText: String?
+
+    private var gate: FullTextGate {
+        Self.gate(idea, openedText: openedText)
+    }
+
+    /// The gate on `startPrompt`, which is what a start sends.
+    static func gate(_ idea: IdeaCardModel, openedText: String?) -> FullTextGate {
+        FullTextGate.opened(idea.startPrompt, openedText: openedText, intact: idea.startPromptIntact)
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -116,28 +133,19 @@ struct IdeaCard: View {
                 .foregroundStyle(Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             ProjectMarkdown(text: idea.rationale, font: Typography.secondary, color: Palette.textSecondary, lineLimit: 6)
-            if let prompt = idea.promptPreview {
-                Text(verbatim: prompt)
-                    .font(Typography.monoSmall)
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(3)
-                    .padding(Metrics.sm + 2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-                    .help("The prompt a new session would start with")
-            }
+            ExpandableText(gate: gate, help: "The prompt a new session would start with", expand: expand)
             actions
         }
         .padding(Metrics.lg)
         .flatLayer(shape, stroke: isDiscussing ? Palette.accent.opacity(0.45) : Palette.stroke)
-        .modifier(StartKeys(model: model, target: target))
+        .modifier(StartKeys(model: model, target: target, approvedPrompt: gate.approvedText))
     }
 
     private var target: StartTarget { .idea(idea.id) }
 
     @ViewBuilder private var actions: some View {
-        if model.projectPage?.startPicker == target {
-            StartSessionPicker(model: model, target: target)
+        if model.projectPage?.startPicker == target, let approved = gate.approvedText {
+            StartSessionPicker(model: model, target: target, approvedPrompt: approved)
         } else {
             buttons
         }
@@ -147,7 +155,8 @@ struct IdeaCard: View {
         HStack(spacing: Metrics.sm) {
             StartSessionButton(
                 model: model, target: target,
-                help: "Pick permissions and start a session in this project with this prompt now")
+                help: "Pick permissions and start a session in this project with this prompt now",
+                canStart: gate.allowsAction)
             Button(action: discuss) {
                 PillLabel(title: "Discuss", symbol: "bubble.left", key: nil)
             }
@@ -176,5 +185,9 @@ struct IdeaCard: View {
 
     func dismiss() {
         model.dismissIdea(idea.id)
+    }
+
+    func expand() {
+        openedText = idea.startPrompt
     }
 }

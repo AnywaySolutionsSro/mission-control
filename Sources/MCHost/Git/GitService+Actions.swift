@@ -31,6 +31,8 @@ extension GitService {
         "This is the default branch, which the app never publishes to: work on a branch (or start the session in a worktree)."
     static let noCommitRefusal = "This checkout has no commit to publish."
     static let pushURLRefusal = "origin has no push address the app will use (https, ssh or a local path)."
+    static let noUpstreamNote = "Its upstream could not be set: origin is not set up to fetch this branch."
+    static let severalURLsRefusal = "origin has more than one push address: the app pushes to exactly one."
     static let repositoryRefusal = "gh could not name the repository the pull request would go to."
     static let movedRefusal = "New commits were made since the preview: preview it again."
     static let destinationRefusal = "The destination changed since the preview: preview it again."
@@ -77,8 +79,8 @@ extension GitService {
     /// What runs, with the tool's name first.
     static func command(_ action: GitAction, branch: String, _ publication: Publication) -> [String] {
         action == .push
-            ? ["git"] + GitCommands.push(branch: branch, commit: publication.head)
-            : ["gh"] + GitCommands.ghCreateDraft(repository: publication.destination)
+            ? ["git"] + GitCommands.shownPush(destination: publication.shown, branch: branch, commit: publication.head)
+            : ["gh"] + GitCommands.ghCreateDraft(repository: publication.destination, branch: branch)
     }
 
     /// The branch checked out in `directory`, when it is one the host will act on.
@@ -112,9 +114,10 @@ extension GitService {
             throw .refused(Self.noCommitRefusal)
         }
         if action == .push {
-            guard let url = await read(GitCommands.pushURL, in: directory), PushDestination.isAcceptable(url) else {
-                throw .refused(Self.pushURLRefusal)
-            }
+            let listed = await read(GitCommands.pushURL, in: directory) ?? ""
+            // Several addresses: git would send to all of them, and the preview shows one.
+            guard !listed.contains(where: \.isNewline) else { throw .refused(Self.severalURLsRefusal) }
+            guard let url = PushDestination.single(listed) else { throw .refused(Self.pushURLRefusal) }
             return Publication(head: head, destination: url, shown: PushDestination.display(url))
         }
         guard let result = try? await reader.gh(GitCommands.ghRepository, in: directory), result.status == 0,
@@ -184,8 +187,11 @@ extension GitService {
         let ran: ProcessResult
         do {
             ran = pending.action == .push
-                ? try await writer.git(GitCommands.push(branch: branch, commit: publication.head), in: pending.directory)
-                : try await writer.gh(GitCommands.ghCreateDraft(repository: publication.destination), in: pending.directory)
+                ? try await writer.push(
+                    commit: publication.head, branch: branch, to: publication.destination, from: pending.directory,
+                    scratch: pushScratch)
+                : try await writer.gh(
+                    GitCommands.ghCreateDraft(repository: publication.destination, branch: branch), in: pending.directory)
         } catch {
             log("git: \(pending.action.rawValue) failed to run in \(pending.directory): \(error)")
             return .success(result(pending, succeeded: false, message: "The command could not be run.", url: nil))
@@ -196,9 +202,14 @@ extension GitService {
                 pending, succeeded: false, message: Self.problem(ran.stderrText, fallback: "The command failed."), url: nil))
         }
         if pending.action == .push {
-            // Pushing a commit sets no upstream; the branch now follows what was pushed.
-            _ = try? await writer.git(GitCommands.setUpstream(branch: branch), in: pending.directory)
-            return .success(result(pending, succeeded: true, message: "Pushed \(branch) to origin.", url: nil))
+            // The push went to origin's address, not through its name: note what origin now
+            // has, and let the branch follow it.
+            _ = try? await writer.git(GitCommands.trackPushed(branch: branch, commit: publication.head), in: pending.directory)
+            // git refuses an upstream that origin's fetch settings do not cover (a
+            // single-branch clone): the push stands, and the user is told.
+            let follows = (try? await writer.git(GitCommands.setUpstream(branch: branch), in: pending.directory))?.status == 0
+            let message = "Pushed \(branch) to origin." + (follows ? "" : " " + Self.noUpstreamNote)
+            return .success(result(pending, succeeded: true, message: message, url: nil))
         }
         return .success(result(
             pending, succeeded: true, message: "Draft pull request created.", url: GitHubParser.createdURL(ran.stdoutText)))

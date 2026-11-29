@@ -83,19 +83,62 @@ struct ClaudeUsageTests {
     // MARK: Metrics
 
     @Test func aResultGivesTheListPriceCost() throws {
-        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":0.25"#), model: "claude-opus-5-5")
+        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":0.25"#), model: "claude-opus-5-5", previous: nil)
             == SessionMetrics(model: "claude-opus-5-5", contextUsedPercent: nil, costUSD: 0.25))
-        #expect(ClaudeUsage.metrics(try result(#""is_error":false"#), model: nil)
+        #expect(ClaudeUsage.metrics(try result(#""is_error":false"#), model: nil, previous: nil)
             == SessionMetrics(model: nil, contextUsedPercent: nil, costUSD: nil))
-        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":-3"#), model: nil).costUSD == nil)
-        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":1e300"#), model: nil).costUSD == ClaudeUsage.maxCostUSD)
+        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":-3"#), model: nil, previous: nil).costUSD == nil)
+        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":1e300"#), model: nil, previous: nil).costUSD == ClaudeUsage.maxCostUSD)
     }
 
-    @Test func theContextIsNotGuessedFromSessionTotals() throws {
-        // `modelUsage` adds up every request of the session, so it is not the context in use.
+    @Test func theContextShareIsTheLastRequestOverTheModelsWindow() throws {
+        // `modelUsage` adds up every request of the session, so its token counts are not the
+        // context in use: the turn's last request is.
         let line = try #require(ClaudeFixtures.lines("claude/lines-basic").last)
         guard case .result(let result)? = ClaudeInbound.decode(line) else { Issue.record("not a result"); return }
         #expect(result.modelUsage.first?.contextWindow == 1_000_000)
-        #expect(ClaudeUsage.metrics(result, model: "claude-haiku-5-5").contextUsedPercent == nil)
+        #expect(result.contextTokens == Double(2 + 44_986 + 4_562 + 64))
+        let share = ClaudeUsage.metrics(result, model: "claude-haiku-5-5", previous: nil).contextUsedPercent
+        #expect(share == 49_614.0 / 1_000_000 * 100)
+    }
+
+    @Test func theContextTokensComeFromTheLastIterationOrTheFirstRequest() throws {
+        let last = try result(#""usage":{"iterations":[{"input_tokens":9},{"input_tokens":10,"output_tokens":5}]},"first_request_input_tokens":7"#)
+        #expect(last.contextTokens == 15)
+        #expect(try result(#""first_request_input_tokens":7"#).contextTokens == 7)
+        #expect(try result(#""usage":{"iterations":[]},"first_request_input_tokens":7"#).contextTokens == 7)
+        #expect(try result(#""is_error":false"#).contextTokens == nil)
+        // A count that is not a whole number of zero or more is not added up.
+        for bad in ["-1", "1.5", "null", #""9""#] {
+            #expect(try result(#""usage":{"iterations":[{"input_tokens":\#(bad)}]}"#).contextTokens == nil)
+        }
+        // Counts as large as an `Int` holds are added without a trap.
+        let huge = try result(#""usage":{"iterations":[{"input_tokens":9e18,"output_tokens":9e18}]}"#)
+        #expect(huge.contextTokens == 18e18)
+    }
+
+    @Test func theContextShareNeedsTheSessionsOwnWindow() throws {
+        let usage = #""usage":{"iterations":[{"input_tokens":50}]}"#
+        func share(_ models: String, model: String?) throws -> Double? {
+            ClaudeUsage.metrics(try result(usage + #","modelUsage":{\#(models)}"#), model: model, previous: nil).contextUsedPercent
+        }
+        let opus = #""claude-opus-5-5":{"contextWindow":200}"#
+        let haiku = #""claude-haiku-5-5":{"contextWindow":100}"#
+        #expect(try share(opus, model: "claude-opus-5-5") == 25)
+        // The only model listed is the session's, whatever it is called.
+        #expect(try share(opus, model: nil) == 25)
+        #expect(try share(opus + "," + haiku, model: "claude-haiku-5-5") == 50)
+        // Several models and none is the session's: unknown, not a guess.
+        #expect(try share(opus + "," + haiku, model: "claude-sonnet-5-5") == nil)
+        #expect(try share("", model: "claude-opus-5-5") == nil)
+        #expect(try share(#""claude-opus-5-5":{"contextWindow":0}"#, model: "claude-opus-5-5") == nil)
+        #expect(try share(#""claude-opus-5-5":{"contextWindow":10}"#, model: "claude-opus-5-5") == 100)
+    }
+
+    @Test func aResultThatReportsLessKeepsWhatWasKnown() throws {
+        let known = SessionMetrics(model: "claude-opus-5-5", contextUsedPercent: 12, costUSD: 3)
+        #expect(ClaudeUsage.metrics(try result(#""is_error":false"#), model: "claude-opus-5-5", previous: known) == known)
+        #expect(ClaudeUsage.metrics(try result(#""total_cost_usd":4"#), model: "claude-opus-5-5", previous: known)
+            == SessionMetrics(model: "claude-opus-5-5", contextUsedPercent: 12, costUSD: 4))
     }
 }

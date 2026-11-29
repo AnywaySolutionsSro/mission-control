@@ -6,12 +6,20 @@ extension TextSanitizer {
     /// For multi-line bodies (replies, prompts, tool output). Like `plain`, drops complete
     /// escape sequences and every hidden scalar, but keeps the line structure: CR LF and
     /// the line breaks (LF, VT, FF, NEL, U+2028, U+2029, a lone CR) become `\n`, tab stays,
-    /// any other whitespace becomes a space. Trims whitespace at both ends.
+    /// any other whitespace becomes a space. Trims whitespace at both ends. Replaces each
+    /// Character over its bound (`maxScalarsPerCharacter`) with U+FFFD.
     ///
     /// Returns at most `maxBytes` UTF-8 bytes, ending with `…` when cut. Stops reading the
     /// input once the limit is passed, so a huge input costs only what is kept.
     public static func multiline(_ s: String, maxBytes: Int) -> String {
+        multilineResult(s, maxBytes: maxBytes).text
+    }
+
+    /// `multiline`, with whether a limit changed what the input meant to show
+    /// (`SanitizedText.capped`), from the same pass.
+    public static func multilineResult(_ s: String, maxBytes: Int) -> SanitizedText {
         let byteLimit = max(maxBytes, 0)
+        var capped = false
         var output = String.UnicodeScalarView()
         var outputBytes = 0
         var pending = String.UnicodeScalarView()
@@ -35,6 +43,8 @@ extension TextSanitizer {
                 }
             case .hidden:
                 continue
+            case .excess:
+                capped = true
             case .visible:
                 output.append(contentsOf: pending)
                 output.append(scalar)
@@ -42,7 +52,9 @@ extension TextSanitizer {
                 pending.removeAll()
             }
         }
-        return fitBytes(String(output), byteLimit: byteLimit)
+        let bound = bounded(String(output), replacement: { _ in replacementCharacter })
+        let text = fitBytes(bound.text, byteLimit: byteLimit)
+        return SanitizedText(text: text, capped: capped || bound.changed, truncated: text.utf8.count != bound.text.utf8.count)
     }
 
     private static func whitespace(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
