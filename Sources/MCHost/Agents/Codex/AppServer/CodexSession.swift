@@ -175,11 +175,14 @@ public actor CodexSession: AgentSession {
     var queueing: Set<String> = []
     /// What Codex last got as the policy to run with (`requireAppliedPolicy`).
     /// Every change is told to the host (`AgentEvent.policy`), which stores it for a restore.
+    /// Not while a journal is folded: the policies it passes through are the past, and a host
+    /// that stored one of them and then died would hand back a stale one. The fold tells the
+    /// one it ends with, once.
     var appliedPolicy: AppliedPolicy? {
         didSet {
             restoring.policyIsTheGaps = false
             restoring.policyUnsettled = false
-            if appliedPolicy != oldValue { publish([.policy(appliedPolicy.map(CodexPolicy.init))]) }
+            if appliedPolicy != oldValue, !restoring.folding { publish([.policy(appliedPolicy.map(CodexPolicy.init))]) }
         }
     }
     /// The turn the session interrupted because it began under a policy that no longer holds.

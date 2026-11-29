@@ -45,7 +45,14 @@ struct CodexRestoreTests {
         // text). The live session read each line at its record's time; the restored one has
         // a clock that shows another day, so its times can only be the records' own.
         let restored = try await R.events(replay: fixture)
-        #expect(restored == (try await R.events(live: fixture)))
+        let live = try await R.events(live: fixture)
+        // The policy is told when it changes live, and once at the end of a fold: the same
+        // policy, at another place. Everything else is the same, in the same order.
+        func isPolicy(_ event: AgentEvent) -> Bool {
+            if case .policy = event { true } else { false }
+        }
+        #expect(restored.filter { !isPolicy($0) } == live.filter { !isPolicy($0) })
+        #expect(restored.filter(isPolicy) == live.filter(isPolicy) && restored.filter(isPolicy).count == 1)
         #expect(restored.count >= 8)
         let times = restored.compactMap(\.codexItem).map(\.at)
         #expect(!times.isEmpty && times.allSatisfy { $0 < R.hostTime })

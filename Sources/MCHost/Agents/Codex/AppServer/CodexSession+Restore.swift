@@ -210,6 +210,8 @@ extension CodexSession {
         if restoring.turnIsWider { publish([.notice(.warning(Self.widerTurnWarning))]) }
         let state = restoring
         restoring = Restoring()
+        // The policy the journal ends with is told once, and none it passed through.
+        if !thread.isEmpty { publish([.policy(appliedPolicy.map(CodexPolicy.init))]) }
         foldedThrough = highest
         handledSeq = folded
         // A request an earlier host sent may be among what is gone. Each took a number of

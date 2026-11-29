@@ -676,7 +676,9 @@ It is set when a line is read, in line order: by the thread's reply, and by ever
 `turn/start`, to the policy that line carried (`CodexSentMessage.policy`). When a start was
 written again under the same ids with another policy (`Resend.retry` after a mode change),
 which line Codex took is not known, and the policy is nil. Every change is emitted as
-`AgentEvent.policy(CodexPolicy?)`; `CodexPolicy` (`CodexPolicy.swift`) is the approval policy,
+`AgentEvent.policy(CodexPolicy?)`, except while a journal is folded: a fold emits only the
+policy it ends with, once, after the last record's events, so a host that dies during a
+replay cannot have stored one the journal merely passed through. `CodexPolicy` (`CodexPolicy.swift`) is the approval policy,
 the sandbox and the collaboration mode as the wire names them, and is `Codable`. The host
 stores the last one and hands it back in `AgentLaunchSpec.lastAppliedPolicy`.
 

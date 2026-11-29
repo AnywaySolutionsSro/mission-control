@@ -243,6 +243,43 @@ struct CodexRestorePolicyTests {
         await journal.detach()
     }
 
+    @Test func aFoldTellsOnlyThePolicyItEndsWith() async throws {
+        // The journal passes through plan mode and ends in `rules`. A host that stored the
+        // plan policy on the way and then died would hand back a stale one.
+        let replay = R.replay(Self.idle, then: [
+            (.hostToAgent, Self.start(30, mode: .plan)), (.agentToHost, Self.accepted(30, turn: "turn-2")),
+            (.agentToHost, L.turnStart("turn-2")), (.agentToHost, L.turnEnd("turn-2")),
+            (.hostToAgent, Self.start(31, mode: .rules)), (.agentToHost, Self.accepted(31, turn: "turn-3")),
+            (.agentToHost, L.turnStart("turn-3")),
+        ])
+        let (session, transport) = D.make(replay: replay)
+        let events = CodexEvents(session.events)
+        try await session.start()
+        let rules = CodexPolicy(approval: "on-request", sandbox: "workspaceWrite", network: false, collaboration: "default")
+        func told(_ all: [AgentEvent]) -> [CodexPolicy?] {
+            all.compactMap { event -> CodexPolicy?? in if case .policy(let policy) = event { policy } else { nil } }
+        }
+        #expect(await events.wait { $0.contains(.turnStarted(id: "turn-3")) })
+        #expect(told(events.all) == [rules])
+        // It comes after everything the journal replayed.
+        #expect(events.all.lastIndex(of: .policy(rules)).map { $0 > (events.all.lastIndex(of: .turnStarted(id: "turn-3")) ?? .max) } == true)
+        // Live again, a change is told at once.
+        transport.live.feed(L.turnEnd("turn-3"))
+        #expect(await events.wait { L.turns($0).last == .turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)) })
+        try await session.apply(.mode(.plan))
+        _ = try await session.send(codexInput("plan it"))
+        await session.detach()
+        await events.waitForEnd()
+        #expect(told(events.all).count == 2 && told(events.all).last??.collaboration == "plan")
+        // A journal alone tells its last policy too, and one that never loaded a thread tells none.
+        let (alone, _) = D.make(replay: nil)
+        try await alone.restore(from: replay)
+        #expect(told(await R.allEvents(alone)) == [rules])
+        let (empty, _) = D.make(replay: TransportReplay(records: [], gaps: [1...9], exit: nil))
+        _ = await D.failure { try await empty.start() }
+        #expect(told(await R.allEvents(empty)).isEmpty)
+    }
+
     @Test func everyChangeOfThePolicyIsToldToTheHost() async throws {
         let (session, transport) = try await D.launched(mode: .rules)
         let events = CodexEvents(session.events)
