@@ -8,22 +8,32 @@ import Testing
 /// `start()` runs the script up to its first `expect`; each `write` is checked against that
 /// step, and the steps after it run before `write` returns. Sends are delivered in order;
 /// `delayMs` only advances `virtualElapsed`, nothing sleeps. A script that reaches its end
-/// without `exit` stays "running" until `stop`. A mismatch records a test issue with both
-/// lines and halts the script; later client lines are still recorded.
+/// without `exit` stays "running" until `stop` or `closeInput`, as an idle agent ends on
+/// end of input. A mismatch halts the script and, unless `recordsIssues` is false, records
+/// a test issue with both lines; later client lines are still recorded.
 final class ScriptedTransport: AgentTransport, @unchecked Sendable {
     static let defaultIdentity = ProcessIdentity(pid: 4242, pgid: 4242, startedAt: Date(timeIntervalSince1970: 1_800_000_000))
     /// What `stop` reports when the script had not ended by itself.
     static let requestedExit = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "")
+    /// What an idle script reports when its input closes.
+    static let idleExit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
 
     private let lock = NSLock()
     private let script: AgentScript
     private let startFailure: TransportFailure?
     private let processIdentity: ProcessIdentity
+    private let recordsIssues: Bool
     private var state: ReplayState
 
-    init(_ script: AgentScript, startFailure: TransportFailure? = nil, identity: ProcessIdentity = defaultIdentity) {
+    /// `recordsIssues: false` keeps a mismatch out of the test's issues; it is still in
+    /// `unmetExpectations`. For tests that provoke one without `withKnownIssue`.
+    init(
+        _ script: AgentScript, startFailure: TransportFailure? = nil, identity: ProcessIdentity = defaultIdentity,
+        recordsIssues: Bool = true
+    ) {
         self.script = script
         self.startFailure = startFailure
+        self.recordsIssues = recordsIssues
         processIdentity = identity
         state = ReplayState(variables: script.variables)
     }
@@ -51,7 +61,7 @@ final class ScriptedTransport: AgentTransport, @unchecked Sendable {
     }
 
     func write(_ line: Data) async throws(TransportFailure) {
-        guard let issue = try receive(line) else { return }
+        guard let issue = try receive(line), recordsIssues else { return }
         Issue.record(Comment(rawValue: issue))
     }
 
@@ -68,8 +78,15 @@ final class ScriptedTransport: AgentTransport, @unchecked Sendable {
         return issue
     }
 
+    /// A script that already reached its end exits as an idle agent does at end of input;
+    /// one still waiting for a line keeps waiting, so the missing line is reported.
     func closeInput() async {
-        lock.withLock { state.inputOpen = false }
+        lock.withLock {
+            state.inputOpen = false
+            if !state.halted, state.exit == nil, state.continuation != nil, state.cursor == script.steps.count {
+                finish(Self.idleExit)
+            }
+        }
     }
 
     func stop(grace: Duration) async -> AgentExit {

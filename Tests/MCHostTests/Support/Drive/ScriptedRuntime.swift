@@ -40,12 +40,14 @@ enum ScriptedRuntime {
 
     /// `scripts` is keyed by the executable's file name (`claude`, `codex`); each spawn gets
     /// a fresh replay of its script. `drivers` builds sessions; an agent without one gets nil.
+    /// A spawn that reaches the real home is reported at the caller's location.
     static func runtime(
-        scripts: [String: AgentScript], clock: @escaping @Sendable () -> Date, drivers: [AgentKind: Driver] = [:]
+        scripts: [String: AgentScript], clock: @escaping @Sendable () -> Date, drivers: [AgentKind: Driver] = [:],
+        file: StaticString = #filePath, line: UInt = #line, fileID: StaticString = #fileID
     ) -> (AgentRuntime, Recorder) {
         let recorder = Recorder()
         let makeTransport: MakeTransport = { spec in
-            HomeGuard.assertIsolated(spec)
+            HomeGuard.assertIsolated(spec, file: file, line: line, fileID: fileID)
             let name = spec.executable.lastPathComponent
             let script = scripts[name] ?? missing(name)
             let transport = ScriptedTransport(script)
@@ -55,7 +57,7 @@ enum ScriptedRuntime {
         let runtime = AgentRuntime(
             makeTransport: makeTransport,
             makeSession: { launch, makeTransport in
-                HomeGuard.assertIsolated(launch)
+                HomeGuard.assertIsolated(launch, file: file, line: line, fileID: fileID)
                 recorder.record(launch)
                 return drivers[launch.agent]?(launch, makeTransport)
             },

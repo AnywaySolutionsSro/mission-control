@@ -88,6 +88,8 @@ enum ScriptParser {
     static let modifiers: Set = ["capture", "delayMs", "stderr"]
     static let maxDelayMs = 600_000
     static let maxOversized = 1 << 30
+    /// The signals an agent dies of in practice: hang-up, interrupt, kill, terminate.
+    static let signals: Set = [1, 2, 9, 15]
 
     static func step(_ line: String, line number: Int) throws -> AgentScript.Step {
         func fail(_ message: String) -> AgentScriptError { .invalid("line \(number): \(message)") }
@@ -135,7 +137,11 @@ enum ScriptParser {
         case "oversized":
             return .oversized(bytes: try integer(value, "oversized", 1...maxOversized), delayMs: try delay(members["delayMs"]))
         case "exit": return .exit(Int32(try integer(value, "exit", 0...255)), stderr: try stderr(members["stderr"]))
-        default: return .signal(Int32(try integer(value, "signal", 1...31)), stderr: try stderr(members["stderr"]))
+        default:
+            guard case .number(let raw) = value, let number = Int(exactly: raw), signals.contains(number) else {
+                throw ParseMessage(text: "signal must be HUP (1), INT (2), KILL (9) or TERM (15)")
+            }
+            return .signal(Int32(number), stderr: try stderr(members["stderr"]))
         }
     }
 
@@ -235,12 +241,19 @@ enum ScriptValues {
         }
     }
 
-    /// Text with every bound `${name}` spliced in; unbound ones stay as written.
+    /// Text with every bound `${name}` spliced in; unbound ones stay as written. `$${` is a
+    /// literal `${` and starts no variable.
     static func substitute(_ text: String, _ bindings: [String: JSONValue]) -> (String, Set<String>) {
         var result = ""
         var missing: Set<String> = []
         var rest = Substring(text)
-        while let open = rest.range(of: "${"), let close = rest[open.upperBound...].firstIndex(of: "}") {
+        while let open = rest.range(of: "${") {
+            if open.lowerBound > rest.startIndex, rest[rest.index(before: open.lowerBound)] == "$" {
+                result += rest[..<open.lowerBound].dropLast() + "${"
+                rest = rest[open.upperBound...]
+                continue
+            }
+            guard let close = rest[open.upperBound...].firstIndex(of: "}") else { break }
             let name = String(rest[open.upperBound..<close])
             result += rest[..<open.lowerBound]
             if let bound = bindings[name] {
@@ -261,21 +274,5 @@ enum ScriptValues {
         case .number(let number) where number.rounded() == number && abs(number) < 1e15: String(Int64(number))
         default: ScriptMatcher.text(value)
         }
-    }
-}
-
-// MARK: JSON literals for tests
-
-extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral,
-    ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, ExpressibleByNilLiteral,
-    ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
-    public init(stringLiteral value: String) { self = .string(value) }
-    public init(booleanLiteral value: Bool) { self = .bool(value) }
-    public init(integerLiteral value: Int) { self = .number(Double(value)) }
-    public init(floatLiteral value: Double) { self = .number(value) }
-    public init(nilLiteral: ()) { self = .null }
-    public init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
-    public init(dictionaryLiteral elements: (String, JSONValue)...) {
-        self = .object(Dictionary(elements) { _, last in last })
     }
 }

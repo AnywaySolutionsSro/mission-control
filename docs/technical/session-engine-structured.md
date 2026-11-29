@@ -82,16 +82,26 @@ Drivers and the engine are tested against recorded protocol lines, never against
 - **Transport.** `ScriptedTransport.swift` is an `AgentTransport` that replays a script.
   `written` holds every client line; `unmetExpectations` is empty once the script has run to
   its end; `stopCalls` counts stops. `delayMs` is virtual time (`virtualElapsed`), so nothing
-  sleeps. A mismatch records a test issue that prints both lines.
+  sleeps. A mismatch records a test issue that prints both lines, unless the transport was
+  made with `recordsIssues: false`. An idle script (past its last step) exits on `closeInput`.
 - **Runtime.** `ScriptedRuntime.swift` builds an `AgentRuntime`. Scripts are keyed by the
   executable's file name, and every spawn gets a fresh replay. A `Recorder` keeps every launch
-  spec, transport spec and transport.
-- **Home guard.** `HomeGuard.swift` fails a test when a spawn's executable, working directory,
-  arguments, environment or extra directories reach the real `~/.claude`, `~/.codex` or
-  `~/Library/Application Support/Octopod`. `ScriptedRuntime` applies it to every spec.
+  spec, transport spec and transport. A guard failure is reported at the caller's location.
+- **Home guard.** `HomeGuard.swift` follows spec §7.4. It fails a test when a spawn's
+  executable, working directory, arguments, environment or extra directories reach the real
+  `~/.claude`, `~/.codex` or `~/Library/Application Support/Octopod`. Each value is searched
+  for those roots anywhere in its text (inline JSON, `--flag=path`, `~/.codex`) and read as a
+  path, relative ones against the working directory. `HOME`, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `XDG_CONFIG_HOME` may not lie under the real home at all, and the working
+  directory may not be the real home. Symlinks are resolved only outside the real home, so
+  the guard never touches anything in it. `ScriptedRuntime` applies it to every spec.
 - **Fake executable.** `scripts/fake-agent.py` replays the same format as a real process,
-  for the end-to-end script. `python3 scripts/fake-agent.py --self-test` replays both
-  handshakes against themselves.
+  for the end-to-end script. It always runs isolated (`python3 -I`, also in its shebang).
+  `python3 -I scripts/fake-agent.py --self-test` replays both handshakes against themselves,
+  and `scripts/check.sh` runs it.
+- **JSON literals.** `Tests/MCHostTests/Support/JSONValue+Literals.swift` lets tests write
+  `JSONValue` as string, number, Boolean, array and dictionary literals. There is no nil
+  literal; JSON null is `.null`.
 
 ## Claude: launch and wire codec
 

@@ -1,46 +1,79 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Replays an .agentscript as a real executable: a stand-in for `claude` or `codex`.
 
 The format is described in Tests/MCHostTests/Fixtures/agentscript/README.md and matches
 Tests/MCHostTests/Support/Drive/AgentScript.swift. The client's lines arrive on stdin;
-`send` lines go to stdout; `delayMs` really sleeps here.
+`send` lines go to stdout; `delayMs` really sleeps here. Always run it isolated:
 
-    fake-agent.py --script PATH [--var NAME=VALUE ...] [agent arguments ...]
-    fake-agent.py --self-test [PATH ...]
+    python3 -I scripts/fake-agent.py --script PATH [--var NAME=VALUE ...] [agent arguments ...]
+    python3 -I scripts/fake-agent.py --self-test [PATH ...]
 
 The script may also come from $FAKE_AGENT_SCRIPT. Arguments it does not know are the
 agent's own and are ignored, except `--session-id X` / `--resume X`, which set ${SESSION}.
-${CWD} is the working directory. A mismatch prints both lines to stderr and exits 3; a
-malformed script exits 2.
+${CWD} is the working directory. An idle script (one past its last step) exits 0 when its
+input closes.
+
+Exit codes of its own: 2 a malformed script, 3 a mismatch (both lines on stderr), 4 input
+closed while a line was still expected. An unbound ${name} is reported on stderr and sent
+as written, as ScriptedTransport does.
 """
 
 import json
 import os
 import re
+import queue
 import signal as signals
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
 ACTIONS = {"comment", "expect", "expectAny", "send", "sendRaw", "oversized", "exit", "signal"}
 MODIFIERS = {"capture", "delayMs", "stderr"}
+SIGNALS = {1, 2, 9, 15}
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-VARIABLE = re.compile(r"\$\{([^}]*)\}")
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tests", "MCHostTests", "Fixtures", "agentscript")
 SELF_TEST = ["claude/handshake", "codex/handshake"]
+SELF_TEST_TIMEOUT = 10
+EXIT_MALFORMED, EXIT_MISMATCH, EXIT_EARLY_EOF = 2, 3, 4
 
 
 class ScriptError(Exception):
     pass
 
 
+def no_constants(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def strict_json(text):
+    """JSON as Swift's JSONDecoder reads it: NaN and Infinity are refused."""
+    return json.loads(text, parse_constant=no_constants)
+
+
 def is_int(value, low, high):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == int(value) and low <= value <= high
 
 
+def check_modifiers(step, action, fail):
+    if "capture" in step and action not in ("expect", "expectAny"):
+        fail("capture only follows expect or expectAny")
+    if "delayMs" in step and action not in ("send", "sendRaw", "oversized"):
+        fail("delayMs only goes with send, sendRaw or oversized")
+    if "stderr" in step and action not in ("exit", "signal"):
+        fail("stderr only goes with exit or signal")
+    if "delayMs" in step and not is_int(step["delayMs"], 0, 600000):
+        fail("delayMs must be an integer from 0 to 600000")
+    if "stderr" in step and not isinstance(step["stderr"], str):
+        fail("stderr must be a string")
+    capture = step.get("capture", {})
+    if not isinstance(capture, dict) or not all(NAME.match(k) and isinstance(v, str) and v for k, v in capture.items()):
+        fail("capture must map names to paths")
+
+
 def check_step(step, number):
-    """The same rules as ScriptParser in AgentScript.swift."""
+    """The same rules, and messages, as ScriptParser in AgentScript.swift."""
     def fail(message):
         raise ScriptError(f"line {number}: {message}")
     if not isinstance(step, dict):
@@ -54,31 +87,19 @@ def check_step(step, number):
     if len(found) > 1:
         fail("more than one action: " + ", ".join(found))
     action = found[0]
-    if "capture" in step and action not in ("expect", "expectAny"):
-        fail("capture only follows expect or expectAny")
-    if "delayMs" in step and action not in ("send", "sendRaw", "oversized"):
-        fail("delayMs only goes with send, sendRaw or oversized")
-    if "stderr" in step and action not in ("exit", "signal"):
-        fail("stderr only goes with exit or signal")
+    check_modifiers(step, action, fail)
     value = step[action]
     rules = {
         "comment": (isinstance(value, str), "comment must be a string"),
         "sendRaw": (isinstance(value, str), "sendRaw must be a string"),
         "expectAny": (value is True, "expectAny must be true"),
         "exit": (is_int(value, 0, 255), "exit must be an integer from 0 to 255"),
-        "signal": (is_int(value, 1, 31), "signal must be an integer from 1 to 31"),
+        "signal": (is_int(value, 1, 31) and int(value) in SIGNALS, "signal must be HUP (1), INT (2), KILL (9) or TERM (15)"),
         "oversized": (is_int(value, 1, 1 << 30), "oversized must be an integer from 1 to 1073741824"),
     }
     ok, message = rules.get(action, (True, ""))
     if not ok:
         fail(message)
-    if "delayMs" in step and not is_int(step["delayMs"], 0, 600000):
-        fail("delayMs must be an integer from 0 to 600000")
-    if "stderr" in step and not isinstance(step["stderr"], str):
-        fail("stderr must be a string")
-    capture = step.get("capture", {})
-    if not isinstance(capture, dict) or not all(NAME.match(k) and isinstance(v, str) and v for k, v in capture.items()):
-        fail("capture must map names to paths")
     return step
 
 
@@ -90,7 +111,7 @@ def load(path):
     steps = []
     for number, line in enumerate(lines, 1):
         try:
-            step = json.loads(line)
+            step = strict_json(line)
         except ValueError:
             raise ScriptError(f"line {number}: not a JSON object")
         steps.append(check_step(step, number))
@@ -98,6 +119,10 @@ def load(path):
     if ends and ends[0] < len(steps) - 1:
         raise ScriptError(f"line {ends[0] + 2}: nothing may follow exit or signal")
     return steps
+
+
+def compact(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
 
 
 def plain(value):
@@ -108,20 +133,40 @@ def plain(value):
     return compact(value)
 
 
-def compact(value):
-    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+def splice(text, bindings, missing):
+    """`${name}` spliced in as text; `$${` is a literal `${`; unbound names stay as written."""
+    out, i = [], 0
+    while True:
+        start = text.find("${", i)
+        if start < 0:
+            break
+        if start > i and text[start - 1] == "$":
+            out.append(text[i:start - 1] + "${")
+            i = start + 2
+            continue
+        end = text.find("}", start + 2)
+        if end < 0:
+            break
+        name = text[start + 2:end]
+        out.append(text[i:start])
+        if name in bindings:
+            out.append(plain(bindings[name]))
+        else:
+            out.append(text[start:end + 1])
+            missing.add(name)
+        i = end + 1
+    return "".join(out) + text[i:]
 
 
-def substitute(value, bindings):
+def substitute(value, bindings, missing):
     if isinstance(value, str):
-        whole = re.fullmatch(r"\$\{([^}]*)\}", value)
-        if whole and whole.group(1) in bindings:
-            return bindings[whole.group(1)]
-        return VARIABLE.sub(lambda m: plain(bindings[m.group(1)]) if m.group(1) in bindings else m.group(0), value)
+        if value.startswith("${") and value.endswith("}") and value[2:-1] in bindings:
+            return bindings[value[2:-1]]
+        return splice(value, bindings, missing)
     if isinstance(value, list):
-        return [substitute(v, bindings) for v in value]
+        return [substitute(v, bindings, missing) for v in value]
     if isinstance(value, dict):
-        return {k: substitute(v, bindings) for k, v in value.items()}
+        return {k: substitute(v, bindings, missing) for k, v in value.items()}
     return value
 
 
@@ -149,6 +194,12 @@ def lookup(path, root):
     return node
 
 
+def report(missing, number):
+    for name in sorted(missing):
+        sys.stderr.write(f"step {number}: unbound variable {name}\n")
+    sys.stderr.flush()
+
+
 def emit(text, delay_ms):
     if delay_ms:
         time.sleep(delay_ms / 1000)
@@ -156,46 +207,61 @@ def emit(text, delay_ms):
     sys.stdout.flush()
 
 
+def fail_mismatch(message):
+    sys.stderr.write(message + "\n")
+    sys.exit(EXIT_MISMATCH)
+
+
 def receive(step, number, bindings):
     """Reads one client line and checks it against an expect or expectAny step."""
     raw = sys.stdin.readline()
     if not raw:
-        raise ScriptError(f"step {number}: stdin closed before the expected line")
+        sys.stderr.write(f"step {number}: input closed before the expected line\n")
+        sys.exit(EXIT_EARLY_EOF)
     try:
-        line = json.loads(raw)
+        line = strict_json(raw)
     except ValueError:
         line = raw.rstrip("\n")
     if "expect" in step:
-        pattern = substitute(step["expect"], bindings)
+        missing = set()
+        pattern = substitute(step["expect"], bindings, missing)
+        report(missing, number)
         if not matches(pattern, line):
-            sys.stderr.write(f"step {number}: expected {compact(pattern)} got {compact(line)}\n")
-            sys.exit(3)
+            fail_mismatch(f"step {number}: expected {compact(pattern)} got {compact(line)}")
     for name, path in sorted(step.get("capture", {}).items()):
         try:
             bindings[name] = lookup(path, line)
         except KeyError:
-            sys.stderr.write(f"step {number}: capture {name}: no {path} in {compact(line)}\n")
-            sys.exit(3)
+            fail_mismatch(f"step {number}: capture {name}: no {path} in {compact(line)}")
+
+
+def finish(step):
+    sys.stderr.write(step.get("stderr", ""))
+    sys.stderr.flush()
+    if "signal" in step:
+        signals.signal(step["signal"], signals.SIG_DFL)
+        os.kill(os.getpid(), step["signal"])
+    sys.exit(step["exit"] if "exit" in step else 1)
 
 
 def replay(steps, bindings):
     for number, step in enumerate(steps, 1):
-        delay = step.get("delayMs", 0)
+        delay, missing = step.get("delayMs", 0), set()
         if "expect" in step or "expectAny" in step:
             receive(step, number, bindings)
         elif "send" in step:
-            emit(json.dumps(substitute(step["send"], bindings), separators=(",", ":"), ensure_ascii=False), delay)
+            line = json.dumps(substitute(step["send"], bindings, missing), separators=(",", ":"), ensure_ascii=False)
+            report(missing, number)
+            emit(line, delay)
         elif "sendRaw" in step:
-            emit(substitute(step["sendRaw"], bindings), delay)
+            line = substitute(step["sendRaw"], bindings, missing)
+            report(missing, number)
+            emit(line, delay)
         elif "oversized" in step:
             emit("x" * step["oversized"], delay)
         elif "exit" in step or "signal" in step:
-            sys.stderr.write(step.get("stderr", ""))
-            sys.stderr.flush()
-            if "signal" in step:
-                os.kill(os.getpid(), step["signal"])
-            sys.exit(step["exit"] if "exit" in step else 1)
-    # A script without an end idles like a real agent until its input closes.
+            finish(step)
+    # An idle script ends as an idle agent does: when its input closes.
     while sys.stdin.readline():
         pass
     sys.exit(0)
@@ -227,6 +293,8 @@ def parse(argv):
     return script, bindings
 
 
+# MARK: Self-test
+
 def synthesize(pattern, capture, bindings):
     """A client line that satisfies `pattern`, with every captured path filled in."""
     def fill(value):
@@ -237,7 +305,10 @@ def synthesize(pattern, capture, bindings):
         if isinstance(value, list):
             return [fill(v) for v in value]
         return value
-    line = fill(substitute(pattern, bindings))
+    missing = set()
+    line = fill(substitute(pattern, bindings, missing))
+    if missing:
+        raise ScriptError("unbound variable " + ", ".join(sorted(missing)))
     for name, path in sorted(capture.items()):
         node, parts = line, path.split(".")
         for part in parts[:-1]:
@@ -247,6 +318,61 @@ def synthesize(pattern, capture, bindings):
     return line
 
 
+def start_reader(agent):
+    """Agent stdout lines on a queue, so every read can time out. `None` marks the end."""
+    lines = queue.Queue()
+
+    def pump():
+        for line in agent.stdout:
+            lines.put(line.rstrip("\n"))
+        lines.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    return lines
+
+
+def read_line(lines):
+    try:
+        line = lines.get(timeout=SELF_TEST_TIMEOUT)
+    except queue.Empty:
+        raise ScriptError(f"no line from the agent within {SELF_TEST_TIMEOUT} s")
+    if line is None:
+        raise ScriptError("the agent closed its output early")
+    return line
+
+
+def check_sent(step, got, bindings):
+    """Whether the agent's line is what the step sends, under the client's own bindings."""
+    missing = set()
+    if "send" in step:
+        want = substitute(step["send"], bindings, missing)
+        try:
+            ok = bool(got) and strict_json(got) == want
+        except ValueError:
+            ok = False
+    elif "sendRaw" in step:
+        want = substitute(step["sendRaw"], bindings, missing)
+        ok = got == want
+    else:
+        want, ok = f"{step['oversized']} bytes", len(got) == step["oversized"]
+    if missing:
+        raise ScriptError("unbound variable " + ", ".join(sorted(missing)))
+    return ok, want
+
+
+def converse(agent, steps, bindings, path):
+    lines = start_reader(agent)
+    for number, step in enumerate(steps, 1):
+        if "expect" in step or "expectAny" in step:
+            line = synthesize(step.get("expect", {}), step.get("capture", {}), bindings)
+            agent.stdin.write(json.dumps(line) + "\n")
+            agent.stdin.flush()
+        elif "send" in step or "sendRaw" in step or "oversized" in step:
+            got = read_line(lines)
+            ok, want = check_sent(step, got, bindings)
+            if not ok:
+                raise ScriptError(f"{path} step {number}: wanted {want!r} got {got[:200]!r}")
+
+
 def self_test_one(path):
     """Runs this file as the agent for `path` and plays the client from the same script."""
     steps = load(path)
@@ -254,26 +380,16 @@ def self_test_one(path):
     agent = subprocess.Popen(
         [sys.executable, "-I", os.path.abspath(__file__), "--script", path, "--session-id", bindings["SESSION"]],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    for number, step in enumerate(steps, 1):
-        if "expect" in step or "expectAny" in step:
-            line = synthesize(step.get("expect", {}), step.get("capture", {}), bindings)
-            agent.stdin.write(json.dumps(line) + "\n")
-            agent.stdin.flush()
-        elif "send" in step or "sendRaw" in step or "oversized" in step:
-            got = agent.stdout.readline().rstrip("\n")
-            if "send" in step:
-                want = substitute(step["send"], bindings)
-                ok = got and json.loads(got) == want
-            elif "sendRaw" in step:
-                want = substitute(step["sendRaw"], bindings)
-                ok = got == want
-            else:
-                want, ok = f"{step['oversized']} bytes", len(got) == step["oversized"]
-            if not ok:
-                agent.kill()
-                raise ScriptError(f"{path} step {number}: wanted {want!r} got {got[:200]!r}")
-    agent.stdin.close()
-    status = agent.wait(timeout=30)
+    try:
+        converse(agent, steps, bindings, path)
+        agent.stdin.close()
+        status = agent.wait(timeout=SELF_TEST_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise ScriptError(f"{path}: {error}")
+    finally:
+        if agent.poll() is None:
+            agent.kill()
+            agent.wait()
     last = steps[-1] if steps else {}
     want = -last["signal"] if "signal" in last else last.get("exit", 0)
     if status != want:
@@ -292,7 +408,7 @@ def main(argv):
         replay(load(script), bindings)
     except (ScriptError, OSError) as error:
         sys.stderr.write(f"fake-agent: {error}\n")
-        return 2
+        return EXIT_MALFORMED
     return 0
 
 

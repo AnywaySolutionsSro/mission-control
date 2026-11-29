@@ -1,6 +1,6 @@
 {"comment":"Codex app-server handshake, recorded 0.172.0, trimmed: initialize, initialized, account/read, thread/start"}
 {"expect":{"method":"initialize","params":{"capabilities":{"experimentalApi":true}}},"capture":{"id":"id"}}
-{"send":{"id":"${id}","result":{"userAgent":"octopod/0.172.0 (Mac OS 27.2.1; arm64)","codexHome":"/tmp/octopod-scripted/codex-home","platformFamily":"unix","platformOs":"macos"}}}
+{"send":{"id":"${id}","result":{"userAgent":"octopod/0.172.0","codexHome":"/tmp/octopod-scripted/codex-home","platformFamily":"unix","platformOs":"macos"}}}
 {"send":{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"<redacted>","installationId":"<redacted>","environmentId":null},"emittedAtMs":1795900024510}}
 {"expect":{"method":"initialized"}}
 {"expect":{"method":"account/read"},"capture":{"id":"id"}}

@@ -4,11 +4,12 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 
 ## The gate: scripts/check.sh
 
-`scripts/check.sh` runs three steps and stops at the first failure.
+`scripts/check.sh` runs four steps and stops at the first failure.
 
 1. `swift build`.
 2. `scripts/coverage.sh`: the whole test suite with coverage.
-3. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
+3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays the `.agentscript` handshakes against themselves.
+4. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
 It prints `check: OK` at the end.
 
@@ -111,7 +112,7 @@ Harnesses build a whole engine around them:
 
 `Tests/MCHostTests/Fixtures/` holds recorded files: Claude transcripts (`claude-transcript-*.jsonl`), Codex rollouts (`codex-rollout-*.jsonl`) and `ps` and `lsof` output for the port scanner. They are read from disk by path (`#filePath`), not bundled. `Package.swift` excludes the folder from the target.
 
-`Fixtures/agentscript/` holds `.agentscript` replays of the `claude` and `codex` protocols for the structured drivers. Their format and redaction rule are in that folder's `README.md`. `ScriptedTransport` replays them in-process, `ScriptedRuntime` builds an `AgentRuntime` from them, and `HomeGuard` fails any scripted spawn that reaches the real `~/.claude`, `~/.codex` or app data (see [session-engine-structured.md](session-engine-structured.md#scripted-agents)). `scripts/fake-agent.py` replays the same files as an executable.
+`Fixtures/agentscript/` holds `.agentscript` replays of the `claude` and `codex` protocols for the structured drivers. Their format and redaction rule are in that folder's `README.md`. `ScriptedTransport` replays them in-process, `ScriptedRuntime` builds an `AgentRuntime` from them, and `HomeGuard` fails any scripted spawn that reaches the real `~/.claude`, `~/.codex` or app data (see [session-engine-structured.md](session-engine-structured.md#scripted-agents)). `python3 -I scripts/fake-agent.py` replays the same files as an executable.
 
 ### The client's fakes
 

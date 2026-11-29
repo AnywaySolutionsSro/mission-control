@@ -186,6 +186,35 @@ struct AgentScriptTests {
         #expect(transport.unmetExpectations.isEmpty)
     }
 
+    @Test func anIdleScriptEndsWhenItsInputCloses() async throws {
+        let transport = ScriptedTransport(AgentScript(steps: [.send(.object(["ready": .bool(true)]), delayMs: 0)]))
+        let stream = try transport.start()
+        await transport.closeInput()
+        #expect(await Self.drain(stream) == [.line(Data(#"{"ready":true}"#.utf8)), .exited(ScriptedTransport.idleExit)])
+        #expect(await transport.stop(grace: .zero) == ScriptedTransport.idleExit)
+        #expect(transport.unmetExpectations.isEmpty)
+    }
+
+    @Test func aMismatchCanStayOutOfTheTestsIssues() async throws {
+        let transport = ScriptedTransport(AgentScript(steps: [.expect(.object(["a": .number(1)]), capture: [:])]), recordsIssues: false)
+        _ = try transport.start()
+        try await transport.write(Self.json(#"{"a":2}"#))
+        #expect(transport.unmetExpectations == [#"step 1: expected {"a":1} got {"a":2}"#])
+    }
+
+    @Test func aDoubledDollarIsALiteral() async throws {
+        let script = try AgentScript(jsonLines: #"{"send":{"text":"$${SESSION} is ${SESSION}","whole":"$${SESSION}"}}"#, variables: ["SESSION": "s-1"])
+        let transport = ScriptedTransport(script)
+        let stream = try transport.start()
+        _ = await transport.stop(grace: .zero)
+        #expect(try Self.decoded(await Self.drain(stream)) == [.object([
+            "text": .string("${SESSION} is s-1"), "whole": .string("${SESSION}"),
+        ])])
+        #expect(ScriptValues.substitute("a$${b", [:]) == ("a${b", []))
+        #expect(ScriptValues.substitute("open ${never", [:]) == ("open ${never", []))
+        #expect(transport.unmetExpectations.isEmpty)
+    }
+
     @Test func aStartFailureIsThrownAndNothingRuns() async {
         let transport = ScriptedTransport(AgentScript(steps: []), startFailure: .notExecutable("/fake/claude"))
         #expect(throws: TransportFailure.notExecutable("/fake/claude")) { try transport.start() }
@@ -213,7 +242,10 @@ struct AgentScriptTests {
         (#"{"expect":{},"capture":{"a":1}}"#, "line 1: capture must map names to paths"),
         (#"{"exit":256}"#, "line 1: exit must be an integer from 0 to 255"),
         (#"{"exit":"0"}"#, "line 1: exit must be an integer from 0 to 255"),
-        (#"{"signal":0}"#, "line 1: signal must be an integer from 1 to 31"),
+        (#"{"signal":0}"#, "line 1: signal must be HUP (1), INT (2), KILL (9) or TERM (15)"),
+        (#"{"signal":3}"#, "line 1: signal must be HUP (1), INT (2), KILL (9) or TERM (15)"),
+        (#"{"signal":"9"}"#, "line 1: signal must be HUP (1), INT (2), KILL (9) or TERM (15)"),
+        (#"{"send":{"x":NaN}}"#, "line 1: not a JSON object"),
         (#"{"oversized":0}"#, "line 1: oversized must be an integer from 1 to 1073741824"),
         (#"{"exit":0,"stderr":5}"#, "line 1: stderr must be a string"),
         (#"{"send":{},"stderr":"x"}"#, "line 1: stderr only goes with exit or signal"),
@@ -238,11 +270,21 @@ struct AgentScriptTests {
 
     // MARK: Fixtures
 
-    @Test(arguments: ["claude/handshake", "codex/handshake"])
-    func everyFixtureParses(name: String) throws {
-        let script = try AgentScript(fixture: name)
-        #expect(!script.steps.isEmpty)
-        #expect(AgentScript.fixture(name).steps == script.steps)
+    /// Every `.agentscript` under the fixture folder, as `claude/handshake`.
+    static func fixtureNames() throws -> [String] {
+        let folder = AgentScript.fixtureFolder.path
+        let files = try #require(FileManager.default.subpaths(atPath: folder))
+        return files.filter { $0.hasSuffix(".agentscript") }.map { String($0.dropLast(".agentscript".count)) }.sorted()
+    }
+
+    @Test func everyFixtureParses() throws {
+        let names = try Self.fixtureNames()
+        #expect(names.contains("claude/handshake")); #expect(names.contains("codex/handshake"))
+        for name in names {
+            let script = try AgentScript(fixture: name)
+            #expect(!script.steps.isEmpty, "\(name) is empty")
+            #expect(AgentScript.fixture(name).steps == script.steps)
+        }
     }
 
     @Test func aMissingFixtureIsAnError() {
@@ -251,17 +293,39 @@ struct AgentScriptTests {
         withKnownIssue { #expect(AgentScript.fixture("nope/missing").steps.isEmpty) }
     }
 
+    /// What a recording leaks if nobody redacts it. Placeholder uuids are
+    /// `00000000-0000-4000-8000-…`; any other uuid came from a real session.
+    static let personalPatterns: [(String, String)] = [
+        ("@", "an email"), ("/Users/", "a user folder"), ("/home/", "a user folder"), ("/var/folders", "a temporary folder"),
+        (#"[A-Za-z0-9-]+\.local\b"#, "a host name"), (#"\b(org|user)[-_](?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{10,}"#, "an account id"),
+        (#"(?i)token"\s*:\s*"[^"<]"#, "a token"), (#"\bsk-[A-Za-z0-9]"#, "a key"),
+        (#"(?i)\b(?!00000000-0000-4000-8000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#, "a recorded uuid"),
+    ]
+
     @Test func fixturesNameNoPersonalData() throws {
-        let folder = AgentScript.fixtureFolder
-        let names = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("claude").path).map { "claude/" + $0 }
-            + FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("codex").path).map { "codex/" + $0 }
+        let names = try Self.fixtureNames()
         #expect(names.count >= 2)
         for name in names {
-            let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
-            #expect(!text.contains("@"), "\(name) holds an email")
+            let url = AgentScript.fixtureFolder.appendingPathComponent(name + ".agentscript")
+            let text = try String(contentsOf: url, encoding: .utf8)
             #expect(!text.contains(NSHomeDirectory()), "\(name) names the real home")
-            #expect(!text.contains("/Users/"), "\(name) names a user folder")
-            #expect(!text.lowercased().contains("token\":\"") && !text.contains("sk-"), "\(name) holds a token")
+            for (pattern, what) in Self.personalPatterns {
+                #expect(text.range(of: pattern, options: .regularExpression) == nil, "\(name) holds \(what)")
+            }
+        }
+    }
+
+    @Test func thePersonalDataScanCatchesEachKind() {
+        let leaks = [
+            "a@b.example", "/Users/x", "/home/x", "/var/folders/ab", "Studio.local", "user-sGs0gnPT81gqDsZ3b", "org_ABCdef123456",
+            #"{"token": "abc"}"#, "sk-live", "c74b48ff-ab1b-4236-a168-2da670c81cb8",
+        ]
+        for leak in leaks {
+            #expect(Self.personalPatterns.contains { leak.range(of: $0.0, options: .regularExpression) != nil }, "\(leak)")
+        }
+        let clean = [#"{"token": "<redacted>"}"#, "00000000-0000-4000-8000-0000000000a1", "user_question", "/tmp/octopod-scripted"]
+        for text in clean {
+            #expect(!Self.personalPatterns.contains { text.range(of: $0.0, options: .regularExpression) != nil }, "\(text)")
         }
     }
 
@@ -322,6 +386,8 @@ struct ScriptedRuntimeTests {
 
     // MARK: HomeGuard
 
+    /// The path is computed, never created or read: the guard resolves no symlink inside
+    /// the real home.
     @Test func theGuardTripsOnTheRealCodexHome() {
         let real = NSHomeDirectory() + "/.codex"
         withKnownIssue {
@@ -342,6 +408,7 @@ struct ScriptedRuntimeTests {
                 "PATH": "/usr/bin:/Users/someone/.codex/bin", "CODEX_HOME": "/Users/someone/x/../.codex",
                 "DATA": "--dir=/Users/someone/Library/Application Support/Octopod/db", "LANG": "en_US.UTF-8",
                 "NEAR": "/Users/someone/.codexify", "HOME": "/Users/someone",
+                "INLINE": #"{"dir":"/Users/someone/.codex","x":1}"#, "XDG_CONFIG_HOME": "/Users/someone/.config",
             ],
             cwd: Self.home + "/Library/Application Support/Octopod")
         #expect(HomeGuard.violations(spec, homes: [Self.home]) == [
@@ -350,12 +417,27 @@ struct ScriptedRuntimeTests {
             "argument ~/.CLAUDE/settings.json",
             "environment CODEX_HOME=/Users/someone/x/../.codex",
             "environment DATA=--dir=/Users/someone/Library/Application Support/Octopod/db",
+            "environment HOME=/Users/someone",
+            #"environment INLINE={"dir":"/Users/someone/.codex","x":1}"#,
             "environment PATH=/usr/bin:/Users/someone/.codex/bin",
+            "environment XDG_CONFIG_HOME=/Users/someone/.config",
         ])
         #expect(HomeGuard.violations(Self.spec(), homes: [Self.home]).isEmpty)
         #expect(HomeGuard.violations(Self.launch(extra: ["/Users/someone/.claude/projects"]), homes: [Self.home]) == [
             "extra directory /Users/someone/.claude/projects",
         ])
+    }
+
+    /// A relative value is read against the working directory, and the home itself is no
+    /// working directory; a home variable outside the home is fine.
+    @Test func theGuardReadsRelativeValuesAndTheHomeAsWorkingDirectory() {
+        let spec = Self.spec(
+            arguments: [".codex/config.toml", "notes.txt"], environment: ["CODEX_HOME": "/tmp/octopod-test/codex"], cwd: Self.home)
+        #expect(HomeGuard.violations(spec, homes: [Self.home]) == [
+            "working directory /Users/someone", "argument .codex/config.toml",
+        ])
+        let nested = Self.spec(arguments: ["../../.claude"], cwd: Self.home + "/code/project")
+        #expect(HomeGuard.violations(nested, homes: [Self.home]) == ["argument ../../.claude"])
     }
 
     @Test func theRealHomesIncludeTheAccountsHome() {
