@@ -30,7 +30,13 @@ extension CodexSession {
         try requireRunning()
         let clientId = input.clientId.uuidString.lowercased()
         // The message's own id is its write id: a message that is sent again is written once.
+        // The start that follows a steer that found no turn is another line, under another id.
         var writeId = input.clientId
+        switch try await resend(input.clientId) {
+        case .done(let receipt): return receipt
+        case .startAnew: writeId = Self.derivedId("start", clientId, "")
+        case .write: break
+        }
         if let turn = currentTurnId {
             switch await call(.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId), writeId: writeId) {
             case .result: return .injected
@@ -38,7 +44,6 @@ extension CodexSession {
             case .error(let code, let message):
                 guard code == Self.noActiveTurnCode, message.contains(Self.noActiveTurnText) else { throw Self.refusal(code) }
                 count("steer-found-no-turn")
-                // The steer went out under the message's id; the start that follows is another line.
                 writeId = Self.derivedId("start", clientId, "")
             }
         }
@@ -59,7 +64,8 @@ extension CodexSession {
             _ = try await request(.turnStart(turn), writeId: writeId)
         } catch {
             // A line that may still reach the process may still start the user's turn.
-            if !mayHaveLanded(error) { awaitingOwnTurn = false }
+            // So may the start of an earlier host that has no answer yet.
+            if !mayHaveLanded(error), !journaled.values.contains(Self.turnStartMethod) { awaitingOwnTurn = false }
             throw error
         }
     }

@@ -184,7 +184,7 @@ extension CodexSession {
         shown = [:]
         startingTurnId = nil
         unsentReplies = []
-        journaled = [:]
+        expireJournaled(with: failure ?? .notRunning)
         journalWatch?.cancel()
         gapWatch?.cancel()
         correlator.failAll(failure ?? .notRunning)
@@ -263,11 +263,13 @@ extension CodexSession {
             && unsentReplies.isEmpty && owed.isEmpty && correlator.isEmpty && journaled.isEmpty
     }
 
-    /// Notes where in the journal the open requests of app-server's are: one that is new
-    /// since the last line is at `seq`. One that is no longer open, nor being answered, is
-    /// forgotten.
+    /// Notes where in the journal the requests of app-server's are that have no answer in
+    /// it yet: the open ones, the ones being answered, and the ones whose refusal is owed or
+    /// waits to be written. One that is new since the last line is at `seq`; one that has its
+    /// answer is forgotten.
     func place(openRequestsAt seq: Int64) {
-        let open = Set(mapper.open.map(\.key)).union(answering.keys)
+        let refused = (owed + unsentReplies).compactMap(\.answeredId).map(Self.idText)
+        let open = Set(mapper.open.map(\.key)).union(answering.keys).union(refused)
         openSeqs = openSeqs.filter { open.contains($0.key) }
         for key in open where openSeqs[key] == nil { openSeqs[key] = seq }
     }
@@ -278,9 +280,18 @@ extension CodexSession {
     func lineHandled() async {
         guard let durable else { return }
         let seq = await durable.position()
+        handledSeq = max(handledSeq, seq)
         place(openRequestsAt: seq)
         if mayCheckpoint { rest = CodexRestPoint(seq: seq, emitted: emitted) }
         if journalIsFull { await cutFull(durable) }
+    }
+
+    /// A request of app-server's got its answer (the user's, or a refusal that was
+    /// written): while the journal is full, it may be cut further now.
+    func floorMoved() async {
+        guard journalIsFull, let durable else { return }
+        place(openRequestsAt: handledSeq)
+        await cutFull(durable)
     }
 
     /// Cuts the journal at the last place the session was at rest. For the host, once it
@@ -309,15 +320,15 @@ extension CodexSession {
     }
 
     /// Cuts a full journal as far as it may be cut: at the last place of rest when that is
-    /// new, else where the reader is, but never at or past the oldest open request of
-    /// app-server's, whose line a restore needs to show it. A cut that is not at a place of
+    /// new, else at the last line this session handled (never at one the transport has read
+    /// ahead), and never at or past the oldest request of app-server's that has no answer
+    /// in the journal, whose line a restore needs to show or refuse it. A cut that is not at a place of
     /// rest goes through a turn: a restore from it would not show all of that turn, and the
     /// user is told, once (`journal-cut`).
     private func cutFull(_ durable: any DurableTransport) async {
         guard phase == .running else { return }
-        let position = await durable.position()
         let resting = rest.flatMap { $0.seq > cutThrough ? $0.seq : nil }
-        let wanted = resting ?? position
+        let wanted = resting ?? handledSeq
         let target = openSeqs.values.min().map { min(wanted, $0 - 1) } ?? wanted
         guard target > cutThrough else { return }
         cutThrough = target

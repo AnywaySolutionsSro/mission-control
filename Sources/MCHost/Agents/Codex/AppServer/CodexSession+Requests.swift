@@ -29,14 +29,14 @@ extension CodexSession {
     private static let urlMode = "url"
 
     /// The requests that wait for an answer, oldest first.
-    var openRequests: [AgentRequestID] {
+    public var openRequests: [AgentRequestID] {
         mapper.open.map { AgentRequestID(raw: $0.key) }
     }
 
     /// The requests that have their answer, oldest first, the most recent
     /// `maxClosedRequests`: answered by this session, or by an earlier host according to the
     /// journal. An engine that restored a session resolves its own records with these.
-    var answeredRequests: [AgentRequestID] {
+    public var answeredRequests: [AgentRequestID] {
         closed.all.map { AgentRequestID(raw: $0) }
     }
 
@@ -85,6 +85,7 @@ extension CodexSession {
         pendingAnswers[id.raw] = nil
         closed.insert(id.raw)
         count("answered")
+        await floorMoved()
     }
 
     /// Puts back a request whose answer was not written.

@@ -252,11 +252,12 @@ struct CodexDurableTests {
             return nil
         }
         transport.live.silence()
-        let sending = Task { try await session.send(codexInput("go", id: R.message)) }
+        let message = UUID()
+        let sending = Task { try await session.send(codexInput("go", id: message)) }
         #expect(await codexEventually { transport.writes.count == 2 })
         // The steer went out under the message's id; the start is another line, so another id.
         #expect(transport.writes.map(\.line["method"]) == ["turn/steer", "turn/start"])
-        #expect(transport.writes.map(\.id) == [R.message, CodexSession.derivedId("start", R.message.uuidString.lowercased(), "")])
+        #expect(transport.writes.map(\.id) == [message, CodexSession.derivedId("start", message.uuidString.lowercased(), "")])
         transport.live.feed(["id": 27, "result": ["turn": ["id": "turn-2"]]])
         #expect(try await sending.value == .startedTurn)
         await session.detach()
@@ -481,6 +482,9 @@ struct CodexDurableTests {
         _ = await session.stop()
         #expect(await starting.value == .handshakeFailed("process ended"))
         #expect(transport.writes.isEmpty && transport.pins.isEmpty)
+        // The stream was read to its end: the exit is one that was seen, and nothing else is shown.
+        let events = await R.allEvents(session)
+        #expect(events.last == .exited(CodexHandTransport.stoppedExit) && events.count == 2)
     }
 
     // MARK: The pin
@@ -501,16 +505,25 @@ struct CodexDurableTests {
             #expect(transport.pins == [18], "\(fixture)")
             await session.detach()
         }
-        // Without that answer the handshake ends before the first request of the started session.
-        let cut = TransportReplay(records: R.replay(Self.midTurn).records.filter { $0.seq != 18 }, gaps: [18...18], exit: nil)
-        let (unanswered, early) = D.make(replay: cut)
-        try await unanswered.start()
-        #expect(early.pins == [18])
-        await unanswered.detach()
-        // A journal that ends inside the handshake is pinned to its end.
+        // Without that answer the handshake ends at the first gap, or before the first
+        // request of the started session.
+        let whole = R.replay(Self.midTurn).records.filter { $0.seq != 18 }
+        for (gaps, pin) in [([18...18] as [ClosedRange<Int64>], Int64(17)), ([], 18)] {
+            let (unanswered, early) = D.make(replay: TransportReplay(records: whole, gaps: gaps, drops: gaps.isEmpty ? [JournalDrop(seq: 18, bytes: 9)] : [], exit: nil))
+            try await unanswered.start()
+            #expect(early.pins == [pin])
+            await unanswered.detach()
+        }
+        // A journal that ends inside the handshake: the reads are finished live, and the pin
+        // goes where the reader then is.
         let (short, head) = D.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
-        try await short.start()
-        #expect(head.pins == [11])
+        let starting = Task { try await short.start() }
+        #expect(await codexEventually { await short.pendingReads != nil })
+        head.move(to: 19)
+        head.live.feed(["id": 5, "result": [:]])
+        try await starting.value
+        #expect(head.pins == [19])
+        #expect(head.writes.map(\.line["method"]) == ["model/list", "collaborationMode/list", "skills/list"])
         await short.detach()
         // A journal that holds an exit is pinned and read no more.
         let (dead, ended) = D.make(replay: "codex/journal-exited")
@@ -605,11 +618,13 @@ struct CodexDurableTests {
         transport.live.feed(Self.note("warning", ["message": "two"]))
         #expect(await events.wait { $0.contains(.notice(.warning("two"))) })
         #expect(transport.checkpoints == [27, 31, 32])
-        // Answered: the next line is cut behind again.
+        // Answered: the journal is cut at once up to the last line that was handled, and
+        // the next line is cut behind again.
         try await session.answer(AgentRequestID(raw: "4"), with: allow)
+        #expect(transport.checkpoints == [27, 31, 32, 36])
         transport.move(to: 38)
         transport.live.feed(Self.note("warning", ["message": "three"]))
-        #expect(await codexEventually { transport.checkpoints == [27, 31, 32, 38] })
+        #expect(await codexEventually { transport.checkpoints == [27, 31, 32, 36, 38] })
         #expect(D.warnings(events.all).count { $0 == "journal-cut" } == 1)
         // The journal has room again: lines are no longer cut behind.
         transport.degrade.yield(nil)
@@ -618,11 +633,12 @@ struct CodexDurableTests {
         transport.live.feed(Self.note("warning", ["message": "four"]))
         #expect(await events.wait { $0.contains(.notice(.warning("four"))) })
         try await Task.sleep(for: .milliseconds(20))
-        #expect(transport.checkpoints == [27, 31, 32, 38])
+        #expect(transport.checkpoints == [27, 31, 32, 36, 38])
         // After the session let go, a full journal is no longer its to cut.
         await session.detach()
         await session.degraded(.journalFull)
-        #expect(transport.checkpoints == [27, 31, 32, 38])
+        await session.floorMoved()
+        #expect(transport.checkpoints == [27, 31, 32, 36, 38])
     }
 
     @Test func aRequestThatIsOpenInTheJournalHoldsTheCutBack() async throws {
@@ -652,6 +668,213 @@ struct CodexDurableTests {
         await events.waitForEnd()
         #expect(!D.warnings(events.all).contains(CodexSession.incompleteHistoryWarning))
         #expect(log.lines.last?.contains(" gap=1 ") == true)
+    }
+
+    @Test func aFullJournalIsNeverCutBeyondTheLastLineThatWasHandled() async throws {
+        // A turn runs, so there is no place of rest. The transport has read ahead to record
+        // 40; the session has handled 25, and a request may be among the lines between.
+        let (session, transport) = D.make(replay: Self.midTurn)
+        let events = CodexEvents(session.events)
+        try await session.start()
+        transport.move(to: 40)
+        transport.degrade.yield(.journalFull)
+        #expect(await codexEventually { transport.checkpoints == [25] })
+        #expect(await events.wait { D.warnings($0).contains("journal-cut") })
+        transport.degrade.yield(.journalFull)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(transport.checkpoints == [25])
+        await session.detach()
+    }
+
+    @Test func aRefusalThatIsNotWrittenYetHoldsTheCutBack() async throws {
+        let (session, transport) = D.make(replay: "codex/journal-answered-approval")
+        let events = CodexEvents(session.events)
+        try await session.start()
+        transport.degrade.yield(.journalFull)
+        #expect(await codexEventually { transport.checkpoints == [27] })
+        // A request nobody is shown arrives at record 33, and its "no" cannot be written yet.
+        transport.holdWrites()
+        transport.move(to: 33)
+        transport.live.feed(["id": 5, "method": "execCommandApproval", "params": [:]])
+        #expect(await codexEventually { transport.heldWriteCount == 1 })
+        #expect(await codexEventually { transport.checkpoints == [27, 32] })
+        transport.move(to: 36)
+        transport.live.feed(Self.note("warning", ["message": "later"]))
+        #expect(await events.wait { $0.contains(.notice(.warning("later"))) })
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(transport.checkpoints == [27, 32])
+        // Written: the request has its answer in the journal, and the cut goes on.
+        transport.releaseWrites()
+        #expect(await codexEventually { transport.checkpoints == [27, 32, 36] })
+        #expect(await session.answeredRequests.map(\.raw).contains("5"))
+        await session.detach()
+    }
+
+    @Test func aRefusalOwedByTheJournalHoldsTheCutBackToo() async throws {
+        // Record 28 is a request nobody was shown, with no refusal in the journal.
+        let owed: JSONValue = ["id": 5, "method": "execCommandApproval", "params": [:]]
+        let (session, transport) = D.make(replay: R.replay("codex/journal-answered-approval", then: [(.agentToHost, owed)]))
+        transport.holdWrites()
+        try await session.start()
+        transport.degrade.yield(.journalFull)
+        #expect(await codexEventually { transport.checkpoints == [27] })
+        await session.detach()
+    }
+
+    @Test func aFloodOfRefusalsUnderABrokerIsToldAndLetsGo() async throws {
+        let (session, transport) = try await D.launched()
+        let events = CodexEvents(session.events)
+        transport.holdWrites()
+        for id in 0...CodexSession.maxUnsentReplies + 1 {
+            transport.live.feed(["id": .number(Double(100 + id)), "method": "execCommandApproval", "params": [:]])
+        }
+        await events.waitForEnd()
+        // The process is not stopped for it: the user is told, and the session lets go.
+        #expect(D.warnings(events.all).count { $0 == CodexSession.unresponsiveWarning } == 1)
+        #expect(transport.detachCalls == 1 && transport.stopCalls == 0)
+        #expect(!events.all.contains { D.isExit($0) })
+        #expect(await session.failure == nil)
+    }
+
+    // MARK: A message that is sent again
+
+    private static func steer(_ id: Int, _ message: UUID) -> JSONValue {
+        ["id": .number(Double(id)), "method": "turn/steer", "params": [
+            "threadId": .string(CodexHarness.thread), "expectedTurnId": "turn-1", "clientUserMessageId": .string(message.uuidString.lowercased()),
+        ]]
+    }
+
+    @Test func aMessageTheProcessAlreadyTookIsNotWrittenAgain() async throws {
+        // The journal's `turn/start` carries the message's id, and was answered.
+        let steered = UUID()
+        let replay = R.replay(Self.midTurn, then: [(.hostToAgent, Self.steer(30, steered)), (.agentToHost, ["id": 30, "result": [:]])])
+        let (session, transport) = D.make(replay: replay)
+        try await session.start()
+        #expect(try await session.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(try await session.send(codexInput("more", id: steered)) == .injected)
+        #expect(transport.writes.isEmpty)
+        // Another message is written as ever.
+        #expect(try await session.send(codexInput("new")) == .injected)
+        #expect(transport.writes.count == 1)
+        await session.detach()
+    }
+
+    @Test func aMessageWhoseStartHasNoAnswerYetWaitsForThatAnswer() async throws {
+        // The journal ends at the `turn/start`, record 19.
+        let (session, transport) = D.make(replay: TransportReplay(records: R.head(Self.midTurn, 19), gaps: [], exit: nil))
+        let events = CodexEvents(session.events)
+        try await session.start()
+        // Another message that fails meanwhile does not take the turn from the user.
+        transport.failWrites([.writeFailed(errno: EDQUOT)])
+        await #expect(throws: AgentFailure.refused("journal full")) { _ = try await session.send(codexInput("other")) }
+        let sending = Task { try await session.send(codexInput("go", id: R.message)) }
+        #expect(await codexEventually { await !session.journalWaiters.isEmpty })
+        #expect(transport.writes.count == 1)
+        transport.live.feed(["id": 9, "result": ["turn": ["id": "turn-1"]]])
+        #expect(try await sending.value == .startedTurn)
+        #expect(transport.written.isEmpty)
+        transport.live.feed(Self.turnStart("turn-1"))
+        transport.live.feed(Self.turnEnd())
+        #expect(await events.wait { $0.contains(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false))) })
+        await session.detach()
+    }
+
+    @Test func aMessageWhoseSteerFoundNoTurnIsStartedUnderItsOwnId() async throws {
+        // The session is idle. An earlier host's steer of this message was answered "no active turn".
+        let message = UUID()
+        let none: JSONValue = ["id": 30, "error": ["code": -32_600, "message": "no active turn to steer"]]
+        let (session, transport) = D.make(replay: R.replay("codex/journal-answered-approval", then: [(.hostToAgent, Self.steer(30, message)), (.agentToHost, none)]))
+        try await session.start()
+        #expect(try await session.send(codexInput("go", id: message)) == .startedTurn)
+        // The message's own id went out with the steer: the start is another line.
+        #expect(transport.writes.map(\.line["method"]) == ["turn/start"])
+        #expect(transport.writes.map(\.id) == [CodexSession.derivedId("start", message.uuidString.lowercased(), "")])
+        await session.detach()
+    }
+
+    @Test func aMessageThatWasRefusedOrLostIsToldSo() async throws {
+        let message = UUID()
+        let idle = "codex/journal-answered-approval"
+        // A steer refused for another reason, and a start that was refused: nothing is written again.
+        let refusals: [(JSONValue, Int)] = [
+            (Self.steer(30, message), -32_000),
+            (["id": 30, "method": "turn/start", "params": ["clientUserMessageId": .string(message.uuidString.lowercased())]], -32_600),
+        ]
+        for (line, code) in refusals {
+            let refused: JSONValue = ["id": 30, "error": ["code": .number(Double(code)), "message": "no active turn"]]
+            let (session, transport) = D.make(replay: R.replay(idle, then: [(.hostToAgent, line), (.agentToHost, refused)]))
+            try await session.start()
+            await #expect(throws: AgentFailure.refused("rpc error \(code)")) { _ = try await session.send(codexInput("go", id: message)) }
+            #expect(transport.writes.isEmpty)
+            await session.detach()
+        }
+        // A start with no answer: it times out with the earlier host's requests, and a line
+        // that was too long to keep may have been its answer.
+        let clock = CodexSetClock(R.hostTime)
+        let unanswered = TransportReplay(records: R.head(Self.midTurn, 19), gaps: [], exit: nil)
+        let (late, transport) = D.make(replay: unanswered, clock: clock)
+        try await late.start()
+        let sending = Task { await D.failure { _ = try await late.send(codexInput("go", id: R.message)) } }
+        #expect(await codexEventually { await !late.journalWaiters.isEmpty })
+        clock.set(R.hostTime.addingTimeInterval(31))
+        #expect(await sending.value == .timedOut("turn/start"))
+        await #expect(throws: AgentFailure.timedOut("turn/start")) { _ = try await late.send(codexInput("go", id: R.message)) }
+        #expect(transport.writes.isEmpty)
+        #expect(await late.journaled.isEmpty)
+        #expect(!(await late.awaitingOwnTurn))
+        await late.detach()
+        let dropped = TransportReplay(records: R.head(Self.midTurn, 19), gaps: [], drops: [JournalDrop(seq: 20, bytes: 9_000_000)], exit: nil)
+        let (lost, _) = D.make(replay: dropped)
+        try await lost.start()
+        await #expect(throws: AgentFailure.timedOut("turn/start")) { _ = try await lost.send(codexInput("go", id: R.message)) }
+        // A message that waits when the session lets go is told that.
+        let (gone, _) = D.make(replay: unanswered)
+        try await gone.start()
+        let waiting = Task { await D.failure { _ = try await gone.send(codexInput("go", id: R.message)) } }
+        #expect(await codexEventually { await !gone.journalWaiters.isEmpty })
+        await gone.detach()
+        #expect(await waiting.value == .notRunning)
+        await lost.detach()
+    }
+
+    @Test func onlyTheMostRecentMessagesOfAnEarlierHostAreRemembered() {
+        var sent = CodexSentMessages()
+        let ids = (0...CodexSentMessages.limit).map { _ in UUID() }
+        for (index, id) in ids.enumerated() { sent.wrote(id, requestId: Int64(index), isStart: false) }
+        #expect(sent.count == CodexSentMessages.limit && sent.message(ids[0]) == nil)
+        // The last line written for a message stands, and only its answer counts.
+        sent.wrote(ids[1], requestId: 900, isStart: true)
+        sent.answered(1, .result([:]))
+        sent.answered(77, .result([:]))
+        #expect(sent.message(ids[1]) == CodexSentMessage(requestId: 900, isStart: true, outcome: nil))
+        sent.answered(900, .error(code: -32_600, message: "no active turn"))
+        #expect(sent.message(ids[1])?.outcome == .refused(code: -32_600, noTurn: true))
+        sent.answered(2, .failed(.notRunning))
+        #expect(sent.message(ids[2])?.outcome == .failed(.notRunning))
+        #expect(sent.count == CodexSentMessages.limit)
+    }
+
+    // MARK: A turn with a wider policy
+
+    @Test func aRunningTurnWithAWiderPolicyThanTheSpecsIsToldOnce() async throws {
+        // The journal's turn runs in the workspace-write sandbox. Plan mode would send read-only.
+        let (plan, _) = D.make(replay: R.replay(Self.midTurn), mode: .plan)
+        try await plan.start()
+        await plan.detach()
+        #expect(D.warnings(await R.allEvents(plan)).count { $0 == CodexSession.widerTurnWarning } == 1)
+        // The same mode as the turn's: nothing to say. Neither for a turn that is over.
+        for (fixture, mode) in [(Self.midTurn, PermissionMode.rules), ("codex/journal-answered-approval", .plan)] {
+            let (session, _) = D.make(replay: R.replay(fixture), mode: mode)
+            try await session.start()
+            await session.detach()
+            #expect(!D.warnings(await R.allEvents(session)).contains(CodexSession.widerTurnWarning), "\(fixture)")
+        }
+        // A turn that asks nobody (bypass), restored in a mode that asks.
+        let bypass: JSONValue = ["id": 30, "method": "turn/start", "params": ["approvalPolicy": "never", "sandboxPolicy": ["type": "workspaceWrite"]]]
+        let (asks, _) = D.make(replay: R.replay("codex/journal-answered-approval", then: [(.hostToAgent, bypass)]))
+        try await asks.start()
+        await asks.detach()
+        #expect(D.warnings(await R.allEvents(asks)).contains(CodexSession.widerTurnWarning))
     }
 
     @Test func onlyTheMostRecentAnsweredRequestsAreRemembered() {

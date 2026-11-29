@@ -25,6 +25,8 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexUsage.swift` | rate-limit windows and context use |
 | `CodexShown.swift` | the text bounds (`CodexShown`) and the bounded table (`CodexRecentTable`) |
 | `CodexSession.swift` | `CodexSession`: the actor, its line pump, its end and its log |
+| `CodexSession+Start.swift` | `start()`, what a failed start does to the process, and the reads a restore finishes live |
+| `CodexSession+Resend.swift` | messages an earlier host wrote (`CodexSentMessages`), and its requests that have no answer yet |
 | `CodexSession+Handshake.swift` | the handshake, the folder-trust check and the catalog |
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
@@ -533,6 +535,8 @@ so the session sets no deadline for it; any other transport has `requestTimeout`
 **A start that fails** (`refuseStart`):
 
 - A process this start launched is stopped.
+- A `stop()` that comes while the replay is awaited reads the unread stream to its end for
+  its `exited` alone (`readToEnd`): nothing was restored, so no other line is shown.
 - A process that was already running is let go of (`detach`), not stopped: that this host
   cannot restore it is no reason to end a turn that may be running. This holds for a journal
   without a handshake, another Codex version, another thread, a sandbox the spec no longer
@@ -543,9 +547,10 @@ so the session sets no deadline for it; any other transport has `requestTimeout`
   that is emitted is one that was seen.
 
 `restore(from:)` folds a replay into a session that was never started and ends it: for a
-journal read from disk, whose process nobody is attached to. `exited` is the last event: the
-journal's exit, or without one a crash nobody saw (`lostExit`), which withdraws what was
-open. The transport is never touched. A session that was started or restored before refuses
+journal read from disk, whose process nobody is attached to. With an exit in the journal,
+`exited` is the last event. Without one nothing was seen to end: the events end with
+`notice(.warning("broker-lost"))`, without `exited`, and nothing is withdrawn
+(`letGo(lost: true)`). The transport is never touched. A session that was started or restored before refuses
 both with `refused("already started")` and changes nothing.
 
 `fold` runs without a suspension. Records, gaps and drops are sorted by number, and a number
@@ -555,11 +560,11 @@ same session. All its events are queued at once: nothing reads them before `star
 | In the replay | What the fold does |
 |---|---|
 | an `in` record | the line goes the way a live line goes (`received`), with the record's time |
-| an `out` request | its id is taken; its answer is expected (`journaled`). A `turn/start` marks the next turn as the user's |
+| an `out` request | its id is taken; its answer is expected (`journaled`). A `turn/start` marks the next turn as the user's. A `turn/start` or `turn/steer` is remembered by its message's id (`resent`) |
 | an `out` result or error | the request of app-server's with that id is closed, whatever the answer said. An id that is not open closes nothing |
 | any other `out` line | nothing. A line that is not one of Octopod's is counted in the log (`replay-unread`) |
-| a gap | nothing is shown. See [Turns across a gap](#turns-across-a-gap) |
-| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long (`dropped`) |
+| a gap | nothing is shown, and the handshake is over: `catalog` is emitted before it when it was not yet. See [Turns across a gap](#turns-across-a-gap) |
+| a drop | `notice(.oversizedLine(bytes))`, as for a live line that was too long (`dropped`). The earlier host's unanswered requests expire: the line may have been an answer |
 | an exit | the session ends: open requests are withdrawn, the turn is closed, `exited` is the last event |
 
 **The handshake** is read from the journal with the checks of a live start, each answer once
@@ -584,8 +589,13 @@ and in order:
 - A spec that resumes a thread must name the journal's thread (`thread mismatch`).
 - The four reads after the thread: the first result of each is kept. `catalog`, the limits
   and the warnings are emitted when `skills/list` is answered, with that record's time. When
-  that answer is missing, they are emitted before the first request that is not part of a
-  start, or at the end of the fold, from the reads that were answered.
+  that answer is missing, they are emitted at the first gap or before the first request
+  that is not part of a start, from the reads that were answered.
+- A journal that ends inside the handshake, over a live process: `start()` finishes the
+  reads before it returns (`completeReads`). A read an earlier host wrote is waited for,
+  one nobody wrote is sent, each is optional, and then `catalog` is emitted with the host's
+  time. For a journal alone, or one that holds an exit, `catalog` is emitted at the end of
+  the fold from what was answered.
 
 A replay without an accepted `initialize` reply, `account/read` reply and thread reply fails
 with `handshakeFailed("journal has no handshake")`. A fold stops nothing itself: `start()`
@@ -607,8 +617,31 @@ most 128 are owed. A request past that gets no answer from this host, and
 journal's highest number and above every id an `out` request names. Each request took a
 number of the journal, so an id that a gap may hide is not used again. A request whose answer
 is not in the journal stays in `journaled` (at most 256; past that the lowest id is
-forgotten, and a gap forgets them all). When its answer arrives live it is read, not counted
-as unexpected: a `turn/start` answer names the turn a message then steers.
+forgotten). When its answer arrives live it is read, not counted as unexpected: a
+`turn/start` answer names the turn a message then steers. Such a request expires
+(`expireJournaled`) `requestTimeout` after the restore, on the injected clock, and at once
+when a line was too long to keep. Whoever waits for it then gets `timedOut(<method>)`.
+
+**A message that is sent again.** The fold keeps the last `turn/start` or `turn/steer` of
+each message, by the client's id, with its JSON-RPC id and its answer (`CodexSentMessages`,
+the most recent 256). `send` looks there first (`resend`):
+
+| The journal says | `send` |
+|---|---|
+| nothing of this message | writes it, under the client's id |
+| accepted | returns `startedTurn` or `injected`, and writes nothing |
+| no answer yet | waits for that answer, then as the other rows |
+| a steer that found no turn, and no start after it | writes the start (or a steer, when a turn runs now) under `derivedId("start", …)`, as the live path does |
+| refused otherwise | throws `refused("rpc error <code>")`, and writes nothing |
+| expired, or lost with the session | throws `timedOut(<method>)` or `notRunning` |
+
+While a journaled `turn/start` has no answer, a failed `turn/start` of another message does
+not clear "the next turn is the user's".
+
+**A wider turn.** When the last journaled `turn/start` carried a sandbox or an approval
+policy that this session would not send now (a writable sandbox under plan mode, `never`
+under a mode that asks), and its turn is not over, the fold emits
+`notice(.warning("codex-turn-policy-wider"))`. The turn runs on with what it was given.
 
 **Incomplete history.** `notice(.warning("history-incomplete"))` is emitted once per
 session: with the first line that was too long to keep, live or in a replay, or else with an
@@ -630,8 +663,10 @@ session's thread about an item (`item/…`) or a turn's end settles which turn r
   it. Nobody knows who started it, so its end says `startedByAgent: true`.
 - `turn/started` needs none of this: the mapper ends the turn before it by itself.
 
-A gap also forgets a `turn/start` whose turn had not begun: the turn that begins after the
-gap is not counted as the user's.
+A gap does not take a turn from the user. A journal is not cut by a checkpoint while a
+`turn/start` waits for its answer or its turn, so a gap there is the ring's. Only when the
+turn a `turn/start` was answered with is not the one the settling line names is that turn
+over: the one that runs then counts as the agent's.
 
 ### Under a broker
 
@@ -666,6 +701,13 @@ shown again, and takes only the same answer: it goes out under the same id. Anot
 throws `refused("answer pending")`. A refused write reached nothing, so any answer fits
 again. A `turn/start` whose write may have landed keeps the next turn the user's.
 
+**Refusals.** A request that got its refusal counts as answered (`answeredRequests`, and
+`already answered` for an `answer`). A refusal the transport can never carry is dropped, and
+`notice(.warning("unanswerable-request"))` says that the request gets no answer. More than
+256 refusals waiting to be written mean the process takes no input: the session emits
+`notice(.warning("unresponsive"))` and lets go (`detach`). It does not stop a process under
+a broker for that.
+
 **Letting go.** `detach()` ends the session and leaves the process running: the events end
 without `exited`, waiting calls fail with `notRunning`, and nothing is interrupted, answered
 or withdrawn. A consumer that cancels the event stream detaches too. For a process of the
@@ -699,10 +741,14 @@ yet, or the consumer has not taken every event emitted up to the rest point: a c
 then lose those events for good.
 
 **A full journal.** The session reads the transport's `degradation`. While it says
-`journalFull`, the journal is cut at once and again after every line that is read: at a new
-rest point when there is one, else at the reader's position, and never at or past the record
-of the oldest open request of app-server's, which a restore needs to show it. A cut that is
-not at a rest point goes through a turn; `notice(.warning("journal-cut"))` says so once.
+`journalFull`, the journal is cut at once, again after every line that is read, and again
+when a request got its answer or its refusal was written (`floorMoved`). The cut is at a new
+rest point when there is one, else at the last line the session handled (`handledSeq`):
+never at a line the transport has read ahead and the session has not seen. It is never at or
+past the record of the oldest request of app-server's that has no answer in the journal: one
+that is open, one being answered, and one whose refusal is owed or waits to be written
+(`openSeqs`). A restore needs that line to show or refuse the request. A cut that is not at
+a rest point goes through a turn; `notice(.warning("journal-cut"))` says so once.
 
 **Lines the live stream skips.** The session reads the transport's `gaps`. A gap the fold
 already covered is ignored. Any other one is counted in the log (`gap`) and nothing is said:

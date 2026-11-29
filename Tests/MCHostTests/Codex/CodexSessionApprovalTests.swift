@@ -413,13 +413,17 @@ import Testing
     }
 
     @Test func aRefusalTheTransportCanNeverCarryIsDroppedAndCounted() async throws {
-        let (session, transport, _, log) = try await CodexHandTransport.started()
+        let (session, transport, events, log) = try await CodexHandTransport.started()
         transport.onWrite { $0["id"] == 6 && $0["error"] != nil ? .lineTooLong(bytes: 9 << 20) : nil }
         transport.feed(Self.toolCall(6))
         transport.feed(Self.toolCall(7))
         #expect(await codexEventually { transport.written.contains { $0["id"] == 7 && $0["error"] != nil } })
         #expect(!transport.written.contains { $0["id"] == 6 && $0["error"] != nil })
         #expect(await codexEventually { await session.unsentReplies.isEmpty })
+        // The request that got no answer is told; the one that got its "no" has its answer.
+        #expect(events.notices.count { $0 == .warning(CodexSession.unanswerableRequestWarning) } == 1)
+        #expect(await session.answeredRequests == [Self.id("7")])
+        await refused(CodexHarness(session: session, transport: CodexRefusingTransport(AgentScript(steps: [])), clock: CodexClock(), log: log, events: events), "7", Self.deny, "already answered")
         _ = await session.stop()
         let summary = try #require(log.lines.last)
         #expect(summary.contains("refusal-dropped=1")); #expect(summary.contains("refused-request=1"))

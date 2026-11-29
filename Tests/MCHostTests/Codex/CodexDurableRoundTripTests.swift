@@ -58,6 +58,74 @@ struct CodexDurableRoundTripTests {
         events.compactMap { if case .turnEnded(let end) = $0 { end } else { nil } }
     }
 
+    /// How many lines written to the process, in the journal on disk, contain `text`.
+    private static func lines(in h: RoundTrip, containing text: String) -> Int {
+        (JournalReader.read(directory: h.folder, limits: .init())?.records ?? [])
+            .count { $0.direction == .hostToAgent && String(decoding: $0.line, as: UTF8.self).contains(text) }
+    }
+
+    /// The write ids of the answers in the journal on disk.
+    private static func answerIds(in h: RoundTrip) -> [UUID] {
+        (JournalReader.read(directory: h.folder, limits: .init())?.records ?? [])
+            .filter { $0.direction == .hostToAgent && String(decoding: $0.line, as: UTF8.self).contains(#""decision""#) }.compactMap(\.id)
+    }
+
+    @Test func anAnswerGivenByTwoHostsReachesTheProcessOnce() async throws {
+        let h = try RoundTrip()
+        defer { h.cleanUp() }
+        let launched = h.transport(.launch(h.arguments(Self.agent)))
+        let (first, shown) = Self.session(launched)
+        try await first.start()
+        _ = try await first.send(codexInput("go", id: R.message))
+        #expect(await shown.wait { !$0.compactMap(\.codexApproval).isEmpty })
+        let request = try #require(shown.approvals.first)
+        // The first host answers, and is gone before it could tell anyone.
+        try await first.answer(request.id, with: .allow(scope: .once, switchMode: nil))
+        await first.detach()
+        // The second host finds the answer in the journal: the request is closed, and a
+        // decision that is given again is refused, not written.
+        let attached = h.transport(.attach(sessionId: RoundTrip.id))
+        let (second, restored) = Self.session(attached)
+        try await second.start()
+        #expect(await second.answeredRequests == [request.id])
+        #expect(await second.openRequests.isEmpty)
+        await #expect(throws: AgentFailure.refused("already answered")) {
+            try await second.answer(request.id, with: .allow(scope: .once, switchMode: nil))
+        }
+        #expect(await restored.wait { !Self.ended($0).isEmpty })
+        #expect(Self.lines(in: h, containing: #""decision""#) == 1)
+        #expect(Self.ended(restored.all) == [TurnEnd(outcome: .completed, startedByAgent: false)])
+        _ = await second.stop()
+    }
+
+    @Test func stoppingWithARequestOpenEndsTheProcessAndWithdrawsIt() async throws {
+        let h = try RoundTrip()
+        defer { h.cleanUp() }
+        let launched = h.transport(.launch(h.arguments(Self.agent)))
+        let (session, events) = Self.session(launched)
+        try await session.start()
+        let process = try #require(await launched.identity())
+        _ = try await session.send(codexInput("go"))
+        #expect(await events.wait { !$0.compactMap(\.codexApproval).isEmpty })
+        let request = try #require(events.approvals.first)
+        // The shell agent does not answer the interrupt: the stop goes on after `stopWait`.
+        let exit = await session.stop()
+        #expect(exit.reason == .requested)
+        await events.waitForEnd()
+        #expect(events.all.suffix(3) == [
+            .approvalCancelled(request.id), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(exit),
+        ])
+        #expect(await session.brokerFailure() == nil)
+        #expect(await codexEventually { kill(process.pid, 0) != 0 })
+        // The journal holds the exit: a host that comes later restores a session that ended.
+        let late = h.transport(.attach(sessionId: RoundTrip.id))
+        let (after, ended) = Self.session(late)
+        try await after.start()
+        await ended.waitForEnd()
+        #expect(ended.all.last == .exited(exit))
+        await #expect(throws: AgentFailure.notRunning) { _ = try await after.send(codexInput("more")) }
+    }
+
     @Test func aTurnAndItsOpenRequestSurviveTheAppQuittingTwice() async throws {
         let h = try RoundTrip()
         defer { h.cleanUp() }
@@ -89,6 +157,9 @@ struct CodexDurableRoundTripTests {
         #expect(restored.approvals == [request])
         #expect(await second.openRequests == [request.id])
         #expect(restored.all.count { if case .ready = $0 { true } else { false } } == 1)
+        // The client sends its message again, with its id: the process has it, so it is not written again.
+        #expect(try await second.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(Self.lines(in: h, containing: #""method":"turn/start""#) == 1)
         let before = try #require(JournalReader.read(directory: h.folder, limits: .init()))
         #expect(before.records.count { $0.direction == .hostToAgent && String(decoding: $0.line, as: UTF8.self).contains("initialize\"") } == 1)
         // The user answers now. The process goes on and ends the turn, which was the user's.
@@ -96,6 +167,13 @@ struct CodexDurableRoundTripTests {
         #expect(await restored.wait { !Self.ended($0).isEmpty })
         #expect(Self.ended(restored.all) == [TurnEnd(outcome: .completed, startedByAgent: false)])
         await #expect(throws: AgentFailure.refused("already answered")) { try await second.answer(request.id, with: .deny(message: nil)) }
+        // The same answer written once more under its id, as a host that never heard the
+        // first one arrive would: the broker applies it once.
+        let asked = try #require(before.records.first { String(decoding: $0.line, as: UTF8.self).contains("requestApproval") })
+        let answerId = CodexSession.derivedId("answer", request.id.raw, CodexSession.digest(of: asked.line))
+        #expect(before.records.isEmpty == false && Self.answerIds(in: h) == [answerId])
+        try await attached.write(Data(#"{"id":\#(request.id.raw),"result":{"decision":"accept"}}"#.utf8), id: answerId)
+        #expect(Self.lines(in: h, containing: #""decision""#) == 1)
         // At rest, and the consumer has everything: the journal is cut.
         #expect(await codexEventually { await second.checkpoint() })
         // The broker has cut it: what is kept is the pinned handshake, and a gap after it.

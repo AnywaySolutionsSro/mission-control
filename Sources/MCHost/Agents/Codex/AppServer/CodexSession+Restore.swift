@@ -79,6 +79,9 @@ extension CodexSession {
         var turnUnknown = false
         /// The highest id of a request of Octopod's in the journal.
         var highestId: Int64 = 0
+        /// The last journaled `turn/start` carried a wider policy than this session's, and
+        /// its turn is not known to be over.
+        var turnIsWider = false
     }
 
     /// One thing a replay says, at its place in the journal.
@@ -97,9 +100,10 @@ extension CodexSession {
 
     /// Folds `replay` into a session that was never started, and ends it: for a journal read
     /// from disk, whose process nobody is attached to. The events say what the session was
-    /// when the journal stopped; `exited` is the last of them. It is the journal's exit, or
-    /// without one a crash nobody saw (`lostExit`), which withdraws what was open. The
-    /// transport is never touched: nothing is started, written or stopped.
+    /// when the journal stopped. With an exit in the journal, `exited` is the last of them.
+    /// Without one nothing was seen to end: the events end with `broker-lost` and without
+    /// `exited`, and nothing is withdrawn. The transport is never touched: nothing is
+    /// started, written or stopped.
     ///
     /// Throws `refused("already started")` for a session that was started or restored
     /// before, and changes nothing then. A launch spec no session can start from is refused
@@ -108,9 +112,9 @@ extension CodexSession {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
         try checkLaunch()
-        defer { ended(Self.lostExit) }
+        defer { letGo(lost: true) }
         do {
-            try fold(replay)
+            try fold(replay, live: false)
         } catch {
             note("restore failed: \(Self.code(of: error))")
             throw error
@@ -154,7 +158,10 @@ extension CodexSession {
     /// Throws what stopped the session while folding (an API key), why the journaled
     /// handshake is not accepted, or `handshakeFailed("journal has no handshake")`. It
     /// stops nothing itself.
-    func fold(_ replay: TransportReplay) throws(AgentFailure) {
+    ///
+    /// `live`: a process is attached and will be read. A journal that ends inside the
+    /// handshake then leaves `catalog` to `completeReads`; otherwise it is said at the end.
+    func fold(_ replay: TransportReplay, live: Bool) throws(AgentFailure) {
         restoring = Restoring(folding: true)
         var folded: Int64 = 0
         var highest: Int64 = 0
@@ -165,15 +172,25 @@ extension CodexSession {
                 folded = record.seq
                 fold(record)
             case .record: count("replay-repeated")
-            case .gap: skipped()
+            case .gap:
+                // Whatever is missing, the handshake was over before a journal is cut.
+                announceCatalog(through: folded)
+                skipped()
             case .drop(let drop): dropped(bytes: drop.bytes)
             }
         }
-        // With no answer to the last read, the handshake ends where the journal does.
-        announceCatalog(through: folded)
+        // With no answer to the last read, the handshake ends where the journal does. Over a
+        // live process the reads that are still owed are read first (`completeReads`).
+        if live, replay.exit == nil, !restoring.catalogSaid, !thread.isEmpty, failure == nil {
+            pendingReads = restoring.reads
+        } else {
+            announceCatalog(through: folded)
+        }
+        if restoring.turnIsWider { publish([.notice(.warning(Self.widerTurnWarning))]) }
         let state = restoring
         restoring = Restoring()
         foldedThrough = highest
+        handledSeq = folded
         // A request an earlier host sent may be among what is gone. Each took a number of
         // the journal, so the ids go on above its highest number and above every id it names.
         correlator.reserve(through: max(highest, state.highestId))
@@ -201,15 +218,14 @@ extension CodexSession {
     /// session at rest, and what the ring dropped the complete lines repeat. Which turn runs
     /// after them is settled by the next line that says (`reconcileTurn`). A `turn/start`
     /// whose turn had not begun is forgotten: the turn that begins after the gap may be
-    /// another one, so it is not counted as the user's and no message is steered into it.
-    /// The answers to an earlier host's requests may be among the missing lines too: none
-    /// is waited for any more.
+    ///
+    /// Nothing else is forgotten here. A journal is not cut by a checkpoint while a
+    /// `turn/start` waits for its answer or its turn, so a gap there is the ring's: the turn
+    /// that begins is still the user's. A request whose answer the gap holds expires by
+    /// itself (`armJournaledExpiry`).
     private func skipped() {
         count("replay-gap")
         restoring.turnUnknown = true
-        awaitingOwnTurn = false
-        startingTurnId = nil
-        journaled = [:]
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -231,6 +247,8 @@ extension CodexSession {
         case .hostToAgent: wrote(record.line)
         }
         place(openRequestsAt: record.seq)
+        // The turn a journaled `turn/start` carried a wider policy for is over.
+        if currentTurnId == nil, !awaitingOwnTurn { restoring.turnIsWider = false }
     }
 
     /// A line an earlier host wrote to the process. It is read with the decoder of the
@@ -244,10 +262,14 @@ extension CodexSession {
     ///   that is none of Octopod's is counted for the log.
     private func wrote(_ line: Data) {
         switch JSONRPCMessage.decode(line) {
-        case .request(.number(let id), let method, _)?:
+        case .request(.number(let id), let method, let params)?:
             restoring.highestId = max(restoring.highestId, id)
             remember(id, method)
-            if method == Self.turnStartMethod { awaitingOwnTurn = true }
+            if method == Self.turnStartMethod || method == Self.steerMethod { wroteMessage(id, method: method, params: params) }
+            if method == Self.turnStartMethod {
+                awaitingOwnTurn = true
+                restoring.turnIsWider = isWider(params)
+            }
             // The handshake ended before this request: it is not part of what is pinned.
             if !Self.handshakeMethods.contains(method) { announceCatalog(through: restoring.seq - 1) }
         case .result(let id, _)?, .error(let id?, _, _)?:
@@ -268,7 +290,8 @@ extension CodexSession {
         if journaled[id] == nil, journaled.count >= Self.maxJournaledRequests, let oldest = journaled.keys.min() {
             journaled[oldest] = nil
         }
-        journaled[id] = Self.handshakeMethods.contains(method) || method == Self.turnStartMethod ? method : ""
+        let kept = Self.handshakeMethods.contains(method) || method == Self.turnStartMethod || method == Self.steerMethod
+        journaled[id] = kept ? method : ""
     }
 
     /// An earlier host answered request `id` of app-server's: it is no longer open, and no
@@ -380,6 +403,11 @@ extension CodexSession {
     private func reconcileTurn(_ line: Data, at time: Date) {
         guard restoring.turnUnknown, let named = Self.turnNamed(by: line, thread: mapper.threadId) else { return }
         restoring.turnUnknown = false
+        // The turn a `turn/start` was answered with is not the one that runs: it is over.
+        if let started = startingTurnId, started != named.turn {
+            startingTurnId = nil
+            awaitingOwnTurn = false
+        }
         if let running = mapper.activeTurnId, running != named.turn, !named.begins {
             count("replay-turn-closed")
             publish(mapper.map(Self.turnNote(Self.turnCompletedMethod, running, status: "interrupted"), at: time))
