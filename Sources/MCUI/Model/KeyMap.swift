@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The parts of a key event the key map reads. `KeyPress` conforms; tests use a fake.
+/// The parts of a key event the key router reads. `KeyPress` conforms; tests use a fake.
 public protocol KeyEventRepresentable {
     var key: KeyEquivalent { get }
     var modifiers: EventModifiers { get }
@@ -9,7 +9,7 @@ public protocol KeyEventRepresentable {
 extension KeyPress: KeyEventRepresentable {}
 
 /// A key and its modifiers, without lock and keypad state.
-public struct KeyInput: Equatable, Sendable {
+public struct KeyInput: Hashable, Sendable {
     public let key: Character
     public let modifiers: EventModifiers
 
@@ -23,101 +23,154 @@ public struct KeyInput: Equatable, Sendable {
     public init(_ event: some KeyEventRepresentable) {
         self.init(key: event.key.character, modifiers: event.modifiers)
     }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(modifiers.rawValue)
+    }
+
+    public static let escape = KeyInput(key: KeyEquivalent.escape.character, modifiers: [])
+    public static let tab = KeyInput(key: KeyEquivalent.tab.character, modifiers: [])
+    public static let backtab = KeyInput(key: KeyEquivalent.tab.character, modifiers: .shift)
+    public static let `return` = KeyInput(key: KeyEquivalent.return.character, modifiers: [])
+    public static let up = KeyInput(key: KeyEquivalent.upArrow.character, modifiers: [])
+    public static let down = KeyInput(key: KeyEquivalent.downArrow.character, modifiers: [])
+    public static let right = KeyInput(key: KeyEquivalent.rightArrow.character, modifiers: [])
+    public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
+    public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
+
+    /// A plain character key.
+    public static func character(_ key: Character) -> KeyInput {
+        KeyInput(key: key, modifiers: [])
+    }
+
+    /// The character AppKit sends for ⇧⇥.
+    static let backtabCharacter: Character = "\u{19}"
+
+    /// The same key as the tables spell it: ⇧⇥ arrives as Tab or as the backtab character,
+    /// and a shifted letter in either case.
+    var canonical: KeyInput {
+        if key == Self.backtabCharacter {
+            return KeyInput(key: KeyEquivalent.tab.character, modifiers: modifiers.union(.shift))
+        }
+        guard !modifiers.isEmpty, key.isLetter, key.isUppercase else { return self }
+        return KeyInput(key: Character(key.lowercased()), modifiers: modifiers)
+    }
+
+    /// The key types a character into a text: no ⌘, ⌃ or ⌥, and not a control or arrow key.
+    public var isPrintable: Bool {
+        guard modifiers.subtracting(.shift).isEmpty else { return false }
+        return key.unicodeScalars.allSatisfy { scalar in
+            scalar.value >= 0x20 && scalar.value != 0x7F && !(0xF700...0xF8FF).contains(scalar.value)
+        }
+    }
+
+    /// What the key types: the character, a letter in capitals with Shift.
+    var typedText: String {
+        modifiers.contains(.shift) ? String(key).uppercased() : String(key)
+    }
+
+    /// How a hint draws the key: "⌘K", "⌃⇧⇥", "Y", "esc".
+    public var display: String {
+        var text = ""
+        if modifiers.contains(.control) { text += "⌃" }
+        if modifiers.contains(.option) { text += "⌥" }
+        if modifiers.contains(.shift) { text += "⇧" }
+        if modifiers.contains(.command) { text += "⌘" }
+        return text + Self.name(of: key)
+    }
+
+    private static let names: [Character: String] = [
+        KeyEquivalent.escape.character: "esc",
+        KeyEquivalent.tab.character: "⇥",
+        KeyEquivalent.return.character: "↩",
+        KeyEquivalent.upArrow.character: "↑",
+        KeyEquivalent.downArrow.character: "↓",
+        KeyEquivalent.rightArrow.character: "→",
+        KeyEquivalent.pageUp.character: "⇞",
+        KeyEquivalent.pageDown.character: "⇟",
+    ]
+
+    static func name(of key: Character) -> String {
+        names[key] ?? String(key).uppercased()
+    }
 }
 
 /// Everything the keyboard can ask for.
-public enum KeyIntent: Equatable, Sendable {
+public enum KeyIntent: Hashable, Sendable {
     case moveNext, movePrevious
-    case approve, deny, reply
+    /// `r`: a reply to the card in front (a deny with a note), or the composer.
+    case reply
     case openLiveView
     case newSession
     case focusSearch
+    /// Escape on the topmost thing that closes.
     case cancel
+    /// Return on a transient that asks (Rewind).
+    case confirm
     case showArea(AppArea)
-    /// The session view: focus the composer (⌘L), switch Conversation / Terminal (⌘T),
-    /// interrupt the agent (⌘.), end the session (⌘E, twice). Escape never interrupts.
+    /// The session view: the composer (⌘L), the terminal hand-off (⌘T),
+    /// interrupt (⌘., or Escape with nothing to close), end the session (⌘E, twice).
     case focusComposer, toggleTerminal, interrupt, endSession
+    /// ⌘⇧L: the conversation takes the keyboard.
+    case focusConversation
+    /// Page Up / Page Down in the shortcut overlay.
+    case pagePrevious, pageNext
     /// The project page of the selected card's or session's project (`p`).
     case openProject
     /// Opens or closes the supervisor panel (`⌘J`), in every area.
     case toggleSupervisor
     /// Turns the supervisor panel's Doctor mode on or off (`⇧⌘J`), opening the panel to turn it on.
     case toggleSupervisorDoctor
-    /// The next or previous session of the current project (`⌘]` / `⌘[`), and the next
-    /// session that needs you in any project (`⌃Tab`).
-    case nextSession, previousSession, nextNeedingYou
+    /// The next or previous session in the sidebar's order (⌃⇥ / ⌃⇧⇥), and the nth (⌥⌘1…9,
+    /// counted from 0).
+    case nextSession, previousSession, session(Int)
     /// Names the open session (`⌘⇧R`, W4-NAME).
     case renameSession
     /// Opens or closes the command palette over the open session (`⌘K`).
     case openPalette
+    /// Esc Esc, idle with an empty composer: Rewind at the last user message.
+    case openRewind
+    /// ⇧⇥ in the composer: the next permission mode.
+    case cycleMode
+    /// ↑ / ↓ with the caret on the composer's first / last line: this session's prompts.
+    case historyPrevious, historyNext
+    /// Tab, or → at the end of the text: the highlighted completion goes in.
+    case acceptCompletion
+    /// `y`, `n`, `a` on a focused approval card (spec §8a.3, R17).
+    case approvalAllow, approvalDeny, approvalAllowForSession
+    /// ⌘↩: the oldest pending approval of the session, or the next session that waits.
+    case jumpToApproval
+    /// `?` on a list, ⌘/ anywhere: the shortcut overlay.
+    case showShortcuts
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
     var isWindowShortcut: Bool {
         switch self {
-        case .newSession, .focusSearch, .showArea: true
+        case .newSession, .focusSearch, .showArea, .showShortcuts: true
         default: false
         }
     }
+
+    /// How many sessions ⌥⌘1…9 reach.
+    public static let sessionKeys = 9
+
+    /// Every action a user can ask for by key. Each has a row in `ShortcutCatalog`.
+    public static let userActions: [KeyIntent] = [
+        .moveNext, .movePrevious, .reply, .openLiveView, .newSession, .focusSearch, .cancel, .confirm,
+        .focusComposer, .focusConversation, .pagePrevious, .pageNext, .toggleTerminal, .interrupt, .endSession, .openProject, .toggleSupervisor,
+        .toggleSupervisorDoctor,
+        .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
+        .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
+        .approvalAllowForSession, .jumpToApproval, .showShortcuts,
+    ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 
-/// The keyboard map from spec §6a: `j`/`k`, `a`, `d`, `r`, `⌘N` and `⌘0`–`⌘4` (`⌘0` Home), plus the
-/// session view's `⌘L`, `⌘T`, `⌘.` and `⌘E`, `p` for the selection's project page, and the
-/// session switch keys `⌘]`, `⌘[` and `⌃Tab`, `⌘⇧R` to name the open session, `⌘K` for the command palette,
-/// and `⇧⌘J` for the supervisor's Doctor mode.
+/// A key's meaning on a list with nothing open: what `KeyRouter` answers for the sidebar's
+/// focus. Kept for the callers that ask about a key without a focus.
 public enum KeyMap {
-    private static let plain: [Character: KeyIntent] = [
-        "j": .moveNext,
-        KeyEquivalent.downArrow.character: .moveNext,
-        "k": .movePrevious,
-        KeyEquivalent.upArrow.character: .movePrevious,
-        "a": .approve,
-        "d": .deny,
-        "r": .reply,
-        "o": .openLiveView,
-        KeyEquivalent.return.character: .openLiveView,
-        "/": .focusSearch,
-        "p": .openProject,
-        KeyEquivalent.escape.character: .cancel,
-    ]
-
-    private static let command: [Character: KeyIntent] = [
-        "n": .newSession,
-        "f": .focusSearch,
-        "0": .showArea(.home),
-        "1": .showArea(.inbox),
-        "2": .showArea(.sessions),
-        "3": .showArea(.decided),
-        "l": .focusComposer,
-        "t": .toggleTerminal,
-        ".": .interrupt,
-        "4": .showArea(.dashboard),
-        "e": .endSession,
-        "j": .toggleSupervisor,
-        "]": .nextSession,
-        "[": .previousSession,
-        "k": .openPalette,
-    ]
-
-    /// With Shift a letter may arrive in either case.
-    private static let commandShift: [Character: KeyIntent] = [
-        "r": .renameSession,
-        "R": .renameSession,
-        "j": .toggleSupervisorDoctor,
-        "J": .toggleSupervisorDoctor,
-    ]
-
-    private static let control: [Character: KeyIntent] = [
-        KeyEquivalent.tab.character: .nextNeedingYou,
-    ]
-
     public static func intent(for input: KeyInput) -> KeyIntent? {
-        switch input.modifiers {
-        case []: plain[input.key]
-        case .command: command[input.key]
-        case .control: control[input.key]
-        case [.command, .shift]: commandShift[input.key]
-        default: nil
-        }
+        KeyRouter.intent(for: input, focus: .sidebar, context: KeyContext(), lastEscapeAt: nil, now: .distantPast)
     }
 }

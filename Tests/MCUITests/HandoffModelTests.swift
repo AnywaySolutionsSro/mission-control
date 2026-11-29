@@ -305,9 +305,13 @@ struct HandoffModelTests {
     /// Only the shown session coming back takes the keyboard to its composer.
     @Test func anotherSessionComingBackLeavesTheKeyboardAlone() {
         let model = makeModel()
+        // The shown session's composer has the keyboard; the conversation takes it here.
+        model.isComposerFocused = false
+        let before = model.focus
         model.handToTerminal(of: Self.working)
         model.handToTerminal(.structured, of: Self.working)
         #expect(!model.isComposerFocused)
+        #expect(model.focus == before)
         // Offline for good, the composer takes no text, so it takes no focus either.
         model.handToTerminal()
         model.apply(.failed("no route"))

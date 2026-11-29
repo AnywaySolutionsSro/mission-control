@@ -226,8 +226,13 @@ struct CommandPaletteViewTests {
         model.togglePalette()
         actions.choose(0)
         model.togglePalette()
+        // A palette's own field closes it; one from an earlier opening (a late report as it
+        // went) leaves a palette opened since alone.
         actions.close()
+        #expect(model.palette != nil)
+        PaletteActions(model: model).close()
         #expect(model.palette == nil)
+        model.closePalette(opening: nil)
     }
 
     @Test func theSheetsAndOutputsActionsAreTheModels() {

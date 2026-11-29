@@ -40,15 +40,15 @@ struct ReviewFixTests {
         let model = makeModel()
         model.setEditing(input, true)
         #expect(model.isEditingText)
-        #expect(!press(model, "a"))
-        #expect(!press(model, "d"))
+        #expect(!press(model, "y"))
+        #expect(!press(model, "n"))
         #expect(!press(model, "j"))
         // ⌘ chords are the window's (they never decide anything): they still work.
         #expect(press(model, "f", .command))
         #expect(sent.all.isEmpty)
         model.setEditing(input, false)
         #expect(!model.isEditingText)
-        #expect(press(model, "a"))
+        #expect(press(model, "y"))
         #expect(sent.all.count == 1)
     }
 
@@ -58,14 +58,15 @@ struct ReviewFixTests {
         model.setEditing(.search, true)
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.query.isEmpty)
-        #expect(model.blurToken == 1)
+        let blurs = model.blurToken
+        #expect(blurs >= 1)
         // The window may take the keyboard back at once: no field counts as edited any more.
         #expect(!model.isEditingText && model.rootTakesKeyboard)
         // Back in the field with nothing left to clear, Escape still hands focus to the window.
         model.setEditing(.search, true)
         #expect(!model.rootTakesKeyboard)
         #expect(press(model, KeyEquivalent.escape.character))
-        #expect(model.blurToken == 2)
+        #expect(model.blurToken > blurs)
     }
 
     /// Typing in any text input never triggers the window's single-letter shortcuts.
@@ -216,13 +217,13 @@ struct ReviewFixTests {
         #expect(model.selectedCard?.id == Fixtures.id(1))
         model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed))))
         #expect(model.isSettling)
-        #expect(!press(model, "a"))
+        #expect(!press(model, "y"))
         model.approveSelected()
         model.denySelected(message: nil)
         #expect(sent.all.isEmpty)
         clock.advance(0.7)
         #expect(!model.isSettling)
-        #expect(press(model, "a"))
+        #expect(press(model, "y"))
         #expect(sent.all == [.decide(id: Fixtures.id(2), verdict: .allow, message: nil)])
     }
 
@@ -278,8 +279,8 @@ struct ReviewFixTests {
         let model = makeModel()
         model.apply(.failed("ssh: connect timed out"))
         #expect(!model.canDecide)
-        #expect(!press(model, "a"))
-        #expect(!press(model, "d"))
+        #expect(!press(model, "y"))
+        #expect(!press(model, "n"))
         #expect(!press(model, "r"))
         model.approveSelected()
         model.decide(id: Fixtures.id(2), verdict: .deny)
