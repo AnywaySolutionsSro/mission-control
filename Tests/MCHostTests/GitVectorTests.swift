@@ -22,8 +22,8 @@ import Testing
 
         var ran: String? { try? String(contentsOfFile: marker, encoding: .utf8) }
         func forget() { try? FileManager.default.removeItem(atPath: marker) }
-        var runner: GitRunner { GitRunner(runner: SystemProcessRunner(timeout: .seconds(30)), tools: GitTools(git: GitFixture.git, gh: f.gh, ghPrograms: GitFixture.ghPrograms)) }
-        var hardened: HardenedGit { HardenedGit(runner: SystemProcessRunner(timeout: .seconds(30)), git: GitFixture.git) }
+        var runner: GitRunner { GitRunner(runner: SystemProcessRunner(timeout: .seconds(30)), tools: GitTools(git: GitFixture.git, gh: f.gh, ghPrograms: GitFixture.ghPrograms, installs: GitFixture.installs)) }
+        var hardened: HardenedGit { HardenedGit(runner: SystemProcessRunner(timeout: .seconds(30)), tools: GitFixture.tools()) }
     }
 
     func withPlanted(_ body: (Planted) async throws -> Void) async throws {
@@ -106,7 +106,7 @@ import Testing
             #expect(info.commits.map(\.subject) == ["Tracked", "First"])
             #expect(info.github == .available)
 
-            let review = ChangeReview(git: GitFixture.git)
+            let review = ChangeReview(tools: GitFixture.tools())
             let root = URL(fileURLWithPath: f.repo)
             let listing = try await review.changes(root: root, base: .head, startCommit: nil)
             #expect(Set(listing.files.map(\.path)) == ["README.md", "a.txt", "b.cfg"])
@@ -119,9 +119,9 @@ import Testing
             await #expect(throws: ReviewError.noUpstream) { try await review.changes(root: root, base: .upstream, startCommit: nil) }
 
             let runner = SystemProcessRunner(timeout: .seconds(30))
-            let artifacts = await ArtifactLister(runner: runner, home: f.base.path, maxBytes: 1 << 20).list(project: f.repo, pins: [])
+            let artifacts = await ArtifactLister(runner: runner, tools: GitFixture.tools(), home: f.base.path, maxBytes: 1 << 20).list(project: f.repo, pins: [])
             #expect(artifacts.map(\.relativePath).contains("a.txt"))
-            let context = await ProjectContextGatherer(runner: runner).gather(repo: root, sessions: [], timeline: [])
+            let context = await ProjectContextGatherer(runner: runner, tools: GitFixture.tools()).gather(repo: root, sessions: [], timeline: [])
             #expect(context.branch == GitFixture.workBranch)
             #expect(context.commits.count == 2)
             #expect(p.ran == nil)
@@ -196,7 +196,7 @@ import Testing
 
             let status = try await f.service().status(in: f.repo).get()
             #expect(status.changedFiles == 3)
-            let listing = try await ChangeReview(git: GitFixture.git).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
+            let listing = try await ChangeReview(tools: GitFixture.tools()).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
             #expect(Set(listing.files.map(\.path)) == ["README.md", "a.txt", "b.cfg"])
             let pinned = try await p.hardened.run(["rev-parse", "--show-toplevel"], in: f.repo)
             #expect(pinned.stdoutText == f.repo + "\n")
@@ -262,7 +262,7 @@ import Testing
 
             let status = try await f.service().status(in: f.repo).get()
             #expect(status.changedFiles >= 3)
-            _ = try await ChangeReview(git: GitFixture.git).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
+            _ = try await ChangeReview(tools: GitFixture.tools()).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
             #expect(p.ran == nil)
             // What changed inside the submodule is not looked at; that it now sits at another
             // commit still shows.
@@ -303,7 +303,7 @@ import Testing
                 let result = try await p.hardened.run(command, in: f.repo)
                 #expect(result.status == 0, "\(command): \(result.stderrText)")
             }
-            let review = ChangeReview(git: GitFixture.git)
+            let review = ChangeReview(tools: GitFixture.tools())
             _ = try await review.changes(root: URL(fileURLWithPath: f.repo), base: .sessionStart, startCommit: before)
             #expect(p.ran == nil)
         }
@@ -326,7 +326,7 @@ import Testing
             let resolved = try await p.hardened.run(
                 ["rev-parse", "--verify", "--quiet", "--end-of-options", root + "^@^{commit}"], in: f.repo)
             #expect(resolved.status != 0 && resolved.stdout.isEmpty)
-            #expect(await ChangeReview(git: GitFixture.git).commit(root: URL(fileURLWithPath: f.repo), root + "^@") == nil)
+            #expect(await ChangeReview(tools: GitFixture.tools()).commit(root: URL(fileURLWithPath: f.repo), root + "^@") == nil)
             #expect(p.ran == nil)
         }
     }
@@ -443,7 +443,7 @@ import Testing
     }
 
     @Test func anIndexThatCannotBeListedHidesSomething() async {
-        let git = GitRunner(runner: RecordingRunner { GitPreflight.answer($0) ?? .ok() }, tools: GitTools(git: GitFixture.git, gh: nil))
+        let git = GitRunner(runner: RecordingRunner { GitPreflight.answer($0) ?? .ok() }, tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs))
         // The scan gets the sandboxed call `HardenedGit` prepared, and its word is final.
         let seen = GitLog()
         #expect(await git.hidesNothing(in: "/r") { executable, arguments in
@@ -453,9 +453,9 @@ import Testing
         #expect(seen.lines == ["/usr/bin/sandbox-exec ls-files -v -z"])
         #expect(await git.hidesNothing(in: "/r") { _, _ in false } == false)
         // A checkout that cannot be prepared is never vouched for, and nothing is scanned.
-        let none = GitRunner(runner: RecordingRunner { _ in .fail("fatal") }, tools: GitTools(git: GitFixture.git, gh: nil))
+        let none = GitRunner(runner: RecordingRunner { _ in .fail("fatal") }, tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs))
         #expect(await none.hidesNothing(in: "/r") { _, _ in true } == false)
-        let failing = GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil))
+        let failing = GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs))
         #expect(await failing.hidesNothing(in: "/r") { _, _ in true } == false)
         for override in ["status.showUntrackedFiles=all", "core.trustctime=true", "core.checkStat=default"] {
             #expect(GitHardening.overrides.contains(override), "\(override)")

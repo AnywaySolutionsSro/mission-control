@@ -35,14 +35,14 @@ import Testing
 
     @Test func theProjectContextRunsTheHardenedGit() async {
         let git = SupervisorFakeGit()
-        _ = await ProjectContextGatherer(runner: git).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
+        _ = await ProjectContextGatherer(runner: git, tools: .fake).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
         #expect(git.recorded.count == 3)
         for call in git.recorded { expectHardened(call, in: "/p") }
     }
 
     @Test func theArtifactListingRunsTheHardenedGit() async {
         let git = SupervisorFakeGit()
-        _ = await ArtifactLister(runner: git, home: "/h", maxBytes: 1).list(project: "/p", pins: [])
+        _ = await ArtifactLister(runner: git, tools: .fake, home: "/h", maxBytes: 1).list(project: "/p", pins: [])
         #expect(git.recorded.map { GitPreflight.command($0) } == [ArtifactLister.changedCommand])
         for call in git.recorded { expectHardened(call, in: "/p") }
     }
@@ -68,10 +68,10 @@ import Testing
             #expect(try await runner.run(git, ["-C", repo.path] + args, stdin: nil).status == 0)
         }
         try Data("x".utf8).write(to: repo.appendingPathComponent("new.txt"))
-        let paths = await ArtifactLister(runner: runner, home: base.path, maxBytes: 1 << 20)
+        let paths = await ArtifactLister(runner: runner, tools: GitFixture.tools(), home: base.path, maxBytes: 1 << 20)
             .list(project: repo.path, pins: []).map(\.relativePath)
         #expect(paths.contains("new.txt"))
-        _ = await ProjectContextGatherer(runner: runner).gather(repo: repo, sessions: [], timeline: [])
+        _ = await ProjectContextGatherer(runner: runner, tools: GitFixture.tools()).gather(repo: repo, sessions: [], timeline: [])
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 }

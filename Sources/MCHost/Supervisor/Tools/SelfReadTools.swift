@@ -118,6 +118,8 @@ enum SelfReadTools {
     /// One request in full. Never the user's own reply, and for a request that touches
     /// secrets (`SupervisorContext.isSecretRelated`) neither its command nor a headline
     /// carrying it. The host's own notes come before `detail:`, so the command is last.
+    /// A plan is labelled as one (the host's detail of a plan is the plan); a form says how
+    /// many fields it asks for and whether it opens a page, its text being its detail.
     static func describe(decision record: DecisionRecord, sessions: [SessionInfo]) -> String {
         let session = sessions.first { $0.id == record.sessionId }.map(\.displayName) ?? record.sessionId
         let headline = SupervisorContext.shownHeadline(record, sessions: sessions)
@@ -125,11 +127,33 @@ enum SelfReadTools {
         if let decider = record.decidedBy { lines.append("decided by: " + describe(decider)) }
         lines += ["tool: " + line(record.toolName), "session: " + line(session), "headline: " + line(headline)]
         if let rule = record.ruleReason { lines.append("why it asks: " + line(rule)) }
+        lines += asks(record)
         let (detail, wasCut) = detail(of: record)
         if record.detailTruncated { lines.append(denyOnly) }
         if wasCut { lines.append(cut) }
-        lines += ["detail:", detail]
+        if let plan = record.plan, plan != record.detail { lines += ["plan:", self.plan(plan, of: record)] }
+        lines += [record.plan == record.detail ? "plan:" : "detail:", detail]
         return lines.joined(separator: "\n")
+    }
+
+    /// What a plan or a form asks of the user, in the host's words; nothing for a tool call.
+    private static func asks(_ record: DecisionRecord) -> [String] {
+        if record.plan != nil { return ["asks: approval to start on the plan below"] }
+        guard let form = record.form else { return [] }
+        let required = form.fields.filter(\.required).count
+        let page = form.url == nil ? "" : ", and a page to open"
+        return ["asks: a form to fill in (\(form.fields.count) fields, \(required) required\(page))"]
+    }
+
+    /// A plan that is not the record's detail, cleaned and cut like a command; withheld when
+    /// it, or the request, touches secrets.
+    private static func plan(_ plan: String, of record: DecisionRecord) -> String {
+        let alone = DecisionRecord(
+            id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: record.toolName,
+            headline: "", detail: plan, status: record.status, decidedBy: nil, reason: nil, createdAt: record.createdAt,
+            decidedAt: nil)
+        guard !SupervisorContext.isSecretRelated(record), !SupervisorContext.isSecretRelated(alone) else { return withheld }
+        return SupervisorText.clean(plan, maxBytes: maxDecisionBytes)
     }
 
     private static func describe(_ decider: DecidedBy) -> String {

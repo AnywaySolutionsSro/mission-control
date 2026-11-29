@@ -126,10 +126,10 @@ import Testing
     }
 
     @Test func aRunnerFailureIsUnavailableWithNoGitText() async {
-        let throwing = Self.context(HardenedSupervisorGit(runner: ThrowingRunner()))
+        let throwing = Self.context(HardenedSupervisorGit(runner: ThrowingRunner(), tools: .fake))
         let failing = Self.context(HardenedSupervisorGit(runner: SupervisorFakeGit { _ in
             ProcessResult(status: 128, stdout: Data("partial output".utf8), stderr: Data("fatal: secret detail".utf8))
-        }))
+        }, tools: .fake))
         for context in [throwing, failing] {
             for name in Self.names {
                 let outcome = await Self.call(name, .object(["commit": .string("HEAD"), "base": .string("main")]), context)
@@ -144,7 +144,7 @@ import Testing
 
     @Test func everyCommandRunsHardenedInTheRoot() async {
         let runner = SupervisorFakeGit { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) }
-        let context = Self.context(HardenedSupervisorGit(runner: runner))
+        let context = Self.context(HardenedSupervisorGit(runner: runner, tools: .fake))
         _ = await Self.call("git_branches", .object([:]), context)
         _ = await Self.call("git_log", .object([:]), context)
         let root = URL(fileURLWithPath: context.files?.root ?? "")

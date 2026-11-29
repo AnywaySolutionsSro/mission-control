@@ -8,7 +8,7 @@ struct LeftoverFixture {
     let fixture: GitFixture
     let scratch: String
     let outside: URL
-    let runner = GitRunner(runner: SystemProcessRunner(), tools: GitTools(git: GitFixture.git, gh: nil))
+    let runner = GitRunner(runner: SystemProcessRunner(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs))
 
     var repo: String { fixture.repo }
     var base: String { fixture.base.path }
@@ -188,7 +188,7 @@ struct LeftoverFixture {
         let merged = try f.addWorktree("merged")
         try f.folder(f.repo + "/.build")
         let broken = LeftoverScanner(
-            git: GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil)), scope: f.scope(),
+            git: GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs)), scope: f.scope(),
             liveDirectories: [], now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture)
         // No worktree list at all; the build folder is found, and not called ignored.
         let found = await broken.scan(projects: [f.repo]).found
@@ -419,7 +419,7 @@ struct LeftoverFixture {
         }
         // Git answers nothing: not clean, and never anything better than that.
         let broken = LeftoverScanner(
-            git: GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil)), scope: f.scope(),
+            git: GitRunner(runner: FailingRunner(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs)), scope: f.scope(),
             liveDirectories: [], now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture, appWorktrees: [ended])
         #expect(await broken.leftover(tree, of: f.repo)?.cleanupClass == .never)
 

@@ -22,8 +22,8 @@ import Testing
             self.fixture = fixture
             let logs = logs
             h = try EngineHarness(respond: respond, log: logs.append, git: { root in
-                GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh, ghPrograms: GitFixture.ghPrograms), log: logs.append)
-            }, alsoProjects: ["real"], review: ChangeReview(), scripts: scripts)
+                GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh, ghPrograms: GitFixture.ghPrograms, installs: GitFixture.installs), log: logs.append)
+            }, alsoProjects: ["real"], review: ChangeReview(tools: GitFixture.tools()), scripts: scripts)
             repo = h.base.appendingPathComponent("projects/real").path
             try FileManager.default.moveItem(atPath: fixture.repo, toPath: repo)
         }

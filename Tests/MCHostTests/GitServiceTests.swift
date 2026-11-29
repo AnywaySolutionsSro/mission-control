@@ -284,7 +284,7 @@ import Testing
     }
 
     @Test func defaultRunnersAreBuilt() async {
-        let service = GitService(hostRoot: URL(fileURLWithPath: "/nonexistent-mc"), tools: GitTools(git: nil, gh: nil))
+        let service = GitService(hostRoot: URL(fileURLWithPath: "/nonexistent-mc"), tools: GitTools(git: nil, gh: nil, installs: GitInstalls(known: [])))
         #expect(service.worktreePath(of: "x") == nil)
         #expect(await service.status(in: "/") == .failure(.refused("Git could not be run.")))
     }

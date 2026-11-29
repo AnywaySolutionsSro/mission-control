@@ -111,6 +111,7 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed logo** | "Pick one to set it as this project’s logo." It then reads **Logo set**. |
 | **Proposed clean-up** | See [Housekeeping](health-and-housekeeping.md#housekeeping). |
 | **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
+| **Review request** | The approval card from the Inbox, with the supervisor's suggestion beside it. **Approve** or **Deny** there, as in the Inbox. See [Reviewing a request](#reviewing-a-request). |
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
 
@@ -133,6 +134,24 @@ It never shows a command. To go ahead:
 
 ![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
+### Reviewing a request
+
+Ask the supervisor about a request that waits for you ("is this safe to approve?", "what is waiting for me?") and it can put that request in front of you as a **Review request** card, in a project's Thread or in the supervisor panel.
+
+- **It shows the request.** Below the supervisor's words is the same approval card the Inbox shows, built from the request as the Studio recorded it: the session, the whole command, why the rules asked you, and the same warnings. The supervisor cannot change what the card says.
+- **You decide.** **Approve** and **Deny** are the Inbox's own buttons. Touch ID, App Lock and every rule of the Inbox apply. A request too long to show in full can only be denied, and a plan or a form is reviewed in its session.
+- **Once only.** **Approve** here approves this one request. There is no "for this session" on this card, even when the agent offered it: the button then reads **Approve this time**. To approve for the session, pick the request's card in the Inbox or the session; until you do, that card offers only "this time" too.
+- **Nothing is preselected.** No button is chosen for you and no key acts on the card until you click it. Clicking the card selects the request. The keys then act on it only where its card is on screen and selected: in the Inbox (when a search or filter shows it) or on Home, `y` approves it once, `n` starts a deny with a reply, and `a` does nothing. Where its card is not shown (a search hides it, or the Sessions area shows another session), the keys do nothing until you pick a card there. They stay off every other card, the session's front card included, until you pick again, even as new requests arrive. **Reply** on this card replies on this request only. Picking another request ends that reply without sending anything. If the request is answered elsewhere while you type, the reply closes and Octopod says "That request was answered elsewhere".
+- **The suggestion is only an opinion.** "Supervisor suggests: approve" or "Supervisor suggests: deny" is a label, and "The supervisor says: …" is its reason. Neither does anything.
+- **When it will not suggest approving.** The supervisor can suggest deny, or nothing, for any waiting request. It is never allowed to suggest approving a request that:
+  - the rules always send to you (a push, an edit outside the project, a request that turns the sandbox off, more permissions);
+  - touches secrets (a key file, a password, a token);
+  - was too long to show in full;
+  - is a question, a plan or a form.
+- **Once it is decided** the card reads **Already decided** with how it ended ("Denied by you", "Approved by the rule …", "Expired") and has no buttons. While your answer is on its way it says "Your answer is on its way". A request that is no longer listed says so.
+
+![Review request cards](../../Tests/MCUITests/__Snapshots__/DecisionReviewCardTests/theCardInEachState.decision-review-light.png)
+
 ### Cards
 
 Every proposal card shows the whole text it would send before its button does anything.
@@ -152,11 +171,10 @@ Newer supervisors can propose more kinds of cards. In this version they show wha
 |---|---|
 | **Proposed note** | The whole note for this project. |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | The session, its status, what would change, compact's instructions in full, and "The supervisor says: …", the supervisor's opinion. |
-| **Review request** | The request's tool and session, "Supervisor suggests: approve" or "deny" when it gave a suggestion, and its reason as its opinion. You decide in the Inbox. |
 
 The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread.
 
-![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/inertCardsShowTheFactsAndNoButton.action-cards-light.png)
+![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
 ### The start picker
 
@@ -183,7 +201,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions. It reads and advises; it changes nothing, runs nothing and proposes nothing yet.
+- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing, runs nothing and proposes nothing yet. Reading a session never starts it or sends it anything.
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -195,7 +213,8 @@ The doctor reads the agents' setup on the Studio, with secrets taken out before 
 
 | It can read | What it gets |
 |---|---|
-| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, a file that is not valid JSON, the same setting in your settings and the project's. It also lists hook events Octopod does not know. That is a hint, not an error: Octopod's list of events can be out of date |
+| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, a file that is not valid JSON, the same setting in your settings and the project's. It also lists hook events Octopod does not know. That is a hint, not an error: Octopod's list of events can be out of date. At the end, what your sessions report now, problems first: an agent whose sign-in ended, each MCP server that is not connected (for example "mcp github: needs sign-in (session Login fix · id 1a2b3c4d)"), then how many servers each session has connected. Sessions that still run come before finished ones. A server or session name that looks like it holds a secret, such as an address with a password in it, reads "(withheld: it touches secrets)" |
+| What a session is doing now | A session's state, its latest tool calls and notices (never their output), and the agents' versions and sign-in, as in the Thread |
 | Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Of a permission rule only its tool and first word (`Bash(git …)`), and of the status line's command only its first word. Every other value reads `‹redacted›` |
 | Hooks | Each hook's event, matcher, timeout, file and command |
 | Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or a script file (`.sh`, `.js`, `.py` and the like) that a hook command names |
@@ -216,6 +235,8 @@ What it never gets:
 - Your shell's startup files (`.zshrc`, `.bashrc`, `.profile` and the like), even when a hook names one.
 - Anything outside your home folder and the project you are on.
 
+The doctor cannot see when a hook last ran or what it printed: Octopod does not record hook runs. To find out why a hook fails, the doctor reads the hook and its script.
+
 The doctor never asks you to paste a secret. If a redacted value matters, it says which setting to look at yourself.
 
 Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
@@ -230,11 +251,11 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
-| **Doctor** (in the panel) | Your projects and sessions, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 
@@ -294,11 +315,21 @@ In a project's Thread the supervisor sees and can look only at the sessions of t
 
 All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
 
+### What a session is doing
+
+In the Thread and in the supervisor panel you can ask what a session is doing right now, for example "Is the login session stuck?" or "What is it running?". As with changes, a project's Thread looks only at that project's sessions.
+
+- **Its state.** The supervisor sees the session's status, its agent, whether it runs in Octopod or was opened in a terminal, its mode, model, effort, context use and cost, the work it left running in the background, its MCP servers and whether any needs sign-in, how many approval requests it waits on, and whether the agent's sign-in ended. It also sees when Codex does not trust the folder yet and works read-only.
+- **Its activity.** It sees the session's latest 40 tool calls and notices, each with its time: the tool and its command or file, and whether it is still running or failed. It never sees what a tool printed. A tool call or a background command that looks like it touches secrets (a key, a token, a password, a password option such as `mysql -p`, a long random string) is shown as "withheld". It errs on the side of hiding: a long commit id can be withheld too.
+- **The agents.** It can tell you which version of Claude Code and Codex the Studio has, whether Octopod can use that version (and why not), and whether each is signed in.
+
+Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
+
 ### Requests, ideas, summaries, its budget and suggestions
 
 In the Thread and the supervisor panel the supervisor can also look at its own records:
 
-- **One approval request in full.** Ask "is this safe to approve?" and it reads the whole command, why the rules asked you, and who decided it if it is already decided. A request that touches secrets (a key file, a password, a token, a URL with a password in it) is shown to it without the command, and its headline names only the project and the tool. In a project's Thread it sees only that project's requests; the panel sees all of them. When the command was too long for the app to show in full, it is told that the request can only be denied. It never sees the reply you typed when you denied a request.
+- **One approval request in full.** Ask "is this safe to approve?" and it reads the whole command, why the rules asked you, and who decided it if it is already decided. A request that touches secrets (a key file, a password, a token, a URL with a password in it) is shown to it without the command, and its headline names only the project and the tool. In a project's Thread it sees only that project's requests; the panel sees all of them. When the command was too long for the app to show in full, it is told that the request can only be denied. For a plan it is told it is a plan; for a form, how many fields it asks for and whether it opens a page. It never sees the reply you typed when you denied a request.
 - **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
 - **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
 - **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.

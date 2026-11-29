@@ -154,8 +154,14 @@ extension SupervisorContext {
     /// characters removed, names a credential. Such a decision is described by its tool and
     /// its project only (`shownHeadline`).
     public static func isSecretRelated(_ record: DecisionRecord) -> Bool {
-        if record.ruleReason == sensitiveRuleReason { return true }
-        let text = visible(record.toolName + "\n" + record.headline + "\n" + record.detail)
+        record.ruleReason == sensitiveRuleReason
+            || isSecretRelated(text: record.toolName + "\n" + record.headline + "\n" + record.detail)
+    }
+
+    /// Whether `raw`, with control and hidden characters removed, names a credential: the
+    /// same words and shapes as a decision's text.
+    public static func isSecretRelated(text raw: String) -> Bool {
+        let text = visible(raw)
         let lowered = text.lowercased()
         if secretMarkers.contains(where: { lowered.contains($0) }) { return true }
         let range = NSRange(text.startIndex..., in: text)
