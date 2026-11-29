@@ -65,7 +65,6 @@ import Testing
         // Rows that are not a full path are dropped where the file is read.
         let hostile = ["", "   ", "relative", "~/x", "/a/../b", "/a/./b", "/a\u{0}b", "/a\nb", "/" + String(repeating: "x", count: 1_100), "/keep", "/keep"]
         #expect(config(exclusions: hostile).exclusions == ["/keep"])
-        #expect(try decode(#"{"exclusions":["relative","/fine/é 🙂","-x"]}"#).exclusions == ["/fine/é 🙂"])
         let many = (0..<80).map { "/folder/\($0)" }
         #expect(config(exclusions: many).exclusions == Array(many.prefix(50)))
         // Values edited in place are clamped again where they are used.
@@ -92,15 +91,64 @@ import Testing
         #expect(edited.problem == "Scratchpad and build-folder ages must be from 1 to 90 days.")
         edited = .standard
         edited.exclusions = (0...50).map { "/folder/\($0)" }
-        #expect(edited.problem == "“Never touch” holds at most 50 folders.")
+        #expect(edited.problem == "Each folder list holds at most 50 folders.")
+        edited = .standard
+        edited.buildFolderProjects = (0...50).map { "/folder/\($0)" }
+        #expect(edited.problem == "Each folder list holds at most 50 folders.")
         for row in ["", "relative", "/a/../b", "/a\tb"] {
             edited.exclusions = ["/fine", row]
+            edited.buildFolderProjects = []
+            #expect(edited.problem != nil)
+            edited.exclusions = []
+            edited.buildFolderProjects = [row]
             #expect(edited.problem != nil)
         }
         #expect(HousekeepingConfig.exclusionProblem("  ") == "Type a folder first.")
-        #expect(HousekeepingConfig.exclusionProblem("code/app") == "A folder to never touch is a full path that starts with “/”.")
-        #expect(HousekeepingConfig.exclusionProblem("/a/../b") == "A folder to never touch is a full path that starts with “/”.")
+        #expect(HousekeepingConfig.exclusionProblem("code/app") == "A folder here is a full path that starts with “/”.")
+        #expect(HousekeepingConfig.exclusionProblem("/a/../b") == "A folder here is a full path that starts with “/”.")
         #expect(HousekeepingConfig.exclusionProblem("/Users/someone/keep") == nil)
+    }
+
+    @Test func aStoredRowThatIsNotAFullPathFailsTheLoad() throws {
+        let decoder = JSONDecoder()
+        decoder.userInfo[HousekeepingConfig.homeKey] = "/Users/someone"
+        func read(_ json: String) throws -> HousekeepingConfig { try decoder.decode(HousekeepingConfig.self, from: Data(json.utf8)) }
+        // `~` opens into the home folder.
+        let opened = try read(#"{"exclusions":["~/code/keep","~","/fine/é 🙂","/fine/é 🙂"],"buildFolderProjects":["~/code/site"]}"#)
+        #expect(opened.exclusions == ["/Users/someone/code/keep", "/Users/someone", "/fine/é 🙂"])
+        #expect(opened.buildFolderProjects == ["/Users/someone/code/site"])
+        // Any other row that is not a full path, or a 51st row, is refused, never dropped.
+        let long = "/" + String(repeating: "x", count: 1_100)
+        for row in ["relative", "", "-x", "/a/../b", "~user/x", "/a\nb", long] {
+            let json = String(data: try JSONEncoder().encode(["exclusions": [row]]), encoding: .utf8)!
+            #expect(throws: DecodingError.self) { try read(json) }
+            let marked = String(data: try JSONEncoder().encode(["buildFolderProjects": [row]]), encoding: .utf8)!
+            #expect(throws: DecodingError.self) { try read(marked) }
+        }
+        let many = String(data: try JSONEncoder().encode(["exclusions": (0...50).map { "/folder/\($0)" }]), encoding: .utf8)!
+        #expect(throws: DecodingError.self) { try read(many) }
+        // Without a home given, the process's own is used (only the text: nothing is read).
+        #expect(try decode(#"{"exclusions":["~/x"]}"#).exclusions == [NSHomeDirectory() + "/x"])
+    }
+
+    @Test func rowsOnAMountedDiskAreComparedAsWrittenTidiedAndWithoutCase() throws {
+        try withScope { scope, base in
+            let external = DiskScope(home: scope.home, projects: ["/Volumes/Work/src"], appSupport: scope.appSupport, scratchRoot: scope.scratchRoot)
+            let rows = ["/Volumes/Work/", "/Volumes//Work/src", "/Volumes/work/src", "/Volumes/WORK/other", "/Volumes/Other/src", "/Network/x", "/Volumes/"]
+            // The same mount as a root: kept, however it is spelled; another mount: dropped.
+            // (`/Volumes` itself holds the project: kept too.)
+            #expect(config(exclusions: rows).within(external) == ["/Volumes/Work/", "/Volumes//Work/src", "/Volumes/work/src", "/Volumes/WORK/other", "/Volumes/"])
+            let network = HousekeepingRows.within(["/Network/Servers/nas/code/app", "/Network/other", "/Volumes/Work/src"], roots: ["/Network/Servers/nas/code"])
+            #expect(network == ["/Network/Servers/nas/code/app", "/Network/other"])
+            // A `/Volumes` name that is a link (the startup disk's) is followed by reading the link only.
+            let volumes = base + "/Volumes"
+            try FileManager.default.createDirectory(atPath: volumes + "/Data", withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: volumes + "/Startup", withDestinationPath: "/")
+            try FileManager.default.createSymbolicLink(atPath: volumes + "/Here", withDestinationPath: "..")
+            let spelled = [volumes + "/startup" + base + "/home/code/app", volumes + "/Here/home", volumes + "/Data/x", volumes + "/Startup/etc", volumes + "/Missing/x"]
+            #expect(config(exclusions: spelled).within(scope, volumes: volumes) == [volumes + "/startup" + base + "/home/code/app", volumes + "/Here/home"])
+            #expect(HousekeepingRows.aliasTarget("/nowhere/x", volumes: "/nowhere") == nil)
+        }
     }
 
     @Test func anExclusionCountsOnlyInOrAroundTheFoldersHousekeepingLooksAt() throws {
@@ -189,5 +237,101 @@ import Testing
         await r.h.engine.reconfigure(config, notifier: nil)
         await r.tick(after: 601)
         #expect(try #require(await r.h.engine.lastReport()).scannedAt > third)
+    }
+}
+
+/// A project's build folders go by themselves only where Octopod ran a session lately, or
+/// where the user said so.
+@Suite struct WorkedOnCheckoutTests {
+    @Test func aProjectThatIsOnlyRunWaitsForTheClickUntilMarked() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        try r.folder(r.userBuild)
+        r.age(r.project)
+        await r.start(workedOn: false)
+        await r.tick(after: 601)
+        #expect(r.exists(r.userBuild) && r.trash.withLock { $0 }.isEmpty)
+        let report = try #require(await r.h.engine.lastReport())
+        let build = try #require(report.items.first { $0.path == r.userBuild })
+        #expect(build.cleanupClass == "needsReview" && build.isSafe && !build.isAutomatic && build.note == CleanupClass.notWorkedOnNote)
+        // Listed in Settings (by a folder above it, spelled with a doubled slash): it goes on the next run.
+        var config = r.h.config
+        config.housekeeping = HousekeepingConfig(buildFolderProjects: [(r.project as NSString).deletingLastPathComponent + "//"])
+        await r.h.engine.reconfigure(config, notifier: nil)
+        await r.tick(after: 6 * 3600)
+        #expect(r.trash.withLock { $0 } == [r.userBuild])
+    }
+
+    @Test func aCheckoutASessionWorkedInIsNotedAndItsBuildFolderThenGoes() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        try r.folder(r.userBuild)
+        r.age(r.project)
+        await r.start(workedOn: false)
+        try r.session("s-1", in: r.project, status: .idle)
+        await r.tick(after: 1)
+        let file = r.h.paths.root.path + "/housekeeping-checkouts.json"
+        #expect(Set(SessionCheckouts(file: URL(fileURLWithPath: file)).load(now: r.h.clock.now).keys) == [DiskScope.canonical(r.project)])
+        #expect(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int == 0o600)
+        // The session is removed; the next run takes the build folder.
+        try r.h.store.removeSession(id: "s-1")
+        await r.tick(after: 600)
+        #expect(r.trash.withLock { $0 } == [r.userBuild])
+    }
+
+    @Test func aFileThatCannotBeWrittenLeavesThemWaiting() async throws {
+        let r = try await HousekeepingRig()
+        defer { r.cleanup() }
+        try r.folder(r.userBuild)
+        r.age(r.project)
+        await r.start(workedOn: false)
+        // Something other than the user's file is in the way.
+        let file = r.h.paths.root.path + "/housekeeping-checkouts.json"
+        try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: r.h.base.path + "/elsewhere.json")
+        try r.session("s-1", in: r.project, status: .idle)
+        await r.tick(after: 1)
+        #expect(r.logs.lines.contains { $0.hasPrefix("host: could not note where sessions work") })
+        #expect(!r.exists(r.h.base.path + "/elsewhere.json"))
+    }
+}
+
+@Suite struct SessionCheckoutsTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func onlyFullPathsSeenWithinTheWindowAreKeptTheNewestFirst() {
+        let stored: [String: Date] = [
+            "/a": now - 86_400, "/old": now - SessionCheckouts.window - 1, "/future": now + 60, "relative": now, "/x/../y": now,
+        ]
+        #expect(SessionCheckouts.kept(stored, now: now) == ["/a": now - 86_400])
+        let many = Dictionary(uniqueKeysWithValues: (0..<600).map { ("/p/\($0)", now - Double($0)) })
+        let kept = SessionCheckouts.kept(many, now: now)
+        #expect(kept.count == SessionCheckouts.maxEntries && kept["/p/0"] != nil && kept["/p/599"] == nil)
+    }
+
+    @Test func aCheckoutIsWrittenAgainOnlyWhenNewOrAnHourOld() {
+        let first = SessionCheckouts.seen(["/a", "relative"], in: [:], now: now)
+        #expect(first.all == ["/a": now] && first.changed)
+        #expect(!SessionCheckouts.seen(["/a"], in: first.all, now: now + 3_599).changed)
+        #expect(SessionCheckouts.seen(["/a"], in: first.all, now: now + 3_600) == (["/a": now + 3_600], true))
+        #expect(!SessionCheckouts.seen([], in: first.all, now: now).changed)
+    }
+
+    @Test func aFileThatIsNotOneOfOursReadsAsEmpty() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("hk-checkouts-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: base) }
+        let checkouts = SessionCheckouts(file: base.appendingPathComponent("c.json"))
+        #expect(checkouts.load(now: now).isEmpty)
+        try checkouts.save(["/a": now])
+        #expect(checkouts.load(now: now) == ["/a": now])
+        try Data("not json".utf8).write(to: checkouts.file)
+        #expect(checkouts.load(now: now).isEmpty)
+        try Data(count: SessionCheckouts.maxFileBytes + 1).write(to: checkouts.file)
+        #expect(checkouts.load(now: now).isEmpty)
+        try FileManager.default.removeItem(at: checkouts.file)
+        try FileManager.default.createSymbolicLink(at: checkouts.file, withDestinationURL: base.appendingPathComponent("other.json"))
+        try JSONEncoder().encode(["/a": now]).write(to: base.appendingPathComponent("other.json"))
+        #expect(checkouts.load(now: now).isEmpty)
+        #expect(throws: (any Error).self) { try checkouts.save(["/a": now]) }
     }
 }

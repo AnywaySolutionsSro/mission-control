@@ -60,7 +60,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 |---|---|---|
 | A worktree Octopod made for a session | the session ended, no session uses it, it hasn't changed in a day, nothing in it is uncommitted or untracked (whatever your git config shows or hides, in a repository of any size), no file in it is marked for git to skip, and its commits are in another branch (and pushed, when the project has a remote) | through git; the branch is deleted only when merged. Files git ignores in the worktree go with it |
 | A build folder in such a worktree | git ignores it, the worktree hasn't changed in a day | **deleted for good** (a build makes it again) |
-| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week (**Build folders after**) | to the Trash |
+| A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week (**Build folders after**), and Octopod ran a session in that checkout in the last 90 days or you listed it under **Also clean build folders in** | to the Trash |
 | A scratchpad of a session Octopod ran | nothing in it changed for a week (**Scratchpads after**), no session runs in its project | to the Trash |
 
 **What goes to the Trash** can be put back from the Trash in Finder. It still takes disk space until you empty the Trash.
@@ -69,7 +69,7 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 **What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; anything in or holding a **Never touch** folder; Claude transcripts and Codex sessions.
 
-**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout you used this week, and scratchpads of `claude` runs you started in a terminal.
+**What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout that changed more recently than **Build folders after**, build folders in a checkout Octopod ran no session in for 90 days and that you did not list (a project you only run keeps its `node_modules`), and scratchpads of `claude` runs you started in a terminal.
 
 Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
 

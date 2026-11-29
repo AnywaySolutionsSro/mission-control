@@ -10,8 +10,10 @@ struct HousekeepingState: Sendable {
     var scratchRoot = "/private/tmp/claude-\(getuid())"
     /// When scheduled runs happen; nil until housekeeping is configured.
     var schedule: HousekeepingSchedule?
-    /// The scan interval (`HousekeepingConfig.intervalHours`) the schedule was made with.
+    /// The scan interval (`HousekeepingConfig.intervalHours`) the schedule runs on.
     var intervalHours: Int?
+    /// The checkouts where Octopod ran a session lately (`SessionCheckouts`); nil until read.
+    var workedOn: [String: Date]?
     /// The schedule is not asked again before this (`HostEngine.nextCheck`).
     var nextCheckAt: Date?
     /// The sessions the last tick saw.
@@ -56,16 +58,34 @@ extension HostEngine {
         housekeeping.nextCheckAt = nil
     }
 
-    /// A scan interval saved in Settings starts the schedule again: the next regular run is
-    /// one new interval from the tick that sees it. Not while a run is in progress (the
-    /// next tick after it does).
+    /// A scan interval saved in Settings reaches the schedule on the next tick: the next
+    /// regular run is one new interval from then, unless one was due sooner
+    /// (`HousekeepingSchedule.changeInterval`).
     private func followIntervalSetting(at now: Date) {
         let hours = config.effectiveHousekeeping.intervalHours
-        guard housekeeping.schedule != nil, housekeeping.running == nil, hours != housekeeping.intervalHours else { return }
-        let interval = Self.seconds(hours: hours)
-        housekeeping.schedule = HousekeepingSchedule(startedAt: now, settings: .init(interval: interval, startDelay: interval))
+        guard housekeeping.schedule != nil, hours != housekeeping.intervalHours else { return }
+        housekeeping.schedule?.changeInterval(to: Self.seconds(hours: hours), at: now)
         housekeeping.intervalHours = hours
         housekeeping.nextCheckAt = nil
+    }
+
+    var sessionCheckouts: SessionCheckouts {
+        SessionCheckouts(file: paths.root.appendingPathComponent("housekeeping-checkouts.json"))
+    }
+
+    /// Notes the checkouts the sessions work in, by their real paths, so that a project's
+    /// build folders can go by themselves later (`SessionCheckouts`). A file that cannot be
+    /// written is said in the host's log and leaves them waiting for the click.
+    private func noteCheckouts(of sessions: [SessionInfo], at now: Date) {
+        let known = housekeeping.workedOn ?? sessionCheckouts.load(now: now)
+        let (all, changed) = SessionCheckouts.seen(sessions.map { DiskScope.canonical(checkoutRoot(of: $0).path) }, in: known, now: now)
+        housekeeping.workedOn = all
+        guard changed else { return }
+        do {
+            try sessionCheckouts.save(all)
+        } catch {
+            log("host: could not note where sessions work: \(error)")
+        }
     }
 
     private static func seconds(hours: Int) -> TimeInterval {
@@ -108,7 +128,9 @@ extension HostEngine {
             now: clock(), deadline: Date().addingTimeInterval(housekeeping.scanTime), appWorktrees: Set(ended),
             excluded: settings.within(scope), openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids,
             sessionsKnown: stored != nil, cacheKinds: housekeeping.cacheKinds, buildFolderDays: settings.buildFolderDays,
-            scratchpadDays: settings.scratchpadDays)
+            scratchpadDays: settings.scratchpadDays,
+            workedOn: Set(SessionCheckouts.kept(housekeeping.workedOn ?? sessionCheckouts.load(now: clock()), now: clock()).keys),
+            buildFolderProjects: settings.buildFolderProjects)
     }
 
     /// Scans now, remembers the report and tells every client. `withCaches` also looks for
@@ -247,6 +269,7 @@ extension HostEngine {
         let now = clock()
         followIntervalSetting(at: now)
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }
+        noteCheckouts(of: sessions, at: now)
         let ids = Set(sessions.map(\.id))
         let before = housekeeping.sessionIds ?? ids
         // By id: one session ending while another starts is still a session that ended.

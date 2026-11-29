@@ -94,9 +94,13 @@ extension CleanupClass {
     }
 
     /// `quiet` is how long nothing at the top of the checkout changed; `days` is how long a
-    /// project's own checkout must be quiet (the setting, at least one), an app worktree's a day.
+    /// project's own checkout must be quiet (the setting, at least one), an app worktree's a
+    /// day. `isWorkedOn`: Octopod ran a session in the checkout lately, or the user listed
+    /// it; a project's build folder in any other checkout (one that is only run, whose
+    /// `node_modules` would be missed) waits for the click.
     static func buildFolder(
-        inAppWorktree: Bool, ignoredByGit: Bool, isLive: Bool, inScope: Bool, quiet: TimeInterval, days: Int = 7
+        inAppWorktree: Bool, ignoredByGit: Bool, isLive: Bool, inScope: Bool, quiet: TimeInterval, days: Int = 7,
+        isWorkedOn: Bool = false
     ) -> (CleanupClass, note: String) {
         if isLive { return (.never, "a session works in this checkout") }
         if !inScope { return (.never, outsideNote) }
@@ -104,8 +108,12 @@ extension CleanupClass {
         let note = "ignored by git (it can be built again), no session works here"
         // (A time that is not a number fails the comparison: it reads as not quiet.)
         guard quiet >= (inAppWorktree ? dayQuiet : period(days)) else { return (.needsReview, note) }
-        return (inAppWorktree ? .appBuildFolder : .buildFolder, note)
+        if inAppWorktree { return (.appBuildFolder, note) }
+        guard isWorkedOn else { return (.needsReview, notWorkedOnNote) }
+        return (.buildFolder, note)
     }
+
+    static let notWorkedOnNote = "ignored by git, but no Octopod session worked here lately and it is not listed in Settings"
 
     /// `age` is how long nothing anywhere in the scratchpad changed; `days` how old it must
     /// be (the setting, at least one). `projectIsKnown`: its name is exactly that of a

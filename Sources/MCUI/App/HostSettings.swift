@@ -79,7 +79,8 @@ public struct HostSettingsDraft: Equatable, Sendable {
             config.housekeeping = HousekeepingConfig(
                 cleansAutomatically: housekeeping.cleansAutomatically, intervalHours: housekeeping.intervalHours,
                 lowDiskGB: housekeeping.lowDiskGB, scratchpadDays: housekeeping.scratchpadDays,
-                buildFolderDays: housekeeping.buildFolderDays, exclusions: housekeeping.exclusions)
+                buildFolderDays: housekeeping.buildFolderDays, exclusions: housekeeping.exclusions,
+                buildFolderProjects: housekeeping.buildFolderProjects)
         }
         // The reply topic is made the first time this is turned on, and kept after that.
         if phoneApprovals || current.phone != nil {
@@ -90,17 +91,18 @@ public struct HostSettingsDraft: Equatable, Sendable {
         return config
     }
 
-    /// Adds a "Never touch" folder as typed or picked (`HousekeepingConfig.exclusionProblem`
-    /// says why one cannot be); one already listed is not added twice. Nil when added.
-    public mutating func addExclusion(_ raw: String) -> String? {
+    /// Adds a folder, as typed or picked, to one of the housekeeping folder lists
+    /// (`exclusions` or `buildFolderProjects`); `HousekeepingConfig.exclusionProblem` says
+    /// why one cannot be. One already listed is not added twice. Nil when added.
+    public mutating func addRow(_ raw: String, to list: WritableKeyPath<HousekeepingConfig, [String]>) -> String? {
         if let problem = HousekeepingConfig.exclusionProblem(raw) { return problem }
-        if housekeeping.exclusions.count >= HousekeepingConfig.maxExclusions { return "“Never touch” holds at most 50 folders." }
-        if !housekeeping.exclusions.contains(raw) { housekeeping.exclusions.append(raw) }
+        if housekeeping[keyPath: list].count >= HousekeepingConfig.maxExclusions { return "Each folder list holds at most 50 folders." }
+        if !housekeeping[keyPath: list].contains(raw) { housekeeping[keyPath: list].append(raw) }
         return nil
     }
 
-    public mutating func removeExclusion(_ path: String) {
-        housekeeping.exclusions.removeAll { $0 == path }
+    public mutating func removeRow(_ path: String, from list: WritableKeyPath<HousekeepingConfig, [String]>) {
+        housekeeping[keyPath: list].removeAll { $0 == path }
     }
 
     /// The absolute path of the folder the Studio's folder picker returned.
@@ -182,9 +184,14 @@ public final class HostSettings {
             draft = HostSettingsDraft(config)
             loadProblem = nil
         } catch {
-            loadProblem = "The host’s settings appear here once it has started."
+            loadProblem = FileManager.default.fileExists(atPath: url.path)
+                ? Self.invalidFile : "The host’s settings appear here once it has started."
         }
     }
+
+    /// Shown when the config file is there but does not load: a value in it (such as a
+    /// housekeeping folder that is not a full path) is refused rather than dropped.
+    static let invalidFile = "The host’s config file has a value it can’t use, so its settings can’t be shown. Fix or remove that value in config.json in the host’s data folder."
 
     public var hasChanges: Bool {
         guard let draft, let saved else { return false }

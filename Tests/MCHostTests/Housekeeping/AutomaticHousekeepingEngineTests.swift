@@ -48,7 +48,12 @@ final class HousekeepingRig: @unchecked Sendable {
     }
 
     /// Points the engine at the rig's folders. Called after the fixture is on disk.
-    func start(on: Bool = true, housekeeping: HousekeepingConfig? = nil) async {
+    /// `workedOn`: Octopod ran a session in `demo`'s own checkout yesterday, so its build
+    /// folders may go by themselves.
+    func start(on: Bool = true, housekeeping: HousekeepingConfig? = nil, workedOn: Bool = true) async {
+        if workedOn {
+            try? await h.engine.sessionCheckouts.save([DiskScope.canonical(project): h.clock.now.addingTimeInterval(-86_400)])
+        }
         let trashed = h.base.appendingPathComponent("trashed")
         try? FileManager.default.createDirectory(at: trashed, withIntermediateDirectories: true)
         await h.engine.useHousekeeping(home: h.base.path, scratchRoot: h.base.path + "/scratch") { [self] url in

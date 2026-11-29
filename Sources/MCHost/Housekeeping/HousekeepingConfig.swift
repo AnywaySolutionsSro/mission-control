@@ -4,19 +4,24 @@ import Foundation
 /// config file without them (`HostConfig.housekeeping == nil`) means `standard`, and a
 /// stored `cleansAutomatically: false` stays off.
 ///
-/// Every value is kept in its range wherever one is made or read (`init`, decoding): a
-/// number out of range is moved to the nearest end, and a "Never touch" row that is not
-/// a full path (`isExclusion`) is dropped, as are duplicates and rows past the 50th.
-/// `problem` names what Settings must fix before saving, so nothing is changed silently
-/// there.
+/// Numbers are kept in their range wherever settings are made or read: one out of range
+/// moves to the nearest end. Folder rows (`exclusions`, `buildFolderProjects`) are full
+/// paths (`HousekeepingRows.isRow`). Reading a file expands `~/…` and fails on any other
+/// row that is not one, or on more than 50 rows, as on a value of the wrong type: a stored
+/// row is never dropped silently. `init` (code, and `normalized`) drops such rows.
+/// `problem` names what Settings must fix before saving.
 public struct HousekeepingConfig: Codable, Sendable, Equatable {
     public static let intervalHoursRange = 1...24
     public static let lowDiskGBRange = 1...1_000
     public static let daysRange = 1...90
+    /// The most rows in each folder list.
     public static let maxExclusions = 50
-    /// The longest "Never touch" row, in bytes (`PATH_MAX`).
+    /// The longest folder row, in bytes (`PATH_MAX`).
     public static let maxExclusionBytes = 1_024
     public static let standard = HousekeepingConfig()
+    /// The decoder `userInfo` key for the home folder `~/…` rows open into (the process's
+    /// home when absent; tests give one).
+    public static let homeKey = CodingUserInfoKey(rawValue: "housekeepingHome")!
 
     /// Whether a scheduled run removes the automatic classes by itself.
     public var cleansAutomatically: Bool
@@ -28,28 +33,42 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
     /// A scratchpad is automatic once nothing in it changed for this long.
     public var scratchpadDays: Int
     /// A build folder of a project's own checkout (or a worktree the user made) is
-    /// automatic once the checkout was quiet this long. An app worktree's stays a day.
+    /// automatic once the checkout was quiet this long, and only in a checkout where
+    /// Octopod ran a session lately or one under `buildFolderProjects`. An app worktree's
+    /// stays a day.
     public var buildFolderDays: Int
     /// The folders housekeeping never touches, as absolute paths: anything under one, or
     /// holding one, is in the `never` class (`LeftoverScanner.isExcluded`).
     public var exclusions: [String]
+    /// Folders whose checkouts' build folders may go by themselves even when Octopod ran
+    /// no session there lately (a project the user only runs, never edits, is not listed).
+    public var buildFolderProjects: [String]
 
     public init(
         cleansAutomatically: Bool = true, intervalHours: Int = 6, lowDiskGB: Int? = nil, scratchpadDays: Int = 7,
-        buildFolderDays: Int = 7, exclusions: [String] = []
+        buildFolderDays: Int = 7, exclusions: [String] = [], buildFolderProjects: [String] = []
     ) {
         self.cleansAutomatically = cleansAutomatically
         self.intervalHours = Self.clamped(intervalHours, to: Self.intervalHoursRange)
         self.lowDiskGB = lowDiskGB.map { Self.clamped($0, to: Self.lowDiskGBRange) }
         self.scratchpadDays = Self.clamped(scratchpadDays, to: Self.daysRange)
         self.buildFolderDays = Self.clamped(buildFolderDays, to: Self.daysRange)
-        var seen = Set<String>()
-        self.exclusions = Array(exclusions.filter { Self.isExclusion($0) && seen.insert($0).inserted }.prefix(Self.maxExclusions))
+        self.exclusions = HousekeepingRows.kept(exclusions)
+        self.buildFolderProjects = HousekeepingRows.kept(buildFolderProjects)
     }
 
     /// A file written before a setting existed gets its standard value.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let home = decoder.userInfo[Self.homeKey] as? String ?? NSHomeDirectory()
+        func rows(_ key: CodingKeys) throws -> [String] {
+            let stored = try container.decodeIfPresent([String].self, forKey: key) ?? []
+            guard let rows = HousekeepingRows.read(stored, home: home) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: key, in: container, debugDescription: "a folder row is not a full path, or there are over 50")
+            }
+            return rows
+        }
         let standard = Self.standard
         self.init(
             cleansAutomatically: try container.decodeIfPresent(Bool.self, forKey: .cleansAutomatically) ?? standard.cleansAutomatically,
@@ -57,14 +76,15 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
             lowDiskGB: try container.decodeIfPresent(Int.self, forKey: .lowDiskGB),
             scratchpadDays: try container.decodeIfPresent(Int.self, forKey: .scratchpadDays) ?? standard.scratchpadDays,
             buildFolderDays: try container.decodeIfPresent(Int.self, forKey: .buildFolderDays) ?? standard.buildFolderDays,
-            exclusions: try container.decodeIfPresent([String].self, forKey: .exclusions) ?? [])
+            exclusions: try rows(.exclusions), buildFolderProjects: try rows(.buildFolderProjects))
     }
 
     /// The same settings with every value in its range (fields can be edited in place).
     var normalized: HousekeepingConfig {
         HousekeepingConfig(
             cleansAutomatically: cleansAutomatically, intervalHours: intervalHours, lowDiskGB: lowDiskGB,
-            scratchpadDays: scratchpadDays, buildFolderDays: buildFolderDays, exclusions: exclusions)
+            scratchpadDays: scratchpadDays, buildFolderDays: buildFolderDays, exclusions: exclusions,
+            buildFolderProjects: buildFolderProjects)
     }
 
     /// What to fix before saving, in a line for Settings, or nil.
@@ -74,43 +94,22 @@ public struct HousekeepingConfig: Codable, Sendable, Equatable {
         if !Self.daysRange.contains(scratchpadDays) || !Self.daysRange.contains(buildFolderDays) {
             return "Scratchpad and build-folder ages must be from 1 to 90 days."
         }
-        if exclusions.count > Self.maxExclusions { return "“Never touch” holds at most 50 folders." }
-        return exclusions.lazy.compactMap(Self.exclusionProblem).first
+        if exclusions.count > Self.maxExclusions || buildFolderProjects.count > Self.maxExclusions {
+            return "Each folder list holds at most 50 folders."
+        }
+        return (exclusions + buildFolderProjects).lazy.compactMap(Self.exclusionProblem).first
     }
 
-    /// Why `raw` cannot be a "Never touch" row, or nil when it can.
+    /// Why `raw` cannot be a folder row, or nil when it can.
     public static func exclusionProblem(_ raw: String) -> String? {
         if raw.allSatisfy(\.isWhitespace) { return "Type a folder first." }
-        return isExclusion(raw) ? nil : "A folder to never touch is a full path that starts with “/”."
+        return HousekeepingRows.isRow(raw) ? nil : "A folder here is a full path that starts with “/”."
     }
 
-    /// A full path: starts with "/", has no "." or ".." part and no control character, and
-    /// fits in `maxExclusionBytes`.
-    static func isExclusion(_ raw: String) -> Bool {
-        guard raw.hasPrefix("/"), raw.utf8.count <= maxExclusionBytes,
-              !raw.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
-        else { return false }
-        return !raw.split(separator: "/").contains { $0 == "." || $0 == ".." }
+    /// The exclusions that can matter to a scan over `scope` (`HousekeepingRows.within`).
+    func within(_ scope: DiskScope, volumes: String = HousekeepingRows.volumes) -> [String] {
+        HousekeepingRows.within(exclusions, roots: HousekeepingRows.roots(of: scope), volumes: volumes)
     }
-
-    /// The exclusions that can matter to a scan over `scope`: those in it or around a part
-    /// of it, as written or by where they really are. One that cannot lead into the scope
-    /// (`/etc`) is dropped; one not made yet is kept, so that it holds the moment it is
-    /// made. A row under `/Volumes` or `/Network` is only compared as written: resolving it
-    /// could wait on a disk that does not answer, and this runs on the engine.
-    func within(_ scope: DiskScope) -> [String] {
-        let roots = [scope.home, scope.scratchRoot, scope.appSupport] + scope.projects
-        func touches(_ path: String) -> Bool {
-            path == "/" || roots.contains { DiskScope.isInside(path, $0) || DiskScope.isInside($0, path) }
-        }
-        return exclusions.filter { raw in
-            if touches(raw) { return true }
-            guard !Self.mountRoots.contains(where: { raw.hasPrefix($0) }) else { return false }
-            return touches(DiskScope.canonical(raw))
-        }
-    }
-
-    static let mountRoots = ["/Volumes/", "/Network/"]
 
     /// Free space under this is low disk: the setting, or the automatic threshold.
     func lowDiskBytes(totalBytes: Int64?) -> Int64 {
