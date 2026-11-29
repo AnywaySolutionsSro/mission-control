@@ -91,6 +91,7 @@ A scan also runs by itself when `HousekeepingSchedule` says so (see Schedule and
 | `worktree` | A git worktree of a registered project |
 | `buildFolder` | `.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv` |
 | `scratchpad` | A Claude Code session scratchpad |
+| `helperFolder` | The broker folder (`<app data>/agents/<session id>`) of a session the user set aside because the folder could not be checked and no agent was recorded (`Store.setAsideSessions`, `LeftoverScanner.helperFolders`). Always `needsReview` (a link or anything but a folder: `never`); a session the host has again is not listed. Removed on the user's click, to the Trash |
 
 A `HousekeepingReport` holds at most 200 items. It also carries `totals`: folders whose size is only reported, such as transcripts and the app's own data. Those are never cleaned.
 

@@ -64,6 +64,8 @@ extension LeftoverScanner {
             return await buildFolders(in: root, of: leftover.project).first { $0.item.path == path }
         case .scratchpad:
             return scratchpad(at: path)
+        case .helperFolder:
+            return helperFolder(at: path)
         case .unknown:
             return cache(at: path)
         }

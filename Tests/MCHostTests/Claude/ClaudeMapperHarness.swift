@@ -102,12 +102,14 @@ enum MapperHarness {
     static func call(
         _ id: String = "toolu_1", name: String = "Bash", summary: String = "echo hi", detail: String? = nil,
         status: ToolCall.Status = .running, durationMs: Int? = nil, filePath: String? = nil, added: Int? = nil,
-        removed: Int? = nil, question: QuestionPrompt? = nil, parent: String? = nil, userModified: Bool? = nil
+        removed: Int? = nil, question: QuestionPrompt? = nil, parent: String? = nil, userModified: Bool? = nil,
+        whole: Bool?? = nil
     ) -> AgentEvent {
+        // A `Bash` call says whether its summary is the whole command; by default it is.
         .item(TimelineItem(id: id, at: t0, kind: .toolCall(ToolCall(
             toolUseId: id, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: added, linesRemoved: removed, question: question, parentToolUseId: parent,
-            userModified: userModified))))
+            userModified: userModified, summaryIsWhole: whole ?? (name == "Bash" ? true : nil)))))
     }
 
     static func plan(_ steps: [PlanStep], at: Date = t0) -> AgentEvent {

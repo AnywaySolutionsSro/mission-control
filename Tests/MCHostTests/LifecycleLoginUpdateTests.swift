@@ -84,6 +84,10 @@ private extension StreamRecorder {
             let claudes = try key.proof(.updateAgent(agent: .claude), at: h.clock.now)
             #expect(await h.engine.handle(.updateAgent(agent: .codex, proof: claudes), client: laptop)
                 == [.error(PresenceGate.Refusal.invalid.message)])
+            // A suggestion's update is bound to its facts: a proof without them does not fit.
+            let plain = try key.proof(.updateAgent(agent: .codex), at: h.clock.now.addingTimeInterval(-1))
+            #expect(await h.engine.handle(.updateAgent(agent: .codex, facts: "0.172.1->0.172.3", proof: plain), client: laptop)
+                == [.error(PresenceGate.Refusal.invalid.message)])
             #expect(h.updater.calls.isEmpty)
             let proof = try key.proof(.updateAgent(agent: .codex), at: h.clock.now)
             #expect(await h.engine.handle(.updateAgent(agent: .codex, proof: proof), client: laptop).isEmpty)

@@ -92,10 +92,10 @@ import Testing
         defer { h.cleanup() }
         let cold = try cold(h)
         let engine = h.engine
-        let access = SupervisorAppAccess.reading { engine }
+        let access = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await access.sessionState(cold)?.session.id == cold)
         #expect(await access.sessionActivity(cold, 10).isEmpty)
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await gone.sessionState(cold) == nil)
         #expect(await gone.sessionActivity(cold, 10).isEmpty)
         #expect(h.recorder.specs.isEmpty)

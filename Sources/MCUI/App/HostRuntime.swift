@@ -29,6 +29,8 @@ public final class HostRuntime {
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
     private let git: GitTools
+    /// What runs the doctor's hook tests (`SpawnedHookProcess` in the app).
+    private let hookProcesses: any HookProcessRunning
     /// Runs the port scanner's `ps` and `lsof` (`PortScanner.timeout`, `outputLimit`).
     private let portRunner: any ProcessRunning
     private let http: any HTTPPosting
@@ -67,7 +69,7 @@ public final class HostRuntime {
     ///
     /// Nothing here has a default that reaches the real system: the tmux server, the home,
     /// the process runners, git (`GitTools`, which the engine, its reviews and artifacts,
-    /// and the supervisor all run), the network, the Keychain, the login shell, power assertions,
+    /// and the supervisor all run), what runs a doctor's hook test, the network, the Keychain, the login shell, power assertions,
     /// the agent runtime and the process probe are all named by the caller. The app's own
     /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
@@ -78,6 +80,7 @@ public final class HostRuntime {
         runner: any ProcessRunning,
         updateRunner: any ProcessRunning,
         git: GitTools,
+        hookProcesses: any HookProcessRunning,
         portRunner: any ProcessRunning,
         http: any HTTPPosting,
         replies: any NtfyStreaming,
@@ -106,6 +109,7 @@ public final class HostRuntime {
         self.runner = runner
         self.updateRunner = updateRunner
         self.git = git
+        self.hookProcesses = hookProcesses
         self.portRunner = portRunner
         self.http = http
         self.replies = replies
@@ -276,7 +280,8 @@ public final class HostRuntime {
             // cleaned and fenced before it reaches the model).
             timeline: { await link.excerpts(projectPath: $0) },
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
-            app: .reading { link.engine },
+            // Health and ports run `ps`, `sysctl`, `vm_stat` and `lsof` through the port runner.
+            app: .reading({ link.engine }, studio: SupervisorStudioSources(runner: portRunner)),
             runner: runner,
             git: git,
             log: log,
@@ -303,6 +308,7 @@ public final class HostRuntime {
             timeline: .agents(home: home, log: log),
             supervisor: supervisor,
             gitTools: git,
+            hookProcesses: hookProcesses,
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),

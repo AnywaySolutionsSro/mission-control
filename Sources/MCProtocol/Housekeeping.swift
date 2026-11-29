@@ -5,6 +5,9 @@ import Foundation
 public struct HousekeepingItem: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, Sendable, Hashable, CaseIterable {
         case worktree, buildFolder, scratchpad
+        /// The helper folder of a session the user set aside, which Octopod could not check:
+        /// only ever removed on the user's click.
+        case helperFolder
         /// A kind from a newer host: shown, never cleaned.
         case unknown
 

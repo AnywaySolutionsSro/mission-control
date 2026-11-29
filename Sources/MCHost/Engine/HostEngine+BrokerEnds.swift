@@ -12,6 +12,7 @@ import MCProtocol
 extension HostEngine {
     static let notStoppedCode = "agent not stopped"
     static let notStoppedNotice = "Octopod could not make sure the agent stopped, so the session was kept. Try again later."
+    static let setAsideOfferNotice = "Octopod can't check this session's helper folder and has no record of its agent. End the session again to set it aside: it ends, and the folder waits for you in Housekeeping."
     static let strayGrace: Duration = .seconds(5)
     /// What an attach is given to run: nothing, it runs nothing.
     static let noSpec = TransportSpec(
@@ -98,7 +99,7 @@ extension HostEngine {
             // gone is collected, one that runs is stopped below.
             switch await recheckBroker(of: sessionId) {
             case .unreachable: return false
-            case .untrusted: return await reapRecorded(of: sessionId)
+            case .untrusted: return await endUntrusted(sessionId)
             case .collect:
                 if let session = try? session(sessionId) { await collect(session) }
                 return true
@@ -127,8 +128,46 @@ extension HostEngine {
             return false
         case .invalid?:
             markUnreachable(sessionId)
-            return await reapRecorded(of: sessionId)
+            return await endUntrusted(sessionId)
         }
+    }
+
+    /// Ends a session whose broker folder cannot be trusted. With an agent recorded, that
+    /// agent is stopped (`reapRecorded`). Without one nothing can prove that none runs: the
+    /// first end only offers to set the session aside (`setAsideOfferNotice`, false); the
+    /// next one sets it aside: it ends, its folder is left as it is, and housekeeping lists
+    /// the folder for the user to decide (`needsReview`, never automatic). False when the
+    /// store cannot say or record it.
+    func endUntrusted(_ sessionId: String) async -> Bool {
+        let recorded: Bool
+        do {
+            recorded = try store.recordedProcesses().contains { $0.sessionId == sessionId }
+        } catch {
+            log("host: reading the recorded agent of session \(sessionId) failed: \(error)")
+            return false
+        }
+        if recorded { return await reapRecorded(of: sessionId) }
+        guard drive.setAsideOffered.contains(sessionId) else {
+            drive.setAsideOffered.insert(sessionId)
+            log("host: no agent is recorded for session \(sessionId); ending it again sets it aside")
+            return false
+        }
+        do {
+            try store.setAside(sessionId: sessionId, at: clock())
+        } catch {
+            log("host: setting session \(sessionId) aside failed: \(error)")
+            return false
+        }
+        // Its folder is no longer kept from housekeeping: it is listed there, for the user's click.
+        drive.brokerOnly.remove(sessionId)
+        log("host: session \(sessionId) was set aside; its helper folder is left for the user")
+        return true
+    }
+
+    /// The notice a session that was not proven stopped gets: the offer to set it aside
+    /// when that is what stands, else `notStoppedNotice`.
+    func notStoppedNotice(of sessionId: String) -> String {
+        drive.setAsideOffered.contains(sessionId) ? Self.setAsideOfferNotice : Self.notStoppedNotice
     }
 
     /// Ends the agent of a session whose broker folder cannot be trusted

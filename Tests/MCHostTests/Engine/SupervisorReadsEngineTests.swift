@@ -78,7 +78,7 @@ import Testing
             try repo.write("conf/.env", "TOKEN=placeholder-secret\n")
             try repo.git("add", "-A")
             let engine = h.engine
-            let context = ToolContext(kind: .chat, sessions: [session], app: .reading { engine })
+            let context = ToolContext(kind: .chat, sessions: [session], app: .reading({ engine }, studio: .none))
             var allowance = RunAllowance(kind: .chat)
             let input = JSONValue.object(["sessionId": .string("s-1"), "path": .string("conf"), "base": .string("head")])
             #expect(await SupervisorTools.registry.call("session_diff", input: input, context: context, allowance: &allowance)
@@ -192,7 +192,7 @@ import Testing
             try repo.write("a.txt", "one\nTWO\n")
             try await Self.artifacts(h, ["report.md": Data("# Report\n".utf8)])
             let engine = h.engine
-            let context = ToolContext(kind: .chat, sessions: [session], app: .reading { engine })
+            let context = ToolContext(kind: .chat, sessions: [session], app: .reading({ engine }, studio: .none))
             var allowance = RunAllowance(kind: .chat)
             let call = { (name: String, input: [String: String]) in
                 await SupervisorTools.registry.call(
@@ -210,7 +210,7 @@ import Testing
     }
 
     @Test func withoutAnEngineNothingIsRead() async {
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         #expect(await gone.changes("s-1", .head) == nil)
         #expect(await gone.fileDiff("s-1", "a.txt", .head) == nil)
         #expect(await gone.artifactText("s-1", "report.md", Self.limit) == nil)

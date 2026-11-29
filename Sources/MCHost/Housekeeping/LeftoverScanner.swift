@@ -85,6 +85,10 @@ struct LeftoverScanner: Sendable {
     /// are never removed automatically again, only on the user's click (`needsReview`).
     var restoredPaths: Set<String> = []
     static let restoredNote = "you put it back from the Trash: it is left for you to decide"
+    /// Sessions the user set aside with their helper folder unchecked (`Store.setAsideSessions`).
+    var setAside: [String] = []
+    static let setAsideNote = "the helper folder of a session you set aside: Octopod could not check it, so it is left for you to decide"
+    static let setAsideLinkNote = "the helper folder of a session you set aside is a link or not a folder: it is not touched"
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
@@ -133,6 +137,7 @@ struct LeftoverScanner: Sendable {
             }
         }
         found += scratchpads()
+        found += helperFolders()
         var complete = true
         let measured = found.map { leftover in
             let size = DiskMeter.size(of: leftover.item.path, until: deadline)
@@ -280,6 +285,38 @@ struct LeftoverScanner: Sendable {
         return Self.children(of: scope.scratchRoot).flatMap { project in
             Self.children(of: scope.scratchRoot + "/" + project).compactMap { scratchpad(project: project, session: $0, known: known) }
         }
+    }
+
+    // MARK: - Helper folders set aside
+
+    /// The brokers' folder.
+    private var agentsRoot: String {
+        BrokerPaths(dataRoot: URL(fileURLWithPath: scope.appSupport, isDirectory: true)).agents.path
+    }
+
+    /// The helper folders of the sessions set aside, when they are still there and no session
+    /// the host has is theirs: `needsReview`, never automatic. One that is a link, or not a
+    /// folder, is `never`.
+    func helperFolders() -> [Leftover] {
+        guard let liveSessionIds else { return [] }
+        let live = Set(liveSessionIds.map { $0.lowercased() })
+        return setAside.filter { BrokerPaths.isSessionId($0) && !live.contains($0.lowercased()) }.compactMap { helperFolder(id: $0) }
+    }
+
+    /// The set-aside helper folder at `path`, if that is where one is.
+    func helperFolder(at path: String) -> Leftover? {
+        helperFolders().first { $0.item.path == path }
+    }
+
+    private func helperFolder(id: String) -> Leftover? {
+        let path = agentsRoot + "/" + id
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        let plain = info.st_mode & S_IFMT == S_IFDIR
+        let outside = outOfBounds(path, under: scope.appSupport)
+        let decided: (CleanupClass, note: String) = outside.map { (.never, note: $0) }
+            ?? (plain ? (.needsReview, note: Self.setAsideNote) : (.never, note: Self.setAsideLinkNote))
+        return Leftover.found(leftover(.helperFolder, path, decided, outside: outside))
     }
 
     /// The one scratchpad at `path`, if that is where a scratchpad is.

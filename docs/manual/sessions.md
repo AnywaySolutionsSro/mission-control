@@ -8,6 +8,8 @@ A **session** is one Claude Code or Codex conversation working in one project on
 
 Press ⌘N, **New session** in the window, or **File › New Session**. The New session panel opens with **New** selected.
 
+With a session or a project page on screen, the panel opens on that project at **First prompt**: type the prompt and press Return. Shift-Tab goes back to the other steps (Name, Permissions, Agent, Project). Anywhere else it opens at **Project**, on the last project you used. Right after connecting, before Octopod has the Studio's project list, it also opens at **Project**. **Resume** starts with the project on screen highlighted.
+
 ![New session](../../Tests/MCUITests/__Snapshots__/ViewSnapshotTests/newSessionComposer.new-session-light.png)
 
 Work through the steps in order. Return moves to the next step, every step included; Tab and Shift-Tab move between steps; ⌘Return starts from any step.
@@ -67,10 +69,12 @@ Above the conversation, banners say what you should know before you type. A bann
 
 | Banner | When | Button |
 |---|---|---|
-| **NAME needs you to sign in** | The agent's sign-in ended. | **Sign in** |
+| **The Studio's disk is full** | The Studio paused the session because it can't save the session's record. Nothing is lost. Free some space on the Studio and the session continues by itself. | none |
+| **NAME needs you to sign in** | The agent's sign-in ended. Every session of that agent shows it. Once you sign in, they carry on without a restart. | **Sign in** |
 | **NAME VERSION isn't supported** | The installed agent is a version Octopod can't drive. | **Open in terminal** |
 | **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
-| **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself. | none |
+| **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself; your next message after the reset works. | none |
+| **NAME stopped unexpectedly** | The agent crashed, and has not run since. The conversation is kept. A turn that only failed shows no such banner, and while the agent needs you to sign in, that banner comes instead. | **Resume** |
 | **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
 | **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
@@ -170,7 +174,7 @@ When Octopod on the Studio quits, crashes or is updated, sessions keep running: 
 - If you decided an approval just before Octopod went away and the agent never got the answer, the agent gets it now.
 - If the helper process itself stopped, the session shows **Interrupted**, with a note, and keeps the conversation up to that point. **Resume** continues it.
 - If Octopod cannot reach a session's agent, or another Octopod is using it, the session shows **Interrupted** with a note saying so, and Octopod starts nothing for it. **Resume** looks again.
-- If the helper's folder for a session can't be trusted (it can't be read, or something else owns it), the session shows **Interrupted** with "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it." Octopod starts nothing for it. **End session** stops the agent Octopod recorded when it started, and only that process. If Octopod can't be sure that agent stopped, the session is kept.
+- If the helper's folder for a session can't be trusted (it can't be read, or something else owns it), the session shows **Interrupted** with "Octopod cannot trust this session's helper folder (it cannot be read, or something else owns it), so its agent was left as it is. End the session to stop the agent Octopod recorded for it." Octopod starts nothing for it. **End session** stops the agent Octopod recorded when it started, and only that process. If Octopod can't be sure that agent stopped, the session is kept. If Octopod has no record of the agent, the first **End session** says "Octopod can't check this session's helper folder and has no record of its agent. End the session again to set it aside: it ends, and the folder waits for you in Housekeeping." Ending it again sets it aside: the session ends, and its helper folder is kept, listed in Housekeeping as a **Helper folder** that is removed only when you choose to.
 - If Octopod tried to pick a session up again and failed, the note says "Octopod could not re-attach to this session's agent. It was left as it is." Octopod starts no second agent beside it; **Resume** tries again.
 
 After the Studio itself restarts, agents are gone:
@@ -180,12 +184,20 @@ After the Studio itself restarts, agents are gone:
 
 ## When an agent stops by itself
 
-- **The agent crashed:** the session shows an error. The conversation ends with "The agent stopped unexpectedly." and, when the agent said why, the last line it wrote. Press **Resume** to start the agent again on the same conversation.
+- **The agent crashed:** the session shows an error and the banner **NAME stopped unexpectedly**. The conversation is kept and ends with "The agent stopped unexpectedly." When the agent wrote why, its last line follows in quotes after "It last wrote:"; those are the agent's words, not Octopod's. Your phone gets "PROJECT's agent crashed". Press **Resume** to start the agent again on the same conversation.
 - **The agent ended:** the session shows **Interrupted**, with a note in the conversation. Press **Resume** to carry on.
 
 In both cases approvals that were waiting are closed.
 
 If the agent crashes three times within a minute, the conversation says so and Octopod stops starting it by itself. **Resume** tries again.
+
+## When the Studio's disk is full
+
+Octopod pauses a session rather than lose any of it. The conversation says "The Studio's disk is full. Sessions are paused.", the banner **The Studio's disk is full** shows, and your phone gets one push for the whole Studio. A message you send meanwhile is refused with the same words. Free some space on the Studio: the session continues by itself, and the conversation says so.
+
+## When the Studio sleeps
+
+While a turn runs, Octopod keeps the Studio awake (Settings › Studio, **Keep the Studio awake while sessions run**). If it sleeps anyway, sessions continue when it wakes: the time asleep counts against no request. The laptop reconnects by itself.
 
 ## When the laptop is offline
 

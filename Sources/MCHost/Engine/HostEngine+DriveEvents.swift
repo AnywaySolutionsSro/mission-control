@@ -102,7 +102,10 @@ extension HostEngine {
         let replaying = drive.gate.suppressesSideEffects(sessionId)
         if delta.needsLogin == true, !replaying { await signInRequired(of: session.agent) }
         switch event {
-        case .ready where !replaying: await signedIn(updated)
+        case .ready:
+            await agentRuns(updated)
+            if !replaying { await signedIn(updated) }
+        case .notice(.paused(let reason)): await pauseReported(reason, session: updated)
         case .approval(let request) where drive.gate.suppressesSideEffects(sessionId):
             replayedRequest(request, of: sessionId)
         case .approval(let request): await approvalArrived(request, session: updated)
@@ -137,8 +140,9 @@ extension HostEngine {
 
     private func scheduleFlush(of sessionId: String) {
         guard drive.flushes[sessionId] == nil else { return }
+        let wait = drive.flushWait
         drive.flushes[sessionId] = Task {
-            try? await Task.sleep(for: Self.flushDelay)
+            await wait(Self.flushDelay)
             await self.flushTimeline(of: sessionId)
         }
     }
@@ -278,16 +282,20 @@ extension HostEngine {
     // MARK: Sign-in
 
     /// The agent's sign-in ended: every session of that agent says so until one of them
-    /// completes a handshake or a turn again.
+    /// completes a handshake or a turn again, or the inventory finds the agent signed in
+    /// again (`refreshInventory`), which it then knows to have been signed out.
     private func signInRequired(of agent: AgentKind) async {
         flagSignIn(of: agent)
+        await lifecycle?.inventory.setLoggedIn(agent, false)
         await announceLifecycle(of: storedSessions(of: agent).map(\.id))
     }
 
-    /// A handshake or a turn succeeded: the agent is signed in, whatever was flagged.
+    /// A handshake or a turn succeeded: the agent is signed in, whatever was flagged, and the
+    /// inventory says so too (a probe already under way does not undo it).
     private func signedIn(_ session: SessionInfo) async {
         guard lifecycleRuntime.needsLogin.contains(session.id) else { return await announceLifecycle(of: session) }
         clearSignIn(of: session.agent)
+        await lifecycle?.inventory.setLoggedIn(session.agent, true)
         await announceLifecycle(of: storedSessions(of: session.agent).map(\.id))
     }
 

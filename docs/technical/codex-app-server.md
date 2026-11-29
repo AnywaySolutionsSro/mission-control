@@ -203,7 +203,7 @@ tool row into text. The mapper remembers the last 4 096 ids.
 |---|---|
 | `userMessage` | a user message. With a UUID `clientId` its id is that UUID in lower case, and `inputState(delivered)` is emitted once |
 | `agentMessage`, `exitedReviewMode` | assistant text |
-| `commandExecution` | tool `Shell`: the command inside the shell wrapper, the end of its output (4 KiB) |
+| `commandExecution` | tool `Shell`: the command inside the shell wrapper, the end of its output (4 KiB), and `summaryIsWhole` (`CommandSummary.isWhole`: one line, no `$'`, the same bytes as the summary). The rollout parser (`CodexItemMapper`) sets it too, never for an argument list it joined with spaces |
 | `fileChange` | tool `Patch`, one row per item: the file or the number of files, the diffs, lines added and removed |
 | `mcpToolCall` | tool `mcp__<server>__<tool>` |
 | `webSearch`, `imageView`, `collabAgentToolCall` | tools `WebSearch`, `ViewImage`, `Agent` |
@@ -1133,8 +1133,9 @@ ended or `stop()` began.
 `nextCursor` is null. Each turn goes through `CodexEventMapper.history`, so the rows have
 the ids the live stream uses.
 
-- The whole read has one deadline: `requestTimeout` on the injected clock and in real
-  time. Each page gets what is left of it. Past it the call throws `timedOut("history")`.
+- The whole read has one deadline: `requestTimeout` of awake time, on the session's
+  `awake` clock (`SleepSafeClock`) and on a `SuspendingClock`, so time the Mac sleeps does
+  not count. Each page gets what is left of it. Past it the call throws `timedOut("history")`.
 - The reading stops after 64 pages. It then returns the rows so far, the log says so, and
   the session emits `notice(.warning("codex-history-cut"))`. It keeps the newest 4 096 rows.
 - A page without a list of turns throws `refused("unreadable answer")`.

@@ -106,7 +106,7 @@ extension HostEngine {
     /// row or a worktree left behind.
     func rollBack(_ session: SessionInfo) async {
         // An agent not proven stopped may still run: the session and its checkout stay, unreachable.
-        guard await stopAgent(of: session.id) else { return await leaveUnreachable(session.id, notice: Self.notStoppedNotice) }
+        guard await stopAgent(of: session.id) else { return await leaveUnreachable(session.id, notice: notStoppedNotice(of: session.id)) }
         await git.discardWorktree(of: session.id)
         forgetDrive(of: session.id)
         forgetLifecycle(of: session.id)
@@ -142,7 +142,7 @@ extension HostEngine {
             defer { self.drive.ending.remove(session.id) }
             // An agent not proven stopped may still run: the session and its checkout stay.
             guard await self.stopAgent(of: session.id) else {
-                await self.leaveUnreachable(session.id, notice: Self.notStoppedNotice)
+                await self.leaveUnreachable(session.id, notice: self.notStoppedNotice(of: session.id))
                 throw AgentFailure.refused(Self.notStoppedCode)
             }
             if session.drive != .structured {
@@ -173,6 +173,7 @@ extension HostEngine {
             paths.removeSettings(sessionId: session.id)
             endedSessions.remove(session.id)
             reviewStarts.remove(session.id)
+            reviewOpenings.remove(session.id)
             await removeAttachments(of: session.id)
             log("host: session \(session.id) removed")
             try emit(.sessionRemoved(id: session.id))

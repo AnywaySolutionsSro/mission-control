@@ -169,6 +169,8 @@ struct SupervisorAgent: Sendable {
     static let batchProposalText = "Here are sessions you can start. Pick which, and they start."
     static let retireNoteProposalText = "Here is a note I think is out of date. Nothing changes until you confirm."
     static let grantProposalText = "Here is a grant you could give. Nothing is granted until you confirm it."
+    static let configChangeProposalText = "Here is a change to the agents' config. Nothing is written until you apply it."
+    static let hookTestProposalText = "Here is a test of that hook. It runs on the Studio only if you run it."
 
     static func defaultText(for action: ThreadAction) -> String {
         switch action {
@@ -184,6 +186,8 @@ struct SupervisorAgent: Sendable {
         case .saveNote: noteProposalText
         case .sessionControl: sessionControlProposalText
         case .reviewDecision: decisionReviewProposalText
+        case .configChange: configChangeProposalText
+        case .hookTest: hookTestProposalText
         }
     }
 

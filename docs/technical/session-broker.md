@@ -25,7 +25,7 @@ agent's line. The only thing it looks at is whether a line starts with a given p
 | `Sources/MCHost/Broker/AgentBroker.swift` | `AgentBroker`, `BrokerPeer`, `BrokerRefusal`, `BrokerStatus` |
 | `Sources/MCHost/Broker/AgentBroker+Host.swift` | `AgentBroker.attach`, `handle`, `detach`; `BrokerInput` |
 | `Sources/MCHost/Broker/BrokerServer.swift` | `BrokerServer`, `BrokerChannel`, `BrokerSocket`, `BrokerSocketError` |
-| `Sources/MCHost/Broker/BrokerPower.swift` | `BrokerPower`, `BrokerClock` |
+| `Sources/MCHost/Broker/BrokerPower.swift` | `BrokerPower`, `BrokerClock` (`live` is a `SuspendingClock`: the time the Mac sleeps does not count) |
 | `Sources/MCHost/Broker/BrokerLog.swift` | `BrokerLog` |
 | `Sources/octopod-agentd/main.swift` | the executable: ignores `SIGPIPE`, calls `BrokerMain.run` |
 | `Sources/MCHost/Broker/Client/BrokerTransport.swift` | `BrokerTransport`, its `Mode` and `Limits` |
@@ -911,9 +911,17 @@ A later look at one folder (`recheckBroker`) answers `untrusted` for `invalid`: 
 started. "End session" on such a session does not read the folder: `reapRecorded`
 (`HostEngine+BrokerEnds.swift`) kills the agent the store recorded at its launch, with its
 group, only while pid, group, start time and program all match, and waits for it to go. The
-session ends only when that process runs no more. With no recorded process, a store that
-cannot be read, or a process that outlives the wait, the session stays, unreachable. The
-folder is never deleted for it.
+session ends only when that process runs no more. A store that cannot be read, or a
+process that outlives the wait, keeps the session, unreachable. The folder is never deleted
+for it.
+
+With no recorded process nothing can prove that no agent runs (`endUntrusted`). The first
+end is refused with `setAsideOfferNotice` and remembered (`DriveState.setAsideOffered`); the
+next one sets the session aside: it is recorded in `set_aside_folders`
+(`Store.setAside`), leaves `brokerOnly`, and ends as any session does. Its folder stays.
+Housekeeping lists it as a `helperFolder` item in `needsReview`, never automatic
+(`LeftoverScanner.helperFolders`); one that is a link or not a folder is `never`. A
+roll-back of a failed start only ever gives the offer.
 
 ### Failures and ends
 

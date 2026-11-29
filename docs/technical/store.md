@@ -21,6 +21,7 @@ The host keeps its durable state in one SQLite database and a few files beside i
 | `logos/` | One PNG per project | `ProjectLogoStore` |
 | `attachments/` | Composer uploads, per session | `AttachmentService` |
 | `review/` | Each session's review starting point | `ReviewStartStore` |
+| `review-opened/` | When a client was last served a diff of each session's review; removed with the session | `ReviewOpenedStore` |
 | `worktrees/registry.json` | Session worktrees | `WorktreeRegistry` |
 
 `HostPaths.prepare()` creates the folder and `settings/` with mode 0700. If they exist, it checks that each is a real directory, owned by this user, with mode 0700. It never changes an existing directory. A failed check throws `HostPathsError.insecureDirectory` and the host does not start.
@@ -148,6 +149,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - `decision_requests` (`Store+Durable.swift`) links a decision to the agent's own request id and digest and to the agent process that asked (`agent_pid`, `agent_pgid`, `agent_started_ms`; `DecisionRequestLink`). `HostEngine.ask` saves it with the record; a link that cannot be saved denies the request. `requestLinks(sessionId:)` reads at most `Store.maxRequestLinks`, newest decision first. `pruneDecisions` also runs `pruneRequestLinks`, which forgets links whose decision is gone, and `removeSession` deletes the session's links and policy.
 - `session_policies` keeps one policy text per session (`setPolicy`, `policy(sessionId:)`), at most `Store.maxPolicyBytes`; a longer one is not kept.
 - `terminal_processes` (`Store+Restarts.swift`) keeps the processes a session's terminal window ran when it opened (pid, group, start time in microseconds), at most `Store.maxTerminalProcesses` (8). `saveTerminalProcesses` replaces them in one transaction (none forgets them); a row whose numbers do not fit a process reads as none. `removeSession` deletes them.
+- `set_aside_folders` keeps the sessions the user set aside with an untrusted helper folder and no recorded agent (`setAside`, `setAsideSessions`), the newest `Store.maxSetAside` (512). Housekeeping lists their folders for review.
 - `spent_presence` keeps the presence proofs already used, keyed by the SHA-256 of the signed message, with the time it was signed. `spendPresence` forgets the expired ones, then records a new one in one transaction; it answers false for one used before or when `PresenceGate.maxSpent` are kept.
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
@@ -184,7 +186,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
 | 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
 | 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`). A database that ran its first form, without the agent columns, gets them at every open (`Store.addAgentColumns`, guarded by `pragma_table_info`); its old links name no process and match nothing |
-| 21 | `terminal_processes`, `spent_presence` (`Store.restartsMigration`, `Store+Restarts.swift`): what a host must know after a restart. It creates its tables only if missing |
+| 21 | `terminal_processes`, `spent_presence`, `set_aside_folders` (`Store.restartsMigration`, `Store+Restarts.swift`): what a host must know after a restart. It creates its tables only if missing |
 
 ### What version 18 does
 

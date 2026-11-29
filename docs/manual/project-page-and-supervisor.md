@@ -214,7 +214,7 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing, runs nothing and proposes nothing yet. Reading a session never starts it or sends it anything.
+- The doctor can list your projects and sessions, and see what a session is doing now: its MCP servers, its latest tool calls and notices, and the agents' status. It reads and advises; it changes nothing by itself. Reading a session never starts it or sends it anything. To reproduce a failing hook it can propose a test, which runs only when you click (see [Testing a hook](#testing-a-hook)), and it can propose a fix to a settings file, which is written only when you click (see [Applying a fix and undoing it](#applying-a-fix-and-undoing-it)).
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
@@ -254,6 +254,68 @@ The doctor never asks you to paste a secret. If a redacted value matters, it say
 
 Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
 
+#### Testing a hook
+
+When a hook fails, the doctor can propose running it once with a sample input, as Claude Code or Codex would. It arrives as a **Proposed test · runs your hook on the Studio** card in the panel:
+
+- the agent and the hook's event;
+- the command as your settings file has it, with anything that looks like a secret shown as `‹redacted›`, and **From** that file. The test runs the real command from the file;
+- for a hook from the project's own settings: "This command comes from the project's files, not your settings." Such a hook is offered only when Claude Code or Codex trusts that project's folder;
+- **Sample input (stdin)**: the whole JSON the hook gets. The doctor writes it, or Octopod uses a made-up sample for that event. "Paths in the sample are real: the hook may act on them. Its cwd becomes the working folder." The doctor can only use relative paths, which point into that new empty folder;
+- **Working folder: an empty temporary folder** and **Timeout: 10 s, then it is stopped**;
+- **This is not a sandbox: the hook runs as you.**
+
+Press **Run test and continue** to run it. A long command or sample opens with **Show all** first; the button stays disabled until it is open. From a laptop, Touch ID confirms exactly what the card shows. While it runs the card reads **Running on the Studio…**. The test runs on the Studio:
+
+- only if your settings still have that hook for that event in that file (and, for a project's hook, the project is still trusted). If you changed the hook since, it says "the hook changed since this was proposed" and nothing runs, and the card can be pressed again;
+- once. The card then reads **Ran: the result follows in this thread**;
+- with Octopod's own environment for agents: without API keys, but with the rest of the app's environment, as a session gets it. In a new empty folder in Octopod's own folder on the Studio, deleted afterwards; never in your project. After 10 seconds it is stopped, with anything still running in its process group.
+
+The result appears in the thread under **Hook test**: the exit status and time (or that it was stopped), Octopod's verdict on the reply (for example "Codex expects one JSON reply object; this printed its input back."), and what the hook printed, up to 8 KiB of each, with anything that looks like a secret replaced by `‹redacted›`. The doctor then reads the result and goes on with its diagnosis. It does that at most 3 times after your last message; a fourth result is only shown. Each follow-up costs at most $1.50 like any doctor question.
+
+The hook is your own code, and it may do anything you can do: read and write your files, use the network. Read the command before you run it.
+
+![Hook test cards](../../Tests/MCUITests/__Snapshots__/HookTestCardTests/theCardShowsCommandSourceWholeSampleFolderTimeoutAndTheNotASandboxLine.hook-test-cards-light.png)
+
+#### Applying a fix and undoing it
+
+When the doctor knows the fix, it can propose it as a **Proposed change** card in the panel. Nothing is written until you click **Apply change**.
+
+It can change only these files:
+
+- `~/.claude/settings.json` and `~/.codex/config.toml`;
+- in the project you are on: `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `AGENTS.md` and `CLAUDE.md`.
+
+What it may change in them:
+
+- In Claude Code settings: hooks, enabled plugins, and which of the project's MCP servers are on or off. Never permissions, the model, environment values or `apiKeyHelper`.
+- In `.mcp.json`: the MCP servers, but never a server's environment values or headers.
+- In `~/.codex/config.toml`: the `[features]` switches and whether an MCP server is enabled. Nothing else.
+- `AGENTS.md` and `CLAUDE.md`: any text without a secret in it.
+
+For anything else, such as a permission rule, the doctor describes the fix and you make it yourself.
+
+The card shows:
+
+- each file with what happens to it ("2 lines changed", "new file · 41 lines");
+- the whole change as a diff: lines starting with `-` are removed, lines starting with `+` are added. The lines around a change show setting names, with values as `‹redacted›`, so no secret of the file is shown;
+- where the backup goes: "Backup: config-backups/… in Octopod's data folder (kept 30 days)";
+- "Sessions pick this up when they next start." Sessions that run now keep what they loaded;
+- **Changes instructions every agent reads** when it changes `AGENTS.md` or `CLAUDE.md`: every agent working in the project follows those files;
+- **Shared with the project's repository** when it changes a file the project usually commits (`.claude/settings.json`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`): the change can reach everyone who uses the repository.
+
+**Apply change** stays disabled until you open the whole diff with **Show all**. From a MacBook the card says "from a laptop: needs your presence", and the click asks for Touch ID.
+
+When you click it, the Studio checks the change again. If a file changed after the card was drawn, nothing is written and you see "The file changed; ask again." Otherwise the Studio backs up every file, then writes them all, checking each once more just before (an agent may have rewritten it). If one cannot be written, every file is put back.
+
+After it is applied the card shows **Applied** and **Undo**. Undo puts every file back as it was, and removes a file the change created, but only while every file is still exactly as the change left it. If you or an agent edited one since, nothing is undone; the message names the file and where the backup is, so you can restore it by hand. After an undo the card shows **Undone**.
+
+A change more than 30 days old shows **Too old to apply or undo**: its backup is gone. Ask the doctor again.
+
+From a MacBook, Touch ID confirms that exact change: a confirmation for one change never fits another.
+
+Backups are in the `config-backups` folder of Octopod's data folder on the Studio (`~/Library/Application Support/Octopod`), one folder per change, removed after 30 days.
+
 ## Tools
 
 The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
@@ -264,11 +326,11 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the agents' status, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
-| **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the agents' status, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, what a session is doing now, a session's changes and the text of its artifacts, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, the Mac Studio's disk, its health and the ports sessions listen on, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
+| **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, and a waiting request to review (the panel can propose a clean-up and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 
@@ -284,12 +346,12 @@ It sees file content one file at a time: the changes one commit or one branch ma
 
 It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
 
-One answer reads git at most 24 times.
+One answer reads git, sessions' work and the Studio's health and ports at most 24 times in all.
 
 Its limits:
 
 - It never reads files that look like secrets, or git's own data.
-- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history, sessions' work (changes, diffs, artifacts) and the Studio's health and ports at most 24 times in all. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
 
@@ -338,6 +400,27 @@ In the Thread and in the supervisor panel you can ask what a session is doing ri
 
 Looking never changes a session: the supervisor does not send it anything, start it, or wake a stopped one. A stopped session's activity shows only once its conversation was opened since Octopod started.
 
+### The Studio's health and ports
+
+In the Thread and in the supervisor panel you can ask how the Mac Studio is doing, for example "Why is the Studio slow?" or "Which port is the login session's dev server on?".
+
+- **Health.** Each time it looks, the Studio takes a fresh reading: how busy the processor is, how much memory is used and whether the Mac is short of it (memory pressure), how much disk space is free, and whether it is running hot. It also sees the busiest sessions, at most 20, each with the processor and memory its processes use. A reading the Mac does not give is said as unknown, and free disk space is known once housekeeping is set up.
+- **Ports.** It sees the TCP ports a session's processes listen on (a dev server, for example): the port, the program's name, and whether it listens on this Mac only (`127.0.0.1`, `::1`) or on every address (`*`). Ask about one session, or about all of them. It lists at most 60 ports. When sessions run very many programs, the look can leave some sessions out, and it is told so. If the Studio cannot tell which programs belong to a session (for example a session still starting), it says ports are not available rather than that there are none. It sees program names only, never their command lines; a program name that looks like it holds a secret is shown as "withheld".
+
+In a project's Thread it sees only that project's sessions, though the processor, memory, disk and heat are the whole Studio's. A look gives up after 15 seconds and says it is not available. Each look starts a few small system programs on the Studio (`ps`, `sysctl`, `vm_stat`, `lsof`) and counts as one of the 24 reads an answer may make of git, sessions' work and the Studio. Looking never changes anything: it does not stop a program, free memory or open a port to your laptop.
+
+### What needs me? Is this ready to ship?
+
+In the Thread and in the supervisor panel you can ask two ready-made questions. The answers come from what the Studio itself saw, not from what a session says about its own work.
+
+- **"What needs me?"** One list, most urgent first: approval requests (oldest first), sessions waiting on you or needing the terminal, sessions that errored or were interrupted, plan steps whose work is ready for you to review (once plans can be followed on the board; not yet), and sessions that may be stuck (working for 30 minutes or more with nothing new for 10). The panel lists every project; a project's Thread lists that project only. When nothing waits, the answer is "Nothing needs you." A request that touches secrets is named by its tool only.
+- **"Is this ready to ship?"** For a session, or for the project's own checkout: whether there are uncommitted files, how many commits it is ahead of and behind its upstream, whether the newest check after the last change a session made passed, and whether you opened the session's review since. It names what is missing. It does not ask GitHub, so it does not show the pull request; ask about the pull request for that.
+- **Checks a session ran.** Ask "Did the tests pass?" and the supervisor sees the session's last 20 checks (`scripts/check.sh`, `swift test`, `npm test`, `pytest`, `cargo test`, `go test`, `make test`): when each ran, how long it took, whether it passed, and whether files changed after it. A check piped or chained into another command (`swift test | tail`, `npm test || true`) shows "status unknown (piped)" and never counts as passing. So does a check in a command of several lines, a very long command, or one the Studio cannot show in full ("status unknown (command not seen whole)"). A project can add its own check command in a note, written in backquotes in a note that says "check" or "test", for example: "To check, run `just verify`." It needs at least two words, and commands such as `rm`, `git` or `echo` are never taken as checks. The supervisor never sees what a check printed, and a command that looks like it holds a secret is shown as "withheld".
+
+"Opened the review" means the review showed one of the session's files to you, in any window. A review you leave open keeps counting from the last time it showed a file, for example when you pick a file or it refreshes. A session's checks show only once its conversation was opened since Octopod started.
+
+Nothing here runs a check, pushes, merges or publishes. Shipping stays a proposal you click.
+
 ### Requests, ideas, summaries, its budget and suggestions
 
 In the Thread and the supervisor panel the supervisor can also look at its own records:
@@ -357,12 +440,24 @@ The Studio checks a few things on its own, at quiet moments: when no session is 
 | macOS | daily | Updates in **Software Update**; a security update is urgent |
 | Disk | hourly, even while sessions work | Free space under the low-disk threshold (urgent under half of it) |
 | Clean-up | hourly | Leftovers housekeeping does not remove by itself, 100 MB or more |
+| Codex | hourly, even while sessions work, from what **Settings › Agents** last saw | An update, with the same **Update** as in Settings; a Codex this Octopod does not support |
+| Environment | when Octopod starts, then every 6 hours | Problems the Doctor's check-up finds in the agents' setup, and MCP servers that need sign-in or failed |
+
+**Codex.** "Update Codex 0.172.1 → 0.172.3" uses the app's own **Update**. When you click it, the Studio looks again first: if a newer Codex came out since the suggestion was made, the update does not run, and you see "The update on offer changed since the suggestion was made; look at it again before updating." This Octopod works with one Codex minor version only (0.172):
+
+- If the Codex on the Studio is newer, for example 0.180, you see "Codex 0.180 is not supported by this Octopod", with no button. Codex sessions cannot start until Octopod supports it or Codex 0.172 is installed again.
+- If it is older, for example 0.160, you see "Codex 0.160 is not supported by this Octopod", and, when an update to 0.172 is on offer, an **Update** suggestion beside it.
+- If an update would bring a newer minor, you see the same warning with "do not update yet", and no **Update**.
+
+There is no suggestion for Claude Code: it updates itself, and its sessions offer a restart when a newer build is installed.
+
+**Environment.** Each problem is one suggestion, for example "A hook names a file that does not exist" or "MCP server github needs sign-in". Its button opens the **Doctor** with a first message written by Octopod; you send it. A problem in your own agent settings is shown on Home; a problem of a project's settings, or of an MCP server that the project's own files set up and one of its running sessions reports, is shown on that project's page. Your own MCP servers, plugins and connectors are shown on Home, once. Dismissing one project's item does not hide another project's.
 
 The project's new ideas are suggestions too. A check that waits more than 12 hours for a quiet moment runs anyway; the wait counts from when Octopod started at the earliest, so after a long time off no check is pushed through at once. A check that fails tries again after 6 hours at the earliest; it never shows a suggestion about itself.
 
 Checking never installs, upgrades or changes anything, and nothing runs with an administrator password. Homebrew is not asked to update itself first, so its list is as fresh as Homebrew's last update. A check runs in a private folder of the app with a fixed set of environment variables (only your proxy settings are passed on), so your shell's settings do not change what it finds. When you quit Octopod, any check still running is stopped. A check that runs anyway after 12 hours runs at low priority, and never while housekeeping is working.
 
-To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas, for now); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
+To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas and environment problems); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
 ## The project logo
 

@@ -3,14 +3,20 @@ import Foundation
 import MCProtocol
 
 /// What the host must still know after it restarted: the processes each terminal window
-/// ran when it opened (a return then waits for them), and the presence proofs already used
-/// (one is never accepted twice, before or after a restart).
+/// ran when it opened (a return then waits for them), the presence proofs already used
+/// (one is never accepted twice, before or after a restart), and the sessions the user set
+/// aside whose helper folder could not be checked (housekeeping lists those folders).
 extension Store {
     /// The most processes kept for one terminal (`TerminalHandoff.maxProcesses`).
     static let maxTerminalProcesses = 8
 
-    /// 21: one row per process of a session's terminal window, and one per presence proof
-    /// that was used, keyed by the SHA-256 of what was signed, until it expires.
+    /// The most set-aside sessions kept: older ones are forgotten (their folders then stay
+    /// where they are, unlisted).
+    static let maxSetAside = 512
+
+    /// 21: one row per process of a session's terminal window, one per presence proof that
+    /// was used, keyed by the SHA-256 of what was signed, until it expires, and one per
+    /// session set aside with its helper folder unchecked.
     static let restartsMigration = [
         """
         CREATE TABLE IF NOT EXISTS terminal_processes (
@@ -25,6 +31,12 @@ extension Store {
         CREATE TABLE IF NOT EXISTS spent_presence (
             message_hash TEXT PRIMARY KEY NOT NULL,
             signed_at REAL NOT NULL
+        ) STRICT
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS set_aside_folders (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            set_aside_at REAL NOT NULL
         ) STRICT
         """,
     ]
@@ -81,6 +93,34 @@ extension Store {
                     [.text(key), .real(signedAt.timeIntervalSince1970)])
                 return true
             }
+        }
+    }
+
+    // MARK: Sessions set aside
+
+    /// Records that session `sessionId` was set aside with its helper folder left as it
+    /// was. At most `maxSetAside` are kept, the newest.
+    func setAside(sessionId: String, at date: Date) throws {
+        try queue.sync {
+            try database.transaction {
+                try database.execute(
+                    "INSERT OR REPLACE INTO set_aside_folders (session_id, set_aside_at) VALUES (?, ?)",
+                    [.text(sessionId), .real(date.timeIntervalSince1970)])
+                try database.execute(
+                    """
+                    DELETE FROM set_aside_folders WHERE session_id NOT IN
+                        (SELECT session_id FROM set_aside_folders ORDER BY set_aside_at DESC, rowid DESC LIMIT ?)
+                    """, [.int(Int64(Self.maxSetAside))])
+            }
+        }
+    }
+
+    /// The sessions set aside, newest first.
+    func setAsideSessions() throws -> [String] {
+        try queue.sync {
+            try database.query(
+                "SELECT session_id FROM set_aside_folders ORDER BY set_aside_at DESC, rowid DESC LIMIT ?",
+                [.int(Int64(Self.maxSetAside))]) { try $0.text(0) }
         }
     }
 }

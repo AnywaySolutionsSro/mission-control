@@ -54,6 +54,11 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Running the hook test that thread message `messageId` proposes: the user's own hook,
+    /// run on the Studio as the user. `detailHash` binds what the card showed (see
+    /// `hookTest(messageId:agent:event:source:command:sample:projectFile:)`); the host builds
+    /// it again from the test it stored, so a proof for other content never fits.
+    case hookTest(messageId: UUID, detailHash: String)
     /// Deleting the item of cleanup record `id` from the Studio's Trash for good
     /// (`ClientMessage.purgeCleanup`): it cannot be undone.
     case purgeCleanup(id: UUID)
@@ -69,6 +74,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Resuming session `sessionId`, whose mode `mode` lets its agent do more without asking
     /// than `rules` (`ClientMessage.resumeSession`).
     case resume(sessionId: String, mode: PermissionMode)
+    /// Applying (or, `undo`, undoing) the doctor's config change of message `messageId`,
+    /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
+    /// a proof for one message, one content, or for an apply, never fits another.
+    case configChange(messageId: UUID, undo: Bool, filesHash: String)
 
     static let version = "mc-presence-1"
 
@@ -92,6 +101,15 @@ public enum PresenceStatement: Equatable, Sendable {
             signed += [extrasMark, wide, switchMode?.rawValue ?? "", form.map(formHash) ?? ""].joined(separator: "\u{0}")
         }
         return .approve(id: record.id, detailHash: hash(signed))
+    }
+
+    /// The statement for a hook test: the message id and the SHA-256 of the agent, event,
+    /// source file, shown command, sample and whether it is a project's file, each after a NUL.
+    public static func hookTest(
+        messageId: UUID, agent: AgentKind, event: String, source: String, command: String, sample: String, projectFile: Bool
+    ) -> PresenceStatement {
+        let fields = [agent.rawValue, event, source, command, sample, projectFile ? "project" : "user"]
+        return .hookTest(messageId: messageId, detailHash: hash(fields.joined(separator: "\u{0}")))
     }
 
     /// Starts the extras of an approval: two control bytes no detail or note is shown with.
@@ -125,13 +143,22 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .hookTest(let messageId, let detailHash): ["hook-test", messageId.uuidString.lowercased(), detailHash]
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]
         case .updateAgent(let agent, let facts): ["agent-update", agent.rawValue] + (facts.map { [Self.hash($0)] } ?? [])
         case .resume(let sessionId, let mode): ["resume", mode.rawValue, Self.hash(sessionId)]
+        case .configChange(let messageId, let undo, let filesHash):
+            ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
+    }
+
+    /// The statement for a config change whose files will have `newHashes` (each file's
+    /// `ConfigFileChange.newSHA256`, in order), hashed one per line.
+    public static func configChange(messageId: UUID, undo: Bool, newHashes: [String]) -> PresenceStatement {
+        .configChange(messageId: messageId, undo: undo, filesHash: hash(newHashes.joined(separator: "\n")))
     }
 
     /// The command as JSON with sorted keys: the same bytes on both sides for the same command.

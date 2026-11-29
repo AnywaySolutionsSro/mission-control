@@ -23,8 +23,14 @@ struct DriveState {
     var ending: Set<String> = []
     /// Counts launches: each registered driver has its own number (`SessionRegistry`).
     var launches = 0
-    /// When each session's agent crashed lately (`HostEngine.crashWindow`).
-    var crashes: [String: [Date]] = [:]
+    /// When each session's agent crashed lately (`CrashLoop`).
+    var crashes: [String: CrashLoop] = [:]
+    /// Sessions whose agent crashed, until an agent runs for them again (`HostEngine+Failures`).
+    var crashed: Set<String> = []
+    /// Sessions whose broker cannot keep their record, and why (`HostEngine+Failures`).
+    var paused: [String: SessionPause] = [:]
+    /// The host's own event log could not be written; clients were told once.
+    var storeFailing = false
     /// The mode each live agent reported at its handshake. The session keeps the mode the
     /// user chose; an agent may run a narrower one (Codex in a folder it does not trust).
     var agentModes: [String: PermissionMode] = [:]
@@ -51,6 +57,9 @@ struct DriveState {
     var settleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// Who waits for a collection to end (`collect`).
     var collectWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Sessions with an untrusted helper folder and no recorded agent that were offered to
+    /// be set aside (`endUntrusted`): the next end sets them aside.
+    var setAsideOffered: Set<String> = []
     /// The deletion of a session's broker folder after its agent ended: a new broker for
     /// the session waits for it (a launch needs a folder without a journal).
     var folderRemovals: [String: Task<Void, Never>] = [:]
@@ -69,6 +78,9 @@ struct DriveState {
     var settleLimit: Duration = .seconds(30)
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
+    /// How a scheduled flush of streamed text waits out `HostEngine.flushDelay`. A real sleep
+    /// in the app; tests pass a clock they move, so the cadence follows the engine's time.
+    var flushWait: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 }
 
 /// The transport a driver was made over. The runtime hands the engine a driver, not its
@@ -100,9 +112,6 @@ extension HostEngine {
     static let unrecordedCode = "process not recorded"
     static let crashLoopCode = "crash loop"
     static let noReadyStep = "no ready"
-    /// Three crashes within this long stop automatic resuming (spec §6.6).
-    static let crashWindow: TimeInterval = 60
-    static let crashLimit = 3
 
     /// The session's live agent. One that is not running is spawned first: on a new
     /// conversation, or on the session's own when it has one (spec R6). Callers that arrive
@@ -495,21 +504,6 @@ extension HostEngine {
         Task { _ = await dropped?.0.stop() }
     }
 
-    // MARK: Crash loops
-
-    /// The session's agent crashed `crashLimit` times within `crashWindow`: nothing starts
-    /// it again by itself. The user's own Resume clears the count (`resumeInterrupted`).
-    func isCrashLooping(_ sessionId: String) -> Bool {
-        let now = clock()
-        return (drive.crashes[sessionId] ?? []).count { now.timeIntervalSince($0) < Self.crashWindow } >= Self.crashLimit
-    }
-
-    /// Counts a crash of the session's agent, forgetting the ones outside the window.
-    func noteCrash(of sessionId: String) {
-        let now = clock()
-        drive.crashes[sessionId] = (drive.crashes[sessionId] ?? []).filter { now.timeIntervalSince($0) < Self.crashWindow } + [now]
-    }
-
     /// A removed session's drive state.
     func forgetDrive(of sessionId: String) {
         drive.timelines[sessionId] = nil
@@ -518,6 +512,8 @@ extension HostEngine {
         drive.draining[sessionId] = nil
         drive.ending.remove(sessionId)
         drive.crashes[sessionId] = nil
+        drive.paused[sessionId] = nil
+        drive.crashed.remove(sessionId)
         drive.agentModes[sessionId] = nil
         drive.seeded.remove(sessionId)
         drive.looked.remove(sessionId)
@@ -526,6 +522,7 @@ extension HostEngine {
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)
+        drive.setAsideOffered.remove(sessionId)
         drive.attachHistory[sessionId] = nil
         drive.replayedIds[sessionId] = nil
         drive.recentOutput[sessionId] = nil

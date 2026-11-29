@@ -180,4 +180,74 @@ struct BrokerTrustTests {
         let other = try await rig.startSession(on: third)
         #expect(try #require(rig.agents.last(of: other)).transport == nil)
     }
+
+    // MARK: Set aside
+
+    /// An untrusted folder and no recorded agent: nothing can prove the agent stopped. The
+    /// first end offers to set the session aside; the next one does: the session ends, the
+    /// folder stays, and housekeeping lists it for the user's click, never automatically.
+    @Test func anUntrustedSessionWithNoRecordedAgentIsSetAsideOnTheSecondEnd() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        try rig.store.saveProcess(nil, executable: nil, sessionId: id)
+        rig.brokers.entries = [.invalid(folder: id)]
+        let second = try await rig.host()
+        let folder = rig.paths.root.appendingPathComponent("agents/\(id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #expect(await second.engine.handle(.retire(sessionId: id)) == [.error(AgentFailure.refused(HostEngine.notStoppedCode).message)])
+        #expect(await notices(id, on: second, rig: rig).last == HostEngine.setAsideOfferNotice)
+        #expect(rig.status(id) == .interrupted)
+        #expect(try rig.store.setAsideSessions().isEmpty)
+        #expect(await second.engine.handle(.retire(sessionId: id)) == [])
+        #expect(rig.status(id) == nil)
+        #expect(try rig.store.setAsideSessions() == [id])
+        #expect(rig.killed.all.isEmpty)
+        #expect(rig.brokers.removed.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        let listed = await second.engine.currentScanner().helperFolders()
+        #expect(listed.map(\.cleanupClass) == [.needsReview])
+        #expect(listed.first?.item.kind == .helperFolder)
+        #expect(listed.first?.item.isAutomatic == false)
+        #expect(listed.first?.item.note == LeftoverScanner.setAsideNote)
+        #expect(await second.engine.currentScanner().helperFolder(at: listed.first?.item.path ?? "") != nil)
+        // A folder that became a link is never touched; one whose session is back, or that
+        // is gone, is not listed.
+        let linked = DriveScripts.sessionId(77)
+        try FileManager.default.createSymbolicLink(
+            at: rig.paths.root.appendingPathComponent("agents/\(linked)"), withDestinationURL: rig.base)
+        try rig.store.setAside(sessionId: linked, at: rig.clock.now)
+        try rig.store.setAside(sessionId: DriveScripts.sessionId(78), at: rig.clock.now)
+        let classes = await second.engine.currentScanner().helperFolders().map(\.cleanupClass)
+        #expect(classes.sorted { $0.rawValue < $1.rawValue } == [.needsReview, .never])
+    }
+
+    @Test func anOfferIsNotTakenUpWhenTheStoreCannotRecordIt() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        try rig.store.saveProcess(nil, executable: nil, sessionId: id)
+        rig.brokers.entries = [.invalid(folder: id)]
+        let second = try await rig.host()
+        #expect(await second.engine.endUntrusted(id) == false)
+        try rig.store.rawDatabase.execute("ALTER TABLE set_aside_folders RENAME TO gone")
+        #expect(await second.engine.endUntrusted(id) == false)
+        #expect(rig.lines.contains("setting session \(id) aside failed"))
+        try rig.store.rawDatabase.execute("ALTER TABLE sessions RENAME COLUMN process_executable TO gone")
+        #expect(await second.engine.endUntrusted(id) == false)
+        #expect(rig.lines.contains("reading the recorded agent of session \(id) failed"))
+    }
+
+    @Test func theStoreKeepsTheNewestSetAsideSessions() throws {
+        let store = try Store(path: ":memory:")
+        for index in 0..<(Store.maxSetAside + 2) {
+            try store.setAside(sessionId: "s-\(index)", at: Date(timeIntervalSince1970: Double(index)))
+        }
+        let kept = try store.setAsideSessions()
+        #expect(kept.count == Store.maxSetAside)
+        #expect(kept.first == "s-\(Store.maxSetAside + 1)")
+        #expect(!kept.contains("s-0"))
+    }
 }

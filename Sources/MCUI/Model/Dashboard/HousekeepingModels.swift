@@ -27,6 +27,7 @@ public struct HousekeepingRowModel: Identifiable, Equatable, Sendable {
         case .worktree: "Worktree"
         case .buildFolder: "Build folder"
         case .scratchpad: "Scratchpad"
+        case .helperFolder: "Helper folder"
         case .unknown: "Other"
         }
     }

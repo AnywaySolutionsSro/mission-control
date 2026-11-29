@@ -103,7 +103,7 @@ struct UpdateRunner: Sendable {
         let fresh: [SuggestionFact]
         switch await recheck.run(checkRunner, tools: tools) {
         case .facts(let facts, _): fresh = facts
-        case .notInstalled: return .failure(RefusalText(Refusal.notInstalled))
+        case .notInstalled, .notReady: return .failure(RefusalText(Refusal.notInstalled))
         case .failed(let reason): return .failure(RefusalText(Refusal.checkFailed(reason)))
         }
         guard let current = fresh.first(where: { $0.kind == suggestion.kind && $0.subject == suggestion.subject }),

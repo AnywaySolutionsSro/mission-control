@@ -180,10 +180,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `HostFeature.signInTerminal`.
     /// From a laptop it needs a presence proof (`PresenceStatement.signIn`).
     case openSignInTerminal(agent: AgentKind, proof: PresenceProof? = nil)
-    /// Updates the agent's CLI and restarts its idle sessions on the new version.
-    /// From a laptop it needs a presence proof (`PresenceStatement.updateAgent`). `facts`
-    /// are the version facts a suggestion's card showed, when it came from one; the proof
-    /// is bound to them too.
+    /// Updates the agent's CLI and restarts its idle sessions on the new version. From a
+    /// suggestion card, `facts` is the item's facts (`"0.172.1->0.172.3"`): the host reads the
+    /// inventory again first and refuses unless it still offers exactly that update, inside the
+    /// supported Codex minor. Absent from Settings and from older clients. From a laptop it
+    /// needs a presence proof (`PresenceStatement.updateAgent`), bound to `facts` too.
     case updateAgent(agent: AgentKind, facts: String? = nil, proof: PresenceProof? = nil)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
@@ -234,6 +235,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
+    /// the host looks the test up by its message, runs it once if the config still has that
+    /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
+    /// it needs a presence proof (`PresenceStatement.hookTest`). A host that predates it drops it.
+    case runHookTest(messageId: UUID, proof: PresenceProof? = nil)
     // Composer attachments (see Attachments.swift). Each step is answered with
     // `attachmentProgress`, the last with `attachmentStored`, any refusal with `attachmentError`.
     /// Starts an upload into the session's folder: the file's name (only a sanitized part is
@@ -332,6 +338,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Opens Software Update on the Studio; nothing is installed. From a laptop it needs a
     /// presence proof.
     case openSoftwareUpdate(proof: PresenceProof? = nil)
+    /// Applies the config change of the doctor's message `messageId` (`ThreadAction.configChange`)
+    /// as the host stored it. From a laptop it needs a presence proof. A host that predates it
+    /// answers with an error.
+    case applyConfigChange(messageId: UUID, proof: PresenceProof? = nil)
+    /// Restores the backup of an applied config change, where the file is still as the change
+    /// wrote it. From a laptop it needs a presence proof.
+    case undoConfigChange(messageId: UUID, proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -426,6 +439,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
+    /// What became of the config change of message `messageId`: after an apply or an undo,
+    /// and with the global thread for every change applied before.
+    case configChangeState(messageId: UUID, state: ConfigChangeState)
     /// The whole suggestions feed (urgent first, at most 50, `more` counts the rest) and the
     /// mutes, on `openSuggestions` and whenever either changes.
     case suggestions(items: [Suggestion], more: Int, mutes: [SuggestionMute])
