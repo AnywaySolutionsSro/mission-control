@@ -154,6 +154,7 @@ public enum ApprovalBroker {
     }
 
     private static func elicitation(_ form: FormPrompt, server: String, readable: Bool, project: String) -> DecisionDraft {
+        let readable = readable && FormSchema.isShownInFull(form)
         let name = TextSanitizer.plain(server, maxLength: FormSchema.maxKey)
         let who = name.isEmpty ? "An MCP server" : name
         let about = form.message.isEmpty ? "" : ": " + form.message

@@ -1,0 +1,183 @@
+# Presence, notifications and phone approvals
+
+This page covers how the host knows who is asking, how the user is told that a session needs them, and how a decision can be answered from a phone.
+
+| Area | Host code | Client code |
+|---|---|---|
+| Presence proofs | `Sources/MCHost/Engine/PresenceGate.swift`, `HostEngine+Presence.swift` | `Sources/MCAccess/PresenceKeyStore.swift`, `Sources/MCUI/App/PresenceSigner.swift`, `Sources/MCUI/Model/AppModel+Presence.swift` |
+| New devices | `Sources/MCHost/Engine/HostEngine+Clients.swift`, `NewDeviceLimiter.swift`, `RelayPeerCheck.swift` | `Sources/MCUI/App/NotificationRouter.swift` |
+| Phone pushes | `Sources/MCHost/Notify/`, `Sources/MCHost/Attention/` | |
+| macOS notifications and "Needs you" | | `Sources/MCUI/App/NotificationRouter*.swift`, `Sources/MCUI/Model/Attention/` |
+| App lock | | `Sources/MCUI/App/AppLock.swift` |
+
+The threat model and what these controls promise are in [SECURITY.md](../../SECURITY.md).
+
+## Local and remote connections
+
+Every control connection has a `ConnectionPresence` (`PresenceGate.swift`):
+
+- `local`: the Studio's own window, connected straight to the socket.
+- `remote(key:)`: a connection that `mc-relay` announced with `relayHello`. The key is the laptop's presence key from its `authorized_keys` line, or `nil`.
+
+`ControlServer` sets it from the connection's first line. A `relayHello` counts only when `RelayPeerCheck` confirms that the connecting process runs the host's own `mc-relay`. It asks the kernel for the peer's pid (`LOCAL_PEERPID`) and that pid's executable (`proc_pidpath`).
+
+## Presence proofs
+
+A presence proof shows that a person was at the laptop when a sensitive request was made. Types are in `Sources/MCProtocol/Presence.swift`.
+
+### The key
+
+- `PresenceKeyStore` (`Sources/MCAccess/PresenceKeyStore.swift`) makes a P-256 key inside the laptop's Secure Enclave. Its access control is `.privateKeyUsage` and `.userPresence`, so it signs only after Touch ID or the account password.
+- The file on disk holds the Enclave's wrapped blob. It is usable on that Mac's Enclave only. It is mode 0600.
+- The public half travels as `PresenceKeyText`: the 64-byte raw point in base64url, 86 characters.
+- It is enrolled by writing it into the Studio's `authorized_keys` line as `mc-relay --presence <key>`. So only someone who could already edit that file can enroll one.
+- `mc-relay` reports it to the host in `relayHello(presenceKey:)`.
+
+### What needs a proof
+
+`HostEngine.presenceStatement(for:)` lists the sensitive requests. Each maps to a `PresenceStatement`.
+
+| Request | Statement |
+|---|---|
+| `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)` |
+| `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
+| `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
+| `addProjectSource` | `addSource(path:kind:depth:)` |
+| `removeProjectSource` | `removeSource(path:)` |
+
+These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
+
+### The signed bytes
+
+`PresenceStatement.message(signedAt:)` is one line, fields joined by `|`:
+
+```
+mc-presence-1|<statement fields>|<signedAt, whole seconds>
+```
+
+Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail`. A proof for one request never fits another.
+
+`PresenceProof` carries `signedAt` and the DER-encoded ECDSA signature.
+
+### The check
+
+`HostEngine.handle` calls `presenceRefusal` before it applies any message. `PresenceGate.check`:
+
+- A `local` connection needs no proof.
+- A `remote` connection without an enrolled key cannot make sensitive requests at all.
+- The proof must verify against that connection's key.
+- It must be at most 120 s old (`PresenceGate.maxAge`) and at most 30 s in the future (`maxSkew`).
+- It must never have been seen before. The gate remembers up to 1 024 used proofs (`maxSpent`).
+
+A refusal is answered with `error(<reason>)` and logged.
+
+### On the laptop
+
+`EnclavePresenceSigner` signs with the Enclave key. The Enclave itself asks for Touch ID, so the signature is the authentication. The blocking call runs off the main actor.
+
+## New devices
+
+Every connection that `mc-relay` announces is recorded (`HostEngine.noteClient`).
+
+- The address and fingerprint are reduced to strict forms first: `ClientDevice.address(from:)` accepts only an IP literal, and `ClientDevice.fingerprint(from:)` only `SHA256:` plus 43 base64 characters. Nothing a relay sends reaches the log, a notification or the store as free text.
+- The store keeps one `clients` row per (address, key) pair.
+- A device never seen before is announced three ways: `HostEvent.clientConnected` to every client, a macOS notification, and a phone push. The push names no address, because ntfy is a third party.
+- `NewDeviceLimiter` records at most 5 new devices per hour. Past that, new devices are dropped, and the user is told once per window that devices keep trying.
+
+Settings › Security on the Studio lists the devices (`HostRuntime.clients`).
+
+## Phone pushes through ntfy
+
+`NtfyNotifier` (`Sources/MCHost/Notify/NtfyNotifier.swift`) posts a headline to an ntfy topic.
+
+- `NtfyConfig` holds `server` (default `https://ntfy.sh`), `topic`, `enabled` and `kinds`. The first-run topic is random: 160 bits, 32 base32 characters. Pushes are off until the user turns them on.
+- The push is a headline only, at most 120 characters. It never carries tool input or anything the agent wrote. `Headline.notification` writes "<project> · <tool> needs you". `AttentionPush.headline` writes the others.
+- The notifier never throws. It never logs the topic or the full URL, only the server host and the HTTP status.
+
+### Which kinds are pushed
+
+`AttentionKind` (`Sources/MCProtocol/Attention.swift`) names why a session needs the user: `approval`, `question`, `errored`, `loginRequired`, `limitReached`, `needsTerminal`, `finished`, `stuck`.
+
+- `NtfyConfig.kinds` selects the kinds that reach the phone. Without it, the defaults are approvals, questions, errors and login.
+- `PushGate` lets a non-approval push through at most once per session and kind in two minutes. Approvals are never coalesced.
+- A `stopFailure` hook maps its error to a kind: `authentication_failed` and `oauth_org_not_allowed` mean `loginRequired`; `rate_limit`, `billing_error` and `account_on_hold` mean `limitReached`.
+
+## Approve from phone
+
+With "Approve from phone" on, a push carries buttons. No inbound port is opened. Code: `Sources/MCHost/Notify/PhoneApprovals.swift`, `PhoneToken.swift`, `PhoneScope.swift`, `Sources/MCHost/Engine/HostEngine+Phone.swift`.
+
+### The path of a tap
+
+1. The push carries ntfy `http` action buttons. Each holds a signed token.
+2. Tapping a button makes the phone POST the token to a second topic, `PhoneApprovalsConfig.replyTopic`, on the same server.
+3. `NtfySubscriber` reads that topic over an outbound stream (`GET <server>/<topic>/json`). It reconnects with backoff and resumes after the last message it saw.
+4. `PhoneApprovals` verifies the token.
+5. `HostEngine.decideFromPhone` reads the record again and applies the verdict. The record is stored with `decidedBy: .phone`.
+
+### The token
+
+`PhoneTokenSigner` signs with HMAC-SHA256 under a 32-byte secret.
+
+```
+mc2.<decision uuid>.<a|d|t>.<expiry>.<nonce>.<command hash>.<mac>
+```
+
+- The verdict is inside the signed bytes. A deny token cannot be turned into an approve.
+- The command hash is the SHA-256 of the exact detail the push showed.
+- The secret lives in the user's login Keychain (`KeychainSecretStore`). It is never written to the config file, a log or the network.
+
+### The checks
+
+A token is acted on only when all of these hold:
+
+1. It is well formed and its signature verifies.
+2. It has not expired. A token lives 10 minutes (`PhoneApprovals.tokenLifetime`).
+3. Its nonce was issued by this running host and has not been used. A restart voids every button already sent.
+4. The decision is still pending and its detail still hashes to the token's command hash.
+5. For an approve: the hook ran inside the session's checkout, and `PhoneScope` still allows it.
+
+### What the phone may approve
+
+Both topics are treated as public. Whoever runs the server or learns a topic can see a button's token and post it. So `PhoneScope` offers Approve only for a closed list, and no setting widens it:
+
+- The rules engine did not escalate the request.
+- The hook ran inside the session's checkout (`HostEngine.hookRanInside`).
+- It is a `Bash` command the push shows in full: one line, at most 80 characters, no hidden characters.
+- It is exactly one runner from `PhoneScope.runners`: `npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`. Plain words may follow. No option, no shell syntax, nothing absolute, no `..`.
+- Nothing in it looks like a credential.
+
+Everything else gets Deny alone. A question is never offered to the phone.
+
+### When the phone is asked
+
+`HostEngine.notifyPhone`:
+
+- Without phone approvals, the headline-only push goes out at once.
+- With them, the push goes out at once when no laptop is connected. Otherwise it waits `PhoneApprovalsConfig.delaySeconds` (default 120, at most 3 600) and goes out only if the decision is still pending.
+- Only a remote client counts as a laptop. The Studio's own window is always connected.
+
+`HostRuntime.testPhone` sends a test push whose button decides nothing.
+
+## macOS notifications
+
+`NotificationRouter` (`Sources/MCUI/App/NotificationRouter.swift`) posts notifications on the Mac that runs the app.
+
+- A pending decision posts a notification with Approve and Deny actions (category `DECISION`). A decision that must be read in the app first uses `DECISION_REVIEW`, which offers only Open.
+- Every other attention kind posts through `NotificationRouter+Attention.swift` (category `ATTENTION`). Clicking it opens the item.
+- New devices and housekeeping results have their own threads.
+- `AttentionSettings` (`Sources/MCUI/Model/Attention/AttentionSettings.swift`) holds which kinds notify and after how many minutes a quiet working session counts as stuck (default 10).
+- `AttentionCoalescer` lets at most one alert through per session and kind in two minutes. `finished` and `question` count as one kind.
+
+## The "Needs you" queue
+
+`AttentionDerivation` (`Sources/MCUI/Model/Attention/AttentionDerivation.swift`) turns sessions and pending decisions into `AttentionItem`s. It is pure: the same input gives the same items in priority order. `AttentionQueue` holds them. `AttentionMarks` remembers what the user has seen or dismissed, in `UserDefaults`.
+
+## App lock
+
+`AppLock` (`Sources/MCUI/App/AppLock.swift`) locks the laptop's window.
+
+- It authenticates with `LAContext` and the policy `deviceOwnerAuthentication`: Touch ID, Apple Watch or the account password. Any failure counts as "no".
+- `LockPreferences` are in `UserDefaults`: whether the lock is on, the idle time (default 15 minutes; choices 1, 5, 15, 30, 60) and `ApprovalAuth`, which says when approving asks for authentication again.
+- The lock keeps someone at an unattended laptop out of the app. It is a preference, not a secret. What limits a stolen key is the Studio's `authorized_keys` line and the presence proof.
+
+The manual describes these settings: [../manual/README.md](../manual/README.md).

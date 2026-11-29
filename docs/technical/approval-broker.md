@@ -5,7 +5,7 @@
 > still run through the hook path described in `rules-and-decisions.md`.
 
 The broker decides what happens to a request a structured agent sends before it goes on
-(`ApprovalRequest`, see `agent-drivers.md`). It is three pure value types in
+(`ApprovalRequest`, see `session-engine-structured.md`). It is three pure value types in
 `Sources/MCHost/Drive/`. None of them touches the store, the clock or a session.
 
 | File | Types | Job |
@@ -47,7 +47,8 @@ Details that matter:
 - **Order of the tool checks:** unreadable, then `alwaysEscalate`, then Codex bypass, then the
   rules. An unreadable or always-escalate request is asked even when a rule would allow it.
 - **Deny only.** `denyOnly` is true when the driver marked the request unreadable
-  (`ApprovalRequest.readable == false`), when a question could not be parsed, when the detail
+  (`ApprovalRequest.readable == false`), when a question could not be parsed, when a form has
+  a field of a kind this version cannot show (`FormField.Kind.unknown`), when the detail
   or the plan was cut to `Headline.maxDetailBytes`, or when the tool name is empty, longer
   than `ApprovalBroker.maxToolName` or changed by `TextSanitizer.plain` (a name with hidden
   characters would be shown as another tool than the one that runs).
@@ -117,7 +118,8 @@ cannot be shown in full. The schema comes from an MCP server and is untrusted.
 
 `validated(_:for:)` checks a filled-in form: no key the form did not show, every required
 field present (a required text not empty), every value of its field's kind, text at most
-10 000 characters. It returns the values unchanged or `nil`.
+10 000 characters. It returns the values unchanged or `nil`. A form with a field of an
+unknown kind (`isShownInFull` is false) is never accepted.
 
 `plainText(_:)` is the form as lines of text, used as the `detail` of the decision.
 

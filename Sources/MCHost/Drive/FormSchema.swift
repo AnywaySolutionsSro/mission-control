@@ -107,13 +107,20 @@ public enum FormSchema {
 
     // MARK: The answer
 
+    /// False for a form with a field of a kind this version cannot show (`FormField.Kind.unknown`,
+    /// which `prompt` never makes): such a form can only be declined.
+    public static func isShownInFull(_ prompt: FormPrompt) -> Bool {
+        !prompt.fields.contains { $0.kind == .unknown }
+    }
+
     /// `values` when they fit `prompt`'s fields: no name the form did not show, every
     /// required field present (a required text not empty), every value of its field's kind.
-    /// `nil` otherwise, and then nothing is accepted. No values fit a form without fields.
+    /// `nil` otherwise, and for a form not shown in full: then nothing is accepted. No values
+    /// fit a form without fields.
     public static func validated(_ values: [String: JSONValue]?, for prompt: FormPrompt) -> [String: JSONValue]? {
         let values = values ?? [:]
         let known = Set(prompt.fields.map(\.key))
-        guard values.keys.allSatisfy(known.contains) else { return nil }
+        guard isShownInFull(prompt), values.keys.allSatisfy(known.contains) else { return nil }
         for field in prompt.fields {
             guard let value = values[field.key] else {
                 if field.required { return nil }
@@ -147,6 +154,7 @@ public enum FormSchema {
             case .number: "number"
             case .boolean: "yes or no"
             case .choice(let choices): "one of: " + choices.joined(separator: ", ")
+            case .unknown: "not supported"
             }
             lines.append(field.label + " (" + kind + (field.required ? ", required" : "") + ")")
         }

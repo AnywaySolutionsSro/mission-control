@@ -186,6 +186,23 @@ struct FormSchemaTests {
         #expect(FormSchema.validated(["note": .string("")], for: prompt) == ["note": .string("")])
     }
 
+    /// `prompt` never makes an unknown field; a form that has one anyway is never accepted.
+    @Test func aFormWithAFieldOfAnUnknownKindIsNeverAccepted() {
+        let prompt = FormPrompt(
+            message: "m",
+            fields: [
+                FormField(key: "a", label: "a", kind: .text, required: false),
+                FormField(key: "b", label: "b", kind: .unknown, required: false),
+            ],
+            url: nil)
+        #expect(!FormSchema.isShownInFull(prompt))
+        #expect(FormSchema.isShownInFull(Self.prompt))
+        #expect(FormSchema.validated(["a": .string("x")], for: prompt) == nil)
+        #expect(FormSchema.validated(["b": .string("x")], for: prompt) == nil)
+        #expect(FormSchema.validated(nil, for: prompt) == nil)
+        #expect(FormSchema.plainText(prompt) == "m\na (text)\nb (not supported)")
+    }
+
     // MARK: Text for older clients
 
     @Test func theDetailListsTheMessageThePageAndTheFields() {

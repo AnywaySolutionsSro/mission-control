@@ -249,6 +249,12 @@ struct ApprovalBrokerTests {
         let unreadable = box.asked(.elicitation(server: "zoo", message: "Who?", form: form, url: nil), readable: false)
         #expect(unreadable?.denyOnly == true)
         #expect(unreadable?.form == nil)
+        // A field of a kind this version cannot show: the form can only be declined.
+        let odd = FormPrompt(message: "m", fields: [FormField(key: "a", label: "a", kind: .unknown, required: false)], url: nil)
+        let unshown = box.asked(.elicitation(server: "zoo", message: "m", form: odd, url: nil))
+        #expect(unshown?.denyOnly == true)
+        #expect(unshown?.form == nil)
+        #expect(unshown?.ruleReason == ApprovalBroker.unreadableReason)
         let bare = FormPrompt(message: "", fields: [], url: nil)
         #expect(box.asked(.elicitation(server: " ", message: "", form: bare, url: nil))?.headline == "proj · An MCP server asks")
     }
@@ -460,6 +466,8 @@ struct ApprovalAnswerTests {
         #expect(Self.answer(Self.record(), request: Self.form, form: ["name": .string("a"), "x": .null]) == nil)
         #expect(Self.answer(Self.record(by: .phone), request: Self.form, form: ["name": .string("a")]) == nil)
         #expect(Self.answer(Self.record(by: .rule("r")), request: Self.form, form: ["name": .string("a")]) == nil)
+        let odd = FormPrompt(message: "m", fields: [FormField(key: "a", label: "a", kind: .unknown, required: false)], url: nil)
+        #expect(Self.answer(Self.record(), request: Self.request(.elicitation(server: "z", message: "m", form: odd, url: nil)), form: [:]) == nil)
         let shapeless = Self.request(.elicitation(server: "zoo", message: "m", form: nil, url: nil))
         #expect(Self.answer(Self.record(), request: shapeless, form: [:]) == nil)
     }
