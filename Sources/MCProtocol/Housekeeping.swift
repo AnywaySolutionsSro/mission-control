@@ -68,23 +68,98 @@ public struct HousekeepingTotal: Codable, Sendable, Hashable {
     }
 }
 
+/// One removal housekeeping made, as its log keeps it (30 days, at most 200).
+public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
+    public enum Outcome: String, Codable, Sendable {
+        /// In the Trash: it can be put back.
+        case trashed
+        /// Deleted for good: something the app made and can make again.
+        case deleted
+        /// A worktree `git worktree remove` took; its commits stay in the branch the note names.
+        case removedByGit
+        /// Put back from the Trash.
+        case restored
+        /// An outcome from a newer host: shown, never acted on.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Outcome(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    public let id: UUID
+    public let at: Date
+    public let path: String
+    public let bytes: Int64
+    /// The host's cleanup class of what was removed (`buildFolder`, `appWorktree`, …).
+    public let cleanupClass: String
+    public let outcome: Outcome
+    /// Set when trashed: where the item is in the Trash, which is what a restore moves back.
+    public let trashPath: String?
+    /// One line, e.g. "clean, merged into main".
+    public let note: String
+    /// Removed by a scheduled run, not by a click.
+    public let automatic: Bool
+
+    public init(
+        id: UUID = UUID(), at: Date, path: String, bytes: Int64, cleanupClass: String, outcome: Outcome, trashPath: String? = nil,
+        note: String, automatic: Bool
+    ) {
+        self.id = id
+        self.at = at
+        self.path = path
+        self.bytes = bytes
+        self.cleanupClass = cleanupClass
+        self.outcome = outcome
+        self.trashPath = trashPath
+        self.note = note
+        self.automatic = automatic
+    }
+}
+
 /// What a clean-up did.
 public struct HousekeepingResult: Codable, Sendable, Hashable {
     public let at: Date
-    /// Done by the daily scan (the user turned that on), not by a click.
+    /// Done by a scheduled run, not by a click.
     public let automatic: Bool
     public let freedBytes: Int64
-    /// Paths removed.
+    /// Paths removed: the first ones only when there were many (`cleanedCount` says how many).
     public let cleaned: [String]
-    /// `path: why not`, one per item that was left alone.
+    /// `path: why not`, per item that was left alone: the first ones only when there were
+    /// many (`failedCount`).
     public let failed: [String]
+    /// How many items were removed, and how many left alone. From an older host: as many as listed.
+    public let cleanedCount: Int
+    public let failedCount: Int
+    /// The part of `freedBytes` that went to the Trash: it takes space until the Trash is
+    /// emptied. 0 from older hosts.
+    public let trashedBytes: Int64
 
-    public init(at: Date, automatic: Bool, freedBytes: Int64, cleaned: [String], failed: [String]) {
+    public init(
+        at: Date, automatic: Bool, freedBytes: Int64, cleaned: [String], failed: [String], trashedBytes: Int64 = 0,
+        cleanedCount: Int? = nil, failedCount: Int? = nil
+    ) {
+        self.cleanedCount = max(cleanedCount ?? 0, cleaned.count)
+        self.failedCount = max(failedCount ?? 0, failed.count)
         self.at = at
         self.automatic = automatic
         self.freedBytes = freedBytes
         self.cleaned = cleaned
         self.failed = failed
+        self.trashedBytes = trashedBytes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        at = try container.decode(Date.self, forKey: .at)
+        automatic = try container.decode(Bool.self, forKey: .automatic)
+        freedBytes = try container.decode(Int64.self, forKey: .freedBytes)
+        cleaned = try container.decode([String].self, forKey: .cleaned)
+        failed = try container.decode([String].self, forKey: .failed)
+        trashedBytes = try container.decodeIfPresent(Int64.self, forKey: .trashedBytes) ?? 0
+        // (Never fewer than are listed, whatever a peer says.)
+        cleanedCount = max(try container.decodeIfPresent(Int.self, forKey: .cleanedCount) ?? 0, cleaned.count)
+        failedCount = max(try container.decodeIfPresent(Int.self, forKey: .failedCount) ?? 0, failed.count)
     }
 }
 
@@ -101,10 +176,16 @@ public struct HousekeepingReport: Codable, Sendable, Hashable {
     /// False when the scan ran out of time: sizes are then lower bounds.
     public let isComplete: Bool
     public let lastCleanup: HousekeepingResult?
+    /// The host's log of removals, newest first. Empty from older hosts.
+    public let recentCleanups: [CleanupRecord]
+    /// What the scan found that is safe but not housekeeping's to take by itself (class
+    /// `needsReview`), over every item found, listed or not. 0 from older hosts.
+    public let needsReviewBytes: Int64
 
     public init(
         scannedAt: Date, volumeTotalBytes: Int64?, volumeFreeBytes: Int64?, items: [HousekeepingItem],
-        totals: [HousekeepingTotal], isComplete: Bool, lastCleanup: HousekeepingResult?
+        totals: [HousekeepingTotal], isComplete: Bool, lastCleanup: HousekeepingResult?,
+        recentCleanups: [CleanupRecord] = [], needsReviewBytes: Int64 = 0
     ) {
         self.scannedAt = scannedAt
         self.volumeTotalBytes = volumeTotalBytes
@@ -113,6 +194,21 @@ public struct HousekeepingReport: Codable, Sendable, Hashable {
         self.totals = totals
         self.isComplete = isComplete
         self.lastCleanup = lastCleanup
+        self.recentCleanups = recentCleanups
+        self.needsReviewBytes = needsReviewBytes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        scannedAt = try container.decode(Date.self, forKey: .scannedAt)
+        volumeTotalBytes = try container.decodeIfPresent(Int64.self, forKey: .volumeTotalBytes)
+        volumeFreeBytes = try container.decodeIfPresent(Int64.self, forKey: .volumeFreeBytes)
+        items = try container.decode([HousekeepingItem].self, forKey: .items)
+        totals = try container.decode([HousekeepingTotal].self, forKey: .totals)
+        isComplete = try container.decode(Bool.self, forKey: .isComplete)
+        lastCleanup = try container.decodeIfPresent(HousekeepingResult.self, forKey: .lastCleanup)
+        recentCleanups = try container.decodeIfPresent([CleanupRecord].self, forKey: .recentCleanups) ?? []
+        needsReviewBytes = try container.decodeIfPresent(Int64.self, forKey: .needsReviewBytes) ?? 0
     }
 
     /// What removing every safe item would free.
