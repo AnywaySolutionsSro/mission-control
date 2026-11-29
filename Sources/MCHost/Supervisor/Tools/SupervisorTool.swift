@@ -17,6 +17,8 @@ public struct SupervisorAppAccess: Sendable {
     public var leftovers: @Sendable () async -> HousekeepingReport?
     /// Names and sizes under a folder; nil for one housekeeping may not look at.
     public var diskUsage: @Sendable (_ path: String, _ depth: Int) async -> String?
+    /// The worktree a session works in; nil for a session without one of its own.
+    public var sessionDirectory: @Sendable (_ sessionId: String) async -> String? = { _ in nil }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },

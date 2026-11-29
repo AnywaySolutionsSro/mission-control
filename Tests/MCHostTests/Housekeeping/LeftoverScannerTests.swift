@@ -45,11 +45,13 @@ struct LeftoverFixture {
     /// A scanner for which everything on disk is `age` old.
     func scanner(
         live: [String] = [], age: TimeInterval = 30 * 86_400, deadline: Date = .distantFuture, app: Set<String> = [],
-        excluded: [String] = []
+        excluded: [String] = [], open: Set<String> = [], sessions: Set<String>? = nil, known: Bool = true,
+        kinds: [OwnedCaches.Kind] = OwnedCaches.table
     ) -> LeftoverScanner {
         LeftoverScanner(
             git: runner, scope: scope(), liveDirectories: live, now: Date().addingTimeInterval(age), deadline: deadline,
-            appWorktrees: app, excluded: excluded)
+            appWorktrees: app, excluded: excluded, openWorktrees: open, liveSessionIds: sessions, sessionsKnown: known,
+            cacheKinds: kinds)
     }
 
     /// A worktree where the app makes them, `<host folder>/worktrees/<repo key>/<session>`, on branch `name`.
@@ -249,10 +251,10 @@ struct LeftoverFixture {
         #expect(reached.cleanupClass == "never" && !reached.isSafe && reached.note == "a link, or reached through one: never followed")
 
         // And the cleaner leaves all of them alone.
-        let trash = Trash(f.outside.appendingPathComponent("trash"))
-        let cleaner = LeftoverCleaner(git: f.runner, trash: trash.take)
+        let trash = LeftoverCleanerTests.Trash(f.outside.appendingPathComponent("trash"))
+        let cleaner = LeftoverCleaner(git: f.runner, trash: trash.take) { f.scanner() }
         for leftover in found where leftover.item.cleanupClass == "never" {
-            #expect(await cleaner.remove(leftover) == leftover.item.note)
+            #expect(await cleaner.remove(leftover) == .left(leftover.item.note))
         }
         #expect(FileManager.default.fileExists(atPath: f.outside.path + "/precious/blob"))
         #expect(FileManager.default.fileExists(atPath: f.outside.path + "/elsewhere/s-2/blob"))
@@ -615,60 +617,6 @@ struct LeftoverFixture {
             return asked == 1 ? start : start.addingTimeInterval(1)
         }
         #expect(slow == nil && asked == 2)
-    }
-
-    // MARK: Cleaning
-
-    final class Trash: @unchecked Sendable {
-        let folder: URL
-        var fails = false
-
-        init(_ folder: URL) { self.folder = folder }
-
-        @Sendable func take(_ url: URL) -> Bool {
-            !fails && (try? FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(UUID().uuidString))) != nil
-        }
-    }
-
-    @Test func cleaningGoesThroughGitAndTheTrashAndNeverForces() async throws {
-        let f = try LeftoverFixture()
-        defer { f.cleanup() }
-        let merged = try f.addWorktree("merged")
-        let detached = try f.addWorktree("detached", detached: true)
-        let dirty = try f.addWorktree("dirty")
-        try f.fixture.write("notes.txt", "unsaved", in: dirty)
-        try f.folder(f.repo + "/.build")
-        let trash = Trash(f.outside)
-        let cleaner = LeftoverCleaner(git: f.runner, trash: trash.take)
-        let found = await f.scanner().scan(projects: [f.repo]).found
-        func leftover(_ path: String) throws -> Leftover { try #require(found.first { $0.item.path == path }) }
-
-        #expect(await cleaner.remove(try leftover(merged)) == nil)
-        #expect(!FileManager.default.fileExists(atPath: merged))
-        #expect(try !f.fixture.branches().contains("merged"))
-        #expect(await cleaner.remove(try leftover(detached)) == nil)
-        #expect(!FileManager.default.fileExists(atPath: detached))
-
-        // Not safe: left alone, with the reason.
-        #expect(await cleaner.remove(try leftover(dirty)) == "has uncommitted or untracked changes")
-        // Even if something called it safe, git itself refuses a worktree with unsaved work.
-        let forged = Leftover(
-            item: HousekeepingItem(kind: .worktree, path: dirty, bytes: 1, isSafe: true, isAutomatic: true, note: "forged"),
-            project: f.repo, branch: "dirty")
-        #expect(await cleaner.remove(forged) == "git refused to remove the worktree")
-        #expect(FileManager.default.fileExists(atPath: dirty + "/notes.txt"))
-        #expect(try f.fixture.branches().contains("dirty"))
-
-        // A build folder goes to the Trash, or stays when that fails.
-        trash.fails = true
-        #expect(await cleaner.remove(try leftover(f.repo + "/.build")) == "could not be moved to the Trash")
-        #expect(FileManager.default.fileExists(atPath: f.repo + "/.build/blob"))
-        trash.fails = false
-        #expect(await cleaner.remove(try leftover(f.repo + "/.build")) == nil)
-        #expect(!FileManager.default.fileExists(atPath: f.repo + "/.build"))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: f.outside.path).count == 1)
-        // The real Trash refuses what is not there (and nothing is trashed by this test).
-        #expect(!LeftoverCleaner.moveToTrash(f.outside.appendingPathComponent("missing")))
     }
 }
 
