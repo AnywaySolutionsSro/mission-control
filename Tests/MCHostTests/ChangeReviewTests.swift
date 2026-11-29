@@ -5,7 +5,7 @@ import Testing
 
 /// `ChangeReview` against real temporary repositories (and a fake git for failures).
 @Suite(.realProcesses) struct ChangeReviewTests {
-    let review = ChangeReview()
+    let review = ChangeReview(tools: GitFixture.tools())
     let reader = ReviewFileReader(home: "/nonexistent-home")
 
     func withRepo(_ body: (GitRepo) async throws -> Void) async throws {
@@ -202,7 +202,7 @@ import Testing
     // MARK: - Fake git
 
     func fake(_ respond: @escaping @Sendable ([String]) throws -> ProcessResult) -> ChangeReview {
-        ChangeReview(git: GitTools.systemGit, runner: FakeGit(respond: respond))
+        ChangeReview(tools: .fake, runner: FakeGit(respond: respond))
     }
 
     static let head = String(repeating: "a", count: 40)
@@ -437,8 +437,8 @@ import Testing
             try repo.write("a.txt", "one\n")
             try repo.commitAll()
             try repo.write("a.txt", "two\n")
-            let real = ChangeReview()
-            let headless = ChangeReview(runner: FakeGit { args in
+            let real = ChangeReview(tools: GitFixture.tools())
+            let headless = ChangeReview(tools: GitFixture.tools(), runner: FakeGit { args in
                 let command = FakeGit.command(args)
                 guard command.contains("-U3") else { return try Self.passThrough(real, args) }
                 return ProcessResult(status: 0, stdout: Data("@@ -1 +1 @@\n-one\n+\(Self.secret)\n".utf8), stderr: Data())
@@ -465,7 +465,7 @@ import Testing
     }
 
     @Test func standardRunner() {
-        let review = ChangeReview()
-        #expect(review.git.git == GitTools.located.git)
+        let review = ChangeReview(tools: GitFixture.tools())
+        #expect(review.git.git == GitFixture.git)
     }
 }

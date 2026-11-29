@@ -31,11 +31,12 @@ public struct ChangeReview: Sendable {
 
     let git: HardenedGit
 
+    /// `tools` is the host's git, which `runner` runs.
     public init(
-        git: URL? = GitTools.located.git,
+        tools: GitTools,
         runner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(30), outputLimit: ChangeReview.standardOutputLimit)
     ) {
-        self.git = HardenedGit(runner: runner, git: git)
+        self.git = HardenedGit(runner: runner, tools: tools)
     }
 
     /// The listing of a session's changes.
