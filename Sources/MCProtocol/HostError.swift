@@ -58,6 +58,9 @@ public enum HostErrorCode: String, Codable, Sendable, CaseIterable {
     case unsupported
     /// The host took the request, and running it failed.
     case failed
+    /// The request needs a presence proof and carried none. Nothing was done: the client
+    /// asks the person and sends the same request again with the proof.
+    case presenceRequired
     /// A code from a newer host. It targets nothing more than its subject says.
     case unknown
 

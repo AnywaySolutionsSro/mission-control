@@ -53,8 +53,8 @@ public final class SignInModel {
     /// This Mac's name, for the cards (nil when macOS does not say).
     public let thisMac: String?
 
-    @ObservationIgnored private let ports: PortsModel
-    @ObservationIgnored private let opener: any URLOpening
+    @ObservationIgnored let ports: PortsModel
+    @ObservationIgnored let opener: any URLOpening
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
 

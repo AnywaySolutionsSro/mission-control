@@ -7,12 +7,15 @@ public enum PortScanError: Error, Equatable, Sendable {
 
 /// Finds the ports one session listens on.
 public protocol PortScanning: Sendable {
+    /// `tmuxName` is the session's name, as `PortWatcher` resolves it; `PortScanner` finds
+    /// the session's processes by its id.
     func scan(sessionId: String, tmuxName: String) async throws -> [SessionPort]
 }
 
-/// The session's tmux panes → their process trees (`ps`) → those processes' TCP listeners
-/// (`lsof`), each run with an argument array and bounded output. The app's own process and
-/// everything below it are never scanned, so its sockets are never reported.
+/// The session's root processes (`HostEngine.rootPIDs(of:)`) → their process trees (`ps`) →
+/// those processes' TCP listeners (`lsof`), each run with an argument array and bounded
+/// output. The app's own process and everything below it are never scanned, so its sockets
+/// are never reported.
 public struct PortScanner: PortScanning {
     static let ps = URL(fileURLWithPath: "/bin/ps")
     static let lsof = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -21,21 +24,22 @@ public struct PortScanner: PortScanning {
     public static let timeout: Duration = .seconds(5)
 
     private let runner: any ProcessRunning
-    private let panePIDs: @Sendable (String) async throws -> [Int32]
+    /// A session id's root processes.
+    private let rootPIDs: @Sendable (String) async throws -> [Int32]
     private let ownPID: Int32
 
     public init(
         runner: any ProcessRunning,
-        panePIDs: @escaping @Sendable (String) async throws -> [Int32],
+        rootPIDs: @escaping @Sendable (String) async throws -> [Int32],
         ownPID: Int32
     ) {
         self.runner = runner
-        self.panePIDs = panePIDs
+        self.rootPIDs = rootPIDs
         self.ownPID = ownPID
     }
 
     public func scan(sessionId: String, tmuxName: String) async throws -> [SessionPort] {
-        let roots = try await panePIDs(tmuxName)
+        let roots = try await rootPIDs(sessionId)
         guard !roots.isEmpty else { return [] }
         let table = try await run(Self.ps, ["-A", "-o", "pid=,ppid="], emptyStatus: nil)
         let pids = ProcessTree(psOutput: table).descendants(of: roots, excluding: ownPID)

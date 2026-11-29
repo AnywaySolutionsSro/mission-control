@@ -28,10 +28,10 @@ private final class ProbeRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
-private let tools = HealthSampler.Tools(tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), tmuxServer: "mc-test")
+private let tools = HealthSampler.Tools()
 private let at = Date(timeIntervalSince1970: 1_794_700_000)
 
-private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef] = [], codex: CodexLimits? = nil) -> HealthSampler {
+private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef]? = [], codex: CodexLimits? = nil) -> HealthSampler {
     HealthSampler(
         runner: runner, tools: tools, home: "/nonexistent", sessions: { sessions }, clock: { at },
         thermalState: { 2 }, diskSpace: { (free: 50, total: 200) }, codexLimits: { codex })
@@ -39,13 +39,14 @@ private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef] = []
 
 @Suite(.realProcesses) struct HealthSamplerTests {
     @Test func aSampleCombinesEveryProbe() async throws {
-        let runner = ProbeRunner([
-            "sysctl": HealthFixtures.sysctl, "vm_stat": HealthFixtures.vmStat, "ps": HealthFixtures.ps,
-            "tmux": "mc-a 100\nmc-other 200",
-        ])
+        let runner = ProbeRunner(["sysctl": HealthFixtures.sysctl, "vm_stat": HealthFixtures.vmStat, "ps": HealthFixtures.ps])
         let codex = CodexLimits(primary: UsageWindow(usedPercent: 3, resetsAt: nil, windowMinutes: nil, observedAt: at), secondary: nil, planType: nil)
-        let health = await sampler(runner, sessions: [HealthSessionRef(id: "s-1", name: "mc-a"), HealthSessionRef(id: "s-2", name: "mc-gone")], codex: codex)
-            .sample()
+        // s-1's agent runs as 100; s-2's process (404) is gone; s-3 has no agent.
+        let sessions = [
+            HealthSessionRef(id: "s-1", name: "mc-a", roots: [100]), HealthSessionRef(id: "s-2", name: "mc-gone", roots: [404]),
+            HealthSessionRef(id: "s-3", name: "mc-cold", roots: []),
+        ]
+        let health = await sampler(runner, sessions: sessions, codex: codex).sample()
         #expect(health.sampledAt == at)
         #expect(abs((health.cpuPercent ?? 0) - 132.7 / 18) < 1e-9)
         #expect(health.memoryTotalBytes == 137_438_953_472)
@@ -55,12 +56,13 @@ private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef] = []
         #expect(health.diskTotalBytes == 200)
         #expect(health.thermal == .serious)
         #expect(health.uptimeSeconds == 32_558.0)
-        #expect(health.tmuxSessionCount == 2)
+        #expect(health.agentProcessCount == 1)
         #expect(health.sessions.map(\.sessionId) == ["s-1"])
         #expect(health.sessions.first?.processCount == 3)
         #expect(health.codex == codex)
         #expect(runner.recorded.contains(["ps", "-axo", "pid=,ppid=,pcpu=,rss=,etime="]))
-        #expect(runner.recorded.contains(["tmux", "-L", "mc-test", "list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]))
+        // No tmux is asked: the sessions' processes come with them.
+        #expect(runner.recorded.map(\.first) == ["sysctl", "vm_stat", "ps"])
     }
 
     @Test func failingProbesLeaveTheirPartOut() async {
@@ -71,12 +73,23 @@ private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef] = []
         #expect(health.memoryTotalBytes == nil)
         #expect(health.memoryPressure == .unknown)
         #expect(health.uptimeSeconds == nil)
-        #expect(health.tmuxSessionCount == nil)
+        #expect(health.agentProcessCount == nil)
         #expect(health.sessions.isEmpty)
     }
 
+    @Test func sessionsThatCannotBeReadAreNotCounted() async {
+        let runner = ProbeRunner(["ps": HealthFixtures.ps])
+        let health = await sampler(runner, sessions: nil).sample()
+        #expect(health.cpuPercent == nil)
+        #expect(health.agentProcessCount == nil)
+        #expect(health.sessions.isEmpty)
+        // With the sessions read, a root named twice is one process.
+        let twice = [HealthSessionRef(id: "s-1", name: "a", roots: [100, 100]), HealthSessionRef(id: "s-2", name: "b", roots: [100])]
+        #expect(await sampler(runner, sessions: twice).sample().agentProcessCount == 1)
+    }
+
     @Test func theLiveDefaultsReadThisMac() async throws {
-        let live = HealthSampler(runner: ProbeRunner([:]), tools: tools, home: NSHomeDirectory(), sessions: { [] })
+        let live = HealthSampler(runner: ProbeRunner([:]), tools: tools, home: realTemporaryDirectory(), sessions: { [] })
         let health = await live.sample()
         #expect(health.thermal != .unknown)
         let free = try #require(health.diskFreeBytes)
@@ -85,7 +98,7 @@ private func sampler(_ runner: ProcessRunning, sessions: [HealthSessionRef] = []
     }
 
     @Test func theRealProbesRunOnThisMac() async throws {
-        let real = HealthSampler(runner: SystemProcessRunner(), tools: tools, home: NSHomeDirectory(), sessions: { [] }, codexLimits: { nil })
+        let real = HealthSampler(runner: SystemProcessRunner(), tools: tools, home: realTemporaryDirectory(), sessions: { [] }, codexLimits: { nil })
         let health = await real.sample()
         #expect(health.cpuPercent != nil)
         #expect(health.memoryUsedBytes != nil)
@@ -148,13 +161,14 @@ struct HealthMonitorTests {
     @Test func theHostMonitorMeasuresTheEnginesSessions() async throws {
         try await withHarness { h in
             let session = try h.addSession()
-            #expect(await h.engine.healthSessions() == [HealthSessionRef(id: "s-1", name: session.name)])
-            let monitor = HealthMonitor.forHost(
-                engine: h.engine, runner: ProbeRunner(["tmux": session.name + " 1", "ps": "1 0 5.0 100 00:10"]),
-                tmux: tools.tmux, tmuxServer: "mc-test", home: "/nonexistent")
-            #expect(await Self.take(1, from: monitor).first?.sessions.map(\.sessionId) == ["s-1"])
+            // A session without an agent has no processes to measure.
+            #expect(await h.engine.healthSessions() == [HealthSessionRef(id: "s-1", name: session.name, roots: [])])
+            let monitor = HealthMonitor.forHost(engine: h.engine, runner: ProbeRunner(["ps": "1 0 5.0 100 00:10"]), home: "/nonexistent")
+            let health = await Self.take(1, from: monitor).first
+            #expect(health?.sessions == [])
+            #expect(health?.agentProcessCount == 0)
             try h.store.rawDatabase.execute("DROP TABLE sessions")
-            #expect(await h.engine.healthSessions() == [])
+            #expect(await h.engine.healthSessions() == nil)
         }
     }
 }
