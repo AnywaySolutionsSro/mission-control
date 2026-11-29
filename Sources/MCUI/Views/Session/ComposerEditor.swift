@@ -232,7 +232,7 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
             textView.window?.selectPreviousKeyView(nil)
         case .up, .down:
             return recall(command == .up ? .previous : .next)
-        case .newline:
+        case .newline, .right:
             return false
         }
         return true

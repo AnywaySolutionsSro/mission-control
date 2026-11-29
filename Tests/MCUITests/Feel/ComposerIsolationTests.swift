@@ -124,6 +124,9 @@ struct ComposerIsolationTests {
         model.select(session: Self.other)
         model.setComposerDraft("elsewhere", for: Self.other)
         model.select(session: Self.working)
+        // Switching focuses that session's composer (spec §8a.4, rule 3).
+        #expect(model.focus.current == .composer(sessionId: Self.working))
+        #expect(model.isComposerFocused)
         #expect(model.draft(for: Self.working) == draft)
         #expect(model.storedSelection(for: Self.working) == 5..<9)
         #expect(model.composerDraft(for: Self.other) == "elsewhere")

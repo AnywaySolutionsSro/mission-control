@@ -21,7 +21,9 @@ When the host can't read this agent's conversation, the view says "Conversation 
 
 ## Sending a message
 
-Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or press ⌘L to jump to it.
+Type in the composer (**Ask, steer, or type / for a command**) at the bottom. It has the keyboard when you open a session. ⌘L moves the keyboard to it from anywhere; ⌘⇧L moves it to the conversation (for `j` and `k`). A letter typed while the conversation has the keyboard goes into the composer, unless it is one of the conversation's keys. When you leave a field (search, a session's name, a note), the keyboard goes back where it was.
+
+Escape in the composer closes what is open; otherwise it interrupts a working agent; otherwise it does nothing, and the keyboard stays. Escape twice within half a second, with the agent idle and the composer empty, asks to rewind the conversation to your last message: ↑ and ↓ pick an earlier or later message, Return confirms, Escape cancels, and typing closes the question. Tab never leaves the composer.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
 - Your message appears at the bottom of the conversation the moment you press Return. While the agent works, its new replies appear above your message until the host confirms it; then your message takes its place in the conversation. Until then it is dimmed, with one line saying what became of it. Two exceptions: while the connection is coming back, the message waits with the other queued actions and appears when it is sent; and while the conversation is still loading, it appears together with the conversation. The line under it says:
@@ -50,7 +52,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 ### Permission mode
 
 - Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why. Only a refusal of that session's mode change moves the chip back: an error about something else leaves it alone.
-- **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
+- **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it. From the keyboard: Tab moves to the bar, then Return switches and Escape keeps the mode; Tab again goes back to the composer. Return switches only while the composer is empty: with text in it, Return on the bar does nothing, and typing moves the keyboard back to the composer. Escape in the composer also keeps the mode.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.

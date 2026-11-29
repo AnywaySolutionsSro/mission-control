@@ -50,15 +50,16 @@ The session header shows the name, the status, the agent and the permission mode
 
 Switch sessions without the mouse:
 
-- ⌘] and ⌘[: next and previous session in the same project;
-- ⌃Tab: the next session that needs you, in any project;
+- ⌃Tab and ⌃⇧Tab (or ⌘] and ⌘[): next and previous session, in the sidebar's order, wrapping. From a project page they open that project's first or last session;
+- ⌥⌘1 to ⌥⌘9: the first to ninth session in the sidebar's order;
+- ⌘Return: the session's oldest approval, or the next session that needs you;
 - the chevron beside the name lists the project's other sessions.
 
 The button at the left of the header hides or shows the sessions list.
 
 ## Interrupt
 
-**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". The Escape key in Octopod never interrupts.
+**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". Escape also interrupts, as in the agent's own terminal: with nothing open to close and the keyboard in the composer or on the conversation, Escape interrupts a working agent. Escape first closes whatever is open (a list, the palette, a sheet, a question bar). On an approval card it only leaves the card.
 
 ## Banners
 
