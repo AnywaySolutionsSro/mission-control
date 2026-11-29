@@ -40,11 +40,12 @@ struct TransportFixture {
 
     func transport(
         _ mode: BrokerTransport.Mode, limits: BrokerTransport.Limits = .patient,
+        isLocked: @escaping @Sendable (URL) -> Bool = { _ in false },
         journal: @escaping @Sendable (URL) -> TransportReplay? = { _ in nil }
     ) -> BrokerTransport {
         BrokerTransport(
             mode: mode, paths: paths, launcher: launcher, connect: fake.connect, build: FakeBroker.build, clock: clock.clock,
-            limits: limits, journal: journal)
+            limits: limits, journal: journal, isLocked: isLocked)
     }
 
     /// A transport that is attached, with its events.
@@ -185,7 +186,8 @@ struct TransportFixture {
         let transport = f.transport(.launch(f.args))
         let events = EventReader(try transport.start())
         #expect(await transport.failure() == .launch(.status(73)))
-        #expect(await events.rest() == [.exited(Self.crashed)])
+        // No agent was seen to exit, so the stream says no such thing.
+        #expect(await events.rest() == [])
         #expect(await transport.replay() == nil)
         #expect(await transport.identity() == nil)
         #expect(await transport.stop(grace: .seconds(1)) == Self.crashed)
@@ -221,10 +223,13 @@ struct TransportFixture {
         f.fake.answerBusy(times: 100)
         let transport = f.transport(.attach(sessionId: F.id))
         let events = EventReader(try transport.start())
-        #expect(await f.clock.driving { await transport.failure() } == .busy)
-        // One try and one more after each wait of the backoff: never without end.
-        #expect(f.fake.hellos.count == BrokerTransport.Limits().backoff.count + 1)
-        #expect(await events.rest() == [.exited(Self.crashed)])
+        #expect(await f.clock.driving(by: .milliseconds(500)) { await transport.failure() } == .busy)
+        // It was asked again and again, for half a minute and no longer.
+        #expect(f.fake.hellos.count > 2)
+        #expect(f.fake.hellos.count <= 61)
+        #expect(f.clock.clock.now() >= .seconds(30))
+        // Another host has the session: the agent runs, and the stream does not say it ended.
+        #expect(await events.rest() == [])
         #expect(await transport.replay() == nil)
     }
 
@@ -250,7 +255,8 @@ struct TransportFixture {
             let events = EventReader(try transport.start())
             #expect(await transport.failure() == expected)
             #expect(f.fake.connects == 1)
-            #expect(await events.rest() == [.exited(Self.crashed)])
+            // Only a broker that is gone is an end. Nothing else says what the agent does.
+            #expect(await events.rest() == (expected == .gone ? [.exited(Self.crashed)] : []))
             #expect(!f.fake.hasHost)
         }
     }
@@ -286,6 +292,9 @@ struct TransportFixture {
         let (transport, events) = try await f.attached()
         #expect(await transport.replay() == TransportReplay(records: [own, kept], gaps: [2...4], drops: [drop], exit: nil))
         #expect(await transport.position() == 6)
+        // The replay's gaps are told where the live ones are.
+        var missing = transport.gaps.makeAsyncIterator()
+        #expect(await missing.next() == 2...4)
         f.fake.emit("next")
         #expect(await events.next() == .line(Data("next".utf8)))
         #expect(await transport.position() == 7)
@@ -372,7 +381,7 @@ struct TransportFixture {
             let events = EventReader(try transport.start())
             #expect(await transport.failure() == .invalid)
             #expect(await transport.replay() == nil)
-            #expect(await events.rest() == [.exited(Self.crashed)])
+            #expect(await events.rest() == [])
         }
     }
 
@@ -399,6 +408,16 @@ struct TransportFixture {
         f.fake.tell(.record(FakeBroker.rec(6, .agentToHost, "b")))
         #expect(await events.next() == .line(Data("b".utf8)))
         #expect(await transport.position() == 6)
+        // The gap is told, once, and only the part that was not seen: a later one overlaps it.
+        f.fake.tell(.gap(from: 5, to: 8))
+        f.fake.tell(.gap(from: 1, to: 8))
+        f.fake.tell(.record(FakeBroker.rec(9, .agentToHost, "c")))
+        #expect(await events.next() == .line(Data("c".utf8)))
+        var missing = transport.gaps.makeAsyncIterator()
+        #expect(await missing.next() == 3...5)
+        #expect(await missing.next() == 7...8)
+        await transport.detach()
+        #expect(await missing.next() == nil)
     }
 
     @Test func aLineTheBrokerCouldNotKeepIsReportedAsOversized() async throws {
@@ -433,7 +452,7 @@ struct TransportFixture {
         f.fake.dropAfterEveryWelcome()
         f.fake.dropConnection()
         // No connection is of use any more: the tries run out as they do for a broker that never answers.
-        #expect(await f.clock.driving { await events.rest() } == [.exited(Self.crashed)])
+        #expect(await f.clock.driving { await events.rest() } == [])
         #expect(await transport.failure() == .unreachable)
         #expect(f.fake.hellos.count == 1 + BrokerTransport.Limits().backoff.count + 1)
     }
@@ -473,7 +492,7 @@ struct TransportFixture {
             let (transport, events) = try await f.attached()
             f.fake.setWelcome(welcome)
             f.fake.dropConnection()
-            #expect(await events.rest() == [.exited(Self.crashed)])
+            #expect(await events.rest() == [])
             #expect(await transport.failure() == .invalid)
         }
     }
@@ -538,10 +557,10 @@ struct TransportFixture {
         let f = try F()
         defer { f.cleanUp() }
         let asked = Mutex<[URL]>([])
-        let transport = f.transport(.attach(sessionId: F.id)) { folder in
+        let transport = f.transport(.attach(sessionId: F.id), journal: { folder in
             asked.withLock { $0.append(folder) }
             return disk
-        }
+        })
         let events = EventReader(try transport.start())
         _ = await transport.replay()
         f.fake.emit("a")
@@ -566,7 +585,7 @@ struct TransportFixture {
             let f = try F()
             defer { f.cleanUp() }
             f.fake.vanish()
-            let transport = f.transport(.attach(sessionId: F.id)) { _ in disk }
+            let transport = f.transport(.attach(sessionId: F.id), journal: { _ in disk })
             let events = EventReader(try transport.start())
             #expect(await transport.replay() == disk)
             #expect(await events.rest() == [.exited(expected)])
@@ -580,7 +599,7 @@ struct TransportFixture {
         let f = try F(records: [r1, r2])
         defer { f.cleanUp() }
         f.fake.holdReplay()
-        let transport = f.transport(.attach(sessionId: F.id)) { _ in TransportReplay(records: [r1, r2], gaps: [], exit: exit) }
+        let transport = f.transport(.attach(sessionId: F.id), journal: { _ in TransportReplay(records: [r1, r2], gaps: [], exit: exit) })
         let events = EventReader(try transport.start())
         #expect(await eventually { f.fake.hellos.count == 1 })
         f.fake.tell(.record(r1))
@@ -597,13 +616,105 @@ struct TransportFixture {
         var limits = BrokerTransport.Limits.patient
         limits.maxQueuedLines = 1
         let disk = TransportReplay(records: (1...4).map { FakeBroker.rec(Int64($0), .agentToHost, "line \($0)") }, gaps: [], exit: exit)
-        let transport = f.transport(.launch(f.args), limits: limits) { _ in disk }
+        let transport = f.transport(.launch(f.args), limits: limits, journal: { _ in disk })
         let events = EventReader(try transport.start())
         // A launch has no replay, and whoever asks is not held up by lines nobody has read yet.
         #expect(await transport.replay() == nil)
         #expect(await transport.identity() == nil)
         await #expect(throws: TransportFailure.notRunning) { try await transport.write(F.answer) }
         #expect(await events.rest() == (1...4).map { .line(Data("line \($0)".utf8)) } + [.exited(exit)])
+    }
+
+    @Test func nobodyListeningIsNotTheEndWhileAProcessHoldsTheFolder() async throws {
+        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
+        // The folder stays held: the broker lost its socket, and its agent may well run.
+        let f = try F()
+        defer { f.cleanUp() }
+        let read = Mutex(0)
+        let held = f.transport(.attach(sessionId: F.id), isLocked: { _ in true }, journal: { _ in
+            read.withLock { $0 += 1 }
+            return TransportReplay(records: [], gaps: [], exit: exit)
+        })
+        let events = EventReader(try held.start())
+        _ = await held.replay()
+        f.fake.vanish()
+        #expect(await f.clock.driving { await events.rest() } == [])
+        #expect(await held.failure() == .notListening)
+        // Tried again after each wait, and the journal was never taken for the end.
+        #expect(f.fake.connects == 1 + BrokerTransport.Limits().backoff.count + 1)
+        #expect(read.withLock { $0 } == 0)
+
+        // The folder is let go while the transport still tries: now the broker is gone.
+        let g = try F()
+        defer { g.cleanUp() }
+        let checks = Mutex(0)
+        let ending = g.transport(.attach(sessionId: F.id), isLocked: { _ in
+            checks.withLock { count in
+                count += 1
+                return count <= 2
+            }
+        }, journal: { _ in TransportReplay(records: [], gaps: [], exit: exit) })
+        let last = EventReader(try ending.start())
+        _ = await ending.replay()
+        g.fake.vanish()
+        #expect(await g.clock.driving { await last.rest() } == [.exited(exit)])
+        #expect(await ending.failure() == .gone)
+        #expect(checks.withLock { $0 } == 3)
+    }
+
+    @Test func aWriteMadeBetweenTheHelloAndTheWelcomeKeepsItsPlace() async throws {
+        let f = try F()
+        defer { f.cleanUp() }
+        let (transport, _) = try await f.attached()
+        f.fake.holdWrites()
+        let (first, second) = (UUID(), UUID())
+        let one = Task { try? await transport.write(Data("1".utf8), id: first) }
+        #expect(await eventually { f.fake.receivedWrites.count == 1 })
+        // The connection breaks, and the new one's hello is not answered yet.
+        f.fake.holdWelcome()
+        f.fake.dropConnection()
+        #expect(await eventually { f.fake.hellos.count == 2 })
+        let two = Task { try? await transport.write(Data("2".utf8), id: second) }
+        // Both writes wait (their two timers and the hello's watchdog sleep), and nothing was
+        // sent on a connection that is not welcomed.
+        #expect(await f.clock.waitForSleepers(3))
+        #expect(f.fake.receivedWrites.count == 1)
+        f.fake.releaseWelcome()
+        #expect(await eventually { f.fake.receivedWrites.count == 3 })
+        // The older write first, then the one made meanwhile, each once on the new connection.
+        #expect(f.fake.receivedWrites.map(\.id) == [first, first, second])
+        f.fake.tell(.written(id: first, seq: 1))
+        f.fake.tell(.written(id: second, seq: 2))
+        _ = await (one.value, two.value)
+        #expect(f.fake.appliedWrites == [Data("1".utf8), Data("2".utf8)])
+    }
+
+    @Test func anAnswerIsReadPastLinesNobodyHasTakenUpToAHardBound() async throws {
+        var limits = BrokerTransport.Limits.patient
+        limits.maxQueuedLines = 1
+        limits.hardQueuedLines = 3
+        let f = try F()
+        defer { f.cleanUp() }
+        let (transport, events) = try await f.attached(limits: limits)
+        for index in 1...3 { f.fake.emit("line \(index)") }
+        // The reader is behind: one line waits, one is in hand, one is not read from the socket.
+        #expect(await eventually { f.fake.unread == 1 })
+        // The answer to a write comes behind those lines, and is read all the same.
+        try await transport.write(F.answer)
+        #expect(f.fake.unread == 0)
+        #expect(await transport.position() == 0)
+
+        // Up to the hard bound and no further: then the answer waits for the reader too.
+        f.fake.holdWrites()
+        let id = UUID()
+        let write = Task { try? await transport.write(F.answer, id: id) }
+        #expect(await eventually { f.fake.receivedWrites.count == 2 })
+        for index in 4...7 { f.fake.emit("line \(index)") }
+        f.fake.tell(.written(id: id, seq: 99))
+        #expect(await eventually { f.fake.unread == 4 })
+        for index in 1...7 { #expect(await events.next() == .line(Data("line \(index)".utf8))) }
+        _ = await write.value
+        #expect(f.fake.unread == 0)
     }
 
     // MARK: Detaching
@@ -666,11 +777,11 @@ struct TransportFixture {
         defer { f.cleanUp() }
         let reading = Mutex(false)
         let release = DispatchSemaphore(value: 0)
-        let slow = f.transport(.attach(sessionId: F.id)) { _ in
+        let slow = f.transport(.attach(sessionId: F.id), journal: { _ in
             reading.withLock { $0 = true }
             release.wait()
             return disk
-        }
+        })
         let none = EventReader(try slow.start())
         _ = await slow.replay()
         f.fake.vanish()
@@ -685,7 +796,7 @@ struct TransportFixture {
         g.fake.vanish()
         var limits = BrokerTransport.Limits.patient
         limits.maxQueuedLines = 1
-        let behind = g.transport(.launch(g.args), limits: limits) { _ in disk }
+        let behind = g.transport(.launch(g.args), limits: limits, journal: { _ in disk })
         let events = EventReader(try behind.start())
         #expect(await events.next() == .line(Data("line 1".utf8)))
         await behind.detach()
@@ -701,7 +812,8 @@ struct TransportFixture {
         let attachment = BrokerAttachment(
             mode: .attach(sessionId: F.id), sessionId: F.id, socket: try f.paths.socket(F.id), folder: try f.paths.folder(F.id),
             launcher: f.launcher, connect: f.fake.connect, build: FakeBroker.build, clock: f.clock.clock, limits: .patient,
-            journal: { _ in nil }, degradation: continuation)
+            journal: { _ in nil }, isLocked: { _ in false }, degradation: continuation,
+            gaps: AsyncStream<ClosedRange<Int64>>.makeStream().continuation)
         #expect(attachment.begin())
         #expect(!attachment.begin())
         Task { await attachment.run() }
@@ -714,6 +826,7 @@ struct TransportFixture {
         #expect(await attachment.next() == .line(Data("a".utf8)))
         await attachment.detach()
         var states = stream.makeAsyncIterator()
+        #expect(await states.next() == .some(nil))
         #expect(await states.next() == nil)
     }
 

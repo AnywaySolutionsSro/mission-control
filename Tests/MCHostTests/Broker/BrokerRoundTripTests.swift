@@ -171,7 +171,7 @@ struct RoundTrip {
         let again = h.transport(.launch(h.arguments()))
         let none = EventReader(try again.start())
         #expect(await again.failure() == .launch(.status(BrokerStatus.unusable)))
-        #expect(await none.rest() == [.exited(Self.crashed)])
+        #expect(await none.rest() == [])
     }
 
     @Test func aSocketThatBreaksIsRepairedWithNothingLostOrDoubled() async throws {

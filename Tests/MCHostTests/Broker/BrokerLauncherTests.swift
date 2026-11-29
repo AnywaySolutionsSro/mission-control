@@ -165,6 +165,15 @@ import Testing
         try Data("#!/bin/sh\n".utf8).write(to: plain)
         chmod(plain.path, 0o600)
         #expect(await failure(f.launcher, arguments(f), build: "7.7.7") == .notInstalled(plain.path))
+        // A program that others may change, or a folder that others may enter.
+        let loose = f.paths.installedBinary(build: "6.6.6")
+        try Data("#!/bin/sh\n".utf8).write(to: loose)
+        chmod(loose.path, 0o777)
+        #expect(await failure(f.launcher, arguments(f), build: "6.6.6") == .notInstalled(loose.path))
+        let installed = f.paths.installedBinary(build: FakeBroker.build)
+        chmod(installed.deletingLastPathComponent().path, 0o755)
+        #expect(await failure(f.launcher, arguments(f)) == .notInstalled(installed.path))
+        chmod(installed.deletingLastPathComponent().path, 0o700)
         // A build name never leaves the folder of the installed programs.
         let escaped = "../../" + FakeBroker.build
         #expect(await failure(f.launcher, arguments(f), build: escaped) == .notInstalled(f.paths.installedBinary(build: escaped).path))

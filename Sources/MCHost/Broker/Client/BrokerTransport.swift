@@ -17,10 +17,15 @@ import Foundation
 ///   lines or `maxQueuedBytes` bytes wait for the reader; then the socket is not read, and
 ///   the broker stops reading the agent.
 /// - **A lost connection is not the agent's end.** The transport connects again and names
-///   the last number it has. `busy` and a close without an answer are tried again, after
-///   each wait of `Limits.backoff`; when those are used up the broker is given up, and the
-///   stream ends with a crash. When nobody listens any more, the journal on disk is read:
-///   its remaining lines are delivered, and its exit, or a crash when it has none.
+///   the last number it has. A close without an answer is tried again after each wait of
+///   `Limits.backoff`, and `busy` for up to `Limits.busyTimeout`. When the broker is given
+///   up, the stream ends **without** `exited` and `failure()` says why: the agent may run.
+/// - **Only a broker that is gone is an end.** When nobody listens and no process holds
+///   the session's folder, the journal on disk is read: its remaining lines are
+///   delivered, and its exit, or a crash when it has none.
+/// - **While a write waits for its answer**, lines are queued up to the hard bound, so the
+///   answer is read past lines nobody has taken.
+/// - **Gaps** are told on `gaps`, the replay's first: `TransportEvent` has no word for them.
 /// - **A line the broker could not keep** (`dropped`) is reported as `oversizedLine`, as
 ///   `SubprocessTransport` reports it, so a driver fails what waited for that line.
 /// - **`detach()`** closes the socket and ends the stream without an `exited`: the agent
@@ -28,7 +33,7 @@ import Foundation
 ///
 /// Everything read from the socket and from the journal is untrusted: bounded, strictly
 /// decoded, and never run.
-public final class BrokerTransport: ReplayingTransport {
+public final class BrokerTransport: DurableTransport {
     public enum Mode: Sendable, Equatable {
         /// Start a broker for these arguments. The session's folder must hold no journal.
         case launch(BrokerArguments)
@@ -42,6 +47,10 @@ public final class BrokerTransport: ReplayingTransport {
         /// Lines that may wait for the reader before the socket is no longer read.
         public var maxQueuedLines = 1_024
         public var maxQueuedBytes = 32 << 20
+        /// The bound while a write waits for its answer or a stop for the exit: both come
+        /// behind the agent's lines, so the socket is read on, up to this.
+        public var hardQueuedLines = 16_384
+        public var hardQueuedBytes = 128 << 20
         /// Writes that may wait for their answer, and their bytes.
         public var maxPendingWrites = 1_024
         public var maxPendingWriteBytes = 32 << 20
@@ -61,6 +70,10 @@ public final class BrokerTransport: ReplayingTransport {
         public var backoff: [Duration] = [50, 100, 200, 400, 800, 1_600].map(Duration.milliseconds)
         /// A connection that lasted this long was of use: the next loss is tried from the start.
         public var stableAfter: Duration = .seconds(5)
+        /// `busy` is tried again this often, for at most this long: a broker says it until
+        /// it has seen its last host leave.
+        public var busyInterval: Duration = .milliseconds(500)
+        public var busyTimeout: Duration = .seconds(30)
 
         public init() {}
     }
@@ -83,16 +96,22 @@ public final class BrokerTransport: ReplayingTransport {
     /// The broker's state: its reason while it cannot journal and does not read the agent,
     /// nil once it has recovered. Only the newest is kept.
     public let degradation: AsyncStream<BrokerDegradation?>
+    /// The numbers that are missing: a replay's gaps, then every gap the live stream skips.
+    /// The agent wrote lines there that are not in the stream. The newest 1 024 are kept
+    /// for a reader that is behind.
+    public let gaps: AsyncStream<ClosedRange<Int64>>
 
     private let attachment: BrokerAttachment
     /// The session id names a folder and a socket under `paths`.
     private let isValid: Bool
 
-    /// `journal` reads a session's folder when its broker is gone.
+    /// `journal` reads a session's folder when its broker is gone. `isLocked` says whether a
+    /// process holds that folder: nobody listening is the broker's end only when none does.
     public init(
         mode: Mode, paths: BrokerPaths, launcher: BrokerLauncher, connect: @escaping BrokerConnect = BrokerLink.connect, build: String,
         clock: BrokerClock = .live, limits: Limits = .init(),
-        journal: @escaping @Sendable (URL) -> TransportReplay? = { JournalReader.read(directory: $0, limits: .init()) }
+        journal: @escaping @Sendable (URL) -> TransportReplay? = { JournalReader.read(directory: $0, limits: .init()) },
+        isLocked: @escaping @Sendable (URL) -> Bool = BrokerScanner.isLocked
     ) {
         let sessionId: String
         switch mode {
@@ -104,18 +123,20 @@ public final class BrokerTransport: ReplayingTransport {
         isValid = socket != nil && folder != nil
         let (stream, continuation) = AsyncStream<BrokerDegradation?>.makeStream(bufferingPolicy: .bufferingNewest(1))
         degradation = stream
+        let (missing, missed) = AsyncStream<ClosedRange<Int64>>.makeStream(bufferingPolicy: .bufferingNewest(1_024))
+        gaps = missing
         attachment = BrokerAttachment(
             mode: mode, sessionId: sessionId, socket: socket ?? paths.agents, folder: folder ?? paths.agents, launcher: launcher,
             connect: connect, build: BrokerLauncher.buildName(build), clock: clock, limits: limits, journal: journal,
-            degradation: continuation)
+            isLocked: isLocked, degradation: continuation, gaps: missed)
     }
 
     // MARK: AgentTransport
 
     /// Starts to launch or attach, once. Throws `spawnFailed(EINVAL)` for a session id that
     /// is not a UUID or a data folder whose socket path is too long, and `spawnFailed(EBUSY)`
-    /// for a second call. A broker that cannot be reached ends the stream with a crash;
-    /// `failure()` says why.
+    /// for a second call. A broker that cannot be reached ends the stream without an
+    /// `exited`; `failure()` says why.
     public func start() throws(TransportFailure) -> AsyncStream<TransportEvent> {
         guard isValid else { throw .spawnFailed(errno: EINVAL) }
         guard attachment.begin() else { throw .spawnFailed(errno: EBUSY) }
@@ -151,10 +172,11 @@ public final class BrokerTransport: ReplayingTransport {
     }
 
     /// Asks the broker to stop the agent and returns its exit. While a stop waits, lines are
-    /// queued for the reader without a bound, so the exit is read past lines nobody has
-    /// taken. When the broker does not answer within `grace` and `Limits.stopMargin`, the
-    /// connection is given up and the exit is a crash: the agent may still run, and the next
-    /// scan finds it.
+    /// queued for the reader up to the hard bound, so the exit is read past lines nobody has
+    /// taken. When no exit comes within `grace` and `Limits.stopMargin`, the connection is
+    /// given up: `failure()` is `.stopTimedOut`, the stream ends without `exited`, and the
+    /// value returned says "crashed" only because one must be returned. The agent may still
+    /// run. The same value is returned by a transport that was never attached.
     public func stop(grace: Duration) async -> AgentExit {
         await attachment.stop(grace: grace)
     }
@@ -174,6 +196,12 @@ public final class BrokerTransport: ReplayingTransport {
     // MARK: The broker
 
     /// Why the broker was never reached, or was lost. Nil while all is well.
+    ///
+    /// **The contract.** `exited` on the stream is the only proof that the agent has ended.
+    /// It comes from the broker, or, when the broker is gone (`.gone`), from its journal. A
+    /// stream that ends without it, with any other failure set, says nothing about the
+    /// agent: it may run and hold the session. The host then scans, shows what it finds, and
+    /// never launches another agent for the session by itself.
     public func failure() async -> BrokerFailure? {
         await attachment.currentFailure()
     }
@@ -186,16 +214,22 @@ public final class BrokerTransport: ReplayingTransport {
 
     /// Tells the broker that nothing at or before `seq` is needed to restore the session.
     /// A number beyond `position()` is cut down to it: nothing the reader has not taken is
-    /// ever given up.
+    /// ever given up. The highest one is sent again after a reconnect.
     public func checkpoint(through seq: Int64) async {
         await attachment.checkpoint(through: seq)
     }
 
-    /// Tells the broker to keep everything up to `position()`: the handshake. Call it once
-    /// the handshake is through. It does nothing on a transport that attached: that
-    /// session's handshake was pinned by the host that launched it.
+    /// Tells the broker to keep everything up to `seq` for good: the handshake. The driver
+    /// decides where that ends, on a launch and after an attach alike. A number beyond
+    /// `position()` is cut down to it, a pin only grows, and the highest one is sent again
+    /// after a reconnect.
+    public func pin(through seq: Int64) async {
+        await attachment.pin(through: seq)
+    }
+
+    /// `pin(through: position())`: for a driver that calls it the moment its handshake is read.
     public func pinHandshake() async {
-        await attachment.pinHandshake()
+        await attachment.pin(through: .max)
     }
 
     /// Closes the socket. The broker and the agent run on; the stream ends without `exited`.

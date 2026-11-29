@@ -87,6 +87,8 @@ final class FakeBroker: Sendable {
         var welcome: BrokerWelcome?
         var holdsReplay = false
         var dropsAfterWelcome = false
+        var holdsWelcome = false
+        var heldHello: (hello: HostToBroker, afterSeq: Int64?, connection: Connection)?
     }
 
     private let state = Mutex(State())
@@ -137,6 +139,18 @@ final class FakeBroker: Sendable {
     /// Every hello gets this instead of a welcome.
     func answerFirst(_ message: BrokerToHost?) { state.withLock { $0.firstAnswer = message } }
     func setWelcome(_ welcome: BrokerWelcome?) { state.withLock { $0.welcome = welcome } }
+    /// The next hello is answered only with `releaseWelcome()`.
+    func holdWelcome() { state.withLock { $0.holdsWelcome = true } }
+
+    func releaseWelcome() {
+        let held = state.withLock { state in
+            state.holdsWelcome = false
+            defer { state.heldHello = nil }
+            return state.heldHello
+        }
+        if let held { hello(held.hello, afterSeq: held.afterSeq, on: held.connection, records: false) }
+    }
+
     /// Every hello gets its welcome, and then the connection ends.
     func dropAfterEveryWelcome() { state.withLock { $0.dropsAfterWelcome = true } }
     /// A hello gets its welcome, and the replay only with `releaseReplay()`.
@@ -222,13 +236,17 @@ final class FakeBroker: Sendable {
         }
     }
 
-    private func hello(_ hello: HostToBroker, afterSeq: Int64?, on connection: Connection) {
+    private func hello(_ hello: HostToBroker, afterSeq: Int64?, on connection: Connection, records: Bool = true) {
         enum Answer {
             case nothing, close, refuse(BrokerToHost), attached
         }
         let welcome = welcome
         let answer: Answer = state.withLock { state in
-            state.hellos.append(hello)
+            if records { state.hellos.append(hello) }
+            if state.holdsWelcome {
+                state.heldHello = (hello, afterSeq, connection)
+                return .nothing
+            }
             if state.silentHellos > 0 {
                 state.silentHellos -= 1
                 return .nothing

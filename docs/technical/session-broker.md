@@ -29,7 +29,9 @@ agent's line. The only thing it looks at is whether a line starts with a given p
 | `Sources/MCHost/Broker/BrokerLog.swift` | `BrokerLog` |
 | `Sources/octopod-agentd/main.swift` | the executable: ignores `SIGPIPE`, calls `BrokerMain.run` |
 | `Sources/MCHost/Broker/Client/BrokerTransport.swift` | `BrokerTransport`, its `Mode` and `Limits` |
-| `Sources/MCHost/Broker/Client/BrokerAttachment.swift` | `BrokerAttachment`: the actor behind one transport |
+| `Sources/MCHost/Broker/Client/BrokerAttachment.swift` | `BrokerAttachment`: the actor behind one transport (connection, replay, stream, the end) |
+| `Sources/MCHost/Broker/Client/BrokerAttachment+Requests.swift` | its requests: writes, `closeInput`, `pin`, `checkpoint`, `stop` |
+| `Sources/MCHost/Drive/DurableTransport.swift` | `DurableTransport`: what a driver may ask of a transport behind a broker |
 | `Sources/MCHost/Broker/Client/BrokerConnection.swift` | `BrokerLink`, `BrokerConnect`, `BrokerConnectFailure`, `BrokerFailure`, `BrokerDeadline` |
 | `Sources/MCHost/Broker/Client/BrokerLauncher.swift` | `BrokerLauncher`, `BrokerLaunchRequest`, `BrokerLaunchFailure` |
 | `Sources/MCHost/Broker/Client/BrokerInstall.swift` | `BrokerLauncher.install`, `removeUnusedBinaries`, `buildName` |
@@ -553,7 +555,8 @@ Before anything is started:
   bytes or more) of an environment variable whose name has the word `KEY`, `TOKEN`, `SECRET`,
   `PASSWORD` or `CREDENTIAL` between its underscores, or when it is `NAME=…` for such a name
   that the environment scrub strips (`ANTHROPIC_API_KEY=…`);
-- the build must be installed as a regular, executable file of this user (`notInstalled`).
+- the build must be installed as a regular, executable file of this user that nobody else
+  may write, in a `bin` folder only this user can enter (`notInstalled`).
 
 What the program is given:
 
@@ -573,15 +576,19 @@ wait ends after `timeout` (15 s) on the injected `BrokerClock`; the program is t
 | `.status(70)` | the agent could not be started |
 | `.status(69)` | the copy said nothing within 10 s; it may still come up, and a later scan finds it |
 | `.status(71)`, `.status(64)` | the copy could not be started; the arguments were refused |
+| `.status(74)` | never from a launcher: it is a broker's own last status |
 | `.status(128 + n)` | signal `n` ended the launcher |
 | `.launcher(…)` | the program could not be run |
 | `.timedOut` | the launcher did not return in time |
 
 ### `BrokerTransport`
 
-`BrokerTransport` is an `AgentTransport` and a `ReplayingTransport`, so a driver's protocol
-code does not change. `BrokerAttachment` is the actor behind it. One task reads the
-connection; every other method is a call into the actor.
+`BrokerTransport` is an `AgentTransport`, a `ReplayingTransport` and a `DurableTransport`
+(`Sources/MCHost/Drive/DurableTransport.swift`), so a driver's protocol code does not change,
+and a driver that knows it runs behind a broker can use `write(_:id:)`, `position()`,
+`failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps` and `degradation`.
+`BrokerAttachment` is the actor behind it. One task reads the connection; every other method
+is a call into the actor.
 
 `start()` returns at once. It throws `spawnFailed(EINVAL)` for a session id that is not a
 UUID or a data folder whose socket path does not fit, and `spawnFailed(EBUSY)` for a second
@@ -589,30 +596,53 @@ call. In the background it launches the broker (`.launch(BrokerArguments)`) or l
 one that runs (`.attach(sessionId:)`), then says `hello`. `replay()`, `identity()`, `write`,
 `stop` and `failure()` wait until that is decided.
 
-**Reaching the broker.** One try is: connect, `hello`, read the first answer.
+**The contract: what an end means.**
+
+- `exited` on the stream is the only proof that the agent has ended. It comes from the
+  broker, or, when the broker is gone, from its journal.
+- A stream that ends **without** `exited` says nothing about the agent. Either the host let
+  go (`detach()`), or `failure()` is set. The agent may run and hold the session.
+- With a failure set, the host scans (`BrokerScanner`), shows what it finds, and never
+  launches another agent for the session by itself.
+
+| `BrokerFailure` | Meaning | Stream ends with |
+|---|---|---|
+| `.gone` | nobody listens, and no process holds the session's folder | `exited`, from the journal |
+| `.notListening` | nobody listens, and a process still holds the folder | nothing |
+| `.busy` | another host was attached for all of `Limits.busyTimeout` | nothing |
+| `.unreachable` | no hello was answered on any try | nothing |
+| `.unsupported(protocols:)` | the broker speaks none of this build's versions | nothing |
+| `.invalid` | another user's peer, another session, another journal or agent after a reconnect, or more replay than a journal holds | nothing |
+| `.launch(…)` | the broker was not started, or its launcher did not say (timeout, 69) | nothing |
+| `.stopTimedOut` | a stop got no exit within its grace and `Limits.stopMargin` | nothing |
+
+**Reaching the broker.** One try is: connect, `hello`, read the first answer. Until the
+welcome, the new connection carries nothing but the hello. A request that is made meanwhile
+waits, and goes out after the welcome behind the requests before it.
 
 | First answer | What happens |
 |---|---|
 | `welcome` for this session in a supported version | attached |
-| `busy`, a close without an answer, a connect error other than the two below | tried again |
+| `busy` | asked again every `Limits.busyInterval` (500 ms) for at most `Limits.busyTimeout` (30 s), then `.busy` |
+| a close without an answer, a connect error other than the ones below | tried again |
 | no answer within `Limits.helloTimeout` (10 s) | the connection is closed, and it is tried again |
-| nobody listens (`ENOENT`, `ECONNREFUSED`) | `BrokerFailure.gone`, not tried again |
+| nobody listens (`ENOENT`, `ECONNREFUSED`), and a process holds the folder's lock | tried again; at the end `.notListening` |
+| nobody listens, and nothing holds the lock | `.gone`, not tried again |
 | `unsupported` | `.unsupported(protocols:)`, not tried again |
 | a peer of another user, a welcome for another session or version, anything else | `.invalid`, not tried again |
 
 The first try is made at once. Each further try waits the next step of `Limits.backoff`
 (50, 100, 200, 400, 800, 1 600 ms on the injected clock). After the last step the broker is
-given up: `.busy` when it still said so, else `.unreachable`. The count starts over only
-when the transport is live and a connection brought a message or lasted
-`Limits.stableAfter` (5 s). So a broker that welcomes and drops every time is given up too.
+given up. The count starts over only when the transport is live and a connection brought a
+message or lasted `Limits.stableAfter` (5 s). So a broker that welcomes and drops every time
+is given up too.
 
 `busy` right after a reconnect is normal: a broker says it until it has seen the old
-connection end.
+connection end. It has its own, longer wait for that reason.
 
-**A broker that cannot be reached** ends the stream with
-`exited(AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: ""))`.
-`failure()` says why. `.launch(.status(73))` is how a folder that already holds a journal
-reaches the host.
+**"Nobody listens" is not proof of death.** A broker that lost its socket file still owns
+its agent. So the transport asks `isLocked` (by default `BrokerScanner.isLocked`) whether a
+process holds `broker.lock`. Only when none does is the journal taken for the end.
 
 **Launch.** `replay()` is nil. Every record the broker sends, from the first, is a live event.
 
@@ -636,28 +666,33 @@ and drops reach `welcome.lastSeq`, or, when the agent has ended, with `exited`. 
 - `dropped {seq, bytes}` becomes `oversizedLine(bytes:)`, the event `SubprocessTransport`
   gives for a line it dropped. A driver fails what waited for that line. In a replay the
   same marks are in `TransportReplay.drops`.
-- A `gap` only moves the counter.
+- A `gap` is told on the `gaps` stream: first the replay's gaps, then every live one, cut
+  down to the numbers that were not seen before. `TransportEvent` has no word for a gap and
+  is unchanged. The stream keeps the newest 1 024 ranges for a reader that is behind.
 - The stream is pulled (`AsyncStream(unfolding:)`). A line counts as taken when the reader
   asked for it. `position()` is the number of the last record taken; after an attach it
   starts at the last number of the replay.
 - At most `Limits.maxQueuedLines` (1 024) lines or `maxQueuedBytes` (32 MiB) wait for the
-  reader. Then the socket is not read, and the broker stops reading the agent. An answer to
-  a write waits behind those lines, as it does in the broker.
+  reader. Then the socket is not read, and the broker stops reading the agent.
+- While a write waits for its answer or a stop for the exit, the bound is the hard one
+  (`hardQueuedLines` 16 384, `hardQueuedBytes` 128 MiB): the answer comes behind the agent's
+  lines, so the socket is read on past lines nobody has taken.
 - When the stream is dropped or its reader's task is cancelled, lines are read and thrown
   away. The connection stays, so writes, a stop and the exit still work.
 
 **Reconnecting.** A connection that ends without `exited` is not the agent's end. The
 transport connects again and names the last number it has as `afterSeq`. The welcome must
 then be for the same journal (`lastSeq` not below that number) and the same agent, or the
-session is lost with `.invalid`. Writes that still wait for their answer, a `closeInput`
-and a `stop` are sent again after the welcome, in the order they were made.
+session is lost with `.invalid`. After the welcome these are sent again, in this order: the
+highest pin, the highest checkpoint, the writes that still wait for their answer (oldest
+first), `closeInput`, and a `stop`.
 
-**A broker that is gone.** When nobody listens any more, the transport reads the session's
-folder with `JournalReader` (off the actor). The records after the last one seen are
-delivered as the broker would have sent them. The stream then ends with the journal's exit,
-or with a crash when the journal has none: a journal without an exit is not final (broker
-status 74, or a broker that was killed). For an attach that never got a welcome, the
-journal is the replay.
+**A broker that is gone.** When nobody listens and nothing holds the folder, the transport
+reads the session's folder with `JournalReader`, in a detached task, off the actor. The
+records after the last one seen are delivered as the broker would have sent them. The
+stream then ends with the journal's exit, or with a crash when the journal has none: a
+journal without an exit is not final (broker status 74, or a broker that was killed). For
+an attach that never got a welcome, the journal is the replay.
 
 **The end.** `exited` from the broker ends the stream with that `AgentExit`. Its `lost` is
 passed on unchanged: above 0, the agent's last lines are incomplete, and whoever shows the
@@ -694,19 +729,24 @@ known: the broker may have journaled the line. The caller repeats it with the sa
 
 - `closeInput()` sends `closeInput` once.
 - `stop(grace:)` sends `stop {graceMs}` (0 to 600 000) and returns the exit. A second stop
-  is sent only with a shorter grace. During a stop the reader's queue has no bound, so the
-  exit is read past lines nobody has taken. When no exit comes within the grace and
-  `Limits.stopMargin` (10 s), the connection is given up and the result is a crash: the
-  agent may still run, and the next scan finds it.
+  is sent only with a shorter grace. When no exit comes within the grace and
+  `Limits.stopMargin` (10 s), the connection is given up with `.stopTimedOut`. The value
+  returned then says "crashed" only because one must be returned; the stream has no
+  `exited`. A transport that was never attached returns the same value.
 - `checkpoint(through:)` sends `checkpoint {seq}`. A number above `position()` is cut down
-  to it, so nothing the reader has not taken is given up.
-- `pinHandshake()` sends `pin {seq: position()}`. It does nothing on a transport that
-  attached.
+  to it, so nothing the reader has not taken is given up. It only moves forwards.
+- `pin(through:)` sends `pin {seq}`, cut down to `position()` the same way. **The driver
+  owns the pin:** it knows where its handshake ends, on a launch and after an attach alike.
+  A pin only grows. `pinHandshake()` is `pin(through: position())`.
+- The highest pin and checkpoint are remembered. One that is asked for while the connection
+  is down goes out with the next one.
 - `detach()` closes the socket. The broker and the agent run on. The stream ends without
   `exited`, and waiting writes fail with `notRunning`.
 - `degradation` is a stream of the broker's own state: a `BrokerDegradation` when it
-  cannot journal and has stopped reading the agent, nil when it has recovered. Only the
-  newest value is kept. On `journalFull` the host should checkpoint at once.
+  cannot journal and has stopped reading the agent, nil when it has recovered. Every
+  welcome yields nil first, because a broker that recovered while the host was away says
+  nothing about it; one that is still degraded says so after its replay. Only the newest
+  value is kept. On `journalFull` the host should checkpoint at once.
 
 `BrokerLink` is one connection as messages; `BrokerLink.connect` is the real one, over
 `BrokerChannel.connect`, which refuses a peer of another user. A line that is too long or
@@ -717,7 +757,9 @@ fit the line limit is never sent in part: the connection is closed instead.
 
 `scan()` returns one `BrokerScan` per entry of `<data>/agents`, in the order of their names.
 Sockets (`*.sock`) and hidden files are not entries. It returns nothing when `agents` is not
-a private directory of this user. At most 1 024 entries are judged.
+a private directory of this user. At most 1 024 entries are judged; `report()` returns the
+same entries with `skipped`, the number that were left out. At most 8 sockets are probed at
+a time (`maxConcurrentProbes`).
 
 For each entry:
 
@@ -730,21 +772,34 @@ For each entry:
 
 | Probe | Result |
 |---|---|
-| `welcome` or `busy` | `live` |
-| connected, and no usable answer in time | `live`: something is there, and attaching will say what is wrong |
+| `welcome` for this session, or `busy` | `live` |
 | `unsupported` | `incompatible` |
-| nobody listens, and a process holds `broker.lock` | `incompatible`: a broker without a socket still owns its agent |
-| nobody listens, and nobody holds the lock | `dead` |
-| a peer of another user, or any other connect error | `invalid` |
+| nobody listens, and nobody holds `broker.lock` | `dead` |
+| nobody listens, and a process holds `broker.lock` | `unreachable` |
+| connected, and no usable answer in time; a connect error that says nothing | `unreachable` |
+| a `welcome` for another session; a peer of another user | `invalid` |
 
-`live` and `incompatible` need a `meta.json`; without one the entry is `invalid`. For a
-broker that answered, the file is read a second time, because a broker writes it while it
-starts.
+`live` and `incompatible` need a `meta.json`. For a broker that answered, the file is read a
+second time, because a broker writes it while it starts; without one the entry is
+`unreachable`.
 
 **Dead means certain.** An entry is `dead` only when connecting fails with `ENOENT` or
 `ECONNREFUSED` and no process holds the folder's lock (`BrokerScanner.isLocked`, a
 non-blocking shared `flock` that is released at once). A lock file that cannot be opened
 counts as held. So nothing is deleted or reaped on a guess.
+
+**`unreachable` is for the user.** Nothing is stopped, reaped or deleted for such an entry.
+A broker that holds its folder without a socket still owns its agent; the host shows the
+session as unreachable, and a later scan may find it live or dead.
+
+**Scanning and launching do not overlap.** A broker takes its folder's lock before it binds
+its socket, and writes `meta.json` after. A session that is starting is therefore
+`unreachable`, never `dead`. Still, the host scans before it launches anything and not
+while a launch of its own is under way: a probe attaches for a moment, and a launch that
+says hello at that moment is told `busy`.
+
+`scan()` is not isolated to an actor, so the journals it reads from disk are never read on
+the engine's actor.
 
 A `dead` entry carries the journal read from disk (`JournalReader.read`, nil when the folder
 holds none) and `agentAlive`: the agent's `ProcessIdentity` from `meta.json` when a process

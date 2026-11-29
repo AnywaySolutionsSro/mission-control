@@ -84,7 +84,8 @@ Each of these is true of the code today. A change that breaks one is a security 
 - Every process has a deadline and an output cap (`SystemProcessRunner`).
 - `mc-relay` compares the client's text. It never executes it.
 - A broker gets the agent's environment as its own environment, scrubbed (`AgentEnvironment.scrubbed`), never as arguments. `BrokerLauncher.launch` refuses agent arguments that hold a credential.
-- A session's folder is called dead, and so may be deleted and its agent reaped, only when nobody listens on its socket and no process holds its lock (`BrokerScanner`). What a `meta.json` or a journal says is never run.
+- A session's folder is called dead, and so may be deleted and its agent reaped, only when nobody listens on its socket and no process holds its lock (`BrokerScanner`, and the same test in `BrokerTransport`). What cannot be judged is `unreachable` and is shown to the user; nothing is stopped for it. What a `meta.json` or a journal says is never run.
+- A `BrokerTransport` stream that ends without `exited` says nothing about the agent. The host never starts a second agent for that session by itself.
 
 ### Files
 

@@ -229,8 +229,10 @@ import Testing
         f.clock.advance(by: .seconds(14))
         #expect(f.clock.sleepers == 1)
         f.clock.advance(by: .seconds(1))
+        // A stop must return an exit, but none was seen: the stream says none, and the failure says why.
         #expect(await stop.value == Self.crashed)
-        #expect(await events.rest() == [.exited(Self.crashed)])
+        #expect(await events.rest() == [])
+        #expect(await transport.failure() == .stopTimedOut)
         #expect(!f.fake.hasHost)
         // Nothing was started or detached: there is nothing to stop.
         #expect(await f.transport(.attach(sessionId: F.id)).stop(grace: .seconds(1)) == Self.crashed)
@@ -283,9 +285,19 @@ import Testing
         await transport.checkpoint(through: 0)
         await transport.checkpoint(through: -5)
         await transport.checkpoint(through: Int64.min)
-        // The handshake of a session that was attached to was pinned by its first host.
-        await transport.pinHandshake()
+        // A checkpoint only moves forwards.
+        await transport.checkpoint(through: 1)
         #expect(f.fake.received.count == before)
+        // The driver says where its handshake ends, after an attach too. A pin only grows.
+        await transport.pin(through: 2)
+        #expect(f.fake.received.last == .pin(seq: 2))
+        await transport.pin(through: 1)
+        await transport.pin(through: -1)
+        #expect(f.fake.received.count == before + 1)
+        await transport.pin(through: 99)
+        #expect(f.fake.received.last == .pin(seq: 3))
+        await transport.pinHandshake()
+        #expect(f.fake.received.count == before + 2)
         #expect(await events.next() == .line(Data("not taken yet".utf8)))
         await transport.checkpoint(through: 99)
         #expect(f.fake.received.last == .checkpoint(seq: 4))
@@ -307,6 +319,27 @@ import Testing
         #expect(f.fake.received.last == .pin(seq: 2))
     }
 
+    @Test func thePinAndTheCheckpointAreSaidAgainAfterAReconnect() async throws {
+        let f = try F(records: (1...3).map { FakeBroker.rec(Int64($0), .agentToHost, "line \($0)") })
+        defer { f.cleanUp() }
+        let (transport, _) = try await f.attached()
+        await transport.pin(through: 1)
+        await transport.checkpoint(through: 2)
+        // The broker may have missed both: the highest of each goes out again, the pin first.
+        f.fake.dropConnection()
+        #expect(await eventually { f.fake.received.suffix(2) == [.pin(seq: 1), .checkpoint(seq: 2)] && f.fake.hellos.count == 2 })
+        // One that is asked for while the connection is down goes out with the next one.
+        f.fake.failConnects([.failed(errno: EMFILE)])
+        f.fake.dropConnection()
+        #expect(await f.clock.waitForSleepers())
+        await transport.checkpoint(through: 3)
+        #expect(f.fake.received.last == .checkpoint(seq: 2))
+        let fake = f.fake
+        #expect(await f.clock.driving(by: .milliseconds(100)) {
+            await eventually { fake.received.suffix(2) == [.pin(seq: 1), .checkpoint(seq: 3)] && fake.hellos.count == 3 }
+        })
+    }
+
     // MARK: The broker's state
 
     @Test func theBrokersTroubleAndItsEndAreSaidOnTheirOwnStream() async throws {
@@ -314,12 +347,19 @@ import Testing
         defer { f.cleanUp() }
         let (transport, _) = try await f.attached()
         var states = transport.degradation.makeAsyncIterator()
+        // A welcome means "not degraded" until the broker says otherwise.
+        #expect(await states.next() == .some(nil))
         f.fake.tell(.degraded(reason: .diskFull))
         #expect(await states.next() == .some(.diskFull))
         f.fake.tell(.recovered)
         #expect(await states.next() == .some(nil))
         f.fake.tell(.degraded(reason: .journalFull))
         #expect(await states.next() == .some(.journalFull))
+        // The connection breaks while the broker is degraded. It has recovered meanwhile and
+        // says nothing after the reconnect: the old state must not stand.
+        f.fake.dropConnection()
+        #expect(await states.next() == .some(nil))
+        #expect(f.fake.hellos.count == 2)
         await transport.detach()
         #expect(await states.next() == nil)
     }

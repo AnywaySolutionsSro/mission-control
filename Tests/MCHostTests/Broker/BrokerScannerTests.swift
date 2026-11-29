@@ -102,7 +102,7 @@ final class ScanFixture: Sendable {
 
 extension BrokerScan {
     enum Kind: Equatable {
-        case live, dead, incompatible, invalid
+        case live, dead, incompatible, unreachable, invalid
     }
 
     var kind: Kind {
@@ -110,6 +110,7 @@ extension BrokerScan {
         case .live: .live
         case .dead: .dead
         case .incompatible: .incompatible
+        case .unreachable: .unreachable
         case .invalid: .invalid
         }
     }
@@ -131,6 +132,8 @@ extension BrokerScan {
             TransportSpec(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["600"], environment: [:], workingDirectory: URL(fileURLWithPath: "/")))
         _ = try orphan.start()
         let agent = try #require(await orphan.identity())
+        // Whatever this test finds, the process it started does not outlive it.
+        defer { kill(agent.pid, SIGKILL) }
         let gone = ProcessIdentity(pid: agent.pid, pgid: agent.pgid, startedAt: agent.startedAt.addingTimeInterval(-3_600))
 
         let live = try f.makeSession(F.live, agent: FakeBroker.agent, lines: ["a"])
@@ -159,7 +162,6 @@ extension BrokerScan {
         #expect(!broker.hasHost)
         // Only folders named like a session were ever probed.
         #expect(f.asked.count == 4)
-        #expect(await orphan.stop(grace: .zero).reason == .requested)
     }
 
     @Test func scanningNeverFollowsLinksOutOfTheDataFolder() async throws {
@@ -204,23 +206,26 @@ extension BrokerScan {
         // Another host is attached: the broker is there.
         let busy = try f.makeSession(F.live)
         try f.serve(F.live).answerBusy(times: 1)
-        // It answers for another session, or closes without a word: something is there, and it is not dead.
-        let confused = try f.makeSession(F.finished)
-        try f.serve(F.finished).setWelcome(f.serve(F.live).welcome)
+        // What answers on this socket answers for another session: not this session's broker.
+        try f.makeSession(F.finished)
+        let stranger = try f.serve(F.live).welcome
+        try f.serve(F.finished).setWelcome(stranger)
+        try f.serve(F.live).answerBusy(times: 1)
+        // It closes without a word: something is there, and nothing is known about it.
         let silent = try f.makeSession(F.orphaned)
         try f.serve(F.orphaned).closeSilently(times: 1)
-        // The socket is gone, and a broker still holds the folder's lock.
+        // The socket is gone, and a process still holds the folder's lock. Nobody stops it by itself.
         let held = try f.makeSession(F.old)
         let lock = try HostLock.acquire(at: f.folder(F.old).appendingPathComponent(BrokerMain.lockName))
+        defer { withExtendedLifetime(lock) {} }
         // Nothing but an empty folder: a broker that died before it wrote anything.
         try f.makeFolder(F.other)
 
         let found = await f.scanner().scan()
         #expect(found == [
-            .live(sessionId: F.live, meta: busy), .live(sessionId: F.finished, meta: confused), .live(sessionId: F.orphaned, meta: silent),
-            .incompatible(sessionId: F.old, meta: held), .dead(sessionId: F.other, meta: nil, replay: nil, agentAlive: nil),
+            .live(sessionId: F.live, meta: busy), .invalid(folder: F.finished), .unreachable(sessionId: F.orphaned, meta: silent),
+            .unreachable(sessionId: F.old, meta: held), .dead(sessionId: F.other, meta: nil, replay: nil, agentAlive: nil),
         ])
-        withExtendedLifetime(lock) {}
     }
 
     @Test func whatCannotBeJudgedIsNeverCalledDead() async throws {
@@ -235,10 +240,14 @@ extension BrokerScan {
         // The other end is not this user's, or connecting failed for a reason that says nothing.
         try f.makeSession(F.old)
         try f.failConnect(F.old, with: .rejected)
-        try f.makeSession(F.other)
+        let meta = try f.makeSession(F.other)
         try f.failConnect(F.other, with: .failed(errno: EACCES))
         let found = await f.scanner(isLocked: { $0.lastPathComponent == F.orphaned }).scan()
-        #expect(found == [F.live, F.finished, F.orphaned, F.old, F.other].map { .invalid(folder: $0) })
+        // Unknown is said as unknown: nothing here is deleted, reaped or stopped on a guess.
+        #expect(found == [
+            .unreachable(sessionId: F.live, meta: nil), .unreachable(sessionId: F.finished, meta: nil),
+            .unreachable(sessionId: F.orphaned, meta: nil), .invalid(folder: F.old), .unreachable(sessionId: F.other, meta: meta),
+        ])
     }
 
     @Test func aBrokerThatWritesItsMetaWhileItIsProbedIsLive() async throws {
@@ -271,8 +280,8 @@ extension BrokerScan {
         f.clock.advance(by: .seconds(4))
         #expect(f.clock.sleepers == 1)
         f.clock.advance(by: .seconds(1))
-        // It is there, so it is not dead; attaching to it will say what is wrong.
-        #expect(await scan.value == [.live(sessionId: F.live, meta: meta)])
+        // It is there, so it is not dead; and it said nothing, so it is not known to be live.
+        #expect(await scan.value == [.unreachable(sessionId: F.live, meta: meta)])
         #expect(await eventually { !broker.hasHost })
     }
 
@@ -280,10 +289,10 @@ extension BrokerScan {
         let f = try F()
         defer { f.cleanUp() }
         for index in 0..<(BrokerScanner.maxFolders + 6) { try f.makeFolder(String(format: "entry-%04d", index)) }
-        let found = await f.scanner().scan()
-        #expect(found.count == BrokerScanner.maxFolders)
-        #expect(found.first == .invalid(folder: "entry-0000"))
-        #expect(found.last == .invalid(folder: String(format: "entry-%04d", BrokerScanner.maxFolders - 1)))
+        let report = await f.scanner().report()
+        // The entries that were left out are counted, and the rest keep the order of their names.
+        #expect(report.skipped == 6)
+        #expect(report.entries == (0..<BrokerScanner.maxFolders).map { .invalid(folder: String(format: "entry-%04d", $0)) })
     }
 
     // MARK: The system

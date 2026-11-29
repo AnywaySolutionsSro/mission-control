@@ -67,6 +67,16 @@ actor BrokerAttachment {
         case failed(BrokerFailure)
     }
 
+    /// How a transport ends.
+    enum Ending {
+        /// The agent has exited: the stream ends with `exited`.
+        case exited(AgentExit)
+        /// The host let go. The agent runs on.
+        case detached
+        /// The broker was not reached, or was lost. What the agent does is not known.
+        case failed(BrokerFailure)
+    }
+
     static let crashed = AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "")
 
     let mode: BrokerTransport.Mode
@@ -79,12 +89,19 @@ actor BrokerAttachment {
     let clock: BrokerClock
     let limits: BrokerTransport.Limits
     let journal: @Sendable (URL) -> TransportReplay?
+    let isLocked: @Sendable (URL) -> Bool
     let degradation: AsyncStream<BrokerDegradation?>.Continuation
+    let gaps: AsyncStream<ClosedRange<Int64>>.Continuation
 
     /// `start()` was called. `run` begins a moment later, and whoever asks in between waits.
     private nonisolated let started = Mutex(false)
     var phase = Phase.idle
+    /// The connection of an attached transport. Requests go out on it.
     var link: BrokerLink?
+    /// A connection whose hello is not answered yet. Nothing but the hello is sent on it.
+    var greeting: BrokerLink?
+    /// When the broker first said `busy` in the row of tries that is under way.
+    var busySince: Duration?
     /// Counts connections, so a watchdog only ever closes the one it was set for.
     var generation = 0
     var watched: Int?
@@ -112,6 +129,9 @@ actor BrokerAttachment {
     var abandoned = false
 
     // Requests
+    /// The highest pin and checkpoint asked for. A broker that may have missed them gets them again.
+    var pinned: Int64 = 0
+    var checkpointed: Int64 = 0
     var pending: [UUID: PendingWrite] = [:]
     var pendingBytes = 0
     var writeCount: UInt64 = 0
@@ -123,7 +143,8 @@ actor BrokerAttachment {
     init(
         mode: BrokerTransport.Mode, sessionId: String, socket: URL, folder: URL, launcher: BrokerLauncher,
         connect: @escaping BrokerConnect, build: String, clock: BrokerClock, limits: BrokerTransport.Limits,
-        journal: @escaping @Sendable (URL) -> TransportReplay?, degradation: AsyncStream<BrokerDegradation?>.Continuation
+        journal: @escaping @Sendable (URL) -> TransportReplay?, isLocked: @escaping @Sendable (URL) -> Bool,
+        degradation: AsyncStream<BrokerDegradation?>.Continuation, gaps: AsyncStream<ClosedRange<Int64>>.Continuation
     ) {
         self.mode = mode
         self.sessionId = sessionId
@@ -135,7 +156,9 @@ actor BrokerAttachment {
         self.clock = clock
         self.limits = limits
         self.journal = journal
+        self.isLocked = isLocked
         self.degradation = degradation
+        self.gaps = gaps
     }
 
     // MARK: - The connection
@@ -179,8 +202,7 @@ actor BrokerAttachment {
         while tries <= limits.backoff.count {
             if tries > 0 { try? await clock.sleep(limits.backoff[tries - 1]) }
             tries += 1
-            guard phase != .ended else { return .failed(last) }
-            switch await attempt() {
+            switch await answered() {
             case .again(let failure): last = failure
             case let decided: return decided
             }
@@ -188,14 +210,31 @@ actor BrokerAttachment {
         return .failed(last)
     }
 
+    /// One try, repeated while the broker says `busy`: every `limits.busyInterval`, for at
+    /// most `limits.busyTimeout`. A broker says `busy` until it has seen its last host leave.
+    private func answered() async -> Attempt {
+        var attempt = await attempt()
+        while case .again(.busy) = attempt {
+            let since = busySince ?? clock.now()
+            busySince = since
+            guard clock.now() - since < limits.busyTimeout else { return .failed(.busy) }
+            try? await clock.sleep(limits.busyInterval)
+            attempt = await self.attempt()
+        }
+        busySince = nil
+        return attempt
+    }
+
     /// One connection and one hello.
     private func attempt() async -> Attempt {
+        guard phase != .ended else { return .failed(.unreachable) }
         let link: BrokerLink
         do {
             link = try await connect(socket)
         } catch {
             switch error {
-            case .gone: return .failed(.gone)
+            // Nobody listens. That is the broker's end only when nothing holds its folder.
+            case .gone: return isLocked(folder) ? .again(.notListening) : .failed(.gone)
             case .rejected: return .failed(.invalid)
             case .failed: return .again(.unreachable)
             }
@@ -205,13 +244,16 @@ actor BrokerAttachment {
             return .failed(.unreachable)
         }
         generation += 1
-        self.link = link
+        // Until the welcome, this is not the transport's connection: a request made
+        // meanwhile waits, and goes out after the ones before it (`resend`).
+        greeting = link
         watch(for: limits.helloTimeout)
         // A replay is asked for whole; a reconnect names what it already has.
         let after = collector == nil && phase == .live && lastSeq > 0 ? lastSeq : nil
         link.send(.hello(protocols: Array(BrokerProtocol.supported), build: build, afterSeq: after))
         let first = await link.next()
         unwatch()
+        greeting = nil
         guard phase != .ended else { return .failed(.unreachable) }
         return greeted(first, on: link)
     }
@@ -222,6 +264,9 @@ actor BrokerAttachment {
         case .welcome(let welcome)?:
             guard accepts(welcome) else { return refuse(link, .failed(.invalid)) }
             agent = welcome.agentRunning ? welcome.agent : nil
+            self.link = link
+            // A broker that is still degraded says so after its replay. One that is not says nothing.
+            degradation.yield(nil)
             if phase == .attaching, case .attach = mode {
                 collector = Collector(target: welcome.lastSeq, endsWithExit: !welcome.agentRunning)
                 watch(for: limits.replayTimeout)
@@ -240,7 +285,6 @@ actor BrokerAttachment {
 
     private func refuse(_ link: BrokerLink, _ attempt: Attempt) -> Attempt {
         link.close()
-        self.link = nil
         return attempt
     }
 
@@ -254,6 +298,9 @@ actor BrokerAttachment {
 
     /// What the broker may not have got before the connection broke, in the order it was sent.
     private func resend(on link: BrokerLink) {
+        // The pin goes first: a checkpoint must never reach a broker that lost the pin.
+        if pinned > 0 { link.send(.pin(seq: pinned)) }
+        if checkpointed > 0 { link.send(.checkpoint(seq: checkpointed)) }
         for (id, write) in pending.sorted(by: { $0.value.order < $1.value.order }) { link.send(.write(id: id, line: write.line)) }
         if inputClosed { link.send(.closeInput) }
         if let stopGraceMs { link.send(.stop(graceMs: stopGraceMs)) }
@@ -271,10 +318,8 @@ actor BrokerAttachment {
         }
         if phase == .live, progressed || clock.now() - since >= limits.stableAfter { tries = 0 }
         unwatch()
-        if self.link != nil {
-            link.close()
-            self.link = nil
-        }
+        link.close()
+        self.link = nil
     }
 
     /// Closes the connection of this moment unless `unwatch()` comes first. A broker that
@@ -300,6 +345,7 @@ actor BrokerAttachment {
     func expire(_ generation: Int) {
         guard watched == generation else { return }
         watched = nil
+        greeting?.close()
         link?.close()
     }
 
@@ -316,8 +362,8 @@ actor BrokerAttachment {
         case .degraded(let reason): degradation.yield(reason)
         case .recovered: degradation.yield(nil)
         case .exited(let exit, _):
-            if let collector { replayed = collector.replay(exit: exit) }
-            end(exit)
+            finishReplay(exit: exit)
+            end(.exited(exit))
         // A second answer to the hello means nothing, and a later build's message is not for this one.
         case .welcome, .busy, .unsupported, .pong, .unknown: break
         }
@@ -334,7 +380,10 @@ actor BrokerAttachment {
 
     private func note(_ gap: ClosedRange<Int64>) {
         if collect({ $0.add(gap) }) { return }
-        lastSeq = max(lastSeq, gap.upperBound)
+        guard gap.upperBound > lastSeq else { return }
+        // Only the part that is news: what was already seen is not missing.
+        gaps.yield(max(gap.lowerBound, lastSeq + 1)...gap.upperBound)
+        lastSeq = gap.upperBound
     }
 
     private func take(_ drop: JournalDrop) async {
@@ -363,8 +412,15 @@ actor BrokerAttachment {
 
     private func finishReplayIfComplete() {
         guard collector?.isComplete == true else { return }
-        replayed = collector?.replay(exit: nil)
+        finishReplay(exit: nil)
         becomeLive()
+    }
+
+    /// The replay is what was collected, and its gaps are told like live ones.
+    private func finishReplay(exit: AgentExit?) {
+        guard let collector else { return }
+        replayed = collector.replay(exit: exit)
+        collector.gaps.forEach { gaps.yield($0) }
     }
 
     /// The attach is through: from here on every record is live.
@@ -381,7 +437,7 @@ actor BrokerAttachment {
         resumeAttachWaiters()
     }
 
-    private func resumeAttachWaiters() {
+    func resumeAttachWaiters() {
         decided = true
         let waiters = attachWaiters
         attachWaiters = []
@@ -389,18 +445,20 @@ actor BrokerAttachment {
     }
 
     /// Returns once the launch or the attach is decided, either way.
-    private func attached() async {
+    func attached() async {
         guard !decided, phase == .attaching || phase == .idle && started.withLock({ $0 }) else { return }
         await withCheckedContinuation { attachWaiters.append($0) }
     }
 
     // MARK: - The end
 
-    /// The broker cannot be reached. When nobody listens, the journal on disk says how the
-    /// session went on: its lines are delivered, and its exit, or a crash when it has none.
+    /// The broker cannot be reached. Only when nobody listens and nothing holds its folder
+    /// is that the session's end: the journal on disk then says how it went on. Its lines
+    /// are delivered, and its exit, or a crash when it has none. Any other failure ends the
+    /// stream without an exit, because the agent may well run.
     private func vanished(_ failure: BrokerFailure) async {
+        guard failure == .gone else { return lose(failure) }
         self.failure = failure
-        guard failure == .gone else { return end(Self.crashed) }
         let (journal, folder) = (journal, folder)
         let disk = await Task.detached { journal(folder) }.value
         guard phase != .ended else { return }
@@ -416,8 +474,8 @@ actor BrokerAttachment {
             await handle(message)
             guard phase != .ended else { return }
         }
-        if let collector, disk != nil { replayed = collector.replay(exit: disk?.exit) }
-        end(disk?.exit ?? Self.crashed)
+        if disk != nil { finishReplay(exit: disk?.exit) }
+        end(.exited(disk?.exit ?? Self.crashed))
     }
 
     /// A journal as the broker would have sent it: records, gaps and drops by their numbers.
@@ -429,20 +487,22 @@ actor BrokerAttachment {
         return items.sorted { $0.seq < $1.seq }.map(\.message)
     }
 
-    /// The broker was never reached, or what it sent cannot be trusted.
-    private func lose(_ failure: BrokerFailure) {
-        self.failure = failure
-        end(Self.crashed)
+    /// The broker was not reached or was lost, or what it sent cannot be trusted.
+    func lose(_ failure: BrokerFailure) {
+        end(.failed(failure))
     }
 
-    /// Ends the transport, once: with the agent's exit, or with nil for a detach.
-    private func end(_ exit: AgentExit?) {
+    /// Ends the transport, once. Only an agent's exit puts `exited` on the stream.
+    func end(_ ending: Ending) {
         guard phase != .ended else { return }
         phase = .ended
-        self.exit = exit
+        if case .failed(let failure) = ending { self.failure = failure }
+        if case .exited(let exit) = ending { self.exit = exit }
         agent = nil
         collector = nil
         unwatch()
+        greeting?.close()
+        greeting = nil
         link?.close()
         link = nil
         if let exit { enqueue(.exited(exit), seq: lastSeq) }
@@ -455,27 +515,34 @@ actor BrokerAttachment {
         resumeAttachWaiters()
         makeRoom()
         degradation.finish()
+        gaps.finish()
     }
 
     func detach() {
-        end(nil)
+        end(.detached)
     }
 
     // MARK: - The stream
 
     /// Queues one event for the reader, waiting for room first. One event always fits an
-    /// empty queue. During a stop nothing waits: the exit must be read.
+    /// empty queue.
     private func deliver(_ event: TransportEvent, seq: Int64) async {
-        while !abandoned, phase != .ended, stopGraceMs == nil, isFull(adding: event) {
+        while !abandoned, phase != .ended, isFull(adding: event) {
             await withCheckedContinuation { roomWaiter = $0 }
         }
         guard phase != .ended else { return }
         enqueue(event, seq: seq)
     }
 
+    /// While a write waits for its answer or a stop for the exit, what they wait for sits
+    /// behind the agent's lines on the connection. The bound is then the hard one, so the
+    /// connection is read on past lines nobody has taken yet.
     private func isFull(adding event: TransportEvent) -> Bool {
         let waiting = queue.count - head
-        return waiting > 0 && (waiting >= limits.maxQueuedLines || queuedBytes + Self.size(of: event) > limits.maxQueuedBytes)
+        let relaxed = !pending.isEmpty || stopGraceMs != nil
+        let lines = relaxed ? limits.hardQueuedLines : limits.maxQueuedLines
+        let bytes = relaxed ? limits.hardQueuedBytes : limits.maxQueuedBytes
+        return waiting > 0 && (waiting >= lines || queuedBytes + Self.size(of: event) > bytes)
     }
 
     private func enqueue(_ event: TransportEvent, seq: Int64) {
@@ -489,7 +556,7 @@ actor BrokerAttachment {
         queuedBytes += Self.size(of: event)
     }
 
-    private func makeRoom() {
+    func makeRoom() {
         roomWaiter?.resume()
         roomWaiter = nil
     }
@@ -528,126 +595,5 @@ actor BrokerAttachment {
     private static func size(of event: TransportEvent) -> Int {
         guard case .line(let line) = event else { return 0 }
         return line.count
-    }
-
-    // MARK: - Requests
-
-    func replay() async -> TransportReplay? {
-        await attached()
-        return replayed
-    }
-
-    func identity() async -> ProcessIdentity? {
-        await attached()
-        return agent
-    }
-
-    func currentFailure() async -> BrokerFailure? {
-        await attached()
-        return failure
-    }
-
-    func position() -> Int64 {
-        takenSeq
-    }
-
-    /// Sends one line and waits for the broker's answer. Nil when the agent has taken it.
-    func write(_ line: Data, id: UUID) async -> TransportFailure? {
-        guard line.count <= limits.maxLineBytes else { return .lineTooLong(bytes: line.count) }
-        // The agent would read a line with a newline as two messages.
-        guard !line.contains(UInt8(ascii: "\n")) else { return .writeFailed(errno: EINVAL) }
-        await attached()
-        guard phase == .live else { return .notRunning }
-        guard pending[id] == nil else { return .writeFailed(errno: EALREADY) }
-        // One line always fits when nothing waits; beyond that both the count and the bytes are bounded.
-        guard pending.isEmpty || pending.count < limits.maxPendingWrites && pendingBytes + line.count <= limits.maxPendingWriteBytes else {
-            return .writeFailed(errno: EAGAIN)
-        }
-        pendingBytes += line.count
-        writeCount += 1
-        let timer = Task { [clock, limits] in
-            guard (try? await clock.sleep(limits.writeTimeout)) != nil else { return }
-            self.resolve(id, .writeFailed(errno: ETIMEDOUT))
-        }
-        return await withCheckedContinuation { continuation in
-            pending[id] = PendingWrite(order: writeCount, line: line, continuation: continuation, timer: timer)
-            // Without a connection it is sent after the reconnect.
-            link?.send(.write(id: id, line: line))
-        }
-    }
-
-    private func resolve(_ id: UUID, _ failure: TransportFailure?) {
-        guard let write = pending.removeValue(forKey: id) else { return }
-        pendingBytes -= write.line.count
-        write.timer.cancel()
-        write.continuation.resume(returning: failure)
-    }
-
-    private func refused(_ id: UUID, _ reason: String) {
-        guard let write = pending[id] else { return }
-        resolve(id, Self.failure(refusal: reason, bytes: write.line.count))
-    }
-
-    /// A broker's reason for refusing a write (`BrokerRefusal`), as the failure a driver
-    /// knows. A reason this build does not know is an I/O failure: never a success.
-    static func failure(refusal reason: String, bytes: Int) -> TransportFailure {
-        switch reason {
-        case BrokerRefusal.diskFull: .writeFailed(errno: ENOSPC)
-        case BrokerRefusal.journalFull: .writeFailed(errno: EDQUOT)
-        case BrokerRefusal.lineTooLarge: .lineTooLong(bytes: bytes)
-        case BrokerRefusal.invalidLine: .writeFailed(errno: EINVAL)
-        case BrokerRefusal.agentExited: .notRunning
-        case BrokerRefusal.inputClosed, BrokerRefusal.notDelivered: .writeFailed(errno: EPIPE)
-        case BrokerRefusal.agentNotReading: .writeFailed(errno: EAGAIN)
-        default: .writeFailed(errno: EIO)
-        }
-    }
-
-    func closeInput() async {
-        await attached()
-        guard phase == .live, !inputClosed else { return }
-        inputClosed = true
-        link?.send(.closeInput)
-    }
-
-    func checkpoint(through seq: Int64) {
-        let through = min(seq, takenSeq)
-        guard phase == .live, through > 0 else { return }
-        link?.send(.checkpoint(seq: through))
-    }
-
-    func pinHandshake() {
-        guard phase == .live, case .launch = mode, takenSeq > 0 else { return }
-        link?.send(.pin(seq: takenSeq))
-    }
-
-    /// Asks the broker to stop the agent, and waits for the exit: at most `grace` and
-    /// `limits.stopMargin`. After that the connection is given up.
-    func stop(grace: Duration) async -> AgentExit {
-        await attached()
-        if let exit { return exit }
-        guard phase == .live else { return Self.crashed }
-        let graceMs = Self.milliseconds(grace)
-        // A second stop counts with the broker only when its grace is shorter.
-        if stopGraceMs.map({ graceMs < $0 }) ?? true {
-            stopGraceMs = graceMs
-            link?.send(.stop(graceMs: graceMs))
-            makeRoom()
-        }
-        let timer = Task { [clock, limits] in
-            guard (try? await clock.sleep(.milliseconds(graceMs) + limits.stopMargin)) != nil else { return }
-            self.end(Self.crashed)
-        }
-        let exit = await withCheckedContinuation { stopWaiters.append($0) }
-        timer.cancel()
-        return exit
-    }
-
-    /// A grace as the wire carries it: whole milliseconds, 0 to `BrokerProtocol.maxGraceMs`.
-    static func milliseconds(_ grace: Duration) -> Int {
-        let (seconds, attoseconds) = grace.components
-        let limit = Int64(BrokerProtocol.maxGraceMs)
-        guard seconds < limit / 1_000 else { return Int(limit) }
-        return Int(max(max(seconds, -1) * 1_000 + attoseconds / 1_000_000_000_000_000, 0))
     }
 }

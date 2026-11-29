@@ -13,10 +13,11 @@ public enum BrokerLaunchFailure: Error, Equatable, Sendable {
     case notInstalled(String)
     /// The launcher program could not be run.
     case launcher(TransportFailure)
-    /// The launcher's exit status (`BrokerStatus`): 69 no word within its 10 s, 70 the agent
-    /// could not be started, 71 the copy could not be started, 73 the folder (it may
-    /// already hold a journal), the journal or the socket cannot be used, 75 another broker
-    /// has the session.
+    /// The launcher's exit status (`BrokerStatus`): 64 the arguments were refused, 69 no
+    /// word within its 10 s, 70 the agent could not be started, 71 the copy could not be
+    /// started, 73 the folder (it may already hold a journal), the journal or the socket
+    /// cannot be used, 75 another broker has the session; 128 + n when signal n ended the
+    /// launcher. 74 is a broker's own last status and never a launcher's.
     case status(Int32)
     /// The launcher did not return in time. Its copy may still come up: a scan finds it.
     case timedOut
@@ -103,10 +104,13 @@ public struct BrokerLauncher: Sendable {
         }
     }
 
-    /// A regular file of this user that it may execute. A link is not followed.
+    /// A regular file of this user that it may execute and nobody else may change, in a
+    /// folder only this user can enter. A link is not followed.
     static func isInstalled(_ path: String) -> Bool {
         var info = stat()
-        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() && access(path, X_OK) == 0
+        return SystemJournalFiles.isPrivateDirectory((path as NSString).deletingLastPathComponent)
+            && lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() && info.st_mode & 0o022 == 0
+            && access(path, X_OK) == 0
     }
 
     /// Whether an agent argument holds a credential: the value of a variable whose name

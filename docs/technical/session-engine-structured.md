@@ -25,6 +25,7 @@ two protocols.
 | File | Types |
 |---|---|
 | `AgentTransport.swift` | `AgentTransport` (protocol), `TransportSpec`, `TransportEvent`, `TransportFailure`, `AgentExit`, `ProcessIdentity` |
+| `DurableTransport.swift` | `DurableTransport` (protocol): idempotent writes, `position`, `failure`, pin, checkpoint, `gaps` and `degradation` of a transport behind a broker. See [session-broker.md](session-broker.md#brokertransport) |
 | `AgentSession.swift` | `AgentSession` (protocol), `AgentInput`, `SendReceipt`, `SessionSettingsChange` |
 | `AgentEvent.swift` | `AgentEvent`, `AgentReady`, `TurnEnd`, `SessionMetrics`, `AgentLimits`, `AgentNotice` |
 | `AgentApproval.swift` | `AgentRequestID`, `ApprovalRequest`, `ApprovalAnswer` |

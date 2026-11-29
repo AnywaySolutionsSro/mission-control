@@ -9,13 +9,27 @@ public enum BrokerScan: Equatable, Sendable {
     /// when the folder holds none), and `agentAlive` is the agent's process when it still
     /// runs: the same pid, group and start time that `meta.json` names.
     case dead(sessionId: String, meta: BrokerMeta?, replay: TransportReplay?, agentAlive: ProcessIdentity?)
-    /// A broker is there and cannot be used: it speaks none of this build's protocol
-    /// versions, or it holds the folder without listening. It is drained: stopped by the
-    /// identity in `meta`, then read as a dead one.
+    /// A broker answers and speaks none of this build's protocol versions. It is drained:
+    /// stopped by the identity in `meta`, then read as a dead one.
     case incompatible(sessionId: String, meta: BrokerMeta)
-    /// Not a session's folder, or one that cannot be trusted. Nothing in it was read
-    /// beyond `meta.json`. `folder` is a file name: untrusted text.
+    /// Something is there, or may be, and could not be talked to: a process holds the
+    /// folder without listening, a connection got no usable answer in time, connecting
+    /// failed for a reason that says nothing, or a broker answered before its `meta.json`
+    /// was written. Nothing is stopped, reaped or deleted for it: the host shows it to the
+    /// user, and a later scan may find it live or dead.
+    case unreachable(sessionId: String, meta: BrokerMeta?)
+    /// Not a session's folder, or one that cannot be trusted: its name, its mode, its
+    /// `meta.json`, or a peer that is another user's or answers for another session.
+    /// Nothing in it was read beyond `meta.json`. `folder` is a file name: untrusted text.
     case invalid(folder: String)
+}
+
+/// One scan: what was judged, and how many entries were left out.
+public struct BrokerScanReport: Equatable, Sendable {
+    /// One result per judged entry, in the order of their names.
+    public let entries: [BrokerScan]
+    /// Entries beyond `BrokerScanner.maxFolders`. They were not looked at.
+    public let skipped: Int
 }
 
 /// Sorts what is in `<data>/agents` at the host's start (spec §6a.2, start-up step 1).
@@ -25,12 +39,22 @@ public enum BrokerScan: Equatable, Sendable {
 ///   `meta.json` must name that same session. Nothing a file says is run.
 /// - **Dead means certain.** A session is `dead` only when connecting fails with "nobody
 ///   listens" and no process holds the folder's lock. Whatever else goes wrong, the entry
-///   is `live`, `incompatible` or `invalid`, and nobody deletes or reaps on a guess.
-/// - **Bounded.** One probe waits at most `probeTimeout` on the injected clock, and at most
-///   `maxFolders` entries are judged.
+///   is `live`, `incompatible`, `unreachable` or `invalid`, and nobody deletes or reaps on
+///   a guess.
+/// - **Bounded.** One probe waits at most `probeTimeout` on the injected clock, at most
+///   `maxConcurrentProbes` run at a time, and at most `maxFolders` entries are judged.
+/// - **Not during a launch.** A broker takes its folder's lock before it binds its socket
+///   and writes `meta.json` after, so a session that is starting is `unreachable`, never
+///   `dead`. Still, the host scans before it launches anything, and never while a launch
+///   of its own is under way: a scan's probe attaches for a moment, and a launch that
+///   says hello at that moment is told `busy`.
+/// - **Off the caller's actor.** `scan()` is not isolated: reading journals from disk
+///   never runs on the engine's actor.
 public struct BrokerScanner: Sendable {
     /// The most entries one scan judges, in the order of their names.
     public static let maxFolders = 1_024
+    /// The most sockets probed at a time.
+    public static let maxConcurrentProbes = 8
 
     let paths: BrokerPaths
     let connect: BrokerConnect
@@ -59,16 +83,31 @@ public struct BrokerScanner: Sendable {
 
     /// One result per entry of `<data>/agents`, in the order of their names. Sockets and
     /// hidden files are not entries. Nothing when the folder is not a private directory of
-    /// this user.
+    /// this user. Entries beyond `maxFolders` are left out; `report()` says how many.
     public func scan() async -> [BrokerScan] {
-        guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let names = try? SystemJournalFiles().list(paths.agents) else {
-            return []
+        await report().entries
+    }
+
+    /// The scan, with the number of entries that were left out.
+    public func report() async -> BrokerScanReport {
+        guard SystemJournalFiles.isPrivateDirectory(paths.agents.path), let listed = try? SystemJournalFiles().list(paths.agents) else {
+            return BrokerScanReport(entries: [], skipped: 0)
         }
+        let names = listed.filter { !$0.hasSuffix(".sock") && !$0.hasPrefix(".") }.sorted()
+        let judged = Array(names.prefix(Self.maxFolders))
         var found: [BrokerScan] = []
-        for name in names.filter({ !$0.hasSuffix(".sock") && !$0.hasPrefix(".") }).sorted().prefix(Self.maxFolders) {
-            found.append(await judge(name))
+        for start in stride(from: 0, to: judged.count, by: Self.maxConcurrentProbes) {
+            let batch = judged[start..<min(start + Self.maxConcurrentProbes, judged.count)]
+            found += await withTaskGroup(of: (Int, BrokerScan).self) { group in
+                for (index, name) in batch.enumerated() {
+                    group.addTask { (index, await judge(name)) }
+                }
+                var results: [(Int, BrokerScan)] = []
+                for await result in group { results.append(result) }
+                return results.sorted { $0.0 < $1.0 }.map(\.1)
+            }
         }
-        return found
+        return BrokerScanReport(entries: found, skipped: names.count - judged.count)
     }
 
     // MARK: One entry
@@ -83,11 +122,13 @@ public struct BrokerScanner: Sendable {
         /// A broker answered: with a welcome for this session, or `busy`.
         case answered
         case unsupported
-        /// Something accepted the connection and said nothing that can be used.
+        /// A welcome for another session.
+        case stranger
+        /// Nothing usable: no answer in time, a close, or a connect error that says nothing.
         case unclear
         case gone
-        /// The socket cannot be connected to, and that does not mean nobody listens.
-        case refused
+        /// The other end runs as another user, or the path cannot be a broker's socket.
+        case rejected
     }
 
     private func judge(_ name: String) async -> BrokerScan {
@@ -101,17 +142,19 @@ public struct BrokerScanner: Sendable {
         case .found(let found): meta = found
         }
         switch await probe(socket, sessionId: name) {
-        case .answered, .unclear:
-            // A broker writes its `meta.json` before its agent starts: read it again.
+        case .answered:
+            // A broker writes its `meta.json` while it starts: read it again.
             if meta == nil, case .found(let found) = Self.meta(in: folder, sessionId: name) { meta = found }
-            return meta.map { .live(sessionId: name, meta: $0) } ?? .invalid(folder: name)
+            return meta.map { .live(sessionId: name, meta: $0) } ?? .unreachable(sessionId: name, meta: nil)
         case .unsupported:
-            return meta.map { .incompatible(sessionId: name, meta: $0) } ?? .invalid(folder: name)
-        case .refused:
+            return meta.map { .incompatible(sessionId: name, meta: $0) } ?? .unreachable(sessionId: name, meta: nil)
+        case .unclear:
+            return .unreachable(sessionId: name, meta: meta)
+        case .stranger, .rejected:
             return .invalid(folder: name)
         case .gone:
-            // A broker that holds the folder without a socket still owns its agent.
-            if isLocked(folder) { return meta.map { .incompatible(sessionId: name, meta: $0) } ?? .invalid(folder: name) }
+            // A process that holds the folder without a socket still owns its agent.
+            if isLocked(folder) { return .unreachable(sessionId: name, meta: meta) }
             let agent = meta?.agent.flatMap { isRunning($0) ? $0 : nil }
             return .dead(sessionId: name, meta: meta, replay: JournalReader.read(directory: folder, limits: journal), agentAlive: agent)
         }
@@ -140,14 +183,18 @@ public struct BrokerScanner: Sendable {
         do {
             link = try await connect(socket)
         } catch {
-            return error == .gone ? .gone : .refused
+            switch error {
+            case .gone: return .gone
+            case .rejected: return .rejected
+            case .failed: return .unclear
+            }
         }
         defer { link.close() }
         link.send(.hello(protocols: Array(BrokerProtocol.supported), build: build, afterSeq: nil))
         // A probe that ran out of time ends its read by closing the connection.
         let first = await withTaskCancellationHandler(operation: link.next, onCancel: link.close)
         switch first {
-        case .welcome(let welcome)?: return welcome.sessionId == sessionId ? .answered : .unclear
+        case .welcome(let welcome)?: return welcome.sessionId == sessionId ? .answered : .stranger
         case .busy?: return .answered
         case .unsupported?: return .unsupported
         default: return .unclear

@@ -15,13 +15,21 @@ public enum BrokerConnectFailure: Error, Equatable, Sendable {
 }
 
 /// Why a `BrokerTransport` never reached its broker, or lost it.
+///
+/// Only `.gone` is an end of the session: the stream then ends with `exited`, from the
+/// journal. With every other failure the stream ends without one, because the agent may
+/// well run. The host then scans (`BrokerScanner`) and never starts another agent for the
+/// session by itself.
 public enum BrokerFailure: Error, Equatable, Sendable {
     /// The broker could not be started. `.status(73)` is a folder that already holds a
     /// journal or cannot be used; `.status(75)` is another broker on the session.
     case launch(BrokerLaunchFailure)
-    /// Nobody listens on the session's socket: the broker is gone.
+    /// Nobody listens on the session's socket and nothing holds its folder: the broker is gone.
     case gone
-    /// Another host is attached, and still was after every retry.
+    /// Nobody listens on the socket, and a process still holds the session's folder: a
+    /// broker that lost its socket, or one that is starting or ending.
+    case notListening
+    /// Another host is attached, and still was after `Limits.busyTimeout`.
     case busy
     /// The broker speaks none of this build's protocol versions; these are its own.
     case unsupported(protocols: [Int])
@@ -30,6 +38,8 @@ public enum BrokerFailure: Error, Equatable, Sendable {
     case invalid
     /// Something accepts connections and never answered a hello, on every retry.
     case unreachable
+    /// A stop got no exit within its grace and `Limits.stopMargin`.
+    case stopTimedOut
 }
 
 /// One connection between a host and a broker, as messages. Everything read from it is as
