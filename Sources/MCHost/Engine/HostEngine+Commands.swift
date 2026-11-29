@@ -17,6 +17,8 @@ extension HostEngine {
     static let terminalOnlyCommand = "This needs the agent's own terminal: use Open in terminal."
     static let slowDown = "slow down"
     static let maxSearchesPerSecond = 20
+    /// Clients whose searches are remembered before the quiet ones are forgotten.
+    static let maxSearchClients = 64
     static let maxQueryBytes = 256
     static let maxFileMatches = 200
     /// Folders one session may be given (each is one `--add-dir`).
@@ -99,8 +101,8 @@ extension HostEngine {
 
     private func export(_ session: SessionInfo) async throws(CommandFailure) -> CommandOutput {
         guard let timeline else { throw .host(Self.exportFailed) }
-        let record = try? store.launchRecord(sessionId: session.id)
-        let checkout = record?.workingDirectory ?? session.projectPath
+        // The folder the session works in: its worktree, when it has one.
+        let checkout = checkoutRoot(of: session).path
         let now = clock()
         let text = SessionExport.markdown(
             title: session.title ?? session.task ?? session.name, agent: session.agent,
@@ -215,6 +217,10 @@ extension HostEngine {
     /// Counts a search of `client` in the last second; false past the limit.
     private func admitSearch(by client: UUID) -> Bool {
         let now = clock()
+        // Clients that went quiet are forgotten, so the table stays small.
+        if compose.searches.count > Self.maxSearchClients {
+            compose.searches = compose.searches.filter { $0.value.contains { now.timeIntervalSince($0) < 1 } }
+        }
         let recent = (compose.searches[client] ?? []).filter { now.timeIntervalSince($0) < 1 }
         guard recent.count < Self.maxSearchesPerSecond else {
             compose.searches[client] = recent

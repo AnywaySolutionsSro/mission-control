@@ -126,10 +126,12 @@ import Testing
         let upload = h.paths.root.appendingPathComponent("attachments/\(id)/shot-0a1b2c3d.png").path
         let mentions = [
             Mention(kind: .image, name: "shot.png", path: upload), Mention(kind: .file, name: "a.swift", path: "src/a.swift"),
-            Mention(kind: .unknown, name: "x", path: nil),
+            Mention(kind: .agent, name: "planner", path: nil), Mention(kind: .unknown, name: "x", path: nil),
         ]
         _ = await send(h, id, "", mentions: mentions)
-        #expect(drivers.last?.calls.inputs.last?.mentions == Array(mentions.prefix(2)))
+        #expect(drivers.last?.calls.inputs.last?.mentions == Array(mentions.prefix(3)))
+        let long = Mention(kind: .file, name: "a", path: String(repeating: "a/", count: 2_100))
+        #expect(await send(h, id, "look", mentions: [long]) == [.error("invalid mention")])
         // Another session's upload, or one in a folder below, is not this session's.
         for path in [h.paths.root.appendingPathComponent("attachments/other/shot.png").path, upload + "/x", upload.replacingOccurrences(of: "shot", with: "../shot")] {
             #expect(await send(h, id, "look", mentions: [Mention(kind: .image, name: "s", path: path)]) == [.error("invalid mention")])
@@ -247,7 +249,10 @@ import Testing
             .inputState(sessionId: id, clientId: clientId, state: .dropped)
         ])
         // A message of another session is unknown here.
-        #expect(await h.engine.handle(.cancelInput(sessionId: id, clientId: UUID())).first != nil)
+        let other = try await h.start()
+        #expect(await h.engine.handle(.cancelInput(sessionId: other, clientId: clientId)) == [
+            .inputState(sessionId: other, clientId: clientId, state: .dropped)
+        ])
     }
 
     @Test func aDropRacingTheCancelWins() async throws {
@@ -302,5 +307,10 @@ import Testing
         state.note(ids.last!, .delivered)
         #expect(state.sent[ids.last!]?.state == .dropped)
         state.note(UUID(), .dropped)
+        // Without a word on a message, the caller's own answer stands.
+        #expect(state.state(of: UUID(), or: .queued) == .queued)
+        #expect(state.state(of: ids.last!, or: .queued) == .dropped)
+        #expect(state.settled(ids.last!) == .dropped)
+        #expect(state.settled(UUID()) == .delivered)
     }
 }

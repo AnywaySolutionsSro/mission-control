@@ -75,6 +75,18 @@ import Testing
         late.cancel()
     }
 
+    @Test func aNewClientGetsEveryLiveCatalogInOrder() async throws {
+        let (first, second) = (ComposeAgent(), ComposeAgent())
+        first.greeting = [.catalog(catalog([row("compact", .builtin)]))]
+        second.greeting = [.catalog(catalog([row("clear", .builtin)]))]
+        let (h, _) = try await composeHarness([first, second])
+        defer { h.cleanup() }
+        let ids = [try await h.start(), try await h.start()]
+        let late = await h.subscribe()
+        #expect(await late.waitFor { _ in late.catalogs.map(\.sessionId) == ids.sorted() })
+        late.cancel()
+    }
+
     @Test func serversBeforeTheCatalogAreKeptForIt() async throws {
         let agent = ComposeAgent()
         let servers = [McpServerInfo(name: "linear", state: .failed, toolCount: nil)]

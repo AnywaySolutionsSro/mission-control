@@ -179,3 +179,8 @@ extension HostEngine {
         compose.extraDirectories[sessionId] = folders
     }
 }
+
+extension HostEngine {
+    /// How many clients' searches the engine remembers.
+    var searchClientCount: Int { compose.searches.count }
+}

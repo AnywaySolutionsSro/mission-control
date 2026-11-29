@@ -77,9 +77,10 @@ extension HostEngine {
         // The agent took a message: its conversation exists from here on.
         keepConversation(of: session.id)
         if receipt == .startedTurn { _ = setStatus(of: session.id, to: .working) }
-        compose.note(input.clientId, receipt == .queued ? .queued : .delivered)
+        let reported: InputState = receipt == .queued ? .queued : .delivered
+        compose.note(input.clientId, reported)
         guard answering else { return [] }
-        let state = compose.sent[input.clientId]?.state ?? .delivered
+        let state = compose.state(of: input.clientId, or: reported)
         return [.inputState(sessionId: session.id, clientId: input.clientId, state: state)]
     }
 
@@ -158,8 +159,7 @@ extension HostEngine {
             return answer(.dropped)
         } catch {
             log("host: a message to session \(sessionId) could not be taken back (\(error.logWord))")
-            let now = compose.sent[clientId]?.state
-            return answer(now == .dropped ? .dropped : .delivered)
+            return answer(compose.settled(clientId))
         }
     }
 
@@ -167,8 +167,7 @@ extension HostEngine {
     func inputStateArrived(_ clientId: UUID, _ state: InputState, of sessionId: String) {
         guard let sent = compose.sent[clientId], sent.sessionId == sessionId else { return }
         compose.note(clientId, state)
-        guard let now = compose.sent[clientId]?.state else { return }
-        sent.client?.send(.inputState(sessionId: sessionId, clientId: clientId, state: now))
+        sent.client?.send(.inputState(sessionId: sessionId, clientId: clientId, state: compose.state(of: clientId, or: state)))
     }
 
     // MARK: Interrupting

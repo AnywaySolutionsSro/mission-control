@@ -60,6 +60,17 @@ struct ComposeState {
         sent[clientId] = entry
     }
 
+    /// What became of message `clientId`, or `fallback` when the engine has no word on it.
+    func state(of clientId: UUID, or fallback: InputState) -> InputState {
+        sent[clientId]?.state ?? fallback
+    }
+
+    /// The answer to taking back message `clientId` that the agent did not take back:
+    /// `dropped` when it was dropped meanwhile, else `delivered` (the agent has it).
+    func settled(_ clientId: UUID) -> InputState {
+        sent[clientId]?.state == .dropped ? .dropped : .delivered
+    }
+
     /// A removed session's state. Its tracked messages age out with the others.
     mutating func forget(sessionId: String) {
         catalogs[sessionId] = nil

@@ -80,7 +80,9 @@ enum SessionExport {
 
     /// Writes `text` as `<checkout>/.octopod/exports/<name>` and returns the path relative
     /// to the checkout.
-    static func write(_ text: String, name: String, checkout: String) -> Result<String, Failure> {
+    static func write(
+        _ text: String, name: String, checkout: String, bytes: (Int32, Data) -> Bool = SessionExport.writeAll
+    ) -> Result<String, Failure> {
         guard let root = TranscriptTailer.realPath(checkout) else { return .failure(.folder) }
         let base = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard base >= 0 else { return .failure(.folder) }
@@ -91,14 +93,20 @@ enum SessionExport {
         defer { close(exports) }
         let fd = openat(exports, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
         guard fd >= 0 else { return .failure(.write) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        do {
-            try handle.write(contentsOf: Data(text.utf8))
-            try handle.close()
-        } catch {
-            return .failure(.write)
-        }
+        defer { close(fd) }
+        guard bytes(fd, Data(text.utf8)) else { return .failure(.write) }
         return .success(folder + "/" + subfolder + "/" + name)
+    }
+
+    /// Writes all of `data` to `fd`; false when a write fails.
+    static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        var offset = 0
+        while offset < data.count {
+            let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + offset, $0.count - offset) }
+            guard written > 0 else { return false }
+            offset += written
+        }
+        return true
     }
 
     /// The folder `name` in `parent`, made when missing; never through a symlink.

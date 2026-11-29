@@ -250,5 +250,12 @@ import Testing
         #expect(await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: other).first != .error("slow down"))
         h.clock.advance(by: 1)
         #expect(await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: fast).first != .error("slow down"))
+        // Many clients: the quiet ones are forgotten.
+        for _ in 0...HostEngine.maxSearchClients {
+            _ = await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: ClientOutbox())
+        }
+        h.clock.advance(by: 2)
+        _ = await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: fast)
+        #expect(await h.engine.searchClientCount == 1)
     }
 }

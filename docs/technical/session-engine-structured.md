@@ -1729,7 +1729,7 @@ A message without a `clientId` (an older client) gets no `inputState`.
 - **Presence first.** `presenceStatement` (`HostEngine+Presence.swift`) asks the driver's own table, `ClaudeParity.needsPresence` or `CodexParity.needsPresence` (`HostEngine.commandNeedsPresence`), before anything runs. A laptop then needs a proof of `PresenceStatement.command(sessionId:command:)`, bound to the whole command. `CommandEngineTests.presenceIsCheckedBeforeEveryCommandRuns` fails if the check is removed.
 - **The asking client only.** The output is the reply: `commandOutput(sessionId:command:output:)`. No other client sees it.
 - **The host's own commands:**
-  - `export`: `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
+  - `export`: `SessionExport` renders the timeline (`TimelineService.items(of:)`) to Markdown, every string through `TextSanitizer`, cut at 4 MiB. It writes `<checkout>/.octopod/exports/<UTC date>-<first 8 of the id>.md`, making each folder with `mkdirat` and opening it with `O_NOFOLLOW`; the file is new (`O_EXCL`), written by `SessionExport.writeAll`. The checkout is the session's worktree when it has one (`checkoutRoot`). A symlink or a file on the way refuses it. The answer is `text("Exported to .octopod/exports/<name>.md")`.
   - `addDirectory` (Claude): the folder's real path must be an existing folder that is not `/`, `/Users`, `/Volumes`, `/private`, `/private/var`, `/var`, `/tmp`, `/opt`, the home folder or a parent of it, and not in or under `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`, `/usr`, `/etc`, `/private/etc`, `/dev` or `/cores`. Only between turns, at most 16 per session. The agent is stopped and started again on its conversation with `--add-dir` (`AgentLaunchSpec.extraDirectories`). The folders are kept in memory for the host's run.
   - `fork` (Codex): the driver's `thread/fork` answers `forked(conversationId:)`. The engine starts a new session that resumes that thread (`launchResumed`) and records its parent (`ComposeState.forkedFrom`). A thread another session holds is refused. Claude's fork at a message is not offered yet (spec §13): its driver answers `unsupported`.
 - Every other command is `AgentSession.perform` on the session's agent, started first when it has none.
@@ -1744,7 +1744,7 @@ A message without a `clientId` (an older client) gets no `inputState`.
 
 ### File search
 
-`searchFiles` asks `AgentSession.searchFiles` of the session's agent (started when it has none) and answers `fileMatches` with at most 200 matches. A query over 256 bytes or with control characters is refused. Each client may search 20 times in a rolling second; past that the answer is "slow down".
+`searchFiles` asks `AgentSession.searchFiles` of the session's agent (started when it has none) and answers `fileMatches` with at most 200 matches. A query over 256 bytes or with control characters is refused. Each client may search 20 times in a rolling second; past that the answer is "slow down". Past 64 clients, those that did not search in the last second are forgotten.
 
 ### Catalog
 

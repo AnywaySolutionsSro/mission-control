@@ -81,6 +81,18 @@ import Testing
         try FileManager.default.removeItem(at: base.appendingPathComponent(".octopod/exports"))
         #expect(SessionExport.write("x", name: "a.md", checkout: base.path) == .success(".octopod/exports/a.md"))
         #expect(SessionExport.write("x", name: "a.md", checkout: base.path) == .failure(.write))
+        #expect(SessionExport.write("x", name: "b.md", checkout: base.path, bytes: { _, _ in false }) == .failure(.write))
+        #expect(!SessionExport.writeAll(-1, Data("x".utf8)))
+        // A checkout that is a file, and one whose folders cannot be made.
+        let file = base.appendingPathComponent("file.txt")
+        try Data("x".utf8).write(to: file)
+        #expect(SessionExport.write("x", name: "a.md", checkout: file.path) == .failure(.folder))
+        let locked = base.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(SessionExport.write("x", name: "a.md", checkout: locked.path) == .failure(.folder))
+        #expect(SessionExport.writeAll(-1, Data()))
     }
 
     @Test func withoutATimelineThereIsNothingToExport() async throws {

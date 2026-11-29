@@ -63,6 +63,8 @@ import Testing
 
     @Test func aListedCatalogKeepsOnlySafeEntries() throws {
         #expect(ModelCatalog.listed([], agent: .claude) == nil)
+        let codex = try #require(ModelCatalog.listed([AgentModelOption(id: "gpt-7", label: "", efforts: ["high"], defaultEffort: nil)], agent: .codex))
+        #expect(!codex.acceptsClaudeIds && codex.efforts == ["high"])
         #expect(ModelCatalog.listed([AgentModelOption(id: "a b", label: "", efforts: [], defaultEffort: nil)], agent: .codex) == nil)
         let claude = try #require(ModelCatalog.listed([
             AgentModelOption(id: "opus", label: "Opus", efforts: ["low", "high"], defaultEffort: "-x"),
