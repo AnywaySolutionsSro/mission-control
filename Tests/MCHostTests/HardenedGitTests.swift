@@ -45,7 +45,8 @@ struct HardenedGitTests {
         #expect(try files(#""[^"\s]*/bin/git""#) == ["MCHost/Git/GitTools.swift"])
         #expect(try files(#"GitHardening\.(arguments|toolPrefix|pushArguments|sandboxed|sandbox)\b"#) == ["MCHost/Git/HardenedGit.swift"])
         #expect(try files(#"GitHardening\.env\b"#) == ["MCHost/Git/HardenedGit.swift", "MCHost/Git/GitInstall.swift"])
-        #expect(try files(#"GitHardening\.(options|configuration|prefix)\b"#).isEmpty)
+        #expect(try files(#"GitHardening\.(options|configuration)\b"#).isEmpty)
+        #expect(try files(#"GitHardening\.prefix\b"#) == ["MCHost/Git/GitInstall.swift"])
         #expect(try files(#"sandbox-exec"#) == ["MCHost/Git/GitHardening.swift"])
         // Nobody else hands a git executable, or a literal "git", to a process runner.
         #expect(try files(#"\.run\(\s*[^,\n]*\b[gG]it\b[^,\n]*,"#).subtracting(["MCHost/Git/HardenedGit.swift"]).isEmpty)
@@ -182,6 +183,7 @@ struct HardenedGitTests {
         ] {
             #expect(reading.contains(override), "\(override)")
         }
+        #expect(reading.contains("i18n.logOutputEncoding=UTF-8"))
         // An empty alternate-refs command only makes git complain: it is not overridden.
         #expect(!reading.contains { $0.hasPrefix("core.alternateRefsCommand") })
         #expect(GitHardening.environment.contains("GIT_NO_REPLACE_OBJECTS=1"))
@@ -258,14 +260,16 @@ struct HardenedGitTests {
             branch: "mc/a")
         #expect(local.contains("GIT_ALLOW_PROTOCOL=file"))
         let receiver = local[local.count - 3]
-        #expect(receiver == GitHardening.receivePack(local: true))
+        #expect(receiver == GitHardening.receivePack(git: Self.git, local: true))
+        #expect(GitHardening.receivePack(git: Self.git, local: false) == "--receive-pack=git-receive-pack")
         for setting in [
             "core.hooksPath=/dev/null", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse",
             "core.alternateRefsCommand=true", "gc.auto=0", "receive.autogc=false",
         ] {
             #expect(receiver.contains("-c " + setting + " "), "\(setting)")
         }
-        #expect(receiver.hasPrefix("--receive-pack=git -c ") && receiver.hasSuffix(" receive-pack"))
+        // The git the host runs, by its full path, quoted for the shell git hands it to.
+        #expect(receiver.hasPrefix("--receive-pack='/usr/bin/git' -c ") && receiver.hasSuffix(" receive-pack"))
         #expect(PushDestination.isLocal("/a/b.git") && PushDestination.isLocal("FILE:///a/b.git"))
         #expect(!PushDestination.isLocal("https://example.com/a.git") && !PushDestination.isLocal("git@example.com:a.git"))
     }
@@ -301,20 +305,31 @@ struct HardenedGitTests {
 
     @Test func theSandboxLetsGitStartOnlyItsOwnPrograms() {
         let install = GitInstall(
-            git: Self.git, version: .init(major: 2, minor: 54, patch: 0), programs: ["/usr/bin/git", "/dev/usr/bin/git"],
-            folders: ["/dev/usr/libexec/git-core"])
-        #expect(install.profile() == "(version 1)(allow default)(deny process-exec*)(allow process-exec* "
-            + "(literal \"/usr/bin/env\") (literal \"/usr/bin/git\") (literal \"/dev/usr/bin/git\") "
-            + "(subpath \"/dev/usr/libexec/git-core\"))")
-        #expect(install.profile(also: ["/bin/sh"]).contains("(literal \"/dev/usr/bin/git\") (literal \"/bin/sh\") (subpath"))
+            git: Self.git, binary: URL(fileURLWithPath: "/dev/usr/bin/git"), version: .init(major: 2, minor: 54, patch: 0),
+            programs: ["/dev/usr/bin/git", "/real/usr/bin/git"], folders: ["/dev/usr/libexec/git-core"])
+        let exec = "(version 1)(allow default)(deny process-exec*)(allow process-exec* "
+            + "(literal \"/usr/bin/env\") (literal \"/dev/usr/bin/git\") (literal \"/real/usr/bin/git\") "
+            + "(subpath \"/dev/usr/libexec/git-core\"))"
+        #expect(install.profile() == exec)
+        #expect(install.profile(also: ["/bin/sh"]).contains("(literal \"/real/usr/bin/git\") (literal \"/bin/sh\") (subpath"))
+        // A local push may also write nothing but the destination, the host's folder and /dev/null.
+        #expect(install.profile(writable: ["/srv/o.git", "/host/git-push"]) == exec
+            + "(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath \"/srv/o.git\") (subpath \"/host/git-push\"))")
+        #expect(install.profile(writable: []).hasSuffix("(deny file-write*)(allow file-write* (literal \"/dev/null\"))"))
         #expect(GitInstalls.path("/a/b c\n") == "/a/b c")
-        for bad in ["", "relative", "/a\"b", "/a\\b", "/a\nb\n", "/" + String(repeating: "x", count: GitInstalls.maxPathBytes)] {
+        for bad in ["", "relative", "/a\"b", "/a\\b", "/a'b", "/a\nb\n", "/" + String(repeating: "x", count: GitInstalls.maxPathBytes)] {
             #expect(GitInstalls.path(bad) == nil, "\(bad)")
         }
         // As given and as resolved, once each; what cannot be written into a profile is left out.
         #expect(GitInstalls.forms(of: ["/tmp", "/tmp", "/nowhere-mc", "/a\"b"]) == ["/tmp", "/private/tmp", "/nowhere-mc"])
+        #expect(PushDestination.localPath("/srv/o.git") == "/srv/o.git")
+        #expect(PushDestination.localPath("file:///srv/o.git") == "/srv/o.git")
+        #expect(PushDestination.localPath("FILE://localhost/srv/o.git") == "/srv/o.git")
+        #expect(PushDestination.localPath("file://") == "")
     }
 
+    /// Review round 2 (2): the host starts the real git, never the `/usr/bin/git` shim, which
+    /// cannot always find its git from inside the sandbox.
     @Test func aGitIsLookedAtOnceAndRefusedWhenItCannotBeUsed() async throws {
         func installs(_ answer: @escaping @Sendable ([String]) -> ProcessResult) -> (GitInstalls, RecordingRunner) {
             let runner = RecordingRunner(respond: answer)
@@ -325,38 +340,46 @@ struct HardenedGitTests {
             if args.contains("--exec-path") { return .ok("/opt/git/libexec/git-core\n") }
             return .ok("/dev/tools/usr/bin/git\n")
         }
-        // The system's git stands for the developer tools' own, which xcrun names.
+        // The system's git stands for the developer tools' own, which xcrun names: that one
+        // is asked, and that one is run. Each question is asked without the host's git variables.
         let (system, systemRunner) = installs(standard)
         let found = try await system.install(of: GitTools.systemGit)
         #expect(found.version == .init(major: 2, minor: 50, patch: 1))
-        #expect(found.programs == ["/usr/bin/git", "/dev/tools/usr/bin/git"] && found.folders == ["/opt/git/libexec/git-core"])
+        #expect(found.git == GitTools.systemGit && found.binary.path == "/dev/tools/usr/bin/git")
+        #expect(found.programs == ["/dev/tools/usr/bin/git"] && found.folders == ["/opt/git/libexec/git-core"])
+        let prefix = GitHardening.prefix(directory: "/")
+        #expect(prefix.contains("GIT_EXEC_PATH") && prefix.contains("GIT_DIR"))
         #expect(systemRunner.calls == [
-            ["-C", "/", "/usr/bin/git", "--version"], ["-C", "/", "/usr/bin/xcrun", "-f", "git"],
-            ["-C", "/", "/usr/bin/git", "--exec-path"],
+            prefix + ["/usr/bin/xcrun", "-f", "git"], prefix + ["/dev/tools/usr/bin/git", "--version"],
+            prefix + ["/dev/tools/usr/bin/git", "--exec-path"],
         ])
+        #expect(!found.profile().contains("\"/usr/bin/git\""))
         #expect(try await system.install(of: GitTools.systemGit) == found)
         #expect(systemRunner.calls.count == 3)
 
         // Any other git is its own binary.
         let (brew, brewRunner) = installs(standard)
-        #expect(try await brew.install(of: URL(fileURLWithPath: "/opt/mc-none/bin/git")).programs == ["/opt/mc-none/bin/git"])
+        let other = try await brew.install(of: URL(fileURLWithPath: "/opt/mc-none/bin/git"))
+        #expect(other.programs == ["/opt/mc-none/bin/git"] && other.binary.path == "/opt/mc-none/bin/git")
         #expect(brewRunner.calls.count == 2)
+        // One whose own path no profile can hold is not used.
+        await #expect(throws: GitToolError.gitMissing) { try await brew.install(of: URL(fileURLWithPath: "/opt/it's/git")) }
 
         // Too old, silent, failing, or naming a path no profile can hold: nothing is remembered.
         let (old, oldRunner) = installs { _ in .ok("git version 2.39.3\n") }
-        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: Self.git) }
-        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: other.git) }
+        await #expect(throws: GitToolError.gitTooOld) { try await old.install(of: other.git) }
         #expect(oldRunner.calls.count == 2)
         let (failing, _) = installs { _ in .fail() }
-        await #expect(throws: GitToolError.gitMissing) { try await failing.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitMissing) { try await failing.install(of: other.git) }
         let (binary, _) = installs { _ in ProcessResult(status: 0, stdout: Data([0xFF]), stderr: Data()) }
-        await #expect(throws: GitToolError.gitMissing) { try await binary.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitMissing) { try await binary.install(of: other.git) }
         let (noTools, _) = installs { args in args.contains("-f") ? .fail() : standard(args) }
         await #expect(throws: GitToolError.gitMissing) { try await noTools.install(of: GitTools.systemGit) }
         let (odd, _) = installs { args in args.contains("--exec-path") ? .ok("relative\n") : standard(args) }
-        await #expect(throws: GitToolError.gitMissing) { try await odd.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitMissing) { try await odd.install(of: other.git) }
         let throwing = GitInstalls(runner: FailingRunner())
-        await #expect(throws: GitToolError.gitMissing) { try await throwing.install(of: Self.git) }
+        await #expect(throws: GitToolError.gitMissing) { try await throwing.install(of: other.git) }
     }
 
     // MARK: - What the config names
@@ -493,8 +516,9 @@ struct HardenedGitTests {
         }
         #expect(try await broken.run(["status"], in: "/r") == .fail("fatal: bad config", status: 128))
         #expect(try await broken.tool(URL(fileURLWithPath: "/gh"), ["x"], environment: [], in: "/r").status == 128)
+        #expect(try await broken.invocation(["status"], in: "/r") == .stopped(.fail("fatal: bad config", status: 128)))
         #expect(brokenRunner.calls.map { GitPreflight.command($0) }
-            == [HardenedGit.discovery, HardenedGit.listing, HardenedGit.discovery, HardenedGit.listing])
+            == Array(repeating: [HardenedGit.discovery, HardenedGit.listing], count: 3).flatMap { $0 })
 
         // A listing that cannot be answered, and one that is too large to read.
         let (unsafe, _) = hardened { args in
@@ -542,14 +566,28 @@ struct HardenedGitTests {
         #expect(runner.executables.allSatisfy { $0 == GitHardening.sandbox.path })
         #expect(runner.calls.allSatisfy { $0[0] == "-p" && $0[1].contains("(deny process-exec*)") && $0[2] == GitHardening.env.path })
 
-        _ = try await git.tool(URL(fileURLWithPath: "/opt/gh"), ["pr", "view"], environment: ["A=b"], in: "/r")
+        _ = try await git.tool(URL(fileURLWithPath: "/opt/gh"), ["pr", "view"], environment: ["A=b"], programs: ["/usr/bin/security"], in: "/r")
         let tool = try #require(runner.calls.last)
         #expect(Array(tool.suffix(4)) == ["A=b", "/opt/gh", "pr", "view"])
         // The helper list is emptied, then the user's own come back.
         let emptied = try #require(tool.firstIndex { $0.hasSuffix("=credential.helper") })
         #expect(tool[emptied + 1].hasSuffix("=") && tool[emptied + 2].hasSuffix("=credential.helper") && tool[emptied + 3].hasSuffix("=store"))
         #expect(tool.contains { $0.hasSuffix("=filter.main.clean") })
-        #expect(runner.executables.last == GitHardening.env.path)
+        // Review round 2 (1): the tool runs in git's sandbox, which lets it start itself and
+        // the keychain's tool besides git; every git it starts inherits that sandbox.
+        #expect(runner.executables.last == GitHardening.sandbox.path)
+        #expect(tool[0] == "-p" && tool[1].contains("(literal \"/opt/gh\") (literal \"/usr/bin/security\")") && tool[2] == GitHardening.env.path)
+        #expect(!tool[1].contains("/bin/sh"))
+
+        // A prepared call for a streamed read is the sandboxed call `run` would make.
+        let prepared = try await git.invocation(["ls-files", "-v", "-z"], in: "/r")
+        guard case .ready(let call) = prepared else { Issue.record("not prepared"); return }
+        #expect(call.executable == GitHardening.sandbox && call.arguments[0] == "-p" && call.arguments[2] == GitHardening.env.path)
+        #expect(Array(call.arguments.suffix(3)) == ["ls-files", "-v", "-z"] && call.arguments.contains("--work-tree=/r"))
+        #expect(call.arguments.contains { $0.hasSuffix("=filter.main.clean") })
+        await #expect(throws: GitToolError.refused("not a git command the host runs")) { try await git.invocation(["gc"], in: "/r") }
+        await #expect(throws: GitToolError.invalidDirectory) { try await git.invocation(["status"], in: "r") }
+        await #expect(throws: GitToolError.gitMissing) { try await HardenedGit(runner: runner, git: nil).invocation(["status"], in: "/r") }
     }
 
     @Test func aPushAsksTheRepositoryOnlyForItsObjects() async throws {
@@ -561,11 +599,14 @@ struct HardenedGitTests {
         #expect(pushed.stdoutText == "pushed")
         #expect(runner.calls.prefix(4).map { GitPreflight.command($0) }.prefix(3) == [HardenedGit.discovery, HardenedGit.listing, HardenedGit.objects])
         let made = GitPreflight.command(runner.calls[3])
-        #expect(Array(made.prefix(4)) == ["init", "--quiet", "--bare", "--template="] && made[4].hasPrefix(scratch.path + "/push-"))
+        #expect(Array(made.prefix(5)) == ["init", "--quiet", "--bare", "--template=", "--object-format=sha1"])
+        #expect(made[5].hasPrefix(scratch.path + "/push-"))
         // Everything in the sandbox but the push to another machine.
         #expect(runner.executables == Array(repeating: GitHardening.sandbox.path, count: 4) + [GitHardening.env.path])
         let push = runner.calls[4]
-        #expect(Array(push.prefix(2)) == ["-C", made[4]] && push.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES=/r/.git/objects"))
+        #expect(Array(push.prefix(2)) == ["-C", made[5]] && push.contains("GIT_ALTERNATE_OBJECT_DIRECTORIES=/r/.git/objects"))
+        // The real git is started, never the shim that only finds it.
+        #expect(!runner.calls.contains { $0.contains("/usr/bin/git") })
         #expect(Array(push.suffix(2)) == ["https://example.com/o/r.git", Self.id + ":refs/heads/mc/a"])
         // The host's directory is gone again; its folder is the user's alone.
         #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
@@ -576,6 +617,9 @@ struct HardenedGitTests {
         #expect(runner.executables.last == GitHardening.sandbox.path)
         let local = try #require(runner.calls.last)
         #expect(local[1].contains("(literal \"/bin/sh\")") && !runner.calls[0][1].contains("/bin/sh"))
+        // It may write only the destination and the host's own folder.
+        #expect(local[1].contains("(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath \"/srv/o.git\") (subpath \"" + scratch.path + "\")"))
+        #expect(!runner.calls[0][1].contains("file-write"))
 
         // What is not a push the host makes asks git nothing.
         let before = runner.calls.count

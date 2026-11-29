@@ -17,7 +17,7 @@ struct GitCommandTests {
         let commit = "0123456789abcdef0123456789abcdef01234567"
         #expect(GitCommands.shownPush(destination: "https://example.com/o/r.git", branch: "mc/a", commit: commit)
             == ["push", "https://example.com/o/r.git", commit + ":refs/heads/mc/a"])
-        #expect(GitCommands.trackPushed(branch: "mc/a", commit: commit) == ["update-ref", "refs/remotes/origin/mc/a", commit])
+        #expect(GitCommands.trackPushed(branch: "mc/a", commit: commit) == ["update-ref", "--no-deref", "refs/remotes/origin/mc/a", commit])
         #expect(GitCommands.setUpstream(branch: "mc/a") == ["branch", "--set-upstream-to=origin/mc/a", "mc/a"])
         #expect(GitCommands.pushURL == ["remote", "get-url", "--push", "--all", "origin"])
         #expect(GitCommands.defaultBranch == ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
@@ -80,8 +80,8 @@ struct GitCommandTests {
             tools: GitTools(git: GitTools.systemGit, gh: URL(fileURLWithPath: "/opt/homebrew/bin/gh")))
         _ = try await git.git(["status"], in: "/repo dir")
         _ = try await git.gh(["auth", "status"], in: "/repo dir")
-        // git runs in the sandbox; gh, which reaches the network, through env alone.
-        #expect(runner.executables == Array(repeating: "/usr/bin/sandbox-exec", count: 5) + ["/usr/bin/env"])
+        // git and gh both run in the sandbox.
+        #expect(runner.executables == Array(repeating: "/usr/bin/sandbox-exec", count: 6))
         // Each asks git where the checkout is and what its config names, then runs.
         #expect(runner.calls.prefix(5).map { GitPreflight.command($0) } == [
             HardenedGit.discovery, HardenedGit.listing, ["status", "--ignore-submodules=dirty"],
@@ -92,11 +92,13 @@ struct GitCommandTests {
         #expect(Array(status[2...4]) == ["/usr/bin/env", "-C", "/repo dir"])
         #expect(Array(status.suffix(4)) == ["--git-dir=/repo dir/.git", "--work-tree=/repo dir", "status", "--ignore-submodules=dirty"])
         let gh = runner.calls[5]
-        #expect(Array(gh.prefix(2)) == ["-C", "/repo dir"])
+        #expect(gh[0] == "-p" && gh[1].contains("(literal \"/opt/homebrew/bin/gh\")") && gh[1].contains("(literal \"/usr/bin/security\")"))
+        #expect(Array(gh[2...4]) == ["/usr/bin/env", "-C", "/repo dir"])
         #expect(Array(gh.suffix(8)) == GitRunner.ghEnvironment + ["/opt/homebrew/bin/gh", "auth", "status"])
         #expect(gh.contains("GIT_DIR=/repo dir/.git") && gh.contains("GIT_WORK_TREE=/repo dir"))
-        // gh's own gits are the located git, first on its PATH.
-        #expect(gh.contains("PATH=/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin") && !gh.contains("/usr/bin/git"))
+        // gh's own gits are the git the host runs, first on its PATH; never the shim.
+        #expect(gh.contains { $0.hasPrefix("PATH=/") && $0.hasSuffix(":/usr/bin:/bin:/usr/sbin:/sbin") } && !gh.contains("/usr/bin/git"))
+        #expect(GitTools(git: nil, gh: nil).ghPrograms == ["/usr/bin/security"])
     }
 
     @Test func missingToolsAndRelativeDirectoriesRunNothing() async {

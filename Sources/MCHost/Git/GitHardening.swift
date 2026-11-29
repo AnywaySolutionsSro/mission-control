@@ -123,6 +123,8 @@ enum GitHardening {
         // `core.checkStat=minimal`) one of the same size with its mtime put back is not seen.
         "core.trustctime=true",
         "core.checkStat=default",
+        // What a commit says is read as UTF-8, whatever encoding the repository asks for.
+        "i18n.logOutputEncoding=UTF-8",
         // No file or blob of the repository renames an author.
         "mailmap.file=/dev/null",
         "mailmap.blob=",
@@ -267,8 +269,9 @@ enum GitHardening {
 
     /// The arguments of `env` before a tool that starts git itself (GitHub's `gh`): every git
     /// it starts in `checkout` inherits the overrides, the pins and `settings` from the
-    /// environment, and is the git the host located (first on `PATH`). Such a git still
-    /// chooses its own arguments and is not sandboxed: see `HardenedGit.tool`.
+    /// environment, and is the git the host runs (first on `PATH`). Such a git still
+    /// chooses its own arguments; the sandbox the tool runs in holds it too
+    /// (`HardenedGit.tool`).
     static func toolPrefix(git: URL, directory: String, checkout: Checkout, settings: [Setting]) -> [String] {
         let fixed = (overrides + ["core.sshCommand=ssh"]).map { override in
             let parts = override.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -288,11 +291,13 @@ enum GitHardening {
     /// git this host runs, in a repository the agent may have written: none of its hooks
     /// runs, it starts no maintenance, and it never touches a checked-out branch (which
     /// would write that repository's work tree through its own filters).
-    static func receivePack(local: Bool) -> String {
-        "--receive-pack=" + (local ? localReceivePack : "git-receive-pack")
+    /// `git` is the binary the host runs, by its full path (one `GitInstalls.path` accepted,
+    /// so it can stand between single quotes).
+    static func receivePack(git: URL, local: Bool) -> String {
+        "--receive-pack=" + (local ? "'" + git.path + "'" + localReceiveOptions : "git-receive-pack")
     }
 
-    static let localReceivePack = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.alternateRefsCommand=true"
+    static let localReceiveOptions = " -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.alternateRefsCommand=true"
         + " -c receive.denyCurrentBranch=refuse -c receive.denyDeleteCurrent=refuse"
         + " -c receive.autogc=false -c gc.auto=0 -c maintenance.auto=false receive-pack"
 
@@ -310,7 +315,7 @@ enum GitHardening {
         return prefix(directory: hostDirectory)
             + ["GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects, "GIT_ALLOW_PROTOCOL=" + (local ? "file" : "https:ssh")]
             + configuration([]) + [git.path] + options(for: "push", network: true) + ["--git-dir=" + hostDirectory]
-            + ["push", receivePack(local: local), url, commit + ":refs/heads/" + branch]
+            + ["push", receivePack(git: git, local: local), url, commit + ":refs/heads/" + branch]
     }
 }
 
@@ -338,6 +343,13 @@ enum PushDestination {
     /// Whether an acceptable destination is a repository on this Mac.
     static func isLocal(_ url: String) -> Bool {
         url.hasPrefix("/") || url.lowercased().hasPrefix("file://")
+    }
+
+    /// The folder of a destination on this Mac: the address without its `file://`.
+    static func localPath(_ url: String) -> String {
+        guard url.lowercased().hasPrefix("file://") else { return url }
+        let rest = url.dropFirst("file://".count)
+        return String(rest.drop { $0 != "/" })
     }
 
     /// The one destination among the lines git printed, or nil: a remote with several push

@@ -7,16 +7,22 @@ public struct GitTools: Sendable, Equatable {
     static let gitCandidates = [systemGit.path, "/opt/homebrew/bin/git", "/usr/local/bin/git"]
     static let ghCandidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
 
+    /// What gh may start besides itself and git: the keychain's tool, where its sign-in is.
+    public static let ghPrograms = ["/usr/bin/security"]
+
     public let git: URL?
     /// nil when GitHub's CLI is not installed: PRs and checks are then not shown.
     public let gh: URL?
+    /// The programs gh's sandbox lets it start, besides itself and git.
+    public let ghPrograms: [String]
 
     /// The tools of this Mac, found once: every part of the host runs the same git.
     public static let located = locate()
 
-    public init(git: URL?, gh: URL?) {
+    public init(git: URL?, gh: URL?, ghPrograms: [String] = GitTools.ghPrograms) {
         self.git = git
         self.gh = gh
+        self.ghPrograms = ghPrograms
     }
 
     /// The first executable candidate of each.
@@ -55,8 +61,6 @@ struct GitRunner: Sendable {
 
     let runner: any ProcessRunning
     let tools: GitTools
-    /// Runs the one listing that grows with the repository (`hidesNothing`); nil: `runner`.
-    var listing: (any ProcessRunning)?
 
     private var hardened: HardenedGit { HardenedGit(runner: runner, git: tools.git) }
 
@@ -67,14 +71,18 @@ struct GitRunner: Sendable {
 
     /// Whether the index of the checkout at `directory` hides no change: no entry is marked
     /// assume-unchanged or skip-worktree. git does not look at such a file, so `git status`
-    /// and `git worktree remove` take a checkout with edits in one for clean. False when
-    /// the index cannot be listed.
-    func hidesNothing(in directory: String) async -> Bool {
-        let lister = HardenedGit(runner: listing ?? runner, git: tools.git)
-        guard let listed = try? await lister.run(GitCommands.indexFlags, in: directory), listed.status == 0 else { return false }
-        return !listed.stdout.split(separator: 0).contains { entry in
-            entry.first.map { $0 == UInt8(ascii: "S") || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
-        }
+    /// and `git worktree remove` take a checkout with edits in one for clean.
+    ///
+    /// The listing can be as long as the repository is large, so it is not held: `scan`
+    /// (`HiddenChangeScan`) starts the hardened, sandboxed `git ls-files -v -z` that
+    /// `HardenedGit.invocation` prepared and reads it as a stream. False when the checkout
+    /// cannot be prepared or the scan cannot vouch for it.
+    func hidesNothing(
+        in directory: String,
+        scan: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
+    ) async -> Bool {
+        guard case .ready(let call)? = try? await hardened.invocation(GitCommands.indexFlags, in: directory) else { return false }
+        return await scan(call.executable, call.arguments)
     }
 
     /// See `HardenedGit.push`.
@@ -85,7 +93,7 @@ struct GitRunner: Sendable {
     /// See `HardenedGit.tool`.
     func gh(_ args: [String], in directory: String) async throws -> ProcessResult {
         guard let gh = tools.gh else { throw GitToolError.ghMissing }
-        return try await hardened.tool(gh, args, environment: Self.ghEnvironment, in: directory)
+        return try await hardened.tool(gh, args, environment: Self.ghEnvironment, programs: tools.ghPrograms, in: directory)
     }
 }
 

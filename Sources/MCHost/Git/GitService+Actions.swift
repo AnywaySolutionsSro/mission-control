@@ -31,6 +31,7 @@ extension GitService {
         "This is the default branch, which the app never publishes to: work on a branch (or start the session in a worktree)."
     static let noCommitRefusal = "This checkout has no commit to publish."
     static let pushURLRefusal = "origin has no push address the app will use (https, ssh or a local path)."
+    static let noUpstreamNote = "Its upstream could not be set: origin is not set up to fetch this branch."
     static let severalURLsRefusal = "origin has more than one push address: the app pushes to exactly one."
     static let repositoryRefusal = "gh could not name the repository the pull request would go to."
     static let movedRefusal = "New commits were made since the preview: preview it again."
@@ -204,8 +205,11 @@ extension GitService {
             // The push went to origin's address, not through its name: note what origin now
             // has, and let the branch follow it.
             _ = try? await writer.git(GitCommands.trackPushed(branch: branch, commit: publication.head), in: pending.directory)
-            _ = try? await writer.git(GitCommands.setUpstream(branch: branch), in: pending.directory)
-            return .success(result(pending, succeeded: true, message: "Pushed \(branch) to origin.", url: nil))
+            // git refuses an upstream that origin's fetch settings do not cover (a
+            // single-branch clone): the push stands, and the user is told.
+            let follows = (try? await writer.git(GitCommands.setUpstream(branch: branch), in: pending.directory))?.status == 0
+            let message = "Pushed \(branch) to origin." + (follows ? "" : " " + Self.noUpstreamNote)
+            return .success(result(pending, succeeded: true, message: message, url: nil))
         }
         return .success(result(
             pending, succeeded: true, message: "Draft pull request created.", url: GitHubParser.createdURL(ran.stdoutText)))

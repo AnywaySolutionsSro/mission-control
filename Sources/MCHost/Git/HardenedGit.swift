@@ -79,9 +79,35 @@ struct HardenedGit: Sendable {
             return result
         case .ready(let found):
             return try await sandboxed(install, GitHardening.arguments(
-                git: git, directory: directory, checkout: found.checkout,
+                git: install.binary, directory: directory, checkout: found.checkout,
                 settings: GitHardening.emptied(filters: found.facts.filters), command: shaped,
                 history: history, attributes: history.map { _ in found.facts.emptyTree }))
+        }
+    }
+
+    /// One prepared call: what to start, and with which arguments.
+    struct Invocation: Equatable, Sendable {
+        let executable: URL
+        let arguments: [String]
+    }
+
+    /// `command` prepared exactly as `run` would start it (checked, pinned, sandboxed, with
+    /// the filters emptied), for a caller that reads git's output as a stream instead of
+    /// holding it (`HiddenChangeScan`). The two questions before it are asked here.
+    func invocation(_ command: [String], in directory: String) async throws -> Step<Invocation> {
+        guard let git else { throw GitToolError.gitMissing }
+        guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
+        let shaped = try GitHardening.shaped(command)
+        let install = try await installs.install(of: git)
+        switch try await found(install, in: directory) {
+        case .stopped(let result):
+            return .stopped(result)
+        case .ready(let found):
+            let arguments = GitHardening.arguments(
+                git: install.binary, directory: directory, checkout: found.checkout,
+                settings: GitHardening.emptied(filters: found.facts.filters), command: shaped)
+            return .ready(Invocation(
+                executable: GitHardening.sandbox, arguments: GitHardening.sandboxed(arguments, profile: install.profile())))
         }
     }
 
@@ -90,11 +116,14 @@ struct HardenedGit: Sendable {
     /// every git it starts, which is the git the host located. `environment` is the tool's
     /// own.
     ///
-    /// Weaker than `run` in two ways. The tool is not sandboxed (it reaches the network and
-    /// its own sign-in), so a filter written after the listing would run in a git it
-    /// starts. And it chooses its gits' arguments, so nothing adds `--no-ext-diff` or
-    /// `--no-textconv` for it (`diff.external` is still overridden).
-    func tool(_ tool: URL, _ arguments: [String], environment: [String], in directory: String) async throws -> ProcessResult {
+    ///
+    /// The tool runs in git's sandbox, which every process it starts inherits: besides
+    /// git's own programs it may start only itself and `programs` (for gh, the keychain's
+    /// `security`). So a git it starts can run no filter, hook or diff program either,
+    /// whatever arguments the tool gives it and whenever the config was written.
+    func tool(
+        _ tool: URL, _ arguments: [String], environment: [String], programs: [String] = [], in directory: String
+    ) async throws -> ProcessResult {
         guard let git else { throw GitToolError.gitMissing }
         guard directory.hasPrefix("/") else { throw GitToolError.invalidDirectory }
         let install = try await installs.install(of: git)
@@ -105,8 +134,9 @@ struct HardenedGit: Sendable {
             // No credential helper but the ones that are not the repository's.
             let settings = [GitHardening.Setting(key: "credential.helper", value: "")] + found.facts.helpers
                 + GitHardening.emptied(filters: found.facts.filters)
-            let prefix = GitHardening.toolPrefix(git: git, directory: directory, checkout: found.checkout, settings: settings)
-            return try await runner.run(GitHardening.env, prefix + environment + [tool.path] + arguments, stdin: nil)
+            let prefix = GitHardening.toolPrefix(git: install.binary, directory: directory, checkout: found.checkout, settings: settings)
+            return try await sandboxed(
+                install, prefix + environment + [tool.path] + arguments, also: GitInstalls.forms(of: [tool.path]) + programs)
         }
     }
 
@@ -130,7 +160,7 @@ struct HardenedGit: Sendable {
         case .ready(let ready): found = ready
         }
         let asked = try await sandboxed(install, GitHardening.arguments(
-            git: git, directory: directory, checkout: found.checkout,
+            git: install.binary, directory: directory, checkout: found.checkout,
             settings: GitHardening.emptied(filters: found.facts.filters), command: Self.objects))
         guard asked.status == 0 else { return asked }
         guard let objects = Self.path(asked.stdout) else { return Self.notACheckout }
@@ -139,20 +169,26 @@ struct HardenedGit: Sendable {
         let host = scratch.appendingPathComponent("push-" + UUID().uuidString + ".git").path
         defer { try? FileManager.default.removeItem(atPath: host) }
         let made = try await sandboxed(install, GitHardening.arguments(
-            git: git, directory: scratch.path, checkout: nil, settings: [],
-            command: ["init", "--quiet", "--bare", "--template=", host]))
+            git: install.binary, directory: scratch.path, checkout: nil, settings: [],
+            command: ["init", "--quiet", "--bare", "--template=", "--object-format=" + (found.facts.sha256 ? "sha256" : "sha1"), host]))
         guard made.status == 0 else { return made }
         let arguments = GitHardening.pushArguments(
-            git: git, hostDirectory: host, objects: objects, url: url, commit: commit, branch: branch)
+            git: install.binary, hostDirectory: host, objects: objects, url: url, commit: commit, branch: branch)
         guard PushDestination.isLocal(url) else { return try await runner.run(GitHardening.env, arguments, stdin: nil) }
-        return try await sandboxed(install, arguments, also: Self.localPushPrograms)
+        // On this Mac the push may write only the destination and the host's own folder.
+        return try await sandboxed(
+            install, arguments, also: Self.localPushPrograms,
+            writable: GitInstalls.forms(of: [PushDestination.localPath(url), scratch.path]))
     }
 
     /// Runs `env` with `arguments` in the sandbox of `install` (plus `also`, more programs
-    /// it may start).
-    private func sandboxed(_ install: GitInstall, _ arguments: [String], also: [String] = []) async throws -> ProcessResult {
+    /// it may start; and, with `writable`, no file written but under those folders).
+    private func sandboxed(
+        _ install: GitInstall, _ arguments: [String], also: [String] = [], writable: [String]? = nil
+    ) async throws -> ProcessResult {
         try await runner.run(
-            GitHardening.sandbox, GitHardening.sandboxed(arguments, profile: install.profile(also: also)), stdin: nil)
+            GitHardening.sandbox,
+            GitHardening.sandboxed(arguments, profile: install.profile(also: also, writable: writable)), stdin: nil)
     }
 
     /// The checkout of `directory`, and what its config and that of each of `touching` name.
@@ -183,13 +219,13 @@ struct HardenedGit: Sendable {
         _ install: GitInstall, directory: String, history: GitHardening.History? = nil
     ) async throws -> Step<Found> {
         let found = try await sandboxed(install, GitHardening.arguments(
-            git: install.git, directory: directory, checkout: nil, settings: [], command: Self.discovery, history: history))
+            git: install.binary, directory: directory, checkout: nil, settings: [], command: Self.discovery, history: history))
         guard found.status == 0 else { return .stopped(found) }
         guard let gitDirectory = Self.path(found.stdout),
               let checkout = Self.checkout(directory: directory, gitDirectory: gitDirectory)
         else { return .stopped(Self.notACheckout) }
         let listed = try await sandboxed(install, GitHardening.arguments(
-            git: install.git, directory: directory, checkout: checkout, settings: [], command: Self.listing, history: history))
+            git: install.binary, directory: directory, checkout: checkout, settings: [], command: Self.listing, history: history))
         guard listed.status == 0 else { return .stopped(listed) }
         return .ready(Found(checkout: checkout, facts: try Self.facts(listed.stdout)))
     }
@@ -275,3 +311,5 @@ struct HardenedGit: Sendable {
         key.hasPrefix("credential.") && key.hasSuffix(".helper")
     }
 }
+
+extension HardenedGit.Step: Equatable where Value: Equatable {}

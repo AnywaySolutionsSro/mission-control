@@ -41,9 +41,10 @@ enum GitCommands {
     }
 
     /// After a push to `origin`'s address: what `origin` now has, as a push by name would
-    /// have noted it.
+    /// have noted it. `--no-deref`: the ref itself is written, never one it points at (a
+    /// repository can make `refs/remotes/origin/<branch>` a symbolic ref to any branch).
     static func trackPushed(branch: String, commit: String) -> [String] {
-        ["update-ref", "refs/remotes/origin/" + branch, commit]
+        ["update-ref", "--no-deref", "refs/remotes/origin/" + branch, commit]
     }
 
     /// After a push: the branch follows what was just pushed (a push of a commit sets none).

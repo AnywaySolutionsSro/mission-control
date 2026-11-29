@@ -339,4 +339,143 @@ struct GitBoundaryTests {
             #expect(diff.hunks.flatMap(\.lines).map(\.kind) == [.context, .removed, .added])
         }
     }
+
+    // MARK: - Review round 2
+
+    /// (1) gh runs in git's sandbox, and every git it starts inherits it: a filter written
+    /// after the host listed the config, here by the tool itself, is refused.
+    @Test func aGitThatGhStartsCannotRunAFilterWrittenAfterTheListing() async throws {
+        try await withRig { rig in
+            let f = rig.f
+            try rig.track("a.txt", attributes: "*.txt filter=late\n")
+            let errors = f.ghDir.path + "/git.err"
+            // A gh that, like the real one, runs git in the checkout; this one first names a
+            // filter the host's listing cannot have seen.
+            try """
+            #!/bin/sh
+            git config filter.late.clean '\(rig.program)'
+            git config filter.late.required true
+            git status --porcelain > /dev/null 2>> '\(errors)'
+            git diff > /dev/null 2>> '\(errors)'
+            exit 0
+            """.write(to: f.gh, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.gh.path)
+            let runner = GitRunner(
+                runner: SystemProcessRunner(timeout: .seconds(30)),
+                tools: GitTools(git: GitFixture.git, gh: f.gh, ghPrograms: GitFixture.ghPrograms))
+            #expect(try await runner.gh(["pr", "view"], in: f.repo).status == 0)
+            #expect(rig.ran == nil)
+            #expect(try String(contentsOfFile: errors, encoding: .utf8).contains("Operation not permitted"))
+            // Its git was the host's own (first on PATH) and did write the config it was asked to.
+            #expect(try f.git(["config", "filter.late.clean"]) == rig.program)
+
+            // Live: the same tool outside the sandbox runs the program.
+            _ = try await SystemProcessRunner(timeout: .seconds(30)).run(GitHardening.env, ["-C", f.repo, f.gh.path], stdin: nil)
+            #expect(rig.ran?.contains("program") == true)
+        }
+    }
+
+    /// (2) The host starts the real git. `/usr/bin/git` only finds and starts it, and is not
+    /// among the programs the sandbox allows.
+    @Test func theHostStartsTheRealGitNeverTheOneThatOnlyFindsIt() async throws {
+        try await withRig { rig in
+            let f = rig.f
+            let head = try f.startWork()
+            let seen = Interposer { _ in }
+            let git = HardenedGit(runner: seen, git: GitTools.systemGit)
+            #expect(try await git.run(["status", "--porcelain"], in: f.repo).status == 0)
+            #expect(try await git.push(commit: head, branch: "t1", to: f.origin, from: f.repo, scratch: rig.scratch).status == 0)
+            #expect(try await git.tool(GitHardening.env, ["true"], environment: [], programs: ["/usr/bin/true"], in: f.repo).status == 0)
+            let install = try await GitInstalls.shared.install(of: GitTools.systemGit)
+            #expect(install.binary != GitTools.systemGit && FileManager.default.isExecutableFile(atPath: install.binary.path))
+            #expect(seen.calls.count >= 9)
+            for call in seen.calls {
+                #expect(!call.contains(GitTools.systemGit.path) && !call[1].contains("\"/usr/bin/git\""))
+                #expect(call.contains(install.binary.path) || call.contains { $0.hasPrefix("PATH=" + install.binary.deletingLastPathComponent().path + ":") })
+            }
+            // Live: inside the host's sandbox the one that only finds git cannot be started at all.
+            let runner = SystemProcessRunner(timeout: .seconds(30))
+            let shim = try await runner.run(
+                GitHardening.sandbox, GitHardening.sandboxed([GitTools.systemGit.path, "--version"], profile: install.profile()), stdin: nil)
+            #expect(shim.status != 0 && shim.stderrText.contains("Operation not permitted"), "\(shim.stderrText)")
+            let real = try await runner.run(
+                GitHardening.sandbox, GitHardening.sandboxed([install.binary.path, "--version"], profile: install.profile()), stdin: nil)
+            #expect(real.status == 0 && real.stdoutText.hasPrefix("git version "))
+        }
+    }
+
+    /// (3) A repository can make `refs/remotes/origin/<branch>` a symbolic ref to any branch.
+    /// Noting a push must write that ref itself, never the one it points at.
+    @Test func notingAPushNeverMovesTheBranchASymbolicRefPointsAt() async throws {
+        try await withRig { rig in
+            let f = rig.f
+            let main = try f.git(["rev-parse", "refs/heads/main"])
+            let head = try f.startWork()
+            try f.commit("work", in: f.repo)
+            let pushed = try f.git(["rev-parse", "HEAD"])
+            #expect(pushed != main && head == main)
+            let tracking = "refs/remotes/origin/" + GitFixture.workBranch
+            try f.git(["symbolic-ref", tracking, "refs/heads/main"])
+            // Live: git's own update of that name moves main.
+            try f.git(["update-ref", tracking, pushed])
+            #expect(try f.git(["rev-parse", "refs/heads/main"]) == pushed)
+            try f.git(["update-ref", "refs/heads/main", main])
+            #expect(try f.git(["symbolic-ref", tracking]) == "refs/heads/main")
+
+            let place = GitService.Place(directory: f.repo, worktree: nil, isLive: true)
+            let service = f.service()
+            let preview = try await service.preview(.push, target: .project(path: f.repo), place: place).get()
+            let result = try await service.execute(try service.redeem(preview.token).get(), place: place).get()
+            #expect(result.succeeded && result.message == "Pushed \(GitFixture.workBranch) to origin.", "\(result.message)")
+            #expect(try f.git(["rev-parse", "refs/heads/main"]) == main)
+            #expect(try f.git(["rev-parse", tracking]) == pushed)
+            #expect((try? f.git(["symbolic-ref", "--quiet", tracking])) == nil)
+            #expect(try f.git(["rev-parse", "--abbrev-ref", "@{upstream}"]) == "origin/" + GitFixture.workBranch)
+        }
+    }
+
+    /// A clone that fetches one branch only: git refuses the upstream, the push stands, and
+    /// the result says so.
+    @Test func aPushWhoseUpstreamCannotBeSetSaysSo() async throws {
+        try await withRig { rig in
+            let f = rig.f
+            let head = try f.startWork()
+            try f.git(["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"])
+            // Live: git's own command for it fails here.
+            try f.git(["update-ref", "refs/remotes/origin/probe", head])
+            #expect((try? f.git(["branch", "--set-upstream-to=origin/probe", GitFixture.workBranch])) == nil)
+
+            let place = GitService.Place(directory: f.repo, worktree: nil, isLive: true)
+            let service = f.service()
+            let preview = try await service.preview(.push, target: .project(path: f.repo), place: place).get()
+            let result = try await service.execute(try service.redeem(preview.token).get(), place: place).get()
+            #expect(result.succeeded)
+            #expect(result.message == "Pushed \(GitFixture.workBranch) to origin. " + GitService.noUpstreamNote)
+            #expect(try f.run(["--git-dir", f.origin, "rev-parse", "refs/heads/" + GitFixture.workBranch]) == head)
+        }
+    }
+
+    /// The host's own directory for a push is made in the repository's object format.
+    @Test func aPushFromASHA256RepositoryArrives() async throws {
+        try await withRig { rig in
+            let f = rig.f
+            let repo = f.base.appendingPathComponent("sha256").path
+            let destination = f.base.appendingPathComponent("sha256-origin.git").path
+            try f.run(["init", "-q", "-b", "main", "--object-format=sha256", repo])
+            try f.run(["init", "-q", "--bare", "--object-format=sha256", destination])
+            try f.write("a.txt", "one\n", in: repo)
+            try f.git(["add", "."], in: repo)
+            try f.git(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "First"], in: repo)
+            let head = try f.git(["rev-parse", "HEAD"], in: repo)
+            #expect(head.count == 64)
+            // Live: a directory made in the default format cannot take these objects.
+            let plain = f.base.appendingPathComponent("plain.git").path
+            try f.run(["init", "-q", "--bare", plain])
+            #expect((try? f.run(["--git-dir", plain, "-c", "core.alternateRefsCommand=true", "fetch", "-q", repo, "main"])) == nil)
+
+            let pushed = try await rig.git.push(commit: head, branch: "mc/x", to: destination, from: repo, scratch: rig.scratch)
+            #expect(pushed.status == 0, "\(pushed.stderrText)")
+            #expect(try f.run(["--git-dir", destination, "rev-parse", "refs/heads/mc/x"]) == head)
+        }
+    }
 }

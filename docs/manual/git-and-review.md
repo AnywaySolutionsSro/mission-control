@@ -51,6 +51,7 @@ An agent can edit a project's git settings. So that this can never start a progr
 - **Commit signatures are not checked or shown,** and a push from the panel is not signed.
 - **A push uses only your own git settings.** It goes to the one address the confirmation shows. The repository's own push settings are ignored: a credential helper, a rewritten or second push address, push options, tags that would follow. If origin has more than one push address, Octopod refuses: "origin has more than one push address: the app pushes to exactly one."
 - **A bare repository gets no Git panel.** Octopod reads only a folder with a checkout.
+- **After a push the branch follows origin,** unless origin is set up to fetch only some branches (a single-branch clone). The result then says "Its upstream could not be set: origin is not set up to fetch this branch." The push itself went through.
 - **Git must be recent.** A git older than the May 2024 security releases (2.39.4, 2.45.1 and the ones between) is not used: the panel then says "Git could not be run." Update the Xcode command line tools or Homebrew's git.
 
 ## Separate worktrees

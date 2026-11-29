@@ -22,7 +22,9 @@ struct GitHardeningReuseTests {
         #expect(Array(args.prefix(2)) == ["-C", directory])
         #expect(args.contains("GIT_NO_LAZY_FETCH=1") && args.contains("GIT_TERMINAL_PROMPT=0"))
         // env sets the environment, then runs git, whose first options are the overrides.
-        let git = args.firstIndex(of: "/usr/bin/git") ?? args.count - 1
+        // (The real git, never the `/usr/bin/git` that only finds it.)
+        #expect(!args.contains("/usr/bin/git"))
+        let git = args.firstIndex { $0.hasSuffix("/bin/git") } ?? args.count - 1
         let options = Array(args[(git + 1)...])
         #expect(Array(options.prefix(GitHardening.options(for: "log").count)) == GitHardening.options(for: "log"))
         for setting in Self.overridden {

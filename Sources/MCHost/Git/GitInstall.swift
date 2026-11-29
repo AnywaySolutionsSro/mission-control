@@ -41,11 +41,14 @@ struct GitInstall: Equatable, Sendable {
         }
     }
 
-    /// The executable the host starts.
+    /// The executable the host located.
     let git: URL
+    /// The binary the host starts. For `/usr/bin/git`, which only finds and starts the
+    /// developer tools' git (and cannot always do so inside the sandbox), it is that git.
+    let binary: URL
     let version: Version
-    /// Every file and folder git itself is: the executable, the binary it stands for (for
-    /// `/usr/bin/git`, the developer tools' own), and its `git-core` folder.
+    /// Every file and folder git itself is: the binary (as named and as resolved) and its
+    /// `git-core` folder.
     let programs: [String]
     let folders: [String]
 
@@ -54,9 +57,15 @@ struct GitInstall: Equatable, Sendable {
     /// pager, external diff or any other program a repository's config or attributes name
     /// is refused by the kernel ("Operation not permitted"), whatever git was told. `also` names
     /// more programs, for the one git that needs them (`HardenedGit.localPushPrograms`).
-    func profile(also: [String] = []) -> String {
+    ///
+    /// `writable`, when given, also keeps it from writing any file but those under the
+    /// folders it names (and `/dev/null`).
+    func profile(also: [String] = [], writable: [String]? = nil) -> String {
         let allowed = ([GitHardening.env.path] + programs + also).map { "(literal \"\($0)\")" } + folders.map { "(subpath \"\($0)\")" }
-        return "(version 1)(allow default)(deny process-exec*)(allow process-exec* " + allowed.joined(separator: " ") + ")"
+        let writes = writable.map { folders in
+            "(deny file-write*)(allow file-write* (literal \"/dev/null\")" + folders.map { " (subpath \"\($0)\")" }.joined() + ")"
+        } ?? ""
+        return "(version 1)(allow default)(deny process-exec*)(allow process-exec* " + allowed.joined(separator: " ") + ")" + writes
     }
 }
 
@@ -77,30 +86,33 @@ actor GitInstalls {
     /// when it is older than the releases the hardening relies on; neither is remembered.
     func install(of git: URL) async throws(GitToolError) -> GitInstall {
         if let known = found[git] { return known }
-        guard let version = await answer(git, ["--version"]).flatMap(GitInstall.Version.parse) else { throw .gitMissing }
+        // `/usr/bin/git` only finds and starts the developer tools' git: that one is asked and run.
+        let named = git == GitTools.systemGit ? await answer(Self.xcrun, ["-f", "git"]).flatMap(Self.path) : Self.path(git.path)
+        guard let named else { throw .gitMissing }
+        let binary = URL(fileURLWithPath: named)
+        guard let version = await answer(binary, ["--version"]).flatMap(GitInstall.Version.parse) else { throw .gitMissing }
         guard version.isSafe else { throw .gitTooOld }
-        // `/usr/bin/git` only finds and starts the developer tools' git.
-        let real = git == GitTools.systemGit ? await answer(Self.xcrun, ["-f", "git"]).flatMap(Self.path) : git.path
-        guard let real, let core = await answer(git, ["--exec-path"]).flatMap(Self.path) else { throw .gitMissing }
+        guard let core = await answer(binary, ["--exec-path"]).flatMap(Self.path) else { throw .gitMissing }
         let install = GitInstall(
-            git: git, version: version,
-            programs: Self.forms(of: [git.path, real]), folders: Self.forms(of: [core]))
+            git: git, binary: binary, version: version, programs: Self.forms(of: [named]), folders: Self.forms(of: [core]))
         found[git] = install
         return install
     }
 
-    /// stdout of a successful run from `/`, or nil.
+    /// stdout of a successful run from `/`, without the host's own git variables, or nil.
     private func answer(_ executable: URL, _ arguments: [String]) async -> String? {
-        let run = try? await runner.run(GitHardening.env, ["-C", "/", executable.path] + arguments, stdin: nil)
+        let run = try? await runner.run(
+            GitHardening.env, GitHardening.prefix(directory: "/") + [executable.path] + arguments, stdin: nil)
         guard let run, run.status == 0 else { return nil }
         return String(validating: run.stdout, as: UTF8.self)
     }
 
-    /// One absolute path that can be written into a sandbox profile as it is, or nil.
+    /// One absolute path that can be written into a sandbox profile, and between single
+    /// quotes in a command for the shell, as it is; or nil.
     static func path(_ output: String) -> String? {
         let path = output.hasSuffix("\n") ? String(output.dropLast()) : output
         guard path.hasPrefix("/"), path.utf8.count <= maxPathBytes,
-              !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0 == "\"" || $0 == "\\" })
+              !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0 == "\"" || $0 == "\\" || $0 == "'" })
         else { return nil }
         return path
     }

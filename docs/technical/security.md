@@ -112,9 +112,10 @@ The working agreement asks for security first. When a change touches any of thes
 
 ## Known gaps
 
-- **`gh`'s own gits.** Every git the host starts on this Mac runs in a sandbox that lets it start only git's own programs. `gh` is not in that sandbox: it reaches the network and its own sign-in. It gets the overrides and the emptied filters through its environment, but a filter that an agent process writes into `.git/config` after the host listed it would run in a git that `gh` starts, as the host's user. This needs code already running in the session at the moment the host runs `gh` (a panel refresh with a signed-in `gh`, or a confirmed draft pull request).
 - **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
 - **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
+
+Every other git the host starts on this Mac, and GitHub's `gh` with every git it starts, runs in a sandbox that lets it start only git's own programs (for gh, also itself and the keychain's `security`).
 
 See [git-and-review.md](git-and-review.md#what-is-not-closed).
 
