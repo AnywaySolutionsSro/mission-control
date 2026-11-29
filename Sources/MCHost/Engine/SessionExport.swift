@@ -7,6 +7,7 @@ import MCProtocol
 ///
 /// - **Text.** Every string is the agent's or the user's, so each passes `TextSanitizer`
 ///   and is cut; the file is cut at `maxBytes`. Nothing is read from the agent's own files.
+/// - **Not committed.** The first export writes `.octopod/.gitignore` with `*`.
 /// - **Confined.** The folders are made one at a time under the checkout's real path, with
 ///   no symlink followed (`openat` with `O_NOFOLLOW`); an existing `.octopod` or `exports`
 ///   that is not a plain folder refuses the export. The file is new (`O_EXCL`): nothing is
@@ -89,6 +90,7 @@ enum SessionExport {
         defer { close(base) }
         guard let octopod = folder(folder, in: base) else { return .failure(.folder) }
         defer { close(octopod) }
+        ignoreEverything(in: octopod)
         guard let exports = folder(subfolder, in: octopod) else { return .failure(.folder) }
         defer { close(exports) }
         let fd = openat(exports, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
@@ -107,6 +109,15 @@ enum SessionExport {
             offset += written
         }
         return true
+    }
+
+    /// `.octopod/.gitignore` with `*`, made with the folder's first export, so an export is
+    /// never committed by accident. An existing file is left as it is.
+    private static func ignoreEverything(in folder: Int32) {
+        let fd = openat(folder, ".gitignore", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return }
+        _ = writeAll(fd, Data("*\n".utf8))
+        close(fd)
     }
 
     /// The folder `name` in `parent`, made when missing; never through a symlink.

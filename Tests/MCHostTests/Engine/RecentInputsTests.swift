@@ -164,7 +164,7 @@ import Testing
         inputs.note(ids.last!, .delivered)
         #expect(inputs[ids.last!]?.state == .dropped)
         inputs.note(UUID(), .dropped)
-        inputs.noteUncertain(UUID())
+        inputs.sendEnded(UUID())
         // Without a word on a message, the caller's own answer stands.
         #expect(inputs.state(of: UUID(), or: .queued) == .queued)
         #expect(inputs.state(of: ids.last!, or: .queued) == .dropped)
@@ -191,7 +191,15 @@ import Testing
         many.forEach { _ = inputs.repeatAnswer(c, sessionId: "s", client: $0) }
         #expect(inputs[c]?.clients.map(\.id) == many.suffix(RecentInputs.maxClients).map(\.id))
         inputs.track(UUID(), sessionId: "s", client: nil)
-        inputs.noteUncertain(c)
+        // A connection that went is not kept alive by the messages it sent.
+        let released = UUID()
+        do {
+            let outbox = ClientOutbox()
+            inputs.track(released, sessionId: "s", client: outbox)
+            #expect(inputs[released]?.clients.first === outbox)
+        }
+        #expect(inputs[released]?.clients.isEmpty == true)
+        inputs.sendEnded(c)
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: nil) == .uncertain)
         inputs.note(c, .queued)
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: nil) == .known(.queued))

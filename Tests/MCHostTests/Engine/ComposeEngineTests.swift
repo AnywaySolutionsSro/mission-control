@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -172,10 +173,28 @@ import Testing
         drivers.last?.sendFailure = .timedOut("write")
         let clientId = UUID()
         #expect(await send(h, id, "maybe", clientId: clientId) == [.error(HostEngine.mayNotHaveBeenSent)])
-        // Never "send it again": a repeat is acknowledged as waiting, not sent twice.
-        #expect(await send(h, id, "maybe", clientId: clientId) == [.inputState(sessionId: id, clientId: clientId, state: .queued)])
+        // Never "send it again": a repeat says the same, and is not sent twice.
+        #expect(await send(h, id, "maybe", clientId: clientId) == [.error(HostEngine.mayNotHaveBeenSent)])
         #expect(drivers.last?.calls.inputs.count == 1)
         #expect(await h.status(id) == .idle)
+    }
+
+    /// A repeat that arrives while the first send is still under way is acknowledged as waiting.
+    @Test func aRepeatDuringTheSendWaits() async throws {
+        let agent = ComposeAgent()
+        let (h, _) = try await composeHarness([agent])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let clientId = UUID()
+        let engine = h.engine
+        let repeated = Mutex<[ServerMessage]?>(nil)
+        agent.whileSending = {
+            let reply = await engine.handle(.sendText(sessionId: id, text: "again", clientId: clientId))
+            repeated.withLock { $0 = reply }
+        }
+        _ = await send(h, id, "once", clientId: clientId)
+        #expect(repeated.withLock { $0 } == [.inputState(sessionId: id, clientId: clientId, state: .queued)])
+        #expect(agent.calls.inputs.count == 1)
     }
 
     @Test func anyOtherFailureIsDroppedWithFixedWords() async throws {

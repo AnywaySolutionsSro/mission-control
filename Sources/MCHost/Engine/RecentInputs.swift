@@ -21,13 +21,20 @@ struct RecentInputs {
     /// One message a client sent.
     struct Entry {
         let sessionId: String
-        /// The open connections that sent or repeated it, oldest first: the agent's word goes
-        /// to each.
-        var clients: [ClientOutbox]
+        /// The connections that sent or repeated it, oldest first, held weakly: one that went
+        /// is released, not kept alive by the messages it sent.
+        var bound: [Weak]
+        /// The bound connections still there: the agent's word goes to each.
+        var clients: [ClientOutbox] { bound.compactMap(\.outbox) }
         /// What became of it, as far as the engine knows; nil while unknown.
         var state: InputState?
         /// Its send to the agent is under way: the answer to that send is still to come.
         var isSending: Bool
+    }
+
+    /// A connection held without keeping it alive.
+    struct Weak {
+        weak var outbox: ClientOutbox?
     }
 
     /// What a repeated `clientId` is answered with (`repeatAnswer`).
@@ -56,7 +63,7 @@ struct RecentInputs {
     /// Remembers a new message whose send is starting. An id already tracked is left as it is.
     mutating func track(_ clientId: UUID, sessionId: String, client: ClientOutbox?) {
         guard entries[clientId] == nil else { return }
-        entries[clientId] = Entry(sessionId: sessionId, clients: client.map { [$0] } ?? [], state: nil, isSending: true)
+        entries[clientId] = Entry(sessionId: sessionId, bound: client.map { [Weak(outbox: $0)] } ?? [], state: nil, isSending: true)
         order.append(clientId)
         guard order.count - head > Self.maxTracked else { return }
         let cut = head + Self.maxTracked / 2
@@ -74,7 +81,7 @@ struct RecentInputs {
         guard var entry = entries[clientId] else { return nil }
         guard entry.sessionId == sessionId else { return .otherSession }
         if let client {
-            entry.clients = Self.bind(client, to: entry.clients)
+            entry.bound = Self.bind(client, to: entry.clients).map { Weak(outbox: $0) }
             entries[clientId] = entry
         }
         if let state = entry.state { return .known(state) }
@@ -102,8 +109,9 @@ struct RecentInputs {
         entries[clientId] = entry
     }
 
-    /// The send of a tracked message ended without a word on it (it may have landed).
-    mutating func noteUncertain(_ clientId: UUID) {
+    /// The send of a tracked message ended (taken, refused, or timed out: then it may have
+    /// landed without a word on it).
+    mutating func sendEnded(_ clientId: UUID) {
         entries[clientId]?.isSending = false
     }
 

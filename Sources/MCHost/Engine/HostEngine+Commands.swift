@@ -224,8 +224,16 @@ extension HostEngine {
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        // A session without a live agent is searched by the host itself: no agent is started
+        // just to answer the picker.
+        guard let driver = registry.session(session.id) else {
+            let folder = checkoutRoot(of: session).path
+            let limit = Self.maxFileMatches
+            let found = await Task.detached { FileSearch.matches(query, in: folder, limit: limit) }.value
+            return [.fileMatches(sessionId: session.id, requestId: requestId, items: found)]
+        }
         do throws(AgentFailure) {
-            let matches = try await ensureRunning(session).searchFiles(query)
+            let matches = try await driver.searchFiles(query)
             return [.fileMatches(sessionId: session.id, requestId: requestId, items: Array(matches.prefix(Self.maxFileMatches)))]
         } catch {
             log("host: a file search of session \(session.id) failed (\(error.logWord))")

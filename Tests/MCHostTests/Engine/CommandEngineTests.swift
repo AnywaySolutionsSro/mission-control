@@ -299,3 +299,36 @@ import Testing
         #expect(try LineCodec.decode(ServerMessage.self, from: line) == .commandOutput(sessionId: id, command: .context, output: .done))
     }
 }
+
+/// Review minor: the `@` picker of a session whose agent is not running is answered from the
+/// session's folder; no agent is started for it.
+@Suite(.timeLimit(.minutes(1))) struct ColdFileSearchTests {
+    @Test func aColdSessionIsSearchedByTheHost() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        await h.engine.stopAgent(of: id)
+        try h.makeFolder("projects/demo/Sources/Parser")
+        try Data("x".utf8).write(to: URL(fileURLWithPath: h.project + "/Sources/Parser/Lexer.swift"))
+        try h.makeFolder("projects/demo/node_modules/lexer")
+        let requestId = UUID()
+        let reply = await h.engine.handle(.searchFiles(sessionId: id, query: "LEXER", requestId: requestId))
+        #expect(reply == [.fileMatches(sessionId: id, requestId: requestId, items: [
+            FileMatch(path: "Sources/Parser/Lexer.swift", isDirectory: false)
+        ])])
+        #expect(drivers.launched.count == 1)
+    }
+
+    @Test func theWalkIsBounded() throws {
+        let base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-find-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: base) }
+        var deep = base
+        for level in 0..<12 { deep = deep.appendingPathComponent("d\(level)") }
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        let all = FileSearch.matches("", in: base.path, limit: 100)
+        #expect(all.first == FileMatch(path: "d0/", isDirectory: true))
+        #expect(all.count <= FileSearch.maxDepth + 1)
+        #expect(FileSearch.matches("d1", in: base.path, limit: 1).count == 1)
+        #expect(FileSearch.matches("x", in: "/nowhere/at/all", limit: 10).isEmpty)
+    }
+}

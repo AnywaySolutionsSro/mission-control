@@ -64,6 +64,9 @@ extension HostEngine {
         }
         guard let session = found else { return refusing(message, HostErrorText.unknownSession) }
         if let reason = Self.driveRefusal(for: session) { return refusing(message, reason) }
+        // A session the old engine runs that still waits on its terminal (a Codex session
+        // before its first hook) gets nothing: it could answer a dialog there.
+        if session.drive == nil, needsTerminal(sessionId: session.id) { return refusing(message, Self.needsTerminalReason) }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
         compose.inputs.track(input.clientId, sessionId: session.id, client: client)
@@ -88,13 +91,13 @@ extension HostEngine {
     }
 
     /// The answer to a repeated `clientId`. A send still under way answers when it returns
-    /// (`forwardToRepeaters`). One whose write timed out is acknowledged as waiting, never as
-    /// dropped: it may have landed, and the agent's own word about it follows if it did.
+    /// (`forwardToRepeaters`). One whose write timed out says so again, never "dropped": it
+    /// may have landed, and the agent's own word about it follows if it did.
     private func answer(_ repeated: RecentInputs.Repeat, to message: Outgoing, clientId: UUID) -> [ServerMessage] {
         switch repeated {
         case .known(let state): [.inputState(sessionId: message.sessionId, clientId: clientId, state: state)]
         case .underWay: []
-        case .uncertain: [.inputState(sessionId: message.sessionId, clientId: clientId, state: .queued)]
+        case .uncertain: [.error(Self.mayNotHaveBeenSent)]
         case .otherSession: refusing(message, "invalid message")
         }
     }
@@ -111,6 +114,7 @@ extension HostEngine {
     /// Hands the message to the session's agent, started first when it has none.
     private func deliver(_ input: AgentInput, to session: SessionInfo, answering: Bool) async -> [ServerMessage] {
         let receipt: SendReceipt
+        defer { compose.inputs.sendEnded(input.clientId) }
         do throws(AgentFailure) {
             let driver = try await ensureRunning(session)
             receipt = try await driver.send(input)
@@ -133,7 +137,7 @@ extension HostEngine {
     private func sendFailed(_ clientId: UUID, of sessionId: String, _ failure: AgentFailure, answering: Bool) -> [ServerMessage] {
         log("host: a message to session \(sessionId) was not sent (\(failure.logWord))")
         if case .timedOut = failure {
-            compose.inputs.noteUncertain(clientId)
+            compose.inputs.sendEnded(clientId)
             return [.error(Self.mayNotHaveBeenSent)]
         }
         compose.inputs.note(clientId, .dropped)

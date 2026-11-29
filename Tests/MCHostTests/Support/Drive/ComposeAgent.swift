@@ -47,6 +47,8 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
     var duringSend: [AgentEvent] = []
     /// Awaited inside `send`, after the input is recorded: holds a send under way.
     var sendGate: (@Sendable () async -> Void)?
+    /// Runs while `send` is under way.
+    var whileSending: (@Sendable () async -> Void)?
 
     init() {
         (events, continuation) = AsyncStream<AgentEvent>.makeStream()
@@ -69,6 +71,7 @@ final class ComposeAgent: AgentSession, @unchecked Sendable {
         state.withLock { $0.inputs.append(input) }
         await sendGate?()
         duringSend.forEach(emit)
+        await whileSending?()
         if let sendFailure { throw sendFailure }
         return receipt
     }
