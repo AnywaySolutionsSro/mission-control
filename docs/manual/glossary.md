@@ -56,7 +56,9 @@
 
 **Proposal.** A card from the supervisor (a session, a message, a logo or a clean-up) that does nothing until you click.
 
-**Queued message.** A message the agent will read after its current step. Also, an action the laptop holds while it reconnects.
+**Queued message.** A message the agent will read after its current step. Also, an approval the laptop holds while it reconnects.
+
+**Waiting message.** A message typed while the Studio is out of reach. It waits above the composer and goes when the Studio is back.
 
 **Reply.** Deny a request with a message telling the agent what to do instead.
 

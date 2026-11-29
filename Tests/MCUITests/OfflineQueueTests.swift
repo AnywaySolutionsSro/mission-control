@@ -13,54 +13,45 @@ final class OfflineTestClock: Sendable {
 }
 
 @Suite struct OfflineQueueTests {
-    private func text(_ n: Int, at date: Date = Fixtures.now, session: String = "s-1") -> QueuedAction {
-        QueuedAction(kind: .sendText(sessionId: session, text: "m\(n)", clientId: Fixtures.id(n)), queuedAt: date, label: "m\(n)")
-    }
-
-    private func verdict(_ n: Int) -> QueuedAction {
-        let record = Fixtures.decision(n, session: "s-1", headline: "h", detail: "d", age: 0)
-        return QueuedAction(kind: .decide(record, verdict: .allow, message: nil), queuedAt: Fixtures.now, label: "v\(n)")
+    private func verdict(_ n: Int, session: String = "s-1", note: String? = nil, at date: Date = Fixtures.now) -> QueuedAction {
+        let record = Fixtures.decision(n, session: session, headline: "h", detail: "d", age: 0)
+        return QueuedAction(kind: .decide(record, verdict: .allow, message: note), queuedAt: date, label: "v\(n)")
     }
 
     @Test func keepsOrderAndRefusesBeyondCapacity() throws {
         var queue = OfflineQueue()
         for n in 0..<OfflineQueue.capacity {
-            queue = try #require(queue.adding(text(n)))
+            queue = try #require(queue.adding(verdict(n)))
         }
         #expect(queue.isFull)
-        #expect(queue.adding(text(99)) == nil)
-        #expect(queue.items.map(\.label) == (0..<OfflineQueue.capacity).map { "m\($0)" })
+        #expect(queue.adding(verdict(99)) == nil)
+        #expect(queue.items.map(\.label) == (0..<OfflineQueue.capacity).map { "v\($0)" })
         let shorter = queue.removing(queue.items[3].id)
         #expect(shorter.items.count == OfflineQueue.capacity - 1)
-        #expect(!shorter.items.contains { $0.label == "m3" })
+        #expect(!shorter.items.contains { $0.label == "v3" })
     }
 
-    @Test func prunesExpiredMessagesStaleVerdictsAndGoneSessions() {
-        let old = text(1, at: Fixtures.ago(OfflineQueue.messageLifetime))
-        let fresh = text(2, at: Fixtures.ago(OfflineQueue.messageLifetime - 1))
-        let gone = text(3, session: "s-gone")
-        let live = verdict(4)
+    @Test func prunesStaleVerdictsAndGoneSessions() {
+        let gone = verdict(3, session: "s-gone")
+        let live = verdict(4, at: Fixtures.ago(OfflineQueue.verdictLifetime - 1))
         let stale = verdict(5)
-        let queue = OfflineQueue(items: [old, live, fresh, gone, stale])
-        let (kept, dropped) = queue.pruned(
-            now: Fixtures.now, isPending: { $0 == Fixtures.id(4) }, hasSession: { $0 == "s-1" })
-        #expect(kept.items == [live, fresh])
-        #expect(dropped == [old, gone, stale])
+        let old = verdict(6, at: Fixtures.ago(OfflineQueue.verdictLifetime))
+        let queue = OfflineQueue(items: [live, gone, stale, old])
+        let (kept, dropped, expired) = queue.pruned(
+            now: Fixtures.now, isPending: { $0 != Fixtures.id(5) }, hasSession: { $0 == "s-1" })
+        #expect(kept.items == [live])
+        #expect(dropped == [gone, stale])
+        #expect(expired == [old])
         #expect(kept.decisionIds == [Fixtures.id(4)])
         #expect(OfflineQueue().pruned(now: Fixtures.now, isPending: { _ in true }, hasSession: { _ in true }).dropped.isEmpty)
     }
 
-    @Test func eachActionKnowsWhatItSends() {
-        #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1", clientId: Fixtures.id(1)))
-        // A message's mentions go with it.
-        let file = Mention(kind: .file, name: "README.md", path: "README.md")
-        let mentioned = QueuedAction(
-            kind: .sendText(sessionId: "s-1", text: "see @README.md", clientId: Fixtures.id(2), mentions: [file]),
-            queuedAt: Fixtures.now, label: "see")
-        #expect(mentioned.message == .sendText(sessionId: "s-1", text: "see @README.md", clientId: Fixtures.id(2), mentions: [file]))
-        #expect(text(1).decisionId == nil)
+    @Test func eachVerdictKnowsWhatItSends() {
         #expect(verdict(4).message == .decide(id: Fixtures.id(4), verdict: .allow, message: nil))
+        #expect(verdict(4, note: "why").note == "why")
+        #expect(verdict(4).verdict == .allow)
         #expect(verdict(4).sessionId == "s-1")
+        #expect(verdict(4).decisionId == Fixtures.id(4))
     }
 }
 
@@ -86,7 +77,7 @@ struct OfflineModelTests {
 
     var session: String { Fixtures.sessions[0].id }
 
-    @Test func verdictsAndMessagesWaitWhileReconnectingThenGoInOrder() {
+    @Test func verdictsThenMessagesGoInOrderOnceReconnected() {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
         #expect(model.isQueueing)
@@ -95,22 +86,24 @@ struct OfflineModelTests {
         model.sendText(sessionId: session, text: "keep going")
         model.decide(id: Fixtures.id(2), verdict: .deny, message: " not now ")
         #expect(sent.all.isEmpty)
-        #expect(model.queuedActions.count == 3)
+        #expect(model.queuedActions.count == 2)
         #expect(model.queuedActions[0].label.hasPrefix("Approve “"))
-        #expect(model.queuedActions[1].label.hasPrefix("Message to "))
-        #expect(model.queuedActions[2].label.hasPrefix("Deny “"))
+        #expect(model.queuedActions[1].label.hasPrefix("Deny “"))
+        #expect(model.held(for: session).map(\.text) == ["keep going"])
         #expect(!model.pending.contains { $0.id == Fixtures.id(1) })
         // A queued verdict cannot be given twice, and waits through the clock's ticks.
         model.decide(id: Fixtures.id(1), verdict: .deny)
         model.tick()
-        #expect(model.queuedActions.count == 3)
+        #expect(model.queuedActions.count == 2)
 
         reconnect(model)
+        // Answers first: they unblock the agent; the message follows.
         #expect(sent.all.map(\.withoutClientId) == [
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
-            .sendText(sessionId: session, text: "keep going"),
             .decide(id: Fixtures.id(2), verdict: .deny, message: "not now"),
+            .sendText(sessionId: session, text: "keep going"),
         ])
+        #expect(model.held(for: session).isEmpty)
         #expect(model.queuedActions.isEmpty)
         #expect(model.inFlight[Fixtures.id(1)] == InFlightVerdict(
             record: Fixtures.decisions[0], verdict: .allow, message: nil, resendable: true))
@@ -158,29 +151,63 @@ struct OfflineModelTests {
         #expect(model.toast == nil)
     }
 
-    @Test func messagesExpireAfterTenMinutesAndWithTheirSession() throws {
+    @Test func aQueuedVerdictExpiresAfterTenMinutesAndItsCardComesBack() throws {
+        let model = makeModel()
+        model.apply(.reconnecting(attempt: 1))
+        model.decide(id: Fixtures.id(1), verdict: .allow)
+        #expect(!model.pending.contains { $0.id == Fixtures.id(1) })
+        clock.advance(OfflineQueue.verdictLifetime - 1)
+        model.tick()
+        #expect(model.queuedActions.count == 1)
+        clock.advance(1)
+        model.tick()
+        #expect(model.queuedActions.isEmpty)
+        #expect(model.pending.contains { $0.id == Fixtures.id(1) })
+        #expect(try #require(model.toast?.message).hasSuffix("waited over 10 minutes. Decide again."))
+        reconnect(model)
+        #expect(sent.all.isEmpty)
+        // Several at once say how many.
+        model.apply(.reconnecting(attempt: 1))
+        model.decide(id: Fixtures.id(1), verdict: .allow)
+        model.decide(id: Fixtures.id(2), verdict: .deny)
+        clock.advance(OfflineQueue.verdictLifetime)
+        model.tick()
+        #expect(model.toast?.message == "2 queued verdicts waited over 10 minutes and were not sent. Decide again.")
+        #expect(model.pending.filter { [Fixtures.id(1), Fixtures.id(2)].contains($0.id) }.count == 2)
+    }
+
+    @Test func heldMessagesNeverExpireButGoWithTheirSession() throws {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
         model.sendText(sessionId: session, text: "old")
-        clock.advance(OfflineQueue.messageLifetime)
+        clock.advance(24 * 3_600)
         model.tick()
-        #expect(model.queuedActions.isEmpty)
-        #expect(try #require(model.toast?.message).hasPrefix("Not sent: Message to "))
+        #expect(model.held(for: session).map(\.text) == ["old"])
+        #expect(model.toast == nil)
 
-        model.sendText(sessionId: Fixtures.sessions[1].id, text: "bye")
-        model.apply(.event(seq: 2, .sessionRemoved(id: Fixtures.sessions[1].id)))
-        #expect(model.queuedActions.isEmpty)
-        model.tick()
+        let other = Fixtures.sessions[1].id
+        model.sendText(sessionId: other, text: "bye")
+        model.sendText(sessionId: other, text: "and this")
+        model.apply(.event(seq: 2, .sessionRemoved(id: other)))
+        #expect(model.held(for: other).isEmpty)
+        #expect(model.toast?.message == "2 waiting messages were not sent: their sessions ended.")
+        model.sendText(sessionId: session, text: "gone too")
+        reconnect(model, sessions: Array(Fixtures.sessions.dropFirst(2)))
+        #expect(try #require(model.toast?.message).hasPrefix("2 waiting messages"))
+        model.dismissToast()
+        model.apply(.reconnecting(attempt: 1))
+        model.sendText(sessionId: Fixtures.sessions[2].id, text: "a line\nthat is long")
+        reconnect(model, sessions: [])
+        #expect(model.toast?.message == "Not sent: “a line that is long” (its session ended).")
+        #expect(sent.all.isEmpty)
     }
 
     @Test func cancellingAQueuedVerdictBringsTheCardBack() {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
         model.decide(id: Fixtures.id(1), verdict: .allow)
-        model.sendText(sessionId: session, text: "note")
         model.cancelQueued(model.queuedActions[0].id)
         #expect(model.pending.contains { $0.id == Fixtures.id(1) })
-        model.cancelQueued(model.queuedActions[0].id)
         #expect(model.queuedActions.isEmpty)
         model.cancelQueued(UUID())
         reconnect(model)
@@ -189,13 +216,13 @@ struct OfflineModelTests {
 
     @Test func aFullQueueRefusesWithAToast() {
         let model = makeModel()
+        let records = (0..<OfflineQueue.capacity).map { Fixtures.decision(100 + $0, session: session, headline: "h", detail: "d", age: 0) }
+        model.apply(.event(seq: 9, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions + records)))
         model.apply(.reconnecting(attempt: 1))
-        for n in 0..<OfflineQueue.capacity {
-            model.sendText(sessionId: session, text: "m\(n)")
+        for record in records {
+            model.decide(id: record.id, verdict: .allow)
         }
-        model.sendText(sessionId: session, text: "one too many")
-        #expect(model.toast?.message == AppModel.queueFullMessage)
-        model.dismissToast()
+        #expect(model.queuedActions.count == OfflineQueue.capacity)
         model.decide(id: Fixtures.id(1), verdict: .allow)
         #expect(model.toast?.message == AppModel.queueFullMessage)
         #expect(model.pending.contains { $0.id == Fixtures.id(1) })
@@ -254,7 +281,6 @@ struct OfflineModelTests {
         let model = makeModel()
         model.apply(.reconnecting(attempt: 1))
         model.decide(id: Fixtures.id(1), verdict: .allow)
-        model.sendText(sessionId: session, text: "later")
         let timeline = CachedTimeline(sessionId: "s-1", items: [], viewedAt: Fixtures.now)
         let state = model.cacheState(host: "studio", timelines: [timeline])
         #expect(state.savedAt == Fixtures.now)

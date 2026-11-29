@@ -56,8 +56,14 @@ public final class AppModel {
     /// Resolved decisions, newest first, capped at `decidedLimit`.
     public internal(set) var decided: [DecisionRecord] = []
     public private(set) var connection: ConnectionState = .connecting
-    /// Actions taken while the host was unreachable, sent when it is back (see `AppModel+Offline`).
+    /// Verdicts given while the host was unreachable, sent when it is back (see `AppModel+Offline`).
     public internal(set) var queue = OfflineQueue()
+    /// Messages sent while the host was unreachable, sent in order when it is back (spec R26).
+    public internal(set) var heldSends = HeldSends()
+    /// "Reconnecting…", once the link has been down for `LinkMemory.chipDelay`.
+    public internal(set) var reconnectChip: ReconnectChip?
+    /// The link's drop, catch-up and what the Studio promises about repeated messages.
+    @ObservationIgnored var link = LinkMemory()
     /// While offline: when the state on screen was last live (the cache's save time, or
     /// when the link dropped). Nil while live, or when nothing was ever shown.
     public internal(set) var offlineSince: Date?
@@ -636,6 +642,7 @@ public final class AppModel {
         connection = state
         syncWatch()
         if state == .connected {
+            linkRestored()
             flushQueueIfLive()
             if !wasConnected {
                 logos.linkRestored()
@@ -779,6 +786,7 @@ public final class AppModel {
 
     public func tick() {
         now = clock()
+        refreshReconnectChip()
         expireModeChanges()
         expireCommands()
         pruneQueue()

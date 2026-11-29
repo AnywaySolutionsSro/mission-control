@@ -201,11 +201,11 @@ extension HostEngine {
 
     // Test hooks: a message as a client's send tracks it, and what the engine knows of it.
     func trackMessage(_ clientId: UUID, sessionId: String) {
-        compose.track(clientId, sessionId: sessionId, client: nil)
+        compose.inputs.track(clientId, sessionId: sessionId, client: nil)
     }
 
     func messageState(_ clientId: UUID) -> InputState? {
-        compose.sent[clientId]?.state
+        compose.inputs[clientId]?.state
     }
 
     /// Whether nothing may be started for the session until a scan finds its broker again.

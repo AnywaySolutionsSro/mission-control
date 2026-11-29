@@ -60,6 +60,7 @@ extension AppModel {
             }
         }
         watchedSessionId = target
+        link.windowFloors = [:]
         guard let target else { return }
         let store = timeline(for: target)
         if store.state != .ready {
@@ -185,23 +186,49 @@ extension AppModel {
         FeelSignpost.interval("timeline.apply") {
             if reset {
                 let keepsPlace = store.isReloadingEarlier
+                let shown = store.visibleRows.count - store.echoIds.count
                 store.replaceAll(items)
                 // Rows the user asked for above the window: the reading position stays. A
                 // reset (a resync after a reconnect) never pulls a reader down: only a
                 // list that follows starts again at the bottom.
                 if !keepsPlace, store.follower.isFollowing {
                     _ = store.follower.jumpToBottom()
+                } else if !keepsPlace {
+                    // The host sends a long conversation in chunks: the floor holds until
+                    // the rest has come (`keepWindow`).
+                    link.windowFloors[sessionId] = shown
+                    keepWindow(of: store, in: sessionId)
                 }
                 seedPromptHistory(from: items, in: sessionId)
             } else {
                 store.merge(items)
                 _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
+                keepWindow(of: store, in: sessionId)
             }
             noteShown(items, in: sessionId, reset: reset)
         }
         // Here and nowhere else: a batch applied at the frame's end moves the conversation on
         // like one applied at once.
         dropStaleRewind()
+    }
+
+    /// After a reset while the user reads, the window is kept at least as wide as it was
+    /// (`LinkMemory.windowFloors`), also while the rest of the conversation arrives, so the
+    /// row being read is still drawn and the list keeps its place. Grows by whole windows
+    /// over rows already held; never asks the host for more. The floor goes once it is
+    /// met, once the list follows the newest row again, or with the watch.
+    private func keepWindow(of store: TimelineStore, in sessionId: String) {
+        guard let floor = link.windowFloors[sessionId] else { return }
+        guard !store.follower.isFollowing else {
+            link.windowFloors[sessionId] = nil
+            return
+        }
+        while store.visibleRows.count - store.echoIds.count < floor, store.rowCount > store.visibleRows.count {
+            store.showEarlier()
+        }
+        if store.visibleRows.count - store.echoIds.count >= floor {
+            link.windowFloors[sessionId] = nil
+        }
     }
 
     // MARK: Memory

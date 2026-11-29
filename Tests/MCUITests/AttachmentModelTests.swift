@@ -414,9 +414,9 @@ struct RefusedAttachmentSendTests {
         await model.attachments.intakeFinished("s-9b10")
         model.composerDraft = "look"
         model.sendComposer()
-        // The link drops while it uploads, and the offline queue is already full.
+        // The link drops while it uploads, and the held messages are already full.
         model.apply(.reconnecting(attempt: 1))
-        for n in 0..<OfflineQueue.capacity {
+        for n in 0..<HeldSends.capacity {
             model.sendText(sessionId: "s-c04e", text: "m\(n)")
         }
         #expect(await until { !model.isUploadingAttachments })

@@ -59,6 +59,8 @@ extension AppModel {
     static let authenticationRequiredMessage = "Not approved: authentication is required."
     /// A signed approval is never queued: its proof would be stale when the link is back.
     static let reconnectToApproveMessage = "Not approved: wait for the Studio to reconnect, then approve."
+    /// Touch ID finished after the link dropped: the proof is not kept for later.
+    static let reconfirmMessage = "Not approved: the connection dropped while you confirmed. Approve again once the Studio is back."
 
     /// `authorized` is true only on the way back from the approval gate. Until the user
     /// has authenticated nothing is sent and the card stays; a refusal sends nothing.
@@ -111,6 +113,11 @@ extension AppModel {
         _ record: DecisionRecord, verdict: Verdict, message: String?, extras: DecisionExtras, proof: PresenceProof?
     ) {
         let onItsCard = record.plan != nil || record.form != nil
+        // A signed approval whose link dropped during Touch ID is neither queued nor sent
+        // without its proof: the user confirms it again.
+        if isQueueing, proof != nil {
+            return showToast(.error, Self.reconfirmMessage)
+        }
         // The queue keeps plain verdicts only: a scope, a form, a mode switch or a plan's
         // approval waits for the link rather than being sent later, or without them.
         if isQueueing, !extras.isEmpty || (verdict == .allow && onItsCard) {
@@ -318,8 +325,8 @@ extension AppModel {
     // MARK: Sessions
 
 
-    /// Sends `text` to the session, or queues it while the link comes back. False when
-    /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
+    /// Sends `text` to the session, or holds it while the link comes back. False when
+    /// nothing went (a failed link, blank text, a gone session, too many held messages): the
     /// caller keeps the text.
     @discardableResult
     public func sendText(sessionId: String, text: String, mentions: [Mention] = []) -> Bool {

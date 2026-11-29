@@ -106,7 +106,8 @@ Flow control, the host's priority lanes, the two ssh masters and the measured nu
 
 - `OfflineCache` (`Sources/MCClient/Offline/OfflineCache.swift`) keeps the last state on disk: sessions, pending and resolved decisions, and the conversations of the 10 most recently viewed sessions, 500 items each. It is one JSON file, mode 0600, in a 0700 directory, at most 20 MiB. It is bound to one Studio and removed when the Mac's role changes.
 - `OfflineCacheKeeper` (`Sources/MCUI/App/OfflineCacheKeeper.swift`) saves it every 30 s.
-- `OfflineQueue` (`Sources/MCUI/Model/Offline/OfflineQueue.swift`) holds verdicts and messages made while the link is coming back. It holds at most 20. A message expires after 10 minutes. After the next snapshot, a verdict is sent only while its decision is still pending.
+- `OfflineQueue` (`Sources/MCUI/Model/Offline/OfflineQueue.swift`) holds verdicts given while the link is coming back. It holds at most 20. After the next snapshot, a verdict is sent only while its decision is still pending. A verdict that has waited `OfflineQueue.verdictLifetime` (10 minutes) is dropped at the next tick or snapshot: its card comes back and a note asks to decide again (`AppModel.expiredMessage`).
+- `HeldSends` (`Sources/MCUI/Model/Session/HeldSends.swift`) holds messages typed while the link is coming back. It holds at most 50 and never expires them. How they, and messages lost in a drop, are sent after a reconnect is in [client-structured-sessions.md](client-structured-sessions.md#after-a-drop-the-catch-up).
 
 ## SSH and Tailscale
 

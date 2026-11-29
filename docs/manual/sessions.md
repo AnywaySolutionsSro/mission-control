@@ -206,9 +206,9 @@ While a turn runs, Octopod keeps the Studio awake (Settings › Studio, **Keep t
 
 ## When the laptop is offline
 
-When the link to the Studio drops, the laptop keeps showing the last state, with **Offline — showing cached state from HH:MM**.
+When the link to the Studio drops, the laptop keeps showing the last state, and after a second a quiet **Reconnecting…** chip at the top of the window. When the laptop has not reached the Studio yet since it started, a banner says **Offline — showing cached state from HH:MM** instead.
 
-While it reconnects, approvals, denials and messages are queued, up to 20. Each shows **Will send when reconnected** with **Don’t send**. Queued messages expire after 10 minutes. A queued verdict is dropped if the decision was answered elsewhere.
+While it reconnects, approvals and denials are queued, up to 20. Each shows **Will send when reconnected** with **Don’t send**. A queued verdict is dropped if the decision was answered elsewhere. One that has waited 10 minutes is not sent: its card comes back with "…waited over 10 minutes. Decide again." Messages wait above the composer instead, up to 50, and never expire; see [While the Studio is out of reach](conversation-and-composer.md#while-the-studio-is-out-of-reach). When the Studio is back, verdicts go first, then the messages, in order.
 
 These are not queued: signed approvals, question answers, attachments, renaming, sign-in, model and effort changes, restarts and resuming. Do them once the Studio is back.
 

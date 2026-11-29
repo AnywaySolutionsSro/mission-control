@@ -13,12 +13,11 @@ types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
   at once as `ClientMessage.sendText(sessionId:text:clientId:mentions:queue:)` under a fresh
   `clientId`: exactly one message goes into the outbox, and nothing is awaited.
 - Every sender goes through `submit`: the composer, the Review sheet, attachments.
-- While the link comes back, the message waits in the offline queue
-  (`AppModel+Offline.swift`). The `clientId` is minted when the message is queued
-  (`QueuedAction.Kind.sendText(sessionId:text:clientId:mentions:)`), so a resend names the same
-  message. Its chip shows once the message is sent.
+- While the link comes back, the message is held (`HeldSends`, see "After a drop" below).
+  The `clientId` is minted when the message is held, so a resend names the same message.
+  Its chip shows once the message is sent.
 - A message's mentions (`[Mention]`, see "Mentions" below) go with it through `submit`,
-  `deliver`, the offline queue and its `SentInput`. "Send again" sends them again, and a
+  `deliver`, `HeldSend` and its `SentInput`. "Send again" sends them again, and a
   taken-back message brings them back into the draft. No mentions go as `mentions: nil`.
 - Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and
   `EditorCommand.sendNow`. Control-Return (`insertLineBreak:`) now reads as `.newline`.
@@ -54,10 +53,10 @@ while some chip has no answer yet.
   - An unconfirmed one only when the host confirms messages and takes a repeated id once:
     it announced `HostFeature.confirmsInput`, or it answered some `inputState` on this link
     (`hostConfirmsInputs`). A host that does neither would type the message twice.
-  - The old chip goes only when the message was sent or queued; a full offline queue keeps
-    it.
+  - The old chip goes only when the message was sent or held; when 50 are held already it
+    stays.
 - **Refused sends keep their text.** `sendText` (through `submit`) returns false when
-  nothing went: a failed link, a blank text, a gone session, a full offline queue.
+  nothing went: a failed link, a blank text, a gone session, 50 messages held already.
   `sendComposer`, `sendReviewAsk` and `finishAttachmentSend` then keep the draft (and the
   uploaded attachments). Pressing Send while the link comes back with only uploaded
   attachments shows a toast with `attachmentsOfflineReason`.
@@ -119,8 +118,73 @@ host.
   item id that is an echo (`isEcho`).
 - "Sending…" shows after `OptimisticEcho.unconfirmedAfter` (2 s). `AppModel.sendingAfter`
   is the same value.
-- **No echo** while the conversation is not held, or while the message waits in the
-  offline queue. A queued message is echoed when the queue flushes on reconnect.
+- **No echo** while the conversation is not held, or while the message is held for the
+  link (`HeldSends`). A held message is echoed when the catch-up sends it.
+
+## After a drop: the catch-up
+
+Spec §7a row 3 and R26. The model side is `Sources/MCUI/Model/AppModel+Offline.swift`; the
+link state it keeps between events is `LinkMemory` (`AppModel.link`).
+
+- **The composer stays live.** While the connection is `connecting` or `reconnecting`,
+  `submit` holds the message instead of sending it: `hold(_:to:clientId:mentions:)` adds a
+  `HeldSend` (its `clientId`, session, text, mentions, time) to `AppModel.heldSends`. Only a
+  `failed` connection disables the composer (`composerState(_:)` is then `.disconnected`).
+- **Bounds.** `HeldSends.capacity` is 50 messages over all sessions. The 51st is refused
+  with the toast `HeldSends.fullMessage` ("Too many messages are waiting for the Studio")
+  and the draft stays. A held message never expires. A snapshot or an update that no
+  longer lists its session drops it, with a toast (`droppedMessage(_:)`).
+- **Shown and cancellable.** `SessionView` draws the session's held messages above the
+  composer with `HeldSendsView` (`Sources/MCUI/Views/ReconnectChip.swift`): one line each,
+  "Waiting for the Studio", and **Cancel**. `cancelHeld(_:sessionId:)` removes it and puts
+  its text and mentions back into the composer, after what is there
+  (`returnToComposer(_:mentions:in:)`).
+- **The catch-up.** `flushQueueIfLive()` runs after every event; once the link is
+  `connected` and a snapshot has arrived on it, it sends, in this order:
+  1. the queued verdicts (`OfflineQueue`), each still checked against the snapshot;
+  2. every `SentInput` without an answer (`state == nil`, not being taken back), again under
+     its own `clientId`. It may have been lost in the dead pipe, or its answer may have
+     been. This happens only when `LinkMemory.confirmsInputs` is true. `noteStudioConfirms()`
+     learns it from every non-empty feature announcement (`apply(hostFeatures:)`, which comes
+     after the snapshot and may be the last thing an idle Studio sends), from every
+     `inputState` answered (`applyInputState`), and at each catch-up. It is kept across drops;
+     an empty set (a link that ended) changes nothing. A Studio
+     that does not confirm is never sent a repeat; the chip then says "Not confirmed".
+  3. the held messages, oldest first, through `deliver` (chip and echo appear then). Held
+     messages to a session now open in a terminal are not sent: they go with an info note
+     (`inTerminalMessage(_:)`), here and whenever the queue is pruned, never as a dropped
+     chip and an error.
+  It runs once per link (`LinkMemory.caughtUp`). Until it has run, `holdsSends` is true and
+  new messages are held too, so nothing overtakes what waited.
+- **Exactly once.** The host acknowledges a repeated `clientId` and never gives it to the
+  agent again (`RecentInputs`, [host-engine.md](host-engine.md)). A lost verdict is re-sent
+  once by `retryLostVerdicts`; deciding a resolved decision changes nothing on the host.
+- **The timeline.** `syncWatch` watches again with `after: store.lastId`; the host sends what
+  changed after it, or the whole conversation with `reset` when it no longer holds that id.
+  A reset keeps the echoes that still have chips. When the reader is not following the
+  newest row, `keepWindow(of:in:)` keeps the window at least as wide as before the reset,
+  also while the rest of the conversation arrives in further chunks
+  (`LinkMemory.windowFloors`), so the row being read stays drawn.
+- **The chip.** `linkLost()` notes when a live link dropped and schedules
+  `refreshReconnectChip()` after `LinkMemory.chipDelay` (1 s); `tick()` calls it too. Once the
+  drop has lasted that long, `AppModel.reconnectChip` is `.reconnecting` and `RootView`
+  draws `ReconnectChipView` as an overlay at the top of the content, so nothing moves.
+  `linkRestored()` removes it at `.connected`, with no toast. While the link is back but
+  held messages still wait for the snapshot, the chip is `.syncing` ("Syncing…"); the
+  catch-up removes it, and a new drop replaces it with the drop's own late chip. The big `ConnectionBanner` is
+  shown only before the first live link of the run and for a `failed` link
+  (`showsConnectionBanner`).
+- **Touch ID across a drop.** A signed approval whose Touch ID finished after the link
+  dropped is neither queued (its proof would be stale) nor sent without its proof: the card
+  stays and the toast `reconfirmMessage` asks to approve again once the Studio is back
+  (`AppModel+Intents.swift`).
+- **Other waits end.** `linkLost()` also clears `ProjectSourcesModel.pendingRemoval` and
+  `queuedAdd`: their answer will not come on the old link.
+- **Tests.** `Tests/MCUITests/Support/FlakyHost.swift` plays a Studio behind a link that
+  drops, with the host's own `TimelineStore` and a repeated-`clientId` rule.
+  `LinkResyncTests` runs a long turn with three drops and compares the rows with an
+  uninterrupted run; `HeldSendsTests` and `ReconnectChipTests` cover the rest, and
+  `ReconnectReplayTests` (MCClientTests) the link itself.
 
 ## Drafts and prompt history
 
