@@ -251,7 +251,7 @@ enum TomlOutline {
         switch value {
         case _ where ConfigRedactor.isSecretName(last): return ConfigRedactor.redacted
         case .string(let text): return "\"" + ConfigRedactor.shownText(text) + "\""
-        case .bare(let word): return word
+        case .bare(let word): return ConfigRedactor.hideTokens(word)
         case .hidden: return ConfigRedactor.redacted
         }
     }

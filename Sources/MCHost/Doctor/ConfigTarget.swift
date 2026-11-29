@@ -50,14 +50,26 @@ enum ConfigTarget: String, CaseIterable, Sendable {
     ]
     private static let claudePaths = hookPaths + [
         "model", "outputStyle", "cleanupPeriodDays", "includeCoAuthoredBy", "enableAllProjectMcpServers",
-        "enabledPlugins.*", "enabledMcpjsonServers.*", "disabledMcpjsonServers.*",
-        "permissions.defaultMode", "permissions.allow.*", "permissions.deny.*", "permissions.ask.*",
-        "statusLine.type", "statusLine.command",
+        "enabledPlugins.*", "enabledMcpjsonServers.*", "disabledMcpjsonServers.*", "permissions.defaultMode", "statusLine.type",
     ]
+
+    private var isClaudeSettings: Bool { hookAgent == .claude }
+
+    /// Key paths of permission rules: shown as the tool and the first word of what the rule
+    /// covers (`ConfigRedactor.ruleSummary`), never as the free-form command.
+    var ruleKeyPaths: [String] {
+        isClaudeSettings ? ["permissions.allow.*", "permissions.deny.*", "permissions.ask.*"] : []
+    }
+
+    /// Key paths of commands shown by their first word only (`ConfigRedactor.firstWord`).
+    var firstWordKeyPaths: [String] {
+        isClaudeSettings ? ["statusLine.command"] : []
+    }
 
     /// The key paths whose values the outline shows; every other value is a placeholder.
     /// `*` stands for one key or one list index. No environment, header, argument, URL or
-    /// credential helper is on any list.
+    /// credential helper is on any list. The commands on it (a hook's, an MCP server's) are
+    /// free text: what is shown of them depends on `ConfigRedactor.redactLine`.
     var shownKeyPaths: [String] {
         switch self {
         case .claudeUserSettings, .claudeProjectSettings, .claudeProjectLocalSettings: Self.claudePaths

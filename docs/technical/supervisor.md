@@ -261,11 +261,12 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 - `PathGuard` refuses a symlink that leads out before anything is resolved.
 - A component that looks like a secret (`SensitiveNames`) or git's own data is refused. That includes `.claude` and `.mcp.json`, except in a doctor run (below).
 - In a doctor run the tools read through `ProjectFiles.hidingAgentConfig`: a component whose name holds `auth`, `credential`, `token` or `secret` (case- and width-insensitive, `doctorHiddenWords`), or is `.codex` (`doctorHiddenNames`), is refused too and left out of listings and searches (`ProjectFiles.hides`).
-- In a doctor run every line the three file tools return is redacted (`ProjectReadTools.doctorText`):
-  - `read_file` and `list_dir` pass each line through `ConfigRedactor.redactLine`; `search` passes each through `ProjectReadTools.doctorSearchLine`.
+- In a doctor run every line the three file tools return is redacted:
+  - `read_file` and `list_dir` pass their lines through `ConfigRedactor.redact(lines:with:)` (`ProjectReadTools.doctorText`), which carries a secret over a line continuation and a key block over its lines.
   - In return the doctor's view opens exactly the names `.claude` and `.mcp.json` (`ProjectFiles.openingAgentConfig`, `redactedNames`). Any other spelling stays refused, and so does a credential-like name below `.claude`. The view is made only in `ProjectReadTools`, where the redaction is; `openingAgentConfig` changes nothing on a view that is not the doctor's.
-  - A JSON file of agent config (`ProjectReadTools.isAgentConfig`: a name that holds `.mcp.json`, or a name that holds `.json` below a `.claude` folder, in any case, judged where the path really lies) is shown with its keys and no value: `ConfigRedactor.keysOnly` replaces every string that is not a key by `"‹redacted›"`. The allowlisted values are read with `agent_config`.
-  - A search line is judged by its own text, so it errs towards config: a line that names `.mcp.json`, or `.claude/` and `.json`, or whose path was cut, keeps keys only.
+  - Agent config is shown with its keys and structure and nothing else (`ConfigRedactor.keysOnly`, through `numberedKeysOnly`, which keeps the line number). `ProjectReadTools.isAgentConfig` decides, on where the path really lies and ignoring case: a file whose name holds `.mcp.json`, or any file below a `.claude` folder whose extension is not a script's or Markdown's (`HookCatalog.scriptExtensions`, `markdownExtensions`). The allowlisted values are read with `agent_config`.
+  - `search` shows a hit only when the pattern still occurs in the hit's redacted text (`ProjectReadTools.doctorSearchLine`). A hit whose match was redacted is dropped, and nothing says so: the answer is the same as for text that is nowhere, so a search cannot confirm what a hidden value holds. The path does not count as a match.
+  - A search line is judged by its own text, so it errs towards config (keys only): a path that reads as agent config, a path that was cut, a line where `:<number>: ` occurs more than once (the file's name may hold one), or a line without it.
   - A chat, summary or ideas run is unchanged: it cannot read `.claude` or `.mcp.json`, and its text is not redacted.
 - `read_file` opens the resolved path from the root one component at a time, each with `O_NOFOLLOW` (`openBelowRoot`), so neither the file nor a folder on the way to it can be a link swapped in after the check.
 - Limits: 32 KiB or 400 lines per read, 1 MiB per file, 300 directory entries, 50 matches, 2 000 scanned files and 16 MiB read per search.
@@ -606,7 +607,7 @@ None has a cost: they start no process and reach no network. They open files for
 
 | Target | File | Values shown (`shownKeyPaths`; `*` is one key or index) |
 |---|---|---|
-| `claude-user-settings` | `~/.claude/settings.json` | `hooks.*.*.matcher`, `hooks.*.*.hooks.*.type`, `.command`, `.timeout`; `model`, `outputStyle`, `cleanupPeriodDays`, `includeCoAuthoredBy`, `enableAllProjectMcpServers`, `enabledPlugins.*`, `enabledMcpjsonServers.*`, `disabledMcpjsonServers.*`, `permissions.defaultMode`, `permissions.allow.*`, `.deny.*`, `.ask.*`, `statusLine.type`, `statusLine.command` |
+| `claude-user-settings` | `~/.claude/settings.json` | `hooks.*.*.matcher`, `hooks.*.*.hooks.*.type`, `.command`, `.timeout`; `model`, `outputStyle`, `cleanupPeriodDays`, `includeCoAuthoredBy`, `enableAllProjectMcpServers`, `enabledPlugins.*`, `enabledMcpjsonServers.*`, `disabledMcpjsonServers.*`, `permissions.defaultMode`, `statusLine.type`. As a summary only: `permissions.allow.*`, `.deny.*`, `.ask.*` (`ruleKeyPaths`) and `statusLine.command` (`firstWordKeyPaths`) |
 | `claude-project-settings` | `<project>/.claude/settings.json` | as above |
 | `claude-project-local-settings` | `<project>/.claude/settings.local.json` | as above |
 | `codex-config` | `~/.codex/config.toml` | `model`, `model_provider`, `model_reasoning_effort`, `approval_policy`, `sandbox_mode`, `projects.*.trust_level`, `mcp_servers.*.command`, `.enabled`, `.startup_timeout_sec`, `features.*` |
@@ -614,6 +615,10 @@ None has a cost: they start no process and reach no network. They open files for
 | `project-mcp` | `<project>/.mcp.json` | `mcpServers.*.type`, `mcpServers.*.command` |
 
 No list holds an environment, a header, an argument, a URL or `apiKeyHelper` (`AgentConfigRootsTests.everyTargetHasItsPath`). A project's target without a project is refused.
+
+A permission rule and the status line's command are free-form commands, so they are never shown as text. `ConfigRedactor.ruleSummary` shows a rule's tool and the first word of what it covers (`Bash(mysql …)`), and `ConfigRedactor.firstWord` shows a command's first word (`~/bin/status.sh …`). The first word is shown only when it is a plain program name or path; otherwise it is "…".
+
+The table headers of `config.toml` are kept, so the paths of the projects it trusts (`[projects."/path"]`) reach the model.
 
 **Never opened** (`AgentConfigRoots.isForbidden`, checked on the path as written and again where it leads after symlinks, `resolve`):
 
@@ -625,22 +630,29 @@ No list holds an environment, a header, an argument, a URL or `apiKeyHelper` (`A
 
 The names of the root's own folders never count, so an attached project called `auth-service` is readable. A file is opened where `resolve` says it lies, from its root one component at a time, each with `O_NOFOLLOW` (`OpenNode`), so a folder swapped for a link after the check is not followed. Nothing is opened for writing.
 
-**Redaction** (`ConfigRedactor.swift`), two independent filters over every byte:
+**Redaction** (`ConfigRedactor.swift`, `ConfigRedactor+Outline.swift`), two filters:
 
-1. *Outline.* `ConfigRedactor.outline(json:shown:)` shows a JSON file as lines of `key.path: value`, one per scalar, an object's scalars before its containers, each in name order. A value is shown only when its key path matches the target's list; every other value is a placeholder with its kind and size (`‹redacted: string, 40 chars›`). Keys are always shown, cleaned and cut to 120 bytes. Containers are not opened below 32 levels; the outline has at most 2 000 lines.
+1. *Outline.* `ConfigRedactor.outline(json:shown:rules:firstWords:)` shows a JSON file as lines of `key.path: value`, one per scalar, an object's scalars before its containers, each in name order. A value is shown only when its key path matches one of the target's lists; every other value is a placeholder with its kind and size (`‹redacted: string, 40 chars›`). Keys are always shown, cleaned and cut to 120 bytes. Containers are not opened below 32 levels; the outline has at most 2 000 lines.
 2. *Shape.* On top, `ConfigRedactor.redactLine` replaces by `‹redacted›`:
-   - the value of `NAME=value`, `name: value` or `"name": "value"` when the name looks secret (`isSecretName`: it holds one of `secretWords`, such as `token`, `secret`, `passw`, `auth`, `credential`, or ends in `key`). This covers an `Authorization` header;
-   - the word after a flag with such a name (`--token x`), and after `-u` or `--user`;
-   - what follows `Bearer`, and the user and password of a URL;
+   - everything that follows a secret name, up to the end of its command (an unquoted `;`, `|` or `&&`, or the end of the line). Nothing after the name survives in part: several words, a second quoted piece and a `$(…)` go with it. A name is introduced by `NAME=`, `name:`, `"name":`, a subscript (`x["name"] =`, `os.environ['NAME'] =`), a call (`setenv("NAME", …)`, a quoted name before a comma), or a flag (`--token …`, `--password=…`);
+   - `isSecretName` folds case, width and diacritics. A name is secret when it holds one of `secretWords` (`secret`, `pass`, `pwd`, `token`, `credential`, `auth`, …), ends in `key`, or has a whole part in `secretParts` (`pat`, `pin`, `sig`, `key`, `pw`). This covers an `Authorization` header;
+   - what follows `-u`, `--user` and `--user=` (`credentialFlags`), and, on a line that names one of `passwordTools` (`mysql`, `mysqldump`, `mysqladmin`, `sshpass`, `redis-cli`, `mongo`, `mongosh`), what follows `-p` or `-a`, attached (`-pVALUE`) or as the next word;
+   - everything after `Bearer`;
+   - a URL's user part, up to the last `@` of its word, with or without a colon;
+   - the path of a webhook URL (`/services/…`, `/api/webhooks/…`, `/webhook/…`, `/hooks/…`);
    - tokens by prefix (`sk-`, `ghp_` and its kin, `github_pat_`, `xox?-`, `AKIA…`, `AIza…`, `glpat-`, `sk_live_`, `npm_`, `hf_`), and JWTs;
    - 32 or more characters of the base64 alphabet with a digit, with rules that tell a random run from a path (`looksRandom`);
    - a whole line that holds `-----BEGIN`.
 
-   A shown value passes this filter after it was cleaned of hidden characters (`shownText`), so a zero-width character cannot split a token for the scan and vanish afterwards. A value on the list whose own key looks secret is a placeholder. A line is cut to 4 KiB before it is scanned.
+   Over several lines (`redact(lines:with:)`): from a line with `-----BEGIN` to one with `-----END`, or to the end when none closes it, every line is `‹redacted›`; and after a line that ends in a backslash and had something redacted, the next line is `‹redacted›` whole, and so on while lines end in a backslash.
 
-The second filter guesses by shape. It hides some harmless text (a UUID, a long name with digits), and it cannot know a short secret under an ordinary name. That is why no allowlist holds an environment, a header or an argument, and why a project's config JSON read with `read_file` shows keys only.
+   A shown value passes this filter after it was cleaned of hidden characters (`shownText`), so a zero-width character cannot split a token for the scan and vanish afterwards. A value on a list whose own key looks secret is a placeholder. A line is cut to 4 KiB before it is scanned.
 
-**TOML.** `~/.codex/config.toml` is read by `TomlScanner` (`TomlOutline.swift`), a line scanner and deliberately not a parser. It knows table headers, `key = value` lines, comments, and where a value of several lines ends (a triple-quoted string, or a list or inline table until its brackets balance). `TomlOutline.outline` keeps table headers and keys, shows a value only on the allowlist and only when it is one one-line string or one plain word, and shows `key = ‹redacted›` otherwise. A comment is never shown. A line the scanner cannot read is `‹a line that was not understood›`; after a table header it cannot read, no key is shown with a value. At most 5 000 lines; a line is cut to 4 KiB first, so a string on it never closes.
+`ConfigRedactor.keysOnly` is the third form, for config read as a file: a string followed by a colon is a key and is kept; every other string is `"‹redacted›"`; outside strings only `{ } [ ] , :` and spaces are kept, and any other run (a number, a word, a comment, a single-quoted string) is `‹redacted›`.
+
+The second filter guesses by shape. It hides some harmless text (a UUID, a long name with digits, anything after a name such as `author:`), and it cannot know a secret under an ordinary name with no known shape. **What is shown as free text depends on it:** the `command` of a hook and of an MCP server (both on the allowlist, as the plan requires), hook scripts, and the project's ordinary files in a doctor run. Everything else does not: environments, headers and arguments are on no list, permission rules and the status line show a first word, and agent config read as a file keeps keys only.
+
+**TOML.** `~/.codex/config.toml` is read by `TomlScanner` (`TomlOutline.swift`), a line scanner and deliberately not a parser. It knows table headers, `key = value` lines, comments, and where a value of several lines ends (a triple-quoted string, or a list or inline table until its brackets balance). `TomlOutline.outline` keeps table headers and keys, shows a value only on the allowlist and only when it is one one-line string or one plain word (which still passes `hideTokens`), and shows `key = ‹redacted›` otherwise. A comment is never shown. A line the scanner cannot read is `‹a line that was not understood›`; after a table header it cannot read, no key is shown with a value. At most 5 000 lines; a line is cut to 4 KiB first, so a string on it never closes.
 
 **`~/.claude.json`** holds the account, so it is never a target and never shown. `McpCatalog.claudeUserFile` extracts only the names and definitions of its MCP servers (the user's, and the attached project's own) and the project's `hasTrustDialogAccepted` flag. A file over 8 MiB is not read.
 
@@ -648,15 +660,15 @@ The second filter guesses by shape. It hides some harmless text (a UUID, a long 
 
 `read_hook_script` (`HookCatalog.readableScript`) answers only when the resolved path:
 
-- is not a file that is never read;
-- lies under `~/.codex/hooks/`, `~/.claude/hooks/` or the project's `.claude/hooks/` (`hookScriptRoots`, each resolved), or is named by a hook command (`namedScripts`: the words of a command written as paths, `scriptPaths`, expanded by `AgentConfigRoots.expand`);
+- is not a file that is never read. Besides `isForbidden`, that is `~/.claude.json` and the shells' startup files (`HookCatalog.unreadableNames`: `.zshrc`, `.bashrc`, `.profile` and their kin), by the name as written and where it leads;
+- lies under `~/.codex/hooks/`, `~/.claude/hooks/` or the project's `.claude/hooks/` (`hookScriptRoots`, each resolved), or is named by a hook command (`namedScripts`: the words of a command written as paths, `scriptPaths`, expanded by `AgentConfigRoots.expand`) and has a script's extension (`scriptExtensions`). So `cat ~/notes.txt` in a hook makes nothing readable;
 - is a regular UTF-8 file without a NUL byte, of at most 256 KiB.
 
-A hook in a project's config names only files inside that project: a repository's `settings.json` cannot point the doctor at a file elsewhere in the home. The text is cleaned, then each line passes `redactLine`. A file whose path holds `.json` is data, not a script: its lines pass `keysOnly`.
+A hook in a project's config names only files inside that project: a repository's `settings.json` cannot point the doctor at a file elsewhere in the home. The text is cleaned, then redacted with `redact(lines:with:)`: `redactLine` per line, or `keysOnly` for a file whose path holds `.json` (data, not a script).
 
-**MCP servers** (`McpCatalog.swift`). From the project's `.mcp.json` (`project-mcp`), `~/.claude.json` (`claude-user`, `claude-local`) and `~/.codex/config.toml` (`codex-config`). Of a server only its name, transport, the command's file name or the URL's host, and the names of its `env` and header keys leave the host (16 names of each kind at most).
+**MCP servers** (`McpCatalog.swift`). From the project's `.mcp.json` (`project-mcp`), `~/.claude.json` (`claude-user`, `claude-local`) and `~/.codex/config.toml` (`codex-config`). Of a server only its name, transport, the file name of its command's first word or the URL's host, and the names of its `env` and header keys leave the host (16 names of each kind at most). Codex's `bearer_token_env_var` is shown only when it reads as a variable name (`McpCatalog.isVariableName`, `^[A-Z_][A-Z0-9_]{0,63}$`); anything else there may be the token itself and is `‹redacted›`. `McpCatalog.snapshot` reads each of the three files once per call.
 
-**The check-up** (`AgentSetupCheck.swift`). Lines: each CLI from `SupervisorAppAccess.agents` (the engine's inventory, `HostEngine.supervisorAgents`): version, whether it runs, whether the version is supported (`ClaudeLaunch.minimumVersion`, `CodexVersionGate`), sign-in; the project's folder trust per agent (`hasTrustDialogAccepted` in `~/.claude.json`, `projects.<path>.trust_level` in `config.toml`); each config file (size, modified time, valid or the place of the JSON error); counts of hooks and MCP servers. Problems, in this order, at most 50:
+**The check-up** (`AgentSetupCheck.swift`). It reads each config target once and hands those bytes to `McpCatalog.snapshot`, which reads `~/.claude.json` once. Lines: each CLI from `SupervisorAppAccess.agents` (the engine's inventory, `HostEngine.supervisorAgents`): version, whether it runs, whether the version is supported (`ClaudeLaunch.minimumVersion`, `CodexVersionGate`), sign-in; the project's folder trust per agent (`hasTrustDialogAccepted` in `~/.claude.json`, `projects.<path>.trust_level` in `config.toml`); each config file (size, modified time, valid or the place of the JSON error); counts of hooks and MCP servers. Problems, in this order, at most 50:
 
 | Code | Found when |
 |---|---|

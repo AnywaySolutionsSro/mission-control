@@ -196,23 +196,29 @@ The doctor reads the agents' setup on the Studio, with secrets taken out before 
 | It can read | What it gets |
 |---|---|
 | A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, a file that is not valid JSON, the same setting in your settings and the project's. It also lists hook events Octopod does not know. That is a hint, not an error: Octopod's list of events can be out of date |
-| Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, permission rules, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Every other value reads `‹redacted›` |
+| Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Of a permission rule only its tool and first word (`Bash(git …)`), and of the status line's command only its first word. Every other value reads `‹redacted›` |
 | Hooks | Each hook's event, matcher, timeout, file and command |
-| Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or one a hook command names |
-| MCP servers | Name, where it is set, kind, the command's name or the server's host, and the names of its environment variables and headers. Never their values |
-| The project's files | As other questions do, and also `.claude/` and `.mcp.json`. Their JSON files show names only, without values |
+| Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or a script file (`.sh`, `.js`, `.py` and the like) that a hook command names |
+| MCP servers | Name, where it is set, kind, the command's program name or the server's host, and the names of its environment variables and headers. Never their values |
+| The project's files | As other questions do, and also `.claude/` and `.mcp.json`. `.mcp.json`, and everything in `.claude/` that is not a script or a Markdown file, shows setting names only, without values |
+
+The check-up looks at the project you are on. The doctor can also run it for another of your projects by name.
+
+The paths of the projects that Codex trusts are in `~/.codex/config.toml` as section names, so the doctor sees those paths.
 
 What it never gets:
 
 - Values of environment variables, headers and arguments, and `apiKeyHelper`.
-- Anything that looks like a secret, wherever it is: a value named like a token, key, password or secret, an `Authorization` header, a token by its shape, a long random string. It reads `‹redacted›`. This also hides some harmless text, such as long ids.
+- Anything that looks like a secret, in whatever it does read as text (hook commands, MCP commands, hook scripts, the project's files): everything after a name like token, key, password, secret or auth, an `Authorization` header, the user and password in a URL, a webhook address, a token by its shape, a long random string, a private key. It reads `‹redacted›`. This also hides some harmless text, such as long ids or the rest of a line after such a name.
+- A hidden value cannot be found by searching for it: the doctor's search shows a line only when the text it searched for is still visible in it.
 - `~/.codex/auth.json`, `~/.claude/.credentials.json`, your keychains, `~/.ssh`, `.env` files, and any file whose name holds `auth`, `credential`, `token` or `secret`. These are never opened.
 - `~/.claude.json`. Only the names of its MCP servers and whether the project's folder is trusted are taken from it.
+- Your shell's startup files (`.zshrc`, `.bashrc`, `.profile` and the like), even when a hook names one.
 - Anything outside your home folder and the project you are on.
 
 The doctor never asks you to paste a secret. If a redacted value matters, it says which setting to look at yourself.
 
-A secret written in a hook script under an ordinary name, with no recognisable shape, is not hidden. Keep secrets out of hook scripts.
+Recognising a secret by its look is a guess. A secret in a hook command, an MCP server's command, a hook script or a project file is sent to Anthropic as it is when it stands under an ordinary name and has no recognisable shape, for example a short password given as a plain argument. Keep secrets out of commands and scripts: put them in environment variables or a keychain.
 
 ## Tools
 

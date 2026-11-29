@@ -29,12 +29,14 @@ import Testing
         try await DoctorHome.with { home in
             let file = McpCatalog.claudeUserFile(roots: home.roots)
             #expect(file?.trusted == true)
+            #expect(McpCatalog.snapshot(roots: home.roots).claudeTrusted == true && McpCatalog.snapshot(roots: home.roots).codexTrusted == true)
+            #expect(McpCatalog.snapshot(roots: home.userRoots).codexTrusted == nil)
             #expect(file?.servers.map(\.name) == ["notes"] && file?.projectServers.map(\.name) == ["local-db"])
             #expect(McpCatalog.claudeUserFile(roots: home.userRoots)?.trusted == nil)
             // No target names it, and no tool returns anything else of it.
             #expect(ConfigTarget.allCases.allSatisfy { home.roots.path(of: $0)?.hasSuffix(".claude.json") == false })
             #expect(await home.call("agent_config", ["target": .string("claude-json")]) == .refused(DoctorReadTools.unknownTarget.reason))
-            #expect(await home.call("read_hook_script", ["path": .string("~/.claude.json")]) == .refused(HookCatalog.notAHookScript.reason))
+            #expect(await home.call("read_hook_script", ["path": .string("~/.claude.json")]) == .refused(HookCatalog.neverRead.reason))
             for tool in DoctorReadTools.group.tools.map(\.name) {
                 for target in ConfigTarget.allCases {
                     let outcome = await home.call(tool, ["target": .string(target.rawValue), "agent": .string("claude"), "path": .string("~/.claude.json")])
@@ -81,6 +83,17 @@ import Testing
             #expect(lines.contains("ws · project-mcp · sse · h.example.com"))
             #expect(lines.contains { $0.hasPrefix("‹redacted› · project-mcp · http · ?") })
             #expect(lines.first?.contains("env: N0, N1, N10, N11") == true && lines.first?.contains("… 14 more") == true)
+            // A command with its arguments in one string shows its program only, and a variable
+            // name that is not one (the token itself, pasted there) is not shown.
+            try home.write("code/demo/.mcp.json", #"{"mcpServers": {"inline": {"command": "/opt/bin/db-mcp --password FAKEINLINE"}, "empty": {"command": ""}, "hidden": {"command": "\u200b"}}}"#)
+            try home.write(".codex/config.toml", "[mcp_servers.pasted]\nurl = \"https://h.example.com\"\nbearer_token_env_var = \"sk-FAKEPASTED0123456789\"\n[mcp_servers.lower]\ncommand = \"x\"\nbearer_token_env_var = \"lower_case\"\n")
+            #expect(McpCatalog.servers(roots: home.roots) == [
+                "empty · project-mcp · stdio · ?", "hidden · project-mcp · stdio · ?", "inline · project-mcp · stdio · db-mcp",
+                "lower · codex-config · stdio · x · env: ‹redacted›", "pasted · codex-config · http · h.example.com · env: ‹redacted›",
+            ])
+            #expect(McpCatalog.isVariableName("_A1") && McpCatalog.isVariableName("GITHUB_TOKEN") && !McpCatalog.isVariableName(""))
+            #expect(!McpCatalog.isVariableName("1A") && !McpCatalog.isVariableName("a") && !McpCatalog.isVariableName("A-B") && !McpCatalog.isVariableName(String(repeating: "A", count: 65)))
+            try FileManager.default.removeItem(atPath: home.home.path + "/.codex/config.toml")
             // No more than 60 servers, and the count says how many there are.
             let many = (0..<80).map { "\"s\($0)\": {\"command\": \"c\"}" }.joined(separator: ",")
             try home.write("code/demo/.mcp.json", "{\"mcpServers\": {\(many)}}")

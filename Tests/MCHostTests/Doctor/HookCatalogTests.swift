@@ -91,8 +91,23 @@ import Testing
             #expect(HookCatalog.readableScript(home.project.path + "/.claude/hooks/check.sh", roots: home.userRoots) == .failure(HookCatalog.notAHookScript))
             // A hook that names a file that is not there names nothing.
             try home.write(".codex/hooks.json", #"{"hooks": {"Stop": [{"hooks": [{"command": "~/gone.sh $HOME/outside.txt"}]}]}}"#)
-            #expect(HookCatalog.namedScripts(roots: home.userRoots) == [home.home.path + "/outside.txt", home.home.path + "/.claude/plugins/cache/ecc/hooks/run.js"])
-            #expect(Self.isReadable("~/outside.txt", home))
+            #expect(HookCatalog.namedScripts(roots: home.userRoots) == [home.home.path + "/.claude/plugins/cache/ecc/hooks/run.js"])
+            // A file a hook names is a script only by its extension, wherever the hook is set.
+            try home.write("tools/run.py", "print('x')\n")
+            try home.write(".codex/hooks.json", #"{"hooks": {"Stop": [{"hooks": [{"command": "python3 ~/tools/run.py ~/outside.txt ~/.zshrc ~/.claude.json"}]}]}}"#)
+            try home.write(".zshrc", "export API_TOKEN=FAKEZSHRC\n")
+            #expect(Self.isReadable("~/tools/run.py", home) && !Self.isReadable("~/outside.txt", home))
+            // A project's hook cannot make a script elsewhere in the home readable.
+            try home.write("tools/other.py", "print('y')\n")
+            try home.write("code/demo/.claude/settings.json", #"{"hooks": {"Stop": [{"hooks": [{"command": "python3 ~/tools/other.py"}]}]}}"#)
+            #expect(HookCatalog.readableScript("~/tools/other.py", roots: home.roots) == .failure(HookCatalog.notAHookScript))
+            // The account file and a shell's startup file are never hook scripts, even in a hook folder.
+            #expect(HookCatalog.readableScript("~/.zshrc", roots: home.roots) == .failure(HookCatalog.neverRead))
+            #expect(HookCatalog.readableScript("~/.claude.json", roots: home.roots) == .failure(HookCatalog.neverRead))
+            try home.write(".codex/hooks/.bashrc", "export X=FAKEBASHRC\n")
+            #expect(HookCatalog.readableScript("~/.codex/hooks/.bashrc", roots: home.roots) == .failure(HookCatalog.neverRead))
+            try FileManager.default.createSymbolicLink(atPath: home.home.path + "/.codex/hooks/rc.sh", withDestinationPath: home.home.path + "/.zshrc")
+            #expect(HookCatalog.readableScript("~/.codex/hooks/rc.sh", roots: home.roots) == .failure(HookCatalog.neverRead))
             // A hook folder that is a link elsewhere is followed only where it really lies.
             try home.write("real-hooks/x.sh", "echo x\n")
             try FileManager.default.createSymbolicLink(atPath: home.home.path + "/.claude/hooks", withDestinationPath: home.home.path + "/real-hooks")
@@ -109,7 +124,11 @@ import Testing
             expectNoSecret(adapter + runner)
             // A data file beside the scripts is not a script: its JSON keeps keys only.
             try home.write(".codex/hooks/settings.json", "{\"plain\": \"FAKEDATA\", \"n\": 1}\n")
-            #expect(try HookCatalog.readableScript("~/.codex/hooks/settings.json", roots: home.roots).get() == "{\"plain\": \"‹redacted›\", \"n\": 1}\n")
+            #expect(try HookCatalog.readableScript("~/.codex/hooks/settings.json", roots: home.roots).get() == "{\"plain\": \"‹redacted›\", \"n\": ‹redacted›}\n")
+            // A secret continued on the next line, and a key block, go whole.
+            try home.write(".codex/hooks/multi.sh", "curl -H \"Authorization: x\" \\\n  --data FAKECONTINUED\necho ok\n-----BEGIN PRIVATE KEY-----\nFAKEKEYLINE\n-----END PRIVATE KEY-----\necho end\n")
+            #expect(try HookCatalog.readableScript("~/.codex/hooks/multi.sh", roots: home.roots).get()
+                == "curl -H \"Authorization: ‹redacted›\n‹redacted›\necho ok\n‹redacted›\n‹redacted›\n‹redacted›\necho end\n")
             // Control and bidi characters never reach the model.
             try home.write(".codex/hooks/odd.sh", "echo \u{1B}[31mred\u{202E}\r\nnext\n")
             #expect(try HookCatalog.readableScript("~/.codex/hooks/odd.sh", roots: home.roots).get() == "echo [31mred\nnext\n")

@@ -77,29 +77,43 @@ import Testing
             let mcp = await Self.text(SupervisorTools.readFile, ["path": .string(".mcp.json")], context)
             #expect(mcp == "     1\t{\n     2\t  \"mcpServers\": {\"github\": {\"command\": \"‹redacted›\", \"env\": {\"PLAIN\": \"‹redacted›\"}}}\n     3\t}\n     4\t")
             let local = await Self.text(SupervisorTools.readFile, ["path": .string(".claude/settings.local.json")], context)
-            #expect(local.contains("{\"env\": {\"DB\": \"‹redacted›\"}, \"n\": 3}"))
+            #expect(local.contains("{\"env\": {\"DB\": \"‹redacted›\"}, \"n\": ‹redacted›}"))
             // A script or a note under .claude is read as lines, secrets redacted.
             let script = await Self.text(SupervisorTools.readFile, ["path": .string(".claude/hooks/check.sh")], context)
             #expect(script.contains("export API_TOKEN=‹redacted›") && script.contains("echo needle"))
             // Any other file of the project is redacted line by line as well.
             let app = await Self.text(SupervisorTools.readFile, ["path": .string("config/app.json")], context)
-            #expect(app.contains("{\"name\": \"demo needle\", \"password\": ‹redacted›}"))
+            #expect(app.contains("{\"name\": \"demo needle\", \"password\": ‹redacted›"))
             // A link to a config file reads as the file it is.
             try FileManager.default.createSymbolicLink(
                 atPath: project.root.appendingPathComponent("plain.txt").path, withDestinationPath: ".claude/settings.local.json")
             let linked = await Self.text(SupervisorTools.readFile, ["path": .string("plain.txt")], context)
             #expect(linked.contains("\"DB\": \"‹redacted›\""))
             // Search and listings.
+            // Search: a hit is shown redacted, and only when what was searched for is still in it.
             let found = await Self.text(SupervisorTools.search, ["pattern": .string("needle")], context)
-            #expect(found.contains(".mcp.json:2:") && found.contains(".claude/settings.local.json:1:") && found.contains("sub/.claude/x.json:1: {\"k\": \"‹redacted›\"}"))
             #expect(found.contains(".claude/hooks/check.sh:3: echo needle") && found.contains("config/app.json:1: {\"name\": \"demo needle\""))
             #expect(found.contains(".claude/commands/deploy.md:1: Deploy with needle and ‹redacted›."))
+            #expect(!found.contains(".mcp.json") && !found.contains("settings.local.json") && !found.contains("x.json"))
+            // A key can be found; its value is hidden.
+            #expect(await Self.text(SupervisorTools.search, ["pattern": .string("plain")], context)
+                == ".mcp.json:2: \"mcpServers\": {\"github\": {\"command\": \"‹redacted›\", \"env\": {\"PLAIN\": \"‹redacted›\"}}}")
             let listed = await Self.text(SupervisorTools.listDirectory, ["path": .string(".")], context)
             #expect(listed.contains(".claude/") && listed.contains(".mcp.json") && !listed.contains(".git") && !listed.contains(".config"))
             #expect(await Self.text(SupervisorTools.listDirectory, ["path": .string(".claude")], context) == "commands/\nhooks/\nsettings.local.json")
             for text in [mcp, local, script, app, linked, found, listed] {
                 #expect(!text.contains("FAKE"))
             }
+            // A hidden value cannot be confirmed by searching for it: the hit is dropped, and
+            // the answer is the same as for text that is nowhere.
+            for guess in ["FAKEDB", "FAKEPLAIN", "FAKEPW", "sk-ant-FAKE0123456789", "FAKESCRIPT", "FAKENESTED", "npx"] {
+                #expect(await Self.text(SupervisorTools.search, ["pattern": .string(guess)], context) == "(no matches)", "\(guess)")
+            }
+            #expect(await Self.text(SupervisorTools.search, ["pattern": .string("nowhere-at-all")], context) == "(no matches)")
+            // A continued secret and a key block in a project file go whole.
+            try project.write("deploy.sh", "curl -H \"Authorization: x\" \\\n  --data FAKEDATA\n-----BEGIN KEY-----\nFAKEBLOCK\n-----END KEY-----\necho ok\n")
+            let deploy = await Self.text(SupervisorTools.readFile, ["path": .string("deploy.sh")], context)
+            #expect(!deploy.contains("FAKE") && deploy.contains("echo ok") && deploy.components(separatedBy: "‹redacted›").count == 6)
             // A call without what it needs is refused as before.
             for name in [SupervisorTools.readFile, SupervisorTools.listDirectory, SupervisorTools.search] {
                 #expect(await Self.call(name, [:], context) == .refused("unknown tool or missing arguments"))
@@ -116,13 +130,26 @@ import Testing
 
     @Test func aDoctorsFileTextIsRedactedByWhereItLies() {
         // A search line of a cut path is read as config: its start, which may have named `.claude`, is gone.
-        #expect(ProjectReadTools.doctorSearchLine("…/deep/x.json:3: {\"k\": \"v\"}") == "…/deep/x.json:3: {\"k\": \"‹redacted›\"}")
-        #expect(ProjectReadTools.doctorSearchLine("src/a.json:3: {\"k\": \"v\"}") == "src/a.json:3: {\"k\": \"v\"}")
-        #expect(ProjectReadTools.doctorSearchLine("x/.mcp.json:1: \"a\": \"v\"") == "x/.mcp.json:1: \"a\": \"‹redacted›\"")
+        // A search line of a cut path is read as config: its start, which may have named `.claude`, is gone.
+        #expect(ProjectReadTools.doctorSearchLine("…/deep/x.json:3: {\"k\": \"v\"}", pattern: "K") == "…/deep/x.json:3: {\"k\": \"‹redacted›\"}")
+        #expect(ProjectReadTools.doctorSearchLine("…/deep/x.json:3: {\"k\": \"v\"}", pattern: "v") == nil)
+        #expect(ProjectReadTools.doctorSearchLine("src/a.json:3: {\"k\": \"v\"}", pattern: "v") == "src/a.json:3: {\"k\": \"v\"}")
+        #expect(ProjectReadTools.doctorSearchLine("x/.mcp.json:1: \"a\": \"v\"", pattern: "a") == "x/.mcp.json:1: \"a\": \"‹redacted›\"")
+        #expect(ProjectReadTools.doctorSearchLine(".claude/settings.Json.bak:1: \"a\": \"v\"", pattern: "a") == ".claude/settings.Json.bak:1: \"a\": \"‹redacted›\"")
+        // The path does not count as a match: only the text does.
+        #expect(ProjectReadTools.doctorSearchLine(".claude/settings.json:1: \"a\": \"settings\"", pattern: "settings") == nil)
+        // A file name that holds a line mark, and a line without one, are read as config.
+        #expect(ProjectReadTools.doctorSearchLine("src/a.sh:1: b.json:2: \"k\": \"v\"", pattern: "k") == "src/a.sh:1: ‹redacted›:‹redacted›: \"k\": \"‹redacted›\"")
+        #expect(ProjectReadTools.doctorSearchLine("odd \"k\": \"v\"", pattern: "k") == "‹redacted› \"k\": \"‹redacted›\"")
+        #expect(ProjectReadTools.doctorSearch("a.txt:1: token = FAKE\n" + ProjectFiles.searchStopped, pattern: "FAKE") == ProjectFiles.searchStopped)
         #expect(ProjectReadTools.isAgentConfig("/p/.claude/settings.json") && ProjectReadTools.isAgentConfig("/p/a/.mcp.json"))
         #expect(!ProjectReadTools.isAgentConfig("/p/.claude/hooks/x.sh") && !ProjectReadTools.isAgentConfig("/p/settings.json"))
         #expect(ProjectReadTools.isAgentConfig("/p/.claude/settings.JSON.bak") && ProjectReadTools.isAgentConfig("/p/old.mcp.json~") && !ProjectReadTools.isAgentConfig(""))
-        #expect(ProjectReadTools.doctorSearchLine(".claude/settings.Json.bak:1: \"a\": \"v\"") == ".claude/settings.Json.bak:1: \"a\": \"‹redacted›\"")
+        // Below `.claude` everything is config except scripts and Markdown.
+        #expect(ProjectReadTools.isAgentConfig("/p/.claude/x.yaml") && ProjectReadTools.isAgentConfig("/p/.claude/hooks/noext"))
+        #expect(!ProjectReadTools.isAgentConfig("/p/.claude/agents/Notes.MD") && !ProjectReadTools.isAgentConfig("/p/.claude"))
+        #expect(ProjectReadTools.numberedKeysOnly("    12\t\"a\": 5") == "    12\t\"a\": ‹redacted›" && ProjectReadTools.numberedKeysOnly("x\t\"a\": 5") == "‹redacted›\t\"a\": ‹redacted›")
+        #expect(ProjectReadTools.numberedKeysOnly("no tab 5") == "‹redacted› ‹redacted› ‹redacted›")
         // The view that opens agent config is the doctor's own and hides everything else as before.
         let files = ProjectFiles(root: URL(fileURLWithPath: NSTemporaryDirectory()))!
         let opened = files.hidingAgentConfig.openingAgentConfig

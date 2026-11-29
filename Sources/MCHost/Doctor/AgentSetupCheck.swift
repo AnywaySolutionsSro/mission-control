@@ -32,12 +32,14 @@ enum AgentSetupCheck {
     ]
 
     static func run(roots: AgentConfigRoots, agents: [AgentStatus]) -> AgentSetupReport {
-        var lines = agentLines(agents) + [trustLine(roots)]
+        // Each config file is read once here; the catalog below reads from these bytes.
+        let read = ConfigTarget.allCases.compactMap { target in roots.path(of: target).map { (target: target, path: $0, file: roots.file(target)) } }
+        let catalog = McpCatalog.snapshot(roots: roots) { target in read.first { $0.target == target }.flatMap { try? $0.file.get().data } }
+        var lines = agentLines(agents) + [trustLine(roots, catalog)]
         var found: [AgentSetupReport.Problem] = []
         var settings: [(target: ConfigTarget, members: [String: JSONValue])] = []
-        for target in ConfigTarget.allCases {
-            guard let path = roots.path(of: target) else { continue }
-            let file = file(target, at: path, roots: roots)
+        for (target, path, result) in read {
+            let file = file(target, at: path, read: result, roots: roots)
             lines.append(file.line)
             found += file.issues.map { issue in
                 // An event the host does not know is told as such, not as a fault of the file.
@@ -48,7 +50,7 @@ enum AgentSetupCheck {
         }
         let hooks = [AgentKind.claude, .codex].map { HookCatalog.hooks($0, roots: roots) }
         lines.append("hooks: claude \(hooks[0].count) · codex \(hooks[1].count)")
-        lines.append("mcp servers: \(McpCatalog.count(roots: roots))")
+        lines.append("mcp servers: \(catalog.servers.count)")
         found += hooks.flatMap { $0.flatMap { hookProblems($0, roots: roots) } } + sameKeys(settings)
         let all = codes.flatMap { code in found.filter { $0.code == code } }
         let problems = Array(all.prefix(maxProblems))
@@ -76,22 +78,23 @@ enum AgentSetupCheck {
         }
     }
 
-    private static func trustLine(_ roots: AgentConfigRoots) -> String {
+    private static func trustLine(_ roots: AgentConfigRoots, _ catalog: McpSnapshot) -> String {
         guard roots.project != nil else { return "folder trust: no project attached" }
         func word(_ trusted: Bool?) -> String {
             trusted.map { $0 ? "trusted" : "not trusted" } ?? "not recorded"
         }
-        return "folder trust: claude \(word(McpCatalog.claudeUserFile(roots: roots)?.trusted)) · codex \(word(McpCatalog.codexTrusts(roots: roots)))"
+        return "folder trust: claude \(word(catalog.claudeTrusted)) · codex \(word(catalog.codexTrusted))"
     }
 
     // MARK: - Files
 
     /// One config file: its line, what its validity check found, and, for a JSON object,
     /// its top-level members.
-    private static func file(_ target: ConfigTarget, at path: String, roots: AgentConfigRoots)
-        -> (line: String, issues: [ConfigValidity.Issue], members: [String: JSONValue]) {
+    private static func file(
+        _ target: ConfigTarget, at path: String, read: Result<(data: Data, modified: Date), AgentConfigRoots.ReadFailure>, roots: AgentConfigRoots
+    ) -> (line: String, issues: [ConfigValidity.Issue], members: [String: JSONValue]) {
         let place = "\(target.rawValue): " + shown(roots.tilde(path))
-        switch roots.file(target) {
+        switch read {
         case .failure(.missing): return ("\(target.rawValue): missing", [], [:])
         case .failure(.tooLarge): return (place + " · too large to read", [], [:])
         case .failure: return (place + " · cannot be read", [], [:])

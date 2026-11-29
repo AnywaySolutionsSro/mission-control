@@ -43,6 +43,7 @@ import Testing
             "model = 'lit' # fine": "model = \"lit\"",
             "model = 'unterminated FAKE": "model = ‹redacted›",
             "model = 12 # note": "model = 12",
+            "model = 0123456789abcdef0123456789abcdefFAKE": "model = ‹redacted›",
             "model = true": "model = true",
             "model =": "model = ‹redacted›",
             "= \"FAKE\"": "‹a line that was not understood›",

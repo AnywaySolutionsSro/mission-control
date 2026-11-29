@@ -29,6 +29,21 @@ enum HookCatalog {
     static let maxScriptLines = 400
     static let maxScriptBytes = 32 << 10
 
+    /// Files read as lines of code or prose; anything else below a config folder is data.
+    static let scriptExtensions: Set<String> = ["sh", "bash", "zsh", "fish", "js", "mjs", "cjs", "ts", "py", "rb", "pl", "php"]
+    static let markdownExtensions: Set<String> = ["md", "markdown"]
+    /// Never a hook script, whatever a hook names: the account file and the shells' own
+    /// startup files, where people keep exported tokens.
+    static let unreadableNames: Set<String> = [
+        ".claude.json", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login",
+        ".bash_logout", ".profile", "config.fish",
+    ]
+
+    /// The lower-case extension of a path's file name; empty when it has none.
+    static func fileExtension(_ path: String) -> String {
+        (path as NSString).pathExtension.lowercased()
+    }
+
     static let neverRead = ToolRefusal("refused: that file is never read")
     static let notAHookScript = ToolRefusal("refused: no hook runs that file")
     static let notFound = ToolRefusal("not found")
@@ -138,14 +153,18 @@ enum HookCatalog {
 
     // MARK: - Scripts
 
-    /// Where the files hooks name really lie. A hook in the user's config may name any file
-    /// the doctor may read; a hook in a project's config only files inside that project, so
-    /// a repository cannot point the doctor at a file elsewhere in the home.
+    /// Where the script files hooks name really lie: only files with one of
+    /// `scriptExtensions`, so `cat ~/notes.txt` in a hook makes nothing readable. A hook in
+    /// the user's config may name such a file anywhere the doctor may read; a hook in a
+    /// project's config only inside that project, so a repository cannot point the doctor
+    /// at a file elsewhere in the home.
     static func namedScripts(roots: AgentConfigRoots) -> Set<String> {
         var named: Set<String> = []
         for hook in hooks(.claude, roots: roots) + hooks(.codex, roots: roots) {
             for written in scriptPaths(in: hook.command) {
-                guard let path = roots.expand(written), case .success(let resolved) = roots.resolve(path) else { continue }
+                guard let path = roots.expand(written), case .success(let resolved) = roots.resolve(path),
+                      scriptExtensions.contains(fileExtension(resolved))
+                else { continue }
                 // A project's target exists only with a project.
                 if hook.source.isProjectScope, let project = roots.project, !resolved.hasPrefix(project + "/") { continue }
                 named.insert(resolved)
@@ -158,7 +177,8 @@ enum HookCatalog {
     /// most `maxScriptLines` lines and `maxScriptBytes`. Allowed only when the resolved
     /// path is a regular UTF-8 text file of at most `maxScriptFileBytes` that lies under a
     /// hook folder (`AgentConfigRoots.hookScriptRoots`) or is named by a hook command
-    /// (`namedScripts`), and is not a file that is never read.
+    /// (`namedScripts`), and is not a file that is never read (`AgentConfigRoots.isForbidden`,
+    /// `unreadableNames`).
     static func readableScript(_ path: String, roots: AgentConfigRoots) -> Result<String, ToolRefusal> {
         guard let written = roots.expand(path), !roots.isForbidden(written) else { return .failure(neverRead) }
         let resolved: String
@@ -167,6 +187,7 @@ enum HookCatalog {
         case .failure(.missing): return .failure(notFound)
         case .failure: return .failure(neverRead)
         }
+        guard !isUnreadable(written), !isUnreadable(resolved) else { return .failure(neverRead) }
         let folders = roots.hookScriptRoots().compactMap(ProjectFiles.realPath)
         guard folders.contains(where: { resolved.hasPrefix($0 + "/") }) || namedScripts(roots: roots).contains(resolved) else {
             return .failure(notAHookScript)
@@ -181,14 +202,19 @@ enum HookCatalog {
         }
     }
 
+    private static func isUnreadable(_ path: String) -> Bool {
+        unreadableNames.contains((path as NSString).lastPathComponent.lowercased())
+    }
+
     /// A script's text for the model: cleaned, then redacted line by line
-    /// (`ConfigRedactor.redactLine`, or `keysOnly` for a JSON file), then bounded.
+    /// (`ConfigRedactor.redact(lines:with:)` with `redactLine`, or `keysOnly` for a JSON
+    /// file), then bounded.
     static func shown(_ text: String, keysOnly: Bool = false) -> String {
         guard !text.isEmpty else { return "(empty)" }
         var lines = SupervisorText.clean(text, maxBytes: .max).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let endsWithNewline = lines.last == ""
         if endsWithNewline { lines.removeLast() }
-        var kept = lines.prefix(maxScriptLines).map(keysOnly ? ConfigRedactor.keysOnly : ConfigRedactor.redactLine)
+        var kept = ConfigRedactor.redact(lines: Array(lines.prefix(maxScriptLines)), with: keysOnly ? ConfigRedactor.keysOnly : ConfigRedactor.redactLine)
         if lines.count > maxScriptLines {
             kept.append("… \(lines.count - maxScriptLines) more lines not shown")
         } else if endsWithNewline {

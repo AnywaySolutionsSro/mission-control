@@ -28,7 +28,11 @@ import Testing
             #expect(ConfigTarget.allCases.allSatisfy { !$0.shownKeyPaths.isEmpty })
             // No allowlist shows an environment, a header, an argument or a helper.
             let shown = ConfigTarget.allCases.flatMap(\.shownKeyPaths)
-            #expect(shown.allSatisfy { path in !["env", "headers", "args", "apiKeyHelper", "url"].contains { path.contains($0) } })
+            #expect(shown.allSatisfy { path in !["env", "headers", "args", "apiKeyHelper", "url", "permissions.allow", "permissions.deny", "permissions.ask", "statusLine.command"].contains { path.contains($0) } })
+            // Permission rules and the status line's command are never shown as free text: a summary only.
+            #expect(ConfigTarget.claudeUserSettings.ruleKeyPaths == ["permissions.allow.*", "permissions.deny.*", "permissions.ask.*"])
+            #expect(ConfigTarget.claudeProjectLocalSettings.firstWordKeyPaths == ["statusLine.command"])
+            #expect(ConfigTarget.allCases.filter { $0.ruleKeyPaths.isEmpty && $0.firstWordKeyPaths.isEmpty } == [.codexConfig, .codexHooks, .projectMcp])
         }
     }
 

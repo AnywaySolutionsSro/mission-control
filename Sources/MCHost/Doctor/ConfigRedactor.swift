@@ -3,17 +3,20 @@ import MCProtocol
 
 /// The redaction every byte the doctor reads passes (spec §15.2). Two independent filters:
 ///
-/// 1. A structured file is shown as an outline. A value is shown only when its key path is
-///    on the target's allowlist (`ConfigTarget.shownKeyPaths`); every other value is a
+/// 1. A structured file is shown as an outline (`ConfigRedactor+Outline.swift`). A value is
+///    shown only when its key path is on the target's allowlist; every other value is a
 ///    placeholder that says its kind and size.
-/// 2. On top of that, anything shaped like a secret is redacted wherever it is: a value
-///    assigned to a name that looks secret, an `Authorization` header, a `Bearer` token, a
-///    flag such as `--token`, a URL's user and password, tokens by their prefix, JWTs, and
-///    32 or more characters of base64 or hex.
+/// 2. On top of that, anything shaped like a secret is redacted wherever it is
+///    (`redactLine`): what follows a name, a flag or a marker that looks secret, up to the
+///    end of the command; a URL's user part; a webhook's path; tokens by their prefix,
+///    JWTs, and 32 or more characters of base64 or hex.
 ///
 /// The second filter guesses by shape. It can hide harmless text (a UUID, a long file name
-/// with digits) and it cannot know a short secret under an ordinary name, which is why the
-/// allowlist comes first and no allowlist holds an environment, a header or an argument.
+/// with digits) and it cannot know a secret under an ordinary name with no known shape.
+/// Whatever is shown as free text depends on it: hook and MCP commands on the allowlist,
+/// hook scripts, and the project's files in a doctor run. A config file's other values do
+/// not: no allowlist holds an environment, a header or an argument, permission rules show
+/// their first word only, and agent config read as a file keeps keys only (`keysOnly`).
 enum ConfigRedactor {
     static let redacted = "‹redacted›"
     /// A longer line is cut before it is scanned.
@@ -24,24 +27,31 @@ enum ConfigRedactor {
     static let maxShownBytes = 600
     static let maxKeyBytes = 120
     static let maxNameLength = 128
+    static let maxWordLength = 64
     /// A run of token characters this long may be a secret.
     static let minTokenLength = 32
 
-    /// Parts of a name that mark its value as a secret (matched in lower case).
+    /// Text that marks a name as secret wherever it stands in the name (matched folded).
     static let secretWords = [
-        "secret", "passw", "passphrase", "pwd", "token", "credential", "auth", "bearer", "cookie", "signature",
+        "secret", "pass", "pwd", "token", "credential", "auth", "bearer", "cookie", "signature",
         "apikey", "api_key", "api-key", "private_key", "private-key", "access_key", "access-key",
     ]
-    /// Flags whose next word is a credential although their name does not say so.
+    /// Short words that mark a name as secret only as a whole part of it (`GH_PAT`, `user.pin`).
+    static let secretParts: Set<String> = ["pat", "pin", "sig", "key", "pw"]
+    /// Flags whose value is a credential although their name does not say so.
     static let credentialFlags: Set<String> = ["-u", "--user"]
+    /// Programs whose `-p` and `-a` take a password, attached (`-pVALUE`) or as the next word.
+    static let passwordTools = ["mysql", "mysqldump", "mysqladmin", "sshpass", "redis-cli", "mongo", "mongosh"]
 
     // MARK: - Names and values
 
-    /// Whether a key, variable or flag name says that its value is a secret: it holds one of
-    /// `secretWords` or ends in "key".
+    /// Whether a key, variable or flag name says that its value is a secret. Case, width
+    /// and diacritics are folded. It holds one of `secretWords`, ends in "key", or one of
+    /// its parts (split at anything that is not a letter or a digit) is in `secretParts`.
     static func isSecretName(_ name: String) -> Bool {
-        let lowered = name.lowercased()
-        return lowered.hasSuffix("key") || secretWords.contains(where: lowered.contains)
+        let folded = name.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+        if folded.hasSuffix("key") || secretWords.contains(where: folded.contains) { return true }
+        return folded.split { !($0.isLetter || $0.isNumber) }.contains { secretParts.contains(String($0)) }
     }
 
     /// Whether a value must not be shown as it is even on an allowlisted path.
@@ -49,9 +59,30 @@ enum ConfigRedactor {
         isSecretName(key) || redact(value) != value
     }
 
-    /// Text of several lines, each through `redactLine`. Lines are joined with "\n".
+    /// Text of several lines, redacted with what one line says about the next
+    /// (`redact(lines:with:)`). Lines are joined with "\n".
     static func redact(_ text: String) -> String {
-        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { redactLine(String($0)) }.joined(separator: "\n")
+        redact(lines: text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)).joined(separator: "\n")
+    }
+
+    /// Lines in order, each through `line`, with two rules that span lines:
+    /// - from a line that holds `-----BEGIN` to one that holds `-----END` (or to the end,
+    ///   when none does) every line is `‹redacted›`;
+    /// - a line that ends in a backslash and had something redacted continues on the next
+    ///   line, which is `‹redacted›` whole, and so on while lines end in a backslash.
+    static func redact(lines: [String], with line: (String) -> String = redactLine) -> [String] {
+        var isKey = false
+        var isContinued = false
+        return lines.map { raw in
+            if isKey || raw.contains("-----BEGIN") {
+                isKey = !raw.contains("-----END")
+                isContinued = false
+                return redacted
+            }
+            let shown = isContinued ? redacted : line(raw)
+            isContinued = raw.hasSuffix("\\") && shown != raw
+            return shown
+        }
     }
 
     /// One line of a script, a command or a file with everything shaped like a secret
@@ -59,112 +90,161 @@ enum ConfigRedactor {
     static func redactLine(_ line: String) -> String {
         let cut = SupervisorText.bounded(line, maxBytes: maxLineBytes)
         if cut.contains("-----BEGIN") { return redacted }
-        return SupervisorText.bounded(hideTokens(redactFlags(redactAssignments(cut))), maxBytes: maxLineBytes)
+        return SupervisorText.bounded(hideTokens(redactNamed(cut)), maxBytes: maxLineBytes)
     }
 
-    /// One line of a JSON config file with its keys kept and no value: every string that is
-    /// not a key (not followed by a colon) becomes `"‹redacted›"`, a string the line does not
-    /// close is cut at its opening quote, and what is left goes through `redactLine`.
+    /// One line of a config file with its keys and structure and nothing else. A string
+    /// followed by a colon is a key and is kept. Every other string is `"‹redacted›"`
+    /// (cut at its opening quote when the line does not close it). Outside strings only
+    /// `{ } [ ] , :` and spaces are kept: any other run (a number, a word, a comment, a
+    /// single-quoted string) is `‹redacted›`. Keys then pass `hideTokens`.
     static func keysOnly(_ line: String) -> String {
         let characters = Array(SupervisorText.bounded(line, maxBytes: maxLineBytes))
         var output = ""
         var index = 0
         while index < characters.count {
-            guard characters[index] == "\"" else {
-                output.append(characters[index])
+            let character = characters[index]
+            if character == "\"" {
+                let end = stringEnd(from: index, in: characters)
+                let isClosed = end <= characters.count
+                var after = end
+                while after < characters.count, characters[after] == " " || characters[after] == "\t" { after += 1 }
+                if isClosed, after < characters.count, characters[after] == ":" {
+                    output += String(characters[index..<end])
+                } else {
+                    output += "\"" + redacted + (isClosed ? "\"" : "")
+                }
+                index = isClosed ? end : characters.count
+            } else if isStructure(character) {
+                output.append(character)
                 index += 1
-                continue
-            }
-            let end = stringEnd(from: index, in: characters, quote: "\"")
-            let isClosed = end <= characters.count
-            var after = end
-            while after < characters.count, characters[after] == " " || characters[after] == "\t" { after += 1 }
-            if isClosed, after < characters.count, characters[after] == ":" {
-                output += String(characters[index..<end])
             } else {
-                output += "\"" + redacted + (isClosed ? "\"" : "")
+                while index < characters.count, characters[index] != "\"", !isStructure(characters[index]) { index += 1 }
+                output += redacted
             }
-            index = isClosed ? end : characters.count
         }
-        return redactLine(output)
+        return SupervisorText.bounded(hideTokens(output), maxBytes: maxLineBytes)
     }
 
-    // MARK: - Assignments
+    private static func isStructure(_ character: Character) -> Bool {
+        character.isWhitespace || "{}[],:".contains(character)
+    }
 
-    /// `NAME=value`, `name: value` and `"name": "value"` where the name looks secret.
-    private static func redactAssignments(_ line: String) -> String {
+    // MARK: - Names, flags and what follows them
+
+    private static let passwordTool = expression(#"(?<![\w-])(?:"# + passwordTools.joined(separator: "|") + #")(?![\w-])"#)
+
+    /// Everything that follows a secret name, flag or call argument, up to the end of its
+    /// command (`segmentEnd`). Nothing after the name survives in part: a value of several
+    /// words, a second quoted piece and a `$(…)` all go with it.
+    private static func redactNamed(_ line: String) -> String {
         let characters = Array(line)
+        let hasPasswordTool = passwordTool.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil
         var output = ""
         var copied = 0
         var index = 0
         while index < characters.count {
-            let separator = characters[index]
-            guard separator == "=" || separator == ":", isSecretName(name(before: index, in: characters)) else {
+            guard let start = valueStart(at: index, in: characters, passwordFlags: hasPasswordTool) else {
                 index += 1
                 continue
             }
-            var start = index + 1
-            while start < characters.count, "=> \t".contains(characters[start]) { start += 1 }
-            let end = valueEnd(from: start, in: characters, toLineEnd: separator == ":")
-            index = end
-            let value = String(characters[start..<end]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            guard !value.isEmpty, value != redacted else { continue }
+            let end = segmentEnd(from: start, in: characters)
+            let value = String(characters[start..<end]).trimmingCharacters(in: CharacterSet(charactersIn: "\"' \t"))
+            guard !value.isEmpty, value != redacted else {
+                index += 1
+                continue
+            }
             output += String(characters[copied..<start]) + redacted
             copied = end
+            index = end
         }
         return output + String(characters[copied...])
     }
 
-    /// The name that ends just before `index`: letters, digits, `_`, `.` and `-`, with
-    /// spaces and one closing quote between it and the separator skipped.
-    private static func name(before index: Int, in characters: [Character]) -> String {
+    /// Where a secret value starts, when what stands at `index` introduces one:
+    /// - `=` or `:` after a secret name: `NAME=…`, `name: …`, `"name": …`, `x["name"] = …`,
+    ///   `os.environ['NAME'] = …`, `--flag=…` (a credential flag too);
+    /// - `,` after a quoted secret name: `setenv("NAME", …)`;
+    /// - a flag at the start of a word, followed by a space: `--token …`, `-u …`, and after
+    ///   a password tool `-p …` or `-a …`, or their attached form `-p…`.
+    private static func valueStart(at index: Int, in characters: [Character], passwordFlags: Bool) -> Int? {
+        let character = characters[index]
+        if character == "=" || character == ":" {
+            let name = name(before: index, in: characters)
+            guard isSecretName(name) || credentialFlags.contains(name) else { return nil }
+            return skip("=> \t", from: index + 1, in: characters)
+        }
+        if character == "," {
+            let before = skipBack(" \t", from: index, in: characters)
+            guard before > 0, characters[before - 1] == "\"" || characters[before - 1] == "'" else { return nil }
+            return isSecretName(name(before: index, in: characters)) ? skip(" \t", from: index + 1, in: characters) : nil
+        }
+        guard character == "-", index == 0 || characters[index - 1].isWhitespace else { return nil }
         var end = index
-        while end > 0, characters[end - 1] == " " || characters[end - 1] == "\t" { end -= 1 }
-        if end > 0, characters[end - 1] == "\"" || characters[end - 1] == "'" { end -= 1 }
+        while end < characters.count, end - index < maxNameLength, isNameCharacter(characters[end]) { end += 1 }
+        let flag = String(characters[index..<end])
+        let isPasswordFlag = passwordFlags && (flag.hasPrefix("-p") || flag.hasPrefix("-a"))
+        guard isSecretName(flag) || credentialFlags.contains(flag) || isPasswordFlag else { return nil }
+        // `-pVALUE`: the value is attached, whatever it reads as.
+        if isPasswordFlag, flag.count > 2 { return index + 2 }
+        let start = skip(" \t", from: end, in: characters)
+        return start > end && start < characters.count && characters[start] != "-" ? start : nil
+    }
+
+    private static func skip(_ set: String, from start: Int, in characters: [Character]) -> Int {
+        var index = start
+        while index < characters.count, set.contains(characters[index]) { index += 1 }
+        return index
+    }
+
+    private static func skipBack(_ set: String, from end: Int, in characters: [Character]) -> Int {
+        var index = end
+        while index > 0, set.contains(characters[index - 1]) { index -= 1 }
+        return index
+    }
+
+    /// The name that ends just before `index`: letters, digits, `_`, `.` and `-`. Spaces,
+    /// and up to three closing quotes, brackets or parentheses between it and `index`, are
+    /// skipped, so `x["name"]` and `'NAME'` give the name.
+    private static func name(before index: Int, in characters: [Character]) -> String {
+        var end = skipBack(" \t", from: index, in: characters)
+        end = max(skipBack("\"')]", from: end, in: characters), end - 3)
         var start = end
         while start > 0, end - start < maxNameLength, isNameCharacter(characters[start - 1]) { start -= 1 }
         return String(characters[start..<end])
     }
 
     private static func isNameCharacter(_ character: Character) -> Bool {
-        character.isASCII && (character.isLetter || character.isNumber || "_.-".contains(character))
+        character.isLetter || character.isNumber || "_.-".contains(character)
     }
 
-    /// Where the value that starts at `start` ends. A quoted value ends after its closing
-    /// quote, or at the line's end when it has none. A bare value after a colon runs to the
-    /// next quote or the line's end; after `=` it runs to the first space or `; & | ,`
-    /// outside parentheses, or to a closing parenthesis it did not open.
-    private static func valueEnd(from start: Int, in characters: [Character], toLineEnd: Bool) -> Int {
-        guard start < characters.count else { return start }
-        let first = characters[start]
-        if first == "\"" || first == "'" { return min(stringEnd(from: start, in: characters, quote: first), characters.count) }
+    /// Where the command that holds `start` ends: at an unquoted `;`, `|` or `&&`, or at
+    /// the end of the line. Spaces before that end are left outside.
+    private static func segmentEnd(from start: Int, in characters: [Character]) -> Int {
         var index = start
-        var depth = 0
+        var quote: Character?
         while index < characters.count {
             let character = characters[index]
-            if toLineEnd {
-                if character == "\"" || character == "'" { break }
-            } else if character == "(" {
-                depth += 1
-            } else if character == ")" {
-                if depth == 0 { break }
-                depth -= 1
-            } else if depth == 0, " \t;&|,".contains(character) {
+            if let open = quote {
+                if character == "\\", open == "\"" { index += 1 } else if character == open { quote = nil }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character == ";" || character == "|" || (character == "&" && index + 1 < characters.count && characters[index + 1] == "&") {
                 break
             }
             index += 1
         }
-        return index
+        return max(skipBack(" \t", from: min(index, characters.count), in: characters), start)
     }
 
-    /// The index after the string that opens at `start`: after its closing quote, or past
-    /// the line's end when it has none. A backslash escapes in a double-quoted string only.
-    private static func stringEnd(from start: Int, in characters: [Character], quote: Character) -> Int {
+    /// The index after the double-quoted string that opens at `start`: after its closing
+    /// quote, or past the line's end when it has none.
+    private static func stringEnd(from start: Int, in characters: [Character]) -> Int {
         var index = start + 1
         while index < characters.count {
-            if characters[index] == "\\", quote == "\"" {
+            if characters[index] == "\\" {
                 index += 2
-            } else if characters[index] == quote {
+            } else if characters[index] == "\"" {
                 return index + 1
             } else {
                 index += 1
@@ -173,34 +253,22 @@ enum ConfigRedactor {
         return characters.count + 1
     }
 
-    // MARK: - Flags and shapes
+    // MARK: - Shapes
 
     private static func expression(_ pattern: String) -> NSRegularExpression {
         // The patterns are constants of this file: one that does not compile fails every test.
         try! NSRegularExpression(pattern: pattern)
     }
 
-    /// `--token value`: a flag, then its value (quoted or one word that is not a flag).
-    private static let flag = expression(#"(?<![\w-])(--?[A-Za-z][A-Za-z0-9_-]{0,63})([ \t]+)("[^"]*"|'[^']*'|[^\s"'-]\S*)"#)
-
-    private static func redactFlags(_ line: String) -> String {
-        let text = line as NSString
-        var output = ""
-        var copied = 0
-        for match in flag.matches(in: line, range: NSRange(location: 0, length: text.length)) {
-            let name = text.substring(with: match.range(at: 1))
-            guard isSecretName(name) || credentialFlags.contains(name) else { continue }
-            let value = match.range(at: 3)
-            output += text.substring(with: NSRange(location: copied, length: value.location - copied)) + redacted
-            copied = value.location + value.length
-        }
-        return output + text.substring(from: copied)
-    }
-
-    /// Secrets known by their shape, each with what replaces it.
+    /// Secrets known by their shape, each with what replaces it:
+    /// - everything after `Bearer`;
+    /// - a URL's user part, up to the last `@` of its word (so a password with an `@` goes whole);
+    /// - the path of a webhook URL (`/services/…`, `/api/webhooks/…`, `/webhook/…`, `/hooks/…`);
+    /// - tokens by prefix, and JWTs.
     private static let shapes: [(expression: NSRegularExpression, template: String)] = [
-        (expression(#"(?i)\b(bearer[ \t]+)[^\s"']+"#), "$1" + redacted),
-        (expression(#"([A-Za-z][A-Za-z0-9+.-]{0,31}://)[^\s/@:]{1,256}:[^\s/@]{0,256}@"#), "$1" + redacted + "@"),
+        (expression(#"(?i)\b(bearer[ \t]+)\S.*"#), "$1" + redacted),
+        (expression(#"([A-Za-z][A-Za-z0-9+.-]{0,31}://)[^\s"'<>]*@"#), "$1" + redacted + "@"),
+        (expression(#"(?i)(https?://[^\s/"'<>]+/(?:services|api/webhooks|webhooks?|hooks)/)[^\s"'<>]+"#), "$1" + redacted),
         (expression(
             #"\b(?:sk-|rk-)[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bxox[a-z]-[A-Za-z0-9-]{8,}"#
                 + #"|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{20,}|\bglpat-[A-Za-z0-9_-]{8,}|\bsk_(?:live|test)_[A-Za-z0-9]{8,}"#
@@ -218,7 +286,7 @@ enum ConfigRedactor {
         return redactRuns(output)
     }
 
-    /// Long runs of the base64 alphabet (`A-Z a-z 0-9 + / _ -`, with up to two `=` after).
+    /// Long runs of the base64 alphabet (`A-Z a-z 0-9 + / _ -`, with any `=` after).
     private static func redactRuns(_ line: String) -> String {
         let characters = Array(line)
         var output = ""
@@ -257,132 +325,5 @@ enum ConfigRedactor {
         guard parts.count > 1 else { return false }
         return run.filter(\.isNumber).count >= 2 && run.filter(\.isUppercase).count >= 2 && run.filter(\.isLowercase).count >= 2
             && parts.count - 1 <= run.count / 16
-    }
-
-    // MARK: - Outline
-
-    /// One step of a key path: an object's key or a list's index.
-    private enum Part {
-        case key(String)
-        case index(Int)
-    }
-
-    /// A JSON value as lines of `key.path: value`, one per scalar, with an object's scalars
-    /// before its containers, each in name order. A value is shown when its key path
-    /// matches one of `shown` (dot-separated; `*` is any one key or index), its own key does
-    /// not look secret, and what is shown still passes `redact`. At most `maxOutlineLines`.
-    static func outline(json: JSONValue, shown: [String]) -> String {
-        let patterns = shown.map { $0.split(separator: ".").map(String.init) }
-        var lines: [String] = []
-        walk(json, path: [], patterns: patterns, into: &lines)
-        if lines.count > maxOutlineLines { lines = lines.prefix(maxOutlineLines) + ["… more not shown"] }
-        return lines.joined(separator: "\n")
-    }
-
-    /// What stands for a value that is not shown: its kind and size, nothing of its content.
-    static func placeholder(for value: JSONValue) -> String {
-        switch value {
-        case .string(let text): "‹redacted: string, \(text.count) chars›"
-        case .number: "‹redacted: number›"
-        case .bool: "‹redacted: boolean›"
-        case .null: "‹redacted: null›"
-        case .array(let items): "‹redacted: list, \(items.count) items›"
-        case .object(let members): "‹redacted: object, \(members.count) keys›"
-        }
-    }
-
-    private static func walk(_ value: JSONValue, path: [Part], patterns: [[String]], into lines: inout [String]) {
-        guard lines.count <= maxOutlineLines else { return }
-        switch value {
-        case .object(let members) where path.count < maxDepth && !members.isEmpty:
-            let sorted = members.sorted { $0.key < $1.key }
-            for (key, member) in sorted where !isContainer(member) {
-                walk(member, path: path + [.key(key)], patterns: patterns, into: &lines)
-            }
-            for (key, member) in sorted where isContainer(member) {
-                walk(member, path: path + [.key(key)], patterns: patterns, into: &lines)
-            }
-        case .array(let items) where path.count < maxDepth && !items.isEmpty:
-            for (index, item) in items.enumerated() {
-                walk(item, path: path + [.index(index)], patterns: patterns, into: &lines)
-            }
-        default:
-            let isShown = patterns.contains { matches($0, path) } && !isSecretName(SupervisorText.line(lastKey(of: path), maxBytes: .max))
-            lines.append((path.isEmpty ? "(value)" : label(path)) + ": " + (isShown ? text(of: value) : hidden(value)))
-        }
-    }
-
-    private static func isContainer(_ value: JSONValue) -> Bool {
-        switch value {
-        case .object, .array: true
-        default: false
-        }
-    }
-
-    /// A value that is not shown; an empty container has nothing to hide.
-    private static func hidden(_ value: JSONValue) -> String {
-        switch value {
-        case .object(let members) where members.isEmpty: "{}"
-        case .array(let items) where items.isEmpty: "[]"
-        default: placeholder(for: value)
-        }
-    }
-
-    /// A value on an allowlisted path. A container gets here only empty or too deep to open.
-    private static func text(of value: JSONValue) -> String {
-        switch value {
-        case .string(let text): "\"" + shownText(text) + "\""
-        case .number(let number): Self.number(number)
-        case .bool(let flag): flag ? "true" : "false"
-        case .null: "null"
-        case .object, .array: hidden(value)
-        }
-    }
-
-    /// A whole number without a fraction, anything else as Swift prints it.
-    static func number(_ value: Double) -> String {
-        value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
-    }
-
-    private static func matches(_ pattern: [String], _ path: [Part]) -> Bool {
-        guard pattern.count == path.count else { return false }
-        return zip(pattern, path).allSatisfy { segment, part in
-            if segment == "*" { return true }
-            if case .key(let key) = part { return key == segment }
-            return false
-        }
-    }
-
-    /// The nearest object key of a path: a list's items take the list's name.
-    private static func lastKey(of path: [Part]) -> String {
-        for part in path.reversed() {
-            if case .key(let key) = part { return key }
-        }
-        return ""
-    }
-
-    /// `hooks.Stop[0].command`. Keys are shown, so each is one clean line of at most
-    /// `maxKeyBytes` with nothing token-shaped in it.
-    private static func label(_ path: [Part]) -> String {
-        var label = ""
-        for part in path {
-            switch part {
-            case .key(let key): label += (label.isEmpty ? "" : ".") + shownName(key)
-            case .index(let index): label += "[\(index)]"
-            }
-        }
-        return label
-    }
-
-    /// A value that may be shown, as one line of at most `maxShownBytes`. It is cleaned of
-    /// hidden characters before it is redacted, so none of them can split a token in two
-    /// for the scan and vanish afterwards.
-    static func shownText(_ text: String) -> String {
-        SupervisorText.line(redact(SupervisorText.clean(text, maxBytes: maxLineBytes)), maxBytes: maxShownBytes)
-    }
-
-    /// A key or name as it is shown: one clean line, cut, with no token in it.
-    static func shownName(_ name: String, maxBytes: Int = maxKeyBytes) -> String {
-        hideTokens(SupervisorText.line(name, maxBytes: maxBytes))
     }
 }

@@ -33,7 +33,7 @@ enum ProjectReadTools {
             guard context.kind == .doctor else { return text }
             // Where the file really lies decides, so a link to a config file reads as one.
             let isConfig = (try? files.resolve(path).get()).map(isAgentConfig) ?? true
-            return text.map { doctorText($0, line: isConfig ? ConfigRedactor.keysOnly : ConfigRedactor.redactLine) }
+            return text.map { doctorText($0, line: isConfig ? numberedKeysOnly : ConfigRedactor.redactLine) }
         },
         tool(
             SupervisorTools.listDirectory, "List a directory in the project. Use \".\" for the root.",
@@ -41,7 +41,7 @@ enum ProjectReadTools {
         ) { input, files, context in
             guard let path = input["path"]?.stringValue else { return .failure(missingArguments) }
             let text = files.listDirectory(path).mapError(refusal)
-            return context.kind == .doctor ? text.map { doctorText($0, line: ConfigRedactor.redactLine) } : text
+            return context.kind == .doctor ? text.map { doctorText($0) } : text
         },
         tool(
             SupervisorTools.search, "Find lines holding a literal text (case-insensitive) under a path in the project.",
@@ -49,7 +49,7 @@ enum ProjectReadTools {
         ) { input, files, context in
             guard let pattern = input["pattern"]?.stringValue else { return .failure(missingArguments) }
             let text = files.search(pattern, in: input["path"]?.stringValue).mapError(refusal)
-            return context.kind == .doctor ? text.map { doctorText($0, line: doctorSearchLine) } : text
+            return context.kind == .doctor ? text.map { doctorSearch($0, pattern: pattern) } : text
         },
         tool(
             gitStatus, "The project's git state: branch, head, upstream, changed files and recent commits.",
@@ -89,31 +89,62 @@ enum ProjectReadTools {
 
     // MARK: - A doctor run's text
 
-    /// Text a file tool made, each line through `line`, within the tool's own byte limit.
-    static func doctorText(_ text: String, line: (String) -> String) -> String {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line(String($0)) }
+    /// Text a file tool made, redacted line by line with what one line says about the
+    /// next (`ConfigRedactor.redact(lines:with:)`), within the tool's own byte limit.
+    static func doctorText(_ text: String, line: (String) -> String = ConfigRedactor.redactLine) -> String {
+        let lines = ConfigRedactor.redact(lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), with: line)
         return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: ProjectFiles.maxReadBytes)
     }
 
-    /// Whether a resolved path is a JSON file of agent config: a file whose name holds
-    /// `.mcp.json`, or one below a `.claude` folder whose name holds `.json` (so a backup
-    /// such as `settings.json.bak` counts), in any case. Such a file is shown with its keys
-    /// and no value (`ConfigRedactor.keysOnly`); `agent_config` shows the allowlisted values.
+    /// Whether a path is agent config read with keys only (`ConfigRedactor.keysOnly`): a
+    /// file whose name holds `.mcp.json`, or any file below a `.claude` folder that is not a
+    /// script or Markdown by its extension (`HookCatalog.scriptExtensions`,
+    /// `markdownExtensions`). Case is ignored. `agent_config` shows the allowlisted values.
     static func isAgentConfig(_ path: String) -> Bool {
         let parts = path.lowercased().split(separator: "/")
-        let name = parts.last.map(String.init)
-        return name.map { $0.contains(".mcp.json") || (parts.contains(".claude") && $0.contains(".json")) } == true
+        guard let name = parts.last else { return false }
+        if name.contains(".mcp.json") { return true }
+        let kind = HookCatalog.fileExtension(String(name))
+        return parts.dropLast().contains(".claude") && !HookCatalog.scriptExtensions.contains(kind) && !HookCatalog.markdownExtensions.contains(kind)
     }
 
-    /// One line of a search (`file:line: text`). The file is told from the line itself, so
-    /// it errs towards config: a line that holds `.mcp.json`, or `.claude/` and `.json`,
-    /// anywhere (in any case), or whose path was cut ("…"), keeps keys only.
-    static func doctorSearchLine(_ line: String) -> String {
-        let lowered = line.lowercased()
-        let isConfig = line.hasPrefix(SupervisorText.ellipsis) || lowered.contains(".mcp.json")
-            || (lowered.contains(".claude/") && lowered.contains(".json"))
-        return isConfig ? ConfigRedactor.keysOnly(line) : ConfigRedactor.redactLine(line)
+    /// One numbered line of `read_file` (`     3<tab>text`) with its number kept and its
+    /// text keys only. A line without a number is keys only whole.
+    static func numberedKeysOnly(_ line: String) -> String {
+        guard let tab = line.firstIndex(of: "\t"), line[..<tab].allSatisfy({ $0 == " " || $0.isNumber }) else { return ConfigRedactor.keysOnly(line) }
+        return line[...tab] + ConfigRedactor.keysOnly(String(line[line.index(after: tab)...]))
     }
+
+    private static let hitPrefix = try! NSRegularExpression(pattern: #":\d{1,9}: "#)
+
+    /// One hit of a search (`file:line: text`), redacted; nil when the pattern no longer
+    /// occurs in the redacted text, so a search can never confirm what a hidden value holds.
+    ///
+    /// The file is told from the line itself, so it errs towards config (keys only): a
+    /// path that reads as agent config (`isAgentConfig`), a path that was cut ("…"), a line
+    /// where `:<number>: ` occurs more than once (the file's name may hold one), or a line
+    /// without it.
+    static func doctorSearchLine(_ line: String, pattern: String) -> String? {
+        let text = line as NSString
+        let marks = hitPrefix.matches(in: line, range: NSRange(location: 0, length: text.length))
+        let split = marks.first.map { $0.range.location + $0.range.length } ?? 0
+        let path = text.substring(to: marks.first?.range.location ?? 0)
+        let isConfig = marks.count != 1 || path.hasPrefix(SupervisorText.ellipsis) || isAgentConfig(path)
+        let shown = (isConfig ? ConfigRedactor.keysOnly : ConfigRedactor.redactLine)(text.substring(from: split))
+        return shown.range(of: pattern, options: .caseInsensitive) == nil ? nil : text.substring(to: split) + shown
+    }
+
+    /// A search's lines for a doctor run: each hit through `doctorSearchLine`, the hits it
+    /// drops left out without a word, and the tool's own notes kept.
+    static func doctorSearch(_ text: String, pattern: String) -> String {
+        let notes: Set<String> = [ProjectFiles.searchStopped, noMatches]
+        let lines = text.split(separator: "\n").map(String.init).compactMap { line in
+            notes.contains(line) ? line : doctorSearchLine(line, pattern: pattern)
+        }
+        return lines.isEmpty ? noMatches : SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: ProjectFiles.maxReadBytes)
+    }
+
+    static let noMatches = "(no matches)"
 
     private static func refusal(_ failure: ProjectFiles.Failure) -> ToolRefusal {
         ToolRefusal(failure.message)
