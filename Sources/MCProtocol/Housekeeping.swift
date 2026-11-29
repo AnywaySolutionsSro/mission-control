@@ -21,12 +21,18 @@ public struct HousekeepingItem: Codable, Sendable, Hashable, Identifiable {
     public let bytes: Int64
     /// The host's rules allow removing it now (checked again when it is removed).
     public let isSafe: Bool
-    /// In the safest class: what the automatic clean-up may take when it is turned on.
+    /// In a class the automatic clean-up may take when it is turned on.
     public let isAutomatic: Bool
     /// One line: why it is safe to remove, or why it is not.
     public let note: String
+    /// The host's cleanup class for it (`appWorktree`, `buildFolder`, `needsReview`, `never`
+    /// and so on; new ones may appear). Absent from older hosts. Only shown: `isSafe` and
+    /// `isAutomatic` say what may happen, and `isSafe` is false exactly for `never`.
+    public let cleanupClass: String?
 
-    public init(kind: Kind, path: String, bytes: Int64, isSafe: Bool, isAutomatic: Bool, note: String) {
+    public init(
+        kind: Kind, path: String, bytes: Int64, isSafe: Bool, isAutomatic: Bool, note: String, cleanupClass: String? = nil
+    ) {
         id = kind.rawValue + ":" + path
         self.kind = kind
         self.path = path
@@ -34,6 +40,7 @@ public struct HousekeepingItem: Codable, Sendable, Hashable, Identifiable {
         self.isSafe = isSafe
         self.isAutomatic = isAutomatic
         self.note = note
+        self.cleanupClass = cleanupClass
     }
 }
 
