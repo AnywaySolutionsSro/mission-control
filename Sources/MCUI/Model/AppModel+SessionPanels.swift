@@ -72,39 +72,52 @@ extension AppModel {
 
     // MARK: Host answers
 
-    /// A `commandOutput` for a live session: into its panel, its rewind, or a toast.
+    /// A `commandOutput` for a live session: into its panel, its rewind, its sign-in, or a
+    /// toast; anything else (an export's link, a review's text) as a card above the composer
+    /// (`showCommandCard`). A rewind preview is only ever the rewind's.
     func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
         guard liveSession(sessionId) != nil else { return }
+        guard !applyOwnedOutput(sessionId: sessionId, command: command, output: output) else { return }
+        showCommandCard(sessionId: sessionId, command: command, output: output)
+    }
+
+    /// True when a panel, the rewind, the MCP sign-in or a toast took the output.
+    private func applyOwnedOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) -> Bool {
         switch output {
         case .rewindPreview(let files, let added, let removed):
-            guard command == .rewindFiles else { return }
-            applyRewindPreview(sessionId: sessionId, RewindRequest.preview(files: files, added: added, removed: removed))
+            if command == .rewindFiles {
+                applyRewindPreview(sessionId: sessionId, RewindRequest.preview(files: files, added: added, removed: removed))
+            }
+            return true
         case .openURL(let url):
             guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting
-            else { return }
+            else { return false }
             panels = panels.with(signIn: pending.with(page: McpSignIn.page(from: url)), sessionId: sessionId)
+            return true
         case .forked:
-            guard command == .fork else { return }
+            guard command == .fork else { return false }
             showToast(.info, Self.forkedMessage)
+            return true
         case .done:
             if let message = Self.doneMessage(command) {
                 showToast(.info, message)
-            } else {
-                applyPanelOutput(sessionId: sessionId, command: command, output: output)
+                return true
             }
+            return applyPanelOutput(sessionId: sessionId, command: command, output: output)
         case .text, .table, .mcp, .unknown:
-            applyPanelOutput(sessionId: sessionId, command: command, output: output)
+            return applyPanelOutput(sessionId: sessionId, command: command, output: output)
         }
     }
 
-    private func applyPanelOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
-        guard let panel = SessionPanel(command: command), let content = PanelContent.of(output) else { return }
+    private func applyPanelOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) -> Bool {
+        guard let panel = SessionPanel(command: command), let content = PanelContent.of(output) else { return false }
         var next = panels.receiving(content, for: panel, sessionId: sessionId, at: clock())
         // A fresh server list ends the sign-in it was asked for: the panel shows the state now.
         if panel == .mcp {
             next = next.with(signIn: nil, sessionId: sessionId)
         }
         panels = next
+        return true
     }
 
     /// What a one-shot command's `done` says.

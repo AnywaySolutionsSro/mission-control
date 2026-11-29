@@ -50,6 +50,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
+| ⌘K | Open or close the command palette |
 | ⌘] / ⌘[ | Next / previous session in the project |
 | ⌃Tab | Next session that needs you |
 
@@ -59,9 +60,22 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | Return | Send |
 | Shift-Return or Option-Return | New line |
-| Control-Return | Claude: send now, without waiting for the current step |
-| `/` at the start | Show slash commands; ↑ ↓ move, Tab or Return insert, Escape closes |
+| Control-Return | New line |
+| `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
 | ⌘V | Paste text, or a screenshot as an attachment |
+
+## Command palette
+
+| Keys | Does |
+|---|---|
+| Typing | Find a command |
+| ↑ ↓ | Move through the list |
+| Return | Run the highlighted command (right after ⌘K, type or move first) |
+| Escape, or a click outside | Close the palette; the keyboard goes back where it was |
+
+In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.
+
+On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O opens it.
 
 ## New session panel
 
