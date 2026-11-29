@@ -533,7 +533,7 @@ Input rules, checked before the engine is asked:
 
 ### Git proposal tools
 
-`Tools/GitProposalTools.swift`, group `gitProposal`: `propose_git_action` (chat, needs a project, project threads only: never `worksInPanel`). It costs `.external`, because it reads the project's git state through `SupervisorAppAccess.git`, the Git panel's status read.
+`Tools/GitProposalTools.swift`, group `gitProposal`: `propose_git_action` (chat, needs a project, project threads only: never `worksInPanel`). It costs `.subprocess`: it reads the project's git state through `SupervisorAppAccess.gitState` (`HostEngine.supervisorGitState`), which is `GitService.info(…, readsGitHub: false)`: git only, no `gh`, so the GitHub part is `.unknown`. It never spends the run's two GitHub reads.
 
 - Input: `action`, one of `push`, `createDraftPR`, `removeWorktree` (`GitAction`'s raw values, matched exactly), and an optional `sessionId`.
 - It returns `ThreadAction.gitAction(target:action:)`. It runs nothing and builds no command.
@@ -629,10 +629,10 @@ The gate guards these buttons:
 
 `Views/Supervisor/Cards/GitActionCard.swift` and `Model/Supervisor/AppModel+SupervisorGit.swift` (spec §8.2).
 
-- The card shows the action ("push", "draft pull request", "remove worktree"), the branch the client last read for the target (`GitPanelModel.info`; a kept worktree's from the project's `keptWorktrees`), sanitized with `CardText.plain`, and the target: "Project: <name>", "Session: <name>" ("session ended" once unlisted), or "Kept worktree of an ended session". It never shows a command.
-- **Review and confirm…** calls `AppModel.reviewProposedGitAction(messageId:)`. It finds the live proposal on the open project page, checks `canReviewGitAction` again, opens the Git sheet (`GitPanelModel.sheet`: the project's for `removeWorktree`, where kept worktrees are listed, else the target's), and calls `GitPanelModel.requestPreview(_:for:)`, which sends `previewGitAction(target:action:)`. That is all it sends.
+- The card shows the action ("push", "draft pull request", "remove worktree"), the branch the client last read for the target (`GitPanelModel.info`; a kept worktree's from the project's `keptWorktrees`), sanitized with `CardText.plain`, and the target: "Project: <name>", "Session: <name>" ("session ended" once unlisted), or "Kept worktree of an ended session", with its changed files and unmerged commits (`KeptWorktree.changedFiles`, `unmergedCommits`) while the project's git state lists it. It never shows a command.
+- **Review and confirm…** calls `AppModel.reviewProposedGitAction(messageId:)`. While a Git sheet or a confirmation is open (`GitPanelModel.sheet` or `preview` set) it does nothing, so one click asks for one preview. Otherwise it finds the live proposal on the open project page, checks `canReviewGitAction` again, opens the Git sheet (`GitPanelModel.sheet`: the project's for `removeWorktree`, where kept worktrees are listed, else the target's), and calls `GitPanelModel.requestPreview(_:for:)`, which sends `previewGitAction(target:action:)`. That is all it sends.
 - The host's `gitActionPreview` opens `GitConfirmSheet`, which shows the directory, the exact command and the push destination. Only its **Run** sends `confirmGitAction` with the host's single-use token. The card never sends it.
-- `canReviewGitAction` needs `connection == .connected` and the proposal's project page open, and the target still there: the page's own project; a session in `projectPageSessions`; or, for `removeWorktree`, a session in the project's last `GitInfo.keptWorktrees`. A session the host reported gone (`isGone`) never qualifies. The button is disabled otherwise.
+- `canReviewGitAction` needs `connection == .connected` and the proposal's project page open, and the target still there: the page's own project; a session in `projectPageSessions` that the host has not reported gone (`isGone`); or, for `removeWorktree`, a session in the project's last `GitInfo.keptWorktrees`, gone or not (its session has ended by definition). The button is disabled otherwise.
 - Facts sit in truncating `CardFact`s. The action does not depend on them: the confirmation sheet shows the host's own facts in full.
 
 ## Sessions started from proposals

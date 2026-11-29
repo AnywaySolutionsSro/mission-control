@@ -7,9 +7,11 @@ import MCProtocol
 /// and destination, sends `confirmGitAction`. Nothing here ever sends it.
 extension AppModel {
     /// "Review and confirm…" on a git action card. Re-checks the live proposal on the open
-    /// project page (`canReviewGitAction`) before anything is sent.
+    /// project page (`canReviewGitAction`) before anything is sent. While a Git sheet or a
+    /// confirmation is open, a second click asks for nothing: one preview at a time.
     public func reviewProposedGitAction(messageId: UUID) {
-        guard let page = projectPage, let proposal = page.thread.first(where: { $0.id == messageId })?.actions.gitAction,
+        guard git.sheet == nil, git.preview == nil, let page = projectPage,
+              let proposal = page.thread.first(where: { $0.id == messageId })?.actions.gitAction,
               canReviewGitAction(proposal) else { return }
         // A kept worktree is listed on the project's own panel; the rest have a panel of their own.
         git.sheet = GitSheet(target: proposal.action == .removeWorktree ? .project(path: page.projectPath) : proposal.target)
@@ -17,19 +19,18 @@ extension AppModel {
     }
 
     /// Connected, on the proposal's project page, and its target still there: the project
-    /// itself, a session of it the client lists, or a worktree the project's last git state
-    /// says is kept. A session the host said is gone never qualifies.
+    /// itself, a session of it the client lists and the host has not reported gone, or a
+    /// worktree the project's last git state says is kept. A kept worktree's session has
+    /// ended, so being gone does not matter there (its preview is never held back).
     func canReviewGitAction(_ proposal: GitActionProposalModel) -> Bool {
         guard connection == .connected, let page = projectPage else { return false }
         switch proposal.target {
         case .project(let path):
             return path == page.projectPath
+        case .session(let id) where proposal.action == .removeWorktree:
+            return keptWorktree(id, of: page.projectPath) != nil
         case .session(let id):
-            guard !isGone(id) else { return false }
-            if proposal.action == .removeWorktree {
-                return keptWorktree(id, of: page.projectPath) != nil
-            }
-            return projectPageSessions.contains { $0.id == id }
+            return !isGone(id) && projectPageSessions.contains { $0.id == id }
         }
     }
 

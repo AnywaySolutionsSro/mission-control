@@ -30,7 +30,11 @@ import Testing
         context.projectPath = "/p"
         context.isProjectThread = true
         context.sessions = [session(live, project: "/p"), session(other, project: "/q")]
-        context.app = SupervisorAppAccess(git: { $0 == "/p" ? git : nil })
+        context.app = SupervisorAppAccess(git: { _ in
+            Issue.record("the proposal must not read GitHub")
+            return nil
+        })
+        context.app.gitState = { $0 == "/p" ? git : nil }
         return context
     }
 
@@ -107,23 +111,35 @@ import Testing
     @Test func theToolIsNotOfferedToThePanel() throws {
         let tool = try #require(SupervisorTools.registry.tool(named: "propose_git_action"))
         #expect(tool.isOffered(in: Self.context()))
-        #expect(!tool.isOffered(in: Self.context(allowsProposals: false)))
-        var panel = Self.context(allowsProposals: false, files: false)
-        panel.allowsPanelProposals = true
-        #expect(!tool.isOffered(in: panel))
+        // The panel as it runs: proposals off, panel proposals on, with or without a project's files.
+        for files in [true, false] {
+            var panel = Self.context(allowsProposals: false, files: files)
+            panel.isProjectThread = false
+            panel.allowsPanelProposals = true
+            #expect(!tool.isOffered(in: panel))
+            #expect(!SupervisorTools.registry.offered(in: panel).map(\.name).contains("propose_git_action"))
+        }
         var summary = Self.context()
         summary.kind = .summary
         #expect(!tool.isOffered(in: summary))
         #expect(!tool.worksInPanel && !tool.isReadOnly)
-        guard case .external = tool.cost else { Issue.record("the git read is not paid for"); return }
+        guard case .subprocess = tool.cost else { Issue.record("the git read is not paid for"); return }
     }
 
-    /// Through the registry: the outcome is a proposal, never text, and the allowance pays for the git read.
+    /// Through the registry: the outcome is a proposal, never text. The git read is paid from
+    /// the git allowance, never from the two GitHub reads, so it works after them.
     @Test func theRegistryYieldsAProposal() async {
         var allowance = RunAllowance(kind: .chat)
+        allowance.external = 0
         let outcome = await SupervisorTools.registry.call(
             "propose_git_action", input: .object(["action": "push"]), context: Self.context(), allowance: &allowance)
         #expect(outcome == .proposal(.gitAction(target: .project(path: "/p"), action: .push)))
+        #expect(allowance.subprocesses == RunAllowance.subprocessesPerRun - 1 && allowance.external == 0)
+        // A spent git allowance refuses the call before it reads anything.
+        allowance.subprocesses = 0
+        #expect(await SupervisorTools.registry.call(
+            "propose_git_action", input: .object(["action": "push"]), context: Self.context(), allowance: &allowance)
+            == .refused(RunAllowance.noSubprocesses))
         let parts = SupervisorTools.registry.promptParts(in: Self.context())
         #expect(parts.guidance.contains(GitProposalTools.group.guidance))
         #expect(GitProposalTools.group.guidance.contains("The user reviews the exact command before anything runs."))

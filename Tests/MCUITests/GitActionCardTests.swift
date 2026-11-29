@@ -77,12 +77,33 @@ struct GitActionCardTests {
         keepWorktree()
         for id in ids {
             model.reviewProposedGitAction(messageId: id)
+            // A second click while the sheet waits for its preview, or shows it, asks nothing.
+            model.reviewProposedGitAction(messageId: id)
             model.apply(.gitActionPreview(GitFixtures.preview))
             model.reviewProposedGitAction(messageId: id)
+            #expect(model.git.preview == GitFixtures.preview)
+            model.git.cancelPreview()
+            model.git.closeSheet()
         }
-        #expect(sent.all.count == 6)
-        #expect(!sent.all.contains { if case .confirmGitAction = $0 { true } else { false } })
-        #expect(model.git.preview == GitFixtures.preview)
+        #expect(sent.all.count == 3)
+        #expect(sent.all.allSatisfy { if case .previewGitAction = $0 { true } else { false } })
+    }
+
+    /// A kept worktree's session has ended, so it may be known as gone: its removal is still
+    /// previewed, from the card and from the Git panel's own row.
+    @Test func aGoneSessionsKeptWorktreeCanStillBeRemoved() throws {
+        let id = propose(15, .session(id: Self.kept), .removeWorktree)
+        model.noteGone([Self.kept])
+        keepWorktree()
+        #expect(model.canReviewGitAction(try proposal(id)))
+        model.reviewProposedGitAction(messageId: id)
+        model.git.closeSheet()
+        KeptWorktreeRow(model: model.git, kept: try #require(model.keptWorktree(Self.kept, of: F.path))).remove()
+        let removal = ClientMessage.previewGitAction(target: .session(id: Self.kept), action: .removeWorktree)
+        #expect(sent.all == [removal, removal])
+        // A gone session's push is still held back.
+        model.git.requestPreview(.push, for: .session(id: Self.kept))
+        #expect(sent.all.count == 2)
     }
 
     @Test func theCardIsInertWhenDisconnectedOrTheSessionIsGone() throws {
@@ -123,7 +144,10 @@ struct GitActionCardTests {
         keepWorktree()
         let remove = try proposal(propose(13, .session(id: Self.kept), .removeWorktree))
         #expect(GitActionCard.headline(remove, in: model) == "remove worktree · branch mc/old-fix")
-        #expect(GitActionCard.targetLabel(remove, in: model) == "Kept worktree of an ended session")
+        #expect(GitActionCard.targetLabel(remove, in: model)
+            == "Kept worktree of an ended session · No uncommitted changes · 2 unmerged")
+        let unlisted = try proposal(propose(16, .session(id: "gone-kept"), .removeWorktree))
+        #expect(GitActionCard.targetLabel(unlisted, in: model) == "Kept worktree of an ended session")
         #expect(GitActionCard.targetLabel(push, in: model) == "Project: mission-control")
         for text in [push, pr, remove].flatMap({ [GitActionCard.headline($0, in: model), GitActionCard.targetLabel($0, in: model)] }) {
             #expect(!text.contains("git ") && !text.contains("gh ") && !text.contains("--"))
@@ -147,12 +171,15 @@ struct GitActionCardSnapshotTests {
 
     @Test func theCardShowsTheActionAndTargetAndNoCommandText() throws {
         let model = Models.projectPage(state: F.state(ideas: [], thread: []))
-        model.apply(.gitInfo(GitFixtures.info(.project(path: F.path), branch: "mc/login-fix-1a2b3c4d")))
+        let kept = KeptWorktree(
+            sessionId: GitActionCardTests.kept, branch: "mc/old-fix", path: "/w/old", changedFiles: 3, unmergedCommits: 2)
+        model.apply(.gitInfo(GitFixtures.info(.project(path: F.path), branch: "mc/login-fix-1a2b3c4d", kept: [kept])))
         let session = try #require(model.projectPageSessions.first).id
         let messages = [
             LogoFixtures.proposal(21, .gitAction(target: .project(path: F.path), action: .push)),
             LogoFixtures.proposal(22, .gitAction(target: .session(id: session), action: .createDraftPR)),
             LogoFixtures.proposal(23, .gitAction(target: .session(id: "ghost"), action: .push)),
+            LogoFixtures.proposal(24, .gitAction(target: .session(id: GitActionCardTests.kept), action: .removeWorktree)),
         ]
         messages.forEach { model.apply(.threadMessage($0)) }
         let page = try #require(model.projectPage)
@@ -164,6 +191,6 @@ struct GitActionCardSnapshotTests {
             }
             .frame(width: 520)
         }
-        assertAppearances(of: view, size: CGSize(width: 580, height: 420), named: "git-action-cards")
+        assertAppearances(of: view, size: CGSize(width: 580, height: 560), named: "git-action-cards")
     }
 }

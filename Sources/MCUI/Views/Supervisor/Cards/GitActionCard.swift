@@ -57,12 +57,15 @@ struct GitActionCard: View {
         }
     }
 
-    /// The target, or for a worktree removal that it is an ended session's kept worktree.
+    /// The target; for a worktree removal, that it is an ended session's kept worktree, with
+    /// its changed files and unmerged commits while the project's git state lists it.
     static func targetLabel(_ proposal: GitActionProposalModel, in model: AppModel) -> String {
-        if proposal.action == .removeWorktree, case .session = proposal.target {
-            return "Kept worktree of an ended session"
+        guard proposal.action == .removeWorktree, case .session(let id) = proposal.target else {
+            return targetLabel(proposal.target, in: model)
         }
-        return targetLabel(proposal.target, in: model)
+        let label = "Kept worktree of an ended session"
+        guard let kept = model.projectPage.flatMap({ model.keptWorktree(id, of: $0.projectPath) }) else { return label }
+        return label + " · " + GitStyle.changedLine(kept.changedFiles) + " · \(kept.unmergedCommits) unmerged"
     }
 
     /// "Project: <name>" or "Session: <name>" ("session ended" once the client no longer lists it).

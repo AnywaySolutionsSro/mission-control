@@ -9,8 +9,6 @@ import Testing
 extension ProjectFixtures {
     @MainActor static func actionMessages(session: String, decision: UUID) -> [ThreadMessage] {
         [
-            LogoFixtures.proposal(11, .gitAction(target: .project(path: path), action: .push)),
-            LogoFixtures.proposal(12, .gitAction(target: .session(id: session), action: .createDraftPR)),
             LogoFixtures.proposal(13, .saveNote(projectPath: path, text: "We release on Fridays; never propose a deploy session on other days.")),
             LogoFixtures.proposal(14, .sessionControl(
                 sessionId: session, control: .interrupt, reason: "It has been retrying the same failing test.")),

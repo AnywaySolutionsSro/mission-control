@@ -33,7 +33,7 @@ enum GitProposalTools {
                 ["action": .object(["type": .string("string"), "enum": .array(GitAction.allCases.map { .string($0.rawValue) })]),
                  "sessionId": SupervisorTool.string("A session id from list_sessions, or a kept worktree's session")],
                 required: ["action"]),
-            kinds: [.chat], needsProject: true, cost: .external, handler: .propose(propose(_:_:)))
+            kinds: [.chat], needsProject: true, cost: .subprocess, handler: .propose(propose(_:_:)))
     ]
 
     /// The action on its target, when the project's git state can be read and the target is
@@ -49,7 +49,7 @@ enum GitProposalTools {
         case .string(let id)?: sessionId = id
         default: return .failure(action == .removeWorktree ? noKeptWorktree : foreignSession)
         }
-        guard let info = await context.app.git(context.projectPath), info.problem == nil else {
+        guard let info = await context.app.gitState(context.projectPath), info.problem == nil else {
             return .failure(unreadable)
         }
         return target(action, sessionId: sessionId, info: info, context: context).map { .gitAction(target: $0, action: action) }

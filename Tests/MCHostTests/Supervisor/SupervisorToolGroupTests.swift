@@ -57,11 +57,11 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
         #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name)
             + [GitProposalTools.proposeGitAction])
-        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() {
+        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
-        // The tools that run the Git panel's status read reach GitHub.
-        for name in [ProjectReadTools.gitStatus, ReviewReadTools.pullRequest, GitProposalTools.proposeGitAction] {
+        // The two tools that run the Git panel's status read reach GitHub.
+        for name in [ProjectReadTools.gitStatus, ReviewReadTools.pullRequest] {
             if case .external? = SupervisorTools.registry.tool(named: name)?.cost {} else {
                 Issue.record("\(name) should cost a GitHub read")
             }

@@ -110,7 +110,7 @@ A proposed session starts once only. After starting it shows **Session started**
 Ask the supervisor to push, to open a draft pull request, or to remove a kept worktree, and it proposes it as a **Proposed git action** card. The card shows:
 
 - the action: push, draft pull request or remove worktree, with the branch when Octopod knows it;
-- where: **Project:** and its name, **Session:** and its name, or "Kept worktree of an ended session".
+- where: **Project:** and its name, **Session:** and its name, or "Kept worktree of an ended session" with its uncommitted changes and unmerged commits.
 
 It never shows a command. To go ahead:
 
@@ -118,7 +118,7 @@ It never shows a command. To go ahead:
 2. The confirmation sheet shows the folder on the Studio, the exact command and where it publishes to, as in [Push and create a draft pull request](git-and-review.md#push-and-create-a-draft-pull-request).
 3. Press **Run** to run it, or **Cancel**.
 
-**Review and confirm…** is disabled while the laptop is not connected, when the session has ended, or when the worktree is no longer kept. The supervisor can only propose an action for this project, its sessions and its kept worktrees, and only when it can read the project's git state.
+**Review and confirm…** is disabled while the laptop is not connected, when the session has ended (for a push or a pull request), or when the worktree is no longer kept. While a Git sheet is open, pressing it again does nothing. The supervisor can only propose an action for this project, its sessions and its kept worktrees, and only when it can read the project's git state.
 
 ![Git action cards](../../Tests/MCUITests/__Snapshots__/GitActionCardTests/theCardShowsTheActionAndTargetAndNoCommandText.git-action-cards-light.png)
 
