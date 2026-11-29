@@ -112,6 +112,7 @@ Images are decoded and written again (`AttachmentImage`):
 - Orientation is applied. The longer side is at most 4 096 pixels.
 - The result is PNG, or JPEG for photos. No metadata survives.
 - A file named as an image that does not decode is refused (`notDecodable`).
+- The header is checked first (`checkHeader`: frames, sides, pixels). Pixels are read in one step only, `Formats.decode`. `AttachmentHardeningTests` counts its calls: a refused header decodes nothing.
 - Conversion runs on its own queue (`StoreJob`), never on the service's actor.
 
 ### Limits

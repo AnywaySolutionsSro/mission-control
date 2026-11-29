@@ -1,7 +1,10 @@
 import AppKit
 import Foundation
+import MCClient
 import MCHost
 import MCUI
+import MCUpdate
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 
@@ -105,5 +108,53 @@ extension HostRuntime {
             loginItem: loginItem, loginPath: LoginShellPath.live(), keys: keys, powerAssertions: IOKitPowerAssertions(),
             bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log),
             orphanProbe: OrphanReaper.Probe.live, runsInitiative: runsInitiative, log: log)
+    }
+}
+
+/// The shell's side of the same rule: the one place where the app is given this process's
+/// own defaults, bundle, SSH, notifications, login item, updater, Keychain and key monitors.
+/// No test may call it (`LiveDefaultsTests`); tests build an `AppEnvironment` of fakes.
+extension AppEnvironment {
+    /// This process: standard defaults, its arguments, `/usr/bin/ssh`, and notifications
+    /// only inside an app bundle (the notification center aborts an unbundled executable,
+    /// so `notifications` is called only then).
+    static func live(
+        notifications: @escaping @MainActor () -> any UserNotificationCentering,
+        options: Result<LaunchOptions, LaunchOptionsError> = Result { () throws(LaunchOptionsError) in
+            try LaunchOptions.current()
+        },
+        makeRuntime: @escaping @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
+    ) -> AppEnvironment {
+        AppEnvironment(
+            store: RoleStore(defaults: .standard),
+            options: options,
+            executable: Bundle.main.executableURL,
+            launcher: SSHChannel.defaultLauncher,
+            notificationCenter: notificationCenter(
+                isBundled: Bundle.main.bundleURL.pathExtension == "app",
+                make: notifications
+            ),
+            loginService: SMAppService.mainApp,
+            isAppActive: { NSApplication.shared.isActive },
+            activateApp: { NSApplication.shared.activate() },
+            makeRuntime: makeRuntime,
+            apiKeys: KeychainAPIKeyStore(backend: SystemKeychain()),
+            log: AppLog.notice,
+            makeUpdater: { notice in SparkleUpdater.live(notice: notice, log: AppLog.notice) },
+            versionLabel: AppVersion.label(info: Bundle.main.infoDictionary),
+            applyAppearance: { NSApplication.shared.appearance = $0.appearance },
+            relaunchAgent: RelaunchAgent.standard(bundleIdentifier: Bundle.main.bundleIdentifier),
+            sshControlDirectory: { controlDirectory(candidates: SSHControlDirectory.standardCandidates(), log: AppLog.notice) },
+            sweepOrphanedForwards: { AppLog.notice(forwardsNotice(ended: OrphanedForwards.sweep())) },
+            reconnectTriggers: { ReconnectTriggers.events(from: .live()) },
+            offlineCache: .standard(),
+            workspaceEvents: NSWorkspace.shared.notificationCenter,
+            observeActivity: { ActivityMonitor.install($0) },
+            installUndoKey: { model in
+                UndoKeyMonitor.install(for: model) { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
+            },
+            removeUndoKey: { NSEvent.removeMonitor($0) },
+            access: .live()
+        )
     }
 }

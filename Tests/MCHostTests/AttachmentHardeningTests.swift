@@ -26,16 +26,31 @@ import UniformTypeIdentifiers
     // MARK: Header checks, before decoding
 
     /// A real PNG whose header claims a size it does not have is refused from the header
-    /// alone, at once: nothing tries to decode billions of pixels.
+    /// alone: nothing tries to decode billions of pixels. The decodes are counted, not timed.
     @Test func aHeaderClaimingAHugeImageIsRefusedWithoutDecoding() async throws {
-        try await withRig { rig in
-            let started = ContinuousClock.now
-            // ImageIO gives no size for a header that lies this much: unreadable, refused.
-            for (width, height) in [(100_000, 100_000), (12_000, 12_000)] {
-                let replies = await rig.upload(ImageFixtures.pngHeader(width: UInt32(width), height: UInt32(height)), name: "bomb.png")
-                #expect([.tooLarge, .notDecodable].contains(rig.error(replies)))
+        let decodes = Mutex(0)
+        var formats = AttachmentImage.Formats()
+        formats.decode = { source, options in
+            decodes.withLock { $0 += 1 }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        }
+        // ImageIO gives no size for a header that lies this much: unreadable, refused.
+        let bombs = [(100_000, 100_000), (12_000, 12_000)].map { ImageFixtures.pngHeader(width: UInt32($0.0), height: UInt32($0.1)) }
+        for bomb in bombs {
+            guard case .refused(let code, _) = AttachmentImage.classify(bomb, name: "bomb.png", formats: formats) else {
+                Issue.record("a lying header was not refused")
+                continue
             }
-            #expect(ContinuousClock.now - started < .seconds(5))
+            #expect([.tooLarge, .notDecodable].contains(code))
+        }
+        #expect(decodes.withLock { $0 } == 0)
+        // The count is real: an honest image is decoded once.
+        _ = AttachmentImage.classify(ImageFixtures.encoded(.png, width: 4, height: 4), name: "ok.png", formats: formats)
+        #expect(decodes.withLock { $0 } == 1)
+        try await withRig { rig in
+            for bomb in bombs {
+                #expect([.tooLarge, .notDecodable].contains(rig.error(await rig.upload(bomb, name: "bomb.png"))))
+            }
             #expect(rig.incomingIsEmpty)
         }
     }

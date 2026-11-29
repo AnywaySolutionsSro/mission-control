@@ -92,13 +92,14 @@ The code makes this possible through seams. Every outside effect is a protocol o
 A seam with a real default lets a test reach the real system by leaving an argument out. For the host that is not possible:
 
 - `HostRuntime.init` (`Sources/MCUI/App/HostRuntime.swift`) and `TmuxController.init` have no default for anything that reaches the real system. The tmux server, the home, the process runners, the network, the Keychain, the login shell, power assertions, the agent runtime (`agentRuntime:`) and the process probe (`orphanProbe:`) are all named by the caller.
-- The real values are put together in one file, `Sources/Octopod/OctopodApp.swift`: `HostRuntime.standard` for the windowed app and `HostRuntime.headless` for `--host-only`. `AppEnvironment.live(makeRuntime:)` and `HeadlessHost.launch(makeRuntime:)` take the factory as an argument. That file is excluded from coverage (see [What is excluded](#what-is-excluded)), and no test calls it.
+- The real values are put together in one file, `Sources/Octopod/OctopodApp.swift`: `HostRuntime.standard` for the windowed app and `HostRuntime.headless` for `--host-only`. `HeadlessHost.launch(makeRuntime:)` takes the factory as an argument.
+- The shell's live environment, `AppEnvironment.live`, is defined in the same file. It names the standard defaults, the bundle, SSH, notifications, the login item, the updater, the Keychain, the workspace's events and AppKit's key monitors (`UndoKeyMonitor.install(for:add:)` has no default monitor). A test gives the shell an `AppEnvironment` of fakes (`ShellRig.environment()` in `Tests/MCUITests/AppShellTests.swift`): what `AppEnvironment.init` leaves out is off or empty. That file is excluded from coverage (see [What is excluded](#what-is-excluded)), and no test calls it.
 - Tests build hosts with `HostRuntime.fake` (`Tests/MCUITests/FakeHostRuntime.swift`): every dependency is a fake unless the test passes its own.
 - `EngineHarness` and `LifecycleHarness` give their engine a git service and a change review that run nothing (`GitService.none`, `ChangeReview.none`). A suite about real git passes its own service and opts in (below).
 
 `LiveDefaultsTests` (`Tests/MCHostTests/LiveDefaultsTests.swift`) scans the sources and fails when:
 
-- anything in `Tests/` calls `HostRuntime.standard(` or `HostRuntime.headless(`, calls `HeadlessHost.launch(` without `makeRuntime:`, or builds a `HostRuntime(` or a `TmuxController(` without naming `runner:` and its tmux server;
+- anything in `Tests/` names `AppEnvironment.live`, calls `HostRuntime.standard(` or `HostRuntime.headless(`, calls `HeadlessHost.launch(` without `makeRuntime:`, or builds a `HostRuntime(` or a `TmuxController(` without naming `runner:` and its tmux server;
 - anything in `Sources/` names `TerminalCommand.tmuxServer`, `SystemProcessRunner(`, `AgentRuntime.live`, `Probe.live`, `LoginShellPath.live()`, `KeychainSecretStore()` or `NSHomeDirectory()` outside the files it lists. The list is the composition root plus the default arguments that existed before the rule, file by file. A new use fails the test, and so does an entry that no longer applies.
 
 ### The tripwire for real processes

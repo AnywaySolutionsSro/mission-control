@@ -9,9 +9,10 @@ import Testing
 ///   only in the files listed here. `Sources/Octopod/OctopodApp.swift` is the composition
 ///   root. The other entries are default arguments that were there before this rule: each
 ///   is listed by file, so a new one fails the test, and so does a stale entry.
-/// - `Tests/`: nothing calls the app's factory, launches a headless host without naming
-///   its factory, or builds a host or a tmux controller without naming its runner and its
-///   tmux server.
+/// - `Tests/`: nothing builds the app's live environment (`AppEnvironment.live`: tests
+///   give the shell an `AppEnvironment` of fakes), calls the app's factory, launches a
+///   headless host without naming its factory, or builds a host or a tmux controller
+///   without naming its runner and its tmux server.
 @Suite struct LiveDefaultsTests {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -39,7 +40,7 @@ import Testing
             "Sources/MCClient/Network/SSHControlDirectory.swift", "Sources/MCClient/Offline/OfflineCache.swift",
             "Sources/MCHost/Housekeeping/HousekeepingConfig.swift", "Sources/MCHost/Initiative/InitiativeSetup.swift",
             "Sources/MCHost/Resilience/RelaunchAgent.swift", "Sources/MCHost/Review/ReviewFileReader.swift",
-            "Sources/MCHost/Supervisor/SupervisorService+Runs.swift", "Sources/MCUI/App/AppShell.swift",
+            "Sources/MCUI/App/AppShell.swift",
         ],
     ]
 
@@ -93,6 +94,7 @@ import Testing
         let tests = try Self.swiftFiles(under: "Tests").filter { !$0.path.hasSuffix("/LiveDefaultsTests.swift") }
         #expect(tests.count > 100)
         for file in tests {
+            #expect(!file.code.contains("AppEnvironment.live"), "\(file.path) builds the app's live environment")
             #expect(!file.code.contains("HostRuntime.standard("), "\(file.path) calls the app's own host factory")
             #expect(!file.code.contains("HostRuntime.headless("), "\(file.path) calls the app's own host factory")
             for call in Self.calls(of: "HeadlessHost.launch", in: file.code) {

@@ -186,14 +186,12 @@ struct SecurityShellTests {
         await studio.shutdown()
     }
 
-    @Test func theLiveEnvironmentWiresTheLock() {
-        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() }, makeRuntime: HostRuntime.fakeForShell)
-        #expect(live.workspaceEvents === NSWorkspace.shared.notificationCenter)
-        #expect(live.access?.keyPaths == .standard())
-        live.observeActivity({})
-        // The default environment observes nothing.
-        let rig = try? ShellRig()
-        rig?.environment().observeActivity({})
+    /// An environment a test builds observes nothing and listens to no workspace.
+    @Test func aTestEnvironmentObservesNothing() throws {
+        let environment = try ShellRig().environment()
+        #expect(environment.workspaceEvents !== NSWorkspace.shared.notificationCenter)
+        #expect(environment.access == nil)
+        environment.observeActivity({})
     }
 }
 
