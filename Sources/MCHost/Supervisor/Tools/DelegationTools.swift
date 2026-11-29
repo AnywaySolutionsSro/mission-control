@@ -1,0 +1,177 @@
+import Foundation
+import MCProtocol
+
+/// The delegation tools: a session described in full (`SessionBrief`), or two to four of them
+/// for independent steps of one plan. Neither starts anything. Each brief passes
+/// `SessionBriefCheck` against the project's board and the agents' catalogs, and the result is
+/// a card; only the user's click starts a session, through the ordinary `startSession`.
+///
+/// The chat registry does not offer them yet (`isOffered`): v1's `propose_session`
+/// (`ProposalTools`) stays the one the chat calls, with its working Start session card.
+enum DelegationTools {
+    /// Whether the chat registry offers these tools. Off until the brief and batch cards and
+    /// the board and catalog reads are wired (A5, A6). Turning it on also removes v1's
+    /// `propose_session` from `ProposalTools.all`, which has the same name.
+    static let isOffered = false
+
+    static let proposeSession = SessionProposal.tool
+    static let proposeSessions = "propose_sessions"
+    static let tooMany = "at most \(BoardLimits.batch) sessions at once"
+    static let batchSize = "a batch is two to four sessions"
+    static let needsStep = "each session of a batch carries a step of the plan"
+    static let dependent = "these steps depend on each other"
+    static let mixed = "give either an ideaId or a brief, not both"
+    static let sharedCheckout = "at most one session of a batch may change the project's checkout"
+
+    /// The workflows that only read: their default mode is `plan`.
+    static let readingWorkflows: Set<DelegationWorkflow> = [.brainstorm, .plan, .review, .research]
+
+    /// The brief's fields besides the prompt: with an `ideaId`, none of them may be given.
+    static let briefOnly = ["title", "workflow", "agent", "model", "effort", "mode", "isolation", "stepId"]
+
+    /// The group as the registry lists it: its tools and guidance when `enabled`, otherwise none.
+    static func group(enabled: Bool) -> SupervisorToolGroup {
+        SupervisorToolGroup(name: "delegation", tools: enabled ? all : [], guidance: enabled ? guidance : "")
+    }
+
+    static let guidance =
+        "A session you propose is a brief: a title, the prompt, a workflow (brainstorm, plan, implement, review, "
+            + "debug, research or free), mode plan or rules, and the stepId when it carries out a plan step. Name the agent "
+            + "to choose a model or effort from its catalog; the host adds the workflow's opening. For two to four steps of "
+            + "one plan that do not depend on each other, call \(proposeSessions) once instead."
+
+    static let all: [SupervisorTool] = [
+        SupervisorTool(
+            name: proposeSession,
+            description: "Propose one session for the user to start, only when they ask for one. Give a brief (prompt, "
+                + "workflow, mode, and stepId for a plan step), or ideaId to carry out an open idea. The user sees a card; "
+                + "nothing starts until they click.",
+            inputSchema: SupervisorTool.schema(briefProperties.merging(["ideaId": SupervisorTool.string("An open idea's id")]) { $1 }),
+            kinds: [.chat], needsProject: true, handler: .propose(proposeOne(_:_:))),
+        SupervisorTool(
+            name: proposeSessions,
+            description: "Propose two to four sessions at once, one per step of one plan, when the steps do not depend on "
+                + "each other and the user asks to start them. Each brief needs its stepId. The user ticks which to start.",
+            inputSchema: SupervisorTool.schema(["briefs": .object([
+                "type": .string("array"), "minItems": .number(2), "maxItems": .number(Double(BoardLimits.batch)),
+                "items": SupervisorTool.schema(briefProperties, required: ["prompt", "stepId"]),
+            ])], required: ["briefs"]),
+            kinds: [.chat], needsProject: true, handler: .propose(proposeBatch(_:_:))),
+    ]
+
+    static let briefProperties: [String: JSONValue] = [
+        "title": SupervisorTool.string("One line; default: the prompt's first line"),
+        "prompt": .object(["type": .string("string"), "maxLength": .number(Double(BoardLimits.promptBytes))]),
+        "workflow": enumeration(DelegationWorkflow.allCases.map(\.rawValue)),
+        "agent": enumeration([AgentKind.claude.rawValue, AgentKind.codex.rawValue]),
+        "model": SupervisorTool.string("From the agent's catalog"),
+        "effort": SupervisorTool.string("From the model's catalog"),
+        "mode": enumeration(SessionBrief.allowedModes.map(\.rawValue).sorted()),
+        "isolation": enumeration(SessionIsolation.allCases.map(\.rawValue)),
+        "stepId": SupervisorTool.string("A step of this project's plan"),
+    ]
+
+    private static func enumeration(_ values: [String]) -> JSONValue {
+        .object(["type": .string("string"), "enum": .array(values.map(JSONValue.string))])
+    }
+
+    // MARK: Handlers
+
+    /// One brief, or the v1 forms: a bare prompt (a `free` brief) or an open idea (`startSession`).
+    @Sendable static func proposeOne(_ input: JSONValue, _ context: ToolContext) async -> Result<ThreadAction, ToolRefusal> {
+        let ideaId = input["ideaId"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !ideaId.isEmpty {
+            guard briefOnly.allSatisfy({ input[$0] == nil }) else { return .failure(ToolRefusal(mixed)) }
+            return Result { () throws(SessionProposal.Refused) in
+                try SessionProposal.validate(input, projectPath: context.projectPath, ideas: context.ideas)
+            }.mapError { ToolRefusal($0.reason) }
+        }
+        guard input["prompt"]?.stringValue != nil, let brief = brief(input) else {
+            return .failure(ToolRefusal("refused: give an ideaId or a prompt"))
+        }
+        let catalogs = await catalogs(context)
+        return SessionBriefCheck.check(brief, project: await project(context), catalogs: catalogs).map { .startBrief($0.brief) }
+    }
+
+    /// Two to four briefs, each for a distinct step of one plan, none depending on another.
+    @Sendable static func proposeBatch(_ input: JSONValue, _ context: ToolContext) async -> Result<ThreadAction, ToolRefusal> {
+        guard case .array(let items)? = input["briefs"] else { return .failure(ToolRefusal(batchSize)) }
+        guard items.count <= BoardLimits.batch else { return .failure(ToolRefusal(tooMany)) }
+        guard items.count >= 2 else { return .failure(ToolRefusal(batchSize)) }
+        let project = await project(context)
+        let catalogs = await catalogs(context)
+        return Result { () throws(ToolRefusal) in
+            let resolved = try items.enumerated().map { index, item throws(ToolRefusal) in
+                guard let brief = brief(item) else { throw ToolRefusal("session \(index + 1): not a brief") }
+                guard brief.stepId != nil else { throw ToolRefusal(needsStep) }
+                return try SessionBriefCheck.check(brief, project: project, catalogs: catalogs)
+                    .mapError { ToolRefusal("session \(index + 1): \($0.reason)") }.get()
+            }
+            try checkIndependent(resolved.compactMap(\.step), in: project)
+            guard resolved.filter({ isWriting($0.brief) && $0.brief.isolation == .sameCheckout }).count <= 1 else {
+                throw ToolRefusal(sharedCheckout)
+            }
+            return .startBriefs(resolved.map(\.brief))
+        }
+    }
+
+    // MARK: Parts
+
+    /// The brief an object carries; nil for anything else. A field that is not text is left
+    /// out. Without a workflow it is `free`; without a mode, `plan` for the workflows that
+    /// only read and `rules` for the rest.
+    static func brief(_ value: JSONValue) -> SessionBriefCheck.Input? {
+        guard case .object = value else { return nil }
+        let text = { (key: String) in value[key]?.stringValue }
+        let workflow = text("workflow") ?? DelegationWorkflow.free.rawValue
+        return SessionBriefCheck.Input(
+            title: text("title") ?? "", prompt: text("prompt") ?? "", workflow: workflow, agent: text("agent"),
+            model: text("model"), effort: text("effort"), mode: text("mode") ?? defaultMode(workflow).rawValue,
+            isolation: text("isolation"), stepId: text("stepId"))
+    }
+
+    static func defaultMode(_ workflow: String) -> PermissionMode {
+        DelegationWorkflow(rawValue: workflow).map(readingWorkflows.contains) == true ? .plan : .rules
+    }
+
+    /// Whether the session may change files: anything but a reading workflow in `plan` mode.
+    static func isWriting(_ brief: SessionBrief) -> Bool {
+        brief.mode != .plan || !readingWorkflows.contains(brief.workflow)
+    }
+
+    /// The steps are of one plan, each once, and none reaches another through `dependsOn`.
+    static func checkIndependent(_ steps: [GoalStep], in project: SessionBriefCheck.ProjectFacts) throws(ToolRefusal) {
+        guard Set(steps.map(\.goalId)).count == 1 else { throw ToolRefusal("the steps are of more than one plan") }
+        let chosen = Set(steps.map(\.id))
+        guard chosen.count == steps.count else { throw ToolRefusal("a step appears twice") }
+        let plan = project.board.filter { $0.goal.projectPath == project.path }.flatMap(\.steps)
+        let byId = Dictionary(plan.map { ($0.id, $0) }) { first, _ in first }
+        for step in steps where reaches(step, any: chosen, byId) { throw ToolRefusal(dependent) }
+    }
+
+    /// Whether `step` depends, directly or further down, on a step of `targets`. Each step is
+    /// visited once, so a cycle in stored data ends.
+    private static func reaches(_ step: GoalStep, any targets: Set<UUID>, _ byId: [UUID: GoalStep]) -> Bool {
+        var pending = step.dependsOn
+        var seen: Set<UUID> = []
+        while let next = pending.popLast() {
+            if targets.contains(next) { return true }
+            guard seen.insert(next).inserted, let found = byId[next] else { continue }
+            pending += found.dependsOn
+        }
+        return false
+    }
+
+    static func project(_ context: ToolContext) async -> SessionBriefCheck.ProjectFacts {
+        SessionBriefCheck.ProjectFacts(path: context.projectPath, board: await context.reads.board(context.projectPath))
+    }
+
+    /// The last known catalog of each agent the host knows of.
+    static func catalogs(_ context: ToolContext) async -> [AgentKind: SessionBriefCheck.AgentCatalogFacts] {
+        var catalogs: [AgentKind: SessionBriefCheck.AgentCatalogFacts] = [:]
+        for agent in [AgentKind.claude, .codex] {
+            if let catalog = await context.reads.catalog(agent) { catalogs[agent] = SessionBriefCheck.AgentCatalogFacts(catalog) }
+        }
+        return catalogs
+    }
+}
