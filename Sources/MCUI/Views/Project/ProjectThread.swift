@@ -203,8 +203,9 @@ final class ThreadEditorCoordinator: NSObject, NSTextViewDelegate {
         super.init()
         textView.string = page.draft
         textView.delegate = self
-        textView.onFocusChange = { [unowned self] focused in
-            self.model.setEditing(.threadMessage, focused)
+        // Weak: the text view can outlive its coordinator, and report focus as it goes.
+        textView.onFocusChange = { [weak self] focused in
+            self?.model.setEditing(.threadMessage, focused)
         }
     }
 
