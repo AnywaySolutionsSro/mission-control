@@ -121,12 +121,19 @@ public struct FormCardModel: Equatable, Sendable {
         guard let field = fields.first(where: { $0.key == key }), case .choice(let choices) = field.kind else { return self }
         guard let index else { return FormCardModel(self, values: values.filter { $0.key != key }) }
         guard choices.indices.contains(index) else { return self }
-        return FormCardModel(self, values: values.merging([key: .choice(index)]) { _, new in new })
+        return replacing(key, with: .choice(index))
     }
 
     private func updating(_ key: String, _ value: Value, accepts: (Kind) -> Bool) -> FormCardModel {
         guard let field = fields.first(where: { $0.key == key }), accepts(field.kind) else { return self }
-        return FormCardModel(self, values: values.merging([key: value]) { _, new in new })
+        return replacing(key, with: value)
+    }
+
+    /// A copy whose `key` holds `value`.
+    private func replacing(_ key: String, with value: Value) -> FormCardModel {
+        var next = values
+        next[key] = value
+        return FormCardModel(self, values: next)
     }
 
     public func text(_ key: String) -> String {
