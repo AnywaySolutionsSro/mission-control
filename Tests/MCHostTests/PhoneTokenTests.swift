@@ -379,12 +379,13 @@ private func record(
     headline: String? = nil,
     ruleReason: String? = HostEngine.undecidedReason,
     status: DecisionStatus = .pending,
-    truncated: Bool = false
+    truncated: Bool = false,
+    notes: [String] = []
 ) -> DecisionRecord {
     DecisionRecord(
         id: UUID(), sessionId: "s-1", requestId: UUID().uuidString, toolName: tool,
         headline: headline ?? "demo · \(tool): \(detail)", detail: detail, status: status, decidedBy: nil,
-        reason: nil, createdAt: Date(), decidedAt: nil, ruleReason: ruleReason, detailTruncated: truncated
+        reason: nil, createdAt: Date(), decidedAt: nil, ruleReason: ruleReason, detailTruncated: truncated, notes: notes
     )
 }
 
@@ -399,6 +400,15 @@ private func record(
         #expect(PhoneScope.isTestRun(command))
         #expect(PhoneScope.mayApprove(record))
         #expect(PhoneScope.offer(for: record, project: "demo", hookInProject: true) == PhoneScope.Offer(text: "demo · Bash: \(command)", mayApprove: true))
+    }
+
+    /// A test run in the background, with a timeout or outside the sandbox is not a plain one.
+    @Test(arguments: [["in background"], ["timeout 600 s"], ["sandbox disabled"], [""]])
+    func aCommandWithNotesIsNeverApprovedByPhone(_ notes: [String]) {
+        let noted = record(detail: "npm test", notes: notes)
+        #expect(PhoneScope.mayApprove(record(detail: "npm test")))
+        #expect(!PhoneScope.mayApprove(noted))
+        #expect(PhoneScope.offer(for: noted, project: "demo", hookInProject: true).mayApprove == false)
     }
 
     /// R1 G8-1: every command the review showed passing the old text heuristics, and the

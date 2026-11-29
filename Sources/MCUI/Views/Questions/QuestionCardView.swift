@@ -146,7 +146,7 @@ struct QuestionSectionView: View {
                     multiSelect: section.multiSelect, isPicked: draft.picks[draftIndex: index]?.contains(option) == true,
                     showsKey: showsKeys)
             }
-            QuestionOtherField(model: model, cardId: cardId, section: index)
+            QuestionOtherField(model: model, cardId: cardId, section: index, secret: section.secret)
         }
     }
 }
@@ -225,18 +225,22 @@ struct QuestionOptionButton: View {
 
 /// "Other…": the user's own answer. Joins `isTextInputFocused` while it has the keyboard,
 /// so number keys and shortcuts type into it; Return submits when the card can be sent.
+/// A secret's answer is typed into a secure field: never drawn, never copied out.
 struct QuestionOtherField: View {
     @Bindable var model: AppModel
     let cardId: UUID
     let section: Int
+    var secret = false
     @FocusState private var focused: Bool
+
+    static let secretPlaceholder = "Secret answer…"
 
     var text: Binding<String> {
         Binding(get: read, set: write)
     }
 
     var body: some View {
-        TextField("Other…", text: text)
+        field
             .textFieldStyle(.plain)
             .font(Typography.body)
             .focused($focused)
@@ -251,6 +255,14 @@ struct QuestionOtherField: View {
                     .strokeBorder(Palette.stroke, lineWidth: 1)
             )
             .disabled(!model.canAnswer)
+    }
+
+    @ViewBuilder private var field: some View {
+        if secret {
+            SecureField(Self.secretPlaceholder, text: text)
+        } else {
+            TextField("Other…", text: text)
+        }
     }
 
     func read() -> String {

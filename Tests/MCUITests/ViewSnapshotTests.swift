@@ -187,6 +187,24 @@ struct ViewSnapshotTests {
         assertAppearances(of: opened, size: CGSize(width: 860, height: 520), named: "card-full-command")
     }
 
+    /// What changes how a command runs is drawn as chips under the well, not as command text.
+    @Test func decisionCardWithNotes() {
+        let base = Fixtures.decision(7, session: "s-7f3a", headline: "atelier · Bash: npm test", detail: "npm test  · in background", age: 30)
+        let record = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: base.toolName,
+            headline: base.headline, detail: base.detail, status: .pending, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil, ruleReason: "asks to run outside the sandbox",
+            notes: ["timeout 600 s", "sandbox disabled"]
+        )
+        let model = Models.typical()
+        model.apply(.event(seq: 30, .decisionCreated(record)))
+        let card = model.cards.first { $0.id == record.id }!
+        let view = Canvas {
+            DecisionCard(model: model, card: card, isSelected: true, isReplying: false, canDecide: true)
+        }
+        assertAppearances(of: view, size: SnapshotSize.card, named: "card-notes")
+    }
+
     @Test func decisionCardCutByTheHost() {
         let base = Fixtures.decision(6, session: "s-7f3a", headline: "atelier · Bash: make", detail: "(detail too large)", age: 30)
         let record = DecisionRecord(

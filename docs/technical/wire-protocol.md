@@ -215,7 +215,7 @@ Three kinds of delivery exist:
 - `AgentKind`: `claude`, `codex`, `unknown`.
 - `PermissionMode`: `rules`, `acceptEdits`, `plan`, `bypass`.
 - `SessionDrive`: `structured`, `terminal`. `SessionRestriction`: `untrustedFolder`.
-- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`, `plan`, `form`, `offersSessionScope`.
+- `DecisionRecord`: `id`, `sessionId`, `requestId`, `toolName`, `headline`, `detail`, `status`, `decidedBy`, `reason`, `createdAt`, `decidedAt`, `ruleReason`, `detailTruncated`, `question`, `plan`, `form`, `offersSessionScope`, `notes` (what a command asks beyond its text, in the host's words; empty from an older host).
 - `DecisionScope`: `once`, `session`.
 - `DecisionStatus`: `pending`, `allowed`, `denied`, `expired`.
 - `DecidedBy`: `rule(String)`, `user`, `phone`.

@@ -75,7 +75,10 @@ extension HostEngine {
             let now = clock()
             // Claude's live shell cwd from the hook payload, never the project directory.
             let cwd = envelope.payload["cwd"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            let outcome = rules.evaluate(toolName: tool, toolInput: input, projectRoot: checkoutRoot(of: session), cwd: cwd)
+            // A command that asks to run outside the sandbox is never a rule's to allow.
+            let outcome = Headline.disablesSandbox(toolName: tool, input: input)
+                ? .escalate(reason: ApprovalBroker.sandboxReason)
+                : rules.evaluate(toolName: tool, toolInput: input, projectRoot: checkoutRoot(of: session), cwd: cwd)
             let (allowedBy, ruleReason) = Self.bypassAllows(session) ? (Self.bypassRule, nil) : Self.classify(outcome)
             let detail = Headline.detail(toolName: tool, input: input)
             let record = DecisionRecord(

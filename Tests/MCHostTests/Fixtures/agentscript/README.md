@@ -101,4 +101,12 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | File | Recorded | Notes |
 |---|---|---|
 | `claude/handshake.agentscript` | claude 2.1.332 | `initialize`, a SessionStart hook, then the reply. `system/init` arrives only after the first client line: in every recorded run, `init` came after the first user message, never before it. |
+| `claude/turn.agentscript` | claude 2.1.332 | Shaped after the recorded live turn: one message, `command_lifecycle`, `system/init`, streamed text, `result`. |
+| `claude/inject.agentscript` | claude 2.1.332 | A second message while the first turn runs is taken into that turn. |
+| `claude/permission-allow.agentscript`, `permission-deny.agentscript` | claude 2.1.332 | `can_use_tool` for Bash, answered with an allow or a deny. The allow fixture's request has one session-scoped and one settings-file suggestion. |
+| `claude/question.agentscript` | claude 2.1.332 | `AskUserQuestion` as `can_use_tool`; the answers go back inside its input. |
+| `claude/plan.agentscript` | claude 2.1.332 | `ExitPlanMode` twice. The second carries `allowedPrompts`, which no card shows. |
+| `claude/interrupt.agentscript` | claude 2.1.332 | An interrupt with a permission prompt open: `control_cancel_request`, `still_queued`, then `result` `error_during_execution`. |
+| `claude/cancelled-prompt.agentscript` | claude 2.1.332 | The CLI withdraws a permission prompt. |
+| `claude/api-key.agentscript`, `old-version.agentscript`, `crash.agentscript` | hand-written | An `initialize` reply without a subscription; one from CLI 2.0.9; the process killed while a request waits. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |

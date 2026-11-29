@@ -28,6 +28,12 @@ enum ClaudeOutbound: Sendable, Equatable {
     case getTaskOutput(String), listPermissionRules, getHooksListing, getSettings, reloadPlugins, reloadSkills
     /// The answer to the CLI's `elicitation` `requestId`: accept with the form's content, or decline.
     case elicitationResult(requestId: String, accepted: Bool, content: JSONValue?)
+    /// Refuses a request of the CLI's that Octopod does not handle, with an error: the CLI
+    /// stops waiting, and nothing is allowed.
+    case refuse(requestId: String)
+
+    /// The error text of `refuse`: Octopod's own words.
+    static let refusalText = "Octopod does not handle this request."
 
     /// One JSON line without its newline. `requestId` is the id of a control request Octopod
     /// sends; a user line and an answer to the CLI's own request ignore it.
@@ -41,6 +47,7 @@ enum ClaudeOutbound: Sendable, Equatable {
         case .request(let subtype, _): subtype
         case .user: "user"
         case .answer(let name, _, _): name
+        case .refusal: "refuse"
         }
     }
 
@@ -53,15 +60,23 @@ enum ClaudeOutbound: Sendable, Equatable {
             ])
         case .user(let message): message
         case .answer(_, let id, let body): Self.answer(id, body)
+        case .refusal(let id):
+            .object([
+                "type": .string("control_response"),
+                "response": .object([
+                    "subtype": .string("error"), "request_id": .string(id), "error": .string(Self.refusalText),
+                ]),
+            ])
         }
     }
 
     /// What a case is on the wire: a control request of Octopod's (subtype and fields), a user
-    /// line, or the answer to one of the CLI's requests.
+    /// line, the answer to one of the CLI's requests, or the refusal of one.
     private enum Parts {
         case request(subtype: String, fields: [String: JSONValue])
         case user(JSONValue)
         case answer(name: String, requestId: String, body: [String: JSONValue])
+        case refusal(requestId: String)
     }
 
     /// One exhaustive switch, so a new case cannot fall into another's subtype.
@@ -103,6 +118,7 @@ enum ClaudeOutbound: Sendable, Equatable {
         case .reloadSkills: .request(subtype: "reload_skills", fields: [:])
         case .elicitationResult(let id, let accepted, let content):
             .answer(name: "elicitation_result", requestId: id, body: Self.elicitationBody(accepted: accepted, content: content))
+        case .refuse(let id): .refusal(requestId: id)
         }
     }
 
@@ -151,11 +167,11 @@ enum ClaudeOutbound: Sendable, Equatable {
         return body
     }
 
-    /// A suggestion that stays in this session and does not switch it into bypass: bypass is a
-    /// mode the user picks (with a presence proof from a laptop), never an approval's side effect.
+    /// A suggestion that adds rules for this session only. That is what "for this session"
+    /// says on the card. Any other kind (a mode switch, more folders, removed rules) would
+    /// change something the card does not show, and never goes back.
     static func isEchoable(_ suggestion: JSONValue) -> Bool {
-        suggestion["destination"] == .string("session")
-            && !(suggestion["type"] == .string("setMode") && suggestion["mode"] == .string("bypassPermissions"))
+        suggestion["destination"] == .string("session") && suggestion["type"] == .string("addRules")
     }
 
     private static func answer(_ requestId: String, _ body: [String: JSONValue]) -> JSONValue {

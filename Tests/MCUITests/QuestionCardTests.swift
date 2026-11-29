@@ -84,7 +84,8 @@ struct QuestionCardModelTests {
         model.pick(option: 1, section: 0, in: Fixtures.id(1))
         #expect(sent.all == [.answerQuestion(id: Fixtures.id(1), answers: [QuestionAnswer(selected: [1])])])
         #expect(model.pending.isEmpty)
-        #expect(model.questionDrafts.isEmpty)
+        // The draft waits with the answer in flight (a lost answer brings the card back as it was).
+        #expect(model.questionDrafts.keys.sorted() == [Fixtures.id(1)])
         // Once sent, nothing more goes out for it.
         model.pick(option: 0, section: 0, in: Fixtures.id(1))
         model.skipQuestion(id: Fixtures.id(1))
