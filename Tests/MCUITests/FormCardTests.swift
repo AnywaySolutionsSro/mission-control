@@ -1,0 +1,202 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// U4: an MCP server's elicitation as a form card: filled in, validated, sent with
+/// `decide(.allow, form:)`, or declined.
+@MainActor
+struct FormCardTests {
+    let sent = SentMessages()
+
+    func view(_ model: AppModel) -> FormCard {
+        let card = model.sessionDecisions(for: ApprovalCardFixtures.session)[0]
+        return FormCard(model: model, card: card, form: model.formCard(for: card.id)!)
+    }
+
+    // MARK: The model
+
+    @Test func theFormIsSanitizedAndKeepsTheServersKeys() {
+        let prompt = FormPrompt(
+            message: "Fill in\u{202E} this", fields: [
+                FormField(key: "na\u{200B}me", label: "Name\u{0007}", kind: .text, required: true),
+                FormField(key: "pick", label: "Pick", kind: .choice(["a\u{202E}b"]), required: false),
+            ], url: "  ")
+        let form = FormCardModel(prompt)
+        #expect(!form.message.contains("\u{202E}"))
+        #expect(form.fields[0].key == "na\u{200B}me")
+        #expect(form.fields[0].label == "Name")
+        guard case .choice(let choices) = form.fields[1].kind else {
+            Issue.record("not a choice")
+            return
+        }
+        #expect(choices[0].value == "a\u{202E}b")
+        #expect(!choices[0].label.contains("\u{202E}"))
+        #expect(form.url == nil)
+        #expect(form.isComplete)
+        let rich = FormCardModel(ApprovalCardFixtures.richPrompt)
+        #expect(rich.url == "https://example.com/authorize?client=octopod")
+        // A field with no label is named by its key.
+        #expect(rich.fields[2].label == "notes")
+    }
+
+    @Test func aRequiredFieldMustBeFilledIn() {
+        let form = FormCardModel(ApprovalCardFixtures.prompt)
+        #expect(form.answers == nil)
+        #expect(!form.canSubmit)
+        #expect(form.setting("name", text: "   ").answers == nil)
+        let filled = form.setting("name", text: "x")
+        #expect(filled.answers == ["name": .string("x"), "ok": .bool(false)])
+        #expect(filled.setting("ok", flag: true).answers == ["name": .string("x"), "ok": .bool(true)])
+        // The model is a value: the original is untouched.
+        #expect(form.text("name").isEmpty)
+    }
+
+    @Test func numbersChoicesAndOptionalFields() {
+        let form = FormCardModel(ApprovalCardFixtures.richPrompt)
+        #expect(form.answers == nil)
+        let picked = form.setting("region", choice: 1)
+        #expect(picked.answers == ["region": .string("us-east-1")])
+        #expect(picked.choice("region") == 1)
+        #expect(picked.setting("replicas", text: " 3 ").answers == ["region": .string("us-east-1"), "replicas": .number(3)])
+        #expect(picked.setting("replicas", text: "three").answers == nil)
+        #expect(picked.setting("replicas", text: "inf").answers == nil)
+        #expect(picked.setting("notes", text: "ship it").answers?["notes"] == .string("ship it"))
+        #expect(picked.setting("region", choice: nil).choice("region") == nil)
+        // What does not fit a field is ignored.
+        #expect(picked.setting("region", choice: 9) == picked)
+        #expect(picked.setting("region", text: "eu") == picked)
+        #expect(picked.setting("region", flag: true) == picked)
+        #expect(picked.setting("nope", text: "x") == picked)
+        #expect(picked.setting("replicas", choice: 0) == picked)
+        #expect(picked.flag("region") == false)
+        #expect(picked.setting("notes", text: String(repeating: "a", count: 5_000)).text("notes").count
+            == FormCardModel.Limits.value)
+    }
+
+    @Test func aFormThatCannotBeShownInFullCannotBeSubmitted() {
+        let many = FormPrompt(
+            message: "", fields: (0...FormCardModel.Limits.fields).map {
+                FormField(key: "f\($0)", label: "F", kind: .boolean, required: false)
+            }, url: nil)
+        let twice = FormPrompt(message: "", fields: [
+            FormField(key: "a", label: "A", kind: .boolean, required: false),
+            FormField(key: "a", label: "A", kind: .boolean, required: false),
+        ], url: nil)
+        let empty = FormPrompt(message: "", fields: [FormField(key: "c", label: "C", kind: .choice([]), required: false)], url: nil)
+        let long = FormPrompt(message: "", fields: [FormField(
+            key: "c", label: "C", kind: .choice((0...FormCardModel.Limits.choices).map(String.init)), required: false)], url: nil)
+        for prompt in [many, twice, empty, long] {
+            let form = FormCardModel(prompt)
+            #expect(!form.isComplete)
+            #expect(form.answers == nil)
+            #expect(!FormCardModel.validates([:], against: prompt))
+        }
+        #expect(FormCardModel(many).fields.count == FormCardModel.Limits.fields)
+    }
+
+    @Test func validationChecksEveryKeyAndKind() {
+        let prompt = ApprovalCardFixtures.richPrompt
+        #expect(FormCardModel.validates(["region": .string("eu-west-1")], against: prompt))
+        #expect(!FormCardModel.validates([:], against: prompt))
+        #expect(!FormCardModel.validates(["region": .string("ap-south-1")], against: prompt))
+        #expect(!FormCardModel.validates(["region": .string("eu-west-1"), "extra": .bool(true)], against: prompt))
+        #expect(!FormCardModel.validates(["region": .string("eu-west-1"), "replicas": .string("3")], against: prompt))
+        #expect(!FormCardModel.validates(["region": .string("eu-west-1"), "replicas": .number(.nan)], against: prompt))
+        #expect(FormCardModel.validates(["region": .string("eu-west-1"), "replicas": .number(2)], against: prompt))
+        #expect(!FormCardModel.validates(
+            ["region": .string("eu-west-1"), "notes": .string(String(repeating: "a", count: 5_000))], against: prompt))
+        #expect(FormCardModel.validates(["name": .string("x"), "ok": .bool(true)], against: ApprovalCardFixtures.prompt))
+    }
+
+    @Test func theFirstTypedFieldTakesTheKeyboard() {
+        #expect(FormCardModel(ApprovalCardFixtures.prompt).firstTypedKey == "name")
+        #expect(FormCardModel(ApprovalCardFixtures.richPrompt).firstTypedKey == "replicas")
+        let flags = FormPrompt(message: "", fields: [FormField(key: "b", label: "B", kind: .boolean, required: false)], url: nil)
+        #expect(FormCardModel(flags).firstTypedKey == nil)
+    }
+
+    // MARK: Sending
+
+    @Test func submitRefusesAnEmptyRequiredFieldThenSendsTheValues() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        let form = model.formCard(for: Fixtures.id(1))!
+        model.submitForm(id: Fixtures.id(1), form)
+        #expect(sent.all.isEmpty)
+        model.submitForm(id: Fixtures.id(1), form.setting("name", text: "x").setting("ok", flag: true))
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, form: ["name": .string("x"), "ok": .bool(true)])])
+        #expect(model.isResolving(Fixtures.id(1)))
+    }
+
+    @Test func anAllowOnAFormAlwaysCarriesValuesThatFitIt() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1), ApprovalCardFixtures.scoped(2)], sent: sent)
+        model.decide(id: Fixtures.id(1), verdict: .allow)
+        model.decide(id: Fixtures.id(1), verdict: .allow, form: ["name": .bool(true)])
+        model.decide(id: Fixtures.id(1), verdict: .allow, form: ["other": .string("x"), "name": .string("x")])
+        model.decide(id: Fixtures.id(2), verdict: .allow, form: [:])
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func declineSendsADenyWithoutValues() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        model.decide(id: Fixtures.id(1), verdict: .deny, form: ["name": .string("x")])
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+    }
+
+    @Test func aFormTheHostCutCanOnlyBeDeclined() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, hostCut: true)], sent: sent)
+        #expect(!model.canApprove(id: Fixtures.id(1)))
+        model.submitForm(id: Fixtures.id(1), model.formCard(for: Fixtures.id(1))!.setting("name", text: "x"))
+        #expect(sent.all.isEmpty)
+    }
+
+    // MARK: The view
+
+    @Test func theViewsBindingsAndActions() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1, ApprovalCardFixtures.richPrompt)], sent: sent)
+        let card = view(model)
+        // Out of a window the card's state does not change, but every binding is wired.
+        card.text("replicas").wrappedValue = "2"
+        #expect(card.text("replicas").wrappedValue == "")
+        card.flag("x").wrappedValue = true
+        #expect(!card.flag("x").wrappedValue)
+        card.choice("region").wrappedValue = 0
+        #expect(card.choice("region").wrappedValue == nil)
+        card.submit()
+        #expect(sent.all.isEmpty)
+        card.focusIfSelected()
+        model.focusCard(id: Fixtures.id(1))
+        card.focusIfSelected()
+        card.reportFocus()
+        card.endEditing()
+        #expect(!model.isEditingText)
+        card.decline()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+    }
+
+    @Test func labels() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        let card = model.sessionDecisions(for: ApprovalCardFixtures.session)[0]
+        #expect(FormCard.accessibilityLabel(for: card) == "Asks for details: GitHub asks for details")
+        #expect(FormCard.waitingText(since: Fixtures.ago(30), now: Fixtures.now) == "Asks for details · 30s")
+        let form = FormCardModel(ApprovalCardFixtures.prompt)
+        #expect(FormCard.labelText(form.fields[0]) == "Repository name · required")
+        #expect(FormCard.labelText(form.fields[1]) == "Create it as private")
+        #expect(FormCard.submitIntent == .allow)
+        #expect(FormCard.declineIntent == .deny)
+    }
+
+    // MARK: Keys
+
+    @Test func theApproveKeysFocusAFormAndNeverSendIt() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.form(1)], sent: sent)
+        #expect(model.perform(.approve))
+        #expect(model.selection.decisionId == Fixtures.id(1))
+        model.select(decision: Fixtures.id(9))
+        #expect(model.performApproval(.allow))
+        #expect(model.selection.decisionId == Fixtures.id(1))
+        #expect(model.performApproval(.allowForSession))
+        #expect(sent.all.isEmpty)
+    }
+}

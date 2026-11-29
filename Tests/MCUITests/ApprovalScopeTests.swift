@@ -1,0 +1,176 @@
+import Foundation
+import MCProtocol
+import SwiftUI
+import Testing
+@testable import MCUI
+
+/// U4: "this time" / "for this session", the card resolving at once, the decision keys'
+/// intents, and secret answers.
+@MainActor
+struct ApprovalScopeTests {
+    let sent = SentMessages()
+
+    func card(_ model: AppModel) -> DecisionCardModel {
+        model.sessionDecisions(for: ApprovalCardFixtures.session)[0]
+    }
+
+    // MARK: Scope
+
+    @Test func theScopeIsOfferedOnlyWhereTheAgentOfferedIt() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1), ApprovalCardFixtures.scoped(2, offers: false)], sent: sent)
+        #expect(model.offersSessionScope(Fixtures.id(1)))
+        #expect(!model.offersSessionScope(Fixtures.id(2)))
+        #expect(!model.offersSessionScope(UUID()))
+    }
+
+    @Test func forThisSessionSendsTheSessionScope() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        InlineApprovalCard(model: model, card: card(model), position: nil, isReplying: false).approveForSession()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, scope: .session)])
+    }
+
+    @Test func theInboxCardSendsItToo() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent, area: .inbox)
+        let card = model.pendingCards.first { $0.id == Fixtures.id(1) }!
+        DecisionCard(model: model, card: card, isSelected: true, isReplying: false, canDecide: true).approveForSession()
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, scope: .session)])
+        #expect(DecisionCard.reviewTitle == "Review in session")
+    }
+
+    @Test func theSessionScopeIsNeverSentWhereItWasNotOffered() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1, offers: false)], sent: sent)
+        model.approveForSession(id: Fixtures.id(1))
+        model.decide(id: Fixtures.id(1), verdict: .allow, scope: .session)
+        #expect(sent.all.isEmpty)
+        // The narrowest scope is always fine.
+        model.decide(id: Fixtures.id(1), verdict: .allow, scope: .once)
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, scope: .once)])
+    }
+
+    @Test func aDenyCarriesNoScope() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        model.decide(id: Fixtures.id(1), verdict: .deny, scope: .session, switchMode: .acceptEdits)
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .deny, message: nil)])
+    }
+
+    @Test func theScopeControlsActions() {
+        var calls: [String] = []
+        let control = ScopeControl(approveOnce: { calls.append("once") }, approveForSession: { calls.append("session") })
+        control.approveOnce()
+        control.approveForSession()
+        #expect(calls == ["once", "session"])
+        #expect(ScopeControl.onceIntent.key == "y")
+        #expect(ScopeControl.sessionIntent.key == "a")
+    }
+
+    // MARK: Keys
+
+    @Test func eachIntentHasItsKey() {
+        #expect(ApprovalIntent.allCases.map(\.key) == ["y", "n", "a"])
+    }
+
+    @Test func aForTheSessionKeyNeverFallsBackToAPlainAllow() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1, offers: false)], sent: sent)
+        #expect(!model.performApproval(.allowForSession))
+        #expect(sent.all.isEmpty)
+        #expect(model.performApproval(.allow))
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil)])
+    }
+
+    @Test func theSessionKeyAllowsForTheSessionWhereOffered() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        #expect(model.performApproval(.allowForSession))
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, scope: .session)])
+    }
+
+    @Test func theKeysRespectTheFullDetailRule() {
+        let model = ApprovalCardFixtures.model([SessionApprovalFixtures.long(30)], sent: sent)
+        #expect(!model.performApproval(.allow))
+        #expect(!model.performApproval(.allowForSession))
+        #expect(model.performApproval(.deny))
+        #expect(model.isReplying)
+        #expect(sent.all.isEmpty)
+    }
+
+    @Test func noKeysForAQuestionOrWithoutACard() {
+        let question = ApprovalCardFixtures.model([QuestionUIFixtures.record(1, QuestionUIFixtures.restore)], sent: sent)
+        let none = ApprovalCardFixtures.model([], sent: sent)
+        for intent in ApprovalIntent.allCases {
+            #expect(!question.performApproval(intent))
+            #expect(!none.performApproval(intent))
+        }
+        #expect(sent.all.isEmpty)
+    }
+
+    // MARK: Resolving
+
+    @Test func decidingResolvesTheCardInTheSameUpdateThatSendsIt() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        var seen: (resolving: Bool, shown: Bool)?
+        model.onSend = { message in
+            guard case .decide = message else { return }
+            seen = (model.isResolving(Fixtures.id(1)), model.pendingCards.contains { $0.id == Fixtures.id(1) })
+        }
+        #expect(!model.isResolving(Fixtures.id(1)))
+        model.approveForSession(id: Fixtures.id(1))
+        #expect(seen?.resolving == true)
+        #expect(seen?.shown == false)
+    }
+
+    @Test func aReplyThatItIsStillPendingRestoresTheCard() {
+        let record = ApprovalCardFixtures.scoped(1)
+        let model = ApprovalCardFixtures.model([record], sent: sent)
+        model.approveForSession(id: record.id)
+        #expect(model.sessionDecisions(for: ApprovalCardFixtures.session).isEmpty)
+        model.apply(.event(seq: 2, .decisionResolved(record)))
+        #expect(!model.isResolving(record.id))
+        #expect(model.sessionDecisions(for: ApprovalCardFixtures.session).map(\.id) == [record.id])
+    }
+
+    @Test func offlineOnlyPlainVerdictsWait() {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1), ApprovalCardFixtures.scoped(2)], sent: sent)
+        model.apply(.reconnecting(attempt: 1))
+        model.approveForSession(id: Fixtures.id(1))
+        #expect(model.queuedActions.isEmpty)
+        #expect(model.toast?.message == AppModel.reconnectToApproveMessage)
+        #expect(model.pending.contains { $0.id == Fixtures.id(1) })
+        model.decide(id: Fixtures.id(2), verdict: .allow)
+        #expect(model.queuedActions.count == 1)
+        #expect(sent.all.isEmpty)
+    }
+
+    // MARK: Secrets
+
+    @Test func aSecretQuestionUsesASecureFieldAndHidesItsAnswer() throws {
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.secretQuestion(1)], sent: sent)
+        let question = try #require(card(model).question)
+        #expect(question.sections[0].secret)
+        #expect(!QuestionCardModel(QuestionUIFixtures.restore).sections[0].secret)
+        let field = QuestionOtherField(model: model, cardId: Fixtures.id(1), section: 0, secret: question.sections[0].secret)
+        #expect(field.secret)
+        #expect(QuestionOtherField.secretPlaceholder == "Secret answer…")
+        let answered = QuestionCardModel(ApprovalCardFixtures.secretPrompt.answered([QuestionAnswer(selected: [], other: "tok-123")]))
+        #expect(answered.sections[0].answer == QuestionCardModel.secretAnswer)
+    }
+
+    @Test func aSecretNeverAppearsInTheModelsDescription() {
+        let secret = "ghp_s3cretTokenValue"
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.secretQuestion(1)], sent: sent)
+        model.setOther(secret, section: 0, in: Fixtures.id(1))
+        #expect(model.questionDraft(for: Fixtures.id(1)).other == [secret])
+        var dumped = ""
+        dump(model, to: &dumped)
+        #expect(!dumped.isEmpty)
+        #expect(!dumped.contains(secret))
+        let draft = model.questionDraft(for: Fixtures.id(1))
+        for text in [String(describing: model), String(reflecting: model), "\(draft)", String(reflecting: draft),
+                     String(describing: model.questionDrafts)] {
+            #expect(!text.contains(secret))
+        }
+        #expect("\(draft)" == "QuestionDraft(picks: [[]], other: [\"typed\"], active: 0)")
+        #expect("\(QuestionDraft(sections: 1))".contains("\"empty\""))
+        // It still goes to the agent, once, when submitted.
+        model.submitQuestion(id: Fixtures.id(1))
+        #expect(sent.all == [.answerQuestion(id: Fixtures.id(1), answers: [QuestionAnswer(selected: [], other: secret)])])
+    }
+}

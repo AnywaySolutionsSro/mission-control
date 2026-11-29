@@ -4,6 +4,7 @@ import SwiftUI
 /// The shown session's pending approvals, drawn after its conversation: the oldest in front
 /// with every action, the rest queued behind it, oldest first. Only the front card can be
 /// decided (by button or by `a`/`d`/`r`), so a key always acts on the card the user reads.
+/// A plan, a form and a question each get a card of their own.
 struct InlineApprovals: View {
     @Bindable var model: AppModel
     let sessionId: String
@@ -17,19 +18,8 @@ struct InlineApprovals: View {
     var body: some View {
         let cards = cards
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            if let front = cards.first, let question = front.question {
-                QuestionCardView(
-                    model: model, card: front, question: question, position: cards.count > 1 ? (1, cards.count) : nil)
-                ForEach(cards.dropFirst()) { card in
-                    QueuedApprovalRow(model: model, card: card)
-                }
-            } else if let front = cards.first {
-                InlineApprovalCard(
-                    model: model,
-                    card: front,
-                    position: cards.count > 1 ? (1, cards.count) : nil,
-                    isReplying: model.isReplying && model.selection.decisionId == front.id
-                )
+            if let front = cards.first {
+                frontCard(front, position: cards.count > 1 ? (1, cards.count) : nil)
                 ForEach(cards.dropFirst()) { card in
                     QueuedApprovalRow(model: model, card: card)
                 }
@@ -39,6 +29,23 @@ struct InlineApprovals: View {
         .accessibilityRotor("Approvals", entries: cards, entryLabel: \.headline)
         .onAppear(perform: announceOnAppear)
         .onChange(of: cards.map(\.id), announceIfNew)
+    }
+
+    /// The front card, drawn for what it asks: a question, a plan, a form, or a tool call.
+    /// A plan or form card is keyed by its decision, so what was typed never carries over.
+    @ViewBuilder private func frontCard(_ front: DecisionCardModel, position: (index: Int, count: Int)?) -> some View {
+        let isReplying = model.isReplying && model.selection.decisionId == front.id
+        if let question = front.question {
+            QuestionCardView(model: model, card: front, question: question, position: position)
+        } else if let plan = model.planCard(for: front.id) {
+            PlanApprovalCard(model: model, card: front, plan: plan, position: position, isReplying: isReplying)
+                .id(front.id)
+        } else if let form = model.formCard(for: front.id) {
+            FormCard(model: model, card: front, form: form, position: position)
+                .id(front.id)
+        } else {
+            InlineApprovalCard(model: model, card: front, position: position, isReplying: isReplying)
+        }
     }
 
     func announceOnAppear() {
@@ -152,9 +159,12 @@ struct InlineApprovalCard: View {
         }
     }
 
-    /// The inbox's rule, unchanged: Approve only for what the user can see in full.
+    /// The inbox's rule, unchanged: Approve only for what the user can see in full. When
+    /// the agent offered it, Approve becomes the scope control.
     @ViewBuilder private var approveOrOpen: some View {
-        if model.canApprove(card) {
+        if model.canApprove(card), model.offersSessionScope(card.id) {
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession)
+        } else if model.canApprove(card) {
             Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
@@ -167,6 +177,9 @@ struct InlineApprovalCard: View {
         if model.canDecide {
             if model.canApprove(card) {
                 Button("Approve", action: approve)
+                if model.offersSessionScope(card.id) {
+                    Button(ScopeControl.sessionTitle, action: approveForSession)
+                }
             } else if !card.hostTruncated {
                 Button("Open full command", action: openFullCommand)
             }
@@ -177,6 +190,10 @@ struct InlineApprovalCard: View {
 
     func approve() {
         model.decide(id: card.id, verdict: .allow)
+    }
+
+    func approveForSession() {
+        model.approveForSession(id: card.id)
     }
 
     func deny() {
@@ -228,5 +245,32 @@ struct QueuedApprovalRow: View {
 
     static func accessibilityLabel(for card: DecisionCardModel) -> String {
         "Queued approval: " + card.headline
+    }
+}
+
+/// "This time" / "For this session": Approve, split in two when the agent offered to remember
+/// the answer for the rest of the session (Codex `acceptForSession`, Claude a session-scoped
+/// suggestion). Nothing here writes a rule anywhere but in the running session.
+struct ScopeControl: View {
+    let approveOnce: () -> Void
+    let approveForSession: () -> Void
+
+    static let onceTitle = "Approve this time"
+    static let sessionTitle = "Approve for this session"
+    /// The keys' meanings, for the hints: `y` this time, `a` for the session.
+    static let onceIntent = ApprovalIntent.allow
+    static let sessionIntent = ApprovalIntent.allowForSession
+
+    var body: some View {
+        HStack(spacing: Metrics.xs) {
+            Button(action: approveOnce) { PillLabel(title: Self.onceTitle, symbol: "checkmark", key: "A") }
+                .buttonStyle(PillStyle(kind: .approve))
+            Button(action: approveForSession) {
+                PillLabel(title: Self.sessionTitle, symbol: "checkmark.circle", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "Approval scope"))
     }
 }

@@ -96,9 +96,16 @@ struct DecisionCard: View {
     }
 
     /// Approve only for what the user can see in full; otherwise "Open full command", or
-    /// nothing when even that cannot show it all (the host cut it).
+    /// nothing when even that cannot show it all (the host cut it). A plan or a form is
+    /// reviewed on its own card in the session, never approved from here; Approve splits
+    /// into the scope control where the agent offered "for this session".
     @ViewBuilder private var approveOrOpen: some View {
-        if model.canApprove(card) {
+        if model.requiresTheCard(card.id) {
+            Button(action: openLiveView) { PillLabel(title: Self.reviewTitle, symbol: "text.viewfinder", key: nil) }
+                .buttonStyle(PillStyle(kind: .primary))
+        } else if model.canApprove(card), model.offersSessionScope(card.id) {
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession)
+        } else if model.canApprove(card) {
             Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
@@ -107,8 +114,14 @@ struct DecisionCard: View {
         }
     }
 
+    static let reviewTitle = "Review in session"
+
     func select() {
         model.select(decision: card.id)
+    }
+
+    func approveForSession() {
+        model.approveForSession(id: card.id)
     }
 
     func openFullCommand() {
@@ -221,13 +234,14 @@ private struct WellStyle: ViewModifier {
 /// Inline reply: denies the request with a message telling Claude what to do instead.
 struct ReplyField: View {
     @Bindable var model: AppModel
+    var placeholder = "Tell Claude what to do instead"
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: "arrowshape.turn.up.left")
                 .foregroundStyle(Palette.textTertiary)
-            TextField("Tell Claude what to do instead", text: $model.replyDraft)
+            TextField(placeholder, text: $model.replyDraft)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
                 .focused($focused)

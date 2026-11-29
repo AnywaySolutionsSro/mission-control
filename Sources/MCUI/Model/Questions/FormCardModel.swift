@@ -1,0 +1,204 @@
+import Foundation
+import MCProtocol
+
+/// What an MCP server asks the user to fill in (an elicitation, `DecisionRecord.form`),
+/// sanitized once so the form card only formats, plus what the user has entered so far.
+///
+/// A value: every change returns a new model (`setting(_:text:)` and the like), which the
+/// card keeps as its own state. `answers` is the only way to the values that are sent: it is
+/// `nil` while a required field is empty or a number does not read as one, so the card
+/// cannot submit an incomplete form. The keys and choice values stay exactly as the server
+/// sent them (they go back to it); every label is cleaned for display.
+public struct FormCardModel: Equatable, Sendable {
+    public enum Limits {
+        /// Fields drawn; a form with more cannot be shown in full and is decline-only.
+        public static let fields = 24
+        /// Choices per field; past this the form is decline-only.
+        public static let choices = 24
+        public static let label = 120
+        public static let message = 600
+        public static let url = 240
+        /// Characters the user may type into one field.
+        public static let value = 4_000
+    }
+
+    public struct Choice: Equatable, Sendable {
+        /// The server's value, sent back as typed.
+        public let value: String
+        public let label: String
+    }
+
+    public enum Kind: Equatable, Sendable {
+        case text, number, boolean
+        case choice([Choice])
+    }
+
+    public struct Field: Equatable, Sendable, Identifiable {
+        /// The server's key, which the answer is sent under.
+        public let key: String
+        public let label: String
+        public let kind: Kind
+        public let required: Bool
+        public var id: String { key }
+    }
+
+    /// What the user entered in one field.
+    public enum Value: Equatable, Sendable {
+        case text(String)
+        case flag(Bool)
+        case choice(Int)
+    }
+
+    public let message: String
+    /// The page the server asks the user to open, sanitized: shown, never opened by Octopod.
+    public let url: String?
+    public let fields: [Field]
+    /// Every field of the server's form is drawn here: not too many, no key twice, no
+    /// oversized choice list. Otherwise the form can only be declined.
+    public let isComplete: Bool
+    public let values: [String: Value]
+
+    public init(_ prompt: FormPrompt) {
+        message = CardText.plain(prompt.message, maxLength: Limits.message)
+        let url = prompt.url.map { CardText.plain($0, maxLength: Limits.url) }
+        self.url = url?.isEmpty == false ? url : nil
+        fields = prompt.fields.prefix(Limits.fields).map(Self.field)
+        isComplete = Self.fits(prompt)
+        values = [:]
+    }
+
+    private init(_ base: FormCardModel, values: [String: Value]) {
+        message = base.message
+        url = base.url
+        fields = base.fields
+        isComplete = base.isComplete
+        self.values = values
+    }
+
+    private static func field(_ field: FormField) -> Field {
+        let kind: Kind = switch field.kind {
+        case .text: .text
+        case .number: .number
+        case .boolean: .boolean
+        case .choice(let options):
+            .choice(options.prefix(Limits.choices).map { Choice(value: $0, label: CardText.plain($0, maxLength: Limits.label)) })
+        }
+        let label = CardText.plain(field.label, maxLength: Limits.label)
+        return Field(key: field.key, label: label.isEmpty ? CardText.plain(field.key, maxLength: Limits.label) : label,
+                     kind: kind, required: field.required)
+    }
+
+    static func fits(_ prompt: FormPrompt) -> Bool {
+        guard prompt.fields.count <= Limits.fields, Set(prompt.fields.map(\.key)).count == prompt.fields.count else {
+            return false
+        }
+        return prompt.fields.allSatisfy { field in
+            guard case .choice(let options) = field.kind else { return true }
+            return !options.isEmpty && options.count <= Limits.choices
+        }
+    }
+
+    // MARK: Editing
+
+    public func setting(_ key: String, text: String) -> FormCardModel {
+        updating(key, .text(String(text.prefix(Limits.value)))) { $0 == .text || $0 == .number }
+    }
+
+    public func setting(_ key: String, flag: Bool) -> FormCardModel {
+        updating(key, .flag(flag)) { $0 == .boolean }
+    }
+
+    /// Picks choice `index` of the field (`nil` clears it).
+    public func setting(_ key: String, choice index: Int?) -> FormCardModel {
+        guard let field = fields.first(where: { $0.key == key }), case .choice(let choices) = field.kind else { return self }
+        guard let index else { return FormCardModel(self, values: values.filter { $0.key != key }) }
+        guard choices.indices.contains(index) else { return self }
+        return FormCardModel(self, values: values.merging([key: .choice(index)]) { _, new in new })
+    }
+
+    private func updating(_ key: String, _ value: Value, accepts: (Kind) -> Bool) -> FormCardModel {
+        guard let field = fields.first(where: { $0.key == key }), accepts(field.kind) else { return self }
+        return FormCardModel(self, values: values.merging([key: value]) { _, new in new })
+    }
+
+    public func text(_ key: String) -> String {
+        guard case .text(let text) = values[key] else { return "" }
+        return text
+    }
+
+    public func flag(_ key: String) -> Bool {
+        guard case .flag(let flag) = values[key] else { return false }
+        return flag
+    }
+
+    public func choice(_ key: String) -> Int? {
+        guard case .choice(let index) = values[key] else { return nil }
+        return index
+    }
+
+    // MARK: Answers
+
+    /// The values to send, by key, or `nil` while the form cannot be sent: a required field
+    /// is empty, a number does not read as a finite number, or the form is not shown in full.
+    /// A switch always has a value; an optional field left empty is left out.
+    public var answers: [String: JSONValue]? {
+        guard isComplete else { return nil }
+        var answers: [String: JSONValue] = [:]
+        for field in fields {
+            switch answer(for: field) {
+            case .some(.some(let value)): answers[field.key] = value
+            case .some(.none): guard !field.required else { return nil }
+            case .none: return nil
+            }
+        }
+        return answers
+    }
+
+    public var canSubmit: Bool { answers != nil }
+
+    /// One field's answer: a value, empty (`.some(nil)`), or unreadable (`nil`).
+    private func answer(for field: Field) -> JSONValue?? {
+        switch field.kind {
+        case .boolean:
+            return .some(.bool(flag(field.key)))
+        case .choice(let choices):
+            return .some(choice(field.key).map { .string(choices[$0].value) })
+        case .text:
+            let typed = text(field.key)
+            return .some(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .string(typed))
+        case .number:
+            let typed = text(field.key).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !typed.isEmpty else { return .some(nil) }
+            guard let number = Double(typed), number.isFinite else { return nil }
+            return .some(.number(number))
+        }
+    }
+
+    /// The field that takes the keyboard when the card does: the first one typed into.
+    public var firstTypedKey: String? {
+        fields.first { $0.kind == .text || $0.kind == .number }?.key
+    }
+
+    /// Whether `form` answers `prompt` exactly: only its keys, each with a value of its
+    /// field's kind (a choice among its options), and every required field present. The
+    /// model checks this again before anything is sent.
+    public static func validates(_ form: [String: JSONValue], against prompt: FormPrompt) -> Bool {
+        guard fits(prompt) else { return false }
+        let fields = Dictionary(uniqueKeysWithValues: prompt.fields.map { ($0.key, $0) })
+        guard form.keys.allSatisfy({ fields[$0] != nil }) else { return false }
+        return prompt.fields.allSatisfy { field in
+            guard let value = form[field.key] else { return !field.required }
+            return matches(value, field.kind)
+        }
+    }
+
+    private static func matches(_ value: JSONValue, _ kind: FormField.Kind) -> Bool {
+        switch (kind, value) {
+        case (.text, .string(let text)): text.count <= Limits.value
+        case (.number, .number(let number)): number.isFinite
+        case (.boolean, .bool): true
+        case (.choice(let options), .string(let picked)): options.contains(picked)
+        default: false
+        }
+    }
+}
