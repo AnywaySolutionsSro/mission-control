@@ -90,10 +90,18 @@ far to trust a session.
 - **An agent's "trust this folder?" is never answered for you.** Trusting lets that
   folder's own hooks and MCP servers run outside Octopod's approvals; it shows as
   a card and is answered only by your click (Claude Code) or in the terminal (Codex).
-- **Git run by the app** (the Git panel, push, draft pull request, the review) never runs
-  a repository's hooks, ssh command, signature program or `ext::` remote, never publishes
-  the default branch, and pushes exactly the commit and destination the preview showed.
-  A repository's own `credential.helper` is still honoured, as git needs one to push.
+- **Git run by the app** (the Git panel, push, draft pull request, the review, worktrees,
+  housekeeping, the supervisor's reads) runs in a sandbox that lets git start only its own
+  programs: no hook, filter, pager, signature program, external diff, textconv or credential
+  helper of a repository runs, whenever it was configured. GitHub's `gh` runs in the same
+  sandbox, with every git it starts. The app reads only the checkout it was pointed at and
+  never publishes the default branch. A push runs from a directory of the app's own and
+  goes to exactly the commit and the one address the preview showed; nothing in the
+  repository's config (push URLs, rewrites, options, hooks of a local destination) takes
+  part, and it signs in with your own git config only.
+  Two limits are known (docs/technical/security.md, "Known gaps"): a push to another
+  machine runs your own ssh and credential helpers outside that sandbox, and an edit made
+  in the same second as git's last look, with its timestamp put back, is invisible to git.
 
 Reports that show a way *across* the account boundary, or around a control described
 here as enforced, are in scope.

@@ -96,6 +96,11 @@ public struct SystemProcessRunner: ProcessRunning {
 
         process.waitUntilExit()
         deadline.cancel()
+        // The cancelled deadline stays queued until its time, and it holds the supervisor:
+        // without this the process and its three pipes would stay open for the whole
+        // timeout after every call, and a host that runs many short commands would run out
+        // of descriptors.
+        supervisor.detach()
         // A grandchild may keep a pipe open after the child is gone; do not wait for it forever.
         _ = group.wait(timeout: .now() + .seconds(2))
 
@@ -149,6 +154,11 @@ private final class Supervisor: @unchecked Sendable {
             return reason != nil
         }
         if alreadyStopped { terminate(newProcess) }
+    }
+
+    /// The process is over: nothing is left to stop.
+    func detach() {
+        lock.withLock { process = nil }
     }
 
     func stop(_ newReason: Reason) {
