@@ -16,7 +16,7 @@ private extension Int {
 
 /// Ideas the supervisor proposes by itself: once a day at most, for active projects that
 /// changed, on Haiku, within a daily ceiling and never past the warning threshold.
-@Suite struct ScheduledIdeasTests {
+@Suite(.realProcesses) struct ScheduledIdeasTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     let now = ScheduledIdeasTests.now
 

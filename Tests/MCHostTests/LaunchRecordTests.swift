@@ -55,7 +55,7 @@ import Testing
             task: nil, agent: .codex))
         let record = LaunchRecord(
             sessionId: "s-1", agent: .codex, conversationId: Self.conversation, model: "gpt-5.5", effort: "high",
-            workingDirectory: "/p/demo-wt", extraArguments: ["-c", "hooks.a=1"])
+            workingDirectory: "/p/demo-wt")
         try store.saveLaunch(record)
         #expect(try store.launchRecord(sessionId: "s-1") == record)
         let replaced = record.with(conversationId: "other")
@@ -71,17 +71,16 @@ import Testing
             id: "s", name: "demo-s", projectPath: "/p", status: .idle, lastActivity: Date(timeIntervalSince1970: 0),
             task: nil))
         try store.rawDatabase.execute("UPDATE sessions SET agent = 'gemini' WHERE id = 's'")
-        try store.rawDatabase.execute("INSERT INTO session_launch (session_id) VALUES ('s')")
         #expect(try store.launchRecord(sessionId: "s")?.agent == .unknown)
     }
 
-    /// One row, two views: the lifecycle's (`SessionLaunch`) and the recovery's.
+    /// One row (the session's own), two views: the lifecycle's (`SessionLaunch`) and the recovery's.
     @Test func theLifecycleAndRecoveryShareOneRow() throws {
         let store = try Store(path: ":memory:")
         try store.upsert(SessionInfo(
             id: "s", name: "demo-s", projectPath: "/p/demo", status: .idle, lastActivity: Date(timeIntervalSince1970: 0),
             task: nil))
-        // Written by the lifecycle alone: the session ran in its project, with no extra arguments.
+        // Written by the lifecycle alone: the session ran in its project.
         try store.saveLaunch(SessionLaunch(sessionId: "s", conversationId: "c-1", model: "opus", launchedVersion: "2.1.0"))
         #expect(try store.launchRecord(sessionId: "s") == LaunchRecord(
             sessionId: "s", agent: .claude, conversationId: "c-1", model: "opus", workingDirectory: "/p/demo"))
@@ -89,24 +88,16 @@ import Testing
         try store.saveLaunch(LaunchRecord(
             sessionId: "s", agent: .claude, conversationId: "c-2", model: "opus", effort: "high",
             workingDirectory: "/p/demo-wt", extraArguments: ["--add-dir", "/p/x"]))
+        // Extra arguments are not stored: nothing passes any to a driven session.
         #expect(try store.launch(sessionId: "s") == SessionLaunch(
             sessionId: "s", conversationId: "c-2", model: "opus", effort: "high", launchedVersion: "2.1.0"))
         try store.saveLaunch(SessionLaunch(sessionId: "s", conversationId: "c-3", launchedVersion: "2.2.0"))
         #expect(try store.launchRecord(sessionId: "s") == LaunchRecord(
-            sessionId: "s", agent: .claude, conversationId: "c-3", workingDirectory: "/p/demo-wt",
-            extraArguments: ["--add-dir", "/p/x"]))
-        // A launch row whose session is gone still reads, as Claude with no folder.
+            sessionId: "s", agent: .claude, conversationId: "c-3", workingDirectory: "/p/demo-wt"))
+        // A launch is its session's: it goes with the row.
         try store.rawDatabase.execute("DELETE FROM sessions")
-        #expect(try store.launchRecord(sessionId: "s")?.agent == .claude)
-        try store.rawDatabase.execute("UPDATE session_launch SET working_directory = NULL")
-        #expect(try store.launchRecord(sessionId: "s")?.workingDirectory == "")
-    }
-
-    @Test func undecodableArgumentsAreCorrupt() throws {
-        let store = try Store(path: ":memory:")
-        try store.rawDatabase.execute(
-            "INSERT INTO session_launch (session_id, working_directory, extra_arguments) VALUES ('s', '/p', 'not json')")
-        #expect(throws: StoreError.corrupt("launch arguments of s cannot be decoded")) { try store.launchRecord(sessionId: "s") }
+        #expect(try store.launchRecord(sessionId: "s") == nil)
+        #expect(try store.launch(sessionId: "s") == nil)
     }
 
     // MARK: Commands

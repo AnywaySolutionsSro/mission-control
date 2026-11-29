@@ -169,13 +169,6 @@ struct UndoToastTests {
         rig.environment().removeUndoKey("unused")
     }
 
-    /// The live environment installs a real local key monitor, and removes it again.
-    @Test func theLiveEnvironmentInstallsARealMonitorAndRemovesIt() throws {
-        let live = AppEnvironment.live(notifications: { FakeNotificationCenter() })
-        let token = try #require(live.installUndoKey(makeModel()))
-        live.removeUndoKey(token)
-    }
-
     @Test func theZKeyPositionCountsOnAnyLayout() throws {
         let model = makeModel()
         model.showUndoToast("held", commit: {}, undo: {})

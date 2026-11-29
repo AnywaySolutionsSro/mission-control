@@ -41,7 +41,7 @@ Model and effort always travel as flags of that one process. They are never set 
 
 `SessionLifecycleState` is sent as `ServerMessage.sessionLifecycle` on subscribe and whenever it changes: `sessionId`, `needsLogin`, `model`, `effort`, `restartAvailable`, `busy`.
 
-The store keeps how each session was launched in `session_launch` (`Store+Launch.swift`): conversation id, model, effort, the CLI version it started on, working directory and extra arguments.
+The store keeps how each session was launched in the session's own row of `sessions` (`Store+Launch.swift`, `LaunchRecord.swift`): conversation id, model, effort, the CLI version its agent reported at its last handshake, and working directory. See [store.md](store.md#the-host-only-columns-of-sessions).
 
 ## Restart, model change and resume
 

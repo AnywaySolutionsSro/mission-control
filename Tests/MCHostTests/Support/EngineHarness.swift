@@ -36,6 +36,26 @@ final class ScriptedRunner: ProcessRunning, @unchecked Sendable {
     }
 }
 
+/// A runner that runs nothing: every command "is not there". What an engine in a test gets
+/// for git, so that no test runs a real process by leaving an argument out.
+struct NoProcessRunner: ProcessRunning {
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        ProcessResult(status: 127, stdout: Data(), stderr: Data("not run in tests".utf8))
+    }
+}
+
+extension GitService {
+    /// A git service that runs nothing.
+    static func none(hostRoot: URL) -> GitService {
+        GitService(hostRoot: hostRoot, tools: GitTools(git: nil, gh: nil), reader: NoProcessRunner(), writer: NoProcessRunner())
+    }
+}
+
+extension ChangeReview {
+    /// A change review that runs nothing.
+    static let none = ChangeReview(git: nil, runner: NoProcessRunner())
+}
+
 /// Records ntfy posts.
 final class PostRecorder: HTTPPosting, @unchecked Sendable {
     private let lock = NSLock()
@@ -122,8 +142,13 @@ func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
     return await condition()
 }
 
-/// One engine wired to an in-memory store, a fake tmux, a recording ntfy poster and a
-/// temporary root holding the settings directory and one scanned project, `demo`.
+/// One engine wired to an in-memory store, a scripted agent runtime (`ScriptedRuntime`: no
+/// process ever runs), a fake tmux, a recording ntfy poster and a temporary root holding the
+/// settings directory and one scanned project, `demo`.
+///
+/// Without `scripts`, every agent completes its handshake and then takes any input in
+/// silence (`DriveScripts.idle`). Session ids count up from `DriveScripts.sessionId(1)`,
+/// which is the `SESSION` a script names by default.
 struct EngineHarness {
     let engine: HostEngine
     let store: Store
@@ -135,6 +160,12 @@ struct EngineHarness {
     let projectPath: String
     let config: HostConfig
     let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
+    /// What the scripted runtime made: launch specs, transports, stops.
+    let recorder: Recorder
+    let timeline: TimelineService?
+    var project: String { projectPath }
+    /// The latest scripted transport.
+    var transport: ScriptedTransport? { recorder.transport }
 
     init(
         gracePeriod: Duration = .seconds(30),
@@ -147,9 +178,14 @@ struct EngineHarness {
         timeline: TimelineService? = nil,
         codexPath: String? = nil,
         git: ((URL) -> GitService)? = nil,
-        background: BackgroundTaskWatch? = nil,
         alsoProjects: [String] = [],
-        legacyProjects: [String]? = nil
+        legacyProjects: [String]? = nil,
+        review: ChangeReview = .none,
+        scripts: [String: AgentScript] = DriveScripts.idle,
+        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
+        orphanProbe: OrphanReaper.Probe = DriveScripts.probe,
+        runtime given: AgentRuntime? = nil,
+        home agentHome: String? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -184,10 +220,16 @@ struct EngineHarness {
             config = config.addingProjects([demo.path] + alsoProjects.map { projects.appendingPathComponent($0).path })
         }
         self.config = config
+        self.timeline = timeline
         let clock = clock
+        // Drivers measure their deadlines on a clock that moves; the engine's stands still.
+        let (runtime, recorder) = ScriptedRuntime.runtime(scripts: scripts, clock: { Date() }, drivers: drivers)
+        self.recorder = recorder
+        let ids = Mutex(0)
+        let home = base.appendingPathComponent("home").path
         engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
@@ -201,9 +243,98 @@ struct EngineHarness {
             sessionPath: sessionPath,
             dialogTiming: dialogTiming,
             timeline: timeline,
-            git: git?(paths.root),
-            background: background
+            // No git runs unless the test brings its own service (and opts in to real processes).
+            git: git?(paths.root) ?? .none(hostRoot: paths.root),
+            review: review,
+            home: agentHome,
+            runtime: given ?? runtime,
+            agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "never-passed-on"] },
+            orphanProbe: orphanProbe,
+            newSessionId: {
+                ids.withLock { count in
+                    count += 1
+                    return DriveScripts.sessionId(count)
+                }
+            }
         )
+    }
+
+    /// A started engine whose agents replay `scripts`, with a timeline to read back.
+    init(
+        scripts: [String: AgentScript], drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
+        orphanProbe: OrphanReaper.Probe = DriveScripts.probe, log: @escaping @Sendable (String) -> Void = { _ in }
+    ) async throws {
+        try self.init(
+            log: log, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts,
+            drivers: drivers, orphanProbe: orphanProbe)
+        try await engine.start()
+    }
+
+    /// An engine started after `cause` over a store that already holds `sessions`.
+    init(
+        restoring sessions: [SessionInfo], cause: RestartCause, scripts: [String: AgentScript] = DriveScripts.idle,
+        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers, orphanProbe: OrphanReaper.Probe = DriveScripts.probe,
+        home: String? = nil, prepare: (EngineHarness) throws -> Void = { _ in }
+    ) async throws {
+        try self.init(
+            timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts, drivers: drivers,
+            orphanProbe: orphanProbe, home: home)
+        for session in sessions {
+            try store.upsert(session.inProject(projectPath))
+        }
+        try prepare(self)
+        try await engine.start(after: cause)
+    }
+
+    /// A session as the terminal engine started one: stored without a drive, announced, and
+    /// its launch watched for dialogs. For the tests of what is left of that engine; nothing
+    /// in the app makes such a session any more.
+    func startInTerminal(prompt: String? = nil, mode: PermissionMode = .rules, agent: AgentKind = .claude) async -> [ServerMessage] {
+        let id = UUID().uuidString.lowercased()
+        let session = SessionInfo(
+            id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath, status: .working,
+            lastActivity: clock.now, task: prompt, agent: agent, permissionMode: mode)
+        do {
+            try store.upsert(session)
+            try await engine.emit(.sessionUpdated(session))
+        } catch {
+            return [.error("could not store the session")]
+        }
+        await engine.watchLaunch(of: session)
+        return []
+    }
+
+    func sessions() async -> [SessionInfo] {
+        (try? store.sessions()) ?? []
+    }
+
+    func status(_ id: String) async -> SessionStatus? {
+        await sessions().first { $0.id == id }?.status
+    }
+
+    func pendingDecisions() async -> [DecisionRecord] {
+        (try? store.pendingDecisions()) ?? []
+    }
+
+    /// The session's conversation as a client that starts watching now is sent it.
+    func timelineItems(_ id: String) async -> [TimelineItem] {
+        guard let timeline, let session = await sessions().first(where: { $0.id == id }) else { return [] }
+        let watcher = TimelineRecorder()
+        await timeline.watch(session, after: nil, client: watcher.client)
+        await timeline.unwatch(sessionId: id, clientId: watcher.id)
+        return watcher.messages.flatMap { message -> [TimelineItem] in
+            guard case .timeline(_, let items, _) = message else { return [] }
+            return items
+        }
+    }
+
+    func timelineIds(_ id: String) async -> [String] {
+        await timelineItems(id).map(\.id)
+    }
+
+    /// The real git, for a suite about it (which opts in with `.realProcesses`).
+    static func realGit(_ root: URL) -> GitService {
+        GitService(hostRoot: root, tools: .locate())
     }
 
     /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
@@ -298,10 +429,13 @@ func withHarness(
     eventsKept: Int = HostEngine.defaultEventsKept,
     ntfyEnabled: Bool = true,
     respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
+    realGit: Bool = false,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
+    let service: ((URL) -> GitService)? = realGit ? { EngineHarness.realGit($0) } : nil
     let harness = try EngineHarness(
-        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond)
+        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond,
+        git: service, review: realGit ? ChangeReview() : .none)
     defer { harness.cleanup() }
     try await body(harness)
 }

@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// G9: a session's worktree is made, kept while it holds work, and removed only when clean.
-struct GitWorktreeTests {
+@Suite(.realProcesses) struct GitWorktreeTests {
     func withFixture(withGh: Bool = true, commit: Bool = true, _ body: (GitFixture) async throws -> Void) async throws {
         let fixture = try GitFixture(withGh: withGh, commit: commit)
         defer { fixture.cleanup() }

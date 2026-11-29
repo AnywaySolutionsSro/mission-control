@@ -6,7 +6,7 @@ import Testing
 
 /// Starting a broker: what the launcher program is given, what its status means to the
 /// host, and the installed copies of the program.
-@Suite struct BrokerLauncherTests {
+@Suite(.realProcesses) struct BrokerLauncherTests {
     private typealias F = TransportFixture
 
     private func failure(_ launcher: BrokerLauncher, _ arguments: BrokerArguments, build: String = FakeBroker.build) async -> BrokerLaunchFailure? {

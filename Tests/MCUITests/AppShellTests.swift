@@ -61,12 +61,13 @@ final class ShellRig {
             activateApp: { [weak self] in self?.activations += 1 },
             makeRuntime: { [weak self] paths, hook, loginItem in
                 self?.runtimes.append((paths, hook, loginItem != nil))
-                return HostRuntime(
+                return HostRuntime.fake(
                     paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
             },
             apiKeys: keys,
+            downloadRoot: root.paths.root.appendingPathComponent("downloads"),
             appEvents: appEvents,
             log: log,
             sidebarPreferences: SidebarPreferences(defaults: scratch.defaults),
@@ -202,35 +203,29 @@ struct AppShellTests {
         await AppShell(environment: rig.environment()).shutdown()
     }
 
-    @Test func theLiveEnvironmentIsSafeToBuildInTests() {
-        var asked = false
-        let live = AppEnvironment.live(notifications: {
-            asked = true
-            return FakeNotificationCenter()
-        })
-        // The test runner is not an app bundle, so the center is never even created.
-        #expect(live.notificationCenter == nil)
-        #expect(!asked)
-        _ = live.isAppActive()
-        live.activateApp()
-        live.log("live environment test")
-        live.applyAppearance(.system) // nil: follows macOS, as the app does by default
+    /// The environment a test builds takes nothing from the machine unless the test says
+    /// so: no updater, no relaunch agent, no shared ssh directory, no sweep, no triggers,
+    /// no offline cache, no workspace events, no key monitors and no access setup. The live
+    /// one is built only in the app's composition root (`LiveDefaultsTests`).
+    @Test func aTestEnvironmentTakesNothingFromTheMachine() throws {
+        let rig = try ShellRig()
+        let environment = rig.environment()
+        #expect(environment.makeUpdater({ nil }) == nil)
+        #expect(environment.versionLabel == "Octopod (development build)")
+        #expect(environment.relaunchAgent == nil)
+        #expect(environment.sshControlDirectory() == nil)
+        environment.sweepOrphanedForwards()
+        #expect(environment.reconnectTriggers() == nil)
+        #expect(environment.offlineCache == nil)
+        #expect(environment.workspaceEvents !== NSWorkspace.shared.notificationCenter)
+        #expect(environment.access == nil)
+        environment.applyAppearance(.dark)
         #expect(NSApplication.shared.appearance == nil)
-        #expect(live.fontFamilies().contains("Menlo"))
-        #expect(live.appEvents === NotificationCenter.default)
-        #expect(live.executable != nil)
-        // The test runner's Info.plist has no update keys, so updates stay off.
-        #expect(live.makeUpdater({ nil }) == nil)
-        #expect(live.versionLabel == "Octopod (development build)")
-        // A client shares ssh connections through a private directory in its caches,
-        // checks the link on wake and network changes, and keeps an offline cache.
-        #expect(live.sshControlDirectory()?.path.hasSuffix("/Library/Caches/mc-ssh") == true)
-        #expect(live.reconnectTriggers() != nil)
-        #expect(live.offlineCache?.directory.path.hasSuffix("/Library/Caches/Octopod") == true)
-        let root = try? HostRoot()
-        let runtime = live.makeRuntime(root!.paths, nil, nil)
-        #expect(runtime.paths == root!.paths)
-        root!.cleanUp()
+        environment.log("test environment")
+        #expect(environment.fontFamilies().contains("Menlo"))
+        let runtime = environment.makeRuntime(rig.root.paths, nil, nil)
+        #expect(runtime.paths == rig.root.paths)
+        #expect(rig.runtimes.count == 1)
     }
 
     @Test func notificationsNeedAnAppBundle() {
@@ -239,11 +234,6 @@ struct AppShellTests {
         #expect(AppEnvironment.notificationCenter(isBundled: true, make: { fake }) === fake)
     }
 
-    @Test func theStandardRuntimeUsesTheRealDependencies() throws {
-        let rig = try ShellRig()
-        let runtime = HostRuntime.standard(paths: rig.root.paths, hookBinary: nil, loginItem: nil)
-        #expect(runtime.paths == rig.root.paths)
-    }
 }
 
 @MainActor

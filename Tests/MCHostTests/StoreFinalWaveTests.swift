@@ -55,7 +55,6 @@ import Testing
             try raw.execute("DROP TRIGGER decisions_immutable_once_resolved")
             try raw.execute("DROP TABLE decisions")
             try raw.execute("DROP TABLE sessions")
-            try raw.execute("DROP TABLE session_launch")
             for statement in Migrations.all[0] where statement.contains("decisions") || statement.contains("TABLE sessions") {
                 try raw.execute(statement)
             }

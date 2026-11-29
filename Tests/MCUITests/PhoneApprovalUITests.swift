@@ -59,7 +59,7 @@ extension HostRoot {
 @Suite(.serialized, .timeLimit(.minutes(15)))
 struct PhoneApprovalRuntimeTests {
     private func runtime(_ root: HostRoot, _ ntfy: LoopbackNtfy, _ secrets: InMemorySecrets) -> HostRuntime {
-        HostRuntime(
+        HostRuntime.fake(
             paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(),
             http: ntfy, replies: ntfy, secrets: secrets, loginPath: stubLoginPath())
     }

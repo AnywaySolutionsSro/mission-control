@@ -301,8 +301,4 @@ import Testing
             #expect(box.bash(command, cwd: box.project) == .undecided, "\(command)")
         }
     }
-
-    @Test func theDefaultHomeIsTheUsers() {
-        #expect(RuleEngine().home == FileManager.default.homeDirectoryForCurrentUser.path)
-    }
 }

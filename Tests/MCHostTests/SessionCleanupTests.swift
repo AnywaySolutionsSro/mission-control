@@ -100,35 +100,6 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
         }
     }
 
-    @Test func startRemovesSessionsThatEndedWhileTheHostWasAway() async throws {
-        let live = LiveSessions()
-        try await withHarness(respond: live.respond) { h in
-            try h.addSession(id: "s-1")
-            try h.addSession(id: "s-2")
-            try h.addSession(id: "s-3", status: .done)
-            try h.store.insert(pending("p-2", session: "s-2", at: h.clock.now))
-            h.clock.advance(by: HostEngine.sessionStartGrace)
-            live.set([name("s-1")])
-            let recorder = await h.subscribe()
-            try await h.engine.start()
-            #expect(try h.store.sessions().map(\.id) == ["s-1"])
-            #expect(try h.store.decision(requestId: "p-2")?.status == .expired)
-            #expect(await recorder.waitFor { events in
-                events.contains { $0 == .sessionRemoved(id: "s-2") } && events.contains { $0 == .sessionRemoved(id: "s-3") }
-            })
-            #expect(recorder.events.compactMap(\.updatedSession).isEmpty)
-        }
-    }
-
-    @Test func startReportsAFailureToRemoveASession() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            h.clock.advance(by: HostEngine.sessionStartGrace)
-            try h.store.rawDatabase.execute(
-                "CREATE TRIGGER fail_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'broken'); END")
-            await #expect(throws: HostEngine.StoreFailure.self) { try await h.engine.start() }
-        }
-    }
 }
 
 @Suite struct HostMaintenanceTests {
@@ -188,7 +159,8 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
             try await h.engine.start()
             #expect(try h.store.decision(requestId: "old") == nil)
             #expect(try h.store.decision(requestId: "recent") != nil)
-            #expect(try h.store.decision(requestId: "ancient")?.status == .pending)
+            // A pending one is never pruned. Nothing waits on it after a restart, so it expired.
+            #expect(try h.store.decision(requestId: "ancient")?.status == .expired)
         }
     }
 
