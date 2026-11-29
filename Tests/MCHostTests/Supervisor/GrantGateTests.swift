@@ -196,7 +196,7 @@ import Testing
         #expect(Self.evaluate(Self.start, grants: [three(3)]) == .card)
         #expect(Self.evaluate(Self.start, grants: [three(4)]) == .card)
 
-        let twoAnHour = Self.grant(.messageOwnSessions(maxPerHour: 2), id: 2)
+        let twoAnHour = Self.grant(.messageOwnSessions(maxPerHour: 2), id: 2, hours: 3)
         let now = Self.t0.addingTimeInterval(7_200)
         let justInside = now.addingTimeInterval(-3_599)
         let justOutside = now.addingTimeInterval(-3_600)

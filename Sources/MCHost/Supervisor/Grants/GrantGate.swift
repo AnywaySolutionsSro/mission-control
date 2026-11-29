@@ -37,6 +37,14 @@ enum BudgetView: Sendable, Equatable {
     }
 }
 
+extension SupervisorGrant {
+    /// Given by `now`, not yet expired (`now` before `expiresAt`) and never revoked. The gate
+    /// and `GrantStore.recordUse` both decide liveness with this.
+    func isLive(at now: Date) -> Bool {
+        revokedAt == nil && createdAt <= now && now < expiresAt
+    }
+}
+
 /// Decides whether a proposal the brain made is carried out under a standing grant the user
 /// gave, or stays a card. Pure: it reads only its arguments.
 ///
@@ -71,7 +79,7 @@ enum GrantGate {
 
     /// Given for this project, already given, not yet expired and never revoked.
     private static func isLive(_ grant: SupervisorGrant, project: String, now: Date) -> Bool {
-        grant.projectPath == project && grant.revokedAt == nil && grant.createdAt <= now && now < grant.expiresAt
+        grant.projectPath == project && grant.isLive(at: now)
     }
 
     private static func covers(

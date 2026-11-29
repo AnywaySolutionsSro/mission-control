@@ -823,7 +823,7 @@ These rules hold for all of them:
 - `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
 - A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, a project path that is empty or over 4 096 bytes, a negative use count, or a life that is not above zero and at most 8 hours.
 
-**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate below exists and is tested, but nothing calls it. The supervisor still acts only on the user's click.
+**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate and the stores below exist and are tested, but nothing calls them: no message gives a grant and nothing is carried out under one. The supervisor still acts only on the user's click.
 
 ### The gate
 
@@ -840,6 +840,29 @@ These rules hold for all of them:
 - `BudgetView` is `active`, `limited` or `stopped`. `SupervisorBudget.State.notConfigured` reads as `stopped`.
 - When several grants cover an action, the one that expires first is used (ties by id).
 - The gate does not know which goal a step or a session belongs to, or whether a Codex folder is trusted. The caller passes `ownSessions` already narrowed to the sessions the Supervisor started.
+- `SupervisorGrant.isLive(at:)` is the one liveness rule; the gate and `GrantStore.recordUse` both use it.
+
+### The grant store
+
+`GrantStore` (`Sources/MCHost/Supervisor/Grants/GrantStore.swift`) keeps `supervisor_grants` and `supervisor_grant_uses` ([store.md](store.md#supervisor)). Like the notes table, it is made on first use.
+
+- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A time outside 1970 to `Date.distantFuture` (start or end) throws `Failure.timeOutOfRange`; a reused id is a store error.
+- A draft longer than 8 hours, or for no project, cannot exist: `GrantDraft`'s initializer returns nil and its decoding fails. So `give` has no such case to refuse.
+- `live(now:)` returns the grants given by `now`, not expired and never revoked, soonest to expire first, at most 512. A row that is not a valid `SupervisorGrant` (an unknown scope, a count or a life outside the limits, an empty path, a bad id) is left out.
+- `revoke(_:at:)` revokes one grant, or every grant when the id is nil, that is not revoked and not expired at `at`. A grant given for later is revoked too. Each gets a `revoked` audit row in the same transaction. It returns how many it revoked.
+- `recordUse(_:at:)` checks again what the gate checked, inside its transaction: the grant is live (`Failure.notLive`), and under its count or its hourly rate (`Failure.usedUp`). Then it adds one to `uses` and stores the time.
+- `usage(now:)` returns the use times later than one hour before `now`, at most 512, as a `GrantUsage`.
+- Triggers keep a grant's terms ([store.md](store.md#audit-rules-enforced-by-triggers)): no delete, no change of scope, project, goal or times, `revoked_at` set once, `uses` only one up.
+
+### The audit
+
+`AuditStore` (`Sources/MCHost/Supervisor/Grants/AuditStore.swift`) keeps `supervisor_audit`. Triggers refuse every update and every delete.
+
+- `AuditEntry` kinds: `given`, `used`, `revoked`, `expired`.
+- A `used` entry holds the proposal's id and `payloadHash`: the lowercase hex SHA-256 of the action's JSON with sorted keys. It never holds the action or its prompt. The other kinds hold neither.
+- `append(_:)` writes one entry. A time outside 1970 to `Date.distantFuture` is a store error.
+- `latest(limit:)` returns the newest entries first, at most 512. A row with an unknown kind, a bad id, a malformed hash, or a proposal id and hash on the wrong kind is left out.
+- Nothing writes `used` or `expired` entries yet.
 
 ## Proposal records
 
