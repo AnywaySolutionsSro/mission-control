@@ -200,6 +200,7 @@ public final class Store: @unchecked Sendable {
                 if let question = decision.question {
                     try insertQuestion(question, for: decision.id)
                 }
+                try insertCard(of: decision)
             }
         }
     }
@@ -208,9 +209,8 @@ public final class Store: @unchecked Sendable {
         try database.execute(
             """
             INSERT INTO decisions (id, session_id, request_id, tool_name, headline, detail,
-                status, decided_by, reason, created_at, decided_at, rule_reason, detail_truncated,
-                plan, form, offers_session_scope, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                status, decided_by, reason, created_at, decided_at, rule_reason, detail_truncated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 .text(decision.id.uuidString), .text(decision.sessionId), .text(decision.requestId),
@@ -222,10 +222,6 @@ public final class Store: @unchecked Sendable {
                 decision.decidedAt.map { .real($0.timeIntervalSince1970) } ?? .null,
                 Self.optional(decision.ruleReason),
                 .int(decision.detailTruncated ? 1 : 0),
-                Self.optional(decision.plan),
-                Self.optional(decision.form.flatMap { Self.encodeCard($0) }),
-                .int(decision.offersSessionScope ? 1 : 0),
-                Self.optional(decision.notes.isEmpty ? nil : Self.encodeCard(decision.notes)),
             ]
         )
     }
@@ -307,6 +303,7 @@ public final class Store: @unchecked Sendable {
                     [.real(cutoff.timeIntervalSince1970)]
                 ) { $0.int(0) }.count
                 try deleteOrphanQuestions()
+                try deleteOrphanCards()
                 try database.execute("UPDATE maintenance SET active = 0 WHERE id = 1")
                 return deleted
             }
@@ -324,7 +321,10 @@ public final class Store: @unchecked Sendable {
             SELECT id, session_id, request_id, tool_name, headline, detail, status,
                 decided_by, reason, created_at, decided_at, rule_reason, detail_truncated,
                 (SELECT prompt FROM decision_questions WHERE decision_id = decisions.id),
-                plan, form, offers_session_scope, notes
+                (SELECT plan FROM decision_cards WHERE decision_id = decisions.id),
+                (SELECT form FROM decision_cards WHERE decision_id = decisions.id),
+                COALESCE((SELECT offers_session_scope FROM decision_cards WHERE decision_id = decisions.id), 0),
+                (SELECT notes FROM decision_cards WHERE decision_id = decisions.id)
             FROM decisions WHERE \(condition) ORDER BY \(order)
             """,
             binds

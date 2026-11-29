@@ -34,34 +34,17 @@ struct ClaudeSessionTests {
             AgentModelOption(id: "default", label: "Default (recommended)", efforts: ["low", "medium", "high"], defaultEffort: nil),
             AgentModelOption(id: "haiku", label: "Haiku", efforts: [], defaultEffort: nil),
         ]
-        #expect(events == [
-            .ready(H.ready),
-            .catalog(SessionCatalog(
-                sessionId: "s1", commands: [clear, skill], agents: ["example-agent"], models: models,
-                modes: [.rules, .acceptEdits, .plan], mcp: [])),
-        ])
+        guard events.count == 2, case .catalog(let catalog) = events[1] else { Issue.record("ready, then the catalog"); return }
+        #expect(events.first == .ready(H.ready))
+        #expect(catalog.sessionId == "s1")
+        // The CLI's rows come first, then Octopod's own.
+        #expect(Array(catalog.commands.prefix(2)) == [clear, skill])
+        #expect(catalog.commands.dropFirst(2).allSatisfy { $0.source == .octopod })
+        #expect(catalog.agents == ["example-agent"])
+        #expect(catalog.models == models)
+        #expect(catalog.modes == [.rules, .acceptEdits, .plan])
+        #expect(catalog.mcp.isEmpty)
         #expect(!String(describing: events).contains("redacted"))
-    }
-
-    @Test func theCatalogLeavesOutWhatWouldHaveToBeCleaned() {
-        let hostile = #"\u001b[31mred‮"#
-        let raw = #"{"commands":[{"name":"ok","description":"\#(hostile) fine"},{"name":"ok"},{"name":"\#(hostile)"},{"name":""}],"#
-            + #""agents":[{"name":"a"},{"name":"a"},{"name":"\#(hostile)"}],"#
-            + #""models":[{"value":"opus","displayName":"\#(hostile)","supportedEffortLevels":["high","no good"]},{"value":"opus"},{"value":"-x"}]}"#
-        let reply = ClaudeInitializeReply.decode(Data(raw.utf8))
-        let catalog = reply.map { ClaudeSession.catalog(sessionId: "s1", reply: $0, launched: .bypass) }
-        #expect(catalog?.commands.map(\.name) == ["ok"])
-        #expect(catalog?.commands.first?.summary == "red fine")
-        #expect(catalog?.agents == ["a"])
-        #expect(catalog?.models == [AgentModelOption(id: "opus", label: "red", efforts: ["high"], defaultEffort: nil)])
-        #expect(catalog?.modes == [.rules, .acceptEdits, .plan, .bypass])
-    }
-
-    @Test func aModelWithoutAUsableNameIsShownByItsId() {
-        let raw = #"{"commands":[],"agents":[],"models":[{"value":"sonnet"},{"value":"haiku","displayName":"\u001b[0m"}]}"#
-        let reply = ClaudeInitializeReply.decode(Data(raw.utf8))
-        let catalog = reply.map { ClaudeSession.catalog(sessionId: "s1", reply: $0, launched: .rules) }
-        #expect(catalog?.models.map(\.label) == ["sonnet", "haiku"])
     }
 
     @Test func anApiKeyStopsTheSessionBeforeATurn() async throws {
@@ -107,7 +90,11 @@ struct ClaudeSessionTests {
     func aModeTheLaunchCouldNotProduceFailsTheHandshake(mode: String) async {
         let reply = H.reply.replacingOccurrences(of: #""default""#, with: #""\#(mode)""#)
         let (session, transport) = H.make(H.script(reply: reply))
-        await #expect(throws: AgentFailure.handshakeFailed("unexpected permission mode")) { try await session.start() }
+        // Bypass that was not launched has a failure of its own: it is one of the two that
+        // stop even a process that was already running.
+        let expected: AgentFailure = mode == "bypassPermissions" ? .refused("bypass not launched") : .handshakeFailed("unexpected permission mode")
+        await #expect(throws: expected) { try await session.start() }
+        #expect(ClaudeSession.mustStop(expected) == (mode == "bypassPermissions"))
         #expect(transport.stopCalls == 1)
     }
 
@@ -404,13 +391,6 @@ struct ClaudeSessionTests {
         await #expect(throws: AgentFailure.refused("bypass_not_launched")) { try await session.apply(.mode(.plan)) }
         await #expect(throws: AgentFailure.refused("error")) { try await session.apply(.mode(.plan)) }
         #expect(!log.lines.joined().contains("secret"))
-    }
-
-    @Test func commandsSearchAndHistoryAreNotOfferedYet() async throws {
-        let (session, _) = H.make(H.script())
-        await #expect(throws: AgentFailure.unsupported("commands")) { _ = try await session.perform(.context) }
-        await #expect(throws: AgentFailure.unsupported("file search")) { _ = try await session.searchFiles("a") }
-        await #expect(throws: AgentFailure.unsupported("history")) { _ = try await session.history() }
     }
 
     // MARK: The environment

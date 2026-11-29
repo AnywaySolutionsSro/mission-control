@@ -40,9 +40,12 @@ public final class HostRuntime {
     private let keys: any APIKeyProvider
     private let powerAssertions: any PowerAssertions
     private let bootTime: @Sendable () -> Date?
+    let runsInitiative: Bool
     private var servers: (control: ControlServer, lock: HostLock, engine: HostEngine)?
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
     private var sessionShutdown: Task<Void, Never>?
+    /// The supervisor made at the last `start()`, whose initiative checks `stop()` ends.
+    private var supervisor: SupervisorService?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
     /// Keeps the Studio awake while sessions run (`KeepAwake`), following the engine.
@@ -56,7 +59,9 @@ public final class HostRuntime {
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
     /// sessions get, in the background from `start()`; nil leaves tmux's own. `keys` is
     /// where the supervisor reads its API key: none unless given, so only the app's own
-    /// host (`standard`) ever reads the Keychain.
+    /// host (`standard`) ever reads the Keychain. `runsInitiative` lets the supervisor run its
+    /// initiative checks (brew, npm, pnpm, pip, softwareupdate) in `<root>/initiative`; off
+    /// unless asked, so no test or e2e run starts them.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
@@ -72,8 +77,10 @@ public final class HostRuntime {
         keys: any APIKeyProvider = NoAPIKey(),
         powerAssertions: any PowerAssertions = IOKitPowerAssertions(),
         bootTime: @escaping @Sendable () -> Date? = { RunMarker.kernelBootTime() },
+        runsInitiative: Bool = false,
         log: (@Sendable (String) -> Void)? = nil
     ) {
+        self.runsInitiative = runsInitiative
         self.keys = keys
         self.powerAssertions = powerAssertions
         self.bootTime = bootTime
@@ -93,6 +100,9 @@ public final class HostRuntime {
     }
 
     public var controlSocketPath: String { paths.controlSocket.path }
+
+    /// The initiative checks' working folder, under the host's folder.
+    static let initiativeFolder = "initiative"
 
     /// `mc-hook` in the executable's directory (`Contents/MacOS` in the bundle, the build
     /// products directory under `swift run`), or nil when it is not there.
@@ -246,8 +256,10 @@ public final class HostRuntime {
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
             app: .reading { link.engine },
             runner: runner,
-            log: log
+            log: log,
+            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil
         )
+        self.supervisor = supervisor
         let engine = HostEngine(
             store: store,
             rules: RuleEngine(),
@@ -324,6 +336,7 @@ public final class HostRuntime {
         }
         maintenance?.cancel()
         maintenance = nil
+        supervisor?.stopInitiative()
         awakeFollower?.cancel()
         awakeFollower = nil
         let keepAwake = keepAwake

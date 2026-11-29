@@ -1,8 +1,9 @@
 import Darwin
 import Foundation
 
-/// Deletes a folder for good. The one place housekeeping does that, and only for what the
-/// app made and can make again (`CleanupClass.Removal.permanent`).
+/// Deletes a folder for good. The one place housekeeping does that, and only for what
+/// `CleanupClass.Removal.permanent` covers: what the app made and can make again, and the
+/// journal of a broker that ended (its socket goes through `removeSocket`).
 ///
 /// It removes the folder that was classified and nothing else:
 /// - the path is plain (absolute, no `.`, `..` or empty component) and strictly inside the

@@ -1,0 +1,7 @@
+{"comment":"Signing in to Codex with the ChatGPT subscription on a short-lived app-server with no thread: initialize, initialized, account/login/start, then account/login/completed. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"initialize","params":{"capabilities":{"experimentalApi":true}}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"userAgent":"octopod/0.172.0","codexHome":"/tmp/octopod-scripted/codex-home","platformFamily":"unix","platformOs":"macos"}}}
+{"expect":{"method":"initialized"}}
+{"expect":{"method":"account/login/start","params":{"type":"chatgpt"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"type":"chatgpt","loginId":"00000000-0000-4000-8000-0000000000a1","authUrl":"https://auth.example/oauth/authorize?state=abc"}}}
+{"send":{"method":"account/login/completed","params":{"loginId":"00000000-0000-4000-8000-0000000000a1","success":true,"error":null,"onboardingEntrypoint":null}}}

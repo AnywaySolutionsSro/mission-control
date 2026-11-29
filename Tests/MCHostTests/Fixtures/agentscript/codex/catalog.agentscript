@@ -1,0 +1,4 @@
+{"comment":"The skills change while a session runs, after a start: skills/changed, then skills/list again. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"send":{"method":"skills/changed","params":{}}}
+{"expect":{"method":"skills/list","params":{"cwds":["${CWD}"]}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[{"cwd":"${CWD}","skills":[{"name":"example-skill","description":"An example skill","path":"/tmp/octopod-scripted/codex-home/skills/example-skill/SKILL.md","scope":"user","enabled":true,"pluginId":null},{"name":"new-skill","description":"Added while the session ran","path":"/tmp/octopod-scripted/codex-home/skills/new-skill/SKILL.md","scope":"user","enabled":true,"pluginId":null}],"errors":[]}]}}}

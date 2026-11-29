@@ -33,7 +33,7 @@ extension SupervisorService {
     func start(_ work: SupervisorWork, path: String, origin: SupervisorRunOrigin, client: ClientOutbox?) async
         -> [ServerMessage]
     {
-        guard let project = await project(path) else { return [.error("unknown project")] }
+        guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
         if let refusal = await refusal(path: path, origin: origin) { return [.error(refusal)] }
         return launch(work, project: project, origin: origin, client: client)
     }
@@ -48,7 +48,7 @@ extension SupervisorService {
         do {
             try ledger.begin(run)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(path)
         pushState(path)
@@ -60,7 +60,7 @@ extension SupervisorService {
     @discardableResult
     func pushState(_ path: String) -> Bool {
         do {
-            broadcast(.projectState(try state(of: path)), to: path)
+            send(try state(of: path))
             return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")
@@ -72,7 +72,10 @@ extension SupervisorService {
         _ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo, client: ClientOutbox?
     ) async {
         let failure = await perform(run, work: work, project: project)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            let subject = HostErrorSubject(path: project.path)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {
@@ -100,7 +103,7 @@ extension SupervisorService {
             let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
             prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
         } catch {
-            return "store failure"
+            return HostErrorText.storeFailure
         }
         let listed = await listedProjects()
         // What is offered depends only on the kind, the project and where proposals may go.
@@ -108,7 +111,7 @@ extension SupervisorService {
         let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
         let task = withHostReads(
             SupervisorTask(
-                kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
+                kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
                 ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
@@ -122,7 +125,7 @@ extension SupervisorService {
             do {
                 return try store(answer, of: run, work: work, headSha: context.headSha)
             } catch {
-                return "store failure"
+                return HostErrorText.storeFailure
             }
         }
     }
@@ -158,7 +161,7 @@ extension SupervisorService {
         case .ideas(let value):
             let drafts: [IdeaDraft]
             do {
-                drafts = try IdeaSchema.validate(value)
+                drafts = try IdeaSchema.validate(value, limit: run.origin == .scheduled ? ScheduledIdeasPolicy.maxIdeas : IdeaSchema.maxIdeas)
             } catch {
                 return "the ideas were invalid (\(error.reason))"
             }
@@ -171,6 +174,7 @@ extension SupervisorService {
                 try ledger.insert(idea, runId: run.id)
                 broadcast(.ideaUpdated(idea), to: run.projectPath)
             }
+            recordHead(headSha, of: run)
             return nil
         case .text(let text, let action):
             if case .chat(let message) = work {
@@ -191,6 +195,17 @@ extension SupervisorService {
         }
     }
 
+    /// Records the HEAD an ideas run saw once it stored its ideas, so scheduled ideas wait for
+    /// a new commit (`SupervisorService+Scheduled`). A failure is logged; the run still counts.
+    private func recordHead(_ headSha: String?, of run: SupervisorStore.Run) {
+        guard let headSha else { return }
+        do {
+            try ledger.recordIdeasHead(headSha, projectPath: run.projectPath, at: clock())
+        } catch {
+            log("supervisor: cannot record the HEAD an ideas run saw: \(error)")
+        }
+    }
+
     /// The recent decisions of these sessions only: a project run never reads another
     /// project's requests (the panel reads them all).
     func decisions(of sessions: [SessionInfo]) -> [DecisionRecord] {
@@ -208,7 +223,8 @@ extension SupervisorService {
         task.reads = SupervisorSelfReads(
             ideas: { path in await self.recordedIdeas(projectPath: path) },
             summary: { path in await self.recordedSummary(projectPath: path) },
-            budget: { await self.budget() })
+            budget: { await self.budget() },
+            suggestions: { await self.suggestions(projectPath: $0) })
         task.home = NSHomeDirectory()
         return task
     }
@@ -237,6 +253,8 @@ extension SupervisorService {
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
+        // Switching scheduled ideas off stops a scheduled run before its next request.
+        if run.origin == .scheduled, !config.scheduledIdeas { return "scheduled ideas were switched off" }
         if let until = backoffUntil, clock() < until { return "the API is rate limited" }
         let inputs = await budgetInputs()
         guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }
@@ -250,7 +268,7 @@ extension SupervisorService {
             return reason
         } catch {
             log("supervisor: cannot reserve budget: \(error)")
-            return "store failure"
+            return HostErrorText.storeFailure
         }
     }
 

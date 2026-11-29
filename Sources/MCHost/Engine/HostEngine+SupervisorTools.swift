@@ -16,6 +16,15 @@ extension HostEngine {
         return info
     }
 
+    /// A listed project's git state without its GitHub part (no `gh` runs); nil for any
+    /// other path.
+    public func supervisorGitState(projectPath: String) async -> GitInfo? {
+        let target = GitTarget.project(path: projectPath)
+        guard case .success(let place) = gitPlace(target) else { return nil }
+        return await git.info(
+            target: target, directory: place.directory, worktreePath: nil, keptFor: projectPath, readsGitHub: false)
+    }
+
     /// The artifacts of a session the host runs; nil for any other id.
     public func supervisorArtifacts(sessionId: String) async -> [ArtifactInfo]? {
         let replies = await artifactReplies(.listArtifacts(sessionId: sessionId), client: ArtifactService.sharedClient)
@@ -32,6 +41,25 @@ extension HostEngine {
     /// The worktree of a session that has one; nil for any other id.
     public func supervisorSessionDirectory(sessionId: String) -> String? {
         git.worktreePath(of: sessionId)
+    }
+
+    /// Whether the Studio is at a quiet moment (spec §16.1), as housekeeping decides it: no
+    /// session working, a 1-minute load per core under `HousekeepingSchedule.quietLoadPerCore`
+    /// and a calm thermal state. Sessions that cannot be read count as working.
+    public func supervisorIsQuiet() -> Bool {
+        guard let sessions = try? store.sessions(), !sessions.contains(where: { $0.status == .working }) else { return false }
+        return housekeeping.probe.loadPerCore() < HousekeepingSchedule.quietLoadPerCore && housekeeping.probe.thermalIsCalm()
+    }
+
+    /// Whether a scheduled housekeeping run is in progress.
+    public func supervisorHeavyWork() -> Bool {
+        housekeeping.running != nil
+    }
+
+    /// The home folder's volume; nil before housekeeping knows the home folder, or when the
+    /// system does not say.
+    public func supervisorVolume() -> (total: Int64, free: Int64)? {
+        housekeeping.home.isEmpty ? nil : housekeeping.volume(housekeeping.home)
     }
 
     /// The session's messages as the supervisor's own wiring reads them; none without one.
@@ -54,6 +82,11 @@ extension SupervisorAppAccess {
             fileDiff: { await engine()?.supervisorFileDiff(sessionId: $0, path: $1, base: $2) },
             artifactText: { await engine()?.supervisorArtifactText(sessionId: $0, relativePath: $1, maxBytes: $2) })
         access.sessionDirectory = { await engine()?.supervisorSessionDirectory(sessionId: $0) }
+        access.gitState = { await engine()?.supervisorGitState(projectPath: $0) }
+        access.quiet = { await engine()?.supervisorIsQuiet() ?? false }
+        access.volume = { await engine()?.supervisorVolume() }
+        access.housekeepingReport = { await engine()?.lastReport() }
+        access.heavyWork = { await engine()?.supervisorHeavyWork() ?? false }
         return access
     }
 }

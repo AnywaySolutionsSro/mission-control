@@ -141,6 +141,15 @@ public final class ProjectLogos {
         return true
     }
 
+    /// The host's structured error answering the fetch for `path`: its place is freed, and
+    /// it is not asked for again for now.
+    func noteFailure(of path: String) {
+        guard inFlight.contains(path) else { return }
+        inFlight.removeAll { $0 == path }
+        fail(path)
+        fetchMissing()
+    }
+
     /// The fetch for `path` did not give a usable logo: not asked for again for now.
     private func fail(_ path: String) {
         guard let hash = hashes[path] else { return }

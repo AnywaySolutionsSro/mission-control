@@ -139,6 +139,8 @@ enum Migrations {
         // into `sessions`), pending decisions expire, and decisions keep what an approval
         // card shows (`Store+Drive`).
         Store.driveMigration,
+        // 19: the HEAD each project's last successful ideas run saw (`SupervisorStore`).
+        SupervisorStore.ideasHeadsMigration,
     ]
 
     static let sessionLaunch = [

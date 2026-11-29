@@ -9,33 +9,59 @@ extension ClaudeSession {
     /// `timedOut`'s text for a line that was not written in time.
     static let writeStep = "write"
     static let maxThinkingTokens = 1_000_000
-    static let maxCatalogEntries = 512
-    static let maxAliases = 8
-    static let maxEfforts = 16
-    static let maxCommandNameLength = 128
-    static let maxSummaryLength = 200
-    static let maxHintLength = 120
 
     // MARK: Messages
 
     /// Writes a `user` line with the message's own id. While a turn runs (or one is about to,
-    /// for a message sent just before) the CLI takes it into that turn: `injected`.
+    /// for a message sent just before) the CLI takes it into that turn: `injected`. The
+    /// images the message names are read from the session's folder and attached
+    /// (`ClaudeAttachments`); one that may not be attached refuses the whole message.
+    ///
+    /// A message whose first word is a slash command that needs presence, a terminal, or is
+    /// not offered (`ClaudeParity.notAsText`), or an alias the CLI lists for one, is refused: typed as text it would go round
+    /// the checks its palette row has.
     public func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         try requireRunning()
         guard !input.queueForNextTurn else { throw .unsupported("queue for the next turn") }
         guard !input.text.isEmpty, input.text.utf8.count <= Self.maxInputBytes else { throw .refused("message size") }
+        // The name refused is the built-in's own, also when an alias of it was typed.
+        if let name = Self.slashName(input.text).map(builtinName), ClaudeParity.notAsText.contains(name) {
+            throw .refused("Use the command palette for /\(name)")
+        }
+        // Messages go out in the order they were sent: each waits for the one before it,
+        // whose images may still be being read. Every step of a send is bounded in real time.
+        let earlier = sendTail
+        let (ended, end) = AsyncStream<Never>.makeStream()
+        sendTail = Task {
+            var waiting = ended.makeAsyncIterator()
+            _ = await waiting.next()
+        }
+        defer { end.finish() }
+        await earlier?.value
+        let images = try await attachments(input.mentions)
+        // The wait and the read may have taken a while.
+        try requireRunning()
         let wasAwaiting = awaitingTurn
         let working = mapper.turnIsRunning || wasAwaiting
         let isNew = sent.insert(input.clientId)
         awaitingTurn = !mapper.turnIsRunning
+        let hadClear = wroteClear
+        // Only a clear that starts the turn can be what the first init answers. Set before the
+        // write, because the process may answer before the write returns.
+        if !working, isClear(input.text) { wroteClear = true }
+        // Noted before the write too: the process may name the message before it returns.
+        awaitAck(of: input.clientId)
         do {
-            try await write(.user(uuid: input.clientId, text: input.text, images: []))
+            try await write(.user(uuid: input.clientId, text: input.text, images: images))
         } catch {
             awaitingTurn = wasAwaiting
+            wroteClear = hadClear
             // Not sent: nothing the process says about that id is this message's. A write
             // that only timed out may still land, so its id stays: `timedOut("write")` means
-            // "may not have been sent", never "send it again".
-            if isNew, error != .timedOut(Self.writeStep) { sent.remove(input.clientId) }
+            // "may not have been sent", never "send it again". Under a broker the same goes
+            // for `notRunning`: the line may be journaled, and is repeated with its id.
+            if !mayHaveLanded(error) { unacked[input.clientId] = nil }
+            if isNew, !mayHaveLanded(error) { sent.remove(input.clientId) }
             throw error
         }
         return working ? .injected : .startedTurn
@@ -48,7 +74,15 @@ extension ClaudeSession {
         guard sent.contains(clientId) else { throw .refused("unknown message") }
         let reply = try await control(.cancelAsyncMessage(clientId))
         guard reply["cancelled"] == .bool(true) else { throw .refused("not cancelled") }
+        mapper.dequeued(clientId)
+        unacked[clientId] = nil
         emit([.inputState(clientId: clientId, .dropped)])
+    }
+
+    /// A message was written: until the process names it, the journal must keep its record.
+    func awaitAck(of id: UUID) {
+        guard unacked.count < ClaudeSentMessages.limit else { return }
+        unacked[id] = results
     }
 
     public func interrupt() async throws(AgentFailure) {
@@ -78,30 +112,18 @@ extension ClaudeSession {
         }
     }
 
-    // MARK: Commands, search and history
-
-    /// Not offered by this driver yet: each throws `unsupported`.
-    public func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput {
-        throw .unsupported("commands")
-    }
-
-    public func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] {
-        throw .unsupported("file search")
-    }
-
-    public func history() async throws(AgentFailure) -> [TimelineItem] {
-        throw .unsupported("history")
-    }
-
     // MARK: Control requests
 
     /// Sends one control request and waits for its answer, at most `timeout` (the session's
     /// `requestTimeout` when nil) on the injected clock. Throws `timedOut(<subtype>)`,
-    /// `refused(<the CLI's error code>)`, or what the session ended with.
+    /// `refused(<the CLI's error code>)`, or what the session ended with. Under a broker the
+    /// time counts from when the line was written: the write has the transport's own
+    /// deadline, which may be longer than the request's.
     func control(_ message: ClaudeOutbound, timeout: Duration? = nil, id given: String? = nil) async throws(AgentFailure)
         -> JSONValue {
         let id = given ?? correlator.next()
-        let deadline = clock().addingTimeInterval(Self.seconds(timeout ?? requestTimeout))
+        let wait = Self.seconds(timeout ?? requestTimeout)
+        let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: message.name, deadline: deadline) else { throw .refused("too many requests") }
         do {
             try await write(message, requestId: id)
@@ -109,20 +131,30 @@ extension ClaudeSession {
             correlator.discard(id)
             throw error
         }
+        if durable != nil { correlator.extend(id, to: clock().addingTimeInterval(wait)) }
         watch()
         let reply = await withCheckedContinuation { correlator.await(id, $0) }
         return try reply.get()
     }
 
+    /// Under a broker (`ClaudeSession+Durable.swift`) the line goes out with a write id and
+    /// the transport's own deadline; the rest of this is for a process of this host's own.
+    ///
     /// Writes one line, waiting at most `writeTimeout` of real time: a process that stopped
     /// reading its input blocks the transport's write, and must not block the caller. A
     /// line the transport cannot carry is `refused`, one that was not written in time is
     /// `timedOut("write")` (it may still be written later), and any other failure means the
     /// process is not there. The first write that times out ends the session
     /// (`unresponsive`); after it no write is tried.
-    func write(_ message: ClaudeOutbound, requestId: String = "") async throws(AgentFailure) {
+    ///
+    /// `digest` is of the CLI's request line, for an answer: see `writeId`.
+    func write(_ message: ClaudeOutbound, requestId: String = "", digest: String = "") async throws(AgentFailure) {
         guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = message.line(requestId: requestId)
+        if let durable {
+            let id = Self.writeId(message.writeKey(requestId: requestId), digest: digest)
+            return try await write(line, id: id, named: message.name, to: durable)
+        }
         let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
             do throws(TransportFailure) {
                 try await transport.write(line)
@@ -138,7 +170,9 @@ extension ClaudeSession {
             throw .refused("line too long")
         case .finished:
             note("write failed: \(message.name)")
-            throw .notRunning
+            // A write that fails because the session was stopped for cause fails with the
+            // cause: a stop releases the writes that were stuck, whichever timed out first.
+            throw failure ?? .notRunning
         case .late:
             note("write timed out: \(message.name)")
             unresponsive()
@@ -150,7 +184,7 @@ extension ClaudeSession {
     private func watch() {
         guard watchdog == nil else { return }
         watchdog = Task { [tick] in
-            while await self.expire() {
+            while self.expire() {
                 try? await Task.sleep(for: tick)
             }
         }
@@ -163,42 +197,5 @@ extension ClaudeSession {
         guard correlator.isEmpty else { return true }
         watchdog = nil
         return false
-    }
-
-    // MARK: Catalog
-
-    /// What the `initialize` reply offers, cleaned and bounded. Every command is sent as
-    /// typed. A name that would have to be cleaned is left out: it is what gets sent.
-    static func catalog(sessionId: String, reply: ClaudeInitializeReply, launched: PermissionMode) -> SessionCatalog {
-        var commandNames: Set<String> = []
-        let commands = reply.commands.prefix(maxCatalogEntries).compactMap { entry -> AgentCommandInfo? in
-            guard isName(entry.name), commandNames.insert(entry.name).inserted else { return nil }
-            let hint = plain(entry.argumentHint, maxLength: maxHintLength)
-            return AgentCommandInfo(
-                name: entry.name, summary: plain(entry.description, maxLength: maxSummaryLength),
-                argumentHint: hint.isEmpty ? nil : hint, aliases: entry.aliases.prefix(maxAliases).filter(isName),
-                source: entry.builtin ? .builtin : .custom, route: .passthrough, changesUserConfig: false)
-        }
-        var agentNames: Set<String> = []
-        let agents = reply.agents.prefix(maxCatalogEntries).map(\.name).filter { isName($0) && agentNames.insert($0).inserted }
-        var modelIds: Set<String> = []
-        let models = reply.models.prefix(maxCatalogEntries).compactMap { entry -> AgentModelOption? in
-            guard LaunchRecord.isSafeOption(entry.value), modelIds.insert(entry.value).inserted else { return nil }
-            let label = plain(entry.displayName ?? "", maxLength: maxCommandNameLength)
-            return AgentModelOption(
-                id: entry.value, label: label.isEmpty ? entry.value : label,
-                efforts: entry.effortLevels.prefix(maxEfforts).filter(LaunchRecord.isSafeOption), defaultEffort: nil)
-        }
-        return SessionCatalog(
-            sessionId: sessionId, commands: commands, agents: agents, models: models,
-            modes: PermissionMode.allCases.filter { $0 != .bypass || launched == .bypass }, mcp: [])
-    }
-
-    private static func isName(_ name: String) -> Bool {
-        ClaudeEventMapper.isClean(name, maxLength: maxCommandNameLength)
-    }
-
-    private static func plain(_ text: String, maxLength: Int) -> String {
-        TextSanitizer.plain(String(text.prefix(4 * maxLength)), maxLength: maxLength)
     }
 }

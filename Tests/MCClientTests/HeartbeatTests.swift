@@ -118,7 +118,7 @@ actor LinkScript {
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(resets.value == 1)
         #expect(sleeper.recorded.isEmpty)
-        #expect(second.sent.first == .hello(cursor: 1))
+        #expect(second.sent.first == .hello(cursor: 1, features: ClientFeature.announced))
         await connection.stop()
     }
 
@@ -393,6 +393,19 @@ actor LinkScript {
         #expect(heartbeat.silenceLimit + heartbeat.interval < .seconds(10))
         // An older host keeps the limits it was built for.
         #expect(Heartbeat.legacy == Heartbeat(interval: .seconds(15), silenceLimit: .seconds(30), probeTimeout: .seconds(3)))
+    }
+
+    /// Each live link's snapshot says what its host announced; a link that ends announces nothing.
+    @Test func theAnnouncedFeaturesFollowTheLink() async throws {
+        let connection = connection(LinkScript([PingChannel(host: .pingOnly)]))
+        var features = connection.features.makeAsyncIterator()
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+        #expect(await features.next() == [.ping])
+        await connection.stop()
+        #expect(await features.next() == [])
+        #expect(await features.next() == nil)
     }
 
     /// Review round 1, finding 3: a host from before `linkAck` answers a ping in turn,

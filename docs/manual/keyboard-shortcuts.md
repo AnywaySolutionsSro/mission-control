@@ -15,6 +15,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘4 | Dashboard |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
+| ⇧⌘J | Turn the supervisor's Doctor mode on or off (opens the panel) |
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
@@ -62,6 +63,9 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | Shift-Return or Option-Return | New line |
 | Control-Return | New line |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
+| `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |
+| ↑ on the first line | The previous prompt you sent in this session |
+| ↓ on the last line | The next prompt; past the newest, what you were typing |
 | ⌘V | Paste text, or a screenshot as an attachment |
 
 ## Command palette

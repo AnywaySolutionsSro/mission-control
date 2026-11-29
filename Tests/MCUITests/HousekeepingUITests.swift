@@ -98,7 +98,7 @@ struct HousekeepingUITests {
         #expect(model.housekeeping.isWorking && !model.housekeeping.isConfirming)
 
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 5_600_000_000, cleaned: ["/a"], failed: [])))
-        #expect(model.toast?.message == "Freed 5.6 GB (1 removed)." && model.toast?.kind == .info)
+        #expect(model.toast?.message == "Freed 5.6 GB: 1 item." && model.toast?.kind == .info)
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 0, cleaned: [], failed: ["/a: busy"])))
         #expect(model.toast?.message == "Freed 0 KB (0 removed, 1 left alone)." && model.toast?.kind == .error)
 
@@ -143,21 +143,6 @@ struct HousekeepingUITests {
         #expect(page.projectPage?.thread.last?.cleanup?.rows.count == 3)
     }
 
-    @Test func theSwitchIsOffUntilTheUserTurnsItOn() throws {
-        let config = HostConfig(
-            projectRoots: ["~/code"], ntfy: NtfyConfig(server: URL(string: "https://ntfy.sh")!, topic: "topic-0123456789abcdef", enabled: false),
-            claudePath: "/c", tmuxPath: "/t")
-        var draft = HostSettingsDraft(config)
-        #expect(!draft.cleansAutomatically)
-        #expect(draft.applied(to: config).housekeeping == nil)
-        draft.cleansAutomatically = true
-        let on = draft.applied(to: config)
-        #expect(on.housekeeping == HousekeepingConfig(cleansAutomatically: true))
-        #expect(HostSettingsDraft(on).cleansAutomatically)
-        draft.cleansAutomatically = false
-        #expect(draft.applied(to: on).housekeeping == HousekeepingConfig(cleansAutomatically: false))
-    }
-
     @Test func anAutomaticCleanUpIsNotified() async {
         let model = makeModel()
         let center = FakeNotificationCenter()
@@ -165,7 +150,7 @@ struct HousekeepingUITests {
         await router.handle(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 1, cleaned: ["/a"], failed: [])))
         #expect(center.added.isEmpty)
         await router.handle(.housekeepingResult(H.result))
-        #expect(center.added.map(\.content.body) == ["Automatically freed 9.4 GB (2 removed, 1 left alone)."])
+        #expect(center.added.map(\.content.body) == ["Freed 9.4 GB: 2 items (1 left alone)."])
         #expect(center.added.first?.content.threadIdentifier == "housekeeping")
         center.failAdd = true
         await router.handle(.housekeepingResult(H.result))
@@ -217,14 +202,5 @@ struct HousekeepingUITests {
             ProjectThreadView(model: page, page: page.projectPage!).frame(width: 620)
         }
         assertAppearances(of: thread, size: CGSize(width: 680, height: 420), named: "cleanup-thread")
-    }
-
-    @Test func theSettingsSwitch() {
-        let view = Canvas(alignment: .top) {
-            HousekeepingSettingsCard(draft: .constant(HostSettingsDraft(
-                ntfyEnabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "t")))
-                .frame(width: 520)
-        }
-        assertAppearances(of: view, size: CGSize(width: 580, height: 220), named: "housekeeping-settings")
     }
 }

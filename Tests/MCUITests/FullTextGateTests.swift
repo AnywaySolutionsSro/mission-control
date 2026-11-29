@@ -265,16 +265,32 @@ extension AppModel {
     }
 }
 
+/// The shared store as tests about text content use it.
+extension CardLayoutStore {
+    /// A budget no load reaches: the verdict is about the text alone. The budget itself is
+    /// tested with `CardTextLayout.verdict(budget:)`, where `.zero` is always too slow.
+    nonisolated static let testBudget: Duration = .seconds(600)
+
+    /// Measures where asked (a snapshot never shows "Checking…") and within `testBudget`,
+    /// so a busy machine cannot turn a verdict into `.tooSlow`.
+    @MainActor
+    static func measureForTests() -> CardLayoutStore {
+        shared.measuresInline = true
+        shared.measure = { CardTextLayout.verdict($0, width: $1, budget: testBudget) }
+        return shared
+    }
+}
+
 /// Gates on text the sanitizer kept whole, for tests about lines and bytes.
 extension FullTextGate {
     @MainActor
     init(_ text: String) {
-        self.init(text, intact: true, layout: CardLayoutStore.shared.measureNow(text))
+        self.init(text, intact: true, layout: CardLayoutStore.measureForTests().measureNow(text))
     }
 
     @MainActor
     static func opened(_ text: String, openedText: String?) -> FullTextGate {
-        CardLayoutStore.shared.measureNow(text)
+        CardLayoutStore.measureForTests().measureNow(text)
         return opened(text, openedText: openedText, intact: true)
     }
 }

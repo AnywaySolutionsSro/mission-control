@@ -237,6 +237,10 @@ extension ServerMessage {
             #expect(await h.sendGlobal("hello", client: recorder.outbox) == [])
             await h.service.waitForRuns()
             #expect(await recorder.waitFor { $0.contains { $0.errorText == "supervisor: the API could not be reached" } })
+            // OLD3: it names the request whose wait it ends.
+            #expect(await recorder.waitFor {
+                $0.contains { $0.errorSubject == HostErrorSubject(request: RequestName.sendSupervisorMessage) }
+            })
             let rows = try h.globalRows()
             #expect(rows.map(\.status) == ["error"])
         }

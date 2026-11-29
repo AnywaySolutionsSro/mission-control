@@ -18,7 +18,7 @@ import Testing
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         #expect(await states.next(2) == [.connecting, .connected])
-        #expect(try channel.sent == [.hello(cursor: nil, protocolVersion: ProtocolVersion.current)])
+        #expect(try channel.sent == [.hello(cursor: nil, protocolVersion: ProtocolVersion.current, features: ClientFeature.announced)])
         await connection.stop()
     }
 

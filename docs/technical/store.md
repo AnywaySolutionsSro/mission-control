@@ -59,7 +59,8 @@ The app was called *AI Mission Control*. `DataFolderMigration` (`Sources/MCHost/
 |---|---|---|
 | `sessions` | One per session | `id`, `name`, `project_path`, `status`, `last_activity`, `task`, `permission_mode`, `model`, `context_used_percent`, `cost_usd`, `agent`, `drive`; host-only: `conversation_id`, `working_directory`, `effort`, `launch_model`, `launched_version`, `pid`, `pgid`, `process_started_at`, `process_executable` (see below) |
 | `session_titles` | One per named session | The name the user gave it (`Store+Titles.swift`) |
-| `decisions` | One per permission request | `request_id` is unique. `plan`, `form`, `offers_session_scope` and `notes` hold what an approval card shows |
+| `decisions` | One per permission request | `request_id` is unique |
+| `decision_cards` | One per decision that has any | What an approval card shows beyond the detail: `plan`, `form` (JSON), `offers_session_scope`, `notes` (JSON) (`Store+Drive.swift`) |
 | `decision_questions` | One per question decision | The parsed `QuestionPrompt` as JSON (`Store+Questions.swift`) |
 | `events` | The event log | `seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` |
 | `clients` | One per (address, key fingerprint) | Devices seen through `mc-relay` (`Store+Clients.swift`); a missing fingerprint is stored as `''` |
@@ -78,6 +79,7 @@ All tables are `STRICT`.
 | `supervisor_message_actions` | What a message proposes (`ThreadAction` as JSON) |
 | `supervisor_suggestions` | The suggestions feed: one row per item, with its dismissal and snooze (`SuggestionStore`, `Sources/MCHost/Initiative/`) |
 | `supervisor_suggestion_mutes` | Mutes per kind and subject; an empty subject mutes the whole kind |
+| `supervisor_ideas_heads` | Per project, the HEAD its last successful ideas run saw (`SupervisorStore.recordIdeasHead`) |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
 | `supervisor_notes` | The notes the user saved per project (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes) |
@@ -132,7 +134,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - `Store.answer(id:question:at:)` allows a pending question with the user's answers in one transaction.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
 - `Store.decision(id:)` reads one record (`Store+Drive.swift`).
-- `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
+- `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
 ## Migrations
 
@@ -164,6 +166,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 16 | `session_titles` (`Store.titlesMigration`) |
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
 | 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
+| 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
 
 ### What version 18 does
 
@@ -173,7 +176,9 @@ Version 18 is not additive. Sessions of the tmux engine have no process a driver
 - `session_launch` is dropped. Its columns moved into `sessions`.
 - `session_titles` is emptied.
 - Every pending decision becomes `expired`, with the reason `sessions were reset by an update`. Resolved decisions are not touched.
-- `decisions` gains `plan`, `form`, `offers_session_scope` and `notes`.
+- `decision_cards` is created. `decisions` itself is not altered.
+
+Every statement of version 18 can run again on its own result.
 
 ### Why version 13 exists
 
@@ -184,7 +189,7 @@ Earlier builds numbered versions 9 to 12 differently for a while. Version 13 run
 These follow from the code as it is:
 
 - Append a new group to `Migrations.all`. Never edit or reorder an applied group.
-- Prefer `IF NOT EXISTS`, as every group from version 8 to 17 does. Version 18 cannot run twice on one schema: a test that builds an older database from a fresh one undoes it first (`MigrationSequenceTests.beforeDrive`).
+- Prefer `IF NOT EXISTS`, as every group since version 8 does. A test that builds an older database with sessions in it puts the old `sessions` table back first (`MigrationSequenceTests.beforeDrive`).
 - A migration must respect the triggers. Resolved decisions cannot be updated.
 - `Tests/MCHostTests/MigrationSequenceTests.swift` checks the sequence.
 

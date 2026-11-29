@@ -25,6 +25,17 @@ import Observation
 /// - `lastId`, the watch cursor, is never a plan: plan ids are fixed (`plan`), so after a
 ///   `/clear` the new conversation's plan would match it and skip the reset (R2 M-1).
 /// - An ended conversation shows its still-running calls as stopped (R2 M-6).
+/// - Echoes (`TimelineStore+Echoes`) are the client's own user rows, drawn below the
+///   host's rows until the host's item with the same id arrives; that item then takes its
+///   place in the host's order like any new item.
+/// - A call keeps fewer than `Limits.childrenPerCall` calls under it. At the limit the
+///   oldest finished ones go (running ones only when there are not enough finished). They
+///   are counted (`ToolCallRow.hiddenChildren`, `hiddenFailed`) and forgotten like trimmed
+///   rows, so one busy subagent cannot make its row grow without bound.
+/// - Memory (spec §8a.2): `keepLastWindow` sets aside all but the last window of an idle
+///   session, and `shrink(toBytes:)` sets aside the oldest rows of a conversation over its
+///   byte budget. "Show earlier" on rows set aside asks for the conversation again
+///   (`onReloadEarlier`).
 @MainActor
 @Observable
 public final class TimelineStore {
@@ -39,6 +50,10 @@ public final class TimelineStore {
         public static let stateMessage = 160
         /// Characters of a notice's line, sanitized.
         public static let noticeText = 200
+        /// Calls kept under one call (a subagent's work). At this many, the oldest
+        /// `childrenTrimmed` go and are only counted.
+        public static let childrenPerCall = 250
+        public static let childrenTrimmed = 50
     }
 
     public let sessionId: String
@@ -61,23 +76,46 @@ public final class TimelineStore {
     public private(set) var stripOverrides: [String: Bool] = [:]
     /// The ids of the rows built anew (not taken from the cache) since the last update
     /// began: spec §8a.2's "one delta invalidates exactly one row", observable in tests.
-    @ObservationIgnored public private(set) var lastBuiltRowIds: [String] = []
+    @ObservationIgnored public internal(set) var lastBuiltRowIds: [String] = []
+    /// Echo rows, oldest first, drawn after the held rows (`TimelineStore+Echoes`).
+    @ObservationIgnored var echoes: [EchoRow] = []
+    /// Echoes removed without the host's item of their id: each moved the rows below it.
+    /// An echo the host's item takes over counts nothing.
+    @ObservationIgnored public internal(set) var rowIdentityChanges = 0
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
     public var rows: [TimelineRow] {
         access(keyPath: \.rows)
-        return slots.map(row(for:))
+        return slots.map(row(for:)) + echoes.map(\.row)
     }
 
+    /// The rows held, echoes included.
     public var rowCount: Int {
         access(keyPath: \.rows)
-        return slots.count
+        return slots.count + echoes.count
     }
 
-    /// Rows above the window, revealed by `showEarlier()`.
+    /// Rows above the window, revealed by `showEarlier()`: those held, and those set aside
+    /// while the session was idle.
     public var hiddenCount: Int {
-        rowCount - visibleRows.count
+        rowCount - visibleRows.count + setAsideCount
+    }
+
+    /// Rows `keepLastWindow` and `shrink(toBytes:)` set aside: the host still has them.
+    public private(set) var setAsideCount = 0
+    /// Asks for the whole conversation again, to show rows set aside (set by the model).
+    /// False when it could not be asked for (no connection): nothing is expected then.
+    @ObservationIgnored var onReloadEarlier: (() -> Bool)?
+    /// The window the conversation asked for again opens with.
+    @ObservationIgnored private var reloadWindow: Int?
+
+    /// "Show earlier" asked for the conversation again and the answer has not come.
+    var isReloadingEarlier: Bool { reloadWindow != nil }
+
+    /// What the rows held cost in memory, as `TimelineMemory` counts it. Walks every row.
+    var footprint: Int {
+        slots.reduce(0) { $0 + bytes(of: $1) }
     }
 
     private struct Message {
@@ -91,8 +129,12 @@ public final class TimelineStore {
     private struct Call {
         let itemId: String
         let call: ToolCall
-        /// The calls made under this one, oldest first.
+        /// The calls made under this one, oldest first, fewer than `Limits.childrenPerCall`.
         var children: [Call] = []
+        /// Older calls made under this one: counted, no longer kept.
+        var hiddenChildren = 0
+        /// How many of those had failed.
+        var hiddenFailed = 0
     }
 
     private struct Notice {
@@ -170,7 +212,9 @@ public final class TimelineStore {
         trimmed = []
         now = NowModel(plan: nil)
         lastId = nil
-        windowSize = Limits.window
+        windowSize = reloadWindow ?? Limits.window
+        reloadWindow = nil
+        setAsideCount = 0
         merge(items)
     }
 
@@ -189,11 +233,71 @@ public final class TimelineStore {
         publish()
     }
 
-    /// Grows the window by `Limits.window` rows, while any are hidden.
+    /// Grows the window by `Limits.window` rows, while any are hidden. When the rows
+    /// above were set aside, asks for the conversation again; it then opens that much wider.
     public func showEarlier() {
         guard hiddenCount > 0 else { return }
+        guard rowCount > visibleRows.count else {
+            if onReloadEarlier?() == true {
+                reloadWindow = windowSize + Limits.window
+            }
+            return
+        }
         windowSize += Limits.window
         publish()
+    }
+
+    // MARK: Memory
+
+    /// Sets aside all but the last `Limits.window` rows (an idle session, spec §8a.2). The
+    /// watch cursor stays, so a later watch asks only for what came after.
+    func keepLastWindow() {
+        guard slots.count > Limits.window else { return }
+        windowSize = Limits.window
+        setAsideCount += dropOldestRows(keeping: Limits.window)
+    }
+
+    /// What `shrink(toBytes:)` shrinks to, as a share of the budget: below it, so a
+    /// conversation at its budget is not shrunk again by every row that arrives.
+    static let shrinkTarget = 0.9
+
+    /// Sets aside the oldest rows of a conversation over `budget` bytes, until it is at
+    /// `shrinkTarget` of the budget. The rows of the open window (at least `Limits.window`)
+    /// always stay: nothing the user paged to is taken away.
+    func shrink(toBytes budget: Int) {
+        let held = footprint
+        guard held > budget else { return }
+        var excess = held - Int(Double(budget) * Self.shrinkTarget)
+        var extra = 0
+        while excess > 0, extra < slots.count - windowSize {
+            excess -= bytes(of: slots[extra])
+            extra += 1
+        }
+        setAsideCount += dropOldestRows(keeping: slots.count - extra)
+    }
+
+    /// Drops the oldest rows so that `count` stay, and returns how many went. Their items
+    /// are remembered as trimmed: a late replacement never comes back at the bottom.
+    private func dropOldestRows(keeping count: Int) -> Int {
+        let extra = slots.count - count
+        guard extra > 0 else { return 0 }
+        remember(trimmed: flatten(slots.prefix(extra)).map(\.id))
+        rebuild(flatten(slots.dropFirst(extra)))
+        publish()
+        return extra
+    }
+
+    private func bytes(of slot: Slot) -> Int {
+        switch slot {
+        case .message(let message):
+            TimelineMemory.messageBytes(message.text, isUser: message.isUser)
+        case .notice(let notice):
+            TimelineMemory.messageBytes(notice.text, isUser: false)
+        case .tools(_, let calls):
+            calls.reduce(TimelineMemory.rowOverhead) { total, call in
+                call.children.reduce(total + TimelineMemory.callBytes(call.call)) { $0 + TimelineMemory.callBytes($1.call) }
+            }
+        }
     }
 
     /// Which strips are open, given the setting's default.
@@ -224,8 +328,14 @@ public final class TimelineStore {
 
     // MARK: Ingest
 
-    /// True when the item became a new row.
+    /// True when the item became a new row. The host's item for an echo takes the echo's
+    /// place among the rows but is no new row: it was drawn already.
     private func ingest(_ item: TimelineItem) -> Bool {
+        let wasEcho = dropEcho(item.id)
+        return ingestHostItem(item) && !wasEcho
+    }
+
+    private func ingestHostItem(_ item: TimelineItem) -> Bool {
         let piece: Piece
         switch item.kind {
         case .plan(let steps):
@@ -324,11 +434,43 @@ public final class TimelineStore {
         guard call.call.question == nil, let parent = call.call.parentToolUseId,
               let anchor = anchors[parent] else { return nil }
         _ = updateStrip(at: anchor.slot) { calls in
+            callCache[calls[anchor.index].itemId] = nil
             locations[call.itemId] = .child(slot: anchor.slot, index: anchor.index, child: calls[anchor.index].children.count)
             calls[anchor.index].children.append(Call(itemId: call.itemId, call: call.call))
-            callCache[calls[anchor.index].itemId] = nil
+            if calls[anchor.index].children.count >= Limits.childrenPerCall {
+                dropOldestChildren(of: &calls[anchor.index], at: anchor)
+            }
         }
         return anchor
+    }
+
+    /// A row, plan or unknown record holds `id`, or held it before it was trimmed away.
+    func holds(_ id: String) -> Bool {
+        locations[id] != nil || others.contains(id) || trimmed.contains(id)
+    }
+
+    /// Forgets `Limits.childrenTrimmed` calls under `parent` (counted from now on) and
+    /// gives the ones that stay their new places. The oldest finished calls go first: a
+    /// call still running would never get its result. Running ones go only when there are
+    /// not enough finished ones, oldest first.
+    private func dropOldestChildren(of parent: inout Call, at anchor: Anchor) {
+        let finished = parent.children.indices.filter { parent.children[$0].call.status != .running }
+        let running = parent.children.indices.filter { parent.children[$0].call.status == .running }
+        let gone = Set((finished + running).prefix(Limits.childrenTrimmed))
+        var kept: [Call] = []
+        for (index, child) in parent.children.enumerated() {
+            guard gone.contains(index) else {
+                locations[child.itemId] = .child(slot: anchor.slot, index: anchor.index, child: kept.count)
+                kept.append(child)
+                continue
+            }
+            remember(trimmed: [child.itemId])
+            locations[child.itemId] = nil
+            callCache[child.itemId] = nil
+            parent.hiddenFailed += child.call.status == .failed ? 1 : 0
+        }
+        parent.hiddenChildren += gone.count
+        parent.children = kept
     }
 
     /// The last row is a question's own strip.
@@ -352,7 +494,11 @@ public final class TimelineStore {
             return true
         case (.call(let slot, let index)?, .tool(let call)):
             callCache[id] = nil
-            return updateStrip(at: slot) { $0[index] = Call(itemId: id, call: call.call, children: $0[index].children) }
+            return updateStrip(at: slot) {
+                $0[index] = Call(
+                    itemId: id, call: call.call, children: $0[index].children, hiddenChildren: $0[index].hiddenChildren,
+                    hiddenFailed: $0[index].hiddenFailed)
+            }
         case (.child(let slot, let index, let child)?, .tool(let call)):
             callCache[id] = nil
             return updateStrip(at: slot) { calls in
@@ -377,13 +523,21 @@ public final class TimelineStore {
 
     /// Every row item held, oldest first: a call, then the calls made under it.
     private func flatten() -> [Piece] {
+        flatten(slots)
+    }
+
+    /// The row items of `slots`, oldest first. A call keeps its count of calls not kept.
+    private func flatten(_ slots: some Sequence<Slot>) -> [Piece] {
         slots.flatMap { slot -> [Piece] in
             switch slot {
             case .message(let message): [.message(message)]
             case .notice(let notice): [.notice(notice)]
             case .tools(_, let calls):
                 calls.flatMap { call in
-                    [.tool(Call(itemId: call.itemId, call: call.call))] + call.children.map(Piece.tool)
+                    [.tool(Call(
+                        itemId: call.itemId, call: call.call, hiddenChildren: call.hiddenChildren,
+                        hiddenFailed: call.hiddenFailed))]
+                        + call.children.map(Piece.tool)
                 }
             }
         }
@@ -422,10 +576,10 @@ public final class TimelineStore {
 
     // MARK: Rows
 
-    private func publish() {
+    func publish() {
         withMutation(keyPath: \.rows) {}
         lastBuiltRowIds = []
-        visibleRows = slots.suffix(windowSize).map(row(for:))
+        visibleRows = slots.suffix(windowSize).map(row(for:)) + echoes.map(\.row)
     }
 
     private func row(for slot: Slot) -> TimelineRow {
@@ -462,7 +616,9 @@ public final class TimelineStore {
         if let cached = callCache[call.itemId] {
             return cached
         }
-        let row = ToolCallRow(call.call, children: call.children.map(callRow))
+        let row = ToolCallRow(
+            call.call, children: call.children.map(callRow), hiddenChildren: call.hiddenChildren,
+            hiddenFailed: call.hiddenFailed)
         callCache[call.itemId] = row
         return row
     }

@@ -181,6 +181,23 @@ struct HostRuntimeTests {
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
     }
 
+    /// A planted link where the tmux configuration goes is neither followed nor replaced:
+    /// the host starts, on tmux's own key bindings, and says so.
+    @Test func aTmuxConfigurationThatCannotBeWrittenIsLogged() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        symlink("/etc/hosts", root.paths.tmuxConfig.path)
+        let box = LogBox()
+        let runtime = HostRuntime(
+            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
+            loginPath: nil, powerAssertions: NoPowerAssertions(), log: { line in box.lines.withLock { $0.append(line) } })
+        try await runtime.start()
+        runtime.stop()
+        await runtime.sessionsStopped()
+        #expect(box.lines.withLock { $0 }.contains { $0.hasPrefix("host: could not write \(root.paths.tmuxConfig.path)") })
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.paths.tmuxConfig.path) == "/etc/hosts")
+    }
+
     @Test func anInsecureFolderFailsWithAClearMessage() async throws {
         let root = try HostRoot(writeConfig: false)
         defer { root.cleanUp() }
@@ -404,7 +421,7 @@ struct HeadlessHostTests {
         let exit = Exit()
         let release = AsyncStream<Void>.makeStream()
         let launched = HeadlessHost.launch(
-            options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root)),
+            options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root, runsInitiative: false)),
             executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl"),
             until: { for await _ in release.stream {} },
             report: { _ in },

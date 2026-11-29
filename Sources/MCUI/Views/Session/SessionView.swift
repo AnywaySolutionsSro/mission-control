@@ -197,6 +197,8 @@ struct SessionView: View {
             bypassConfirmation: bypassConfirmation,
             commandIndex: model.paletteIndex(for: session.id),
             caretRequest: model.composerCaretRequest,
+            mentions: MentionActions(model: model, sessionId: session.id),
+            draftKeeping: DraftKeeping(model: model, sessionId: session.id),
             onSend: model.sendComposer
         )
     }
@@ -367,6 +369,7 @@ struct ConversationBody: View {
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
             pending: model.pendingChips(for: session.id),
+            localIds: Set(store.echoIds),
             pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),

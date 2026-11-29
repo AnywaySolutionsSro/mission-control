@@ -37,9 +37,12 @@ struct ProjectSupervisorColumn: View {
                 SectionLabel(title: "Ideas")
                 if page.busy {
                     ProgressView().controlSize(.small)
-                    Text("Supervisor is working…")
+                }
+                if let status = Self.status(page) {
+                    Text(verbatim: status)
                         .font(Typography.small)
                         .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(2)
                 }
             }
             .padding(.horizontal, Metrics.xs)
@@ -55,6 +58,14 @@ struct ProjectSupervisorColumn: View {
                 IdeaCard(model: model, idea: idea, isDiscussing: idea.id == page.discussingIdeaId)
             }
         }
+    }
+
+    /// Beside the Ideas label: the supervisor at work, or why its last run failed.
+    static func status(_ page: ProjectPageStore) -> String? {
+        if page.busy {
+            return "Supervisor is working…"
+        }
+        return page.runFailure.map { "Last run failed: \($0)" }
     }
 
     static func noIdeas(_ page: ProjectPageStore) -> String {

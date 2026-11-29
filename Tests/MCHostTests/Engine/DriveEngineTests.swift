@@ -423,7 +423,7 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         try h.breakTable("events")
         stub.emit(.notice(.warning(CodexSession.untrustedFolderWarning)))
         #expect(await eventually { lines.contains("announcing session \(id) failed") })
-        try h.store.rawDatabase.execute("ALTER TABLE decisions RENAME COLUMN notes TO gone")
+        try h.store.rawDatabase.execute("ALTER TABLE decisions RENAME COLUMN headline TO gone")
         stub.emit(.turnStarted(id: "t2"))
         #expect(await eventually { lines.contains("reading the pending decisions of session \(id) failed") })
     }
@@ -546,7 +546,7 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(deaf.calls.answers.isEmpty)
         #expect(await h.pendingDecisions().isEmpty)
         // A request of a session whose agent is gone has nobody to answer.
-        await h.engine.approvalArrived(request, session: try #require(try h.addSession(id: "cold", status: .idle)))
+        await h.engine.approvalArrived(request, session: try h.addSession(id: "cold", status: .idle))
         #expect(await h.status(id) == .idle)
         #expect(await h.status(other) == .idle)
     }
@@ -790,6 +790,7 @@ private struct LostBroker: DurableTransport {
     func failure() async -> BrokerFailure? { .gone }
     func pin(through seq: Int64) async {}
     func checkpoint(through seq: Int64) async {}
+    func detach() async {}
 }
 
 extension HostEngine {

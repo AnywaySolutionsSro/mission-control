@@ -30,7 +30,8 @@ struct ClaudeEventMapperTests {
             .textDelta(itemId: "msg_000000000000000000000001:t0", text: "started"),
             H.call(tool),
             H.call(tool, detail: "hi", status: .succeeded, durationMs: 0),
-            H.metrics(0.007916010000000001),
+            // The last request's tokens over the model's window.
+            H.metrics(0.007916010000000001, context: 49_614.0 / 1_000_000 * 100),
             H.ended(.completed),
         ])
         #expect(mapper.lastCwd == "/tmp/octopod-fixture/work")
@@ -149,21 +150,21 @@ struct ClaudeEventMapperTests {
             .textDelta(itemId: reply, text: "i"),
             .item(TimelineItem(id: reply, at: t0, kind: .assistantText(text: "hi"))),
             .limits(AgentLimits(windows: [week], rejected: false, observedAt: t0)),
-            H.metrics(0.009821600000000002),
+            H.metrics(0.009821600000000002, context: 49_103.0 / 1_000_000 * 100),
             H.ended(.completed),
         ])
     }
 
     @Test func aSessionThatAnnouncedReadyIsNotAnnouncedAgain() {
         var mapper = H.mapper()
-        mapper.readyAnnounced(model: "claude-opus-5-5")
+        mapper.readyAnnounced(model: "claude-opus-5-5", conversation: H.conversation)
         // The first init then reports only what differs from the handshake.
         #expect(mapper.map(H.initLine(), at: t0) == [.turnStarted(id: nil), H.metrics(nil), .mcp([])])
         var same = H.mapper()
-        same.readyAnnounced(model: "claude-haiku-5-5")
+        same.readyAnnounced(model: "claude-haiku-5-5", conversation: H.conversation)
         #expect(same.map(H.initLine(), at: t0) == [.turnStarted(id: nil), .mcp([])])
         var unnamed = H.mapper()
-        unnamed.readyAnnounced(model: "not a model")
+        unnamed.readyAnnounced(model: "not a model", conversation: H.conversation)
         #expect(unnamed.map(H.initLine(), at: t0) == [.turnStarted(id: nil), H.metrics(nil), .mcp([])])
     }
 
@@ -406,17 +407,25 @@ struct ClaudeEventMapperTests {
         var mapper = H.mapper()
         #expect(mapper.map(H.system("status", #""status":"compacting""#), at: t0) == [.notice(.compacting)])
         #expect(mapper.map(H.system("status", #""status":"requesting""#), at: t0).isEmpty)
-        let counted = mapper.map(H.system("compact_boundary", #""compact_metadata":{"pre_tokens":49692,"post_tokens":14888}"#), at: t0)
+        let uuid = "00000000-0000-4000-8000-000000000020"
+        let counted = mapper.map(
+            H.system("compact_boundary", #""uuid":"\#(uuid)","compact_metadata":{"pre_tokens":49692,"post_tokens":14888}"#), at: t0)
         #expect(counted == [
             .notice(.compacted("49692 → 14888 tokens")),
-            .item(TimelineItem(id: "notice:claude:1", at: t0, kind: .notice(text: "Conversation compacted (49692 → 14888 tokens)"))),
+            .item(TimelineItem(id: "notice:claude:\(uuid)", at: t0, kind: .notice(text: "Conversation compacted (49692 → 14888 tokens)"))),
         ])
         for metadata in ["", #""compact_metadata":{"pre_tokens":-1,"post_tokens":3}"#, #""compact_metadata":{"pre_tokens":5,"post_tokens":-3}"#, #""compact_metadata":{"pre_tokens":5}"#] {
             let plain = mapper.map(H.system("compact_boundary", metadata), at: t1)
             #expect(plain.first == .notice(.compacted(nil)))
             #expect(H.items(plain).map(\.kind) == [.notice(text: "Conversation compacted")])
         }
-        #expect(H.items(mapper.map(H.system("compact_boundary"), at: t1)).map(\.id) == ["notice:claude:6"])
+        // The id is the line's own: the same line read again is the same row, whatever came
+        // between, and a line without a uuid has a digest of itself.
+        let again = H.items(mapper.map(H.system("compact_boundary", #""uuid":"\#(uuid)""#), at: t1)).map(\.id)
+        #expect(again == ["notice:claude:\(uuid)"])
+        let digest = H.items(mapper.map(H.system("compact_boundary"), at: t1)).map(\.id)
+        #expect(digest == H.items(mapper.map(H.system("compact_boundary"), at: t0)).map(\.id))
+        #expect(digest.first?.count == "notice:claude:".count + 16 && digest != again)
     }
 
     @Test func aFailedHookIsAQuietNoticeNeverText() {
