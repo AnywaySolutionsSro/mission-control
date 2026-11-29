@@ -355,6 +355,47 @@ final class FakeProcesses: Sendable {
         try await handoff.close(session(), processes: [ProcessIdentity(pid: 50, pgid: 50, startedAt: Date(timeIntervalSince1970: -.infinity))])
     }
 
+    // MARK: The sign-in window
+
+    @Test func theSignInOpensInAWindowAClientCanAttachTo() async throws {
+        let handoff = handoff()
+        let name = try await handoff.openSignIn(.claude, cwd: cwd, env: ["BROWSER": "/usr/bin/true"])
+        #expect(name == "login-claude")
+        #expect(name == LoginCoordinator.windowName(.claude))
+        // The subscription sign-in, on the sessions' server: never `--console`.
+        #expect(fake.commands.last?.suffix(3) == [Self.claudePath, "auth", "login"])
+        #expect(fake.windows == ["login-claude"])
+        #expect(await handoff.signInIsOpen(.claude) == true)
+        // A second press keeps the sign-in under way.
+        #expect(try await handoff.openSignIn(.claude, cwd: cwd, env: [:]) == name)
+        #expect(fake.commands.count == 1)
+        try await handoff.closeSignIn(.claude)
+        #expect(fake.order.all.suffix(2) == ["tmux.kill-session", "tmux.list"])
+        #expect(await handoff.signInIsOpen(.claude) == false)
+    }
+
+    @Test func onlyAnInstalledClaudeSignsInInATerminal() async {
+        for agent in [AgentKind.codex, .unknown] {
+            await #expect(throws: HandoffFailure.agentMissing) { try await handoff().openSignIn(agent, cwd: cwd, env: [:]) }
+        }
+        for path in [nil, "claude", "/opt/cl\u{07}aude"] as [String?] {
+            await #expect(throws: HandoffFailure.agentMissing) {
+                try await handoff(claude: path).openSignIn(.claude, cwd: cwd, env: [:])
+            }
+        }
+        #expect(fake.order.all.isEmpty)
+    }
+
+    @Test func aSignInThatCannotOpenSaysSoAndLeavesNoWindow() async {
+        fake.set { $0.failing = ["list-sessions"] }
+        #expect(await handoff().signInIsOpen(.claude) == nil)
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.listCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
+        fake.set { $0.failing = ["new-session"] }
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.startCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
+        #expect(fake.order.all.suffix(2) == ["tmux.new-session", "tmux.kill-session"])
+        #expect(fake.windows.isEmpty)
+    }
+
     @Test func aWindowWithUnreadablePanesHasNoProcesses() async {
         fake.set { $0.failing = ["list-panes"] }
         #expect(await handoff().processes(of: session()).isEmpty)

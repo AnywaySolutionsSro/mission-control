@@ -298,8 +298,8 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         #expect(await t.open(session.id) == [])
         // The other direction waits its turn.
         #expect(await t.comeBack(session.id) == returnError(.busy))
-        // Nothing may start an agent for the session meanwhile, whatever tmux has.
-        #expect(t.tmux.windows.isEmpty)
+        // Nothing may start an agent for the session meanwhile, whatever the store says yet.
+        #expect(t.drive(session.id) == .structured)
         await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.refuseWhileInTerminal(session) }
         #expect(await first.value == [])
         #expect(await t.engine.handoffFlights.isEmpty)
@@ -392,7 +392,8 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
     }
 
     @Test func aDriveThatCannotBeStoredKeepsNoWindow() async throws {
-        let t = try await HandoffHarness()
+        let log = DriveLog()
+        let t = try await HandoffHarness(log: LogSink(write: log.sink))
         defer { t.h.cleanup() }
         let session = try await t.started()
         // The store stops taking writes while tmux starts the window.
@@ -400,8 +401,27 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         t.tmux.set { $0.onStart = { try? h.breakTable("sessions"); try? h.breakUpdates("sessions") } }
         #expect(await t.open(session.id) == openError(.store))
         #expect(t.tmux.windows.isEmpty)
-        #expect(t.drive(session.id) == .structured)
         #expect(await t.engine.handoffProcesses.isEmpty)
+        // It could not take "driven here" back either: the session reads as in a terminal
+        // that has no window, nothing is started beside it, and the tick returns it.
+        #expect(t.drive(session.id) == .terminal)
+        #expect(log.contains("stays marked as in a terminal"))
+        try h.store.rawDatabase.execute("DROP TRIGGER fail_sessions")
+        try h.store.rawDatabase.execute("DROP TRIGGER fail_update_sessions")
+        try await t.engine.reconcileSessions()
+        #expect(t.drive(session.id) == .structured)
+    }
+
+    @Test func aDriveThatCannotBeStoredOpensNoWindow() async throws {
+        let t = try await HandoffHarness { $0[0].staysWorking = true }
+        defer { t.h.cleanup() }
+        let session = try await t.started()
+        // Status changes still store; the drive does not.
+        try t.h.store.rawDatabase.execute(
+            "CREATE TRIGGER no_drive BEFORE UPDATE OF drive ON sessions WHEN NEW.drive = 'terminal' AND OLD.status = 'idle' BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        #expect(await t.open(session.id, interrupt: true) == openError(.store))
+        #expect(!t.steps.contains("tmux.new-session"))
+        #expect(t.drive(session.id) == .structured)
     }
 
     @Test func aSessionEndedWhileItsAgentStoppedOpensNoWindow() async throws {
@@ -652,38 +672,21 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         events.cancel()
     }
 
-    @Test func aWindowNobodyStoredPutsTheSessionInATerminal() async throws {
-        let t = try await HandoffHarness()
-        defer { t.h.cleanup() }
-        let session = try await t.started()
-        // A host that died after starting the window and before storing the drive leaves
-        // this: no agent, a window, and a session that reads as driven here.
-        await t.engine.stopAgent(of: session.id)
-        t.tmux.set { $0.windows = [session.name]; $0.panes[session.name] = [4_242] }
-        t.processes.run(4_242, startedAt: TerminalHandoffTests.started)
-        await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.ensureRunning(session) }
-        // tmux cannot say when asked again: nothing is decided this tick.
-        t.tmux.set { $0.failingAfterLists = 1 }
-        try await t.engine.reconcileSessions()
-        #expect(t.drive(session.id) == .structured)
-        // The window went between the tick's list and the look at it: nothing to settle.
-        t.tmux.set { $0.failingAfterLists = nil; $0.listsShowingExtra = (1, session.name); $0.windows = [] }
-        try await t.engine.reconcileSessions()
-        #expect(t.drive(session.id) == .structured)
-        t.tmux.set { $0.windows = [session.name] }
-        try await t.engine.reconcileSessions()
-        #expect(t.drive(session.id) == .terminal)
-        #expect(await t.engine.handoffProcesses[session.id]?.map(\.pid) == [4_242])
-        #expect(t.tmux.windows == [session.name])
-        #expect(t.h.recorder.specs.count == 1)
-    }
-
-    @Test func aWindowBesideALiveAgentIsClosed() async throws {
+    @Test func aWindowForASessionOctopodDrivesIsClosed() async throws {
         let log = DriveLog()
         let t = try await HandoffHarness(log: LogSink(write: log.sink))
         defer { t.h.cleanup() }
         let session = try await t.started()
-        // Something started a window with the session's name while its agent runs here.
+        // Something started a window with the session's name. No hand-off leaves one.
+        t.tmux.set { $0.windows = [session.name] }
+        // tmux cannot say when asked again: nothing is decided this tick.
+        t.tmux.set { $0.failingAfterLists = 1 }
+        try await t.engine.reconcileSessions()
+        #expect(t.tmux.windows == [session.name])
+        // The window went between the tick's list and the look at it: nothing to close.
+        t.tmux.set { $0.failingAfterLists = nil; $0.listsShowingExtra = (1, session.name); $0.windows = [] }
+        try await t.engine.reconcileSessions()
+        #expect(!t.steps.contains("tmux.kill-session"))
         t.tmux.set { $0.windows = [session.name] }
         try await t.engine.reconcileSessions()
         #expect(t.tmux.windows.isEmpty)
@@ -708,12 +711,93 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         // Asked with what a caller read before the hand-off: tmux is the owner that answers.
         #expect(session.drive == .structured)
         await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.ensureRunning(session) }
-        #expect(await t.comeBack(session.id) == [])
-        // A tmux that cannot say what it has starts nothing either.
-        t.tmux.set { $0.failing = ["list-sessions"] }
-        await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.ensureRunning(session) }
         #expect(t.h.recorder.specs.count == 1)
         #expect(await t.engine.liveSessionIds.isEmpty)
+        // A store that cannot say where the session is starts nothing either.
+        #expect(await t.comeBack(session.id) == [])
+        try t.h.store.rawDatabase.execute("ALTER TABLE sessions RENAME TO gone")
+        await #expect(throws: AgentFailure.refused(HostEngine.storeCode)) { try await t.engine.refuseWhileInTerminal(session) }
+    }
+
+    @Test func anOrdinaryStartNeverNeedsTmux() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        // tmux cannot run at all: every call fails.
+        t.tmux.set { $0.failing = ["list-sessions", "new-session", "kill-session", "list-panes"] }
+        let session = try await t.started()
+        #expect(await t.engine.liveSessionIds == [session.id])
+        // Starting and running the agent asked tmux nothing.
+        #expect(t.order.all.isEmpty)
+        #expect(t.h.runner.calls.isEmpty)
+        // A stopped agent starts again without it, too.
+        await t.engine.stopAgent(of: session.id)
+        _ = try await t.engine.ensureRunning(session)
+        #expect(t.h.recorder.specs.count == 2)
+        #expect(t.h.runner.calls.isEmpty)
+        // Only the hand-off needs tmux, and it fails closed: the agent is left running.
+        #expect(await t.open(session.id) == openError(.terminal))
+        #expect(t.agents[1].stops == 0)
+        #expect(t.drive(session.id) == .structured)
+        #expect(await t.engine.liveSessionIds == [session.id])
+    }
+
+    @Test func aHostThatDiedMidOpenLeavesNothingToStartBeside() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        // What an open stores before it starts its window, and a host that then died.
+        try t.h.store.setDrive(.terminal, sessionId: session.id)
+        await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.ensureRunning(session) }
+        // With the window it was about to start, or without: the tick returns the session
+        // only once no window is there.
+        t.tmux.set { $0.windows = [session.name] }
+        try await t.engine.reconcileSessions()
+        #expect(t.drive(session.id) == .terminal)
+        t.tmux.set { $0.windows = [] }
+        try await t.engine.reconcileSessions()
+        #expect(t.drive(session.id) == .structured)
+        _ = try await t.engine.ensureRunning(try #require(try t.h.session(session.id)))
+        #expect(t.h.recorder.specs.last?.conversation == .resume(id: HandoffHarness.conversation))
+    }
+
+    // MARK: Sign-in in a terminal
+
+    @Test func theSignInOpensWhereTheUserCanSeeIt() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        #expect(await t.engine.signInTerminalIsOpen(.claude) == false)
+        let name = try await t.engine.openSignInTerminal(.claude)
+        // On the sessions' tmux server, under a name `mc-relay` lets a laptop attach to.
+        #expect(name == "login-claude")
+        #expect(name.utf8.count <= 64 && name.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") })
+        #expect(t.tmux.commands.last?.suffix(3) == ["/opt/claude/bin/claude", "auth", "login"])
+        let call = try #require(t.h.runner.calls.last { $0.first == "new-session" })
+        #expect(call.contains("BROWSER=/usr/bin/true"))
+        #expect(call.contains(t.h.paths.root.path))
+        #expect(!call.joined(separator: " ").contains("never-passed-on"))
+        #expect(await t.engine.signInTerminalIsOpen(.claude) == true)
+        // Pressed again while it is open: the same window, nothing restarted.
+        #expect(try await t.engine.openSignInTerminal(.claude) == name)
+        #expect(t.tmux.commands.count == 1)
+        // It is no session's window: the tick leaves it alone.
+        try await t.engine.reconcileSessions()
+        #expect(t.tmux.windows == [name])
+        #expect(await t.engine.closeSignInTerminal(.claude))
+        #expect(t.tmux.windows.isEmpty)
+        #expect(await t.engine.signInTerminalIsOpen(.claude) == false)
+    }
+
+    @Test func aSignInThatCannotOpenIsRefusedInFixedWords() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        await #expect(throws: HandoffRefusal.agentMissing) { try await t.engine.openSignInTerminal(.codex) }
+        t.tmux.set { $0.failing = ["new-session"] }
+        await #expect(throws: HandoffRefusal.terminal) { try await t.engine.openSignInTerminal(.claude) }
+        #expect(t.tmux.windows.isEmpty)
+        t.tmux.set { $0.failing = ["list-sessions"] }
+        #expect(await t.engine.signInTerminalIsOpen(.claude) == nil)
+        #expect(await t.engine.closeSignInTerminal(.claude) == false)
     }
 
     @Test func everyFailureIsToldInFixedWords() {

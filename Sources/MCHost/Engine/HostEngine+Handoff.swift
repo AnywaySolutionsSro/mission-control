@@ -60,7 +60,8 @@ struct HandoffRefusal: Error, Equatable {
 /// - **Return:** the window is killed, and the session is driven again only after tmux
 ///   reports the window gone and the processes it ran are gone (`TerminalHandoff.close`).
 /// - **In between:** `refuseWhileInTerminal` keeps `spawn` from starting an agent while a
-///   hand-off is under way or tmux has the session's window.
+///   hand-off is under way or the stored drive is `terminal`. Starting an agent never asks
+///   tmux; only the hand-off needs it, and only the hand-off fails when tmux cannot run.
 extension HostEngine {
     static let openCommand = "open in terminal"
     static let returnCommand = "return from terminal"
@@ -178,12 +179,16 @@ extension HostEngine {
         _ = setStatus(of: session.id, to: .idle)
         // The waits above let other work in: the session may have been ended, or the host quit.
         guard isKnown(session.id), !drive.stopping else { throw .ended }
+        // The store says "terminal" before the window exists: from here no agent is started
+        // for the session, whatever happens to the host, and nobody has to ask tmux to know.
+        try storeDrive(.terminal, of: session.id)
         do throws(HandoffFailure) {
             try await handoff.open(
                 session, conversationId: conversation, cwd: spec.workingDirectory,
                 env: spec.environment.filter { $0.key == "PATH" },
                 isDriven: registry.session(session.id) != nil || drive.starting[session.id] != nil)
         } catch {
+            restoreDrive(of: session.id)
             throw HandoffRefusal(error)
         }
         let processes = await handoff.processes(of: session)
@@ -192,10 +197,30 @@ extension HostEngine {
         } catch {
             // The session is not the terminal's: its window does not stay.
             _ = try? await handoff.close(session, processes: processes)
+            restoreDrive(of: session.id)
             throw error
         }
         handoffs.processes[session.id] = processes
         log("host: session \(session.id) is open in a terminal")
+    }
+
+    private func storeDrive(_ target: SessionDrive, of sessionId: String) throws(HandoffRefusal) {
+        do {
+            try store.setDrive(target, sessionId: sessionId)
+        } catch {
+            throw .store
+        }
+    }
+
+    /// The open did not happen: the session is Octopod's to drive again. If the store
+    /// cannot take that, the session reads as in a terminal that has no window, and the
+    /// reconcile tick returns it.
+    private func restoreDrive(of sessionId: String) {
+        do throws(HandoffRefusal) {
+            try storeDrive(.structured, of: sessionId)
+        } catch {
+            log("host: session \(sessionId) stays marked as in a terminal until the next tick: \(error.reason)")
+        }
     }
 
     /// The conversation a terminal resumes: the one stored for the session, which only it
@@ -280,10 +305,61 @@ extension HostEngine {
     // MARK: The invariant, from the agent's side
 
     /// Called before an agent is started (`spawn`): refused while a hand-off of the session
-    /// is under way, and while tmux has the session's window or cannot say.
-    func refuseWhileInTerminal(_ session: SessionInfo) async throws(AgentFailure) {
-        guard handoffs.flights[session.id] == nil, await !handoff.isOpen(session) else {
-            throw .refused(Self.inTerminalCode)
+    /// is under way, and while the store says the session is in a terminal, read now and
+    /// not from what the caller holds. tmux is not asked: starting an agent never depends
+    /// on it. An open stores `terminal` before its window exists, and a return stores
+    /// `structured` only after the window and its processes are gone, so the stored drive
+    /// covers every moment a terminal may run. A store that cannot answer refuses.
+    func refuseWhileInTerminal(_ session: SessionInfo) throws(AgentFailure) {
+        guard handoffs.flights[session.id] == nil else { throw .refused(Self.inTerminalCode) }
+        let stored: SessionInfo?
+        do {
+            stored = try self.session(session.id)
+        } catch {
+            throw .refused(Self.storeCode)
+        }
+        guard stored?.drive != .terminal else { throw .refused(Self.inTerminalCode) }
+    }
+
+    // MARK: Sign-in in a terminal
+
+    /// "Open sign-in in terminal" (spec §6.7, §9.3): starts the agent's own sign-in in a
+    /// window the user can see and type in, and returns the window's tmux name
+    /// (`login-claude`). It is on the sessions' tmux server, not the private sign-in one,
+    /// because that is the server a client's terminal attaches to: the Studio's directly,
+    /// a laptop's through `mc-relay`, which accepts this name. A second call while the
+    /// window is open returns the same name and restarts nothing.
+    ///
+    /// The window gets the login shell's `PATH` and no browser of its own. Completion is
+    /// seen from outside (`claude auth status`); the host types and reads nothing.
+    func openSignInTerminal(_ agent: AgentKind) async throws(HandoffRefusal) -> String {
+        var env = ["BROWSER": "/usr/bin/true"]
+        env["PATH"] = await cleanedSessionPath()
+        do throws(HandoffFailure) {
+            let name = try await handoff.openSignIn(agent, cwd: paths.root, env: env)
+            log("host: the \(agent.rawValue) sign-in is open in a terminal")
+            return name
+        } catch {
+            log("host: opening the \(agent.rawValue) sign-in in a terminal failed")
+            throw HandoffRefusal(error)
+        }
+    }
+
+    /// Whether the agent's sign-in window is still there: false once its command has
+    /// exited (it does after signing in); nil when tmux cannot say.
+    func signInTerminalIsOpen(_ agent: AgentKind) async -> Bool? {
+        await handoff.signInIsOpen(agent)
+    }
+
+    /// Ends the agent's sign-in window, if any. False when it could not be seen to close.
+    @discardableResult
+    func closeSignInTerminal(_ agent: AgentKind) async -> Bool {
+        do throws(HandoffFailure) {
+            try await handoff.closeSignIn(agent)
+            return true
+        } catch {
+            log("host: the \(agent.rawValue) sign-in window did not close")
+            return false
         }
     }
 
@@ -294,7 +370,7 @@ extension HostEngine {
     ///
     /// - A session in a terminal whose window is gone (its agent was quit there) returns,
     ///   exactly as "Return" does.
-    /// - A session driven by Octopod that has a window is settled (`settleStray`).
+    /// - A session driven by Octopod that has a window gets it closed (`settleStray`).
     ///
     /// Each goes through `handOff`, which reads the session again and asks tmux again, so
     /// a hand-off that began since the tick's list is never undone by it.
@@ -322,26 +398,18 @@ extension HostEngine {
         }
     }
 
-    /// A window for a session the store says Octopod drives: a host that died between
-    /// starting the window and storing the drive leaves one. With no agent of the session
-    /// live, the terminal has the conversation, and the session's drive says so from now
-    /// on. With a live agent, the window is the second driver, and it is closed.
+    /// A window for a session the store says Octopod drives. No hand-off leaves one: an
+    /// open stores `terminal` before it starts its window. So the window is not the
+    /// session's terminal, and it is closed before it can be a second driver.
     private func settleStray(_ session: SessionInfo) async throws(HandoffRefusal) {
         let handoff = handoff
         do throws(HandoffFailure) {
             guard try await handoff.hasWindow(session) else { return }
-            if registry.session(session.id) != nil || drive.starting[session.id] != nil {
-                try await handoff.close(session)
-                log("host: closed a terminal window of session \(session.id), which Octopod drives")
-                return
-            }
+            try await handoff.close(session)
+            log("host: closed a terminal window of session \(session.id), which Octopod drives")
         } catch {
             throw HandoffRefusal(error)
         }
-        let processes = await handoff.processes(of: session)
-        try moved(session.id, to: .terminal)
-        handoffs.processes[session.id] = processes
-        log("host: session \(session.id) has a terminal window and no agent; it is in a terminal now")
     }
 
     // MARK: - Test hooks

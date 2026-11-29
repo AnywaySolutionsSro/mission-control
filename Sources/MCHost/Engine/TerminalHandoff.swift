@@ -83,15 +83,19 @@ struct TerminalHandoff: Sendable {
     // MARK: The window
 
     /// Whether tmux has the session's window. A tmux that cannot say counts as having it:
-    /// nothing is started for a session whose terminal may still run.
+    /// a hand-off never takes "unknown" for "gone".
     func isOpen(_ session: SessionInfo) async -> Bool {
         (try? await hasWindow(session)) ?? true
     }
 
     /// tmux's own answer; `tmux(listCode)` when it gives none.
     func hasWindow(_ session: SessionInfo) async throws(HandoffFailure) -> Bool {
+        try await hasWindow(named: session.name)
+    }
+
+    private func hasWindow(named name: String) async throws(HandoffFailure) -> Bool {
         do {
-            return try await tmux.list().contains(session.name)
+            return try await tmux.list().contains(name)
         } catch {
             throw .tmux(Self.listCode)
         }
@@ -116,7 +120,11 @@ struct TerminalHandoff: Sendable {
     /// The processes the window's panes run now, as the kernel names them: what `close`
     /// later waits for. Empty when tmux or the kernel cannot say.
     func processes(of session: SessionInfo) async -> [ProcessIdentity] {
-        guard let pids = try? await tmux.panePIDs(name: session.name) else { return [] }
+        await processes(ofWindow: session.name)
+    }
+
+    private func processes(ofWindow name: String) async -> [ProcessIdentity] {
+        guard let pids = try? await tmux.panePIDs(name: name) else { return [] }
         return pids.prefix(Self.maxProcesses).compactMap { pid in
             probe.startTime(pid).map { ProcessIdentity(pid: pid, pgid: probe.pgid(pid) ?? 0, startedAt: $0) }
         }
@@ -131,10 +139,14 @@ struct TerminalHandoff: Sendable {
     /// still the same process (pid and start time) and leads that group. A window or a
     /// process that stays throws: the conversation is not free.
     func close(_ session: SessionInfo, processes known: [ProcessIdentity] = []) async throws(HandoffFailure) {
-        let processes = known.isEmpty ? await self.processes(of: session) : known
+        try await close(window: session.name, processes: known)
+    }
+
+    private func close(window name: String, processes known: [ProcessIdentity]) async throws(HandoffFailure) {
+        let processes = known.isEmpty ? await self.processes(ofWindow: name) : known
         // A window that is gone already makes this fail: tmux's list decides, not this.
-        _ = try? await tmux.kill(name: session.name)
-        guard try await settles({ () async throws(HandoffFailure) in try await !hasWindow(session) }) else {
+        _ = try? await tmux.kill(name: name)
+        guard try await settles({ () async throws(HandoffFailure) in try await !hasWindow(named: name) }) else {
             throw .tmux(Self.stillOpenCode)
         }
         if await settles({ () async in processes.allSatisfy(isGone) }) { return }
@@ -142,6 +154,48 @@ struct TerminalHandoff: Sendable {
             kill(process)
         }
         guard processes.allSatisfy(isGone) else { throw .tmux(Self.stillRunningCode) }
+    }
+
+    // MARK: The sign-in window
+
+    /// The window an agent's own sign-in runs in (spec §9.3), on the same tmux server as
+    /// the hand-off windows: that is the server a client's terminal can attach to, on the
+    /// Studio and, through `mc-relay`, from a laptop.
+    static func signInWindow(_ agent: AgentKind) -> String {
+        LoginCoordinator.windowName(agent)
+    }
+
+    /// Claude's subscription sign-in. Never `--console`, which bills the API.
+    static func signInCommand(claude executable: String) -> [String] {
+        [executable, "auth", "login"]
+    }
+
+    /// Starts the agent's sign-in window and returns its name; a window that is already
+    /// there is kept as it is, so a sign-in under way is never restarted by a second press.
+    /// Only Claude signs in in a terminal: any other agent is `agentMissing`, and so is a
+    /// Claude without a safe executable. The host types nothing into the window and reads
+    /// nothing from it.
+    func openSignIn(_ agent: AgentKind, cwd: URL, env: [String: String]) async throws(HandoffFailure) -> String {
+        guard agent == .claude, let path = await claude(), Self.isSafeExecutable(path) else { throw .agentMissing }
+        let name = Self.signInWindow(agent)
+        guard try await !hasWindow(named: name) else { return name }
+        do {
+            try await tmux.start(name: name, cwd: cwd, env: env, command: Self.signInCommand(claude: path))
+        } catch {
+            _ = try? await tmux.kill(name: name)
+            throw .tmux(Self.startCode)
+        }
+        return name
+    }
+
+    /// Whether the agent's sign-in window is there; nil when tmux cannot say.
+    func signInIsOpen(_ agent: AgentKind) async -> Bool? {
+        try? await hasWindow(named: Self.signInWindow(agent))
+    }
+
+    /// Closes the agent's sign-in window as `close` closes a session's.
+    func closeSignIn(_ agent: AgentKind) async throws(HandoffFailure) {
+        try await close(window: Self.signInWindow(agent), processes: [])
     }
 
     /// Asks `check` until it holds, at most `closePolls` times.

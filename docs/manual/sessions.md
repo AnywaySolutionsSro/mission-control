@@ -85,6 +85,7 @@ Above the conversation, banners say what you should know before you type. A bann
 - Until the Studio has done it, the session stays as it is and ⌘T does nothing more. If the Studio refuses, or doesn't answer in 15 seconds, you can press it again.
 - ⌘T does nothing while a sheet (a panel, New session, Review, a sign-in) is open.
 - A session that has had no turn yet has no conversation to open: send a message first.
+- Opening a terminal needs tmux on the Studio. If tmux can't run, the Studio refuses and the session carries on here; starting and running sessions doesn't need it.
 - The Studio stops its own agent first and opens the terminal only once that agent is gone. If it can't be sure the agent is gone, it opens nothing and the session shows as interrupted.
 
 While the conversation is in the terminal, the session shows the terminal live, and the composer's place says **This conversation is open in a terminal**. What you type goes straight to the agent. The mouse wheel scrolls the history, and dragging selects text. The font is set in **Settings › Terminal** (see [Settings](settings.md#terminal)).
