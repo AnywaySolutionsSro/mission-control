@@ -13,9 +13,9 @@ struct PermissionModeStyle: Equatable {
     /// Shown under the picker when the mode is chosen.
     let warning: String?
 
-    /// The modes a new session can be started in, in the pickers' order (keys 1, 2, 3). Plan
-    /// mode is not among them yet: only a structured session can keep it.
-    static let startModes: [PermissionMode] = [.rules, .acceptEdits, .bypass]
+    /// The modes a new session can be started in, in the pickers' order (keys 1 to 4): the
+    /// order Shift-Tab cycles them in the agents' own TUIs, with "Allow everything" last.
+    static let startModes: [PermissionMode] = [.rules, .acceptEdits, .plan, .bypass]
 
     static func of(_ mode: PermissionMode) -> PermissionModeStyle {
         switch mode {
@@ -44,7 +44,7 @@ struct PermissionModeStyle: Equatable {
     }
 }
 
-/// The New session panel's permission mode: three segments and a line about the chosen one.
+/// The New session panel's permission mode: one segment per start mode and a line about the chosen one.
 struct PermissionModePicker: View {
     @Bindable var model: AppModel
 
@@ -96,6 +96,9 @@ struct PermissionModeSegment: View {
                     .font(Typography.secondary.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
             }
+            // Four modes share the row: each keeps its whole title, and the room left over
+            // is shared out.
+            .fixedSize()
             .foregroundStyle(isSelected ? style.tone.foreground : Palette.textSecondary)
             .frame(maxWidth: .infinity)
             .frame(height: 28)

@@ -72,7 +72,7 @@ struct SessionPolishTests {
 
     @Test func commandEWorksBesideTheTerminal() {
         let model = makeModel()
-        model.sessionPane = .terminal
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         #expect(commandE(model))
         #expect(commandE(model))

@@ -109,6 +109,9 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | `claude/interrupt.agentscript` | claude 2.1.332 | An interrupt with a permission prompt open: `control_cancel_request`, `still_queued`, then `result` `error_during_execution`. |
 | `claude/cancelled-prompt.agentscript` | claude 2.1.332 | The CLI withdraws a permission prompt. |
 | `claude/api-key.agentscript`, `old-version.agentscript`, `crash.agentscript` | hand-written | An `initialize` reply without a subscription; one from CLI 2.0.9; the process killed while a request waits. |
+| `claude/catalog.agentscript` | hand-written | An `initialize` reply with built-ins of every parity table, a user command and a plugin skill, then `commands_changed` with one more skill. |
+| `claude/file-suggestions.agentscript`, `mcp.agentscript`, `rewind.agentscript`, `context.agentscript`, `usage.agentscript` | hand-written | One control request each and its answer, shaped after the control schema inside the CLI binary: `file_suggestions`; `mcp_status`, `mcp_reconnect`, `mcp_toggle`; `rewind_files` as a dry run and for real; `get_context_usage`; `get_usage` and `get_settings`. No live answer was recorded. |
+| `claude/compact.agentscript`, `clear.agentscript` | hand-written | `/compact` and `/clear` written as `user` lines. After `/clear` the first `system/init` names a new conversation. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |
 | `codex/handshake-trusted.agentscript` | not recorded | The same start in a folder Codex trusts: `config/read` names `/tmp/octopod-scripted` as trusted, and the thread is loaded `workspace-write`. Use the default `${CWD}` with it. |
 | `codex/handshake-reads.agentscript` | not recorded | What follows either start: `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list`. |

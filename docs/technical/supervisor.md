@@ -20,7 +20,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
 | `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
-| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `HardenedGit`, sandboxed, with the repository's programs switched off |
 | `SupervisorGit`, `GitRef` | `SupervisorGit.swift`, `SupervisorGit+Text.swift`, `GitRef.swift` | The git tools' reads: which requests they make, what they refuse, how the output is cut. See [Git read tools](#git-read-tools) |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift`, `ProjectFiles+Tree.swift` | What a run may read of a project |
@@ -155,7 +155,7 @@ The definitions offered to one run may total at most `SupervisorTools.definition
 | Git processes (`subprocesses`) | 24 | 24 | 24 |
 | GitHub-backed reads (`external`) | 2 | 2 | 2 |
 
-A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`; each git read tool costs `.subprocess`: one per call, however many git processes the call starts. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`; each git read tool costs `.subprocess`: one per call, however many git processes the call starts. Of the tools of [Sessions' work](#sessions-work), the three session reads cost `.subprocess` each and `pull_request` costs `.external`, so it shares the two GitHub reads with `git_status`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
 
 1. refuses a tool that is unknown or not offered to the run;
 2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
@@ -194,13 +194,13 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
   What remains: this is a scoping check, not the security boundary, which is that nothing runs. Two ways past it are left: symlinks deeper inside `objects` or `refs` (a fan-out folder, a pack file, `refs/heads`) can make git read another repository's objects or refs, and whoever can write the project's `.git` while a read runs can change which repository git reads. Either way, git only reads; nothing runs.
 - **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
 - **No author renamed.** Only a `.mailmap` in the work tree could still reach author names. `log` and `show` get `--no-mailmap`, and a format that applies a mailmap (`%aN`, `%aE`, `%aL`, `%cN`, `%cE`, `%cL`, `mailmap`) is refused, so no content of the working tree reaches the output.
-- **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
+- **No repository program.** Every git goes through `HardenedGit.run` as a read of history alone ([git-and-review.md](git-and-review.md#hardening)): in the sandbox that lets git start only its own programs, with the whole `GitHardening`. `log`, `show` and `diff` also get:
   - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
   - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
-  - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
+  - every filter the configs name emptied (`clean`, `smudge` and `process` set to nothing, `required` off), the names, from included files too, found with `git config --list --show-scope --null --includes` and passed back through the environment, where any name is safe;
   - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
 
-  `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
+  `.git/info/attributes` may still name a driver or a filter; none of their programs can start. A config that cannot be listed or answered in full refuses the read. The host also overrides `diff.srcPrefix` and `diff.dstPrefix`, so a repository cannot reshape the headers the git tools read.
 - **Bounded answer.** A read returns at most 4 MiB (`HardenedSupervisorGit.maxOutputBytes`). A larger answer, or one past the runner's own output limit (`SystemProcessRunner.outputLimit`, which bounds what is held while git runs), is refused as too large.
 - **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff`, `merge-base` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
 
@@ -263,13 +263,13 @@ The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-ha
 | Tool | Does |
 |---|---|
 | `list_projects` | The projects: name, live sessions, whether it has a logo |
-| `list_sessions` | The sessions: id, name, project, status, agent, task |
+| `list_sessions` | The sessions: id, name, project, status, agent, task. In a project's own run, that project's sessions only (`ToolContext.readableSessions`) |
 | `list_decisions` | Approval requests, each led by its id: waiting first, then the latest decided, at most 60. A request that touches secrets is listed without its command, and with `shownHeadline` |
 | `get_usage` | The subscription's limits and each session's context use and cost estimate |
 | `list_artifacts` | The files a session produced |
 | `read_session_timeline` | The latest messages of a session's conversation |
 
-`HostEngine+SupervisorTools.swift` serves these reads.
+`HostEngine+SupervisorTools.swift` serves these reads. The paths `list_artifacts` prints are what `read_artifact` takes.
 
 ### Housekeeping tools
 
@@ -435,9 +435,60 @@ An argument that is present with the wrong type refuses the call ("unknown tool 
 
 `ProjectFiles.search(_:in:maxBytes:maxMatches:)` is the bounded search. It returns the match lines, the bytes read and `stopped`: whether a bound other than the match limit ended it or cut a file short (the byte ceiling, 2 000 files, the entries or the depth of the walk, a folder on another volume, or the deadline). `search` then adds "(search stopped: it read all it may; narrow the path)". A path it cannot use finds nothing.
 
-### Review read tools
+### Sessions' work
 
-`Tools/ReviewReadTools.swift`, group `review`. No tools in this group yet.
+`Tools/ReviewReadTools.swift`, group `review`. Chat runs only (the Thread and the supervisor panel). The group's guidance tells the model that a session's changes may live in its own worktree, which `read_file` cannot see.
+
+| Tool | Needs a project | Cost | Input | Does |
+|---|---|---|---|---|
+| `session_changes` | no | subprocess | `sessionId`, `base?` | Lists the files a session changed: status letter, path, lines added and removed |
+| `session_diff` | no | subprocess | `sessionId`, `path`, `base?` | One changed file's hunks as unified text |
+| `read_artifact` | no | subprocess | `sessionId`, `path` | The text of one artifact the session produced |
+| `pull_request` | yes | external | none | The pull request of the project's branch and its CI checks |
+
+Every call of the three session reads starts git on the host (the review's diff, the artifact listing), so each costs one of the run's 24 git processes, also when it then refuses. `pull_request` runs the Git panel's status read, which asks GitHub, so it costs one of the run's two GitHub reads, like `git_status`. The guidance says both, so the model reads the files that matter.
+
+The tools run no git and no `gh` of their own. They read through three more closures of `SupervisorAppAccess` (`changes`, `fileDiff`, `artifactText`) and the existing `git` closure. `Sources/MCHost/Engine/HostEngine+SupervisorReads.swift` serves the three new ones from the services the app's Review and Artifacts panels use, so the supervisor sees no more than the user sees there.
+
+**These reads look at the working tree.** The supervisor's own git facade never shows working-tree or index content. The review does, because uncommitted work is what it exists to show: `ChangeReview` (`Sources/MCHost/Review/ChangeReview.swift`) runs `git diff` against the base and `git ls-files --others`, and reads untracked files through `ReviewFileReader`. Every one of those git calls starts with `GitHardening.options`, with no pager, no external diff, no textconv and literal pathspecs. The artifact listing (`Sources/MCHost/Artifacts/ArtifactLister.swift`) runs `git ls-files` through `GitHardening.arguments`.
+
+Input rules, checked before the engine is asked:
+
+- `sessionId` must be the id of a session the run may read: `ToolContext.readableSessions` (`Tools/SupervisorTool.swift`). A project's own run has `ToolContext.isProjectThread` set (`SupervisorService.perform` sets it on the task for the thread, the summary and the ideas of a project; the panel's run never has it). Such a run reads only the sessions whose `projectPath` is the run's project, compared exactly. The supervisor panel reads every session, with or without a project attached. The flag is its own: it does not follow from whether the run may propose. `AppReadTools.session` applies this, so it also holds for `list_artifacts` and `read_session_timeline`, and `list_sessions` lists the same sessions. Anything else is "refused: no session of this app has that id". A session the host stopped running since reads the same.
+- `base` is `sessionStart` (the default, also for an absent or null value), `head` or `upstream`, spelled exactly. Anything else is refused (`ReviewReadTools.unknownBase`). The wire's lenient decoding of `ReviewBase`, where an unknown value reads as `head`, is not used.
+- `path` is 1 to 1 024 bytes on one line with no hidden characters (`ReviewReadTools.path`). A listing prints paths cleaned, so a path that holds control or format characters cannot be asked for.
+
+`session_changes` (`ReviewReadTools.describe(_: ChangeList)`):
+
+- `HostEngine.supervisorChanges` sends `listChanges` to `handleReview`. A review error ("not a git repository", "the session's start commit is unknown", "the branch has no upstream") becomes the refusal "the changes cannot be read: …".
+- The first line counts the files and names the base, for example `2 files changed since the session started (base 1a2b3c4)`. Each file is one line: `M a.swift +3 −1`, `R old → new +0 −0`, `? untracked.txt`, `A b.png (binary)`, with `(too large)` where the review says so.
+- At most 200 files (`maxFiles`) and 12 KiB (`maxChangesBytes`); one path is cut to 400 bytes. A last line `… N more` counts the files left out, including those the review itself cut.
+
+`session_diff` (`ReviewReadTools.describe(_: FileDiff)`):
+
+- `HostEngine.supervisorFileDiff` sends `fileDiff` to `handleReview`. The review only serves a file its change list holds, and refuses an invalid path, a sensitive name (`SensitiveNames`, either name of a rename) and a path outside the session's directory.
+- Git's patch for a path can hold other files: a pathspec that names a folder matches every file under it, so a file that became a folder, or was renamed into a folder of its own name, comes with the files under that folder. `GitChangeParser.patch(_:of:)` keeps only the file's own sections and drops the rest unread; the diff then carries a note. See [Git and review](git-and-review.md#computing-changes). The tool prints that note first, in brackets and cleaned to one line: `(Changes to other files under this path are not shown.)`.
+- The review's refusal passes through as "refused: …". A binary file is "binary file, not shown"; an oversized diff is "the diff is too large to show". A diff with no hunks and no note reads as "(no differences)". With a note and no hunks, the note in brackets is the whole answer: a file whose mode changed and whose content did not reads "(The file's mode changed; its content did not.)".
+- Otherwise the hunks are unified text: the `@@` header, then each line with a space, `+`, `-` or `\` in front. A line break inside one line becomes a space, so a line cannot start another line. The text is cleaned with `SupervisorText.clean` and cut at 24 KiB (`maxDiffBytes`).
+
+`read_artifact`:
+
+- `HostEngine.supervisorArtifactText(sessionId:relativePath:maxBytes:)` answers nil, and the tool refuses with one fixed sentence (`ReviewReadTools.notAnArtifact`), unless all of these hold:
+  - the path is at most 1 024 bytes and no component looks like a secret (`SensitiveNames.isSensitive(path:)`). This is checked before the service is asked;
+  - the path is exactly the `relativePath` of an item in the session's artifact listing, taken fresh for this call. A path is never opened directly: the read names the listed item's id;
+  - the item's kind is `markdown`, `text` or `html` (`HostEngine.supervisorTextKinds`). A folder never has one of these kinds;
+  - `ArtifactService.readChunk` serves the file in one chunk of at most `maxBytes` bytes (and at most `ArtifactLimits.maxChunkBytes`) that reaches the end of the file. A larger file, a refusal or a rate limit is no text;
+  - the bytes are valid UTF-8.
+- `ArtifactService` checks the path again with `ArtifactScope` on the read: inside the session's directory by path and identity, no symlink out, no secrets, a regular file. The read uses `ArtifactService.sharedClient`, so it draws on that client's rate limit.
+- The tool asks for at most 16 KiB (`maxArtifactBytes`) and cleans the text with `SupervisorText.clean`.
+
+`pull_request` (`ReviewReadTools.describe(pullRequest:)`):
+
+- It reads `SupervisorAppAccess.git` for the run's project: `HostEngine.supervisorGit`, which runs the Git panel's status read (`GitService.info`, `Sources/MCHost/Git/GitService.swift`) afresh. Nothing is cached: every call runs what one refresh of the Git panel runs, once. That is git's status and log reads, the listing of kept worktrees, and, when `gh` is installed, `gh auth status --hostname github.com` and then `gh pr view <branch> --json …` for the checked-out branch.
+- So a model's tool call does reach `gh` and GitHub, with the Git panel's fixed arguments and the branch name git reports (`BranchName.isSafe`). The tool passes nothing of its input along: it takes none. The tool costs `.external`: a run may make two GitHub-backed reads in all, counting `git_status` and `pull_request` together, and the third is refused unrun.
+- It describes the project's own checkout. A session in a worktree has its own branch; its pull request is not read by this tool.
+- Output, at most 6 KiB (`maxPullBytes`): `pull request #12: Fix login`, then `state: open · review: approved · mergeable`, then `checks: 1 passed, 1 failed`, then the names of failed and pending checks. At most 50 names in all (`maxChecks`), failed first; `… N more` counts the rest. Titles and check names are cleaned to one line (`SupervisorText.line`), 200 and 120 bytes.
+- Without a pull request it says "no pull request for this branch", or "GitHub is not available: signedOut" (the `GitHubAccess` value, with the host's reason when there is one). When git itself cannot be read it says "git cannot be read: …".
 
 ### Self read tools
 
@@ -505,6 +556,62 @@ An argument that is present with the wrong type refuses the call ("unknown tool 
 `Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
 
 
+## Cards
+
+The client draws a supervisor message's proposal as a card under it (spec §8). A card only offers: the click sends a request the app already sends elsewhere.
+
+### Card models
+
+`Sources/MCUI/Model/Supervisor/ActionCardModels.swift` turns the v2 actions into models, once, when a message arrives. `ThreadBubbleModel.actions` (the project thread) and `SupervisorBubbleModel.actions` (the panel) hold them as `ActionProposals`. A user's message has none.
+
+- `GitActionProposalModel`: the `GitTarget` and `GitAction`. Nil when the session id or project path is empty, over its bound (128 or 4 096 bytes), or would be changed by `TextSanitizer.plain`.
+- `NoteProposalModel`: the text, through `SupervisorText.multiline`, cut to `SupervisorNoteLimits.maxBytes` UTF-8 bytes on a Character boundary, ending in `…` when cut. Nil for another project's note or an empty one.
+- `SessionControlProposalModel`: the session id and the control. Compact's instructions are sanitized like a prompt; empty ones become none. A task id, model or effort that sanitizing would change is refused, not rewritten, and a model change with neither value is nil.
+- `DecisionReviewProposalModel`: the decision id and the suggestion.
+- The reasons of the last two go through `SupervisorText.multiline` and are cut to 300 bytes (`ActionCardLimits.reasonBytes`).
+
+"Would be changed by sanitizing" compares the value with an uncut `TextSanitizer.plain(value, maxLength: value.utf8.count + 1)`, so a cut never passes for a match.
+
+### The full-text gate
+
+`Sources/MCUI/Model/Supervisor/FullTextGate.swift` decides whether a card has drawn all of what its button sends (spec §8.1).
+
+- A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
+- Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
+- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen`, `intact` and `fitsLayout`: an allow-list.
+- `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- `layout` is the verdict of `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it, every line's typographic width and ink stay within the width (1 point of tolerance), and no line's ink reaches more than a quarter of its height above or below its own line box, where it would overprint a neighbour.
+- `CardLayoutStore.shared` measures off the main thread (a detached task), so no text can freeze the window. A measurement that takes longer than `CardTextLayout.budget` (50 ms) is `.tooSlow`. Until the verdict arrives the gate is `.pending`: the card says "Checking…" and the action stays disabled; the store is observed, so the card redraws when the verdict comes. Verdicts are kept by the SHA-256 of the UTF-8 and the width (512 at most). A text that is not intact is never measured.
+- Refusals: "Part of this text can't be shown on a card, so it can't be sent." (`.overflows`) and "This text is too slow to lay out, so it can't be sent." (`.tooSlow`). `AppModel.startFromSupervisor` re-checks the verdict and refuses with "This prompt can't be started: it can't be shown whole on a card."
+- No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
+- Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
+- `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
+
+`Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
+
+What is guaranteed: when a gated button is enabled, CoreText laid all of the text out within the narrowest card's width, no line wider than it, and the card draws that text verbatim at that width or wider. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads (glue, viramas after Latin letters, native stacks, escapes, huge clusters, wide glyphs) through `ExpandableText` with `ImageRenderer` and compares the ink in the well with the text drawn unwrapped. What is not guaranteed: that the user reads it, that a glyph looks unlike another (look-alike letters stay), or that SwiftUI shapes a script exactly as CoreText does where that test has no payload for it.
+
+The gate guards these buttons:
+
+- `ReplyProposalCard` (`Views/Project/ConfirmationCards.swift`). `canSend` needs the gate open. `send()` checks it again, and checks that the page's live proposal is still the one drawn.
+- `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
+- A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
+- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+
+### The v2 cards
+
+`Views/Supervisor/Cards/ThreadActionCards.swift` draws a message's `ActionProposals` for a `CardSurface`. `ThreadActionCards.kinds` lists what is drawn:
+
+- On `.project` (`ProjectThread.swift`): git action, note, session control and decision review.
+- On `.panel` (`SupervisorPanel.swift`): session control and decision review only. The panel draws v1's clean-up card itself.
+
+`CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
+
+`GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
+
+- the session's name and status (`SessionRowModel`), or "Session ended";
+- the request's tool and session from `AppModel.pending` and `decided`, or "This request is no longer listed".
+
 ## Sessions started from proposals
 
 A session started from a proposal carries a `StartOrigin` in `startSession`.
@@ -542,7 +649,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Before a run: project context
 
-`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
+`ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
 

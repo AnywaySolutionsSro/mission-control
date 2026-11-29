@@ -198,6 +198,8 @@ All cases of `ServerMessage`.
 | Attachments | `attachmentProgress`, `attachmentStored`, `attachmentError` |
 | Housekeeping | `housekeeping`, `housekeepingResult` |
 
+`FileDiff` has an optional `note`: a sentence from the host about what it left out of a diff it does show. It is absent when nothing was left out, and an older peer ignores it.
+
 Three kinds of delivery exist:
 
 - **Reply:** to the requesting connection, from `HostEngine.handle`.
@@ -316,16 +318,20 @@ What each side does with an unknown value:
 
 - `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
 - `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
-- The host does not send the four new server messages. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) ignores them.
+- The host does not send the four new server messages yet. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState` and `commandOutput` (see [client-structured-sessions.md](client-structured-sessions.md)), and ignores `fileMatches`.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
-- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits and bypass (`Sources/MCUI/Views/PermissionModeViews.swift`). They do not offer plan mode.
+- The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).
 
 ## Text that crosses the wire
 
 The protocol target also holds the checks both sides share:
 
-- `TextSanitizer` (`Sources/MCProtocol/TextSanitizer.swift`, `TextSanitizer+Multiline.swift`) and `ScalarFilter` clean text for display.
+- `TextSanitizer` (`Sources/MCProtocol/TextSanitizer.swift`, `TextSanitizer+Multiline.swift`, `TextSanitizer+Clusters.swift`) and `ScalarFilter` clean text for display.
+  - `ScalarFilter` hides controls, format characters, private-use and unassigned scalars, line and paragraph separators, every default-ignorable code point (U+034F, U+17B4, U+17B5, U+180B–U+180F, the Hangul fillers and the like), tags and variation selectors.
+  - It also drops what is past a per-base limit (`ScalarFilter.Kind.excess`): nonspacing and enclosing marks beyond four per base, spacing marks beyond three, viramas (canonical combining class 9) beyond five per stack, and regional indicators beyond sixteen in a row (a long run is slow to lay out). A base right after a virama joins its stack; a space or a base without a virama starts a new one. The limits are loose on purpose: real Tibetan, Arabic, Hebrew and Sanskrit pass, and the cards' layout check refuses what still draws badly.
+  - A Character with more than `TextSanitizer.maxScalarsPerCharacter` (8) scalars or more than one Prepend scalar is replaced whole: by U+FFFD in `plain` and `multiline`, by its scalars as `\u{XXXX}` tokens in `reveal` (which then sets `hadHiddenCharacters`). Replacing it whole never merges what is left with a neighbour, so sanitizing a sanitized text changes nothing.
+  - `plainResult` and `multilineResult` return a `SanitizedText` with `capped`: whether a per-base limit or the Character bound changed the text, from the pass that made it. Removing hidden scalars and escape sequences is not a cap. `FormSchema` and `CardText.plainResult` (the approval and form cards) treat a capped text as not whole, and compare texts as UTF-8 (`utf8.elementsEqual`).
 - `EscapeSequence` recognises terminal escape sequences.
 - `ShellQuote` quotes one argument for the remote shell and says which arguments are safe.
 - `HostAddress` validates an ssh destination so it can never be read as an option.

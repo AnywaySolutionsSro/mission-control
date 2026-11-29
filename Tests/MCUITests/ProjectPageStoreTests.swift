@@ -224,9 +224,7 @@ struct SupervisorTextTests {
         #expect(card.title.hasPrefix("Title "))
         #expect(card.title.count == SupervisorText.Limits.title)
         #expect(card.rationale.count <= SupervisorText.Limits.rationale)
-        #expect(card.promptPreview == nil)
-        #expect(IdeaCardModel(ProjectFixtures.idea(2, title: "t", prompt: nil)).promptPreview == nil)
-        #expect(IdeaCardModel(ProjectFixtures.idea(3, title: "t")).promptPreview == "Do the thing carefully")
+        #expect(IdeaCardModel(ProjectFixtures.idea(3, title: "t")).startPrompt == "Do the thing carefully")
     }
 
     @Test func kindsHaveLabelsAndSymbols() {

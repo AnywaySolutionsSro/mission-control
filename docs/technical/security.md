@@ -23,7 +23,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Phone approvals | `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope` | [presence-and-phone.md](presence-and-phone.md#approve-from-phone) |
 | Trust questions are the user's | `HostEngine+Trust.swift`, `DialogWatcher` | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
 | tmux clients cannot run commands | `TmuxLockdown` | [session-engine-tmux.md](session-engine-tmux.md#lockdown) |
-| Git never runs a repository's programs | `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md) |
+| Git never runs a repository's programs or reads outside it | `HardenedGit`, `GitInstall` (the sandbox profile), `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md#hardening) |
 | Files served to a client stay in scope | `ArtifactScope`, `ReviewFileReader`, `PathGuard`, `SensitiveNames` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md), [git-and-review.md](git-and-review.md) |
 | Uploads are checked and re-encoded | `AttachmentService`, `AttachmentImage` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#attachments) |
 | Only a live session's port is forwarded | `PortWatcher.authorize`, `RelayForward` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#ports) |
@@ -31,6 +31,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Housekeeping removes only what the host calls safe | `LeftoverScanner`, `DiskScope` | [health-and-housekeeping.md](health-and-housekeeping.md) |
 | Signed updates only | `UpdateConfiguration`, `SparkleDelegate` | [updates.md](updates.md) |
 | Logs carry no secrets | `LogRedaction`, `HostEngine+Logging.swift` | [resilience.md](resilience.md#logging) |
+| Only this user's host reaches a session's broker, and a broker is started without a secret in its arguments | `BrokerServer`, `BrokerChannel.connect`, `BrokerLauncher`, `BrokerScanner` | [session-broker.md](session-broker.md#the-hosts-side) |
 
 ## Where secrets are kept
 
@@ -82,6 +83,9 @@ Each of these is true of the code today. A change that breaks one is a security 
 - A prompt always follows `--`, so it can never be read as an option.
 - Every process has a deadline and an output cap (`SystemProcessRunner`).
 - `mc-relay` compares the client's text. It never executes it.
+- A broker gets the agent's environment as its own environment, scrubbed (`AgentEnvironment.scrubbed`), never as arguments. `BrokerLauncher.launch` refuses agent arguments that hold a credential.
+- A session's folder is called dead, and so may be deleted and its agent reaped, only when nobody listens on its socket and no process holds its lock (`BrokerScanner`, and the same test in `BrokerTransport`). What cannot be judged is `unreachable` and is shown to the user; nothing is stopped for it. What a `meta.json` or a journal says is never run.
+- A `BrokerTransport` stream that ends without `exited` says nothing about the agent. The host never starts a second agent for that session by itself.
 
 ### Files
 
@@ -105,10 +109,19 @@ The working agreement asks for security first. When a change touches any of thes
 - the decision flow and `PresenceGate`;
 - `Sources/MCRelayKit/` and `AuthorizedKeyLine`;
 - `PhoneScope` and `PhoneTokenSigner`;
-- `GitHardening`;
+- `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
+
+## Known gaps
+
+- **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
+- **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
+
+Every other git the host starts on this Mac, and GitHub's `gh` with every git it starts, runs in a sandbox that lets it start only git's own programs (for gh, also itself and the keychain's `security`).
+
+See [git-and-review.md](git-and-review.md#what-is-not-closed).
 
 ## Reporting
 

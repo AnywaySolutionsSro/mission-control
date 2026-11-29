@@ -80,7 +80,7 @@ struct ProjectPageModelTests {
         let model = makeModel()
         model.show(.sessions)
         model.select(session: "s-c04e")
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         model.openProject(F.path)
         #expect(!model.showsLiveTerminal)
@@ -115,7 +115,7 @@ struct ProjectPageModelTests {
         #expect(!model.perform(.focusComposer))
         #expect(!model.perform(.toggleTerminal))
         #expect(!model.perform(.interrupt))
-        #expect(model.sessionPane == .conversation)
+        #expect(!model.showsLiveTerminal)
         // Nor is any card: the deciding keys do nothing.
         #expect(model.decidableCard == nil)
         #expect(!model.handle(key("a")))
@@ -222,14 +222,14 @@ struct ProjectPageModelTests {
 
     @Test func startAndDismissNeedTheHostAndAKnownIdea() {
         let model = opened()
-        model.startFromSupervisor(.idea(Fixtures.id(999)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(999)), mode: .rules)
         model.dismissIdea(Fixtures.id(999))
         model.apply(.reconnecting(attempt: 1))
-        model.startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
+        model.startShown(.idea(Fixtures.id(101)), mode: .rules)
         model.dismissIdea(Fixtures.id(101))
         #expect(sent.all.filter { $0 != .openProject(projectPath: F.path) }.isEmpty)
         #expect(model.projectPage?.ideas.count == 3)
-        makeModel().startFromSupervisor(.idea(Fixtures.id(101)), mode: .rules)
+        makeModel().startShown(.idea(Fixtures.id(101)), mode: .rules)
         makeModel().dismissIdea(Fixtures.id(101))
         #expect(sent.all.count == 1)
     }
@@ -351,7 +351,7 @@ struct ProjectPageModelTests {
         #expect(model.selection.projectPath == F.other)
         // Its live terminal takes them; the intent still works.
         model.closeProjectPage()
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(!model.handle(key("p")))
         #expect(model.perform(.openProject))
         #expect(model.selection.projectPath == F.other)

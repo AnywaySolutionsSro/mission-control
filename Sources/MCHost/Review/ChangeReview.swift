@@ -21,23 +21,21 @@ public enum ReviewError: Error, Equatable, Sendable {
 }
 
 /// A session's changes in its directory (the project or its worktree) against a base,
-/// computed with git. Every call is an argument array: no shell, no pager, no external
-/// diff, no textconv, no fsmonitor hook, literal pathspecs, and paths relative to (and
-/// limited to) the session's directory.
+/// computed with git. Every call goes through `HardenedGit` (an argument array, no program
+/// of the repository's, literal pathspecs), with paths relative to (and limited to) the
+/// session's directory.
 public struct ChangeReview: Sendable {
     /// The empty tree: the base before the first commit.
     public static let emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     public static let standardOutputLimit = 16 << 20
 
-    let git: URL
-    let runner: any ProcessRunning
+    let git: HardenedGit
 
     public init(
-        git: URL = URL(fileURLWithPath: "/usr/bin/git"),
+        git: URL? = GitTools.located.git,
         runner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(30), outputLimit: ChangeReview.standardOutputLimit)
     ) {
-        self.git = git
-        self.runner = runner
+        self.git = HardenedGit(runner: runner, git: git)
     }
 
     /// The listing of a session's changes.
@@ -50,20 +48,22 @@ public struct ChangeReview: Sendable {
 
     // MARK: - git
 
-    /// The options every call starts with.
-    static func globalOptions(root: URL) -> [String] {
-        [
-            "--no-pager", "--literal-pathspecs", "--no-optional-locks",
-            "-c", "core.quotePath=true", "-c", "diff.noprefix=false", "-c", "color.ui=false",
-        ] + GitHardening.options + ["-C", root.path(percentEncoded: false)]
-    }
+    /// The options of every `git diff` (`HardenedGit` adds the ones that keep programs out).
+    /// A submodule is one "Subproject commit" line, never the diff of the files in it, and
+    /// names carry the `a/` and `b/` prefixes whatever the repository configures, so a
+    /// patch's headers can be checked (`GitChangeParser.patch(_:of:)`).
+    static let diffOptions = [
+        "diff", "--no-color", "--find-renames", "--relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+    ]
 
-    /// The options of every `git diff`.
-    static let diffOptions = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--relative"]
+    /// What a file's diff says when git's patch for it also held other files, which are left out.
+    public static let otherFilesNote = "Changes to other files under this path are not shown."
+    /// What a file's diff says when only its mode changed, so it has no hunks.
+    public static let modeChangedNote = "The file's mode changed; its content did not."
 
     /// stdout of a successful call. A call that fails to run or exits non-zero throws.
     func run(root: URL, _ command: [String]) async throws -> Data {
-        let result = try await runner.run(git, Self.globalOptions(root: root) + command, stdin: nil)
+        let result = try await git.run(command, in: root.path(percentEncoded: false))
         guard result.status == 0 else { throw ReviewError.gitFailed }
         return result.stdout
     }
@@ -130,7 +130,10 @@ public struct ChangeReview: Sendable {
     // MARK: - One file
 
     /// One listed file's hunks. Untracked files are read whole as one added hunk; binary,
-    /// sensitive and oversized files come back without hunks and say why.
+    /// sensitive and oversized files come back without hunks and say why. When git's
+    /// patch for the file also holds other files (the file became a folder), only the file's
+    /// own sections are shown, and the diff's `note` says that the rest is not. Those
+    /// sections alone are measured against `ReviewLimits.maxDiffBytes`.
     public func fileDiff(
         sessionId: String, root: URL, path: String, base: ReviewBase, startCommit: String?, reader: ReviewFileReader
     ) async throws(ReviewError) -> FileDiff {
@@ -152,9 +155,18 @@ public struct ChangeReview: Sendable {
         } catch {
             throw .gitFailed
         }
-        guard patch.count <= ReviewLimits.maxDiffBytes else { return answer(tooLarge: true) }
-        let parsed = GitChangeParser.patch(patch)
-        return answer(parsed.hunks, binary: parsed.binary)
+        // Only the file's own sections count: a large file beside it does not hide its diff.
+        let cut = GitChangeParser.sections(patch, of: names)
+        let others = cut.others ? Self.otherFilesNote : nil
+        guard cut.own.count <= ReviewLimits.maxDiffBytes else {
+            return FileDiff(sessionId: sessionId, path: path, base: base, hunks: [], tooLarge: true, note: others)
+        }
+        let parsed = GitChangeParser.patch(cut.own)
+        let modeOnly = parsed.hunks.isEmpty && !parsed.binary && GitChangeParser.modeChanged(cut.own)
+        let notes = [modeOnly ? Self.modeChangedNote : nil, others].compactMap { $0 }
+        return FileDiff(
+            sessionId: sessionId, path: path, base: base, hunks: parsed.hunks, binary: parsed.binary,
+            note: notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
     private func untrackedDiff(
