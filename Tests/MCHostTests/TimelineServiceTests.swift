@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import MCProtocol
 import Testing
 @testable import MCHost
@@ -122,7 +123,10 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
     }
 
     @Test func pushesAreBatchedByCount() async throws {
-        try await withService { dir, service in
+        // A byte budget of one message per tick, to see the count limit on its own.
+        var settings = TimelineService.Settings()
+        settings.maxBytesPerTick = 1
+        try await withService(settings: settings) { dir, service in
             let client = TimelineRecorder()
             await service.watch(session, after: nil, client: client.client)
             try dir.append(lines(0..<600))
@@ -138,7 +142,9 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
     }
 
     @Test func theAnswerToAWatchIsPacedOneMessagePerTick() async throws {
-        try await withService { dir, service in
+        var settings = TimelineService.Settings()
+        settings.maxBytesPerTick = 1
+        try await withService(settings: settings) { dir, service in
             try dir.append(lines(0..<600))
             let client = TimelineRecorder()
             await service.watch(session, after: nil, client: client.client)
@@ -202,6 +208,7 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
     @Test func pushesAreBatchedByBytesAndOversizedItemsDropped() async throws {
         var settings = TimelineService.Settings()
         settings.maxMessageBytes = 200
+        settings.maxItemBytes = 200
         let logs = LogRecorder()
         try await withService(settings: settings, log: logs.record) { dir, service in
             try dir.append("a 1\nb 2\nc 3\nbig BIG\nu UNKNOWN\nn NONE\n")
@@ -210,6 +217,76 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
             await service.tick("s-1")
             #expect(client.batches.map(\.ids) == [["a", "b"], ["c"]])
             #expect(logs.all.contains { $0.contains("dropped item big") })
+        }
+    }
+
+    /// A message is one line, and a started line cannot be overtaken by an approval: the
+    /// default keeps messages at 64 KiB. An item above that is kept and travels alone.
+    @Test func anItemLargerThanAMessageTravelsAlone() async throws {
+        #expect(TimelineService.Settings().maxMessageBytes == 32 * 1_024)
+        #expect(TimelineService.Settings().maxItemBytes == 768 * 1_024)
+        var settings = TimelineService.Settings()
+        settings.maxMessageBytes = 200
+        settings.maxItemBytes = 400_000
+        let logs = LogRecorder()
+        try await withService(settings: settings, log: logs.record) { dir, service in
+            try dir.append("a 1\nbig BIG\nc 3\n")
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            await service.tick("s-1")
+            await service.tick("s-1")
+            #expect(client.batches.map(\.ids) == [["a"], ["big"], ["c"]])
+            #expect(!logs.all.contains { $0.contains("dropped") })
+        }
+    }
+
+    /// Review round 2, N5: small messages must not make history slower. A tick sends as
+    /// many messages as its byte budget allows: with the defaults that is 256 KiB a tick,
+    /// what one message carried before (2.5 MiB/s at the 100 ms interval).
+    @Test func aTickSendsSeveralSmallMessagesUpToItsByteBudget() async throws {
+        #expect(TimelineService.Settings().maxBytesPerTick == 256 * 1_024)
+        #expect(TimelineService.Settings().maxBytesPerTick / TimelineService.Settings().maxMessageBytes == 8)
+        var settings = TimelineService.Settings()
+        settings.maxMessageBytes = 150
+        settings.maxBytesPerTick = 600
+        try await withService(settings: settings) { dir, service in
+            let client = TimelineRecorder()
+            await service.watch(session, after: nil, client: client.client)
+            try dir.append(lines(0..<40))
+            await service.tick("s-1")
+            let first = client.batches.dropFirst()
+            // Several messages in one tick, each within its own limit, about the budget in all.
+            #expect(first.count >= 4)
+            let sent = first.flatMap(\.ids)
+            #expect(sent == (0..<sent.count).map { "m\($0)" })
+            #expect(sent.count < 40)
+            // The rest follows on later ticks, in order and without repeats.
+            for _ in 1...20 { await service.tick("s-1") }
+            #expect(client.batches.flatMap(\.ids) == (0..<40).map { "m\($0)" })
+        }
+    }
+
+    /// N5, the other half: a client whose link is behind says how much room it has, and
+    /// the timeline sends no more than that, so history is paced by the link instead of
+    /// overflowing the client's queue.
+    @Test func aClientWithoutRoomIsSentNothingUntilItHasSome() async throws {
+        var settings = TimelineService.Settings()
+        settings.maxMessageBytes = 150
+        try await withService(settings: settings) { dir, service in
+            let recorder = TimelineRecorder()
+            let room = Mutex(0)
+            let client = TimelineClient(id: recorder.id, room: { room.withLock { $0 } }, deliver: recorder.client.deliver)
+            await service.watch(session, after: nil, client: client)
+            try dir.append(lines(0..<40))
+            await service.tick("s-1")
+            await service.tick("s-1")
+            #expect(recorder.batches.count == 1)
+            room.withLock { $0 = 2 }
+            await service.tick("s-1")
+            #expect(recorder.batches.count == 3)
+            room.withLock { $0 = .max }
+            for _ in 1...20 { await service.tick("s-1") }
+            #expect(recorder.batches.flatMap(\.ids) == (0..<40).map { "m\($0)" })
         }
     }
 

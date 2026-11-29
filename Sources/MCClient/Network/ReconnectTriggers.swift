@@ -7,7 +7,8 @@ import Network
 public enum ReconnectTrigger: Sendable, Equatable {
     /// The Mac woke from sleep.
     case wake
-    /// The network became usable, or moved to other interfaces (Wi-Fi to a hotspot).
+    /// The network became usable, or moved to other interfaces or another gateway (Wi-Fi to
+    /// a hotspot, one Wi-Fi network to another).
     case networkChanged
     /// The app came back to the front after a long time away.
     case becameActive
@@ -17,10 +18,13 @@ public enum ReconnectTrigger: Sendable, Equatable {
 public struct NetworkPath: Sendable, Equatable {
     public let isSatisfied: Bool
     public let interfaces: [String]
+    /// The routers in use. Two Wi-Fi networks share an interface name, not a gateway.
+    public let gateways: [String]
 
-    public init(isSatisfied: Bool, interfaces: [String]) {
+    public init(isSatisfied: Bool, interfaces: [String], gateways: [String] = []) {
         self.isSatisfied = isSatisfied
         self.interfaces = interfaces
+        self.gateways = gateways
     }
 }
 
@@ -82,7 +86,8 @@ public struct ReconnectTriggerSources: Sendable {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
             continuation.yield(NetworkPath(
-                isSatisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name)))
+                isSatisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name),
+                gateways: path.gateways.map(String.init(describing:))))
         }
         continuation.onTermination = { _ in monitor.cancel() }
         monitor.start(queue: DispatchQueue(label: "octopod.path-monitor"))
@@ -107,14 +112,15 @@ private final class ObserverToken: @unchecked Sendable {
 }
 
 /// Turns path updates into "the network changed" moments: the path became usable, or a
-/// usable path moved to other interfaces. The first update is only the starting point.
+/// usable path moved to other interfaces or another gateway. The first update is only the
+/// starting point. A false alarm costs one ping (`HostConnection.checkNow`).
 struct PathChangeDetector {
     private var last: NetworkPath?
 
     mutating func update(_ path: NetworkPath) -> Bool {
         defer { last = path }
         guard let last, path.isSatisfied else { return false }
-        return !last.isSatisfied || last.interfaces != path.interfaces
+        return !last.isSatisfied || last.interfaces != path.interfaces || last.gateways != path.gateways
     }
 }
 

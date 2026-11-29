@@ -300,7 +300,7 @@ struct AppIdentityTests {
         await closed.start()
         var states = closed.states.makeAsyncIterator()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await closed.stop()
         #expect(refused.launches.withLock { $0.isEmpty })
     }

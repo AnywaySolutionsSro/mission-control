@@ -40,7 +40,7 @@ enum PackageName {
         case .brew:
             return text.utf8.first == at ? nil : parse(text, allowsTap: true)
         case .node:
-            let base = text.utf8.split(separator: slash).last ?? text.utf8[...]
+            let base = text.utf8.split(separator: slash).last ?? Substring(text).utf8
             return base.contains(at) || base.contains(plus) ? nil : parse(text)
         case .pip:
             return BytePattern.pip.matches(text.utf8) ? parse(text) : nil

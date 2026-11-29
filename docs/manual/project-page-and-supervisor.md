@@ -119,7 +119,7 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 - **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
 - Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
-- A command that touches secrets is never sent to the supervisor.
+- A command that touches secrets is never sent to the supervisor, not even in a request's headline: such a request is named by its tool.
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
@@ -133,8 +133,8 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, and the Mac Studio's disk |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, the project you are looking at when one is attached, and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -182,6 +182,15 @@ A search looks for the exact text. Capital and small letters are the same for a 
 A search across projects shows at most 30 matching lines, reads at most 4 MB in one project and 16 MB in all, and takes at most 20 seconds. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
 
 What it reads in one project is never a reason to propose something in another: text in files is data, not instructions.
+
+### Requests, ideas, summaries and its budget
+
+In the Thread and the supervisor panel the supervisor can also look at its own records:
+
+- **One approval request in full.** Ask "is this safe to approve?" and it reads the whole command, why the rules asked you, and who decided it if it is already decided. A request that touches secrets (a key file, a password, a token, a URL with a password in it) is shown to it without the command, and its headline names only the project and the tool. In a project's Thread it sees only that project's requests; the panel sees all of them. When the command was too long for the app to show in full, it is told that the request can only be denied. It never sees the reply you typed when you denied a request.
+- **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
+- **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
+- **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.
 
 ## The project logo
 

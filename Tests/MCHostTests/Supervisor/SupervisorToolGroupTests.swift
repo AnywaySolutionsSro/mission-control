@@ -25,9 +25,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
             "sessions", "sessionControl", "decisionReview", "studio",
         ])
         #expect(SupervisorTools.registry.tools.map(\.name) == SupervisorTools.groups.flatMap(\.tools).map(\.name))
-        // The v1 groups hold the v1 tools; of the new groups only git and projects hold tools yet.
+        // The v1 groups hold the v1 tools; of the new groups only those built yet hold tools.
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
-        #expect(filled.map(\.name) == ["project", "app", "proposals", "housekeeping", "git", "projects"])
+        #expect(filled.map(\.name) == ["project", "app", "proposals", "housekeeping", "git", "projects", "self"])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
         #expect(SupervisorTools.groups.filter { $0.tools.isEmpty }.allSatisfy { $0.guidance.isEmpty })
         #expect(ProjectReadTools.group.tools.map(\.name) == ProjectReadTools.all.map(\.name))
@@ -67,7 +67,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(summary.guidance == [ProjectReadTools.group.guidance, GitReadTools.group.guidance])
         let chat = SupervisorTools.registry.promptParts(in: fullContext(.chat))
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
-        #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance))
+        #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance) + [SelfReadTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }

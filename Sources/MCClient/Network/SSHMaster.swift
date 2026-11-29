@@ -3,10 +3,11 @@ import Dispatch
 import Foundation
 import MCProtocol
 
-/// The shared ssh master for one host (OpenSSH `ControlMaster`), which every multiplexed
-/// ssh rides. After sleep or a network change its TCP connection may be dead while the
-/// process still runs, and new channels would hang on it: `exit()` closes it so the next
-/// ssh opens a fresh connection (and becomes the new master).
+/// The ssh masters for one host and key (OpenSSH `ControlMaster`), which every multiplexed
+/// ssh rides: the control channel's and the shared one (`SSHOptions.Channel`). After sleep
+/// or a network change a master's TCP connection may be dead while the process still runs,
+/// and new channels would hang on it: `exit()` closes both so the next ssh opens a fresh
+/// connection (and becomes the new master).
 public struct SSHMaster: Sendable {
     /// How long `exit()` waits for `ssh -O exit` before giving up on it.
     public static let defaultTimeout: Duration = .seconds(3)
@@ -28,11 +29,18 @@ public struct SSHMaster: Sendable {
         SSHMaster(host: host, options: options.with(identity: identity), launcher: launcher, timeout: timeout)
     }
 
-    /// Asks the master to close every channel and exit, then removes stale sockets.
-    /// Does nothing without multiplexing; failures (no master running) are ignored.
+    /// Asks both masters to close every channel and exit, at the same time, then removes
+    /// stale sockets. Does nothing without multiplexing; failures (no master running) are
+    /// ignored.
     public func exit() async {
-        guard let arguments = options.control(.exit, host: host) else { return }
-        await Self.run(arguments: arguments, launcher: launcher, timeout: timeout)
+        let commands = [options, options.forControlChannel].compactMap { $0.control(.exit, host: host) }
+        guard !commands.isEmpty else { return }
+        let (launcher, timeout) = (launcher, timeout)
+        await withTaskGroup(of: Void.self) { group in
+            for arguments in Set(commands) {
+                group.addTask { await Self.run(arguments: arguments, launcher: launcher, timeout: timeout) }
+            }
+        }
         options.controlDirectory?.removeStaleSockets()
     }
 

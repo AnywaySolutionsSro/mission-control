@@ -226,7 +226,10 @@ extension CodexEventMapper {
     /// The message is passed on as sent, so the broker can check the form carries all of it.
     private static func asked(_ elicitation: CodexElicitation) -> Asked {
         if elicitation.meta?["codex_approval_kind"] == .string(mcpApprovalKind) { return toolAsked(elicitation) }
-        let named = CodexShown.line(elicitation.serverName, maxLength: maxServerNameLength)
+        // The name is part of the card and of the record an answer must match (`From: …`).
+        // One that cleaning changes, that is cut at `FormSchema.maxKey` or that is missing
+        // could read as another server's: deny-only.
+        let named = CodexShown.line(elicitation.serverName, maxLength: FormSchema.maxKey)
         let form: FormPrompt? = switch elicitation.mode {
         case "form": FormSchema.prompt(message: elicitation.message, schema: elicitation.requestedSchema, url: nil)
         case "url": elicitation.url.flatMap { FormSchema.prompt(message: elicitation.message, schema: nil, url: $0) }
@@ -234,7 +237,7 @@ extension CodexEventMapper {
         }
         return Asked(
             kind: .elicitation(server: named.isEmpty ? unnamedServer : named, message: elicitation.message, form: form, url: form?.url),
-            readable: form != nil, turnId: elicitation.turnId)
+            readable: form != nil && !named.isEmpty && named == elicitation.serverName, turnId: elicitation.turnId)
     }
 
     /// An MCP tool call as `mcp__<server>__<tool>`.

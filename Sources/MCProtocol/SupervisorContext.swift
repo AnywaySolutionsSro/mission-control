@@ -128,16 +128,50 @@ extension SupervisorContext {
         ".ssh", ".aws", ".gnupg", "keychain", ".env", "id_rsa", "id_ed25519", "id_ecdsa", ".netrc", ".npmrc",
         ".pypirc", "credential", "secret", "password", "passwd", "token", "api_key", "apikey", "api-key",
         "private_key", "private-key", ".pem", ".p12", "bearer", "authorization", "sk-ant", "ghp_", "xox",
-        "application support/missioncontrol", "application support/octopod",
+        "sk_live_", "sk_test_", "github_pat_", "application support/missioncontrol", "application support/octopod",
     ]
 
+    /// Shapes of a credential written out (case-insensitive): a URL with a user and password,
+    /// an AWS access key id, and an assignment to a name ending in KEY, TOKEN, SECRET,
+    /// PASSWORD or PASSWD.
+    static let secretPatterns: [NSRegularExpression] = [
+        #"[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]*@"#,
+        #"akia[0-9a-z]{16}"#,
+        #"(key|token|secret|password|passwd)["']?\s*="#,
+    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
     /// Whether the decision's command must never leave the machine for the supervisor: the
-    /// rules flagged it as a read of a sensitive path, or its text names a credential. Such a
-    /// decision is described by its tool and headline only.
+    /// rules flagged it as a read of a sensitive path, or its text, with control and hidden
+    /// characters removed, names a credential. Such a decision is described by its tool and
+    /// its project only (`shownHeadline`).
     public static func isSecretRelated(_ record: DecisionRecord) -> Bool {
         if record.ruleReason == sensitiveRuleReason { return true }
-        let text = (record.toolName + "\n" + record.headline + "\n" + record.detail).lowercased()
-        return secretMarkers.contains { text.contains($0) }
+        let text = visible(record.toolName + "\n" + record.headline + "\n" + record.detail)
+        let lowered = text.lowercased()
+        if secretMarkers.contains(where: { lowered.contains($0) }) { return true }
+        let range = NSRange(text.startIndex..., in: text)
+        return secretPatterns.contains { $0.firstMatch(in: text, range: range) != nil }
+    }
+
+    /// `text` without control or format scalars (zero-width, bidi), newlines kept.
+    static func visible(_ text: String) -> String {
+        var output = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars where scalar == "\n" || !hiddenCategories.contains(scalar.properties.generalCategory) {
+            output.append(scalar)
+        }
+        return String(output)
+    }
+
+    private static let hiddenCategories: Set<Unicode.GeneralCategory> = [.control, .format]
+
+    /// The headline the supervisor may see. The host's headline carries the tool's input
+    /// ("<project> · Bash: <command>"), so a decision that touches secrets gets
+    /// "<project> · <tool>" instead (the tool alone when its session is not listed), like the
+    /// phone push.
+    public static func shownHeadline(_ record: DecisionRecord, sessions: [SessionInfo]) -> String {
+        guard isSecretRelated(record) else { return record.headline }
+        let project = sessions.first { $0.id == record.sessionId }.map { URL(fileURLWithPath: $0.projectPath).lastPathComponent }
+        return (project.map { $0 + " · " } ?? "") + record.toolName
     }
 }
 

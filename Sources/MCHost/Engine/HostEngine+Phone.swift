@@ -79,7 +79,7 @@ extension HostEngine {
     func decideFromPhone(id: UUID, verdict: Verdict, commandHash: String) -> PhoneApprovals.Outcome {
         guard let record = pendingDecision(id) else { return .notPending }
         guard record.toolName != QuestionLimits.toolName else { return .notApprovable }
-        guard PhoneToken.commandHash(of: record.detail) == commandHash else { return .commandChanged }
+        guard PhoneToken.commandHash(of: record.detail, notes: record.notes) == commandHash else { return .commandChanged }
         guard verdict == .deny || (hooksInProject.contains(id) && PhoneScope.mayApprove(record)) else {
             return .notApprovable
         }
