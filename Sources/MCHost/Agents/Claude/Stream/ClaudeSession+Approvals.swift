@@ -63,6 +63,8 @@ extension ClaudeSession {
     static let alreadyAnswered = "already answered"
     /// An answer to the request was written and may have landed: only that answer goes again.
     static let answerPending = "answer pending"
+    /// The id is open, but for another request than the one the answer was made for.
+    static let requestChanged = "request changed"
     /// Answered requests that are remembered, and refusals one fold may owe.
     static let maxClosedRequests = 1_024
     static let maxOwedRefusals = 128
@@ -91,13 +93,15 @@ extension ClaudeSession {
     /// - past the mapper's bound on open requests, the new one is denied.
     func asked(_ id: String, _ request: ClaudeControlRequest, digest: String, at now: Date) {
         let events = mapper.map(.controlRequest(id: id, request), at: now)
-        if case .approval(let shown)? = events.first {
+        if case .approval(let mapped)? = events.first {
+            // Shown with the digest of its line: an answer names the request it was made for.
+            let shown = mapped.with(digest: digest)
             open[id] = OpenRequest(shown: shown, suggestions: Self.suggestions(of: request), digest: digest)
             // The CLI uses the id again: this request has no answer yet.
             closed.remove(id)
             pendingAnswers[id] = nil
             place(id)
-            return emit(events)
+            return emit([.approval(shown)] + events.dropFirst())
         }
         count("refused-request")
         open[id] = nil
@@ -214,11 +218,16 @@ extension ClaudeSession {
     /// other reason (never sent, withdrawn by the CLI) throws `refused("unknown request")`.
     /// After an answer whose write may have landed (`timedOut("write")`, or `notRunning`
     /// under a broker), another answer to that request throws `refused("answer pending")`.
-    public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
+    ///
+    /// With a `digest`, the open request must be the one shown with it. The CLI may have
+    /// withdrawn that one and sent another under the same id: that one is refused
+    /// (`refused("request changed")`), stays open, and nothing is written.
+    public func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
         try requireRunning()
         guard let request = open[id.raw], mapper.openApprovals.contains(id.raw), !answering.contains(id.raw) else {
             throw .refused(closed.contains(id.raw) ? Self.alreadyAnswered : Self.unknownRequest)
         }
+        if let digest, digest != request.digest { throw .refused(Self.requestChanged) }
         let reply = try Self.reply(to: request, id: id.raw, with: answer)
         // An answer that was written and may have landed stands until it is known not to
         // have: only the same answer goes again (under the same write id), so the process
@@ -250,7 +259,7 @@ extension ClaudeSession {
         do {
             _ = try await control(.setPermissionMode(ClaudeLaunch.modeValue(mode)))
         } catch {
-            note("mode switch failed: \(Self.code(of: error))")
+            note("mode switch failed: \(error.logWord)")
             emit([.notice(.warning(Self.modeSwitchWarning))])
         }
     }

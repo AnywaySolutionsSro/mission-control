@@ -16,7 +16,6 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `pending` | `PendingApprovals`: the requests live agents wait on |
 | `limits` | Each agent's subscription windows as a session last reported them |
 | `drive` | `DriveState`: launches under way, each session's `LiveTimeline`, pending flushes, restrictions |
-| `waiters` | `DecisionWaiters`: hook connections waiting on pending decisions |
 | `subscribers`, `lastSeq` | The event stream |
 | `remoteSubscribers` | Subscribers that came through `mc-relay` |
 | `config` | The `HostConfig` in use |
@@ -26,7 +25,6 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `presence` | `PresenceGate` |
 | `newDevices` | `NewDeviceLimiter` |
 | `pushGate` | Coalesces phone pushes that are not approvals |
-| `hooksInProject` | Pending decisions whose hook ran inside the session's checkout |
 | `housekeeping`, `lifecycleRuntime` | State of those features |
 
 The engine also holds the services it delegates to. Each is its own actor or value: `timeline` (`TimelineService`), `supervisor` (`SupervisorService`), `lifecycle` (`AgentLifecycle`), `git` (`GitService`), `review` (`ChangeReview`), `artifacts` (`ArtifactService`), `attachments` (`AttachmentService`), `dialogs` (`DialogWatcher`), `notifier` (`NtfyNotifier`), `phone` (`PhoneApprovals`) and `logos` (`ProjectLogoStore`).
@@ -37,7 +35,6 @@ The engine also holds the services it delegates to. Each is its own actor or val
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `defaultGracePeriod` | 10 s | How long a decision waits for its hook to come back |
 | `defaultEventsKept` | 10 000 | Events kept in the log |
 | `maxSnapshotPending` | 200 | Pending decisions in a snapshot |
 | `maxSnapshotResolved` | 50 | Resolved decisions in a snapshot |
@@ -61,7 +58,7 @@ Four things call into the engine.
 | `ControlServer` | `subscribe(from:remote:)` | A client's event stream, a snapshot first |
 | `ControlServer` | `handle(_:client:)` | Every other `ClientMessage`. Returns the replies for that client |
 | A session's pump (`HostEngine+Drive.swift`) | `handle(_:from:)` | One `AgentEvent` of a session's driver |
-| (none in the app; tests only) | `handleHook(_:)` | One `HookEnvelope`. Returns the `HookReply`. `HostRuntime` no longer starts a `HookIntake` |
+| (none in the app; tests only) | `handleHook(_:)` | One `HookEnvelope` of what is left of the terminal engine. The reply never carries a verdict. `HostRuntime` no longer starts a `HookIntake` |
 | `HostRuntime` | `start(after:)`, `maintain()`, `reconfigure(_:notifier:)`, `setPhone(_:)` | Lifecycle of the host itself |
 
 `handle` checks presence first (`presenceRefusal`), then switches over the message. `Sources/MCHost/Engine/HostEngine+Messages.swift` holds that one `switch`. It is the index of what each message does.
@@ -109,8 +106,9 @@ A session name is checked by `SessionTitle.check`: at most 60 characters, no con
 
 | File | Responsibility |
 |---|---|
-| `Engine/HostEngine+Hooks.swift` | `handleHook`, `permission`, waiting, the grace period, pushes |
-| `Engine/HostEngine+Questions.swift` | `AskUserQuestion`: `ask`, `answerQuestion`, `decideChecked` |
+| `Engine/HostEngine+Approvals.swift` | An agent's request to a rule's answer or a pending decision (`approvalArrived`), denials of what cannot be held or recorded, and notices in the conversation (`note`) |
+| `Engine/HostEngine+Deciding.swift` | `decide`, `answerQuestion`, delivery, expiry, `interruptTurn`; what a client that does not draw notes may approve (`notesRefusal`) |
+| `Engine/HostEngine+Notify.swift` | Phone pushes that carry no buttons (`notify`, `notifyAlways`) |
 | `Engine/HostEngine+Trust.swift` | Trust questions and `answerTrustPrompt` |
 | `Engine/HostEngine+Presence.swift` | Which messages need a presence proof |
 | `Engine/HostEngine+Phone.swift` | When the phone is asked, and `decideFromPhone` |
@@ -125,7 +123,7 @@ These files are left from the engine that ran sessions as terminal UIs in tmux. 
 
 | File | Responsibility |
 |---|---|
-| `Engine/HostEngine+CodexHook.swift` | Starting Codex sessions and the hooks only they report |
+| `Engine/HostEngine+CodexHook.swift` | `handleHook` (what is left of the hook intake: no verdicts), and the hooks only Codex sessions report |
 | `Engine/HostEngine+Dialogs.swift` | Looking at panes for dialogs no hook covers |
 | `Engine/HostEngine+StatusLine.swift` | Claude Code's status line |
 

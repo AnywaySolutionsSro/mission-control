@@ -42,7 +42,7 @@ extension HostEngine {
         let pending = Array(try store.pendingDecisions().prefix(Self.maxSnapshotPending))
         // "Decided for you" shows no detail, so resolved records travel without it: their
         // details must never push pending ones over the line cap (which would shorten them).
-        let resolved = try store.recentResolved(limit: Self.maxSnapshotResolved).map { $0.withDetail("") }
+        let resolved = try store.recentResolved(limit: Self.maxSnapshotResolved).map { $0.summarized() }
         let event = HostEvent.snapshot(sessions: try store.sessions().map(flagged), pending: pending, resolved: resolved)
         let now = clock()
         if let last = lastSnapshotAt, now.timeIntervalSince(last) < Self.snapshotInterval {

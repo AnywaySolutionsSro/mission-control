@@ -429,7 +429,7 @@ struct ClaudeSessionTests {
         let codes = [
             AgentFailure.notRunning, .launchFailed("secret"), .handshakeFailed("step"), .timedOut("secret"), .refused("code"),
             .unsupported("secret"), .apiKeyInUse, .versionUnsupported(found: "secret", supported: "secret"),
-        ].map(ClaudeSession.code)
+        ].map(\.logWord)
         #expect(codes == [
             "not running", "launch failed", "step", "timed out", "code", "unsupported", "api key in use", "version unsupported",
         ])

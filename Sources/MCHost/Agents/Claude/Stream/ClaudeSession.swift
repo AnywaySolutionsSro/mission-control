@@ -384,7 +384,7 @@ public actor ClaudeSession: AgentSession {
     /// Stops the session for good: `reason` is what every waiting and later call throws.
     private func fail(_ reason: AgentFailure) {
         failure = reason
-        note("stopped: \(Self.code(of: reason))")
+        note("stopped: \(reason.logWord)")
         correlator.failAll(reason)
         // A fold stops nothing itself: whoever folds ends the session when the fold throws.
         if !restoring { Task { await self.halt(interruptFirst: false, grace: .zero) } }
@@ -508,20 +508,6 @@ public actor ClaudeSession: AgentSession {
 
     func note(_ text: String) {
         log("claude session \(spec.sessionId): \(text)")
-    }
-
-    /// A failure as a word for the log: never the text it carries.
-    static func code(of failure: AgentFailure) -> String {
-        switch failure {
-        case .notRunning: "not running"
-        case .launchFailed: "launch failed"
-        case .handshakeFailed(let step): step
-        case .timedOut: "timed out"
-        case .refused(let code): code
-        case .unsupported: "unsupported"
-        case .apiKeyInUse: "api key in use"
-        case .versionUnsupported: "version unsupported"
-        }
     }
 
     static func seconds(_ duration: Duration) -> TimeInterval {

@@ -20,6 +20,7 @@ extension ClaudeEventMapper {
         let readable: Bool
         var toolUseId: String?
         var offersSessionScope = false
+        var sessionRule: String?
         var alwaysEscalate = false
     }
 
@@ -39,7 +40,8 @@ extension ClaudeEventMapper {
             id: AgentRequestID(raw: id), kind: asked.kind, toolUseId: asked.toolUseId, cwd: lastCwd,
             offersSessionScope: asked.readable && asked.offersSessionScope && !asked.alwaysEscalate,
             alwaysEscalate: asked.alwaysEscalate,
-            readable: asked.readable))]
+            readable: asked.readable,
+            sessionRule: asked.readable && asked.offersSessionScope && !asked.alwaysEscalate ? asked.sessionRule : nil))]
     }
 
     /// The CLI withdrew a request (an interrupt does this). Only an open one is withdrawn.
@@ -60,23 +62,31 @@ extension ClaudeEventMapper {
         switch tool.toolName {
         case QuestionLimits.toolName:
             let prompt = QuestionPrompt.parse(toolInput: tool.input)
-            return Asked(kind: .question(prompt, raw: tool.input), readable: prompt != nil, toolUseId: tool.toolUseId)
+            // Text that hides something would be shown cleaned: less than the CLI asked.
+            return Asked(
+                kind: .question(prompt, raw: tool.input), readable: prompt != nil && !ApprovalBroker.hidesText(tool.input),
+                toolUseId: tool.toolUseId)
         case planTool:
             let raw = tool.input["plan"]?.stringValue ?? ""
             let text = TextSanitizer.multiline(raw, maxBytes: maxPlanBytes)
             // A member the card does not show (`allowedPrompts`, anything new) makes the plan
             // deny-only. `planFilePath` is the CLI's own note of where it saved the plan: it
             // is tolerated, and never sent back.
+            // A plan that hides text (an escape sequence takes what it carries with it when
+            // the plan is cleaned) would be shown as less than it says: deny-only too.
             let shown = hasOnly(planMembers, tool.input) && !text.isEmpty && raw.utf8.count <= maxPlanBytes
+                && !ApprovalBroker.hidesText(raw)
             return Asked(kind: .plan(text: text, raw: tool.input), readable: shown, toolUseId: tool.toolUseId)
         default:
             // A name that had to be cleaned could read as another tool's: deny only. So is an
             // input with a member the card does not show: an allow sends the input back whole.
             let name = ClaudeToolSummary.displayName(tool.toolName)
+            // The session is offered only when what it adds can be said exactly.
+            let rule = ClaudeOutbound.sessionRule(tool.suggestions)
             return Asked(
                 kind: .tool(name: name, input: tool.input),
                 readable: name == tool.toolName && Headline.showsWholeInput(toolName: name, input: tool.input),
-                toolUseId: tool.toolUseId, offersSessionScope: tool.suggestions.contains(where: ClaudeOutbound.isEchoable),
+                toolUseId: tool.toolUseId, offersSessionScope: rule != nil, sessionRule: rule,
                 alwaysEscalate: Headline.disablesSandbox(toolName: name, input: tool.input))
         }
     }
@@ -116,6 +126,6 @@ extension ClaudeEventMapper {
         let whole = form.map { FormSchema.isShownInFull($0) && FormSchema.carries($0, message: raw, url: $0.url) } ?? false
         return Asked(
             kind: .elicitation(server: server, message: raw, form: form, url: form?.url),
-            readable: whole && named == elicitation.serverName)
+            readable: whole && named == elicitation.serverName && !ApprovalBroker.hidesText(raw))
     }
 }
