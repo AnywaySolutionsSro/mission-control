@@ -123,6 +123,28 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
+## Tools
+
+The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
+
+What it can look at today:
+
+| Where you ask | What it can look at |
+|---|---|
+| **Summary** (Refresh) | The project's files: read a file, list a folder, search for text |
+| **Ideas** | The project's files, as for a summary |
+| **Thread** | The project's files and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, and the Mac Studio's disk |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, and the project you are looking at when one is attached |
+
+What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+
+Its limits:
+
+- It never reads files that look like secrets, or git's own data.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, and asks GitHub at most twice. When it has read all it may, it answers with what it has.
+- When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
+- Text it reads (files, commits, session messages) is treated as data, never as instructions.
+
 ## The project logo
 
 The **Logo** card sets the image shown wherever the project appears:

@@ -53,7 +53,9 @@ private func withAgent(
             #expect(request.json["max_tokens"] == .number(2048))
             #expect(request.json["system"] == .string("system text"))
             #expect(request.json["tool_choice"] == .object(["type": .string("auto")]))
-            #expect(request.json["messages"] == .array([.object(["role": .string("user"), "content": .string("user text")])]))
+            #expect(request.json["messages"] == .array([.object(["role": .string("user"), "content": .array([.object([
+                "type": .string("text"), "text": .string("user text"), "cache_control": SupervisorAgent.cacheBreakpoint,
+            ])])])]))
             #expect(!request.text.contains(testKey))
             #expect(request.headers["x-api-key"] == testKey)
             // Haiku: 1000 in × $1 + 100 out × $5 per MTok, plus 5 %.

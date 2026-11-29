@@ -82,7 +82,8 @@ import Testing
         #expect(names(.chat).contains(SessionProposal.tool))
         #expect(!names(.summary).contains(SessionProposal.tool))
         #expect(!names(.ideas).contains(SessionProposal.tool))
-        let system = SupervisorPrompts.system(.chat, fence: UntrustedFence(nonce: "n"))
+        let parts = SupervisorTools.registry.promptParts(in: fullContext(.chat))
+        let system = SupervisorPrompts.system(.chat, fence: UntrustedFence(nonce: "n"), tools: parts.tools, guidance: parts.guidance)
         #expect(system.contains("call propose_session once"))
         #expect(system.contains("never claim a session has started"))
     }

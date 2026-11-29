@@ -23,8 +23,8 @@ import Testing
     }
 
     func call(_ name: String, _ input: JSONValue = .object([:]), _ context: ToolContext) async -> ToolOutcome {
-        var remaining = SupervisorTools.maxRunBytes
-        return await Self.registry.call(name, input: input, context: context, remaining: &remaining)
+        var allowance = RunAllowance(kind: .chat)
+        return await Self.registry.call(name, input: input, context: context, allowance: &allowance)
     }
 
     func text(_ outcome: ToolOutcome) -> String {
@@ -89,8 +89,8 @@ import Testing
         #expect(await call("search", .object(["pattern": .string("x")]), ToolContext(kind: .chat))
             == .refused("unknown tool or missing arguments"))
         #expect(await call("list_sessions", .object([:]), ToolContext(kind: .summary)) == .refused("unknown tool or missing arguments"))
-        var remaining = 0
-        #expect(await Self.registry.call("list_projects", input: .null, context: ToolContext(), remaining: &remaining)
+        var allowance = RunAllowance(bytes: 0)
+        #expect(await Self.registry.call("list_projects", input: .null, context: ToolContext(), allowance: &allowance)
             == .refused("refused: this run has read all it may"))
     }
 
@@ -261,12 +261,12 @@ import Testing
         let context = ToolContext(
             kind: .chat, files: ProjectFiles(root: project.root), projectPath: "/p/demo", allowsProposals: true,
             sessions: [Self.session("s-1")])
-        var remaining = 0
+        var allowance = RunAllowance(bytes: 0)
         let input: JSONValue = .object(["sessionId": .string("s-1"), "text": .string("Carry on.")])
-        #expect(await Self.registry.call("propose_session_reply", input: input, context: context, remaining: &remaining)
+        #expect(await Self.registry.call("propose_session_reply", input: input, context: context, allowance: &allowance)
             == .proposal(.replyToSession(sessionId: "s-1", text: "Carry on.")))
-        #expect(remaining == 0)
-        #expect(await Self.registry.call("propose_session", input: .object([:]), context: context, remaining: &remaining)
+        #expect(allowance.bytes == 0)
+        #expect(await Self.registry.call("propose_session", input: .object([:]), context: context, allowance: &allowance)
             == .refused("refused: give an ideaId or a prompt"))
     }
 }
