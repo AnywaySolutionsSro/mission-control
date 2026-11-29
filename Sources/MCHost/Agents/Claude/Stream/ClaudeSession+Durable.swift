@@ -189,10 +189,11 @@ extension ClaudeSession {
         guard let durable else { return }
         let atRest = mayCheckpoint
         guard atRest || journalIsFull || !unplaced.isEmpty || !liveGaps.isEmpty else { return }
-        let mark = emitted, asked = unplaced
-        unplaced = []
+        let mark = emitted
+        // Only this task adds to `unplaced`, so it is the same after the wait.
         let seq = await durable.position()
-        for id in asked { places[id] = seq }
+        for id in unplaced { places[id] = seq }
+        unplaced = []
         if atRest { rest = RestPoint(seq: seq, emitted: mark) }
         if liveGaps.contains(where: { $0.upperBound <= seq }) {
             liveGaps.removeAll { $0.upperBound <= seq }
@@ -225,9 +226,15 @@ extension ClaudeSession {
 
     /// The broker's journal is full, and it reads the process no more until it is cut.
     /// 1. The last place of rest, when that is new: nothing a restore needs is before it.
-    /// 2. Then where the reader is (`seq`, or the transport's position), in the middle of
-    ///    a turn, but never at or past a request that still needs its answer: an open one,
-    ///    or one that is owed a refusal. Cut there, a restore could not show or refuse it.
+    /// 2. Then behind the reader, in the middle of a turn: at the line the reading task
+    ///    just handled (`seq`), or for any other caller one before the transport's position.
+    ///    Never at or past a request that still needs its answer: an open one, or one that
+    ///    is owed a refusal. Cut there, a restore could not show or refuse it.
+    ///
+    /// It runs when the broker says "full", after every handled line while that holds, and
+    /// after a request got its answer (an answer, a written refusal; a withdrawal is a
+    /// line), so a process the full journal paused is not left paused behind a request
+    /// that has since closed.
     /// A restore from a journal cut inside a turn does not show all of that turn: the first
     /// such cut tells the user (`journal-cut`). A cut at a place of rest tells nothing.
     func relieve(at seq: Int64?) async {
@@ -236,15 +243,18 @@ extension ClaudeSession {
             cutThrough = rest.seq
             await durable.checkpoint(through: rest.seq)
         }
-        let reader: Int64
+        // The reading task knows the line it handled (`seq`). Anybody else only knows what
+        // the reader has taken: its last line may still be in hand, a request among them
+        // whose place is not noted yet, so the cut stays one before it.
+        let limit: Int64
         if let seq {
-            reader = seq
+            limit = seq
         } else {
-            reader = await durable.position()
+            limit = await durable.position() - 1
         }
         // Places of requests that got their answer meanwhile no longer hold the cut.
         places = places.filter { open[$0.key] != nil || pendingRefusals.contains($0.key) }
-        let target = min(reader, (places.values.min() ?? .max) - 1)
+        let target = min(limit, (places.values.min() ?? .max) - 1)
         guard target > cutThrough else { return }
         cutThrough = target
         if !toldCut {

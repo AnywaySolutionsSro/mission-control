@@ -30,6 +30,8 @@ final class DurableDouble: DurableTransport, @unchecked Sendable {
     private var holdsWrites = false
     private var heldWrites: [CheckedContinuation<Void, Never>] = []
     private var answersStop = true
+    private var holdsPosition = false
+    private var heldPositions: [CheckedContinuation<Void, Never>] = []
 
     init(_ past: TransportReplay?, held: Bool = false) {
         inner = ReplayedTransport(past, held: held)
@@ -58,6 +60,19 @@ final class DurableDouble: DurableTransport, @unchecked Sendable {
     /// A stop that gets no exit: the stream just ends.
     func ignoreStops() { lock.withLock { answersStop = false } }
     func holdWrites() { lock.withLock { holdsWrites = true } }
+    /// `position()` does not answer until `releasePositions()`.
+    func holdPositions() { lock.withLock { holdsPosition = true } }
+    var heldPositionCount: Int { lock.withLock { heldPositions.count } }
+
+    /// Answers the calls that wait, the one that came last first.
+    func releasePositions() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            holdsPosition = false
+            defer { heldPositions = [] }
+            return heldPositions
+        }
+        for waiter in waiting.reversed() { waiter.resume() }
+    }
 
     func releaseWrites() {
         let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
@@ -80,7 +95,16 @@ final class DurableDouble: DurableTransport, @unchecked Sendable {
     func replay() async -> TransportReplay? { await inner.replay() }
     func closeInput() async {}
     func identity() async -> ProcessIdentity? { nil }
-    func position() async -> Int64 { lock.withLock { place } }
+    func position() async -> Int64 {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let waits = lock.withLock { () -> Bool in
+                if holdsPosition { heldPositions.append(waiter) }
+                return holdsPosition
+            }
+            if !waits { waiter.resume() }
+        }
+        return lock.withLock { place }
+    }
     func failure() async -> BrokerFailure? { lock.withLock { broken } }
     func pin(through seq: Int64) async { lock.withLock { pinned.append(seq) } }
     func checkpoint(through seq: Int64) async { lock.withLock { cut.append(seq) } }

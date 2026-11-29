@@ -15,4 +15,9 @@ public protocol DurableSession: AgentSession {
     /// no broker. After the events ended without `exited`, the host reads this, scans, and
     /// reaps the agent by identity before it starts anything for the session.
     func brokerFailure() async -> BrokerFailure?
+    /// The requests that wait for an answer, oldest first.
+    var openRequests: [AgentRequestID] { get async }
+    /// The requests that have their answer, oldest first: answered by this session, or by an
+    /// earlier host according to the journal. The host settles its stored decisions with it.
+    var answeredRequests: [AgentRequestID] { get async }
 }

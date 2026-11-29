@@ -152,7 +152,8 @@ struct ClaudeDurableJournalTests {
         _ = await H.events(session, until: H.isTurnStart)
         transport.move(to: 900)
         transport.degrade.yield(.journalFull)
-        await H.eventually("the cuts") { transport.checkpoints == [2, 900] }
+        // Outside the reading task the reader's last line may still be in hand: one before it.
+        await H.eventually("the cuts") { transport.checkpoints == [2, 899] }
         #expect(transport.pins == [2])
         await session.detach()
         #expect(H.warnings(await H.allEvents(session)) == ["journal-cut"])
@@ -164,9 +165,9 @@ struct ClaudeDurableJournalTests {
         try await session.start()
         transport.move(to: 20)
         transport.degrade.yield(.journalFull)
-        await H.eventually("the first cut") { transport.checkpoints == [20] }
+        await H.eventually("the first cut") { transport.checkpoints == [19] }
         await D.step(session, transport, to: 21)
-        #expect(transport.checkpoints == [20, 21])
+        #expect(transport.checkpoints == [19, 21])
         await session.detach()
     }
 
@@ -174,19 +175,41 @@ struct ClaudeDurableJournalTests {
         let (session, transport) = D.make(replay: replay(turn))
         try await session.start()
         transport.degrade.yield(.journalFull)
-        await H.eventually("the first cut") { transport.checkpoints == [4] }
+        await H.eventually("the first cut") { transport.checkpoints == [3] }
         // The process asks at record 10, and writes on.
         transport.move(to: 10)
         transport.send(R.request("f1"))
         _ = await H.events(session, until: H.isApproval)
-        await H.eventually("the cut before the request") { transport.checkpoints == [4, 9] }
+        await H.eventually("the cut before the request") { transport.checkpoints == [3, 9] }
         await D.step(session, transport, to: 30)
         await D.step(session, transport, to: 31)
-        #expect(transport.checkpoints == [4, 9])
-        // Answered: nothing holds the cut any more.
+        #expect(transport.checkpoints == [3, 9])
+        // Answered: nothing holds the cut any more, and it is made at once. A process the
+        // full journal paused writes no line that would bring it about.
         try await session.answer(f1, with: .deny(message: nil))
+        #expect(transport.checkpoints == [3, 9, 30])
         await D.step(session, transport, to: 32)
-        #expect(transport.checkpoints == [4, 9, 32])
+        #expect(transport.checkpoints == [3, 9, 30, 32])
+        await session.detach()
+    }
+
+    @Test func aFullJournalThatComesWhileARequestIsBeingPlacedIsCutBeforeIt() async throws {
+        let (session, transport) = D.make(replay: replay(turn))
+        try await session.start()
+        // The request's line (record 10) is handled, and the session asks where the reader is.
+        transport.holdPositions()
+        transport.move(to: 10)
+        transport.send(R.request("f1"))
+        await H.eventually("the place is asked for") { transport.heldPositionCount == 1 }
+        // Before the answer, the broker says its journal is full, and the cut asks too.
+        transport.degrade.yield(.journalFull)
+        await H.eventually("the cut asks for the reader") { transport.heldPositionCount == 2 }
+        transport.releasePositions()
+        // Whichever is answered first: the cut stays before the request's own line.
+        await H.eventually("the cut") { !transport.checkpoints.isEmpty }
+        await D.step(session, transport, to: 12)
+        #expect(transport.checkpoints == [9])
+        #expect(await session.places["f1"] == 10)
         await session.detach()
     }
 
@@ -200,10 +223,24 @@ struct ClaudeDurableJournalTests {
         transport.move(to: 20)
         transport.degrade.yield(.journalFull)
         await H.eventually("the cut before the request") { transport.checkpoints == [9] }
+        // The refusal is written: the cut goes on without a further line.
         transport.releaseWrites()
-        await H.eventually("the refusal") { transport.written.count == 1 }
+        await H.eventually("the cut after the refusal") { transport.checkpoints == [9, 19] }
         await D.step(session, transport, to: 21)
-        #expect(transport.checkpoints == [9, 21])
+        #expect(transport.checkpoints == [9, 19, 21])
+        await session.detach()
+    }
+
+    @Test func aWithdrawnRequestNoLongerHoldsTheCut() async throws {
+        let (session, transport) = D.make(replay: "claude/journal-open-approval")
+        try await session.start()
+        transport.move(to: 40)
+        transport.degrade.yield(.journalFull)
+        await H.eventually("the cut before the request") { transport.checkpoints == [5] }
+        // The CLI takes its request back: that line is handled, and the cut goes on behind it.
+        transport.move(to: 41)
+        transport.send(#"{"type":"control_cancel_request","request_id":"f1"}"#)
+        await H.eventually("the cut after the withdrawal") { transport.checkpoints == [5, 41] }
         await session.detach()
     }
 

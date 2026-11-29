@@ -789,6 +789,11 @@ request).
 - `answeredRequests` lists the ids that have their answer, by this session or in the
   journal: the most recent 1 024. An engine that restored a session resolves its stored
   decisions with it.
+- **For the engine (I6): both refusals mean "closed".** After a cut, the records of a
+  request that was answered before it are gone, and a later host no longer knows the id:
+  `answer` then throws `refused("unknown request")`, where a host that still has the
+  records throws `refused("already answered")`. Neither wrote anything, and in both cases
+  the stored decision is settled: the request is not open and must not be shown again.
 - `answer` for an id that has its answer throws `refused("already answered")` and writes
   nothing. For an id that was never asked or was withdrawn it throws
   `refused("unknown request")`. When the CLI uses an answered id for a new request, that
@@ -976,11 +981,15 @@ a process cannot outlive the host.
 - **A full journal is a state, not an event.** The session listens to `degradation`.
   `journalFull` holds until the broker says otherwise: a recovery, or the nil every welcome
   begins with. While it holds, the broker reads the process no more until the journal is
-  cut, so the session cuts at once and again after every line it handles
-  (`relieve`):
+  cut, so the session cuts at once, again after every line it handles, and again when a
+  request got its answer (an answer, a written refusal, a withdrawal), so a paused process
+  is not left paused behind a request that has since closed (`relieve`):
   1. at the last place of rest, when that is new;
-  2. then where the reader is, in the middle of a turn, but never at or past a request
-     that still needs its answer: an open one, or one that is owed a refusal.
+  2. then behind the reader, in the middle of a turn, but never at or past a request
+     that still needs its answer: an open one, or one that is owed a refusal. The reading
+     task cuts at the line it just handled. Any other caller cuts one before the
+     transport's `position()`: the reader's last line may still be in hand, and may be a
+     request whose place is not noted yet.
   A reader that lags is cut only as far as it read. A cut inside a turn means a restore
   would not show all of that turn: the first such cut emits
   `notice(.warning("journal-cut"))`. A cut at a place of rest tells nothing. Other
@@ -991,7 +1000,8 @@ a process cannot outlive the host.
   belongs to none until the next `message_start`, and `history-incomplete` is not raised.
 
 **`DurableSession`** (`Sources/MCHost/Drive/DurableSession.swift`) is how a host reaches
-`detach()`, `checkpoint()` and `brokerFailure()` without knowing the driver.
+`detach()`, `checkpoint()`, `brokerFailure()`, `openRequests` and `answeredRequests`
+without knowing the driver.
 `ClaudeSession` conforms. With no broker they are `stop()`, false and nil.
 
 ### Stop

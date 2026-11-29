@@ -177,6 +177,7 @@ extension ClaudeSession {
             }
             pendingRefusals.remove(next.id)
             places[next.id] = nil
+            await relieve(at: nil)
         }
         isRefusing = false
     }
@@ -197,14 +198,14 @@ extension ClaudeSession {
     // MARK: Answers
 
     /// The requests that wait for an answer, oldest first.
-    var openRequests: [AgentRequestID] {
+    public var openRequests: [AgentRequestID] {
         mapper.openApprovals.map { AgentRequestID(raw: $0) }
     }
 
     /// The requests that have their answer, oldest first, the most recent
     /// `maxClosedRequests`: answered by this session, or by an earlier host according to the
     /// journal. An engine that restored a session resolves its own records with these.
-    var answeredRequests: [AgentRequestID] {
+    public var answeredRequests: [AgentRequestID] {
         closed.all.map { AgentRequestID(raw: $0) }
     }
 
@@ -238,6 +239,8 @@ extension ClaudeSession {
         places[id.raw] = nil
         mapper.resolved(id)
         closed.insert(id.raw)
+        // A full journal that this request held is cut on.
+        await relieve(at: nil)
         if let mode = reply.switchMode { await switchMode(to: mode) }
     }
 

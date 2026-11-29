@@ -382,6 +382,9 @@ struct ClaudeDurableTests {
         // The host is told why, so it scans and reaps by identity.
         let host: any DurableSession = session
         #expect(await host.brokerFailure() == .gone)
+        let open = await host.openRequests, answered = await host.answeredRequests
+        // Nothing was withdrawn: the request is still open in the process.
+        #expect(open == [f1] && answered.isEmpty)
         #expect(await session.stop() == ClaudeSession.lostExit)
     }
 
