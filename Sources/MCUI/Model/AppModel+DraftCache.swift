@@ -17,9 +17,9 @@ extension AppModel {
     /// The drafts to keep, as the cache holds them.
     public func cachedDrafts() -> [CachedDraft] {
         let listed = Set(sessions.map(\.id))
-        let ids = draftStore.sessionIds.filter(listed.contains).sorted { first, second in
-            (first == selection.sessionId ? 0 : 1, first) < (second == selection.sessionId ? 0 : 1, second)
-        }
+        let selected = selection.sessionId
+        let rank = { (id: String) in (id == selected ? 0 : 1, id) }
+        let ids = draftStore.sessionIds.filter(listed.contains).sorted { rank($0) < rank($1) }
         return ids.lazy.compactMap { id -> CachedDraft? in
             let draft = self.draftStore.draft(for: id)
             guard draft.text.utf8.count <= CachedDraft.maxTextBytes else { return nil }

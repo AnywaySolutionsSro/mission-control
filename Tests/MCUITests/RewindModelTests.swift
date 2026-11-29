@@ -292,6 +292,34 @@ struct RewindModelTests {
         #expect(model.rewind?.canConfirm == true)
     }
 
+    /// A session whose conversation is not held yet: no excerpt, and an empty baseline.
+    @Test func aRewindBeforeTheConversationIsHeldHasAnEmptyBaseline() throws {
+        let sent = sent
+        let model = AppModel(now: clock.date, clock: { [clock] in clock.date })
+        model.onSend = { sent.record($0) }
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        model.rewindFiles(to: "u-1", sessionId: Self.id)
+        let request = try #require(model.rewind)
+        #expect(request.excerpt.isEmpty)
+        #expect(request.baseline == RewindRequest.Baseline(status: .errored, lastItemId: nil, rowCount: 0))
+        #expect(commands == [.rewindFiles(itemId: "u-1", dryRun: true)])
+    }
+
+    /// The host's error for this session's dry run ends it; one for another session does not.
+    @Test func theHostsErrorForTheDryRunEndsIt() {
+        let model = makeModel()
+        model.rewindFiles(to: "u-a", sessionId: Self.id)
+        func failure(_ sessionId: String) -> ServerMessage {
+            .failure(HostError(.refused, message: "refused", subject: HostErrorSubject(
+                request: RequestName.runCommand, sessionId: sessionId, path: nil, itemId: "rewindFiles")))
+        }
+        model.apply(failure("s-7f3a"))
+        #expect(model.rewind?.isChecking == true)
+        model.apply(failure(Self.id))
+        #expect(model.rewind?.phase == .failed(AppModel.hostErrorMessage))
+    }
+
     /// An error names no request, so it settles no dry run: after an unrelated error, B is
     /// still refused while A is owed. Only A's preview, a dropped link or 120 s settle it.
     @Test func anUnrelatedErrorSettlesNoDryRun() {

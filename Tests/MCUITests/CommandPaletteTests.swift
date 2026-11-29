@@ -67,6 +67,8 @@ struct CommandPaletteTests {
         let rows = CommandPalette.rows(catalog: claude, agent: .claude, query: "", limit: 500)
         let sections = rows.map(\.section)
         #expect(sections == sections.sorted { CommandPalette.sectionOrder($0) < CommandPalette.sectionOrder($1) })
+        // A section this version does not name sorts after all of them.
+        #expect(CommandPalette.sectionOrder("Plugins") > CommandPalette.sectionOrder(CommandPalette.Section.agents))
         #expect(Set(sections) == [CommandPalette.Section.octopod, CommandPalette.Section.commands,
                                   CommandPalette.Section.skills, CommandPalette.Section.agents])
         #expect(row("superpowers:writing-plans").section == CommandPalette.Section.skills)

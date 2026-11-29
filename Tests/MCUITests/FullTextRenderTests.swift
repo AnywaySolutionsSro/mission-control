@@ -268,6 +268,17 @@ struct CardTextLayoutTests {
         #expect(!CardTextLayout.measure("abc", width: 1))
     }
 
+    /// A store made without its own measure lays text out for real, on the continuous clock.
+    @Test func aPlainStoreMeasuresForRealOnTheContinuousClock() {
+        let store = CardLayoutStore()
+        let before = ContinuousClock.now
+        #expect(store.now() >= before)
+        let glued = FullTextRenderTests.words.unicodeScalars.map { String($0) }.joined(separator: "\u{0CCD}")
+        // Either verdict but `.fits` for what cannot lay out; a slow machine may say `.tooSlow`.
+        #expect(store.measure(glued, CardTextLayout.minTextWidth) != .fits)
+        #expect(store.measure("Fix the typo.", CardTextLayout.minTextWidth) != .overflows)
+    }
+
     /// While the verdict is pending the card says so and allows nothing.
     @Test func aCardChecksBeforeItAllows() {
         let gate = FullTextGate("Fix the typo.", intact: true, layout: .pending)

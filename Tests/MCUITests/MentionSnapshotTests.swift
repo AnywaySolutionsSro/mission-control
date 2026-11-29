@@ -1,3 +1,4 @@
+import AppKit
 import MCProtocol
 import SwiftUI
 import Testing
@@ -40,6 +41,41 @@ struct MentionSnapshotTests {
     @Test func searchingAndNothingFound() {
         assertAppearances(of: canvas(picker("plan", files: nil), searching: true), size: CGSize(width: 560, height: 160), named: "mention-searching")
         assertAppearances(of: canvas(picker("zzz", files: [])), size: CGSize(width: 560, height: 120), named: "mention-empty")
+    }
+
+    /// VoiceOver hears the list open, each new highlight and a new note; a note that goes says nothing.
+    @Test func voiceOverHearsTheListTheHighlightAndTheNote() {
+        var heard: [String] = []
+        func view(_ picker: MentionPicker, searching: Bool) -> MentionPickerView {
+            MentionPickerView(picker: picker, isSearching: searching, onAccept: { _ in }, announce: { heard.append($0) })
+        }
+        let first = picker("host")
+        let host = NSHostingView(rootView: view(first, searching: false))
+        host.frame = CGRect(origin: .zero, size: Self.size)
+        host.layoutSubtreeIfNeeded()
+        #expect(heard == [MentionPickerView.openedAnnouncement(rows: first.rows.count)])
+        let moved = first.moving(by: 1)
+        host.rootView = view(moved, searching: false)
+        host.layoutSubtreeIfNeeded()
+        #expect(heard.last == MentionRowView.spoken(moved.rows[1]))
+        host.rootView = view(moved, searching: true)
+        host.layoutSubtreeIfNeeded()
+        #expect(heard.last == "Searching files…")
+        let count = heard.count
+        host.rootView = view(moved, searching: false)
+        host.layoutSubtreeIfNeeded()
+        #expect(heard.count == count)
+    }
+
+    /// A row accepted through the model's actions takes that row.
+    @Test func theModelsActionsAcceptTheRow() {
+        let model = MentionModelTests().makeModel(features: [.ping])
+        MentionModelTests().type("@pla", in: model)
+        let actions = MentionActions(model: model, sessionId: MentionModelTests.id)
+        #expect(actions.picker?.rows.map(\.name) == ["planner"])
+        actions.accept(0)
+        #expect(model.mentionPicker == nil)
+        #expect(model.composerMentions[MentionModelTests.id]?.map(\.name) == ["planner"])
     }
 
     /// The list grows upward from the composer's top edge.

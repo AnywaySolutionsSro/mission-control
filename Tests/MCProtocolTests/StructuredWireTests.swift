@@ -71,6 +71,16 @@ struct StructuredWireTests {
         #expect(try decode(SessionInfo.self, newer).drive == .structured)
     }
 
+    /// A known trust question decodes; an unknown or malformed one reads as none.
+    @Test func aSessionsTrustPromptDecodesOnlyWhenKnown() throws {
+        let base = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":0"#
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"folder"}"#).trustPrompt == .folder)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"hooks"}"#).trustPrompt == .hooks)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"network"}"#).trustPrompt == nil)
+        #expect(try decode(SessionInfo.self, base + #","trustPrompt":3}"#).trustPrompt == nil)
+        #expect(try decode(SessionInfo.self, base + "}").trustPrompt == nil)
+    }
+
     // MARK: Decisions, questions, forms
 
     @Test func anUnknownScopeIsTheNarrowestOne() throws {

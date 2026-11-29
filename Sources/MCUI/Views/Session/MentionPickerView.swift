@@ -48,6 +48,8 @@ struct MentionPickerView: View {
     let picker: MentionPicker
     var isSearching = false
     let onAccept: (Int) -> Void
+    /// Tells VoiceOver; tests listen instead.
+    var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
 
     static let width: CGFloat = 440
     static let rowHeight: CGFloat = 28
@@ -87,9 +89,9 @@ struct MentionPickerView: View {
             fill: Palette.surface, stroke: Palette.strokeStrong, floating: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Mentions")
-        .onAppear { announce(Self.openedAnnouncement(rows: picker.rows.count)) }
-        .onChange(of: picker.selection) { announce(highlighted) }
-        .onChange(of: note) { announce(note) }
+        .onAppear { say(Self.openedAnnouncement(rows: picker.rows.count)) }
+        .onChange(of: picker.selection) { say(highlighted) }
+        .onChange(of: note) { say(note) }
         // Opens and closes with the completion token; the rows take keys from its first frame.
         .arrives(.completionOpen)
     }
@@ -127,9 +129,9 @@ struct MentionPickerView: View {
         rows == 1 ? "1 mention" : "\(rows) mentions"
     }
 
-    private func announce(_ text: String?) {
+    private func say(_ text: String?) {
         guard let text else { return }
-        AccessibilityNotification.Announcement(text).post()
+        announce(text)
     }
 }
 
