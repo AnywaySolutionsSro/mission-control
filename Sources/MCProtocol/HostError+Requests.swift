@@ -87,6 +87,7 @@ public enum RequestName {
     public static let openSignInTerminal = "openSignInTerminal"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
     public static let runHookTest = "runHookTest"
+    public static let recordProposalControl = "recordProposalControl"
     public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"
     public static let addProjectSource = "addProjectSource"

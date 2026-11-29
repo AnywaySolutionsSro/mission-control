@@ -1,11 +1,12 @@
 import Foundation
 import MCCore
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
-/// A session control sent from its card is recorded by the host like a proposal start, so the
-/// card reads "Sent" on every client and after a relaunch.
+/// A session control card pressed on a client: the host claims the message once, across
+/// clients, and only the claim runs the control, as the control's own request.
 @Suite(.timeLimit(.minutes(1))) struct SessionControlRecordTests {
     static func control(_ id: UUID, path: String, role: ThreadMessage.Role = .supervisor) -> ThreadMessage {
         ThreadMessage(
@@ -13,7 +14,22 @@ import Testing
             action: .sessionControl(sessionId: "s-1", control: .interrupt, reason: "stuck"))
     }
 
-    @Test func aProjectThreadsControlIsRecordedOncePushedAndKept() async throws {
+    /// An engine with the service `h` as its supervisor, on a harness's fakes.
+    static func engine(_ h: ServiceHarness, _ harness: EngineHarness) -> HostEngine {
+        HostEngine(
+            store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
+            tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
+            notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
+            clock: { harness.clock.now }, supervisor: h.service, gitTools: .none, hookProcesses: FakeHookProcesses(),
+            git: .none(hostRoot: harness.paths.root), review: .none,
+            agentEnvironment: { ["PATH": "/usr/bin:/bin"] })
+    }
+
+    static let claimed = ClaimedControl(sessionId: "s-1", control: .interrupt)
+    static let already = Result<ClaimedControl, ToolRefusal>.failure(ToolRefusal(SupervisorService.alreadyControlled))
+    static let unknown = Result<ClaimedControl, ToolRefusal>.failure(ToolRefusal(SupervisorService.unknownControl))
+
+    @Test func aProjectThreadsControlIsClaimedOncePushedAndKept() async throws {
         try await withService { h in
             let ledger = SupervisorStore(store: h.store)
             let (sent, user, proposal) = (UUID(), UUID(), UUID())
@@ -23,7 +39,7 @@ import Testing
             let (recorder, _) = await h.open()
             defer { recorder.stop() }
 
-            #expect(await h.service.handle(.recordProposalControl(messageId: sent, projectPath: h.path), client: nil) == [])
+            #expect(await h.service.claimControl(sent, projectPath: h.path) == .success(Self.claimed))
             #expect(await recorder.waitFor { messages in
                 messages.contains { $0.threadValue?.id == sent && $0.threadValue?.started?.sessionId == "s-1" }
             })
@@ -31,40 +47,108 @@ import Testing
             let stored = try #require(try ledger.message(id: sent, projectPath: h.path)?.started)
             #expect(stored.sessionId == "s-1" && stored.dismissed == nil)
             // Once; a user's message, a session proposal, an unknown id and another thread are refused.
-            #expect(await h.service.recordControl(sent, projectPath: h.path) == [.error(SupervisorService.alreadyControlled)])
+            #expect(await h.service.claimControl(sent, projectPath: h.path) == Self.already)
             for id in [user, proposal, UUID()] {
-                #expect(await h.service.recordControl(id, projectPath: h.path) == [.error(SupervisorService.unknownControl)])
+                #expect(await h.service.claimControl(id, projectPath: h.path) == Self.unknown)
             }
-            #expect(await h.service.recordControl(sent, projectPath: "/elsewhere") == [.error(SupervisorService.unknownControl)])
-            #expect(await h.service.recordControl(sent, projectPath: ThreadMessage.globalThread)
-                == [.error(SupervisorService.unknownControl)])
+            for path in ["/elsewhere", ThreadMessage.globalThread] {
+                #expect(await h.service.claimControl(sent, projectPath: path) == Self.unknown)
+            }
+            // Given back, it can be claimed again, and clients see it unsent.
+            await h.service.releaseControl(sent, projectPath: h.path)
+            #expect(try ledger.message(id: sent, projectPath: h.path)?.started == nil)
+            #expect(await recorder.waitFor { messages in
+                messages.last { $0.threadValue?.id == sent }?.threadValue?.started == nil
+            })
+            #expect(await h.service.claimControl(sent, projectPath: h.path) == .success(Self.claimed))
         }
     }
 
-    @Test func thePanelsControlIsRecordedAndReadBack() async throws {
+    @Test func thePanelsControlIsClaimedAndReadBack() async throws {
         try await withService { h in
             let ledger = SupervisorStore(store: h.store)
             let id = UUID()
             try ledger.insertGlobal(Self.control(id, path: ThreadMessage.globalThread), context: nil, runId: nil)
             let (recorder, _) = await h.openGlobal()
             defer { recorder.stop() }
-            #expect(await h.service.recordControl(id, projectPath: ThreadMessage.globalThread) == [])
+            #expect(await h.service.claimControl(id, projectPath: ThreadMessage.globalThread) == .success(Self.claimed))
             #expect(await recorder.waitFor { messages in messages.contains { $0.threadValue?.id == id && $0.threadValue?.started != nil } })
             #expect(try await h.service.globalState().first { $0.id == id }?.started?.sessionId == "s-1")
-            #expect(await h.service.recordControl(id, projectPath: ThreadMessage.globalThread)
-                == [.error(SupervisorService.alreadyControlled)])
+            #expect(await h.service.claimControl(id, projectPath: ThreadMessage.globalThread) == Self.already)
         }
     }
 
-    @Test func aStoreFailureIsLogged() async throws {
+    @Test func storeFailuresAreLogged() async throws {
         try await withService { h in
             try h.store.rawDatabase.execute("DROP TABLE supervisor_messages")
-            #expect(await h.service.recordControl(UUID(), projectPath: h.path) == [.error("store failure")])
+            #expect(await h.service.claimControl(UUID(), projectPath: h.path) == .failure(ToolRefusal("store failure")))
             #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: recording a session control failed") })
+            try h.store.rawDatabase.execute("DROP TABLE supervisor_proposal_starts")
+            await h.service.releaseControl(UUID(), projectPath: h.path)
+            #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: releasing a session control failed") })
         }
     }
 
-    @Test func theEngineRoutesItAndItTravels() async throws {
+    @Test func eachControlIsItsOwnRequest() {
+        func request(_ control: SessionControl) -> ClientMessage { ClaimedControl(sessionId: "s", control: control).request }
+        #expect(request(.interrupt) == .interrupt(sessionId: "s"))
+        #expect(request(.compact(instructions: "k")) == .runCommand(sessionId: "s", command: .compact(instructions: "k")))
+        #expect(request(.setModel(model: "opus", effort: nil)) == .setSessionModel(sessionId: "s", model: "opus", effort: nil))
+        #expect(request(.stopTask(id: "t1")) == .runCommand(sessionId: "s", command: .stopTask(id: "t1")))
+        #expect(request(.resume) == .resumeSession(sessionId: "s"))
+    }
+
+    // MARK: Through the engine
+
+    /// Two clients press the same card at the same moment: exactly one control runs.
+    @Test func twoClientsPressingAtOnceRunTheControlOnce() async throws {
+        try await withService { h in
+            let harness = try EngineHarness()
+            defer { harness.cleanup() }
+            let engine = Self.engine(h, harness)
+            let id = UUID()
+            try SupervisorStore(store: h.store).insert(Self.control(id, path: h.path), runId: nil)
+            let runs = Mutex<[ClientMessage]>([])
+            let perform: @Sendable (ClientMessage) async -> [ServerMessage] = { request in
+                runs.withLock { $0.append(request) }
+                // Holds the first run open while the other client presses.
+                for _ in 0..<20 { await Task.yield() }
+                return []
+            }
+            let path = h.path
+            async let first = engine.runProposedControl(id, projectPath: path, client: ClientOutbox(), perform: perform)
+            async let second = engine.runProposedControl(id, projectPath: path, client: ClientOutbox(), perform: perform)
+            let replies = await [first, second]
+            #expect(runs.withLock { $0 } == [.interrupt(sessionId: "s-1")])
+            #expect(replies.filter { $0 == [.error(SupervisorService.alreadyControlled)] }.count == 1)
+            #expect(replies.filter(\.isEmpty).count == 1)
+        }
+    }
+
+    /// The claimed control goes through `handle`, with its checks; refused, the claim is given back.
+    @Test func aRefusedControlGivesItsClaimBack() async throws {
+        try await withService { h in
+            let harness = try EngineHarness()
+            defer { harness.cleanup() }
+            let engine = Self.engine(h, harness)
+            let ledger = SupervisorStore(store: h.store)
+            let id = UUID()
+            try ledger.insert(Self.control(id, path: h.path), runId: nil)
+            // No session s-1 on this engine: the interrupt is refused as a client's would be.
+            let replies = await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path), client: ClientOutbox())
+            #expect(replies == [.error(HostErrorText.unknownSession)])
+            #expect(try ledger.message(id: id, projectPath: h.path)?.started == nil)
+            // A claim the supervisor refuses runs nothing.
+            #expect(await engine.handle(.recordProposalControl(messageId: UUID(), projectPath: h.path))
+                == [.error(SupervisorService.unknownControl)])
+            let failure = ServerMessage.failure(HostError(.failed, message: "x"))
+            let failed = await engine.runProposedControl(id, projectPath: h.path, client: nil) { _ in [failure] }
+            #expect(failed == [failure])
+            #expect(try ledger.message(id: id, projectPath: h.path)?.started == nil)
+        }
+    }
+
+    @Test func withoutASupervisorAndOnTheWire() async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.recordProposalControl(messageId: UUID(), projectPath: h.projectPath))
                 == [.error("supervisor not available")])
@@ -73,6 +157,7 @@ import Testing
         let message = ClientMessage.recordProposalControl(messageId: id, projectPath: "/p")
         #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(message)) == message)
         let subject = message.errorSubject
-        #expect(subject.request == "recordProposalControl" && subject.path == "/p" && subject.itemId == id.uuidString)
+        #expect(subject.request == RequestName.recordProposalControl && subject.path == "/p" && subject.itemId == id.uuidString)
+        #expect(HostFeature.current.contains(.runsProposedControls))
     }
 }

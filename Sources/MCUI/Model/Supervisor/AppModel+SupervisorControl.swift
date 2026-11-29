@@ -33,16 +33,17 @@ extension AppModel {
     static let controlNotInterrupted = "The session is not interrupted any more."
 
     /// The card's button: sends the proposal of `messageId` once, when it is ready and, for
-    /// compact, its instructions kept every scalar. With the control's own request it sends
-    /// `recordProposalControl`, so the host marks the message as sent for every client and
-    /// after a relaunch. A second click, a card the host marked sent, a stale card or another
-    /// message sends nothing.
+    /// compact, its instructions kept every scalar. To a host that announces
+    /// `HostFeature.runsProposedControls` it sends only `recordProposalControl`: the host claims
+    /// the card once across clients and runs the control itself, with the same checks, and every
+    /// client then reads the card as "Sent". To an older host it sends the control's own request.
+    /// A second click, a card the host marked sent, a stale card or another message sends nothing.
     public func runProposedControl(messageId: UUID) {
         guard !controlledProposals.contains(messageId), let (proposal, thread) = controlThread(messageId), !proposal.sent,
               proposal.intact, controlAvailability(proposal) == .ready else { return }
         controlledProposals.insert(messageId)
+        guard hostFeatures.contains(.runsProposedControls) else { return send(proposal) }
         onSend(.recordProposalControl(messageId: messageId, projectPath: thread))
-        send(proposal)
     }
 
     /// The card was sent: by this client in this run, or by any client as the host recorded.

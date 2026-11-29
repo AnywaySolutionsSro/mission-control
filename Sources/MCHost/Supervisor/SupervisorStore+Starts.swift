@@ -41,6 +41,15 @@ extension SupervisorStore {
         }
     }
 
+    /// Removes the record of proposal `id` of kind `kind` (a session control the engine refused).
+    func removeStart(_ id: UUID, kind: ProposalKind, projectPath: String) throws {
+        try store.withDatabase { db in
+            try db.execute(
+                "DELETE FROM supervisor_proposal_starts WHERE proposal_id = ? AND kind = ? AND project_path = ?",
+                [.text(id.uuidString), .text(kind.rawValue), .text(projectPath)])
+        }
+    }
+
     /// The project's recorded starts, by proposal id.
     func starts(projectPath: String) throws -> [UUID: ProposalStart] {
         try store.withDatabase { db in

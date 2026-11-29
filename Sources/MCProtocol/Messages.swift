@@ -235,11 +235,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
     /// it needs a presence proof (`PresenceStatement.hookTest`). A host that predates it drops it.
     case runHookTest(messageId: UUID, proof: PresenceProof? = nil)
-    /// The button of a session control card (`ThreadAction.sessionControl`) was pressed: the
-    /// host records the message as acted on (its `started`), so the card reads "Sent" on every
-    /// client and after a relaunch. Sent with the control's own request; it controls nothing
-    /// itself. `projectPath` is the message's thread (`ThreadMessage.globalThread` for the
-    /// panel). A host that predates it drops it.
+    /// The button of a session control card (`ThreadAction.sessionControl`) was pressed. A host
+    /// that announces `HostFeature.runsProposedControls` claims the message once (its `started`,
+    /// so the card reads "Sent" on every client and after a relaunch) and runs the control the
+    /// host stored with it, through the same checks as the control's own request; a second
+    /// claim is refused and runs nothing. `projectPath` is the message's thread
+    /// (`ThreadMessage.globalThread` for the panel). A client sends it only to such a host.
     case recordProposalControl(messageId: UUID, projectPath: String)
     // Composer attachments (see Attachments.swift). Each step is answered with
     // `attachmentProgress`, the last with `attachmentStored`, any refusal with `attachmentError`.

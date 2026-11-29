@@ -82,9 +82,8 @@ struct SessionControlCardTests {
         let message = F.message(1, session, control)
         model.apply(.supervisorThread([message]))
         model.runProposedControl(messageId: message.id)
-        // The first message is the host's record of the card (see `theHostRecordsTheCardAsSent`).
-        guard sent.all.first == .recordProposalControl(messageId: message.id, projectPath: ThreadMessage.globalThread) else { return [] }
-        return sent.all.dropFirst().map { message in
+        // This host predates `runsProposedControls`: the client sends the control itself.
+        return sent.all.map { message in
             guard case .runCommand(let id, let command, let proof, _) = message else { return message }
             return .runCommand(sessionId: id, command: command, proof: proof)
         }
@@ -202,13 +201,28 @@ struct SessionControlCardTests {
         card.run()
         card.run()
         model.runProposedControl(messageId: id)
-        #expect(sent.all == [.recordProposalControl(messageId: id, projectPath: ThreadMessage.globalThread), .interrupt(sessionId: F.working)])
+        #expect(sent.all == [.interrupt(sessionId: F.working)])
         #expect(SessionControlCard.state(proposal, messageId: id, in: model) == .done("Sent"))
         #expect(!SessionControlCard.canRun(proposal, messageId: id, in: model, gate: nil))
         // A card drawn for another proposal than the message now holds sends nothing.
         let other = post(2, F.working, .interrupt)
         SessionControlCard(model: model, messageId: other, proposal: F.proposal(.interrupt, session: F.busy)).run()
-        #expect(sent.all.count == 2)
+        #expect(sent.all.count == 1)
+    }
+
+    /// A host that runs proposed controls gets only the claim; it runs the control. Its refusal
+    /// (claimed elsewhere, or the control refused) lets the card follow the host's record again.
+    @Test func aCurrentHostGetsOnlyTheClaim() throws {
+        model.apply(hostFeatures: [.runsProposedControls])
+        let id = post(1, F.working, .interrupt)
+        model.runProposedControl(messageId: id)
+        model.runProposedControl(messageId: id)
+        #expect(sent.all == [.recordProposalControl(messageId: id, projectPath: ThreadMessage.globalThread)])
+        let proposal = try #require(model.controlProposal(id))
+        #expect(SessionControlCard.state(proposal, messageId: id, in: model) == .done("Sent"))
+        let subject = ClientMessage.recordProposalControl(messageId: id, projectPath: ThreadMessage.globalThread).errorSubject
+        model.apply(.failure(HostError(.failed, message: "that session is busy", subject: subject)))
+        #expect(SessionControlCard.state(proposal, messageId: id, in: model) == .ready)
     }
 
     /// "Once" is the host's: a card it recorded as sent stays sent after a relaunch, on another
@@ -233,6 +247,7 @@ struct SessionControlCardTests {
         let page = Models.projectPage(state: ProjectFixtures.state(ideas: [], thread: []))
         let pageSent = SentMessages()
         page.onSend = { pageSent.record($0) }
+        page.apply(hostFeatures: [.runsProposedControls])
         let session = try #require(page.projectPageSessions.first { $0.status == .waitingOnMe || $0.status == .working })
         let control = LogoFixtures.proposal(61, .sessionControl(sessionId: session.id, control: .interrupt, reason: ""))
         page.apply(.threadMessage(control))
