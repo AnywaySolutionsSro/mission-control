@@ -37,9 +37,11 @@ extension SupervisorService {
         return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }
 
-    /// Deletes one of a listed project's notes, then pushes the project's state like `addNote`.
+    /// Deletes one of a listed project's notes, or (`SupervisorNotesStore.globalScope`) a
+    /// global note, then pushes the scope's notes like `addNote` (`pushNotes`).
     func deleteNote(_ id: UUID, projectPath: String) async -> [ServerMessage] {
-        guard await project(projectPath) != nil else { return [.error(HostErrorText.unknownProject)] }
+        let isGlobal = projectPath == SupervisorNotesStore.globalScope
+        if !isGlobal, await project(projectPath) == nil { return [.error(HostErrorText.unknownProject)] }
         do {
             guard try SupervisorNotesStore(store: sessions).delete(id, projectPath: projectPath) else {
                 return [.error("unknown note")]
@@ -47,6 +49,10 @@ extension SupervisorService {
         } catch {
             log("supervisor: cannot delete a note: \(error)")
             return [.error(HostErrorText.storeFailure)]
+        }
+        guard !isGlobal else {
+            pushNotes(of: projectPath)
+            return []
         }
         return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }

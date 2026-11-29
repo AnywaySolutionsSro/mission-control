@@ -8,7 +8,30 @@ extension SupervisorService {
     static let alreadyStarted = "that proposal already started a session"
 
     /// Why a start from `origin` is refused (its proposal already started a session), or nil.
+    /// A start of a session brief's record is claimed here when it is not refused
+    /// (`claimBriefStart`): the engine then either records it (`recordStart`) or, when the
+    /// launch failed before any agent started, releases it (`releaseStart`).
     public func startRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
+        if let refusal = v1StartRefusal(origin, projectPath: projectPath) { return refusal }
+        guard let proposal = origin.proposalId else { return nil }
+        // Last, so nothing else refuses a start after its claim. It fails closed.
+        return claimBriefStart(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath)
+    }
+
+    /// The start failed after its agent may have started: a brief's claim stays and its
+    /// proposal turns stale.
+    public func abandonStart(_ origin: StartOrigin) {
+        guard let proposal = origin.proposalId else { return }
+        abandonBriefStart(proposal)
+    }
+
+    /// The start failed before any agent started: a brief's claim is given back.
+    public func releaseStart(_ origin: StartOrigin) {
+        guard let proposal = origin.proposalId else { return }
+        releaseBriefStart(proposal, brief: origin.briefIndex ?? 0)
+    }
+
+    private func v1StartRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
         do {
             let starts = try ledger.starts(projectPath: projectPath)
             let message = try origin.messageId.flatMap { try ledger.message(id: $0, projectPath: projectPath) }
@@ -24,7 +47,10 @@ extension SupervisorService {
     /// Records that `origin` started `sessionId` in `projectPath`, and pushes the proposal's
     /// message and idea to the project's clients with it. Only a session proposal of this
     /// project's thread and an idea of this project are recorded; anything else is ignored.
-    public func recordStart(_ origin: StartOrigin, sessionId: String, projectPath: String) {
+    public func recordStart(_ origin: StartOrigin, sessionId: String, projectPath: String) async {
+        if let proposal = origin.proposalId {
+            await recordBriefStart(proposal, brief: origin.briefIndex ?? 0, sessionId: sessionId, projectPath: projectPath)
+        }
         do {
             let message = try origin.messageId
                 .flatMap { try ledger.message(id: $0, projectPath: projectPath) }

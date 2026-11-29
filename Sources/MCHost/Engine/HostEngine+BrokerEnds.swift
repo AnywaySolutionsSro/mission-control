@@ -118,6 +118,8 @@ extension HostEngine {
                 markUnreachable(sessionId)
                 return false
             }
+            // Stopped with proof: nothing runs for the session any more.
+            drive.unreachable.remove(sessionId)
             return true
         case .dead(_, _, _, let alive)?:
             if let alive, await !reapAgent(of: sessionId, alive) {
@@ -125,6 +127,7 @@ extension HostEngine {
                 return false
             }
             _ = broker.removeFolder(sessionId)
+            drive.unreachable.remove(sessionId)
             return true
         case .unreachable?:
             markUnreachable(sessionId)

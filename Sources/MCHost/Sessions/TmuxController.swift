@@ -54,6 +54,8 @@ public struct TmuxController: Sendable {
     /// The configuration the server runs with instead of the user's (`TmuxLockdown`); nil
     /// leaves tmux its own (tests, and the private sign-in server).
     private let lockedConfig: URL?
+    /// How the server's socket is looked at (`serverIsAbsent`).
+    private let socket: TmuxSocketProbe
 
     public init(
         runner: ProcessRunning,
@@ -65,8 +67,10 @@ public struct TmuxController: Sendable {
         keystrokes: KeystrokeQueue = KeystrokeQueue(),
         appEnvironment: [String: String] = [:],
         scrubsServerEnvironment: Bool = false,
-        lockedConfig: URL? = nil
+        lockedConfig: URL? = nil,
+        socket: TmuxSocketProbe = .assumeLive
     ) {
+        self.socket = socket
         self.lockedConfig = lockedConfig
         self.appEnvironment = appEnvironment
         self.scrubsServerEnvironment = scrubsServerEnvironment
@@ -279,13 +283,58 @@ public struct TmuxController: Sendable {
     /// (No such file or directory)"). Any other failure to connect (permission denied, a
     /// socket that is not one) says nothing about the sessions, and throws.
     public func list() async throws -> [String] {
-        let result = try await runner.run(tmux, ["-L", server, "list-sessions", "-F", "#{session_name}"], stdin: nil)
+        try await listing(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").map(String.init)
+    }
+
+    /// Every pane of every session on this server (`TmuxPane`). A server that is not running
+    /// has none.
+    public func panes() async throws -> [TmuxPane] {
+        TmuxPane.parse(try await listing(["list-panes", "-a", "-F", TmuxPane.format]))
+    }
+
+    /// The ids (`$<n>`) of the sessions on this server. A server that is not running has none.
+    public func sessionIds() async throws -> [String] {
+        try await listing(["list-sessions", "-F", "#{session_id}"]).split(separator: "\n").map(String.init)
+    }
+
+    /// Kills the session whose id is `id` (`$<n>`), and no other: tmux never reuses an id
+    /// while its server runs.
+    public func kill(sessionId id: String) async throws {
+        guard Self.isSessionId(id) else { throw TmuxError.invalidSessionName(id) }
+        try await execute(["kill-session", "-t", id])
+    }
+
+    /// `$` and 1 to 12 digits.
+    static func isSessionId(_ id: String) -> Bool {
+        let digits = id.utf8.dropFirst()
+        return id.hasPrefix("$") && (1...12).contains(digits.count) && digits.allSatisfy { (zero...nine).contains($0) }
+    }
+
+    /// Where this server's socket may be: under `$TMUX_TMPDIR` of the app's environment when
+    /// it names a folder, and under `/tmp`, each `tmux-<uid>/<server>`, as tmux puts it.
+    public var socketPaths: [String] {
+        let tail = "/tmux-\(getuid())/" + server
+        let moved = appEnvironment["TMUX_TMPDIR"].flatMap { $0.isEmpty || $0 == "/tmp" ? nil : $0 + tail }
+        return (moved.map { [$0] } ?? []) + ["/tmp" + tail]
+    }
+
+    /// No tmux server can be running: at none of `socketPaths` does a socket take a
+    /// connection (none is there, or each refuses: a stale file). Any other answer, a
+    /// connection or an error that says nothing, means a server may run. tmux's program is
+    /// not looked at.
+    public func serverIsAbsent() -> Bool {
+        socketPaths.allSatisfy { socket.state($0) == .absent }
+    }
+
+    /// What a listing printed; empty when no server runs.
+    private func listing(_ args: [String]) async throws -> String {
+        let result = try await runner.run(tmux, ["-L", server] + args, stdin: nil)
         guard result.status == 0 else {
             let message = String(decoding: result.stderr, as: UTF8.self)
-            if Self.saysNoServer(message) { return [] }
+            if Self.saysNoServer(message) { return "" }
             throw TmuxError.commandFailed(status: result.status, stderr: message)
         }
-        return try Self.decode(result.stdout).split(separator: "\n").map(String.init)
+        return try Self.decode(result.stdout)
     }
 
     /// Whether tmux's error says that no server runs on the socket.

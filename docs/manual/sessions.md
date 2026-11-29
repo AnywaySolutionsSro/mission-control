@@ -169,6 +169,8 @@ Running sessions keep the agent build they started with. When a newer Claude Cod
 
 Sessions that were running show **Interrupted by a restart**, and a banner offers to resume them. See [After the Studio restarts](health-and-housekeeping.md#after-the-studio-restarts).
 
+Terminals that an Octopod from before the update started may still run. A banner lists them, and **End** stops one. See [Terminal sessions from before the update](health-and-housekeeping.md#terminal-sessions-from-before-the-update).
+
 When Octopod on the Studio quits, crashes or is updated, sessions keep running: each agent runs under a small helper process that outlives the app. When Octopod starts again, it finds them and picks up where they are.
 
 - A turn that ran on while Octopod was away shows everything it did, in order, once. You get no phone pushes for what happened meanwhile.

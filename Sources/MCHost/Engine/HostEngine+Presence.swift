@@ -11,7 +11,8 @@ extension HostEngine {
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
-    /// on the Studio (spec §17.4), and applying or undoing a doctor's config change. A doctor's
+    /// on the Studio (spec §17.4), ending agents that run without Octopod, and applying or
+    /// undoing a doctor's config change. A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -59,6 +60,11 @@ extension HostEngine {
             return (.runUpdate(suggestionId: id, facts: facts), proof)
         case .openSoftwareUpdate(let proof):
             return (.openSoftwareUpdate, proof)
+        case .endLingeringSessions(let ids, let proof):
+            // It ends running processes: a laptop proves it for exactly these ids.
+            return (.endLingering(ids: ids), proof)
+        case .skipLingeringCheck(let proof):
+            return (.skipLingeringCheck, proof)
         case .purgeCleanup(let id, let proof):
             // Deleting from the Trash for good cannot be undone; a restore needs no proof.
             return (.purgeCleanup(id: id), proof)

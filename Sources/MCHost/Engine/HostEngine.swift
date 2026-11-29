@@ -116,6 +116,9 @@ public actor HostEngine {
     var compose = ComposeState()
     /// Terminal hand-offs under way, and what each terminal window ran (`HostEngine+Handoff`).
     var handoffs = HandoffState()
+    /// Agents that run without the engine: old terminal sessions, and agents it cannot take
+    /// over (`HostEngine+Lingering`).
+    var lingering = LingeringState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).
     let agentEnvironment: @Sendable () -> [String: String]
     /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).
@@ -242,8 +245,13 @@ public actor HostEngine {
     /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
     /// old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
+        // Nothing is resumed until the old terminals were listed once (`HostEngine+Lingering`).
+        lingering.checked = false
         await tmux.relock()
         try await reattachSessions(after: cause)
+        // After the brokers: the stored sessions' names are final, and so is what holds a
+        // conversation. Then the TUIs a build from before structured sessions left in tmux.
+        await listLingeringTerminals()
         await sweepWorktrees()
         removeOrphanSettings()
         await sweepAttachmentsIfDue()

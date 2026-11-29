@@ -148,3 +148,28 @@ Sessions that were running when the Studio restarted or crashed are offered back
 Press **Resume** on a row, or **Resume All**. This needs a live connection. With **Resume interrupted sessions automatically** on, this happens by itself.
 
 ![The recovery banner](../../Tests/MCUITests/__Snapshots__/RecoveryUITests/windowWithTheBanner.recovery-window-light.png)
+
+## Terminal sessions from before the update
+
+Before structured sessions, Octopod ran each session's agent in a terminal on the Studio. After the update, Octopod no longer knows those sessions, but their terminals may still run. When it starts, Octopod looks for them and shows a banner at the top of the window: **1 terminal session from before the update is still running**, or **N terminal sessions from before the update are still running**.
+
+Each row shows the agent, the terminal's name and the folder it runs in. A terminal's agent can switch to any conversation of its folder, so while one runs, no conversation of that agent in that folder is resumed in Octopod (if Octopod can't tell the folder, none of that agent at all). A resume says "This conversation is still open in the terminal session <name> from before the update. End it first." Sessions you start new keep working.
+
+Right after Octopod starts, until it has looked for such terminals, a resume, and a message to a session Octopod picked up again at start, say "Octopod is still checking for terminal sessions from before the update. Try again in a moment." When Octopod's terminal server isn't running on the Studio, there is nothing to look for and nothing waits.
+
+If the look keeps failing, the banner says "Octopod can't check for terminal sessions from before the update (tmux failed)", and sessions that wait for it show a note. Press **Retry** to look again, or **Continue without checking** to resume conversations anyway (from the laptop, after Touch ID). Continuing may run a conversation twice if an old terminal still runs it.
+
+A session you started new since Octopod last started is held only by a terminal that names its conversation. If you switch an old terminal to that conversation with `/resume`, Octopod notices only after it restarts.
+
+If a session in Octopod already runs a conversation such a terminal may run too, the session shows a note: "The terminal session <name> from before the update may run this conversation too. Octopod holds this session until you end that terminal in the banner at the top of the window." Until then you can't write to it, fork it or open it in a terminal. Octopod stops neither agent by itself.
+
+- **End** on a row stops that terminal and its agent. Octopod first checks that it is still the same terminal and the same process it listed; if not, it says "the terminal session changed, so nothing was ended" and shows the list as it is now.
+- **End All** ends every row.
+- From the laptop, End and End All ask for Touch ID first.
+- The conversation stays on disk. After an End, resume it from **Session › Resume a Conversation…**.
+- Nothing is ended without your click. A terminal that ends by itself leaves the list within a few seconds.
+- The buttons need a live connection.
+
+The same banner lists a Codex session whose agent Octopod cannot take over: its agent was started with write access in a folder that Codex no longer trusts. The row says "Codex no longer trusts this folder, so Octopod cannot take its agent over". **End** stops that agent and keeps the session; its next message starts a new agent, which follows the folder's trust as Codex records it now. If there are no terminal rows, the banner reads **1 agent Octopod cannot take over is still running**.
+
+![The banner](../../Tests/MCUITests/__Snapshots__/LingeringUITests/bannerWithMoreRowsThanItShows.lingering-banner-light.png)

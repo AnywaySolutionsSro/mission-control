@@ -247,3 +247,23 @@ import Testing
         #expect(await host.engine.wakeRefusal(text, client: laptop) == .error(HostErrorText.storeFailure))
     }
 }
+
+/// ZF1 re-review: a restart of a cold wide-mode session is a wake too.
+@Suite(.timeLimit(.minutes(1))) struct WakeRestartTests {
+    @Test func aLaptopsRestartOfAnInterruptedBypassSessionStartsNothingWithoutAProof() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let host = try await rig.host()
+        let stored = try #require(try rig.store.sessions().first { $0.id == id })
+        try rig.store.upsert(stored.with(permissionMode: .bypass).with(status: .interrupted, lastActivity: rig.clock.now))
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: LaptopKey().raw))
+        let launches = rig.agents.all.count
+        #expect(await host.engine.handle(.restartSession(sessionId: id), client: laptop)
+            == [.failure(HostError(.presenceRequired, message: PresenceGate.Refusal.missing.message))])
+        #expect(rig.agents.all.count == launches)
+        #expect(rig.brokers.transports.count == launches)
+    }
+}

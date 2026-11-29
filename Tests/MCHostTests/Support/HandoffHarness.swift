@@ -186,8 +186,10 @@ struct HandoffHarness {
     /// With `brokers`, agents run under those brokers (a fake `BrokerRuntime`).
     init(
         agents count: Int = 2, brokerGone: Bool = false, identified: Bool = false, brokers: BrokerRuntime? = nil,
+        tmuxSocket: TmuxSocketProbe = .assumeLive,
         log: LogSink = LogSink { _ in },
-        sessionPath: PathSource = PathSource { nil }, configure: ([HandoffAgent]) -> Void = { _ in }
+        sessionPath: PathSource = PathSource { nil }, configure: ([HandoffAgent]) -> Void = { _ in },
+        before: (HandoffTmux, FakeProcesses) -> Void = { _, _ in }
     ) async throws {
         let order = OrderLog()
         let agents = (0..<count).map { _ in HandoffAgent(order: order) }
@@ -219,8 +221,9 @@ struct HandoffHarness {
         h = try EngineHarness(
             respond: tmux.respond, log: log.write, sessionPath: sessionPath.read, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex",
             scripts: [:], drivers: [.claude: next, .codex: next], orphanProbe: processes.probe, runtime: runtime,
-            home: NSTemporaryDirectory() + "mc-handoff-home-" + UUID().uuidString)
+            home: NSTemporaryDirectory() + "mc-handoff-home-" + UUID().uuidString, tmuxSocket: tmuxSocket)
         (self.tmux, self.order, self.agents) = (tmux, order, agents)
+        before(tmux, processes)
         try await h.engine.start()
     }
 

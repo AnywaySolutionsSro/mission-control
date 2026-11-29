@@ -61,12 +61,20 @@ extension HostEngine {
             try store.upsert(session)
         } catch {
             log("host: starting a session failed: \(error)")
+            await releaseProposalStart(request.origin)
             return [.error(Self.startFailed)]
         }
+        // Set once an agent may have started: a proposal's claimed start is kept from then on.
+        var agentStarting = false
         do {
-            try await begin(session, request, prompt: prompt, choice: choice, projectName: project.name)
+            try await begin(session, request, prompt: prompt, choice: choice, projectName: project.name, agentStarting: &agentStarting)
             return []
         } catch {
+            if agentStarting {
+                await abandonProposalStart(request.origin)
+            } else {
+                await releaseProposalStart(request.origin)
+            }
             await rollBack(session)
             log("host: starting session \(id) failed: \(Self.startFailureCode(error))")
             return [.error(Self.startFailed + Self.startFailureDetail(error))]
@@ -77,7 +85,8 @@ extension HostEngine {
     /// itself, and the prompt as its first message. The session exists before its agent
     /// can say anything.
     private func begin(
-        _ session: SessionInfo, _ request: NewSession, prompt: String?, choice: LaunchChoice, projectName: String
+        _ session: SessionInfo, _ request: NewSession, prompt: String?, choice: LaunchChoice, projectName: String,
+        agentStarting: inout Bool
     ) async throws {
         try store.setTitle(session.title, sessionId: session.id)
         try emit(.sessionUpdated(session))
@@ -86,6 +95,7 @@ extension HostEngine {
         try store.saveLaunch(LaunchRecord(
             sessionId: session.id, agent: session.agent, conversationId: nil, model: choice.model, effort: choice.effort,
             workingDirectory: cwd.path))
+        agentStarting = true
         let driver = try await ensureRunning(session)
         if let prompt {
             _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))

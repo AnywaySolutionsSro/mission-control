@@ -66,8 +66,9 @@ struct ClaimedControl: Sendable, Equatable {
 
     /// The client request the control is, with the client's proof and request id, so the engine
     /// runs it through the same checks as a client's own: `interrupt`, `runCommand(.compact)`,
-    /// `setSessionModel`, `runCommand(.stopTask)` or `resumeSession`. A request without a proof
-    /// field (`interrupt`, `setSessionModel`; `resumeSession` until it has one) needs none.
+    /// `setSessionModel`, `runCommand(.stopTask)` or `resumeSession`, which carries the
+    /// client's `resume` proof. A request without a proof field (`interrupt`,
+    /// `setSessionModel`) needs none.
     func request(_ carried: Carried = Carried()) -> ClientMessage {
         switch control {
         case .interrupt:
@@ -79,7 +80,7 @@ struct ClaimedControl: Sendable, Equatable {
         case .stopTask(let id):
             .runCommand(sessionId: sessionId, command: .stopTask(id: id), proof: carried.proof, requestId: carried.requestId)
         case .resume:
-            .resumeSession(sessionId: sessionId)
+            .resumeSession(sessionId: sessionId, proof: carried.proof)
         }
     }
 }

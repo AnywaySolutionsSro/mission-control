@@ -56,6 +56,8 @@ extension HostEngine {
             log("host: refused to open a session in a terminal for a remote client: \(refusal)")
             return [.error(refusal.message)]
         }
+        // A second TUI beside an old terminal that may run the conversation: never.
+        if let held = conflictRefusal(sessionId) { return held }
         return await handOff(sessionId, as: .open, command: Self.openCommand) { session throws(HandoffRefusal) in
             try await self.open(session, interrupt: interrupt)
         }
@@ -472,7 +474,8 @@ extension HostEngine {
                     guard await !self.handoff.isOpen(current) else { return }
                     try await self.comeBack(current)
                 }
-            } else if session.drive == .structured, live.contains(session.name) {
+            } else if session.drive == .structured, live.contains(session.name), !isLingering(session.name) {
+                // A listed TUI from before the update that shares the name is the user's to end.
                 _ = await handOff(session.id, as: .tidy, command: Self.tidyCommand) { current throws(HandoffRefusal) in
                     try await self.settleStray(current)
                 }

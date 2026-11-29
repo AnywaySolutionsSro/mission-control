@@ -38,6 +38,7 @@ public struct RootView: View {
                     VStack(spacing: 0) {
                         ConnectionBanner(state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince)
                         RecoveryBanner(model: model)
+                        LingeringBanner(model: model)
                         QueuedActionsView(model: model)
                     }
                 }

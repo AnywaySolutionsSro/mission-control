@@ -39,6 +39,8 @@ import Testing
         "homeDirectoryForCurrentUser": [compositionRoot],
         // The doctor's hook tests run the user's own hooks: only the app passes the real runner.
         "SpawnedHookProcess(": [compositionRoot],
+        // A connection to the real tmux socket: only the host's runtime.
+        "socket: .system": ["Sources/MCUI/App/HostRuntime.swift"],
         "SystemProcessRunner(": [
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
@@ -74,7 +76,7 @@ import Testing
     static let liveOnly = [
         "AppEnvironment.live", "AccessEnvironment.live", "ReconnectTriggerSources.live", "LiveSystem.",
         "OrphanedForwards.sweep()", "OrphanedForwards.listing", "OrphanedForwards.terminate",
-        "SupervisorStudioSources.live",
+        "SupervisorStudioSources.live", "socket: .system",
     ]
 
     /// Every Swift file under `folder`, as (path relative to the repository, code without

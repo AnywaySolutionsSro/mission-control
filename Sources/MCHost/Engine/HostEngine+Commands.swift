@@ -81,6 +81,8 @@ extension HostEngine {
 
     /// The presence check already ran (`presenceStatement`): this only runs the command.
     private func perform(_ command: SessionCommand, for session: SessionInfo) async throws(CommandFailure) -> CommandOutput {
+        // A fork of a conversation an old terminal may run too copies what is not settled.
+        if case .fork = command, let name = lingering.conflicts[session.id] { throw .host(Self.lingeringText(name)) }
         switch command {
         case .export:
             return try await export(session)
