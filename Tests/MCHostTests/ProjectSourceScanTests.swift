@@ -40,15 +40,17 @@ struct SourceTree {
     }
 }
 
-/// W4-ROOTS: scanning sources of each kind, deduplicating across sources, and saying why a
-/// source yields nothing.
+/// W4-ROOTS, P1: scanning sources of each kind, deduplicating across sources, and saying
+/// why a source yields nothing.
 @Suite struct ProjectSourceScanTests {
-    private func scan(_ sources: [(ProjectSource, URL)], flags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags)
-        -> ProjectScanReport {
-        ProjectScanner(sources: sources, attributes: ProjectScanner.readAttributes, mountFlags: flags).report()
+    private func scan(
+        _ sources: [(ProjectSource, URL)], excluded: [String] = [],
+        flags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags
+    ) -> ProjectScanReport {
+        ProjectScanner(sources: sources, excluded: excluded, attributes: ProjectScanner.readAttributes, mountFlags: flags).report()
     }
 
-    @Test func aMixedFolderYieldsEveryRealFolderOnce() throws {
+    @Test func aMixedFolderSuggestsOnlyItsRepositories() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         try tree.folder("mixed/repo", git: true)
@@ -59,12 +61,9 @@ struct SourceTree {
         try tree.link("mixed/link", to: outside.path)
         let source = ProjectSource(path: tree.path + "/mixed")
         let report = scan([(source, tree.root.appendingPathComponent("mixed"))])
-        #expect(report.projects == [
-            ProjectInfo(name: "plain", path: tree.path + "/mixed/plain", hasGit: false),
-            ProjectInfo(name: "repo", path: tree.path + "/mixed/repo"),
-        ])
-        #expect(report.statuses == [ProjectSourceStatus(source: source, projectCount: 2)])
-        #expect(!report.projects[0].isGitRepository && report.projects[1].isGitRepository)
+        let repo = ProjectInfo(name: "repo", path: tree.path + "/mixed/repo")
+        #expect(report.projects.isEmpty && report.suggestions == [repo])
+        #expect(report.statuses == [ProjectSourceStatus(source: source, projectCount: 1, suggestions: [repo])])
     }
 
     @Test func depthTwoLooksInsideFoldersThatAreNotRepositories() throws {
@@ -76,32 +75,35 @@ struct SourceTree {
         try tree.folder("work/client/app/inner", git: true)
         let source = ProjectSource(path: tree.path + "/work", depth: 2)
         let report = scan([(source, tree.root.appendingPathComponent("work"))])
-        #expect(report.projects.map(\.name) == ["app", "site", "top"])
+        #expect(report.suggestions.map(\.name) == ["app", "top"])
     }
 
-    @Test func aSingleProjectSourceIsOneProjectGitOrNot() throws {
+    @Test func anExplicitProjectIsAProjectGitOrNot() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         let repo = try tree.folder("repo", git: true)
         let plain = try tree.folder("cad/followme")
         try tree.file("file")
+        let worktree = try tree.worktree("wt")
         let report = scan([
             (ProjectSource(path: repo.path, kind: .project), repo),
             (ProjectSource(path: plain.path, kind: .project), plain),
             (ProjectSource(path: tree.path + "/file", kind: .project), tree.root.appendingPathComponent("file")),
+            (ProjectSource(path: worktree.path, kind: .project), worktree),
         ])
         #expect(report.projects == [
             ProjectInfo(name: "followme", path: plain.path, hasGit: false), ProjectInfo(name: "repo", path: repo.path),
         ])
-        #expect(report.statuses.map(\.problem) == [nil, nil, ProjectScanner.notFolder])
+        #expect(report.statuses.map(\.problem) == [nil, nil, ProjectScanner.notFolder, ProjectScanner.worktree])
+        #expect(report.statuses.map(\.projectCount) == [1, 1, 0, 0])
     }
 
-    @Test func projectsReachedTwiceAreListedOnceAndCountedAsShared() throws {
+    @Test func anExplicitProjectIsNeverSuggestedAndSharedOnesAreCounted() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         let code = try tree.folder("code")
         let app = try tree.folder("code/app", git: true)
-        try tree.folder("code/web")
+        try tree.folder("code/web", git: true)
         try tree.link("alias", to: code.path)
         try tree.link("relative", to: "code")
         let alias = tree.root.appendingPathComponent("alias")
@@ -112,32 +114,77 @@ struct SourceTree {
             (ProjectSource(path: alias.path), alias),
             (ProjectSource(path: relative.path), relative),
         ])
-        #expect(report.projects.map(\.path) == [app.path, code.path + "/web"])
-        #expect(report.statuses.map(\.projectCount) == [2, 1, 2, 2])
-        #expect(report.statuses.map(\.sharedCount) == [0, 1, 2, 2])
+        #expect(report.projects.map(\.path) == [app.path])
+        #expect(report.suggestions.map(\.path) == [code.path + "/web"])
+        #expect(report.statuses.map(\.projectCount) == [1, 1, 0, 0])
+        #expect(report.statuses.map(\.sharedCount) == [0, 0, 1, 1])
+    }
+
+    @Test func worktreesAndFoldersOfThemAreNeverSuggested() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        try tree.folder("code/octopod", git: true)
+        try tree.worktree("code/octopod-wt/P1", of: tree.path + "/code/octopod")
+        try tree.worktree("code/octopod-wt/P2", of: tree.path + "/code/octopod")
+        try tree.folder("code/octopod-wt/P3", git: true)
+        try tree.worktree("code/feature-branch", of: tree.path + "/code/octopod")
+        // A repository whose children are mostly worktrees (a bare-repository layout).
+        try tree.folder("code/bare")
+        try tree.text("code/bare/.git", "gitdir: ./.bare")
+        try tree.worktree("code/bare/main", of: tree.path + "/code/bare")
+        try tree.worktree("code/bare/fix", of: tree.path + "/code/bare")
+        for depth in ProjectSourceLimits.depths {
+            let source = ProjectSource(path: tree.path + "/code", depth: depth)
+            let report = scan([(source, tree.root.appendingPathComponent("code"))])
+            #expect(report.suggestions.map(\.name) == ["octopod"], "depth \(depth)")
+        }
+    }
+
+    @Test func octopodsOwnWorktreesAreNeverSuggested() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        let worktrees = try tree.folder("Octopod/worktrees")
+        try tree.folder("Octopod/worktrees/0123456789abcdef", git: true)
+        try tree.folder("code/app", git: true)
+        try tree.link("code/linked", to: worktrees.path)
+        // A source that is itself a link into them, and a project there.
+        try tree.link("into", to: worktrees.path)
+        let into = tree.root.appendingPathComponent("into")
+        let inside = tree.root.appendingPathComponent("Octopod/worktrees/0123456789abcdef")
+        let report = scan(
+            [(ProjectSource(path: worktrees.path), worktrees), (ProjectSource(path: into.path), into),
+             (ProjectSource(path: tree.path + "/code"), tree.root.appendingPathComponent("code")),
+             (ProjectSource(path: inside.path, kind: .project), inside)],
+            excluded: [worktrees.path, tree.path + "/nowhere"])
+        #expect(report.suggestions.map(\.name) == ["app"])
+        #expect(report.projects.isEmpty)
+        #expect(report.statuses.last?.problem == ProjectScanner.worktree)
     }
 
     @Test func aFolderThatVanishedIsKnownByItsPath() {
         #expect(ProjectScanner.identity(of: "/nonexistent/a") == AnyHashable("/nonexistent/a"))
+        #expect(ProjectScanner.resolved("/nonexistent/a") == "/nonexistent/a")
     }
 
     @Test func aSourceThatCannotBeScannedSaysWhy() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         let locked = try tree.folder("locked")
-        try tree.folder("locked/a")
+        try tree.folder("locked/a", git: true)
         let remote = try tree.folder("remote")
         let missing = tree.root.appendingPathComponent("gone")
         #expect(chmod(locked.path, 0) == 0)
         defer { _ = chmod(locked.path, 0o755) }
+        let flags: @Sendable (String) -> UInt32? = { path in path.hasSuffix("/remote") ? 0 : PathGuard.mountFlags(of: path) }
         let report = scan(
             [(ProjectSource(path: locked.path), locked), (ProjectSource(path: missing.path), missing),
-             (ProjectSource(path: remote.path), remote)],
-            flags: { path in path.hasSuffix("/remote") ? 0 : PathGuard.mountFlags(of: path) })
-        #expect(report.projects.isEmpty)
-        #expect(report.statuses.map(\.problem) == [ProjectScanner.unreadable, ProjectScanner.missing, ProjectScanner.onNetwork])
-        #expect(throws: ProjectScannerError.unreadableRoot(locked.path)) {
-            try ProjectScanner(sources: [(ProjectSource(path: locked.path), locked)]).scan()
-        }
+             (ProjectSource(path: remote.path), remote), (ProjectSource(path: missing.path, kind: .project), missing),
+             (ProjectSource(path: remote.path, kind: .project), remote)],
+            flags: flags)
+        #expect(report.projects.isEmpty && report.suggestions.isEmpty)
+        #expect(report.statuses.map(\.problem) == [
+            ProjectScanner.unreadable, ProjectScanner.missing, ProjectScanner.onNetwork, ProjectScanner.missing,
+            ProjectScanner.onNetwork,
+        ])
     }
 }

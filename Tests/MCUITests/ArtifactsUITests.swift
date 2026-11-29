@@ -49,15 +49,10 @@ enum ArtifactFixtures {
     ]
 }
 
+/// `eventually` under the name these suites use: bounded by main-actor turns, not seconds.
 @MainActor
 func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
-    // Generous: snapshot suites can hold the main actor for many seconds in a full run.
-    let deadline = Date().addingTimeInterval(180)
-    while Date() < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
+    await eventually(condition)
 }
 
 @MainActor
@@ -209,10 +204,13 @@ struct ArtifactsUITests {
             return []
         }
         model.openPreview(items[0], sessionId: "s", isLocal: false)
-        #expect(await waitUntil { !held.isEmpty })
+        try #require(await waitUntil { !held.isEmpty })
         // The first preview's download finishes after the user moved on to another.
         model.preview = ArtifactsModel.Preview(artifact: items[3], content: .loading)
-        guard case .readArtifactChunk(_, let id, _, _) = held[0] else { return }
+        guard case .readArtifactChunk(_, let id, _, _) = try #require(held.first) else {
+            Issue.record("the preview asked for \(held)")
+            return
+        }
         model.apply(.artifactChunk(id: id, offset: 0, data: Data("x".utf8), eof: true))
         #expect(await waitUntil { model.tasks["preview"] == nil })
         #expect(model.preview?.artifact == items[3])

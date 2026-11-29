@@ -18,6 +18,11 @@ extension AppModel {
         sessions.first { $0.id == id }?.projectPath ?? ""
     }
 
+    /// The agent a session runs; `.unknown` for a session that is not known.
+    public func agent(ofSession id: String) -> AgentKind {
+        sessions.first { $0.id == id }?.agent ?? .unknown
+    }
+
     /// The open project page can change its logo: there is a page and the host is reachable.
     public var canChangeLogo: Bool {
         connection == .connected && projectPage != nil

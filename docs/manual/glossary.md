@@ -22,7 +22,7 @@
 
 **Dangerous request.** A request the rules always send to you, such as a push, a delete, reading a secret, or anything outside the project.
 
-**Decided for you.** The area listing recent decisions, by a rule, by you, or by you from the phone.
+**Decided for you.** The area listing recent decisions made without you: by a rule, or by the host when a request expired.
 
 **Host.** The part of Octopod on the Studio that runs sessions, applies the rules and keeps decisions.
 
@@ -48,7 +48,9 @@
 
 **Project.** A folder on the Studio that sessions work in.
 
-**Project source.** A folder that tells the Studio where to find projects: a folder of projects, or a single project.
+**Project source.** A folder whose git repositories the Studio suggests as projects.
+
+**Suggestion.** A repository in a project source that isn't a project yet. Adding it makes it one.
 
 **Proposal.** A card from the supervisor (a session, a message, a logo or a clean-up) that does nothing until you click.
 

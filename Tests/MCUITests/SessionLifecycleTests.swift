@@ -184,6 +184,8 @@ struct SessionLifecycleTests {
         let session = try row(model, "s-e5d2")
         model.apply(.event(seq: 9, .sessionRemoved(id: "s-e5d2")))
         #expect(model.lifecycles.isEmpty)
+        // It resumes in its own mode, not the one New session used last.
+        model.newSessionPermissionMode = .bypass
         SessionView(model: model, session: session, host: nil).resume()
         #expect(sent.all.last == .resumeConversation(
             projectPath: "/Users/me/code/search-svc", agent: .claude, conversationId: "s-e5d2", permissionMode: .rules))

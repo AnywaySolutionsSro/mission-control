@@ -132,7 +132,8 @@ extension AppModel {
         if drafts.count != composerDrafts.count {
             composerDrafts = drafts
         }
-        pruneQueuedMessages()
+        reconcileSentInputs()
+        reconcileModes(live: live)
         attachments.prune(keeping: live)
     }
 
@@ -142,7 +143,6 @@ extension AppModel {
     /// watched) is dropped, it is fetched again with `after` on the next watch.
     func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
         guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
-        matchQueued(items, in: sessionId)
         if reset {
             store.replaceAll(items)
             _ = store.follower.jumpToBottom()
@@ -150,6 +150,7 @@ extension AppModel {
             store.merge(items)
             _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
         }
+        noteShown(items, in: sessionId, reset: reset)
     }
 
     /// A conversation kept from the last time the host was reachable, shown while it is away
@@ -183,21 +184,7 @@ extension AppModel {
         onSend(.watchTimeline(sessionId: session.id, after: nil))
     }
 
-    // MARK: Composer and pane
-
-    /// Sends the selected session's draft and clears it; while the link is coming back it
-    /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
-    /// the session is gone, or the host is unreachable for good.
-    public func sendComposer() {
-        guard canWriteToSession, let id = selection.sessionId,
-              sessions.contains(where: { $0.id == id }) else { return }
-        guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
-        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        sendText(sessionId: id, text: text)
-        composerDrafts[id] = nil
-        conversationJumpedToLatest()
-    }
+    // MARK: Pane
 
     public func toggleSessionPane() {
         sessionPane = sessionPane == .conversation ? .terminal : .conversation

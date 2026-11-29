@@ -55,14 +55,16 @@ extension AppModel {
         rebuildAttention()
     }
 
-    /// Reuses each decided row while its record is unchanged.
+    /// Reuses each decided row while its record is unchanged. The feed lists only what was
+    /// decided without the user (a rule, or the host on expiry); `decided` keeps every record.
     private func rebuildDecided() {
-        decidedRowCache = decided.reduce(into: [:]) { cache, record in
+        let automatic = decided.filter { DecidedRowModel.isAutomatic($0.decidedBy) }
+        decidedRowCache = automatic.reduce(into: [:]) { cache, record in
             let row = decidedRowCache[record.id].flatMap { $0.record == record ? $0.row : nil }
                 ?? DecidedRowModel(record)
             cache[record.id] = (record, row)
         }
-        decidedRows = decided.compactMap { decidedRowCache[$0.id]?.row }
+        decidedRows = automatic.compactMap { decidedRowCache[$0.id]?.row }
     }
 
     func rebuildProjects() {

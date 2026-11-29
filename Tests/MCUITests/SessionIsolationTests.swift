@@ -39,7 +39,7 @@ struct SessionIsolationTests {
             switch row {
             case .user(_, _, let text): text
             case .assistant(_, _, let text): text
-            case .tools: nil
+            case .tools, .notice: nil
             }
         }
     }
@@ -134,13 +134,13 @@ struct SessionIsolationTests {
         #expect(model.turnCursorId == "b-u1")
     }
 
-    @Test func queuedBubblesStayWithTheirSession() {
+    @Test func pendingMessagesStayWithTheirSession() {
         let model = makeModel()
         model.setComposerDraft("for the first", for: Self.ended.id)
         model.sendComposer()
         model.select(session: Self.live.id)
-        #expect(model.queuedBubbles(for: Self.live.id).isEmpty)
-        #expect(model.queuedBubbles(for: Self.ended.id).map(\.text) == ["for the first"])
+        #expect(model.pendingInputs(for: Self.live.id).isEmpty)
+        #expect(model.pendingInputs(for: Self.ended.id).map(\.text) == ["for the first"])
     }
 
     /// The session view's own actions name its session, whatever is selected by then.

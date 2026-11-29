@@ -144,7 +144,7 @@ public enum StartTarget: Hashable, Sendable {
 /// The supervisor state pill in the page header.
 public struct BudgetPillModel: Equatable, Sendable {
     public enum Tone: Sendable {
-        case success, neutral, danger
+        case success, warning, neutral, danger
     }
 
     public let state: SupervisorBudget.State
@@ -158,7 +158,8 @@ public struct BudgetPillModel: Equatable, Sendable {
         let spent = SupervisorText.dollars(budget.spentUSD) + " of " + SupervisorText.dollars(budget.monthlyCapUSD)
         switch budget.state {
         case .active: (label, tone) = ("Active", .success)
-        case .limited: (label, tone) = ("Limited · " + spent, .neutral)
+        // Amber: past the warning line, so the hard stop is near. Work the user asks for runs.
+        case .limited: (label, tone) = ("Limited · " + spent, .warning)
         case .stopped: (label, tone) = ("Stopped", .danger)
         case .notConfigured: (label, tone) = ("Not configured", .neutral)
         }
