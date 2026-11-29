@@ -33,8 +33,9 @@ import Testing
         let allowed = try #require(try h.decision(pending.id))
         #expect(allowed.status == .allowed && allowed.decidedBy == .user)
         // The second decision changes nothing: this client gets the record as it is.
-        #expect(await h.engine.handle(.decide(id: pending.id, verdict: .deny, message: nil))
-            == [.event(seq: await h.engine.lastSeq, .decisionResolved(allowed))])
+        // (The agent goes on meanwhile, so the event's number is not compared.)
+        let again = await h.engine.handle(.decide(id: pending.id, verdict: .deny, message: nil))
+        #expect(again.count == 1 && again.first?.hostEvent?.resolvedDecision == allowed)
         #expect(await eventually { await h.status(id) == .idle })
         #expect(h.transport?.unmetExpectations == [])
         let responses = h.transport?.written.filter { $0["type"] == "control_response" } ?? []
