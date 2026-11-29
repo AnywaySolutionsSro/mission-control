@@ -42,20 +42,16 @@ enum SessionControlTools {
         guidance: "Propose an interrupt, a compact, a model change, stopping a task or a resume only when the user asks "
             + "for it. Look at \(SessionReadTools.sessionState) first.")
 
+    /// A string described by the tool's description (the chat's definitions have a byte budget).
+    private static let plain = JSONValue.object(["type": .string("string")])
+
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: proposeSessionControl,
-            description: "Propose one control of a session for the user to click, only when they ask for it: interrupt "
-                + "(while it works), compact (optional instructions), set_model (a model from session_state's list "
-                + "and/or an effort), stop_task (a background task id from session_state) or resume (after a restart).",
+            description: "A session control for the user to click, only when asked. Ids, models and tasks from session_state.",
             inputSchema: SupervisorTool.schema(
-                ["sessionId": SupervisorTool.string("A session id from list_sessions"),
-                 "control": .object(["type": .string("string"), "enum": .array(controls.map(JSONValue.string))]),
-                 "reason": SupervisorTool.string("Why, in at most 300 bytes"),
-                 "instructions": SupervisorTool.string("compact only: what the summary should keep, at most 500 bytes"),
-                 "model": SupervisorTool.string("set_model only: a model id from session_state"),
-                 "effort": SupervisorTool.string("set_model only: an effort such as low, medium or high"),
-                 "taskId": SupervisorTool.string("stop_task only: a background task id from session_state")],
+                ["sessionId": plain, "control": .object(["type": .string("string"), "enum": .array(controls.map(JSONValue.string))]),
+                 "reason": plain, "instructions": plain, "model": plain, "effort": plain, "taskId": plain],
                 required: ["sessionId", "control", "reason"]),
             kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:)))
     ]
