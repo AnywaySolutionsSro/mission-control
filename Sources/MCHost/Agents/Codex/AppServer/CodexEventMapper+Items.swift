@@ -43,7 +43,11 @@ extension CodexEventMapper {
     static let editTool = "Patch"
     static let searchTool = "WebSearch"
     static let imageTool = "ViewImage"
+    /// A `spawnAgent` call: it starts a subagent.
     static let agentTool = "Agent"
+    /// Every other collab call (`wait`, `sendInput`, `closeAgent`…): it acts on subagents.
+    static let collabTool = "Agents"
+    static let spawnTool = "spawnAgent"
     static let mcpPrefix = "mcp__"
     static let unnamedCommand = "command"
     static let unnamedPatch = "patch"
@@ -109,7 +113,7 @@ extension CodexEventMapper {
         case .fileChange(let change): return patch(change, raw: raw, final: final, at: now)
         case .mcpToolCall(let call): return tool(Self.call(call, final: final), at: now)
         case .webSearch(let search): return tool(Self.call(search, final: final), at: now)
-        case .collabAgentToolCall(let call): return tool(Self.call(call, final: final), at: now)
+        case .collabAgentToolCall(let call): return collab(call, final: final, at: now)
         case .imageView(let id, let path): return tool(Self.imageCall(id: id, path: path), at: now)
         case .plan(let id, let text): return show(id, .plan, Self.planKind(text), final: final, at: now)
         case .subAgentActivity(let activity): return show(activity.id, .notice, Self.notice(activity), final: final, at: now)
@@ -250,7 +254,7 @@ extension CodexEventMapper {
         ToolCall(
             toolUseId: call.toolUseId, name: call.name, summary: call.summary, detail: detail, status: status ?? call.status,
             durationMs: call.durationMs, filePath: call.filePath, linesAdded: added ?? call.linesAdded,
-            linesRemoved: removed ?? call.linesRemoved)
+            linesRemoved: removed ?? call.linesRemoved, tokens: call.tokens)
     }
 
     /// When the turn started (seconds since 1970), or `now` when it does not say or names a
@@ -376,12 +380,13 @@ extension CodexEventMapper {
     }
 
     /// A call to one of Codex's subagent tools (`spawnAgent`, `wait`, …).
-    private static func call(_ item: CodexCollabAgentCall, final: Bool) -> ToolCall {
+    static func call(_ item: CodexCollabAgentCall, final: Bool) -> ToolCall {
         let tool = CodexShown.line(item.tool, maxLength: CodexShown.nameLength)
         let prompt = CodexShown.line(item.prompt ?? "")
         let summary = [tool, prompt].filter { !$0.isEmpty }.joined(separator: ": ")
+        let name = item.tool == spawnTool ? agentTool : collabTool
         return ToolCall(
-            toolUseId: item.id, name: agentTool, summary: summary.isEmpty ? agentTool : summary,
+            toolUseId: item.id, name: name, summary: summary.isEmpty ? name : summary,
             detail: item.prompt.flatMap { text($0, maxBytes: CodexShown.detailBytes) }, status: status(item.status, final: final))
     }
 

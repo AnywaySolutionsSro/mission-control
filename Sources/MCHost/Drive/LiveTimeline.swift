@@ -278,7 +278,15 @@ extension ToolCall {
         ToolCall(
             toolUseId: toolUseId, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved, question: question,
-            parentToolUseId: parentToolUseId, userModified: userModified)
+            parentToolUseId: parentToolUseId, userModified: userModified, tokens: tokens)
+    }
+
+    /// The same call with `tokens` as its subagent's count; every other field is kept.
+    func with(tokens: Int?) -> ToolCall {
+        ToolCall(
+            toolUseId: toolUseId, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
+            filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved, question: question,
+            parentToolUseId: parentToolUseId, userModified: userModified, tokens: tokens)
     }
 }
 

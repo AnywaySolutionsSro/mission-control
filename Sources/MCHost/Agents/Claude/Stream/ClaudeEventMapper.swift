@@ -34,6 +34,8 @@ struct ClaudeEventMapper: Sendable {
     static let maxSubscriptionLength = 64
     static let maxTaskSummaryLength = 160
     static let maxHookNameLength = 64
+    /// Tasks whose start, launching call and tokens are remembered (`ClaudeTaskMeta`).
+    static let maxTrackedTasks = 256
     static let planItemId = "plan"
     static let noticeIdPrefix = "notice:claude:"
     static let compactedText = "Conversation compacted"
@@ -66,7 +68,10 @@ struct ClaudeEventMapper: Sendable {
     private var metrics: SessionMetrics?
     private var limits: AgentLimits?
     private var servers: [McpServerInfo]?
-    private var background: [BackgroundTaskInfo] = []
+    /// The background tasks as last told (`background`).
+    var background: [BackgroundTaskInfo] = []
+    /// What `task_started` and `task_progress` said of each task.
+    var tasksSeen = RecentMap<ClaudeTaskMeta>(limit: maxTrackedTasks)
     private var queued: [UUID] = []
     private var replayed = RecentMap<Bool>(limit: maxTrackedMessages)
     var openApprovals: [String] = []
@@ -299,8 +304,10 @@ struct ClaudeEventMapper: Sendable {
         case "status": return body["status"] == .string("compacting") ? [.notice(.compacting)] : []
         case "compact_boundary": return compacted(body, at: now)
         case "background_tasks_changed":
-            background = Self.taskList(body["tasks"])
+            background = dated(Self.taskList(body["tasks"]), at: now)
             return [.background(background)]
+        case "task_started": return taskStarted(body, at: now)
+        case "task_progress": return taskProgressed(body, at: now)
         case "task_notification": return taskEnded(ClaudeWireRead.identifier(body["task_id"]))
         case "hook_response": return Self.hookNotice(body)
         default: return []
@@ -406,7 +413,8 @@ struct ClaudeEventMapper: Sendable {
             }
             let described = String((task["description"]?.stringValue ?? "").prefix(4 * maxTaskSummaryLength))
             return BackgroundTaskInfo(
-                id: id, kind: kind, summary: TextSanitizer.plain(described, maxLength: maxTaskSummaryLength))
+                id: id, kind: kind, summary: TextSanitizer.plain(described, maxLength: maxTaskSummaryLength),
+                toolUseId: ClaudeWireRead.identifier(task["tool_use_id"]))
         }
     }
 }

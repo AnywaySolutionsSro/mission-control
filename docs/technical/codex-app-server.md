@@ -176,7 +176,12 @@ the engine, the store or the transport.
   Codex names a thread. The id later reaches `codex resume` and file paths. The model and the
   CLI version are kept only when they pass `LaunchRecord.isSafeOption`.
 - Once the thread is known, a notification that names another thread (a subagent's) is
-  skipped. A server request is shown whatever thread it names, because nothing else would
+  skipped, except `thread/tokenUsage/updated` for a thread a `spawnAgent` call names in its
+  `receiverThreadIds`: that call's row is shown again with `tokens`, the thread's
+  `tokenUsage.total.totalTokens`, at the time the call started
+  (`Sources/MCHost/Agents/Codex/AppServer/CodexEventMapper+Subagents.swift`). The mapper
+  keeps at most `maxSpawnedAgents` (64) such threads (`CodexSpawn`); a spawn reported again
+  keeps its count. A count that is not a whole number from 0 to `TokenCount.max` is none. A server request is shown whatever thread it names, because nothing else would
   answer it.
 - A turn runs from `turn/started` to the `turn/completed` that names the same turn. A
   `turn/started` for another id ends the running turn as interrupted first. An error reported
@@ -206,7 +211,8 @@ tool row into text. The mapper remembers the last 4 096 ids.
 | `commandExecution` | tool `Shell`: the command inside the shell wrapper, the end of its output (4 KiB) |
 | `fileChange` | tool `Patch`, one row per item: the file or the number of files, the diffs, lines added and removed |
 | `mcpToolCall` | tool `mcp__<server>__<tool>` |
-| `webSearch`, `imageView`, `collabAgentToolCall` | tools `WebSearch`, `ViewImage`, `Agent` |
+| `webSearch`, `imageView` | tools `WebSearch`, `ViewImage` |
+| `collabAgentToolCall` | tool `Agent` for `spawnAgent` (it starts a subagent), `Agents` for every other collab tool (`wait`, `sendInput`, `closeAgent`…) |
 | `plan` | plan steps, one per line of the plan's text |
 | `contextCompaction`, `enteredReviewMode`, `subAgentActivity` | a notice row |
 | anything else | skipped |
@@ -1120,7 +1126,7 @@ The session reads a list again when Codex says it changed (`follow`):
 |---|---|---|
 | `skills/changed` | `skills/list` | `catalog`, when it changed |
 | `mcpServer/oauthLogin/completed` | `mcpServerStatus/list` | `mcp`, when it changed |
-| the end of a turn that ran a command, or of any turn while terminals are known to run | `thread/backgroundTerminals/list` | `background`, when it changed |
+| the end of a turn that ran a command, or of any turn while terminals are known to run | `thread/backgroundTerminals/list` | `background`, when it changed. Each terminal's `startedAt` is when the session first saw it listed (its clock), kept while it is listed |
 
 One read of a kind runs at a time. A trigger that arrives meanwhile is remembered and runs
 one more read after it, however many arrived. A read that fails or cannot be read leaves

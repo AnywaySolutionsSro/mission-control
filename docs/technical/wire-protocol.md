@@ -92,7 +92,8 @@ The table shows the plain form. A client that announced `ClientFeature.structure
   - `request`: the `ClientMessage` case name of the request it answers (`ClientMessage.requestName`), 1–64 ASCII letters and digits;
   - `sessionId` (1–128 bytes);
   - `path`: the project path, or the source path of a project source request (1–4096 bytes);
-  - `itemId` (1–128 bytes): the decision, idea, proposal, upload, download, artifact or file search id, the git confirmation token, the command's name, or the agent.
+  - `itemId` (1–128 bytes): the decision, idea, proposal, upload, download, artifact or file search id, the git confirmation token, the command's name, or the agent;
+  - `requestId`: the `requestId` a `runCommand` carried (a UUID), so the error settles that request and no other. Nil when it had none, from an older host, and when it is not a UUID.
   A received field out of bounds or of the wrong type decodes as nil, and a malformed subject as no subject. Such a field targets nothing.
 - `message`: the text, for display only, cut to 8 KiB on a character boundary.
 
@@ -263,6 +264,7 @@ Three kinds of delivery exist:
 `Sources/MCProtocol/Models.swift`:
 
 - `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`.
+- `BackgroundTaskInfo` (`Sources/MCProtocol/BackgroundTasks.swift`): `id`, `kind` (`shell`, `agent`, `unknown`), `summary`, and the optional `startedAt` (when the host first heard of the task, on its clock), `toolUseId` (the call that launched it, 1–128 bytes) and `tokens` (`TokenCount`). Each optional field that is missing, malformed or out of bounds decodes as nil; an older host sends none.
 - `SessionStatus`: `working`, `waitingOnMe`, `idle`, `done`, `errored`, `interrupted`, `unknown`.
 - `AgentKind`: `claude`, `codex`, `unknown`.
 - `PermissionMode`: `rules`, `acceptEdits`, `plan`, `bypass`.
@@ -325,7 +327,7 @@ An older or newer peer:
 - `Sources/MCProtocol/AgentCatalog.swift`: `SessionCatalog` (a session's commands, agents, models, modes and MCP servers), `AgentCommandInfo` (with `Source`, `Surface` and `Route`), `McpServerInfo`, `Mention`, `FileMatch`, `InputState`.
 - `Sources/MCProtocol/SessionCommands.swift`: `SessionCommand` (27 commands, each with a `SessionCommand.Name`), `ReviewTarget`, `CommandOutput`. `SessionCommand.allSamples` holds one command of every name, for tests.
 - `Sources/MCProtocol/Questions.swift`: `FormPrompt` and `FormField` (kinds `text`, `number`, `boolean`, `choice`). `QuestionItem` gains `secret` (default `false`) and `id`.
-- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId` and `userModified`.
+- `Sources/MCProtocol/Timeline.swift`: `TimelineItem.Kind.notice(text:)`. `ToolCall` gains `parentToolUseId` and `userModified`, and later `tokens`: a subagent call's token count as last reported (`TokenCount`: a whole number from 0 to 2^50; anything else decodes as nil).
 - `Sources/MCProtocol/Models.swift`: `PermissionMode.plan`, `SessionDrive`, `SessionRestriction`, `DecisionScope`, and the new `SessionInfo` and `DecisionRecord` fields listed under [Core models](#core-models).
 
 ### Messages
@@ -349,8 +351,8 @@ An older or newer peer:
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
 tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and
 `runCommand(.taskOutput(id:))`. Each stop carries a `requestId`; a `commandOutput` that echoes
-it settles that stop. An answer without one (an older host, or a `failure`, which names the
-command but no request id) settles the oldest stop still awaited in that session
+it, or a `failure` whose `HostErrorSubject.requestId` names it, settles that stop. An answer
+without one (an older host) settles the oldest stop still awaited in that session
 ([client-structured-sessions.md](client-structured-sessions.md#agents-view)).
 
 Two existing messages gained optional fields:

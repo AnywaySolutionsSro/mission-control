@@ -691,6 +691,6 @@ extension ToolCall {
         ToolCall(
             toolUseId: toolUseId, name: name, summary: summary, detail: Self.stoppedDetail, status: .failed,
             durationMs: durationMs, filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved,
-            parentToolUseId: parentToolUseId, userModified: userModified)
+            parentToolUseId: parentToolUseId, userModified: userModified, tokens: tokens)
     }
 }

@@ -334,13 +334,17 @@ struct LiveTimelineTests {
     @Test func withStatusKeepsEveryOtherField() throws {
         let call = ToolCall(
             toolUseId: "t1", name: "Bash", summary: "ls", detail: "out", status: .running, durationMs: 3, filePath: "/tmp/a",
-            linesAdded: 1, linesRemoved: 2, question: QuestionPrompt(items: []), parentToolUseId: "task-1", userModified: true)
+            linesAdded: 1, linesRemoved: 2, question: QuestionPrompt(items: []), parentToolUseId: "task-1", userModified: true,
+            tokens: 77)
         let failed = call.with(status: .failed)
         #expect(failed.status == .failed)
+        let recounted = call.with(tokens: 5)
+        #expect(recounted.tokens == 5)
+        #expect(recounted.with(tokens: 77) == call)
         let before = Mirror(reflecting: call).children
         let after = Mirror(reflecting: failed).children
         // A new stored property fails this until `with(status:)` and this fixture carry it.
-        #expect(before.count == 12)
+        #expect(before.count == 13)
         for (old, new) in zip(before, after) where old.label != "status" {
             #expect(old.label == new.label)
             #expect(String(describing: old.value) == String(describing: new.value))
