@@ -15,8 +15,6 @@ enum ProjectNavTools {
     static let readProjectFile = "read_project_file"
     static let missingArguments = ProjectReadTools.missingArguments
     static let noProject = ToolRefusal("refused: no project is attached, so nothing can be read")
-    /// The kinds that read their own project's tree; not the doctor (spec §15.1).
-    static let projectKinds: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
 
     static let group = SupervisorToolGroup(
         name: "projects", tools: all,
@@ -32,13 +30,13 @@ enum ProjectNavTools {
             SupervisorTool.schema([
                 "path": SupervisorTool.string("Folder, \".\" by default"), "depth": SupervisorTool.integer("1 to 3, 2 by default"),
             ]),
-            kinds: ProjectNavTools.projectKinds, needsProject: true, tree),
+            kinds: SupervisorRunKind.projectKinds, needsProject: true, tree),
         tool(
             findFiles,
             "Find files whose path holds a literal text (case-insensitive). search looks inside files; this looks at names. "
                 + "Lines starting with # are notes, not files.",
             SupervisorTool.schema(["name": SupervisorTool.string, "path": SupervisorTool.string("Folder to look under")], required: ["name"]),
-            kinds: ProjectNavTools.projectKinds, needsProject: true, find),
+            kinds: SupervisorRunKind.projectKinds, needsProject: true, find),
         tool(
             searchProjects,
             "Find lines holding a literal text (case-insensitive) across the user's projects, as project: file:line: text.",

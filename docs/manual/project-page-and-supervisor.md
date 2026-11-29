@@ -160,10 +160,11 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 ### Doctor
 
-Turn on **Doctor**, beside **Looking at: …**, to ask why Claude Code or Codex misbehaves on the Studio: hooks that fail, MCP servers, settings, skills, sign-in.
+Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **View › Supervisor Doctor**) to ask why Claude Code or Codex misbehaves on the Studio: hooks that fail, MCP servers, settings, skills, sign-in. ⇧⌘J opens the panel if it is closed.
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
-- Nothing on screen is sent with your question. When you are on a project or one of its sessions, the doctor may read that project's files.
+- Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
+- It cannot read files whose names hold `auth`, `credential`, `token` or `secret`, or anything in `.codex`, `.claude` or `.mcp.json`. Reading agent settings safely comes in a later version.
 - The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.

@@ -125,11 +125,10 @@ extension SupervisorService {
     /// Nil on success, else why the run produced nothing.
     private func performGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn) async -> String? {
         let fence = UntrustedFence()
-        let files = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let readable = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let files = turn.kind == .doctor ? readable?.hidingAgentConfig : readable
         let listed = await listedProjects()
-        let prompt = SupervisorPrompts.global(
-            turn.message, context: turn.context, thread: turn.earlier, projects: listed,
-            project: await projectPart(turn, readable: files != nil), fence: fence)
+        let prompt = await userPrompt(turn, readable: files != nil, projects: listed, fence: fence)
         // The panel shows only the cards made for it (`worksInPanel`): nothing else may be proposed from it.
         let parts = SupervisorTools.registry.promptParts(
             in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))
@@ -162,6 +161,18 @@ extension SupervisorService {
             broadcast(.threadMessage(reply), to: Self.globalKey)
             return nil
         }
+    }
+
+    /// A doctor run is told the project's name only (`SupervisorPrompts.doctor`); a chat the
+    /// panel's prompt with the project's git, sessions and summary.
+    private func userPrompt(_ turn: GlobalTurn, readable: Bool, projects: [ProjectInfo], fence: UntrustedFence) async -> String {
+        if turn.kind == .doctor {
+            return SupervisorPrompts.doctor(
+                turn.message, thread: turn.earlier, projects: projects, project: readable ? turn.project : nil, fence: fence)
+        }
+        return SupervisorPrompts.global(
+            turn.message, context: turn.context, thread: turn.earlier, projects: projects,
+            project: await projectPart(turn, readable: readable), fence: fence)
     }
 
     /// The attached project's git, sessions and summary, when it can be read. (A summary that

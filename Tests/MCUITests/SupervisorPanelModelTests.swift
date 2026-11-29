@@ -311,6 +311,24 @@ struct SupervisorPanelModelTests {
             text: "what now?", context: model.supervisorContext(for: .session("s-9b10"))))
     }
 
+    @Test func shiftCommandJTurnsTheDoctorOnAndOff() {
+        let model = model()
+        #expect(KeyMap.intent(for: KeyInput(key: "j", modifiers: [.command, .shift])) == .toggleSupervisorDoctor)
+        #expect(KeyMap.intent(for: KeyInput(key: "J", modifiers: [.command, .shift])) == .toggleSupervisorDoctor)
+        model.show(.dashboard)
+        #expect(!model.supervisorPanel.isOpen)
+        #expect(model.perform(.toggleSupervisorDoctor))
+        #expect(model.supervisorPanel.isDoctor && model.supervisorPanel.isOpen && model.supervisorPanel.isFocused)
+        #expect(model.perform(.toggleSupervisorDoctor))
+        #expect(!model.supervisorPanel.isDoctor && model.supervisorPanel.isOpen)
+        // On Home the docked panel takes the keyboard; no second copy opens.
+        model.closeSupervisorPanel()
+        model.show(.home)
+        #expect(model.isSupervisorDocked)
+        model.toggleSupervisorDoctor()
+        #expect(model.supervisorPanel.isDoctor && !model.supervisorPanel.isOpen && model.supervisorPanel.isFocused)
+    }
+
     /// What was sent to the supervisor, other requests left out.
     var sentToSupervisor: [ClientMessage] {
         sent.all.filter { if case .sendSupervisorMessage = $0 { true } else { false } }

@@ -30,7 +30,7 @@ import Testing
         }
         #expect(ProjectNavTools.all.map(\.needsProject) == [true, true, false, false])
         let projectKinds: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
-        #expect(ProjectNavTools.projectKinds == projectKinds)
+        #expect(SupervisorRunKind.projectKinds == projectKinds)
         #expect(ProjectNavTools.all.map(\.kinds) == [projectKinds, projectKinds, [.chat], [.chat]])
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import MCProtocol
 
 /// What a supervisor run does, and the fixed limits each kind runs under.
 public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
@@ -9,6 +10,10 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
 
     /// The models the supervisor may use. Never Fable or Opus: those limits are the user's.
     static let allowedModels: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+    /// The kinds about one project's own work: every kind but the doctor. Tools that read a
+    /// project's tree or its git name these, so the doctor is not offered them.
+    static let projectKinds: Set<SupervisorRunKind> = [.summary, .ideas, .chat]
 
     var model: String {
         switch self {
@@ -33,7 +38,7 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
         case .summary: 0.25
         case .ideas: 1.00
         case .chat: 0.50
-        case .doctor: 1.50
+        case .doctor: SupervisorContext.doctorRunCapUSD
         }
     }
 
@@ -51,7 +56,10 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
 
     /// Requests per run, tool rounds included. The last one may not call read tools.
     var maxRequests: Int {
-        self == .doctor ? 16 : 8
+        switch self {
+        case .summary, .ideas, .chat: 8
+        case .doctor: 16
+        }
     }
 }
 
