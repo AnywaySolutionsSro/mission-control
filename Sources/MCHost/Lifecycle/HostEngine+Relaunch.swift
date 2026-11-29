@@ -48,7 +48,7 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        guard session.drive != .terminal else { return [.error(Self.inTerminalReason)] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         guard case .success(let choice) = await sessionCatalog(of: session).validate(model: model, effort: effort) else {
             return [.error("unknown model or effort")]
         }
@@ -157,7 +157,7 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        guard session.drive != .terminal else { return [.error(Self.inTerminalReason)] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         guard isSettled(session) else { return [.error(Self.busyReason)] }
         await setBusy(true, session)
         let replies: [ServerMessage]

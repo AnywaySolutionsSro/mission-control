@@ -1,7 +1,7 @@
 import Foundation
 import MCProtocol
 
-/// Parsers for the text the health probes read (`vm_stat`, `sysctl`, `ps`, `tmux`).
+/// Parsers for the text the health probes read (`vm_stat`, `sysctl`, `ps`).
 /// Each takes untrusted text, reads at most `maxLines` lines, skips what it does not
 /// understand and never fails: a value it cannot read is simply absent.
 enum HealthParsers {
@@ -118,18 +118,5 @@ enum HealthParsers {
         let units = clock.compactMap { $0 }
         let seconds = units.reduce(0) { $0 * 60 + $1 }
         return Double(days) * 86_400 + Double(seconds)
-    }
-
-    // MARK: tmux
-
-    /// `tmux list-panes -a -F '#{session_name} #{pane_pid}'`: each session's pane processes.
-    static func panes(tmux text: String) -> [String: [Int32]] {
-        var panes: [String: [Int32]] = [:]
-        for line in lines(text) {
-            let fields = line.split(separator: " ")
-            guard fields.count == 2, let pid = Int32(fields[1]), pid > 0 else { continue }
-            panes[String(fields[0]), default: []].append(pid)
-        }
-        return panes
     }
 }

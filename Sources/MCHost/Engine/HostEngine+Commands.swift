@@ -36,7 +36,7 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        guard session.drive != .terminal else { return [.error(Self.inTerminalReason)] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         do throws(CommandFailure) {
             let output = try await perform(command, for: session)
             return [.commandOutput(sessionId: session.id, command: command.name, output: output)]
@@ -204,7 +204,7 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        guard session.drive != .terminal else { return [.error(Self.inTerminalReason)] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         do throws(AgentFailure) {
             let matches = try await ensureRunning(session).searchFiles(query)
             return [.fileMatches(sessionId: session.id, requestId: requestId, items: Array(matches.prefix(Self.maxFileMatches)))]

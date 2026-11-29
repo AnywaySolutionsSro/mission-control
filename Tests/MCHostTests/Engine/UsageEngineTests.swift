@@ -69,11 +69,11 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let limits = CodexLimits(primary: UsageWindow(usedPercent: 7, resetsAt: nil, windowMinutes: 300, observedAt: now), secondary: nil, planType: nil)
         let sampler = HealthSampler(
-            runner: NoProcessRunner(), tools: HealthSampler.Tools(tmux: URL(fileURLWithPath: "/t"), tmuxServer: "mc-fake"),
+            runner: NoProcessRunner(), tools: HealthSampler.Tools(),
             home: "/nowhere", sessions: { [] }, diskSpace: { nil }, codexLimits: { limits })
         #expect(await sampler.sample().codex == limits)
         let none = HealthSampler(
-            runner: NoProcessRunner(), tools: HealthSampler.Tools(tmux: URL(fileURLWithPath: "/t"), tmuxServer: "mc-fake"),
+            runner: NoProcessRunner(), tools: HealthSampler.Tools(),
             home: "/nowhere", sessions: { [] }, diskSpace: { nil })
         #expect(await none.sample().codex == nil)
     }

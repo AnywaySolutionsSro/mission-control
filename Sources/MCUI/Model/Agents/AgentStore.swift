@@ -90,8 +90,16 @@ public final class AgentStore {
         case .sessionLifecycle(let state):
             applyLifecycle(state)
         case .loginPrompt(let agent, let url, let userCode, let expiresAt):
+            // Nothing is ever typed back. A device code comes only from a Studio from before
+            // structured sessions (`codex login --device-auth`): it is shown to enter on the page.
             let prompt = LoginPrompt(link: LoginLink(url), userCode: LoginPrompt.cleanCode(userCode), expiresAt: expiresAt)
             login = LoginFlow(agent: agent, origin: login?.origin ?? .session, phase: .prompt(prompt))
+        case .signInTerminal(let agent, let window):
+            guard let flow = login, flow.agent == agent, flow.phase == .terminal(.opening) else { return true }
+            // Only the window the agent's sign-in runs in is ever attached to.
+            login = window == LoginFlow.windowName(agent)
+                ? flow.with(phase: .terminal(.open(window: window)))
+                : flow.with(phase: .failed("The Studio named another window, so it isn’t shown."))
         case .loginCompleted(let agent):
             guard let flow = login, flow.agent == agent else { return true }
             login = flow.with(phase: .succeeded)
@@ -119,7 +127,7 @@ public final class AgentStore {
         switching = [:]
         restarting = []
         loadingConversations = []
-        if let flow = login, flow.phase == .starting || flow.phase == .submitting {
+        if let flow = login, flow.awaitsHost {
             login = flow.with(phase: .failed("The host refused the sign-in."))
         }
     }
@@ -133,9 +141,8 @@ public final class AgentStore {
             if let sessionId = subject.sessionId { restarting.remove(sessionId) }
         case RequestName.listConversations?:
             if let path = subject.path { loadingConversations.remove(path) }
-        case RequestName.beginLogin?, RequestName.submitLoginCode?:
-            if let flow = login, flow.agent.rawValue == subject.itemId,
-               flow.phase == .starting || flow.phase == .submitting {
+        case RequestName.beginLogin?, RequestName.openSignInTerminal?:
+            if let flow = login, flow.agent.rawValue == subject.itemId, flow.awaitsHost {
                 login = flow.with(phase: .failed("The host refused the sign-in."))
             }
         default:
@@ -164,13 +171,25 @@ public final class AgentStore {
         loadingConversations.insert(path)
     }
 
+    /// Codex asks the host for its page at once; Claude waits for "Open sign-in in terminal".
     func startLogin(_ agent: AgentKind, origin: LoginOrigin) {
-        login = LoginFlow(agent: agent, origin: origin, phase: .starting)
+        login = LoginFlow(agent: agent, origin: origin, phase: agent == .claude ? .terminal(.ready) : .starting)
     }
 
-    func markLoginSubmitting() {
+    func markTerminalOpening() {
+        guard let flow = login, flow.phase == .terminal(.ready) else { return }
+        login = flow.with(phase: .terminal(.opening))
+    }
+
+    /// The opening was declined here (no Touch ID): the button is offered again.
+    func markTerminalReady() {
+        guard let flow = login, flow.phase == .terminal(.opening) else { return }
+        login = flow.with(phase: .terminal(.ready))
+    }
+
+    func setLoginOpening(_ opening: LoginOpening) {
         guard let flow = login else { return }
-        login = flow.with(phase: .submitting)
+        login = flow.with(opening: opening)
     }
 
     func endLogin() {

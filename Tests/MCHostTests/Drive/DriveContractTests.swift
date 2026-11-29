@@ -217,12 +217,9 @@ struct DriveContractTests {
 
 /// Structured sessions (protocol version 3): what the engine does not serve yet is refused.
 struct StructuredMessagesHostTests {
-    @Test func theTerminalHandOffIsNotServedYet() async throws {
+    @Test func sendNowIsNotServed() async throws {
         try await withHarness { h in
             let before = h.runner.calls
-            for message in [ClientMessage.openInTerminal(sessionId: "s-1", interrupt: true), .returnFromTerminal(sessionId: "s-1")] {
-                #expect(await h.engine.handle(message) == [.error("not available")])
-            }
             #expect(await h.engine.handle(.sendNow(sessionId: "s-1", text: "x")) == [.error("not available")])
             #expect(h.runner.calls == before)
         }

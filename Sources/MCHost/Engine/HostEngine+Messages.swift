@@ -40,10 +40,11 @@ extension HostEngine {
         case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
-        case .sendNow:
+        case .sendNow(let sessionId, _):
             // The TUI's "send now": a message sent while the agent works is taken at once.
-            return [.error(Self.structuredUnavailable)]
+            return paneRefusal(sessionId) ?? [.error(Self.structuredUnavailable)]
         case .interrupt(let sessionId):
+            if let reply = paneInterruptReply(sessionId) { return reply }
             return await interruptSession(sessionId)
         case .retire(let sessionId):
             return await retire(sessionId)
@@ -68,7 +69,10 @@ extension HostEngine {
         case .unwatchTimeline(let sessionId):
             return await unwatchTimeline(sessionId: sessionId, client: client?.timelineClient)
 
-        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .beginLogin,
+        case .beginLogin(let agent, let proof), .openSignInTerminal(let agent, let proof):
+            if let refused = refuseSignIn(agent, proof: proof, client: client) { return refused }
+            return await handleLifecycle(message)
+        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation,
              .submitLoginCode, .cancelLogin, .updateAgent:
             return await handleLifecycle(message)
         case .gitStatus(let target):
@@ -97,6 +101,10 @@ extension HostEngine {
         case .runCommand(_, let command, _) where command.isUnknown:
             // A newer client's command, or one with an argument this host cannot read.
             return [.error(Self.unsupportedCommand)]
+        case .openInTerminal(let sessionId, let interrupt, let proof):
+            return await openInTerminal(sessionId, interrupt: interrupt, proof: proof, client: client)
+        case .returnFromTerminal(let sessionId, let proof):
+            return await returnFromTerminal(sessionId, proof: proof, client: client)
         case .runCommand(let sessionId, let command, _):
             return await runCommand(command, in: sessionId, client: client)
         case .setSessionMode(let sessionId, let mode, _):
@@ -105,9 +113,6 @@ extension HostEngine {
             return await searchFiles(query, in: sessionId, requestId: requestId, client: client?.id ?? ArtifactService.sharedClient)
         case .cancelInput(let sessionId, let clientId):
             return await cancelInput(clientId, in: sessionId)
-        case .openInTerminal, .returnFromTerminal:
-            // The terminal hand-off: answered once the engine serves it.
-            return [.error(Self.structuredUnavailable)]
         }
     }
 

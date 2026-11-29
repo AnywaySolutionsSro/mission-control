@@ -39,7 +39,7 @@ enum DashboardFixtures {
         return StudioHealth(
             sampledAt: now.addingTimeInterval(level == .critical ? -120 : -4), cpuPercent: cpu, memoryUsedBytes: 82 * gib, memoryTotalBytes: 128 * gib,
             memoryPressure: pressure, diskFreeBytes: freeGiB * gib, diskTotalBytes: 1_000 * gib, thermal: thermal,
-            uptimeSeconds: 13 * 86_400 + 21 * 3_600, tmuxSessionCount: 5, sessions: loads, codex: codex)
+            uptimeSeconds: 13 * 86_400 + 21 * 3_600, agentProcessCount: 5, sessions: loads, codex: codex)
     }
 
     static func budget(_ level: Level) -> SupervisorBudget {

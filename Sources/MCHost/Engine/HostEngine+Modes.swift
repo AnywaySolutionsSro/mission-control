@@ -18,7 +18,7 @@ extension HostEngine {
             return [.error(Self.modeRefusal(HostErrorText.storeFailure, sessionId: sessionId))]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        guard session.drive != .terminal else { return [.error(Self.modeRefusal(Self.inTerminalReason, sessionId: session.id))] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(Self.modeRefusal(reason, sessionId: session.id))] }
         guard mode != session.permissionMode else { return [] }
         do {
             try await switchMode(of: session, to: mode)

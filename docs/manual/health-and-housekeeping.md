@@ -14,7 +14,7 @@ The sidebar has a small usage meter too. Hover it for the numbers.
 
 ### Studio health
 
-**CPU**, **Memory** (used, total and pressure), **Disk** (free space; amber at 85 % used, red at 95 %) and **Thermal**. The line below says how long the Studio has been up, how many sessions run, and when it was sampled, for example "Up 13d 21h · 4 tmux sessions · sampled 5 s ago". The card says "stale" when the last sample is over a minute old.
+**CPU**, **Memory** (used, total and pressure), **Disk** (free space; amber at 85 % used, red at 95 %) and **Thermal**. The line below says how long the Studio has been up, how many agent processes run for your sessions, and when it was sampled, for example "Up 13d 21h · 4 agent processes · sampled 5 s ago". A session counts one process while its agent runs, and its terminal's processes while it is open in a terminal; a session whose agent is not running counts none. A Studio with an older Octopod reports its tmux sessions instead, and the line says so ("4 tmux sessions"). The card says "stale" when the last sample is over a minute old.
 
 ### Sessions
 

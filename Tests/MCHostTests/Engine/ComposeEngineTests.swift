@@ -282,8 +282,8 @@ import Testing
         drivers.last?.interruptFailure = .timedOut("interrupt")
         #expect(await h.engine.handle(.interrupt(sessionId: id)) == [.error("The agent did not answer in time.")])
         await h.engine.stopAgent(of: id)
-        // Nothing runs: nothing to interrupt, and nothing is started for it.
-        #expect(await h.engine.handle(.interrupt(sessionId: id)).isEmpty)
+        // Nothing runs: nothing to interrupt, nothing is started for it, and the answer says so.
+        #expect(await h.engine.handle(.interrupt(sessionId: id)) == [.error(HostEngine.noTurnReason)])
         #expect(drivers.launched.count == 1)
         #expect(await h.engine.handle(.interrupt(sessionId: "nope")) == [.error("unknown session")])
     }

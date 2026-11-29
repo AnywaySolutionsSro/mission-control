@@ -199,7 +199,8 @@ import Testing
 
     @Test func theInventoryTickNoLongerReadsScreens() async throws {
         try await withLifecycle { h in
-            try await h.addSession()
+            // A driven session has no screen to read.
+            try h.store.setDrive(.structured, sessionId: try await h.addSession().id)
             await h.engine.lifecycleTick()
             #expect(await eventually { h.cli.calls.contains { $0.last == "--version" } })
             try await Task.sleep(for: .milliseconds(20))
