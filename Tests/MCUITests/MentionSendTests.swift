@@ -86,13 +86,15 @@ struct MentionSendTests {
         model.apply(.inputState(sessionId: Self.id, clientId: id, state: .delivered))
     }
 
-    /// With attachments: the draft's mentions, then an image mention for each stored image.
+    /// With attachments: the draft's mentions, then an image mention for each image stored
+    /// in the session's folder, by its path there. One stored elsewhere stays text only.
     @Test func anUploadedImageBecomesAnImageMention() {
         let model = modelWithMention()
-        model.attachments.drafts[Self.id] = [AttachmentFixtures.uploaded, AttachmentFixtures.uploadedText, AttachmentFixtures.image]
+        let inside = AttachmentSamples.make("shot.png", state: .uploaded(path: "/Users/me/code/mission-control/.octopod/shot.png"))
+        model.attachments.drafts[Self.id] = [inside, AttachmentFixtures.uploaded, AttachmentFixtures.uploadedText]
         let draft = model.composerDraft(for: Self.id)
-        model.finishAttachmentSend(Self.id, draft: draft, paths: ["/studio/a.png", "/studio/log.txt"], mentions: [Self.planner])
-        let image = Mention(kind: .image, name: "Screenshot 2026-11-28 at 10.41.png", path: "/studio/a.png")
+        model.finishAttachmentSend(Self.id, draft: draft, paths: ["/studio/a.png"], mentions: [Self.planner])
+        let image = Mention(kind: .image, name: "shot.png", path: ".octopod/shot.png")
         #expect(sentMentions == [[Self.planner, image]])
         #expect(model.composerMentions[Self.id] == nil)
     }
@@ -126,11 +128,19 @@ struct MentionSendTests {
         #expect(DraftMentions.ranges(of: [Self.planner], in: "@planner👍").isEmpty)
     }
 
-    @Test func onlyStoredImagesBecomeMentions() {
-        let mentions = DraftMentions.images(from: [
-            AttachmentFixtures.image, AttachmentFixtures.uploadedText, AttachmentFixtures.uploaded,
-        ])
-        #expect(mentions.map(\.kind) == [.image])
+    /// Only stored images inside the folder, at a contained path, become mentions.
+    @Test func onlyStoredImagesInTheFolderBecomeMentions() {
+        func stored(_ path: String, kind: AttachmentKind = .image) -> ComposerAttachment {
+            AttachmentSamples.make("x.png", kind: kind, state: .uploaded(path: path))
+        }
+        let attachments = [
+            AttachmentFixtures.image, stored("/p/a.png", kind: .file), stored("/p/a.png"), stored("/p/../etc/a.png"),
+            stored("/pa/b.png"), stored("/p/sub/c.png"), stored("/p/"), stored("/p/dir/"), stored("/p/e\u{202E}gnp.png"), stored("/elsewhere/d.png"),
+        ]
+        #expect(DraftMentions.images(from: attachments, in: "/p").compactMap(\.path) == ["a.png", "sub/c.png"])
+        #expect(DraftMentions.images(from: attachments, in: "/p/").compactMap(\.path) == ["a.png", "sub/c.png"])
+        #expect(DraftMentions.images(from: attachments, in: "/").isEmpty)
+        #expect(DraftMentions.images(from: attachments, in: "").isEmpty)
     }
 }
 

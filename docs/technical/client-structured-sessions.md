@@ -297,8 +297,11 @@ session's agents (Claude) or skills (Codex).
   word; `MentionChips.draw` tints those ranges with the layout manager's temporary attributes,
   so the text, the caret and undo are untouched. `sendComposer` sends
   `draftMentions(for:)`, the mentions whose text is still in the draft. With attachments,
-  `finishAttachmentSend` adds an image mention for each stored image
-  (`DraftMentions.images(from:)`, the host path as the path).
+  `finishAttachmentSend` adds an image mention for each image stored inside the session's
+  `projectPath`, by its path relative to it (`DraftMentions.images(from:in:)`). Both drivers
+  read image mentions only under the session's folder and refuse the whole message
+  otherwise; uploads are stored in the host's attachment folder, so today they stay text
+  only (their host paths, `AttachmentPrompt`).
 
 ## Conversation rows
 

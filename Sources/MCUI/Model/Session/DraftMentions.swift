@@ -30,11 +30,20 @@ public enum DraftMentions {
         }
     }
 
-    /// The images among `attachments` the host stored, as image mentions of their host path.
-    public static func images(from attachments: [ComposerAttachment]) -> [Mention] {
-        attachments.compactMap { attachment in
-            guard attachment.kind == .image, let path = attachment.hostPath else { return nil }
-            return Mention(kind: .image, name: CardText.plain(attachment.name, maxLength: 128), path: path)
+    /// The images among `attachments` the host stored inside `folder` (the session's), as
+    /// image mentions of their path relative to it. The drivers read an image mention only
+    /// there and refuse the whole message otherwise, so an image stored anywhere else is no
+    /// mention: its host path still goes in the text (`AttachmentPrompt`), as before.
+    public static func images(from attachments: [ComposerAttachment], in folder: String) -> [Mention] {
+        let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+        return attachments.compactMap { attachment in
+            guard attachment.kind == .image, let path = attachment.hostPath, prefix.count > 1, path.hasPrefix(prefix)
+            else { return nil }
+            let relative = String(path.dropFirst(prefix.count))
+            // Contained, with nothing hidden, and a file rather than a folder.
+            guard MentionPicker.isAcceptable(Mention(kind: .file, name: "", path: relative)), !relative.hasSuffix("/")
+            else { return nil }
+            return Mention(kind: .image, name: CardText.plain(attachment.name, maxLength: 128), path: relative)
         }
     }
 

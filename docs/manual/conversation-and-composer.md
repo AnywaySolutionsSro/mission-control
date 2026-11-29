@@ -90,7 +90,7 @@ Type `@` at the start of a word to name a file, an agent or a skill. A list open
 
 ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`, with a space after it. You can also click a row. Escape closes the list; it opens again when you type. While nothing is listed yet, Tab does nothing and Return sends what you typed.
 
-What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. Mentions in the composer are tinted. When you send, the message names them for the agent too. If you delete a mention's text, it is no longer named. An image you attach is named as an image.
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. Mentions in the composer are tinted. When you send, the message names them for the agent too. If you delete a mention's text, it is no longer named.
 
 A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 
