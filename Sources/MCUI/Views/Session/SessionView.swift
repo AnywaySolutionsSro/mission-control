@@ -116,6 +116,11 @@ struct SessionView: View {
         model.openInTerminal(sessionId: session.id)
     }
 
+    /// The crashed banner's Resume: the session's agent starts again on its conversation.
+    func resumeCrashed() {
+        model.resume(sessionId: session.id)
+    }
+
     func openMcp() {
         model.open(.mcp, sessionId: session.id)
     }
@@ -145,7 +150,9 @@ struct SessionView: View {
                 VStack(spacing: 0) {
                     SessionBanners(
                         banners: banners, agent: session.agent, now: model.now,
-                        actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp),
+                        actions: SessionBannerActions(
+                            openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
+                            resume: resumeCrashed),
                         trailingGap: Self.spacing)
                         .column()
                         .region(.banners)

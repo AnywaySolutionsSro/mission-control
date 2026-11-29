@@ -69,6 +69,23 @@ public struct AgentLimits: Sendable, Equatable {
 
 public enum AgentNotice: Sendable, Equatable {
     case authRequired, compacting, compacted(String?), modelRerouted(String), warning(String), oversizedLine(Int)
+    /// What the broker said of its journal, for the user: the session is paused for this
+    /// reason, or (nil) it runs. Told after every report of the broker's, changed or not.
+    case paused(SessionPause?)
+}
+
+extension SessionPause {
+    /// What a broker's degradation means to the user. A journal that is full
+    /// (`journalFull`) is the driver's to cut, at once: it pauses nothing the user would
+    /// see. A broker reports one reason at a time, so `journalFull` also ends a pause for
+    /// `diskFull` or `unknown`.
+    init?(_ degradation: BrokerDegradation?) {
+        switch degradation {
+        case .diskFull?: self = .diskFull
+        case .unknown?: self = .unknown
+        case .journalFull?, nil: return nil
+        }
+    }
 }
 
 /// Everything a driver tells the engine, in order. Both drivers speak only this.

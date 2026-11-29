@@ -64,7 +64,7 @@ extension ClientMessage {
             id
         case .runCommand(_, let command, _, _):
             command.name.rawValue
-        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+        case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _),
              .openSignInTerminal(let agent, _),
              .resumeConversation(_, let agent, _, _, _, _, _):
             agent.rawValue

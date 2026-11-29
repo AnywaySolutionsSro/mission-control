@@ -35,8 +35,12 @@ struct LifecycleProtocolTests {
             .submitLoginCode(agent: .claude, code: "abc#def"),
             .cancelLogin(agent: .codex),
             .updateAgent(agent: .codex),
+            .updateAgent(agent: .codex, facts: "0.172.1->0.172.3"),
         ]
         for message in messages { try roundTrip(message) }
+        // An older client's update, without facts, reads as one from Settings.
+        let old = Data(#"{"updateAgent":{"agent":"codex"}}"#.utf8)
+        #expect(try LineCodec.decode(ClientMessage.self, from: old) == .updateAgent(agent: .codex, facts: nil))
     }
 
     @Test func everyServerMessageRoundTrips() throws {

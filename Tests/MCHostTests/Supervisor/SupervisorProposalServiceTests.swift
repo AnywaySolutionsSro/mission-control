@@ -579,7 +579,7 @@ extension ServerMessage {
             }
             await h.engine.catalogArrived(catalog("s-old", "sonnet"), of: older)
             await h.engine.catalogArrived(catalog("s-new", "opus"), of: newer)
-            let access = SupervisorAppAccess.reading { h.engine }
+            let access = SupervisorAppAccess.reading({ h.engine }, studio: .none)
             #expect(await access.catalog(.claude)?.models.map(\.id) == ["opus"])
             #expect(await access.reviewOpenedAt("s-new") == nil)
             #expect(await access.catalog(.codex) == nil)

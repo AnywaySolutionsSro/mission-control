@@ -14,7 +14,8 @@ struct InitiativeRunner: Sendable {
     /// A check this long past due runs even when the Studio is busy (spec §16.1).
     static let longestWait: TimeInterval = 12 * 3600
     /// The checks that run whatever the Studio is doing.
-    static let busyChecks: Set<String> = [DiskPressureInitiative.checkId]
+    /// The agents' check only reads memory.
+    static let busyChecks: Set<String> = [DiskPressureInitiative.checkId, AgentCliInitiative.checkId]
     /// The checks whose `notInstalled` means "nothing to read yet": their items stay.
     static let keepsWithoutResult: Set<String> = [CleanupReviewInitiative.checkId]
 
@@ -36,38 +37,50 @@ struct InitiativeRunner: Sendable {
     }
 
     /// The schedule of these checks; for a repeated id, the first check's interval. Runs
-    /// recorded before a restart whose date is not finite are dropped.
+    /// recorded before a restart whose date is not finite are dropped, and so are those of a
+    /// check that `runsAtStart`: it is due at the launch.
     func schedule(startedAt: Date, lastRuns: [String: CheckSchedule.Run] = [:]) -> CheckSchedule {
         let intervals = Dictionary(checks.map { ($0.id, $0.interval) }, uniquingKeysWith: { first, _ in first })
+        let atStart = Set(checks.filter(\.runsAtStart).map(\.id))
         return CheckSchedule(
-            intervals: intervals, startedAt: startedAt, lastRuns: lastRuns.filter { $0.value.at.timeIntervalSince1970.isFinite })
+            intervals: intervals, startedAt: startedAt,
+            lastRuns: lastRuns.filter { $0.value.at.timeIntervalSince1970.isFinite && !atStart.contains($0.key) })
     }
 
     /// Runs the one check due next, if any, and records it in `schedule`. True when the feed
     /// changed. A clock that is not finite runs nothing. `heavyWork` is true while another
-    /// heavy job (a housekeeping scan) runs: no check is forced then.
+    /// heavy job (a housekeeping scan) runs: no check is forced then. A check that is
+    /// `notReady` is not recorded and the next due one runs in its place.
     func runDue(_ schedule: inout CheckSchedule, now: Date, isQuiet: Bool, heavyWork: Bool = false) async -> Bool {
-        guard now.timeIntervalSince1970.isFinite,
-              let (check, forced) = next(in: schedule, now: now, isQuiet: isQuiet, heavyWork: heavyWork)
-        else { return false }
-        let result = forced ? await Self.inBackground(check, runner: runner, tools: tools) : await check.run(runner, tools: tools)
-        if case .failed = result {
-            schedule.ran(check.id, at: now, failed: true)
-        } else {
-            schedule.ran(check.id, at: now, failed: false)
+        guard now.timeIntervalSince1970.isFinite else { return false }
+        var tried = Set<String>()
+        while let (check, forced) = next(in: schedule, now: now, isQuiet: isQuiet, heavyWork: heavyWork, excluding: tried) {
+            let result = forced ? await Self.inBackground(check, runner: runner, tools: tools) : await check.run(runner, tools: tools)
+            if result == .notReady {
+                tried.insert(check.id)
+                continue
+            }
+            if case .failed = result {
+                schedule.ran(check.id, at: now, failed: true)
+            } else {
+                schedule.ran(check.id, at: now, failed: false)
+            }
+            return apply(result, of: check, now: now)
         }
-        return apply(result, of: check, now: now)
+        return false
     }
 
     /// The check to run now: the longest-waiting due one the Studio's state allows, and
     /// whether it is forced on a busy Studio. The wait for the override counts from the
     /// launch at the earliest, so a long downtime does not make every check overdue at once.
     private func next(
-        in schedule: CheckSchedule, now: Date, isQuiet: Bool, heavyWork: Bool
+        in schedule: CheckSchedule, now: Date, isQuiet: Bool, heavyWork: Bool, excluding tried: Set<String>
     ) -> (check: any InitiativeCheck, forced: Bool)? {
         let cutoff = now.addingTimeInterval(-Self.longestWait)
         let overdue = heavyWork || schedule.startedAt > cutoff ? [] : Set(schedule.due(at: cutoff))
-        guard let id = schedule.due(at: now).first(where: { isQuiet || Self.busyChecks.contains($0) || overdue.contains($0) }),
+        guard let id = schedule.due(at: now).first(where: {
+            !tried.contains($0) && (isQuiet || Self.busyChecks.contains($0) || overdue.contains($0))
+        }),
               let check = checks.first(where: { $0.id == id })
         else { return nil }
         return (check, !isQuiet && !Self.busyChecks.contains(id))
@@ -92,6 +105,8 @@ struct InitiativeRunner: Sendable {
         switch result {
         case .failed(let reason):
             log("initiative: \(check.id) failed: \(reason)")
+            return false
+        case .notReady:
             return false
         case .notInstalled:
             guard !Self.keepsWithoutResult.contains(check.id) else { return false }

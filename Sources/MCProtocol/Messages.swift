@@ -203,8 +203,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `HostFeature.signInTerminal`.
     /// From a laptop it needs a presence proof (`PresenceStatement.signIn`).
     case openSignInTerminal(agent: AgentKind, proof: PresenceProof? = nil)
-    /// Updates the agent's CLI and restarts its idle sessions on the new version.
-    case updateAgent(agent: AgentKind)
+    /// Updates the agent's CLI and restarts its idle sessions on the new version. From a
+    /// suggestion card, `facts` is the item's facts (`"0.172.1->0.172.3"`): the host reads the
+    /// inventory again first and refuses unless it still offers exactly that update, inside the
+    /// supported Codex minor. Absent from Settings and from older clients.
+    case updateAgent(agent: AgentKind, facts: String? = nil)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
     /// host whose snapshot lists `HostFeature.ping` (an older host drops unknown messages).
     case ping(nonce: Int64)
@@ -357,6 +360,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Opens Software Update on the Studio; nothing is installed. From a laptop it needs a
     /// presence proof.
     case openSoftwareUpdate(proof: PresenceProof? = nil)
+    /// Applies the config change of the doctor's message `messageId` (`ThreadAction.configChange`)
+    /// as the host stored it. From a laptop it needs a presence proof. A host that predates it
+    /// answers with an error.
+    case applyConfigChange(messageId: UUID, proof: PresenceProof? = nil)
+    /// Restores the backup of an applied config change, where the file is still as the change
+    /// wrote it. From a laptop it needs a presence proof.
+    case undoConfigChange(messageId: UUID, proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -466,6 +476,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and
     /// after every change).
     case globalNotes([SupervisorNote])
+    /// What became of the config change of message `messageId`: after an apply or an undo,
+    /// and with the global thread for every change applied before.
+    case configChangeState(messageId: UUID, state: ConfigChangeState)
     /// The whole suggestions feed (urgent first, at most 50, `more` counts the rest) and the
     /// mutes, on `openSuggestions` and whenever either changes.
     case suggestions(items: [Suggestion], more: Int, mutes: [SuggestionMute])

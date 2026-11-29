@@ -51,6 +51,12 @@ public struct SupervisorAppAccess: Sendable {
     /// When a client last asked for one of the session's file diffs (the review opened); nil
     /// when the host has no record of it.
     public var reviewOpenedAt: @Sendable (_ sessionId: String) async -> Date? = { _ in nil }
+    /// One fresh sample of the Studio's health, with the load of these sessions only; nil when
+    /// the host cannot take one.
+    public var health: @Sendable (_ sessionIds: [String]) async -> StudioHealth? = { _ in nil }
+    /// What the processes of these sessions listen on, from one fresh scan; nil when the host
+    /// cannot scan.
+    public var ports: @Sendable (_ sessionIds: [String]) async -> SupervisorPortScan? = { _ in nil }
     /// A session's tool calls from the timeline the engine holds, and when its review was last
     /// opened, for `session_checks` and `ship_readiness`; nil for a session the host does not know.
     public var sessionWork: @Sendable (_ sessionId: String) async -> SupervisorSessionWork? = { _ in nil }
