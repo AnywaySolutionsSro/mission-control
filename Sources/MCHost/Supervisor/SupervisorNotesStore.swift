@@ -24,6 +24,10 @@ struct SupervisorNotesStore: Sendable {
     /// Characters of a stored note read back; `normalized` then bounds them to the byte cap.
     static let maxReadCharacters = SupervisorNoteLimits.maxBytes + 1
 
+    /// Seconds since 1970 a note's time may be: from 1970 to `Date.distantFuture`. A row
+    /// outside it (or not finite) is left out on read; `add` refuses such a time.
+    static let validTimes = 0...Date.distantFuture.timeIntervalSince1970
+
     /// Why a note was not added.
     enum Failure: Error, Equatable {
         /// Nothing is left once the text is cleaned.
@@ -40,8 +44,9 @@ struct SupervisorNotesStore: Sendable {
         self.store = store
     }
 
-    /// The project's notes, oldest first, from the first `maxNotes` rows. A row whose id is not
-    /// a UUID, or whose text is empty once cleaned, is left out.
+    /// The project's notes, oldest first, from the first `maxNotes` rows whose time is in
+    /// `validTimes`. A row whose id is not a UUID, or whose text is empty once cleaned, is
+    /// left out.
     func notes(projectPath: String) throws -> [SupervisorNote] {
         try store.withDatabase { db in
             try Self.makeSchema(db)
@@ -50,10 +55,12 @@ struct SupervisorNotesStore: Sendable {
     }
 
     /// Adds the note, normalized, in one transaction with the checks. Throws `Failure` when it
-    /// is empty, the project is full or it repeats a note; a reused id is a store error.
+    /// is empty, the project is full or it repeats a note; a reused id or a time outside
+    /// `validTimes` is a store error.
     func add(_ text: String, projectPath: String, id: UUID, at: Date) throws -> SupervisorNote {
         let cleaned = Self.normalized(text)
         guard !cleaned.isEmpty else { throw Failure.empty }
+        guard Self.validTimes.contains(at.timeIntervalSince1970) else { throw StoreError.invalid("note time out of range") }
         let note = SupervisorNote(id: id, projectPath: projectPath, text: cleaned, createdAt: at)
         try store.withDatabase { db in
             try Self.makeSchema(db)
@@ -99,10 +106,12 @@ struct SupervisorNotesStore: Sendable {
     private static func notes(_ db: SQLiteDatabase, projectPath: String) throws -> [SupervisorNote] {
         try db.query(
             """
-            SELECT id, substr(text, 1, ?), created_at FROM supervisor_notes WHERE project_path = ?
+            SELECT id, substr(text, 1, ?), created_at FROM supervisor_notes
+            WHERE project_path = ? AND created_at BETWEEN ? AND ?
             ORDER BY created_at, rowid LIMIT ?
             """,
-            [.int(Int64(maxReadCharacters)), .text(projectPath), .int(Int64(SupervisorNoteLimits.maxNotes))]
+            [.int(Int64(maxReadCharacters)), .text(projectPath), .real(validTimes.lowerBound), .real(validTimes.upperBound),
+             .int(Int64(SupervisorNoteLimits.maxNotes))]
         ) { row -> SupervisorNote? in
             let text = normalized(try row.text(1))
             guard let id = UUID(uuidString: try row.text(0)), !text.isEmpty else { return nil }

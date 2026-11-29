@@ -109,8 +109,8 @@ import Testing
         for index in 0..<30 {
             try insertRaw(id: UUID().uuidString, text: index == 0 ? huge : "row \(index)", at: Double(index))
         }
-        try insertRaw(id: "not-a-uuid", text: "forged", at: -1)
-        try insertRaw(id: UUID().uuidString, text: " \u{200B}\u{202E} ", at: -2)
+        try insertRaw(id: "not-a-uuid", text: "forged", at: 0.5)
+        try insertRaw(id: UUID().uuidString, text: " \u{200B}\u{202E} ", at: 0.25)
         let read = try notes.notes(projectPath: "/p")
         #expect(read.count == SupervisorNoteLimits.maxNotes - 2)
         #expect(read.allSatisfy { !$0.text.isEmpty && $0.projectPath == "/p" })
@@ -119,6 +119,17 @@ import Testing
         #expect(!read.contains { $0.text == "forged" })
         // A table already over the cap takes no more.
         #expect(throws: SupervisorNotesStore.Failure.full) { try notes.add("new", projectPath: "/p", id: UUID(), at: t0) }
+    }
+
+    @Test func rowsWithATimeThatIsNotFiniteOrOutOfRangeAreLeftOut() throws {
+        _ = try notes.notes(projectPath: "/p")
+        for (index, at) in [Double.infinity, -Double.infinity, -1, 1e300, 1_800_000_000].enumerated() {
+            try insertRaw(id: UUID().uuidString, text: "row \(index)", at: at)
+        }
+        #expect(try notes.notes(projectPath: "/p").map(\.text) == ["row 4"])
+        for at in [Date(timeIntervalSince1970: .infinity), Date(timeIntervalSince1970: -1), .distantFuture.addingTimeInterval(1)] {
+            #expect(throws: StoreError.self) { try notes.add("later", projectPath: "/p", id: UUID(), at: at) }
+        }
     }
 
     @Test func aSchemaThatCannotBeMadeThrows() throws {
@@ -138,5 +149,40 @@ import Testing
         try store.rawDatabase.execute(
             "INSERT INTO supervisor_notes (id, project_path, text, created_at) VALUES (?, '/p', ?, ?)",
             [.text(id), .text(text), .real(at)])
+    }
+}
+
+/// The notes block of a run's prompt: at most 4 KiB of notes, the oldest left out first.
+@Suite struct SupervisorNotesPromptTests {
+    let fence = UntrustedFence(nonce: "zq9zq9")
+
+    func note(_ text: String, _ index: Int) -> SupervisorNote {
+        SupervisorNote(id: UUID(), projectPath: "/p", text: text, createdAt: Date(timeIntervalSince1970: Double(index)))
+    }
+
+    /// The text inside the fence: everything after the "source:" line, before the close.
+    func body(_ block: String) throws -> String {
+        let inside = try #require(block.components(separatedBy: "source: notes the user saved\n").last)
+        return try #require(inside.components(separatedBy: "\n" + fence.close).first)
+    }
+
+    @Test func notesThatFitAreAllGivenWithNoNotice() throws {
+        let notes = (0..<7).map { note(String(repeating: "a", count: 490) + "\($0)", $0) }
+        let body = try body(try #require(SupervisorPrompts.notes(notes, fence: fence)))
+        #expect(body.utf8.count <= SupervisorPrompts.maxNotesBytes)
+        #expect(body.components(separatedBy: "\n").count == 7)
+        #expect(!body.contains("left out"))
+    }
+
+    @Test func overFourKiBTheOldestNotesAreLeftOutAndTheBlockSaysSo() throws {
+        let notes = (0..<20).map { note("note \($0) " + String(repeating: "é", count: 240), $0) }
+        let body = try body(try #require(SupervisorPrompts.notes(notes, fence: fence)))
+        #expect(body.utf8.count <= SupervisorPrompts.maxNotesBytes)
+        let lines = body.components(separatedBy: "\n")
+        let kept = lines.count - 1
+        #expect(lines.first == "(\(20 - kept) older notes left out: the notes in a prompt take at most 4 KiB)")
+        #expect(kept == 8)
+        // The newest are kept, oldest first.
+        #expect(lines.dropFirst().map { $0.split(separator: " ")[2] } == (12..<20).map { Substring("\($0)") })
     }
 }
