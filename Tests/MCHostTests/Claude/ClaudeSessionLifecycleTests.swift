@@ -127,6 +127,20 @@ struct ClaudeSessionLifecycleTests {
         #expect(transport.stuckWrites == 0)
     }
 
+    @Test func twoWritesThatTimeOutTogetherStopTheSessionOnce() async throws {
+        let transport = HandTransport()
+        let session = try await H.started(transport, writeTimeout: .seconds(2))
+        transport.block()
+        // Both writes are under way before either times out: the user is told once.
+        let sending = Task { await H.failure { try await session.send(H.input("go")) } }
+        let applying = Task { await H.failure { try await session.apply(.model("opus")) } }
+        await H.eventually("both writes are stuck") { transport.stuckWrites == 2 }
+        #expect(await [sending.value, applying.value] == [.timedOut("write"), .timedOut("write")])
+        let events = await H.allEvents(session)
+        #expect(H.warnings(events) == ["unresponsive"])
+        #expect(transport.stopCalls == 1)
+    }
+
     @Test func onlyTheAnswerToInitializeIsTheHandshake() async {
         let transport = HandTransport()
         let session = H.session(transport)

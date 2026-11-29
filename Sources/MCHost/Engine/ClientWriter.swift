@@ -40,8 +40,8 @@ actor ClientWriter {
 
     init(
         write: @escaping Write, now: @escaping Now = { ContinuousClock.now },
-        log: @escaping @Sendable (String) -> Void = { _ in },
-        pushBacklog: @escaping @Sendable (Int) -> Void = { _ in }
+        log: @escaping @Sendable (String) -> Void,
+        pushBacklog: @escaping @Sendable (Int) -> Void
     ) {
         self.write = write
         self.now = now
