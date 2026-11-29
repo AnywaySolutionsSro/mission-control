@@ -120,8 +120,16 @@ extension AppModel {
         }
     }
 
+    /// None in Doctor mode: those questions are about the screen.
     public var supervisorQuickActions: [SupervisorQuickAction] {
-        panelTarget.map(quickActions(for:)) ?? []
+        supervisorPanel.isDoctor ? [] : panelTarget.map(quickActions(for:)) ?? []
+    }
+
+    /// What a message carries: in Doctor mode only the doctor area and the project on screen
+    /// (so the doctor may read its files), else what is on screen.
+    var supervisorMessageContext: SupervisorContext? {
+        guard supervisorPanel.isDoctor else { return panelTarget.map(supervisorContext(for:)) }
+        return SupervisorContext(area: .doctor, projectPath: panelContextProject?.path, excerpt: "")
     }
 
     public var supervisorPanelBudget: BudgetPillModel? {
@@ -201,6 +209,22 @@ extension AppModel {
         supervisorPanel.contextMode = .pinned(panelTarget ?? supervisorTarget)
     }
 
+    /// The panel's "Doctor" switch.
+    public func setSupervisorDoctor(_ isOn: Bool) {
+        supervisorPanel.isDoctor = isOn
+    }
+
+    /// ⇧⌘J: flips Doctor mode. Turning it on shows the panel (opened, or the docked one on
+    /// Home) with the keyboard in its editor.
+    public func toggleSupervisorDoctor() {
+        setSupervisorDoctor(!supervisorPanel.isDoctor)
+        guard supervisorPanel.isDoctor else { return }
+        if !isSupervisorDocked {
+            openSupervisorPanel()
+        }
+        supervisorPanel.isFocused = true
+    }
+
     /// Return in the panel's composer.
     public func sendSupervisorMessage() {
         guard canSendSupervisorMessage else { return }
@@ -212,14 +236,15 @@ extension AppModel {
         sendToSupervisor(text)
     }
 
+    /// Not in Doctor mode, which offers none: they are about the screen.
     public func sendSupervisorQuickAction(_ action: SupervisorQuickAction) {
-        guard canSendSupervisorMessage else { return }
+        guard canSendSupervisorMessage, !supervisorPanel.isDoctor else { return }
         sendToSupervisor(action.prompt)
     }
 
     private func sendToSupervisor(_ text: String) {
         supervisorPanel.isAwaitingReply = true
-        onSend(.sendSupervisorMessage(text: text, context: panelTarget.map(supervisorContext(for:))))
+        onSend(.sendSupervisorMessage(text: text, context: supervisorMessageContext))
     }
 
     // MARK: Host messages

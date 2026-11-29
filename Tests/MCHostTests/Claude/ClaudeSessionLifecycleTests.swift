@@ -115,11 +115,12 @@ struct ClaudeSessionLifecycleTests {
         // It may still land: the id stays this session's, so what the process says of it is shown.
         #expect(await session.sent.contains(H.first))
         #expect(log.lines.contains("claude session s1: write timed out: user"))
-        // The session is over: the user is told, and nothing more is written.
-        let started = ContinuousClock.now
+        // The session is over: the user is told, and nothing more is written. Neither call
+        // starts a write, so neither can wait for one to time out.
+        let writes = transport.writeCalls
         await #expect(throws: AgentFailure.timedOut("write")) { try await session.apply(.model("opus")) }
         await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("again", id: H.second)) }
-        #expect(ContinuousClock.now - started < .milliseconds(30))
+        #expect(transport.writeCalls == writes)
         let events = await H.allEvents(session)
         #expect(H.warnings(events) == ["unresponsive"])
         #expect(events.last == .exited(ScriptedTransport.requestedExit))

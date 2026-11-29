@@ -170,7 +170,9 @@ extension ClaudeSession {
             throw .refused("line too long")
         case .finished:
             note("write failed: \(message.name)")
-            throw .notRunning
+            // A write that fails because the session was stopped for cause fails with the
+            // cause: a stop releases the writes that were stuck, whichever timed out first.
+            throw failure ?? .notRunning
         case .late:
             note("write timed out: \(message.name)")
             unresponsive()

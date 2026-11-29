@@ -104,8 +104,9 @@ extension ClaudeSession {
     /// conversation), why the journaled `initialize` reply is not accepted, or
     /// `handshakeFailed("journal has no handshake")`. It stops nothing itself.
     ///
-    /// `gone` is the transport's word that the broker is gone: a crash exit in the replay
-    /// then means "the journal holds no exit", and the session lets go instead of ending.
+    /// `gone` is the transport's word that the broker is gone. A replay without an exit is
+    /// then all there will ever be: nothing was seen to end, and the session lets go. An exit
+    /// the journal recorded, a crash too, ends the session as always.
     func fold(_ replay: TransportReplay, gone: Bool = false) throws(AgentFailure) {
         restoring = true
         defer { restoring = false }
@@ -136,11 +137,9 @@ extension ClaudeSession {
         note("restored: records=\(replay.records.count) gaps=\(replay.gaps.count) drops=\(replay.drops.count) lost=\(lost)")
         let shaken = phase == .running
         if let exit = replay.exit {
-            if gone, exit.reason == .crashed {
-                letGo(lost: true)
-            } else {
-                ended(exit)
-            }
+            ended(exit)
+        } else if gone {
+            letGo(lost: true)
         }
         if let failure { throw failure }
         if let handshakeRefusal { throw handshakeRefusal }

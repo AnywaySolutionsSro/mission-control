@@ -386,23 +386,33 @@ struct ClaudeDurableTests {
     }
 
     @Test func anExitTheJournalRecordedStandsAlthoughTheBrokerIsGone() async throws {
-        let (session, transport) = try await D.launched()
-        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
-        transport.fail(with: .gone)
-        transport.inner.live.output.yield(.exited(exit))
-        transport.inner.live.output.finish()
-        #expect(await H.allEvents(session).last == .exited(exit))
-        // A crash without `.gone` is a crash the broker saw.
-        let (other, seen) = try await D.launched()
+        // A crash the journal recorded is a real exit: it is shown, and what was open is withdrawn.
         let crash = AgentExit(status: nil, signal: 9, reason: .crashed, stderrTail: "")
-        seen.inner.live.output.yield(.exited(crash))
-        seen.inner.live.output.finish()
-        #expect(await H.allEvents(other).last == .exited(crash))
+        let (session, transport) = D.make(replay: "claude/journal-open-approval")
+        try await session.start()
+        transport.fail(with: .gone)
+        transport.inner.live.output.yield(.exited(crash))
+        transport.inner.live.output.finish()
+        let events = await H.allEvents(session)
+        #expect(events.suffix(3) == [
+            .approvalCancelled(f1), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(crash),
+        ])
+        #expect(!H.warnings(events).contains("broker-lost"))
+        // So is any other exit, and a crash that names nothing when the broker is there.
+        let done = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
+        for (exit, failure) in [(done, BrokerFailure.gone), (ClaudeSession.lostExit, nil)] {
+            let (other, seen) = try await D.launched()
+            seen.fail(with: failure)
+            seen.inner.live.output.yield(.exited(exit))
+            seen.inner.live.output.finish()
+            #expect(await H.allEvents(other).last == .exited(exit))
+        }
     }
 
-    @Test func aReplayedCrashFromABrokerThatIsGoneIsNotAnExitEither() async throws {
+    @Test func aReplayWithoutAnExitFromABrokerThatIsGoneIsNotAnExitEither() async throws {
+        // The journal is all there will ever be, and it holds no exit.
         let open = R.replay("claude/journal-open-approval")
-        let (session, transport) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: ClaudeSession.lostExit))
+        let (session, transport) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: nil))
         transport.fail(with: .gone)
         try await session.start()
         let events = await H.allEvents(session)
@@ -413,10 +423,21 @@ struct ClaudeDurableTests {
         await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .deny(message: nil)) }
         #expect(await session.brokerFailure() == .gone)
         #expect(transport.stopCalls == 0 && transport.writes.isEmpty)
-        // With a broker that is there, the same replay is an exit the broker recorded.
-        let (ended, _) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: ClaudeSession.lostExit))
-        try await ended.start()
-        #expect(await H.allEvents(ended).last == .exited(ClaudeSession.lostExit))
+    }
+
+    @Test func aCrashTheJournalRecordedIsAnExitInAReplayToo() async throws {
+        // Recorded, even when it names no status and no signal: the broker wrote it down.
+        let open = R.replay("claude/journal-open-approval")
+        for exit in [ClaudeSession.lostExit, AgentExit(status: nil, signal: 9, reason: .crashed, stderrTail: "")] {
+            let (session, transport) = D.make(replay: TransportReplay(records: open.records, gaps: [], exit: exit))
+            transport.fail(with: .gone)
+            try await session.start()
+            let events = await H.allEvents(session)
+            #expect(events.suffix(3) == [
+                .approvalCancelled(f1), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(exit),
+            ])
+            #expect(!H.warnings(events).contains("broker-lost"))
+        }
     }
 
     @Test func aProcessOfTheHostsOwnHasNoBrokerToLose() async throws {

@@ -248,11 +248,13 @@ public actor ClaudeSession: AgentSession {
         letGo(lost: await durable.failure() != nil)
     }
 
-    /// The stream's `exited`. Under a broker that is gone, a crash is the transport's word for
-    /// "the journal holds no exit": nothing was seen to end, so the session lets go and says
-    /// the broker was lost. The host scans, and reaps the process by identity.
+    /// The stream's `exited`. Under a broker that is gone, the transport ends the stream with
+    /// the journal's exit, or, when the journal holds none, with a crash that names no
+    /// status, no signal and no output (`lostExit`). That one is not an exit anybody saw:
+    /// the session lets go and says the broker was lost, and the host scans and reaps the
+    /// process by identity. A crash the journal recorded is an exit like any other.
     private func exited(_ exit: AgentExit) async {
-        if exit.reason == .crashed, let durable, await durable.failure() == .gone {
+        if exit == Self.lostExit, let durable, await durable.failure() == .gone {
             letGo(lost: true)
         } else {
             ended(exit)
@@ -482,9 +484,10 @@ public actor ClaudeSession: AgentSession {
         awaitingTurn = false
         correlator.failAll(failure ?? .notRunning)
         emit((cleaned.lost > 0 ? incomplete() : []) + mapper.processEnded(reported, at: clock()))
-        queue.finish()
+        // Logged before the events end: whoever saw `exited` finds the summary written.
         let seen = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         note("exited: \(cleaned.reason.rawValue)" + (seen.isEmpty ? "" : " lines: " + seen))
+        queue.finish()
         return cleaned
     }
 

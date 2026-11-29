@@ -438,6 +438,19 @@ struct ClaudeRestoreEdgeTests {
 
     // MARK: The parts
 
+    @Test func aWriteThatAStopForCauseReleasesFailsWithTheCause() async throws {
+        // A write is stuck. The session is then stopped for an API key, and the stop lets
+        // the write go: its caller is told why the session ended, not just that it did.
+        let transport = HandTransport()
+        let session = try await H.started(transport, writeTimeout: .seconds(30))
+        transport.block()
+        let applying = Task { await H.failure { try await session.apply(.model("opus")) } }
+        await H.eventually("the write is stuck") { transport.stuckWrites == 1 }
+        transport.send(R.initLine(key: "ANTHROPIC_API_KEY"))
+        #expect(await applying.value == .apiKeyInUse)
+        #expect(transport.stopCalls == 1)
+    }
+
     @Test func onlySoManyWrittenMessagesAreWaitedFor() async throws {
         // A journal of messages the process never named, one of them with an image.
         var sent = (0..<(ClaudeSentMessages.limit + 5)).map { n in

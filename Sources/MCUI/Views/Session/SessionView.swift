@@ -197,6 +197,7 @@ struct SessionView: View {
             bypassConfirmation: bypassConfirmation,
             commandIndex: model.paletteIndex(for: session.id),
             caretRequest: model.composerCaretRequest,
+            mentions: MentionActions(model: model, sessionId: session.id),
             onSend: model.sendComposer
         )
     }

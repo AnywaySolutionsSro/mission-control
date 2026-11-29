@@ -661,7 +661,8 @@ have no answer yet. Ids are `octopod_<n>`.
   with `timedOut(<subtype>)`. The session goes on, and a late answer is counted and dropped.
 - A refusal by the CLI is `refused(<error_code>)`, or `refused("error")` without a code.
 - A line the transport refuses as too long is `refused("line too long")`. Any other write
-  failure is `notRunning`.
+  failure is `notRunning`. A write that fails because the session was already stopped for
+  cause fails with that cause.
 - Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
   injected clock does: a process that stopped reading its input blocks the transport's
   write. A write not done in time is `timedOut("write")`; the line may still be written
@@ -928,10 +929,14 @@ first.
   call throws `notRunning`. Nothing is withdrawn: a request that was open is still open in
   the process. The host scans; it never starts a second agent for the session by itself.
 - With none, the host let go itself (`detach`), and the events just end.
-- `exited` on the stream is an exit, with one exception. With `failure()` `.gone`, an exit
-  whose reason is `crashed` is the transport's word for "the journal holds no exit". Nothing
-  was seen to end, so the session treats it as a lost broker: `broker-lost`, no `exited`,
-  nothing withdrawn. The same goes for such an exit in a replay.
+- `exited` on the stream is an exit, with one exception. When the broker is gone
+  (`failure()` is `.gone`), the transport ends the stream with the journal's exit, or, when
+  the journal holds none, with a crash that names no status, no signal and no output. Only
+  that one is not an exit: nothing was seen to end, so the session treats it as a lost
+  broker (`broker-lost`, no `exited`, nothing withdrawn). A crash the journal recorded is
+  a real exit: `exited`, and what was open is withdrawn. In a replay the two cannot be
+  mixed up: its `exit` is the journal's own, and a replay without one from a broker that is
+  gone ends as a lost broker.
 - `brokerFailure()` gives the host the transport's `failure()`. After `broker-lost` the
   host reads it, scans, and reaps the process by identity before it starts anything.
 - What `transport.stop` returns is no proof of an exit. `stop()` returns the exit that was
