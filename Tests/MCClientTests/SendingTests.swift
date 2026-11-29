@@ -156,6 +156,8 @@ import Testing
         let second = PingChannel()
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection, first)
+        // The first ping's pong is read: it cannot arrive late and answer the probe.
+        await waitUntil { await connection.pinger.linesHeard == 2 }
         first.stallWrites()
         first.set(pongs: .ignore)
         try await connection.send(.interrupt(sessionId: "s"))
