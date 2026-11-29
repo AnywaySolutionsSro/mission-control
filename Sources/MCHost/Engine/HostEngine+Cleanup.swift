@@ -27,18 +27,25 @@ extension HostEngine {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
-        // A driven session has no tmux session: its driver says when its agent is gone.
-        for session in try store.sessions()
-        where session.drive == nil && !live.contains(session.name) && session.status != .interrupted {
-            // A session that reported its end needs no start grace: its agent has exited.
-            guard endedSessions.contains(session.id)
-                    || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
-            else { continue }
-            try await end(session)
-            removed.append(session.id)
+        var failure: (any Error)?
+        do {
+            // A driven session has no tmux session: its driver says when its agent is gone.
+            for session in try store.sessions()
+            where session.drive == nil && !live.contains(session.name) && session.status != .interrupted {
+                // A session that reported its end needs no start grace: its agent has exited.
+                guard endedSessions.contains(session.id)
+                        || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
+                else { continue }
+                try await end(session)
+                removed.append(session.id)
+            }
+        } catch {
+            failure = error
         }
-        // A terminal that ended by itself returns; a window nobody stored is settled.
+        // A terminal that ended by itself returns, and a window beside a driven session is
+        // closed, whatever became of the sessions above.
         await reconcileTerminals(live: live)
+        if let failure { throw failure }
         return removed
     }
 
@@ -50,15 +57,12 @@ extension HostEngine {
         log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
     }
 
-    /// Expires the session's pending decisions and lets their hooks go without a verdict.
+    /// Expires the session's pending decisions. Nothing is written to its agent: whoever
+    /// calls this knows the agent no longer waits (`expireDecisions`).
     func expirePending(of session: SessionInfo, reason: String) throws {
         for decision in try store.pendingDecisions() where decision.sessionId == session.id {
             try store.expire(id: decision.id, at: clock(), reason: reason)
-            let reply = HookReply(verdict: nil, message: nil, requestId: UUID(uuidString: decision.requestId))
-            for waiter in waiters.removeAll(for: decision.id) {
-                waiter.resume(returning: reply)
-            }
-            if let expired = try store.decision(requestId: decision.requestId) {
+            if let expired = try store.decision(id: decision.id) {
                 try emit(.decisionResolved(expired))
             }
         }

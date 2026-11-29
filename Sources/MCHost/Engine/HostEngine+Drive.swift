@@ -99,13 +99,16 @@ extension HostEngine {
         do throws(AgentFailure) {
             return .success(try await spawn(session))
         } catch {
-            log("host: starting the agent of session \(session.id) failed (\(ClaudeSession.code(of: error)))")
+            log("host: starting the agent of session \(session.id) failed (\(error.logWord))")
             return .failure(error)
         }
     }
 
     /// One launch: admitted, spawned, handshaken, bound, recorded and only then registered
-    /// with its pump. Any failure after the process started stops it before this throws.
+    /// with its pump. Any failure after the process started stops it before this throws,
+    /// and the stop counts only when the driver's `exited` was read with no broker failure
+    /// (`stopUnregistered`). Otherwise the session is unreachable and its recorded process
+    /// is kept.
     private func spawn(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
         try admit(session)
         // One writer: the last agent's final events are handled before another one starts.
@@ -121,8 +124,9 @@ extension HostEngine {
             throw .unsupported("no driver")
         }
         try await driver.start()
+        var exited = false
         do throws(AgentFailure) {
-            let greeting = try await greeting(of: driver, for: session.id)
+            let greeting = try await greeting(of: driver, for: session.id, exited: &exited)
             try await recordProcess(of: session.id, transport: box.transport)
             await seedHistory(of: session, from: driver, conversation: conversation)
             // The waits above let other work in: the session may have been ended, or the host quit.
@@ -130,12 +134,22 @@ extension HostEngine {
             try admit(session)
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
         } catch {
-            _ = await driver.stop()
-            if error == .refused(Self.alreadyRunningCode) {
-                // Another agent runs for the session: its process is the recorded one.
-                try? await recordProcess(of: session.id, transport: registry.transport(session.id))
-            } else {
-                forgetProcess(of: session.id)
+            // The driver has no pump: its exit is read here. Unless it is seen, the agent
+            // may still run, and nothing is started for the session, here or in a terminal.
+            let gone = await stopUnregistered(driver, exited: exited)
+            if !gone {
+                drive.unreachable.insert(session.id)
+                log("host: the agent of a failed launch of session \(session.id) was not seen to exit; it may still run")
+            }
+            // Not seen to exit: whatever is recorded for the session stays as it is, so the
+            // reaper can find the agent of this launch if this launch recorded it.
+            if gone {
+                if error == .refused(Self.alreadyRunningCode) {
+                    // Another agent runs for the session: its process is the recorded one.
+                    try? await recordProcess(of: session.id, transport: registry.transport(session.id))
+                } else {
+                    forgetProcess(of: session.id)
+                }
             }
             throw error
         }
@@ -148,8 +162,8 @@ extension HostEngine {
         guard !drive.stopping else { throw .refused(Self.stoppingCode) }
         guard !drive.ending.contains(session.id) else { throw .refused(Self.sessionEndedCode) }
         guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
-        // The terminal's side of the invariant (I4): no hand-off under way, and the store,
-        // read now, does not say the session is in a terminal.
+        // The terminal's side of the invariant: no hand-off under way, and the store, read
+        // now, does not say the session is in a terminal.
         try refuseWhileInTerminal(session)
         guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
         guard !isCrashLooping(session.id) else { throw .refused(Self.crashLoopCode) }
@@ -160,11 +174,13 @@ extension HostEngine {
     /// session holds, stored or live: the check runs before the pump exists, so a refused
     /// agent never changes the session. A driver that ends without `ready` is refused too.
     private func greeting(
-        of driver: any AgentSession, for sessionId: String
+        of driver: any AgentSession, for sessionId: String, exited: inout Bool
     ) async throws(AgentFailure) -> (events: [AgentEvent], conversation: String) {
         var events: [AgentEvent] = []
         for await event in driver.events {
             events.append(event)
+            // Read here, it cannot be read again by whoever stops the driver.
+            if case .exited = event { exited = true }
             guard case .ready(let ready) = event else { continue }
             guard Self.isConversationId(ready.conversationId) else { throw .refused(Self.conversationIdCode) }
             guard conversationIsFree(ready.conversationId, for: sessionId) else { throw .refused(Self.conversationInUseCode) }
@@ -298,7 +314,7 @@ extension HostEngine {
             let history = try await driver.history()
             await timeline.seed(sessionId: session.id, history: history)
         } catch {
-            log("host: no history for session \(session.id) (\(ClaudeSession.code(of: error)))")
+            log("host: no history for session \(session.id) (\(error.logWord))")
         }
     }
 

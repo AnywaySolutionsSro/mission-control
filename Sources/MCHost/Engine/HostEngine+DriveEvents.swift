@@ -8,12 +8,11 @@ import MCProtocol
 /// `SessionReducer` into the stored `SessionInfo`. Every text of the agent's is untrusted:
 /// nothing here logs it, and what is shown passes `LiveTimeline` or `TextSanitizer`.
 ///
-/// Not served here yet: `catalog`, `inputState` and `mcp` (the composer and command
-/// wiring), and approvals beyond the fail-safe in `approvalArrived`.
+/// A request of the agent's goes to `HostEngine+Approvals`. Not served here yet: `catalog`,
+/// `inputState` and `mcp` (the composer and command wiring).
 extension HostEngine {
     static let turnEndedReason = "cancelled: the turn ended"
     static let withdrawnReason = "cancelled: the agent withdrew the request"
-    static let approvalsUnavailable = "Octopod cannot show this request yet, so it was declined."
     static let interruptedNotice = "The turn was interrupted."
     static let conversationTakenNotice = "This conversation is already open in another session, so the agent was stopped."
     /// How long streamed text may wait before it is stored (`LiveTimeline.flushInterval`).
@@ -130,7 +129,7 @@ extension HostEngine {
 
     /// Stores and announces what the event changed, and returns the session as it is now.
     /// A turn that finished takes the session's pending decisions with it.
-    private func commit(_ delta: SessionDelta, to session: SessionInfo) -> SessionInfo {
+    func commit(_ delta: SessionDelta, to session: SessionInfo) -> SessionInfo {
         if let tasks = delta.background { backgroundTasks[session.id] = tasks }
         let updated = session.applying(delta, at: clock())
         if updated != session || delta.background != nil {
@@ -254,39 +253,12 @@ extension HostEngine {
         await announceLifecycle(of: storedSessions(of: session.agent).map(\.id))
     }
 
-    // MARK: Approvals
+    // MARK: - Test hooks
 
-    /// Fail safe until approvals are wired through the approval broker: the request is
-    /// declined, never allowed and never left for a rule to answer. An answer that cannot be
-    /// sent leaves the agent waiting, which the turn's end or an interrupt resolves.
-    func approvalArrived(_ request: ApprovalRequest, session: SessionInfo) async {
-        guard let driver = registry.session(session.id) else { return }
-        do throws(AgentFailure) {
-            try await driver.answer(request.id, with: .deny(message: Self.approvalsUnavailable))
-            log("host: declined a request of session \(session.id): approvals are not served yet")
-        } catch {
-            log("host: a request of session \(session.id) could not be declined (\(ClaudeSession.code(of: error)))")
-        }
-    }
+    var backgroundTaskCount: Int { backgroundTasks.count }
 
-    /// Expires what the session still has pending: its agent no longer waits for any of it,
-    /// so a late answer finds nothing to answer.
-    func expireDecisions(of session: SessionInfo, reason: String) {
-        _ = pending.cancelAll(sessionId: session.id)
-        do {
-            try expirePending(of: session, reason: reason)
-        } catch {
-            log("host: expiring the decisions of session \(session.id) failed: \(error)")
-        }
-    }
-
-    private func expireDecision(_ id: UUID, reason: String) {
-        do {
-            try store.expire(id: id, at: clock(), reason: reason)
-            if let record = try store.decision(id: id) { try emit(.decisionResolved(record)) }
-        } catch {
-            log("host: expiring a withdrawn decision failed: \(error)")
-        }
+    func flaggedSession(_ id: String) -> SessionInfo? {
+        (try? session(id)).map(flagged)
     }
 }
 

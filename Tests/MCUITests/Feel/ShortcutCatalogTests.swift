@@ -35,6 +35,18 @@ struct ShortcutCatalogTests {
         #expect(Set(ShortcutCatalog.all.map(\.id)).count == ShortcutCatalog.all.count)
     }
 
+    /// The check finds a clash: the same presses of one key in one scope. The same key in
+    /// another scope, or pressed twice, is no clash.
+    @Test func theCollisionCheckFindsAClash() {
+        let rows = [
+            Shortcut("first", .escape, "Close", .cancel, .composer),
+            Shortcut("elsewhere", .escape, "Close", .cancel, .list),
+            Shortcut("twice", .escape, "Rewind", .openRewind, .composer, taps: 2),
+            Shortcut("second", .escape, "Leave", .cancel, .composer),
+        ]
+        #expect(ShortcutCatalog.collisions(in: rows) == [["first", "second"]])
+    }
+
     @Test func everyHintNamesARoutableKey() {
         for shortcut in ShortcutCatalog.all {
             // The press before the last one of a double press did nothing, just now.

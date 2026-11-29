@@ -22,7 +22,7 @@ extension ClientMessage {
              .pinArtifact(let id, _), .unpinArtifact(let id, _), .readArtifactChunk(let id, _, _, _),
              .prepareArtifactDownload(let id, _), .beginAttachment(_, let id, _, _, _), .answerTrustPrompt(let id, _, _),
              .runCommand(let id, _, _), .setSessionMode(let id, _, _), .searchFiles(let id, _, _),
-             .openInTerminal(let id, _, _), .returnFromTerminal(let id), .cancelInput(let id, _),
+             .openInTerminal(let id, _, _), .returnFromTerminal(let id, _), .cancelInput(let id, _),
              .gitStatus(.session(let id)), .previewGitAction(.session(let id), _):
             id
         default:

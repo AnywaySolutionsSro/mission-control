@@ -130,10 +130,7 @@ public struct AppCommands: Commands {
                     .keyboardShortcut("]")
                 Button("Previous Session (Alternate)", action: actions.previousSession)
                     .keyboardShortcut("[")
-                ForEach(0..<KeyIntent.sessionKeys, id: \.self) { index in
-                    Button("Session \(index + 1)", action: actions.session(index))
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.option, .command])
-                }
+                ForEach(0..<KeyIntent.sessionKeys, id: \.self, content: sessionItem)
             }
             Divider()
             Button("Restart Session (Apply Update)", action: actions.restartSession)
@@ -160,6 +157,18 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.control, .command])
                 .disabled(!actions.canLock)
         }
+    }
+
+    /// "Session n" in Go to Session: ⌥⌘n opens the nth session of the sidebar (`index`
+    /// counts from 0).
+    func sessionItem(_ index: Int) -> some View {
+        Button("Session \(index + 1)", action: actions.session(index))
+            .keyboardShortcut(Self.sessionKey(index), modifiers: [.option, .command])
+    }
+
+    /// The digit of the nth session's key equivalent: 1 for the first.
+    static func sessionKey(_ index: Int) -> KeyEquivalent {
+        KeyEquivalent(Character("\(index + 1)"))
     }
 }
 

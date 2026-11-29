@@ -191,18 +191,19 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
         #expect(await h.engine.needsTerminal.isEmpty)
     }
 
-    /// Codex approvals use the same decision flow as Claude's.
-    @Test func aCodexPermissionRequestGoesThroughTheRules() async throws {
+    /// A terminal session's permission hook gets no verdict: approvals go through the protocol.
+    @Test func aCodexPermissionHookGetsNoVerdict() async throws {
         try await withCodexHarness { h, _ in
             _ = await h.startInTerminal(prompt: nil, mode: .rules, agent: .codex)
             let id = try #require(try h.store.sessions().first?.id)
-            let recorder = await h.subscribe()
-            let (task, record) = try await pendingRequest(h, recorder, envelope: h.permission(session: id))
+            let envelope = HookEnvelope(
+                kind: .permissionRequest, sessionId: id, requestId: UUID(),
+                payload: ["hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": ["command": "ls"]])
+            let reply = await h.engine.handleHook(envelope)
+            #expect(reply.verdict == nil && reply.message == nil && reply.updatedInput == nil)
+            #expect(reply.requestId == envelope.requestId)
             #expect(await h.engine.needsTerminal(sessionId: id) == false)
-            #expect(await h.engine.handle(.decide(id: record.id, verdict: .deny, message: "no")).isEmpty)
-            let reply = await task.value
-            #expect(reply.verdict == .deny)
-            #expect(reply.message == "no")
+            #expect(try h.store.pendingDecisions().isEmpty)
         }
     }
 

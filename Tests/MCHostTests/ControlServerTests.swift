@@ -6,14 +6,13 @@ import Testing
 
 /// An engine harness plus running control and hook servers on its temporary root.
 private func withServers(
-    gracePeriod: Duration = .seconds(30),
     firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout,
     limits: ControlServer.Limits = ControlServer.Limits(),
     relay: RelayPeerCheck = .nobody,
     manyProjects: Bool = false,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
-    let harness = try EngineHarness(gracePeriod: gracePeriod, alsoProjects: manyProjects ? manyProjectNames : [])
+    let harness = try EngineHarness(alsoProjects: manyProjects ? manyProjectNames : [], agents: StubPool())
     if manyProjects { try addManyProjects(harness) }
     let control = try ControlServer(
         engine: harness.engine, path: harness.paths.controlSocket.path, relay: relay, limits: limits)
@@ -345,79 +344,166 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    /// Review Focus #5 end to end: two clients decide at once; one verdict reaches the hook
-    /// and both clients see the same single resolution.
-    @Test func twoClientsDecideOneHookAnswer() async throws {
+    /// Review Focus #5 end to end: two clients decide at once; the agent gets one answer and
+    /// both clients see the same single resolution.
+    @Test func twoClientsDecideOneAnswer() async throws {
         try await withServers { h in
-            try h.addSession()
             let studio = try await connectControl(h)
             let laptop = try await connectControl(h)
-            let envelope = h.permission()
-            let hook = try await connectHook(h, envelope)
-            let created = try await readUntil(studio) { $0.hostEvent?.createdDecision != nil }
-            let record = try #require(created.hostEvent?.createdDecision)
-            _ = try await readUntil(laptop) { $0.hostEvent?.createdDecision != nil }
+            let (agent, record) = try await pendingRequest(h)
+            _ = try await readUntil(studio) { $0.hostEvent?.createdDecision?.id == record.id }
+            _ = try await readUntil(laptop) { $0.hostEvent?.createdDecision?.id == record.id }
 
             try await send(ClientMessage.decide(id: record.id, verdict: .allow, message: nil), on: studio)
             try await send(ClientMessage.decide(id: record.id, verdict: .deny, message: nil), on: laptop)
 
-            let reply = try #require(try await readMessage(HookReply.self, from: hook))
-            #expect(reply.requestId == envelope.requestId)
-            let winner: DecisionStatus = reply.verdict == .allow ? .allowed : .denied
+            let winner: DecisionStatus = await agent.value.verdict == .allow ? .allowed : .denied
             for client in [studio, laptop] {
                 let resolved = try await readUntil(client) { $0.hostEvent?.resolvedDecision != nil }
                 #expect(resolved.hostEvent?.resolvedDecision?.status == winner)
             }
-            // The losing client also got the current record directly; never a second verdict.
-            #expect(try h.store.decision(requestId: envelope.requestId.uuidString)?.status == winner)
+            // The losing client also got the current record directly; never a second answer.
+            #expect(try h.store.decision(id: record.id)?.status == winner)
+            #expect(h.agents.agent(of: record.sessionId)?.calls.answers.count == 1)
             await studio.close()
             await laptop.close()
         }
     }
 
-    @Test func aRuleAllowedHookIsAnsweredAtOnce() async throws {
+    /// What a client cannot show, it cannot approve: a request with notes (what changes how
+    /// its command runs) is approved only by a client whose `hello` announced `notesCards`. The refusal names the decision, which comes back pending.
+    @Test func aClientThatCannotShowNotesCannotApproveARequestWithNotes() async throws {
+        try await withServers { h in
+            let request = Asked.tool("Bash", ["command": "npm test unit", "run_in_background": true], id: "bg")
+            let (agent, record) = try await pendingRequest(h, request: request)
+            #expect(record.notes == ["in background"])
+            let approve = ClientMessage.decide(id: record.id, verdict: .allow, message: nil)
+            let refusal = ServerMessage.failure(HostError(
+                .refused, message: HostEngine.notesNeedUpdate, subject: HostErrorSubject(request: "decide", itemId: record.id.uuidString)))
+            // A client from before notes were drawn: whatever protocol it names, it does
+            // not announce `notesCards`.
+            for hello in [ClientMessage.hello(cursor: nil, protocolVersion: 2, features: nil),
+                          .hello(cursor: nil, features: [ClientFeature.structuredErrors.rawValue])] {
+                let old = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+                // Before its hello a connection has announced nothing at all. The refusal and
+                // the decision, handed back still pending, travel in lanes of their own.
+                try await send(approve, on: old)
+                var early: [ServerMessage?] = []
+                for _ in 0..<2 { early.append(try await readMessage(ServerMessage.self, from: old)) }
+                #expect(early.contains(.error(HostEngine.notesNeedUpdate)))
+                #expect(early.contains { $0?.hostEvent?.resolvedDecision == record })
+                try await send(hello, on: old)
+                _ = try await readUntil(old) { $0.hostEvent?.isSnapshot == true }
+                try await send(approve, on: old)
+                // Other pushes may come in between: read until both have arrived.
+                var (refused, handedBack) = (false, false)
+                _ = try await readUntil(old) { message in
+                    refused = refused || message == refusal || message == .error(HostEngine.notesNeedUpdate)
+                    handedBack = handedBack || message.hostEvent?.resolvedDecision == record
+                    return refused && handedBack
+                }
+                await old.close()
+            }
+            #expect(try h.store.decision(id: record.id)?.status == .pending)
+            #expect(h.agents.agent(of: record.sessionId)?.calls.answers.isEmpty == true)
+            // It may still deny; a current client approves.
+            let current = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            try await send(ClientMessage.hello(cursor: nil, features: ClientFeature.announced), on: current)
+            try await send(approve, on: current)
+            #expect(await agent.value.verdict == .allow)
+            await current.close()
+        }
+    }
+
+    /// What a card shows beyond its detail reaches the client: a record sent without its
+    /// notes, question, plan, form or session scope would offer Approve for less than was asked.
+    @Test func aDecisionTravelsWithEverythingItsCardShows() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let whole = DecisionRecord(
+            id: UUID(), sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "npm test", status: .pending,
+            decidedBy: nil, reason: nil, createdAt: now, decidedAt: nil, ruleReason: "git push", question: Asked.colors,
+            plan: "npm test", form: Asked.nameForm, offersSessionScope: true, notes: ["in background", "timeout 600 s"])
+        for message in [ServerMessage.event(seq: 1, .decisionCreated(whole)), .event(seq: 2, .decisionResolved(whole)),
+                        .event(seq: 3, .snapshot(sessions: [], pending: [whole], resolved: []))] {
+            let line = try #require(ControlServer.encode(message))
+            #expect(try LineCodec.decode(ServerMessage.self, from: line) == message)
+        }
+        // A detail the line had to shorten can no longer be approved, and its plan goes with it.
+        let cut = whole.withDetail("npm")
+        #expect(cut.detailTruncated && cut.plan == nil)
+        #expect(cut.notes == whole.notes && cut.question == whole.question && cut.form == whole.form && cut.offersSessionScope)
+        #expect(whole.withDetail(whole.detail) == whole)
+    }
+
+    /// A snapshot always encodes, whatever its decisions carry: the fullest snapshot of
+    /// decisions with the largest forms, questions, plans and notes there can be is sent
+    /// with its decisions bare, each marked truncated, and never fails to encode.
+    @Test func aSnapshotOfTheLargestDecisionsStillEncodes() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let wide = String(repeating: "\u{1F9EA}", count: FormSchema.maxLabel)
+        let choices = (0..<FormSchema.maxChoices).map { _ in wide }
+        let form = FormPrompt(
+            message: String(repeating: "\u{1F9EA}", count: FormSchema.maxMessage),
+            fields: (0..<FormSchema.maxFields).map { FormField(key: "k\($0)", label: wide, kind: .choice(choices), required: true) },
+            url: "https://example.com/" + String(repeating: "u", count: FormSchema.maxURL - 20))
+        let option = QuestionOption(
+            label: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxLabel),
+            description: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxDescription), recommended: false)
+        let item = QuestionItem(
+            question: String(repeating: "\u{1F9EA}", count: QuestionLimits.maxQuestion), header: "h",
+            options: Array(repeating: option, count: QuestionLimits.maxOptions), multiSelect: true)
+        let question = QuestionPrompt(items: Array(repeating: item, count: QuestionLimits.maxQuestions))
+        let detail = String(repeating: "d", count: Headline.maxDetailBytes)
+        func record(_ index: Int, _ status: DecisionStatus) -> DecisionRecord {
+            DecisionRecord(
+                id: UUID(), sessionId: "s", requestId: "r\(index)", toolName: "Bash",
+                headline: String(repeating: "\u{1F9EA}", count: Headline.maxLength), detail: detail, status: status,
+                decidedBy: nil, reason: nil, createdAt: now, decidedAt: nil, ruleReason: "git push", question: question,
+                plan: detail, form: form, offersSessionScope: true, notes: Array(repeating: wide, count: 8))
+        }
+        let pending = (0..<HostEngine.maxSnapshotPending).map { record($0, .pending) }
+        let resolved = (0..<HostEngine.maxSnapshotResolved).map { record($0, .denied).summarized() }
+        let snapshot = ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: pending, resolved: resolved))
+        // Whole, and with the details shortened, it is over the line cap.
+        #expect((try? LineCodec.encode(snapshot)) == nil)
+        #expect((try? LineCodec.encode(snapshot.mappingDecisions { $0.withDetail("x") })) == nil)
+        let line = try #require(ControlServer.encode(snapshot))
+        #expect(line.count <= LineCodec.maxLineBytes)
+        guard case .event(_, .snapshot(_, let sent, let decided, _)) = try LineCodec.decode(ServerMessage.self, from: line) else {
+            Issue.record("not a snapshot")
+            return
+        }
+        // Every decision still names itself, and none can be approved.
+        #expect(sent.map(\.id) == pending.map(\.id) && decided.map(\.id) == resolved.map(\.id))
+        for record in sent + decided {
+            #expect(record.detailTruncated && record.detail == ControlServer.droppedDetail)
+            #expect(record.form == nil && record.question == nil && record.plan == nil && record.notes.isEmpty)
+            #expect(!record.offersSessionScope)
+        }
+        // A resolved record is listed without what only a pending card needs.
+        let summary = record(0, .denied).summarized()
+        #expect(summary.detail.isEmpty && summary.form == nil && summary.question == nil && summary.plan == nil)
+        #expect(summary.notes.count == 8 && summary.detailTruncated)
+        // One decision alone travels whole.
+        let one = ServerMessage.event(seq: 2, .decisionCreated(record(0, .pending)))
+        #expect(try LineCodec.decode(ServerMessage.self, from: try #require(ControlServer.encode(one))) == one)
+    }
+
+    /// A permission hook of what is left of the terminal engine gets no verdict, at once:
+    /// approvals go only through the agents' protocols.
+    @Test func aPermissionHookGetsNoVerdict() async throws {
         try await withServers { h in
             try h.addSession()
-            let envelope = h.permission(tool: "Read", input: .object(["file_path": .string("/usr/include/stdio.h")]))
+            let envelope = HookEnvelope(
+                kind: .permissionRequest, sessionId: "s-1", requestId: UUID(),
+                payload: ["hook_event_name": "PermissionRequest", "tool_name": "Read", "tool_input": ["file_path": "/usr/include/stdio.h"]])
             let hook = try await connectHook(h, envelope)
             let reply = try #require(try await readMessage(HookReply.self, from: hook))
-            #expect(reply.verdict == .allow)
+            #expect(reply.verdict == nil && reply.message == nil && reply.updatedInput == nil)
             #expect(reply.requestId == envelope.requestId)
             #expect(try await readMessage(HookReply.self, from: hook) == nil)
-        }
-    }
-
-    /// A hook that goes away (answered in the terminal) expires after the grace period.
-    @Test func aVanishedHookExpiresItsDecision() async throws {
-        try await withServers(gracePeriod: .milliseconds(100)) { h in
-            try h.addSession()
-            let client = try await connectControl(h)
-            let hook = try await connectHook(h, h.permission())
-            _ = try await readUntil(client) { $0.hostEvent?.createdDecision != nil }
-            await hook.close()
-            let resolved = try await readUntil(client) { $0.hostEvent?.resolvedDecision != nil }
-            #expect(resolved.hostEvent?.resolvedDecision?.status == .expired)
-            await client.close()
-        }
-    }
-
-    /// Review Focus #1 over the socket: the hook reconnects with the same requestId.
-    @Test func aReconnectedHookGetsTheDecision() async throws {
-        try await withServers { h in
-            try h.addSession()
-            let client = try await connectControl(h)
-            let envelope = h.permission()
-            let first = try await connectHook(h, envelope)
-            let created = try await readUntil(client) { $0.hostEvent?.createdDecision != nil }
-            let record = try #require(created.hostEvent?.createdDecision)
-            await first.close()
-            let second = try await connectHook(h, envelope)
-            #expect(await eventually { await h.engine.waiterCount(for: record.id) == 1 })
-            try await send(ClientMessage.decide(id: record.id, verdict: .deny, message: "no"), on: client)
-            let reply = try #require(try await readMessage(HookReply.self, from: second))
-            #expect(reply.verdict == .deny)
-            #expect(reply.message == "no")
-            await client.close()
+            #expect(try h.store.pendingDecisions().isEmpty)
+            #expect(try h.store.recentResolved(limit: 5).isEmpty)
         }
     }
 
@@ -463,21 +549,6 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
             try await send(h.event(.stop), on: waiting)
             #expect(try await readMessage(HookReply.self, from: waiting) == nil)
             #expect(try h.session()?.status == .idle)
-        }
-    }
-
-    /// M3: the first-line timer does not apply once the envelope has arrived.
-    @Test func aWaitingHookOutlivesTheFirstLineTimeout() async throws {
-        try await withServers(firstLineTimeout: .milliseconds(100)) { h in
-            try h.addSession()
-            let client = try await connectControl(h)
-            let hook = try await connectHook(h, h.permission())
-            let created = try await readUntil(client) { $0.hostEvent?.createdDecision != nil }
-            let record = try #require(created.hostEvent?.createdDecision)
-            try await Task.sleep(for: .milliseconds(400))
-            try await send(ClientMessage.decide(id: record.id, verdict: .allow, message: nil), on: client)
-            #expect(try await readMessage(HookReply.self, from: hook)?.verdict == .allow)
-            await client.close()
         }
     }
 

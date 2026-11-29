@@ -64,14 +64,17 @@ extension AppModel {
         else { return }
         // A dangerous approval is signed with the approval key (W4-SEC2): the Enclave's
         // Touch ID prompt is the authentication, and the host checks the proof.
-        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record) {
+        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record, scope: extras.scope) {
             guard !isQueueing else {
                 showToast(.error, Self.reconnectToApproveMessage)
                 return
             }
             guard authorizing.insert(id).inserted else { return }
             Task {
-                let proof = await signer.sign(.approve(record), reason: AppLock.approveReason)
+                // Signed as it is sent: the proof binds the scope, the mode and the form's values.
+                let statement = PresenceStatement.approve(
+                    record, scope: extras.scope, form: extras.form, switchMode: extras.switchMode)
+                let proof = await signer.sign(statement, reason: AppLock.approveReason)
                 authorizing.remove(id)
                 guard let proof else { return showToast(.error, Self.authenticationRequiredMessage) }
                 decide(id: id, verdict: verdict, message: message, extras: extras, authorized: true, proof: proof)
@@ -386,7 +389,10 @@ extension AppModel {
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
         case .openProject: return openSelectedProject()
-        default: return isShowingProject ? performOnProjectPage(intent) : performOnSelection(intent)
+        // What is left is `r` and `o`/Return: they act on what is selected.
+        default:
+            let opens = intent == .openLiveView
+            return isShowingProject ? performOnProjectPage(opens: opens) : performOnSelection(opens: opens)
         }
         return true
     }
@@ -396,43 +402,35 @@ extension AppModel {
         return true
     }
 
-    private func performOnSelection(_ intent: KeyIntent) -> Bool {
+    /// `o`/Return (`opens`) or `r` on the selection. In the session view `r` opens the front
+    /// card's note field, or the composer when no card is in front.
+    private func performOnSelection(opens: Bool) -> Bool {
         if selection.area == .sessions {
-            switch intent {
-            case .openLiveView: return toggleStripAtCursor() || selection.sessionId != nil
-            case .reply where decidableCard == nil: return focusComposer()
-            case .reply: return performOnSession(intent)
-            default: return false
-            }
+            if opens { return toggleStripAtCursor() || selection.sessionId != nil }
+            guard decidableCard != nil else { return focusComposer() }
+            beginReply()
+            return true
         }
         guard selection.area == .inbox || selection.area == .home, let card = selectedCard else { return false }
-        if intent != .openLiveView, decidableCard == nil {
-            return false
-        }
-        switch intent {
-        case .reply:
-            beginReply()
-        case .openLiveView:
+        if opens {
             selection.decisionId = card.id
             openLiveView(sessionId: card.sessionId)
-        default:
-            return false
+            return true
         }
+        guard decidableCard != nil else { return false }
+        beginReply()
         return true
     }
 
     /// On the project page `o`/Return open the highlighted session and `r` writes to the
     /// supervisor; deciding keys do nothing (no card is on screen).
-    private func performOnProjectPage(_ intent: KeyIntent) -> Bool {
-        switch intent {
-        case .openLiveView:
-            guard let id = selection.sessionId, projectPageSessions.contains(where: { $0.id == id }) else { return false }
-            openLiveView(sessionId: id)
-        case .reply:
+    private func performOnProjectPage(opens: Bool) -> Bool {
+        guard opens else {
             projectPage?.focusComposer()
-        default:
-            return false
+            return true
         }
+        guard let id = selection.sessionId, projectPageSessions.contains(where: { $0.id == id }) else { return false }
+        openLiveView(sessionId: id)
         return true
     }
 

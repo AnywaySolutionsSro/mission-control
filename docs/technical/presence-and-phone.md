@@ -39,15 +39,17 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 
 | Request | Statement |
 |---|---|
-| `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)` |
+| `decide` with `allow`, for a pending request the rules escalated, and any `decide` with `allow` and `scope: .session` | `approve(id:detailHash:)`, built by `PresenceStatement.approve(_:scope:form:switchMode:)`. The client signs both (`AppModel.signsApproval(of:scope:)`) |
+| `setSessionMode` to `bypass` | `setMode(sessionId:mode:)`, signed as `mode\|bypass\|<sha256 of the id>`. The client signs it after the user confirmed "Allow everything" (`AppModel.sendMode`); a declined prompt sends nothing and the chip goes back |
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
 | `openInTerminal` (checked in `HostEngine.openInTerminal`, `HostEngine+Handoff.swift`, not in `presenceStatement(for:)`) | `openInTerminal(sessionId:interrupt:)`, signed as `terminal\|interrupt` or `no-interrupt\|<sha256 of the id>` |
 | `openSignInTerminal`, `beginLogin` for Claude (checked in `HostEngine.refuseSignIn`, `Sources/MCHost/Lifecycle/HostEngine+Login.swift`) | `signIn(agent:)`, signed as `sign-in\|claude` |
+| `returnFromTerminal` from a remote client while the terminal's agent runs (checked in `HostEngine.returnFromTerminal`; without a proof the host answers the code `presenceRequired`, and the client signs and sends again) | `returnFromTerminal(sessionId:)`, signed as `terminal-return\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
 | `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 
-These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
+These need no proof: a deny, a plain approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
 
 ### The signed bytes
 
@@ -58,6 +60,8 @@ mc-presence-1|<statement fields>|<signedAt, whole seconds>
 ```
 
 Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail` followed by each of its `notes` after a NUL byte. A proof for one request never fits another.
+
+An approval that asks for more than "allow once" signs that too. When `scope` is `.session`, or a `switchMode` or `form` is sent, the hashed text continues with `PresenceStatement.extrasMark` (two control bytes no detail or note is shown with), the scope (`once` or `session`), the mode's raw value and the hash of the form's values (`formHash`: their JSON with sorted keys), each after a NUL byte. The host builds the statement from the `decide` it received, so a proof for "once" does not approve "for this session", a proof for one mode does not switch to another, and a proof for one set of values does not submit another. A plain approval signs exactly the bytes it signed before these fields existed.
 
 `PresenceProof` carries `signedAt` and the DER-encoded ECDSA signature.
 
@@ -136,19 +140,21 @@ A token is acted on only when all of these hold:
 2. It has not expired. A token lives 10 minutes (`PhoneApprovals.tokenLifetime`).
 3. Its nonce was issued by this running host and has not been used. A restart voids every button already sent.
 4. The decision is still pending and its detail still hashes to the token's command hash.
-5. For an approve: the hook ran inside the session's checkout, and `PhoneScope` still allows it.
+5. For an approve: the request runs inside the session's checkout, and `PhoneScope` still allows it.
+
+`HostEngine.decideFromPhone` then calls `HostEngine.decide` as `.phone`, which holds the approve to everything any allow is held to ([rules-and-decisions.md](rules-and-decisions.md#deciding)). An answer that could not be stored or delivered is reported as `failed`, not as decided. An approve of a request that changed since it was shown is denied: the outcome is `changed`, and the phone gets a push, "PROJECT · not approved from the phone: the request changed, so it was denied".
 
 ### What the phone may approve
 
 Both topics are treated as public. Whoever runs the server or learns a topic can see a button's token and post it. So `PhoneScope` offers Approve only for a closed list, and no setting widens it:
 
 - The rules engine did not escalate the request.
-- The hook ran inside the session's checkout (`HostEngine.hookRanInside`).
+- The request runs inside the session's checkout (`HostEngine.runsInCheckout`, `PendingApprovals.cwdInside`). Codex names the working directory with each request; Claude's is the one its last `system/init` reported. It is judged from the live request each time: absolute, no `..`, no link on the way that leads out. No known working directory means Deny alone.
 - It is a `Bash` command the push shows in full: one line, at most 80 characters, no hidden characters.
 - It is exactly one runner from `PhoneScope.runners`: `npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`. Plain words may follow. No option, no shell syntax, nothing absolute, no `..`.
 - Nothing in it looks like a credential.
 
-Everything else gets Deny alone. A question is never offered to the phone.
+Everything else gets Deny alone: a plan, a form, a request with notes, a request for more permissions. The one note that does not count is the session offer (`for the session: …`): the phone only ever allows once. A question is never offered to the phone, not even to skip it.
 
 ### When the phone is asked
 

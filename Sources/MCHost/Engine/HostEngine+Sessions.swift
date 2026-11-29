@@ -128,11 +128,14 @@ extension HostEngine {
 
     /// A start failure as a word for the log: an agent failure's code, else the error's type.
     static func startFailureCode(_ error: any Error) -> String {
-        (error as? AgentFailure).map(ClaudeSession.code(of:)) ?? String(describing: type(of: error))
+        (error as? AgentFailure).map(\.logWord) ?? String(describing: type(of: error))
     }
 
     func retire(_ sessionId: String) async -> [ServerMessage] {
-        await withSession(sessionId) { session in
+        // A hand-off of the session is under way: it owns the agent and the window until it
+        // is over, which takes seconds. Ending the session waits its turn.
+        guard handoffs.flights[sessionId] == nil else { return [Self.handoffError(.busy)] }
+        return await withSession(sessionId) { session in
             // From here on nothing starts an agent for it, whatever arrives meanwhile.
             self.drive.ending.insert(session.id)
             defer { self.drive.ending.remove(session.id) }
@@ -194,7 +197,7 @@ extension HostEngine {
         } catch is StoreFailure {
             return [.error(HostErrorText.storeFailure)]
         } catch let failure as AgentFailure {
-            log("host: the agent of session \(id) failed: \(ClaudeSession.code(of: failure))")
+            log("host: the agent of session \(id) failed: \(failure.logWord)")
             return [.error(failure.message)]
         } catch {
             log("host: tmux failed: \(error)")

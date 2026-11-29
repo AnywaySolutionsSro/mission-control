@@ -27,6 +27,9 @@ struct TerminalHandoff: Sendable {
     /// How often tmux and the processes are asked again while a window closes.
     static let closePolls = 40
     static let closePollInterval: Duration = .milliseconds(50)
+    /// How often the processes are asked again after a kill. With the two waits before it,
+    /// a close takes at most (2 × `closePolls` + `killPolls`) × `closePollInterval`: 4.5 s.
+    static let killPolls = 10
     /// A hand-off window has one pane; more than this many are not followed.
     static let maxProcesses = 8
 
@@ -153,7 +156,10 @@ struct TerminalHandoff: Sendable {
         for process in processes where !isGone(process) {
             kill(process)
         }
-        guard processes.allSatisfy(isGone) else { throw .tmux(Self.stillRunningCode) }
+        // A killed process takes a moment to leave the table.
+        guard await settles(polls: Self.killPolls, { () async in processes.allSatisfy(isGone) }) else {
+            throw .tmux(Self.stillRunningCode)
+        }
     }
 
     // MARK: The sign-in window
@@ -172,6 +178,7 @@ struct TerminalHandoff: Sendable {
 
     /// Starts the agent's sign-in window and returns its name; a window that is already
     /// there is kept as it is, so a sign-in under way is never restarted by a second press.
+    /// Calls are not serialised here: the engine runs one at a time per agent.
     /// Only Claude signs in in a terminal: any other agent is `agentMissing`, and so is a
     /// Claude without a safe executable. The host types nothing into the window and reads
     /// nothing from it.
@@ -182,8 +189,9 @@ struct TerminalHandoff: Sendable {
         do {
             try await tmux.start(name: name, cwd: cwd, env: env, command: Self.signInCommand(claude: path))
         } catch {
-            _ = try? await tmux.kill(name: name)
-            throw .tmux(Self.startCode)
+            // Another caller may have started it meanwhile: a window that is there is the
+            // sign-in, and it is never killed here.
+            guard try await hasWindow(named: name) else { throw .tmux(Self.startCode) }
         }
         return name
     }
@@ -198,21 +206,28 @@ struct TerminalHandoff: Sendable {
         try await close(window: Self.signInWindow(agent), processes: [])
     }
 
-    /// Asks `check` until it holds, at most `closePolls` times.
-    private func settles<Failure: Error>(_ check: () async throws(Failure) -> Bool) async throws(Failure) -> Bool {
-        for attempt in 1...Self.closePolls {
+    /// Whether any of `processes` still runs, by pid and start time.
+    func isRunning(_ processes: [ProcessIdentity]) -> Bool {
+        !processes.allSatisfy(isGone)
+    }
+
+    /// Asks `check` until it holds, at most `polls` times.
+    private func settles<Failure: Error>(
+        polls: Int = TerminalHandoff.closePolls, _ check: () async throws(Failure) -> Bool
+    ) async throws(Failure) -> Bool {
+        for attempt in 1...polls {
             if try await check() { return true }
-            if attempt < Self.closePolls { try? await tmux.sleep(Self.closePollInterval) }
+            if attempt < polls { try? await tmux.sleep(Self.closePollInterval) }
         }
         return false
     }
 
-    /// No process with this pid started when this one did. A pid that another program got
-    /// since has another start time.
+    /// No process with this pid started when this one did: the kernel has no such pid, or
+    /// another program got it since (another start time). A recorded start time that
+    /// cannot be compared proves nothing, so such a process never counts as gone.
     private func isGone(_ process: ProcessIdentity) -> Bool {
-        guard let recorded = OrphanReaper.microseconds(process.startedAt),
-              let started = probe.startTime(process.pid).flatMap(OrphanReaper.microseconds)
-        else { return true }
+        guard let recorded = OrphanReaper.microseconds(process.startedAt) else { return false }
+        guard let started = probe.startTime(process.pid).flatMap(OrphanReaper.microseconds) else { return true }
         return started != recorded
     }
 

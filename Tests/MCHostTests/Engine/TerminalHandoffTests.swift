@@ -30,9 +30,14 @@ final class HandoffTmux: Sendable {
         var listsShowingExtra: (count: Int, name: String)?
         /// After this many more lists, `list-sessions` fails.
         var failingAfterLists: Int?
+        /// `new-session` answers with a failure although the window is then there (another
+        /// caller started it first).
+        var startFailsWithWindow = false
         /// Runs while tmux starts a window, and while it kills one.
         var onStart: (@Sendable () -> Void)?
         var onKill: (@Sendable () -> Void)?
+        /// Runs once, at the next list.
+        var onList: (@Sendable () -> Void)?
     }
 
     let state = Mutex(State())
@@ -60,6 +65,10 @@ final class HandoffTmux: Sendable {
         let call = args.first ?? ""
         if let name = Self.names[call] { order.note(name) }
         return state.withLock { state in
+            if call == "new-session", state.startFailsWithWindow, let at = args.firstIndex(of: "-s") {
+                state.windows.insert(args[at + 1])
+                return ProcessResult(status: 1, stdout: Data(), stderr: Data("duplicate session".utf8))
+            }
             guard !state.failing.contains(call) else {
                 return ProcessResult(status: 1, stdout: Data(), stderr: Data("tmux said no".utf8))
             }
@@ -91,6 +100,10 @@ final class HandoffTmux: Sendable {
 
 extension HandoffTmux {
     fileprivate static func list(_ state: inout State) -> ProcessResult {
+        if let onList = state.onList {
+            state.onList = nil
+            onList()
+        }
         if let left = state.failingAfterLists {
             guard left > 0 else { return ProcessResult(status: 1, stdout: Data(), stderr: Data("tmux said no".utf8)) }
             state.failingAfterLists = left - 1
@@ -117,6 +130,9 @@ final class FakeProcesses: Sendable {
         var killed: [Int32] = []
         /// A killed group's processes stay.
         var survivesKill = false
+        /// A killed group's processes still show for this many more looks.
+        var lingersAfterKill = 0
+        var lingering: [Int32: Int] = [:]
     }
 
     let state = Mutex(State())
@@ -139,14 +155,31 @@ final class FakeProcesses: Sendable {
 
     var probe: OrphanReaper.Probe {
         OrphanReaper.Probe(
-            startTime: { pid in self.state.withLock { $0.started[pid] } },
+            startTime: { pid in
+                self.state.withLock { state in
+                    guard let left = state.lingering[pid] else { return state.started[pid] }
+                    if left <= 1 {
+                        state.lingering[pid] = nil
+                        state.started[pid] = nil
+                    } else {
+                        state.lingering[pid] = left - 1
+                    }
+                    return state.started[pid] ?? nil
+                }
+            },
             executable: { _ in nil },
             pgid: { pid in self.state.withLock { $0.groups[pid] } },
             killGroup: { group, _ in
                 self.state.withLock { state in
                     state.killed.append(group)
                     guard !state.survivesKill else { return }
-                    for (pid, owner) in state.groups where owner == group { state.started[pid] = nil }
+                    for (pid, owner) in state.groups where owner == group {
+                        if state.lingersAfterKill > 0 {
+                            state.lingering[pid] = state.lingersAfterKill
+                        } else {
+                            state.started[pid] = nil
+                        }
+                    }
                 }
             })
     }
@@ -162,10 +195,13 @@ final class FakeProcesses: Sendable {
     let processes = FakeProcesses()
     let cwd = URL(fileURLWithPath: "/work/demo")
 
-    private func handoff(claude: String? = claudePath, codex: String? = codexPath) -> TerminalHandoff {
+    private func handoff(
+        claude: String? = claudePath, codex: String? = codexPath, appEnvironment: [String: String] = [:]
+    ) -> TerminalHandoff {
         let runner = ScriptedRunner(respond: fake.respond)
         let tmux = TmuxController(
-            runner: runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake", sleep: { _ in })
+            runner: runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake", sleep: { _ in },
+            appEnvironment: appEnvironment)
         return TerminalHandoff(tmux: tmux, claude: { claude }, codex: { codex }, probe: processes.probe)
     }
 
@@ -351,8 +387,14 @@ final class FakeProcesses: Sendable {
             }
         }
         #expect(processes.killed.isEmpty)
-        // A start time no process can have never matches a live one.
-        try await handoff.close(session(), processes: [ProcessIdentity(pid: 50, pgid: 50, startedAt: Date(timeIntervalSince1970: -.infinity))])
+        // A recorded start time that cannot be compared proves nothing: never "gone".
+        for unreadable in [-Double.infinity, .nan, -1] {
+            let known = [ProcessIdentity(pid: 4_000, pgid: 4_000, startedAt: Date(timeIntervalSince1970: unreadable))]
+            await #expect(throws: HandoffFailure.tmux(TerminalHandoff.stillRunningCode)) {
+                try await handoff.close(session(), processes: known)
+            }
+        }
+        #expect(processes.killed.isEmpty)
     }
 
     // MARK: The sign-in window
@@ -392,8 +434,78 @@ final class FakeProcesses: Sendable {
         await #expect(throws: HandoffFailure.tmux(TerminalHandoff.listCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
         fake.set { $0.failing = ["new-session"] }
         await #expect(throws: HandoffFailure.tmux(TerminalHandoff.startCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
-        #expect(fake.order.all.suffix(2) == ["tmux.new-session", "tmux.kill-session"])
+        // Nothing is killed: a window that is there would be somebody's sign-in.
+        #expect(fake.order.all.suffix(2) == ["tmux.new-session", "tmux.list"])
         #expect(fake.windows.isEmpty)
+    }
+
+    @Test func aSignInStartedByAnotherCallerMeanwhileIsKept() async throws {
+        // The start fails because the window appeared between the look and the start.
+        fake.set { $0.startFailsWithWindow = true }
+        #expect(try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) == "login-claude")
+        #expect(fake.windows == ["login-claude"])
+        #expect(!fake.order.all.contains("tmux.kill-session"))
+        // tmux cannot say whether it is there: the failure is told, and still nothing is killed.
+        fake.set { $0 = HandoffTmux.State(); $0.failing = ["new-session"]; $0.failingAfterLists = 1 }
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.listCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
+        #expect(!fake.order.all.contains("tmux.kill-session"))
+    }
+
+    // MARK: What the window is started with
+
+    @Test func theWindowKeepsWhatItIsGivenAndLosesTheAppsKeys() async throws {
+        let app = ["ANTHROPIC_API_KEY": "never-passed-on", "CLAUDE_CONFIG_DIR": "/app/claude", "CLAUDE_CODE_CHILD_SESSION": "1", "HOME": "/h"]
+        let handoff = handoff(appEnvironment: app)
+        let env = ["PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/work/claude-config"]
+        try await handoff.open(session(), conversationId: Self.conversation, cwd: cwd, env: env, isDriven: false)
+        let command = try #require(fake.commands.last)
+        // The app's agent and secret variables are removed in front of the command; what the
+        // window was given on purpose is not.
+        #expect(command.prefix(6) == ["/usr/bin/env", "-u", "ANTHROPIC_API_KEY", "-u", "CLAUDE_CODE_CHILD_SESSION", "PATH=/usr/bin"])
+        #expect(!command.contains("CLAUDE_CONFIG_DIR"))
+        #expect(!command.joined(separator: " ").contains("never-passed-on"))
+        // The sign-in window is started the same way.
+        _ = try await handoff.openSignIn(.claude, cwd: cwd, env: ["CLAUDE_CONFIG_DIR": "/work/claude-config", "BROWSER": "/usr/bin/true"])
+        #expect(fake.commands.last?.prefix(5) == ["/usr/bin/env", "-u", "ANTHROPIC_API_KEY", "-u", "CLAUDE_CODE_CHILD_SESSION"])
+    }
+
+    @Test func theTerminalGetsThePathAndClaudesConfigFolderOnly() {
+        let scrubbed = ["PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/work/claude-config", "HOME": "/h", "LANG": "en", "SSH_AUTH_SOCK": "/s"]
+        #expect(HostEngine.terminalEnvironment(scrubbed, for: .claude) == ["PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/work/claude-config"])
+        // Codex has no use for Claude's folder.
+        #expect(HostEngine.terminalEnvironment(scrubbed, for: .codex) == ["PATH": "/usr/bin"])
+        #expect(HostEngine.terminalEnvironment([:], for: .claude).isEmpty)
+        // What the engine scrubs first never holds a key.
+        let raw = ["ANTHROPIC_API_KEY": "k", "CLAUDE_CONFIG_DIR": "/c", "PATH": "/app", "CLAUDE_CODE_X": "1"]
+        #expect(HostEngine.terminalEnvironment(AgentEnvironment.scrubbed(raw, path: "/login"), for: .claude) == ["PATH": "/login", "CLAUDE_CONFIG_DIR": "/c"])
+    }
+
+    @Test(arguments: ["/work/#(touch pwned)", "/work/#{pane_pid}", "/work/a#b", "relative/path", "", "/work/a\u{1B}b", "/work/a\nb"])
+    func aFolderTmuxWouldExpandStartsNothing(folder: String) async {
+        let cwd = URL(fileURLWithPath: folder.isEmpty ? "x" : folder)
+        #expect(!TmuxController.isSafeDirectory(folder))
+        // `URL(fileURLWithPath:)` makes a relative path absolute, so those are checked above only.
+        guard !TmuxController.isSafeDirectory(cwd.path) else { return }
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.startCode)) {
+            try await handoff().open(session(), conversationId: Self.conversation, cwd: cwd, env: [:], isDriven: false)
+        }
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.startCode)) { try await handoff().openSignIn(.claude, cwd: cwd, env: [:]) }
+        #expect(!fake.order.all.contains("tmux.new-session"))
+        #expect(fake.windows.isEmpty)
+    }
+
+    @Test func aKilledAgentIsGivenAMomentToGo() async throws {
+        let handoff = handoff()
+        processes.run(4_242, startedAt: Self.started)
+        processes.set { $0.lingersAfterKill = TerminalHandoff.killPolls - 1 }
+        try await handoff.close(session(), processes: [ProcessIdentity(pid: 4_242, pgid: 4_242, startedAt: Self.started)])
+        #expect(processes.killed == [4_242])
+        // Longer than the bound, and the hand-off stays open.
+        processes.run(4_243, startedAt: Self.started)
+        processes.set { $0.lingersAfterKill = TerminalHandoff.killPolls + 5 }
+        await #expect(throws: HandoffFailure.tmux(TerminalHandoff.stillRunningCode)) {
+            try await handoff.close(session(), processes: [ProcessIdentity(pid: 4_243, pgid: 4_243, startedAt: Self.started)])
+        }
     }
 
     @Test func aWindowWithUnreadablePanesHasNoProcesses() async {

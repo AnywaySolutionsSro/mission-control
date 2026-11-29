@@ -37,12 +37,22 @@ public protocol AgentSession: Sendable {
     /// Takes back a message the agent has not taken yet.
     func cancelInput(_ clientId: UUID) async throws(AgentFailure)
     func interrupt() async throws(AgentFailure)
-    /// Answers a request the live process sent, once; any other id is refused.
-    func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure)
+    /// Answers a request the live process sent, once; any other id is refused. With a
+    /// `digest` (`ApprovalRequest.digest`), only the open request that carries it is
+    /// answered: one the agent sent later under the same id is refused, and stays open.
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure)
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure)
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch]
     /// The conversation so far, for one the host did not just drive.
     func history() async throws(AgentFailure) -> [TimelineItem]
     func stop() async -> AgentExit
+}
+
+extension AgentSession {
+    /// Answers the request open under `id`, whichever it is. The engine always names the
+    /// request it shows by its digest; this is for callers that hold the driver alone.
+    public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
+        try await self.answer(id, digest: nil, with: answer)
+    }
 }

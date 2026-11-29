@@ -19,11 +19,15 @@ struct PresenceProtocolTests {
             .start(projectPath: "/q", mode: .bypass), .trust(sessionId: "s-1"), .trust(sessionId: "s-2"),
             .openInTerminal(sessionId: "s-1", interrupt: false), .openInTerminal(sessionId: "s-2", interrupt: false),
             .openInTerminal(sessionId: "s-1", interrupt: true),
+            .returnFromTerminal(sessionId: "s-1"), .returnFromTerminal(sessionId: "s-2"),
         ].map { $0.message(signedAt: at) }
         #expect(Set(messages).count == messages.count)
         // Opening a terminal never signs the same bytes as trusting the folder.
         #expect(String(decoding: PresenceStatement.openInTerminal(sessionId: "s-1", interrupt: true).message(signedAt: at), as: UTF8.self)
             == "mc-presence-1|terminal|interrupt|\(PresenceStatement.hash("s-1"))|1800000000")
+        // Closing a terminal never signs the same bytes as opening one.
+        #expect(String(decoding: PresenceStatement.returnFromTerminal(sessionId: "s-1").message(signedAt: at), as: UTF8.self)
+            == "mc-presence-1|terminal-return|\(PresenceStatement.hash("s-1"))|1800000000")
         #expect(approve.message(signedAt: at) != approve.message(signedAt: at.addingTimeInterval(1)))
         let record = DecisionRecord(
             id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,
@@ -42,6 +46,54 @@ struct PresenceProtocolTests {
         ]
         #expect(variants[0] == approve)
         #expect(Set(variants.map { $0.message(signedAt: at) }).count == variants.count)
+    }
+
+    /// What an approval asks beyond "allow once" is signed with it: a proof for one scope,
+    /// mode or set of form values never fits another, and a plain approval signs as it
+    /// always did (an older laptop's proof still verifies).
+    @Test func anApprovalSignsItsScopeModeAndFormValues() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = UUID(uuidString: "0A1B2C3D-0000-4000-8000-000000000001")!
+        let record = DecisionRecord(
+            id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,
+            decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil, notes: ["in background"])
+        let plain = PresenceStatement.approve(record)
+        #expect(PresenceStatement.approve(record, scope: .once) == plain)
+        #expect(plain == .approve(id: id, detailHash: PresenceStatement.hash("git push\u{0}in background")))
+        let variants: [PresenceStatement] = [
+            plain,
+            .approve(record, scope: .session),
+            .approve(record, switchMode: .acceptEdits), .approve(record, switchMode: .rules), .approve(record, switchMode: .bypass),
+            .approve(record, scope: .session, switchMode: .acceptEdits),
+            .approve(record, form: [:]), .approve(record, form: ["name": .string("a")]), .approve(record, form: ["name": .string("b")]),
+            .approve(record, form: ["name": .string("a"), "n": .number(1)]), .approve(record, form: ["nam": .string("ea")]),
+            .approve(record, scope: .session, form: ["name": .string("a")]),
+            .approve(record, form: ["x": .number(.nan)]),
+        ]
+        #expect(Set(variants.map { $0.message(signedAt: at) }).count == variants.count)
+        // The order values were filled in does not matter; values that cannot be written do
+        // not hash like any that can.
+        let (a, b): (JSONValue, JSONValue) = (.number(1), .array([.bool(true), .null]))
+        #expect(PresenceStatement.formHash(["a": a, "b": b]) == PresenceStatement.formHash(["b": b, "a": a]))
+        #expect(PresenceStatement.formHash(["a": a, "b": b]) != PresenceStatement.formHash(["a": b, "b": a]))
+        #expect(PresenceStatement.formHash(["x": .number(.infinity)]) == PresenceStatement.unreadableForm)
+        // No detail or note can pass for the extras: they start after bytes no card shows.
+        let forged = DecisionRecord(
+            id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,
+            decidedBy: nil, reason: nil, createdAt: at, decidedAt: nil, notes: ["in background", "extras", "session", "", ""])
+        #expect(PresenceStatement.approve(forged) != .approve(record, scope: .session))
+    }
+
+    @Test func switchingAModeSignsTheSessionAndTheMode() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let bypass = PresenceStatement.setMode(sessionId: "s-1", mode: .bypass)
+        #expect(String(decoding: bypass.message(signedAt: at), as: UTF8.self)
+            == "mc-presence-1|mode|bypass|\(PresenceStatement.hash("s-1"))|1800000000")
+        let others: [PresenceStatement] = [
+            .setMode(sessionId: "s-2", mode: .bypass), .setMode(sessionId: "s-1", mode: .acceptEdits),
+            .start(projectPath: "s-1", mode: .bypass), .trust(sessionId: "s-1"),
+        ]
+        #expect(!others.map { $0.message(signedAt: at) }.contains(bypass.message(signedAt: at)))
     }
 
     @Test func keysTravelAsStrictBase64URL() {

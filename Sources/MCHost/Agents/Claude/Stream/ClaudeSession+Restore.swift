@@ -62,7 +62,7 @@ extension ClaudeSession {
         do {
             try fold(replay)
         } catch {
-            note("restore failed: \(Self.code(of: error))")
+            note("restore failed: \(error.logWord)")
             throw error
         }
     }

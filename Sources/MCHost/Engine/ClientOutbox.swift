@@ -28,6 +28,17 @@ public final class ClientOutbox: Sendable {
         connection.withLock { $0 = presence }
     }
 
+    private let announced = Mutex<Set<ClientFeature>>([])
+
+    /// The features the client's `hello` announced: none before its `hello`, and none from
+    /// a client that predates them. What a feature stands for is never assumed of a client
+    /// that did not announce it (`HostEngine.notesRefusal`).
+    public var features: Set<ClientFeature> { announced.withLock { $0 } }
+
+    func setFeatures(_ features: Set<ClientFeature>) {
+        announced.withLock { $0 = features }
+    }
+
     public init(id: UUID = UUID(), buffer: Int = ClientOutbox.defaultBuffer) {
         self.id = id
         (messages, continuation) = AsyncStream.makeStream(

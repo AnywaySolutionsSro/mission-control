@@ -120,10 +120,20 @@ extension AppModel {
         return modeChanges[sessionId]?.from ?? shown
     }
 
-    /// The chip moves first, then the message goes: one model update.
+    static let bypassReason = "let a session run everything without asking"
+
+    /// The chip moves first, then the message goes: one model update. "Allow everything"
+    /// is proven first when this Mac has an approval key (one Touch ID): the host refuses
+    /// it from a laptop without the proof. A declined prompt sends nothing, and the chip
+    /// goes back.
     private func sendMode(_ mode: PermissionMode, from: PermissionMode, sessionId: String) {
         modeChanges[sessionId] = ModeChange(from: from, to: mode, sentAt: clock())
-        onSend(.setSessionMode(sessionId: sessionId, mode: mode))
+        guard mode == .bypass else { return onSend(.setSessionMode(sessionId: sessionId, mode: mode)) }
+        sendProven(.setMode(sessionId: sessionId, mode: mode), reason: Self.bypassReason, declined: { [self] in
+            revertModeChange(of: sessionId)
+        }) { proof in
+            .setSessionMode(sessionId: sessionId, mode: mode, proof: proof)
+        }
     }
 
     // MARK: Host answers

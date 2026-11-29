@@ -1,53 +1,6 @@
 import Foundation
 import MCProtocol
 
-/// What the engine keeps about terminal hand-offs. Nothing here says whether a session is
-/// in a terminal: the store's `drive` and tmux do.
-struct HandoffState {
-    /// Hand-offs under way, by session, with the drive each is moving to. While a session
-    /// has one, no agent is started for it and no second hand-off begins.
-    var flights: [String: SessionDrive] = [:]
-    /// The processes each terminal window ran when it opened (`TerminalHandoff.processes`).
-    /// In memory only: after a restart they are read from the window when it closes.
-    var processes: [String: [ProcessIdentity]] = [:]
-}
-
-/// Why the engine did not hand a session over, as the user is told.
-struct HandoffRefusal: Error, Equatable {
-    let reason: String
-
-    static let working = HandoffRefusal(reason: "the session is working")
-    static let busy = HandoffRefusal(reason: "another hand-off of this session is under way")
-    static let unknownSession = HandoffRefusal(reason: HostErrorText.unknownSession)
-    static let store = HandoffRefusal(reason: HostErrorText.storeFailure)
-    static let launch = HandoffRefusal(reason: "the session's launch record could not be read")
-    static let notDriven = HandoffRefusal(reason: "this session is not driven by Octopod")
-    static let noConversation = HandoffRefusal(reason: "the session has no conversation yet; send a message first")
-    static let agentMissing = HandoffRefusal(reason: "the agent is not installed")
-    static let stillDriven = HandoffRefusal(reason: "the agent is still running")
-    static let notStopped = HandoffRefusal(reason: "the agent was not seen to stop")
-    static let alreadyOpen = HandoffRefusal(reason: "a terminal is already open for this session")
-    static let ended = HandoffRefusal(reason: "the session ended")
-    static let terminal = HandoffRefusal(reason: "the terminal did not answer")
-    static let stillRunning = HandoffRefusal(reason: "the terminal's agent is still running")
-
-    /// Fixed words for each failure; tmux's own text is never shown.
-    init(_ failure: HandoffFailure) {
-        self = switch failure {
-        case .stillDriven: .stillDriven
-        case .alreadyOpen: .alreadyOpen
-        case .noConversation: .noConversation
-        case .agentMissing: .agentMissing
-        case .tmux(TerminalHandoff.stillRunningCode): .stillRunning
-        case .tmux: .terminal
-        }
-    }
-
-    init(reason: String) {
-        self.reason = reason
-    }
-}
-
 /// The terminal hand-off (spec §6.9): opening a session's conversation in its agent's own
 /// TUI, and returning from it.
 ///
@@ -65,6 +18,10 @@ struct HandoffRefusal: Error, Equatable {
 extension HostEngine {
     static let openCommand = "open in terminal"
     static let returnCommand = "return from terminal"
+    static let tidyCommand = "closing a stray terminal window"
+    /// What a handler that types into, or reads, a session's own tmux pane answers for a
+    /// session that is open in a terminal: that window is the user's.
+    static let inTerminalReason = "this conversation is open in a terminal"
     static let openedInTerminalNotice = "The turn was interrupted to open the conversation in a terminal."
     /// Session ids on the wire are bounded before anything is looked up or hashed.
     static let maxSessionIdBytes = 128
@@ -99,18 +56,34 @@ extension HostEngine {
             log("host: refused to open a session in a terminal for a remote client: \(refusal)")
             return [.error(refusal.message)]
         }
-        return await handOff(sessionId, to: .terminal, command: Self.openCommand) { session throws(HandoffRefusal) in
+        return await handOff(sessionId, as: .open, command: Self.openCommand) { session throws(HandoffRefusal) in
             try await self.open(session, interrupt: interrupt)
         }
     }
 
     /// `ClientMessage.returnFromTerminal`. A session that is not in a terminal answers
     /// nothing: it is where the client wants it.
-    func returnFromTerminal(_ sessionId: String) async -> [ServerMessage] {
+    ///
+    /// The return ends whatever agent runs in the terminal. From a laptop it therefore
+    /// needs a presence proof for `PresenceStatement.returnFromTerminal` while that agent
+    /// runs (`terminalAgentRuns`). A request without one is answered with the coded
+    /// refusal `presenceRequired` and changes nothing: the client asks the person and sends
+    /// it again. Once the agent has exited no proof is asked, so no prompt shows.
+    func returnFromTerminal(_ sessionId: String, proof: PresenceProof?, client: ClientOutbox?) async -> [ServerMessage] {
         guard Self.isBoundedSessionId(sessionId) else {
             return [Self.handoffError(.unknownSession)]
         }
-        return await handOff(sessionId, to: .structured, command: Self.returnCommand) { session throws(HandoffRefusal) in
+        let connection = client?.presence ?? .local
+        if connection != .local, let session = (try? session(sessionId)) ?? nil, session.drive == .terminal,
+           await terminalAgentRuns(session) {
+            let statement = PresenceStatement.returnFromTerminal(sessionId: sessionId)
+            if let refusal = presence.check(proof, for: statement, from: connection, now: clock()) {
+                log("host: refused to close a live terminal for a remote client: \(refusal)")
+                guard refusal == .missing else { return [.error(refusal.message)] }
+                return [.failure(HostError(.presenceRequired, message: refusal.message))]
+            }
+        }
+        return await handOff(sessionId, as: .comeBack, command: Self.returnCommand) { session throws(HandoffRefusal) in
             try await self.comeBack(session)
         }
     }
@@ -119,14 +92,22 @@ extension HostEngine {
         (1...maxSessionIdBytes).contains(id.utf8.count)
     }
 
-    /// Runs one hand-off of the session towards `target`, alone: the session is read now,
-    /// and from here to the end of `body` it has a flight, so nothing else starts an agent
-    /// or a window for it. A request for where the session already is, or is going, is a
-    /// repeat and changes nothing.
+    /// Runs one flight of the session, alone: the session is read now, and from here to the
+    /// end of `body` it has the flight, so nothing else starts an agent or a window for it.
+    /// A request for where the session already is, or is already going, is a repeat and
+    /// changes nothing. Anything else during a flight is refused as busy, and so is every
+    /// request during the tick's tidy: an open is never taken for a repeat of it.
     private func handOff(
-        _ sessionId: String, to target: SessionDrive, command: String,
+        _ sessionId: String, as flight: HandoffState.Flight, command: String,
         _ body: (SessionInfo) async throws(HandoffRefusal) -> Void
     ) async -> [ServerMessage] {
+        // A launch that is under way finishes first. A flight never begins beside one: the
+        // launch would be refused half-way and its agent stopped with nobody watching its
+        // exit. From the session's read below to the flight there is no suspension.
+        while handoffs.flights[sessionId] == nil, let underway = drive.starting[sessionId] {
+            log("host: \(command) of session \(sessionId) waits for its agent to finish starting")
+            _ = await underway.value
+        }
         let found: SessionInfo?
         do {
             found = try session(sessionId)
@@ -134,12 +115,14 @@ extension HostEngine {
             return [Self.handoffError(.store)]
         }
         guard let session = found else { return [Self.handoffError(.unknownSession)] }
-        if let flight = handoffs.flights[sessionId] {
-            return flight == target ? [] : [Self.handoffError(.busy)]
+        // Being ended: nothing is opened or returned for it any more.
+        guard !drive.ending.contains(sessionId) else { return [Self.handoffError(.ended)] }
+        if let underway = handoffs.flights[sessionId] {
+            return underway == flight && flight != .tidy ? [] : [Self.handoffError(.busy)]
         }
-        guard session.drive != target else { return [] }
         guard session.drive != nil else { return [Self.handoffError(.notDriven)] }
-        handoffs.flights[sessionId] = target
+        guard session.drive != flight.target else { return [] }
+        handoffs.flights[sessionId] = flight
         defer { handoffs.flights[sessionId] = nil }
         do throws(HandoffRefusal) {
             try await body(session)
@@ -150,28 +133,42 @@ extension HostEngine {
         }
     }
 
+    /// Whether the agent in the session's terminal still runs. With the processes the
+    /// window ran when it opened, they answer, by pid and start time. Without them (after a
+    /// host restart, or when they could not be read), a window that is there runs its
+    /// agent. A tmux that cannot say counts as running.
+    private func terminalAgentRuns(_ session: SessionInfo) async -> Bool {
+        let handoff = handoff
+        guard let hasWindow = try? await handoff.hasWindow(session) else { return true }
+        if let known = handoffs.processes[session.id], !known.isEmpty { return handoff.isRunning(known) }
+        return hasWindow
+    }
+
     // MARK: Open
 
     /// Everything that can refuse is asked before the agent is stopped: the turn, the
     /// conversation, the agent's executable, the folder and tmux. Then the agent is stopped
     /// and seen to exit, and only then the window starts and the session's drive changes.
     private func open(_ session: SessionInfo, interrupt: Bool) async throws(HandoffRefusal) {
-        let working = session.status == .working || session.status == .waitingOnMe
-        guard !working || interrupt else { throw .working }
+        _ = try turnRuns(in: session.id, interrupt: interrupt)
         let conversation = try handoffConversation(of: session)
         let handoff = handoff
-        do throws(HandoffFailure) {
-            _ = try await handoff.command(for: session, conversationId: conversation)
-            guard try await !handoff.hasWindow(session) else { throw .alreadyOpen }
-        } catch {
-            throw HandoffRefusal(error)
-        }
         let spec: AgentLaunchSpec
         do throws(AgentFailure) {
             spec = try await launchSpec(for: session, conversation: .resume(id: conversation))
         } catch {
             throw .launch
         }
+        do throws(HandoffFailure) {
+            _ = try await handoff.command(for: session, conversationId: conversation)
+            guard try await !handoff.hasWindow(session) else { throw .alreadyOpen }
+        } catch {
+            throw HandoffRefusal(error)
+        }
+        // The checks above waited. A turn may have begun since, and the conversation may be
+        // another: both are read again right before the stop.
+        let working = try turnRuns(in: session.id, interrupt: interrupt)
+        guard try handoffConversation(of: session) == conversation else { throw .noConversation }
         guard await stopForTerminal(session) else { throw .notStopped }
         // The host stopped the agent, so the host says what the session is now: its turn,
         // if it had one, is over, whether or not the window then opens.
@@ -185,23 +182,58 @@ extension HostEngine {
         do throws(HandoffFailure) {
             try await handoff.open(
                 session, conversationId: conversation, cwd: spec.workingDirectory,
-                env: spec.environment.filter { $0.key == "PATH" },
+                env: Self.terminalEnvironment(spec.environment, for: session.agent),
                 isDriven: registry.session(session.id) != nil || drive.starting[session.id] != nil)
         } catch {
-            restoreDrive(of: session.id)
+            await abandonOpen(of: session, processes: [])
             throw HandoffRefusal(error)
         }
         let processes = await handoff.processes(of: session)
         do throws(HandoffRefusal) {
             try moved(session.id, to: .terminal)
         } catch {
-            // The session is not the terminal's: its window does not stay.
-            _ = try? await handoff.close(session, processes: processes)
-            restoreDrive(of: session.id)
+            await abandonOpen(of: session, processes: processes)
             throw error
         }
         handoffs.processes[session.id] = processes
         log("host: session \(session.id) is open in a terminal")
+    }
+
+    /// Whether a turn runs in the session, as the store says now. A running turn needs the
+    /// user's `interrupt`.
+    private func turnRuns(in sessionId: String, interrupt: Bool) throws(HandoffRefusal) -> Bool {
+        let current: SessionInfo?
+        do {
+            current = try session(sessionId)
+        } catch {
+            throw .store
+        }
+        guard let current else { throw .ended }
+        let working = current.status == .working || current.status == .waitingOnMe
+        guard !working || interrupt else { throw .working }
+        return working
+    }
+
+    /// What a terminal window gets on purpose from an agent's scrubbed environment: the
+    /// login shell's `PATH` and, for Claude, `CLAUDE_CONFIG_DIR`, so the terminal reads the
+    /// same Claude files as the session did. Nothing else, and never an API key.
+    static func terminalEnvironment(_ scrubbed: [String: String], for agent: AgentKind) -> [String: String] {
+        let kept: Set<String> = agent == .claude ? ["PATH", "CLAUDE_CONFIG_DIR"] : ["PATH"]
+        return scrubbed.filter { kept.contains($0.key) }
+    }
+
+    /// An open that did not happen. The session is Octopod's to drive again only once its
+    /// window is seen to be gone (it is closed here, with what it ran). A window that may
+    /// still be there keeps the session marked as in a terminal: nothing is started beside
+    /// it, and the reconcile tick returns the session when the window is gone.
+    private func abandonOpen(of session: SessionInfo, processes: [ProcessIdentity]) async {
+        do throws(HandoffFailure) {
+            try await handoff.close(session, processes: processes)
+        } catch {
+            log("host: the terminal window of session \(session.id) may still be there; the session stays in a terminal")
+            return
+        }
+        restoreDrive(of: session.id)
     }
 
     private func storeDrive(_ target: SessionDrive, of sessionId: String) throws(HandoffRefusal) {
@@ -239,33 +271,75 @@ extension HostEngine {
     }
 
     /// Stops the session's agent and returns true only when it is known to be gone: it had
-    /// none, or its `exited` was handled (which is what takes it out of the registry) and
-    /// neither its transport nor its driver reports a broker failure. The agent is stopped,
-    /// never let go of (`DurableSession.detach` would leave it running under its broker),
-    /// and what `stop()` returns is not proof of an exit.
+    /// none, or the `exited` of that very launch was handled (`noteExitHandled`, a positive
+    /// record by the launch's generation) and neither its transport nor its driver reports
+    /// a broker failure. The agent is stopped, never let go of (`DurableSession.detach`
+    /// would leave it running under its broker), and what `stop()` returns is not proof of
+    /// an exit. Nor is the driver's absence from the registry: others take drivers out too.
     ///
     /// An agent whose events ended without `exited`, or whose broker was lost, may still
     /// run: the session is marked unreachable, as when contact is lost, and false returns.
     private func stopForTerminal(_ session: SessionInfo) async -> Bool {
-        if let underway = drive.starting[session.id] { _ = await underway.value }
-        // An agent the engine let go of from its own pump is gone once that pump ended.
-        if let draining = drive.draining.removeValue(forKey: session.id) { await draining.value }
-        guard let driver = registry.session(session.id), let pump = registry.pump(session.id) else {
-            return !drive.unreachable.contains(session.id)
-        }
+        // An agent that was stopped or let go of is gone once its pump has ended.
+        if let draining = drive.draining[session.id] { await draining.value }
+        guard let driver = registry.session(session.id), let pump = registry.pump(session.id),
+              let generation = registry.generation(of: session.id)
+        else { return !drive.unreachable.contains(session.id) }
+        handoffs.exitWatch[session.id] = (generation, false)
+        defer { handoffs.exitWatch[session.id] = nil }
         _ = await driver.stop()
         await pump.value
         // `lostContact` already said why.
         guard !drive.unreachable.contains(session.id) else { return false }
+        let exitHandled = handoffs.exitWatch[session.id]?.seen == true
         let brokerFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
-        guard registry.session(session.id) != nil || brokerFailed else { return true }
-        registry.remove(session.id)
+        if exitHandled, !brokerFailed { return true }
+        if registry.generation(of: session.id) == generation { registry.remove(session.id) }
         drive.unreachable.insert(session.id)
         expireDecisions(of: session, reason: Self.agentGoneReason)
         await closeTimeline(of: session.id, reason: Self.lostContactNotice)
         _ = setStatus(of: session.id, to: .interrupted)
         log("host: the agent of session \(session.id) was not seen to exit; it may still run")
         return false
+    }
+
+    /// How long a stopped driver that has no pump is given to emit its `exited`.
+    static let exitDrainLimit: Duration = .seconds(5)
+
+    /// Stops a driver that was started and never registered (a launch that failed after
+    /// `start()`), and returns true only when it is known to be gone: its own `exited` was
+    /// read (`exited` when the caller read it already, else from its events here, for at
+    /// most `limit`) and, for a `DurableSession`, `brokerFailure()` is nil. What `stop()`
+    /// returns is not proof: a broker's stop can return while the agent still runs.
+    func stopUnregistered(
+        _ driver: any AgentSession, exited: Bool, within limit: Duration = HostEngine.exitDrainLimit
+    ) async -> Bool {
+        _ = await driver.stop()
+        var seen = exited
+        if !seen {
+            let events = driver.events
+            let drain = Task {
+                for await event in events {
+                    if case .exited = event { return true }
+                }
+                return false
+            }
+            let timer = Task {
+                try? await Task.sleep(for: limit)
+                drain.cancel()
+            }
+            seen = await drain.value
+            timer.cancel()
+        }
+        let brokerFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
+        return seen && !brokerFailed
+    }
+
+    /// Called where an agent's `exited` is handled (`agentExited`): the record an open in a
+    /// terminal waits for. Only the exit of the launch it is stopping counts.
+    func noteExitHandled(of sessionId: String, generation: Int?) {
+        guard let watch = handoffs.exitWatch[sessionId], watch.generation == generation else { return }
+        handoffs.exitWatch[sessionId] = (watch.generation, true)
     }
 
     // MARK: Return
@@ -280,7 +354,12 @@ extension HostEngine {
             throw HandoffRefusal(error)
         }
         handoffs.processes[session.id] = nil
+        // What was said in the terminal is not in the timeline: it is read again, from the
+        // agent's files when the conversation is next watched (`seedColdHistory`) and from
+        // the agent when it next starts (`seedHistory`).
         drive.driven.remove(session.id)
+        drive.seeded.remove(session.id)
+        drive.looked.remove(session.id)
         // Ended while the window closed: there is nothing left to give back.
         guard isKnown(session.id) else { return }
         try moved(session.id, to: .structured)
@@ -321,48 +400,6 @@ extension HostEngine {
         guard stored?.drive != .terminal else { throw .refused(Self.inTerminalCode) }
     }
 
-    // MARK: Sign-in in a terminal
-
-    /// "Open sign-in in terminal" (spec §6.7, §9.3): starts the agent's own sign-in in a
-    /// window the user can see and type in, and returns the window's tmux name
-    /// (`login-claude`). It is on the sessions' tmux server, not the private sign-in one,
-    /// because that is the server a client's terminal attaches to: the Studio's directly,
-    /// a laptop's through `mc-relay`, which accepts this name. A second call while the
-    /// window is open returns the same name and restarts nothing.
-    ///
-    /// The window gets the login shell's `PATH` and no browser of its own. Completion is
-    /// seen from outside (`claude auth status`); the host types and reads nothing.
-    func openSignInTerminal(_ agent: AgentKind) async throws(HandoffRefusal) -> String {
-        var env = ["BROWSER": "/usr/bin/true"]
-        env["PATH"] = await cleanedSessionPath()
-        do throws(HandoffFailure) {
-            let name = try await handoff.openSignIn(agent, cwd: paths.root, env: env)
-            log("host: the \(agent.rawValue) sign-in is open in a terminal")
-            return name
-        } catch {
-            log("host: opening the \(agent.rawValue) sign-in in a terminal failed")
-            throw HandoffRefusal(error)
-        }
-    }
-
-    /// Whether the agent's sign-in window is still there: false once its command has
-    /// exited (it does after signing in); nil when tmux cannot say.
-    func signInTerminalIsOpen(_ agent: AgentKind) async -> Bool? {
-        await handoff.signInIsOpen(agent)
-    }
-
-    /// Ends the agent's sign-in window, if any. False when it could not be seen to close.
-    @discardableResult
-    func closeSignInTerminal(_ agent: AgentKind) async -> Bool {
-        do throws(HandoffFailure) {
-            try await handoff.closeSignIn(agent)
-            return true
-        } catch {
-            log("host: the \(agent.rawValue) sign-in window did not close")
-            return false
-        }
-    }
-
     // MARK: The reconcile tick
 
     /// What the reconcile tick does about terminals (`reconcileSessions`); `live` is tmux's
@@ -386,12 +423,12 @@ extension HostEngine {
         handoffs.processes = handoffs.processes.filter { known.contains($0.key) }
         for session in sessions {
             if session.drive == .terminal, !live.contains(session.name) {
-                _ = await handOff(session.id, to: .structured, command: Self.returnCommand) { current throws(HandoffRefusal) in
+                _ = await handOff(session.id, as: .comeBack, command: Self.returnCommand) { current throws(HandoffRefusal) in
                     guard await !self.handoff.isOpen(current) else { return }
                     try await self.comeBack(current)
                 }
             } else if session.drive == .structured, live.contains(session.name) {
-                _ = await handOff(session.id, to: .terminal, command: Self.openCommand) { current throws(HandoffRefusal) in
+                _ = await handOff(session.id, as: .tidy, command: Self.tidyCommand) { current throws(HandoffRefusal) in
                     try await self.settleStray(current)
                 }
             }
@@ -414,6 +451,17 @@ extension HostEngine {
 
     // MARK: - Test hooks
 
-    var handoffFlights: [String: SessionDrive] { handoffs.flights }
+    var handoffFlights: [String: HandoffState.Flight] { handoffs.flights }
     var handoffProcesses: [String: [ProcessIdentity]] { handoffs.processes }
+    var handoffExitWatch: [String: (generation: Int, seen: Bool)] { handoffs.exitWatch }
+
+    /// Nothing of the session's conversation is marked as read: the next watch and the next
+    /// launch seed its timeline again.
+    func timelineWillBeSeededAgain(_ sessionId: String) -> Bool {
+        !drive.driven.contains(sessionId) && !drive.seeded.contains(sessionId) && !drive.looked.contains(sessionId)
+    }
+
+    func watchExit(of sessionId: String, generation: Int) {
+        handoffs.exitWatch[sessionId] = (generation, false)
+    }
 }

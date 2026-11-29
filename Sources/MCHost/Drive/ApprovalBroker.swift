@@ -5,7 +5,7 @@ import MCProtocol
 /// What happens to an `ApprovalRequest` the moment it arrives.
 public enum ApprovalDisposition: Equatable, Sendable {
     /// Decided now and recorded in "Decided for you" under `rule`. The answer is an allow
-    /// only for a rule's allow or Codex's bypass; the one other answer is a declined form.
+    /// only for a rule's allow; the one other answer is a declined form.
     case answer(ApprovalAnswer, rule: String)
     /// Pending for the user.
     case ask(DecisionDraft)
@@ -58,8 +58,13 @@ public struct DecisionDraft: Equatable, Sendable {
 /// not give: whatever is unreadable, unknown or does not fit is asked, denied or left
 /// unanswered (the agent waits).
 public enum ApprovalBroker {
-    /// The "rule" a Codex bypass session's MCP tool is allowed by.
-    public static let bypassRule = "bypass-mode"
+    /// Starts the note that says what an allow "for this session" adds.
+    public static let sessionNotePrefix = "for the session: "
+    /// The longest note a card draws (`DecisionCardModel.maxNoteLength` on the client): a
+    /// card with a longer one offers no Approve at all.
+    public static let maxNote = 64
+    /// The longest rule text a session note shows. A longer one is not offered.
+    public static let maxSessionRule = maxNote - sessionNotePrefix.count
     /// The "rule" a form this app cannot show is declined by.
     public static let unsupportedFormRule = "form not supported"
     /// `ruleReason` of a request that is never the rules' to allow (Codex asking for more permissions).
@@ -68,6 +73,8 @@ public enum ApprovalBroker {
     public static let sandboxReason = "asks to run outside the sandbox"
     /// `ruleReason` of a request the app cannot decode or show in full.
     public static let unreadableReason = "a request the app cannot show in full"
+    /// `ruleReason` of a request that is asked again because the answer to it was lost.
+    public static let reaskedReason = "asked again: your answer did not reach the agent"
     public static let planReason = "the plan needs your approval"
     public static let formReason = "an MCP server asks you"
     /// `DecisionRecord.toolName` of a plan and of a form.
@@ -113,7 +120,7 @@ public enum ApprovalBroker {
                     || !Headline.showsWholeInput(toolName: name, input: input),
                 notes: detail.notes)
         case .question(let prompt, let raw):
-            guard request.readable, let prompt else {
+            guard request.readable, !hidesText(request), let prompt else {
                 let detail = Headline.detail(toolName: QuestionLimits.toolName, input: raw)
                 return Shown(
                     toolName: QuestionLimits.toolName, detail: detail.text, detailTruncated: detail.truncated, denyOnly: true)
@@ -122,14 +129,15 @@ public enum ApprovalBroker {
         case .plan(let text, _):
             let cut = Headline.truncate(text, maxBytes: Headline.maxDetailBytes)
             return Shown(
-                toolName: planTool, detail: cut, detailTruncated: cut != text, denyOnly: !request.readable || cut != text)
+                toolName: planTool, detail: cut, detailTruncated: cut != text,
+                denyOnly: !request.readable || cut != text || hidesText(request))
         case .elicitation(let server, let message, let form, let url):
             // The server's name is part of what the user reads and of the record an answer
             // must match. One that cleaning changed, or that is cut, could read as another's.
             let name = TextSanitizer.plain(String(server.prefix(4 * FormSchema.maxKey)), maxLength: FormSchema.maxKey)
             let from = formSource + name
             guard let form else { return Shown(toolName: formTool, detail: from, detailTruncated: false, denyOnly: true) }
-            let whole = request.readable && !server.isEmpty && name == server
+            let whole = request.readable && !hidesText(request) && !server.isEmpty && name == server
                 && FormSchema.isShownInFull(form) && FormSchema.carries(form, message: message, url: url)
             return Shown(
                 toolName: formTool, detail: from + "\n" + FormSchema.plainText(form), detailTruncated: false, denyOnly: !whole)
@@ -139,8 +147,9 @@ public enum ApprovalBroker {
     // MARK: Arrival
 
     /// `checkout` is the session's own checkout, the root the rules judge paths against.
+    /// `mustAsk`: a rule's allow is not taken; the request is asked instead (`reaskedReason`).
     public static func dispose(
-        _ request: ApprovalRequest, session: SessionInfo, checkout: URL, rules: RuleEngine
+        _ request: ApprovalRequest, session: SessionInfo, checkout: URL, rules: RuleEngine, mustAsk: Bool = false
     ) -> ApprovalDisposition {
         let project = URL(fileURLWithPath: session.projectPath).lastPathComponent
         let shown = shown(request)
@@ -152,8 +161,8 @@ public enum ApprovalBroker {
                 toolName: shown.toolName, headline: TextSanitizer.plain(headline, maxLength: Headline.maxLength),
                 detail: shown.detail, detailTruncated: shown.detailTruncated,
                 ruleReason: shown.denyOnly ? unreadableReason : reason, question: question, plan: plan, form: form,
-                notes: shown.notes,
-                offersSessionScope: sessionScope && !shown.denyOnly, denyOnly: shown.denyOnly))
+                notes: shown.notes + (sessionScope ? [sessionNote(request)].compactMap { $0 } : []),
+                offersSessionScope: sessionScope, denyOnly: shown.denyOnly))
         }
         let agent = agentName(session.agent)
         switch request.kind {
@@ -164,13 +173,15 @@ public enum ApprovalBroker {
             // should say which of the two it is.
             guard !Headline.disablesSandbox(toolName: name, input: input) else { return ask(sandboxReason, headline: headline) }
             guard !request.alwaysEscalate else { return ask(escalationReason, headline: headline) }
-            if bypassAllows(name, in: session) { return .answer(.allow(scope: .once, switchMode: nil), rule: bypassRule) }
             let cwd = request.cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             switch rules.evaluate(toolName: name, toolInput: input, projectRoot: checkout, cwd: cwd) {
-            case .allow(let rule): return .answer(.allow(scope: .once, switchMode: nil), rule: rule)
-            case .escalate(let reason): return ask(reason, headline: headline, sessionScope: request.offersSessionScope)
+            case .allow(let rule):
+                return mustAsk ? ask(reaskedReason, headline: headline) : .answer(.allow(scope: .once, switchMode: nil), rule: rule)
+            // What Octopod's own rules escalate is decided one request at a time: the
+            // session is never offered for it (spec §7.1).
+            case .escalate(let reason): return ask(reason, headline: headline)
             case .undecided:
-                return ask(HostEngine.undecidedReason, headline: headline, sessionScope: request.offersSessionScope)
+                return ask(HostEngine.undecidedReason, headline: headline, sessionScope: sessionNote(request) != nil)
             }
         case .question(let prompt, _):
             let first = shown.denyOnly ? nil : prompt?.items.first?.question
@@ -186,12 +197,57 @@ public enum ApprovalBroker {
         }
     }
 
-    /// Codex in bypass runs with approvals off, yet still asks for each MCP tool its config
-    /// does not pre-approve: the user chose not to be asked, so the host allows it. Claude's
-    /// bypass keeps asking for its protected folders on purpose; those still reach the user.
-    static func bypassAllows(_ tool: String, in session: SessionInfo) -> Bool {
-        session.agent == .codex && session.permissionMode == .bypass
-            && tool.hasPrefix(mcpPrefix) && tool.count > mcpPrefix.count
+    /// The note a card carries when "for this session" is offered: the exact rule text the
+    /// agent would add. `nil` when the session is not this request's to offer: the agent did
+    /// not offer it, the request asks for more permissions or cannot be shown in full, or
+    /// the rule text is missing, hides something or is too long to show whole. From the
+    /// request alone, so `answer` computes the same note again.
+    static func sessionNote(_ request: ApprovalRequest) -> String? {
+        guard request.offersSessionScope, !request.alwaysEscalate, request.readable, case .tool = request.kind,
+              let rule = request.sessionRule, !rule.isEmpty, !hidesText(rule),
+              TextSanitizer.plain(rule, maxLength: maxSessionRule) == rule
+        else { return nil }
+        return sessionNotePrefix + rule
+    }
+
+    /// `text` holds a control character other than a line break or a tab. Cleaning drops a
+    /// complete escape sequence together with the text inside it and does not count that as
+    /// a cut, so a text with one would read as whole while showing less than was sent.
+    /// Every escape sequence starts with such a character.
+    static func hidesText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.properties.generalCategory == .control && $0 != "\n" && $0 != "\r" && $0 != "\t" }
+    }
+
+    /// The same test on every string of a JSON value, member names included.
+    static func hidesText(_ value: JSONValue) -> Bool {
+        switch value {
+        case .string(let text): hidesText(text)
+        case .array(let items): items.contains(where: hidesText)
+        case .object(let members): members.contains { hidesText($0.key) || hidesText($0.value) }
+        case .null, .bool, .number: false
+        }
+    }
+
+    /// The request's own text hides something (`hidesText`): a plan, a question or an MCP
+    /// server's message that would be shown cleaned. Such a request can only be denied.
+    static func hidesText(_ request: ApprovalRequest) -> Bool {
+        switch request.kind {
+        case .tool: false
+        case .question(_, let raw): hidesText(raw)
+        case .plan(let text, let raw): hidesText(text) || hidesText(raw)
+        case .elicitation(let server, let message, _, _): hidesText(server) || hidesText(message)
+        }
+    }
+
+    /// `record` is of `request`: the tool, the detail and the notes the user was shown are
+    /// what the live request reads as now, and the request can be shown in full. The
+    /// session note counts only for a record that offered the session.
+    static func matches(_ record: DecisionRecord, _ request: ApprovalRequest) -> Bool {
+        let shown = shown(request)
+        let offered = record.offersSessionScope ? [sessionNote(request)] : []
+        guard !shown.denyOnly, !offered.contains(nil) else { return false }
+        return shown.toolName == record.toolName && shown.detail == record.detail
+            && shown.notes + offered.compactMap { $0 } == record.notes
     }
 
     private static func agentName(_ agent: AgentKind) -> String {
@@ -223,9 +279,10 @@ extension ApprovalBroker {
     /// - A question is allowed only with answers that fit the question the agent asked; a
     ///   form only with values that fit its fields. Both, a plan and a request for more
     ///   permissions are allowed only by the user at the laptop.
-    /// - `.session` is used only when the agent offered it and the user at the laptop chose
-    ///   it, and never for a request for more permissions; a mode switch only with a plan,
-    ///   and never into bypass.
+    /// - `.session` is used only when the card offered it with the rule text it adds (the
+    ///   agent offered it, Octopod's rules did not escalate the request, and it does not ask
+    ///   for more permissions) and the user at the laptop chose it; a mode switch only with a
+    ///   plan, and never into bypass.
     public static func answer(
         for record: DecisionRecord, request: ApprovalRequest, scope: DecisionScope?, form: [String: JSONValue]?,
         switchMode: PermissionMode?
@@ -235,15 +292,13 @@ extension ApprovalBroker {
         case .denied: return denial(of: request, message: record.reason)
         case .allowed: break
         }
-        let shown = shown(request)
-        guard !shown.denyOnly, shown.toolName == record.toolName, shown.detail == record.detail,
-              shown.notes == record.notes
-        else { return nil }
+        guard matches(record, request) else { return nil }
         let byUser = record.decidedBy == .user
         guard byUser || (record.decidedBy == .phone && !request.alwaysEscalate) else { return nil }
         switch request.kind {
         case .tool:
-            let wide = byUser && scope == .session && request.offersSessionScope && !request.alwaysEscalate
+            // Only where the card offered it, with the rule text it showed (`matches`).
+            let wide = byUser && scope == .session && record.offersSessionScope && sessionNote(request) != nil
             return .allow(scope: wide ? .session : .once, switchMode: nil)
         case .question(let prompt, _):
             // An approve without answers answers nothing; the answers must fit what was asked.

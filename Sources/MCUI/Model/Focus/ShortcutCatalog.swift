@@ -169,9 +169,14 @@ public enum ShortcutCatalog {
 
     /// Pairs of rows that claim the same presses of the same key in one scope.
     public static var collisions: [[String]] {
+        collisions(in: all)
+    }
+
+    /// Pairs of `shortcuts` (by id) that claim the same presses of the same key in one scope.
+    static func collisions(in shortcuts: [Shortcut]) -> [[String]] {
         var seen: [String: String] = [:]
         var found: [[String]] = []
-        for shortcut in all {
+        for shortcut in shortcuts {
             let claim = "\(shortcut.scope)|\(shortcut.keys.display)|\(shortcut.taps)"
             if let other = seen[claim] {
                 found.append([other, shortcut.id])
