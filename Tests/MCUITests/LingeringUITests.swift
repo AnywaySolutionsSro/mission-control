@@ -51,6 +51,25 @@ enum LingeringFixtures {
         #expect(model.canEndLingering(LingeringFixtures.agent))
     }
 
+    @Test func aLaptopProvesItsEndAndDecliningSendsNothing() async {
+        let model = LingeringFixtures.model([LingeringFixtures.terminal(1), LingeringFixtures.agent])
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        signer.declines = true
+        model.endLingering(LingeringFixtures.terminal(1))
+        #expect(await waitUntil { model.lingering.ending.isEmpty })
+        #expect(sent.all.isEmpty && signer.signed == [.endLingering(ids: [LingeringFixtures.terminal(1).id])])
+        signer.declines = false
+        model.endAllLingering()
+        #expect(await waitUntil { !sent.all.isEmpty })
+        let ids = [LingeringFixtures.terminal(1).id, LingeringFixtures.agent.id]
+        guard case .endLingeringSessions(let sentIds, let proof?)? = sent.all.first else { Issue.record("no proof: \(sent.all)"); return }
+        #expect(sentIds == ids && sent.all.count == 1)
+        #expect(signer.signed.last == .endLingering(ids: ids) && proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
     @Test func nothingIsEndedWhileOffline() {
         let model = LingeringFixtures.model([LingeringFixtures.terminal(1)], connection: .reconnecting(attempt: 1))
         let sent = SentMessages()

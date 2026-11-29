@@ -145,13 +145,37 @@ struct TerminalHandoff: Sendable {
         try await close(window: session.name, processes: known)
     }
 
-    func close(window name: String, processes known: [ProcessIdentity]) async throws(HandoffFailure) {
+    private func close(window name: String, processes known: [ProcessIdentity]) async throws(HandoffFailure) {
         let processes = known.isEmpty ? await self.processes(ofWindow: name) : known
         // A window that is gone already makes this fail: tmux's list decides, not this.
         _ = try? await tmux.kill(name: name)
         guard try await settles({ () async throws(HandoffFailure) in try await !hasWindow(named: name) }) else {
             throw .tmux(Self.stillOpenCode)
         }
+        try await settle(processes)
+    }
+
+    /// Closes the tmux session whose id is `id` (`$<n>`) as `close` closes a window: the
+    /// kill names that session only, and tmux never gives its id to another one.
+    /// `process` is the one the caller verified; nothing else is signalled.
+    func close(sessionId id: String, process: ProcessIdentity) async throws(HandoffFailure) {
+        _ = try? await tmux.kill(sessionId: id)
+        let listed = { () async throws(HandoffFailure) -> Bool in
+            do {
+                return try await tmux.sessionIds().contains(id)
+            } catch {
+                throw .tmux(Self.listCode)
+            }
+        }
+        guard try await settles({ () async throws(HandoffFailure) in try await !listed() }) else {
+            throw .tmux(Self.stillOpenCode)
+        }
+        try await settle([process])
+    }
+
+    /// Waits until `processes` are gone; one that outlives its window is killed with its
+    /// group when it still is that process and leads the group.
+    private func settle(_ processes: [ProcessIdentity]) async throws(HandoffFailure) {
         if await settles({ () async in processes.allSatisfy(isGone) }) { return }
         for process in processes where !isGone(process) {
             kill(process)

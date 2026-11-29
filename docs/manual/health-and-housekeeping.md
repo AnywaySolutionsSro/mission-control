@@ -152,10 +152,15 @@ Press **Resume** on a row, or **Resume All**. This needs a live connection. With
 
 Before structured sessions, Octopod ran each session's agent in a terminal on the Studio. After the update, Octopod no longer knows those sessions, but their terminals may still run. When it starts, Octopod looks for them and shows a banner at the top of the window: **1 terminal session from before the update is still running**, or **N terminal sessions from before the update are still running**.
 
-Each row shows the agent, the terminal's name and the folder it runs in. While one runs, its conversation can't be resumed in Octopod: a resume says "This conversation is still open in the terminal session <name> from before the update. End it first."
+Each row shows the agent, the terminal's name and the folder it runs in. A terminal's agent can switch to any conversation of its folder, so while one runs, no conversation of that agent in that folder is resumed in Octopod (if Octopod can't tell the folder, none of that agent at all). A resume says "This conversation is still open in the terminal session <name> from before the update. End it first." Sessions you start new keep working.
+
+Right after Octopod starts, until it has looked for such terminals, a resume says "Octopod is still checking for terminal sessions from before the update. Try again in a moment."
+
+If a session in Octopod already runs a conversation such a terminal may run too, the session shows a note: "The terminal session <name> from before the update may run this conversation too. Octopod holds this session until you end that terminal in the banner at the top of the window." Until then you can't write to it, fork it or open it in a terminal. Octopod stops neither agent by itself.
 
 - **End** on a row stops that terminal and its agent. Octopod first checks that it is still the same terminal and the same process it listed; if not, it says "the terminal session changed, so nothing was ended" and shows the list as it is now.
 - **End All** ends every row.
+- From the laptop, End and End All ask for Touch ID first.
 - The conversation stays on disk. After an End, resume it from **Session › Resume a Conversation…**.
 - Nothing is ended without your click. A terminal that ends by itself leaves the list within a few seconds.
 - The buttons need a live connection.

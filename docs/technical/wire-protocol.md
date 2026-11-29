@@ -347,7 +347,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 | `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
 | `returnFromTerminal(sessionId:proof:)` | End the terminal hand-off |
 | `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
-| `endLingeringSessions(ids:)` | End the listed agents that run without Octopod (the banner's End and End all); sent only to a host that listed them |
+| `endLingeringSessions(ids:proof:)` | End the listed agents that run without Octopod (the banner's End and End all); sent only to a host that listed them. From a laptop with a presence proof for exactly these ids |
 
 | `ServerMessage` | Meaning |
 |---|---|

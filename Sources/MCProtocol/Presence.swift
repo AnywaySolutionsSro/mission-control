@@ -66,6 +66,9 @@ public enum PresenceStatement: Equatable, Sendable {
     case runUpdate(suggestionId: String, facts: String)
     /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
     case openSoftwareUpdate
+    /// Ending the agents with these `LingeringSession.id`s, in this order
+    /// (`ClientMessage.endLingeringSessions`): running processes on the Studio.
+    case endLingering(ids: [String])
 
     static let version = "mc-presence-1"
 
@@ -135,6 +138,8 @@ public enum PresenceStatement: Equatable, Sendable {
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]
+        // Each id hashed on its own, so no list of ids signs like another.
+        case .endLingering(let ids): ["lingering-end", Self.hash(ids.map(Self.hash).joined(separator: ","))]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

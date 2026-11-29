@@ -283,6 +283,24 @@ public struct TmuxController: Sendable {
         TmuxPane.parse(try await listing(["list-panes", "-a", "-F", TmuxPane.format]))
     }
 
+    /// The ids (`$<n>`) of the sessions on this server. A server that is not running has none.
+    public func sessionIds() async throws -> [String] {
+        try await listing(["list-sessions", "-F", "#{session_id}"]).split(separator: "\n").map(String.init)
+    }
+
+    /// Kills the session whose id is `id` (`$<n>`), and no other: tmux never reuses an id
+    /// while its server runs.
+    public func kill(sessionId id: String) async throws {
+        guard Self.isSessionId(id) else { throw TmuxError.invalidSessionName(id) }
+        try await execute(["kill-session", "-t", id])
+    }
+
+    /// `$` and 1 to 12 digits.
+    static func isSessionId(_ id: String) -> Bool {
+        let digits = id.utf8.dropFirst()
+        return id.hasPrefix("$") && (1...12).contains(digits.count) && digits.allSatisfy { (zero...nine).contains($0) }
+    }
+
     /// What a listing printed; empty when no server runs.
     private func listing(_ args: [String]) async throws -> String {
         let result = try await runner.run(tmux, ["-L", server] + args, stdin: nil)

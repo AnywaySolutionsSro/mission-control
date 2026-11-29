@@ -162,12 +162,13 @@ extension HostEngine {
         }
         if let removal = drive.folderRemovals.removeValue(forKey: session.id) { await removal.value }
         let conversation = try launchConversation(of: session)
-        // A new agent never resumes what an old terminal runs; one that already runs under
-        // its broker is attached, and the terminal stays listed for the user to end.
-        if use == .launch, case .resume(let id) = conversation, let terminal = lingeringHolder(of: id) {
-            throw Self.lingeringRefusal(terminal)
-        }
         let spec = try await launchSpec(for: session, conversation: conversation)
+        // A new agent never resumes what an old terminal may run, nor before the terminals
+        // were listed once. One that already runs under its broker is attached; a terminal
+        // that may run its conversation then holds the session (`markConflicts`).
+        if use == .launch, case .resume(let id) = conversation {
+            try lingeringHold(agent: session.agent, conversation: id, folder: spec.workingDirectory.path)
+        }
         let box = TransportBox()
         guard let driver = runtime.makeSession(spec, transportMaker(for: session, use: use, box: box)) else {
             throw .unsupported("no driver")
@@ -195,6 +196,8 @@ extension HostEngine {
             try admit(session)
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
             forgetLingering(session.id)
+            if conversation.isNew { noteFreshConversation(greeting.conversation) }
+            if use == .attach { await markConflicts() }
             if drive.gate.expect(session.id, events: replayed) { await settleRestore(of: session.id) }
         } catch {
             endGate(of: session.id)
@@ -528,6 +531,7 @@ extension HostEngine {
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
         forgetLingering(sessionId)
+        lingering.conflicts[sessionId] = nil
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)

@@ -11,7 +11,7 @@ extension HostEngine {
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
-    /// on the Studio (spec §17.4). A doctor's hook test is checked in its handler
+    /// on the Studio (spec §17.4), and ending agents that run without Octopod. A doctor's hook test is checked in its handler
     /// (`hookTestRefusal`): its statement is the stored test's content.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
@@ -50,6 +50,9 @@ extension HostEngine {
             return (.runUpdate(suggestionId: id, facts: facts), proof)
         case .openSoftwareUpdate(let proof):
             return (.openSoftwareUpdate, proof)
+        case .endLingeringSessions(let ids, let proof):
+            // It ends running processes: a laptop proves it for exactly these ids.
+            return (.endLingering(ids: ids), proof)
         case .purgeCleanup(let id, let proof):
             // Deleting from the Trash for good cannot be undone; a restore needs no proof.
             return (.purgeCleanup(id: id), proof)

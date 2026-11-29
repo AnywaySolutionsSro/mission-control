@@ -31,16 +31,26 @@ extension AppModel {
     /// A row's End.
     public func endLingering(_ item: LingeringSession) {
         guard canEndLingering(item), lingering.sessions.contains(item) else { return }
-        lingering.ending.insert(item.id)
-        onSend(.endLingeringSessions(ids: [item.id]))
+        sendEnd([item.id])
     }
 
     /// The banner's End all: every item not already being ended.
     public func endAllLingering() {
         let items = lingering.endable.filter(canEndLingering)
         guard !items.isEmpty else { return }
-        lingering.ending.formUnion(items.map(\.id))
-        onSend(.endLingeringSessions(ids: items.map(\.id)))
+        sendEnd(items.map(\.id))
+    }
+
+    static let endLingeringReason = "end an agent that runs on the Studio"
+
+    /// Sends the End, proven first from a laptop (Touch ID) for exactly these ids; declining
+    /// sends nothing and frees the buttons.
+    private func sendEnd(_ ids: [String]) {
+        lingering.ending.formUnion(ids)
+        let declined: @MainActor () -> Void = { [weak self] in self?.lingering.ending.subtract(ids) }
+        sendProven(.endLingering(ids: ids), reason: Self.endLingeringReason, declined: declined) { proof in
+            .endLingeringSessions(ids: ids, proof: proof)
+        }
     }
 
     /// The banner's title: "N terminal sessions from before the update are still running",

@@ -5,6 +5,9 @@ import Foundation
 public struct TmuxPane: Equatable, Sendable {
     /// The pane's session, a name `TmuxController.validate` accepts.
     public let session: String
+    /// The session's id, `$` and digits (`TmuxController.isSessionId`): tmux never gives it
+    /// to another session while the server runs, so a kill by it never hits a newer one.
+    public let sessionId: String
     /// The pane's process: the program the pane was started with, or what it exec'd into.
     public let pid: Int32
     /// The pane's process has exited and tmux keeps the pane (`remain-on-exit`).
@@ -15,8 +18,8 @@ public struct TmuxPane: Equatable, Sendable {
     public let command: String
 
     /// What `list-panes` prints per pane. The command is last: it is the field most likely
-    /// to hold a tab, and a line is split at its first four tabs only.
-    static let format = "#{session_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}\t#{pane_start_command}"
+    /// to hold a tab, and a line is split at its first five tabs only.
+    static let format = "#{session_name}\t#{session_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}\t#{pane_start_command}"
     /// At most this many panes are read; the rest of the listing is not looked at.
     static let maxPanes = 256
     /// A longer line is not a pane this host started: it is skipped.
@@ -34,10 +37,11 @@ public struct TmuxPane: Equatable, Sendable {
 
     private static func pane(_ line: String) -> TmuxPane? {
         guard line.utf8.count <= maxLineBytes else { return nil }
-        let fields = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 5, (try? TmuxController.validate(name: fields[0])) != nil,
-              let pid = Int32(fields[1]), pid > 1, fields[2] == "0" || fields[2] == "1"
+        let fields = line.split(separator: "\t", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 6, (try? TmuxController.validate(name: fields[0])) != nil, TmuxController.isSessionId(fields[1]),
+              let pid = Int32(fields[2]), pid > 1, fields[3] == "0" || fields[3] == "1"
         else { return nil }
-        return TmuxPane(session: fields[0], pid: pid, dead: fields[2] == "1", path: fields[3], command: fields[4])
+        return TmuxPane(
+            session: fields[0], sessionId: fields[1], pid: pid, dead: fields[3] == "1", path: fields[4], command: fields[5])
     }
 }

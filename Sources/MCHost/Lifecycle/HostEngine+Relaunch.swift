@@ -99,7 +99,11 @@ extension HostEngine {
         }
         // One session per conversation: neither a stored session, nor a live agent, nor a
         // terminal session from before the update holds it.
-        if let terminal = lingeringHolder(of: conversation) { return [.error(Self.lingeringText(terminal))] }
+        do throws(AgentFailure) {
+            try lingeringHold(agent: request.agent, conversation: conversation, folder: project.path)
+        } catch {
+            return [.error(error.message)]
+        }
         guard conversationIsFree(conversation, for: ""), ((try? session(conversation)) ?? nil) == nil else {
             return [.error("conversation already open")]
         }

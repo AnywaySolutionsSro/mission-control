@@ -315,8 +315,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Ends the lingering sessions with these `LingeringSession.id`s: the user's click on End
     /// or End all. The host looks each up again and ends only what is still the same
     /// process; answered with `lingeringSessions` to every client, or an error that says why
-    /// one was not ended. Sent only to a host that listed them.
-    case endLingeringSessions(ids: [String])
+    /// one was not ended. Sent only to a host that listed them. From a laptop it needs a
+    /// presence proof for exactly these ids (`PresenceStatement.endLingering`): it ends
+    /// running processes.
+    case endLingeringSessions(ids: [String], proof: PresenceProof? = nil)
     // The supervisor's suggestions feed (spec §17.3, §17.4). Nothing here acts by itself:
     // each is the user's click.
     /// Subscribes this client to the whole feed (Home); answered with `suggestions`, and

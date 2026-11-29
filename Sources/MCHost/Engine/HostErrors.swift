@@ -119,6 +119,7 @@ extension HostErrorCode {
         HostEngine.lingeringChanged: .failed,
         HostEngine.lingeringNotEnded: .failed,
         HostEngine.lingeringNotStopped: .failed,
+        HostEngine.lingeringChecking: .busy,
         "could not resume the conversation": .failed,
     ]
 

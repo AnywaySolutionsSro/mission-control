@@ -253,9 +253,9 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
 }
 
 @Test func panesListsEveryPaneOfTheServer() async throws {
-    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("demo-1\t5001\t0\t/tmp\tclaude --resume x\nbad line\n")])
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("demo-1\t$3\t5001\t0\t/tmp\tclaude --resume x\nbad line\n")])
     let panes = try await makeController(runner).panes()
-    #expect(panes == [TmuxPane(session: "demo-1", pid: 5_001, dead: false, path: "/tmp", command: "claude --resume x")])
+    #expect(panes == [TmuxPane(session: "demo-1", sessionId: "$3", pid: 5_001, dead: false, path: "/tmp", command: "claude --resume x")])
     #expect(runner.calls.map(\.args) == [["-L", "mission-control", "list-panes", "-a", "-F", TmuxPane.format]])
 }
 
@@ -264,4 +264,19 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
     #expect(try await makeController(none).panes().isEmpty)
     let failing = FakeProcessRunner(results: [FakeProcessRunner.failure(2, "boom")])
     await #expect(throws: TmuxError.commandFailed(status: 2, stderr: "boom")) { try await makeController(failing).panes() }
+}
+
+@Test func aSessionIsKilledByItsIdAndOnlyAnIdIsTaken() async throws {
+    let runner = FakeProcessRunner(results: [FakeProcessRunner.ok(""), FakeProcessRunner.ok("$1\n$12\n")])
+    let controller = makeController(runner)
+    try await controller.kill(sessionId: "$12")
+    #expect(try await controller.sessionIds() == ["$1", "$12"])
+    #expect(runner.calls.map(\.args) == [
+        ["-L", "mission-control", "kill-session", "-t", "$12"],
+        ["-L", "mission-control", "list-sessions", "-F", "#{session_id}"],
+    ])
+    for bad in ["12", "$", "$1a", "=x", "$1234567890123", "-t"] {
+        await #expect(throws: TmuxError.invalidSessionName(bad)) { try await controller.kill(sessionId: bad) }
+    }
+    #expect(runner.calls.count == 2)
 }

@@ -8,8 +8,18 @@ struct LingeringState {
     /// Codex sessions whose broker runs a thread this host cannot take over, in the order
     /// they were found.
     var agents: [String] = []
+    /// False from the start of `start(after:)` until a listing succeeds: meanwhile no
+    /// conversation is resumed. The host serves no client before its engine's start
+    /// (`HostRuntime`); an engine that is never started (tests) lists nothing.
+    var checked = true
     /// The last listing failed: the reconcile tick lists again.
     var unlisted = false
+    /// Sessions whose conversation a listed TUI may run too, with that TUI's name: they are
+    /// held (`conflictRefusal`) until it leaves the list.
+    var conflicts: [String: String] = [:]
+    /// Conversations this run started new: no TUI listed before ran them, so a TUI's folder
+    /// does not hold them (its id still does). Forgotten with the run.
+    var fresh: Set<String> = []
     /// What clients were last told.
     var shown: [LingeringSession] = []
     /// Ids an End is under way for: a second End of one waits for nothing and does nothing.
@@ -19,28 +29,24 @@ struct LingeringState {
 /// Agents that still run on the Studio and that the engine does not drive:
 /// - **Terminal sessions from before the update.** A build from before structured sessions
 ///   ran each session's TUI in the app's tmux server. Migration 18 reset the sessions, so
-///   the store no longer knows them, and their TUIs may still hold conversations. A
-///   conversation one of them names is in use (`conversationIsFree`, `launchConversation`).
+///   the store no longer knows them, and their TUIs may still run any conversation of their
+///   agent in their folder. Such a conversation is not resumed (`lingeringHold`), and a
+///   session that holds one already is held (`conflictRefusal`).
 /// - **Agents that cannot be taken over.** A Codex broker whose thread was loaded writable
 ///   in a folder Codex no longer trusts: every attach is refused by the driver and lets go.
 ///
-/// Both are listed to the user, who ends one with End (`endLingeringSessions`). Nothing here
-/// ends anything on its own.
+/// Both are listed to the user, who ends one with End (`HostEngine+LingeringEnd`). Nothing
+/// here ends anything on its own.
 extension HostEngine {
-    static let lingeringUnknown = "unknown terminal session"
-    static let lingeringChanged = "the terminal session changed, so nothing was ended"
-    static let lingeringNotEnded = "the terminal session did not end"
-    static let lingeringNotStopped = "the agent could not be stopped"
-    static let lingeringTmuxFailed = "tmux failed"
-    static let lingeringInvalid = "invalid message"
-    static let lingeringBusy = "session is busy"
     /// A refusal's code (`AgentFailure.refused`) for a conversation a lingering terminal
-    /// holds, followed by the terminal's name.
+    /// may hold, followed by the terminal's name.
     static let lingeringCodePrefix = "conversation in old terminal "
-    /// The driver codes of a Codex attach refused for a folder Codex no longer trusts.
-    static let untakeableCodes: Set<String> = [CodexSession.unexpectedSandbox, CodexSession.untrustedFolder]
+    /// The refusal while no listing has succeeded yet.
+    static let lingeringCheckingCode = "checking old terminals"
+    static let lingeringTextPrefix = "This conversation is still open in the terminal session "
+    static let lingeringChecking = "Octopod is still checking for terminal sessions from before the update. Try again in a moment."
 
-    /// The refusal of a launch on a conversation the terminal `name` holds.
+    /// The refusal of a launch on a conversation the terminal `name` may hold.
     static func lingeringRefusal(_ name: String) -> AgentFailure {
         .refused(lingeringCodePrefix + name)
     }
@@ -51,27 +57,52 @@ extension HostEngine {
         lingeringTextPrefix + name + " from before the update. End it first."
     }
 
-    static let lingeringTextPrefix = "This conversation is still open in the terminal session "
+    /// The notice a held session gets.
+    static func lingeringNotice(_ name: String) -> String {
+        "The terminal session \(name) from before the update may run this conversation too. "
+            + "Octopod holds this session until you end that terminal in the banner at the top of the window."
+    }
 
-
-    /// The terminal that holds `conversation`, if one does.
+    /// The terminal that holds `conversation` by its id, if one does.
     func lingeringHolder(of conversation: String) -> String? {
         let id = conversation.lowercased()
         return lingering.terminals.first { $0.conversationId == id }?.name
     }
 
+    /// Throws when conversation `conversation` of `agent` in `folder` may not be resumed
+    /// now: no listing has succeeded yet, or a listed TUI may run it (`lingeringTerminal`).
+    func lingeringHold(agent: AgentKind, conversation: String, folder: String?) throws(AgentFailure) {
+        guard lingering.checked else { throw .refused(Self.lingeringCheckingCode) }
+        if let name = lingeringTerminal(agent: agent, conversation: conversation, folder: folder) {
+            throw Self.lingeringRefusal(name)
+        }
+    }
+
+    /// The listed TUI that may run conversation `conversation` of `agent` in `folder`
+    /// (`LingeringTerminal.holds`); for a conversation this run started new, only one that
+    /// names it.
+    func lingeringTerminal(agent: AgentKind, conversation: String, folder: String?) -> String? {
+        if lingering.fresh.contains(conversation.lowercased()) { return lingeringHolder(of: conversation) }
+        return lingering.terminals.first { $0.holds(agent: agent, conversation: conversation, folder: folder) }?.name
+    }
+
+    /// The agent of a launch on a new conversation reported `conversation`.
+    func noteFreshConversation(_ conversation: String) {
+        lingering.fresh.insert(conversation.lowercased())
+    }
+
     // MARK: Listing
 
-    /// Lists the TUIs on the tmux server that are not the stored sessions' windows (I4's
-    /// hand-offs, and the windows the tick closes) and not a sign-in window, then tells
+    /// Lists the TUIs on the tmux server, except the windows of sessions in a terminal (I4's
+    /// hand-offs) and the sign-in windows, then marks the sessions they may hold and tells
     /// clients when the list changed. A listing that fails keeps the last one and is tried
     /// again on the tick.
     func listLingeringTerminals() async {
         let panes: [TmuxPane]
-        let names: Set<String>
+        let handedOff: Set<String>
         do {
             panes = try await tmux.panes()
-            names = Set(try store.sessions().map(\.name))
+            handedOff = Set(try store.sessions().filter { $0.drive == .terminal }.map(\.name))
         } catch {
             lingering.unlisted = true
             log("host: listing the terminal sessions failed: \(error)")
@@ -79,7 +110,9 @@ extension HostEngine {
         }
         let signIns = Set([AgentKind.claude, .codex].map(LoginCoordinator.windowName))
         lingering.unlisted = false
-        lingering.terminals = LingeringTerminals.find(in: panes, excluding: names.union(signIns), startTime: orphanProbe.startTime)
+        lingering.checked = true
+        lingering.terminals = LingeringTerminals.find(in: panes, excluding: handedOff.union(signIns), probe: orphanProbe)
+        await markConflicts()
         publishLingering()
     }
 
@@ -90,17 +123,62 @@ extension HostEngine {
         await listLingeringTerminals()
     }
 
+    /// Whether the window `name` is a listed TUI: the hand-off tick leaves it alone.
+    func isLingering(_ name: String) -> Bool {
+        lingering.terminals.contains { $0.name == name }
+    }
+
+    // MARK: Sessions a TUI may hold
+
+    /// Marks each stored session whose conversation (stored, or its live agent's) a listed
+    /// TUI may run, with a notice for each newly marked one. A mark goes with its TUI. Neither
+    /// agent is ever ended here. A store that cannot answer keeps the marks.
+    func markConflicts() async {
+        guard let sessions = try? store.sessions() else { return }
+        var marks: [String: String] = [:]
+        for session in sessions where session.drive != .terminal {
+            let record = try? store.launchRecord(sessionId: session.id)
+            guard let conversation = record?.conversationId ?? registry.conversation(of: session.id),
+                  let name = lingeringTerminal(agent: session.agent, conversation: conversation, folder: record?.workingDirectory)
+            else { continue }
+            marks[session.id] = name
+        }
+        let added = marks.filter { lingering.conflicts[$0.key] != $0.value }
+        lingering.conflicts = marks
+        for (sessionId, name) in added.sorted(by: { $0.key < $1.key }) {
+            log("host: the terminal session \(name) may run the conversation of session \(sessionId); the session is held")
+            await note(Self.lingeringNotice(name), in: sessionId)
+        }
+    }
+
+    /// The refusal for a session a listed TUI may hold, or nil.
+    func conflictRefusal(_ sessionId: String) -> [ServerMessage]? {
+        lingering.conflicts[sessionId].map { [.error(Self.lingeringText($0))] }
+    }
+
+    // MARK: The list
+
     /// What clients are shown: the terminals, then the agents of sessions still stored.
     func lingeringList() -> [LingeringSession] {
         let agents = lingering.agents.compactMap(lingeringAgent)
         return LingeringSession.bounded(lingering.terminals.map(\.wire) + agents)
     }
 
+    /// A listed agent as shown. A session the store says is gone is not; one the store
+    /// cannot read is kept, with what is known.
     private func lingeringAgent(_ sessionId: String) -> LingeringSession? {
-        guard let session = (try? session(sessionId)) ?? nil else { return nil }
+        let id = LingeringTerminals.agentPrefix + sessionId
+        let session: SessionInfo?
+        do {
+            session = try self.session(sessionId)
+        } catch {
+            log("host: reading session \(sessionId) for the lingering list failed: \(error)")
+            return LingeringSession(id: id, kind: .agent, agent: .codex, name: "session", conversationId: nil, cwd: nil)
+        }
+        guard let session else { return nil }
         let record = try? store.launchRecord(sessionId: sessionId)
         return LingeringSession(
-            id: LingeringTerminals.agentPrefix + sessionId, kind: .agent, agent: session.agent, name: session.title ?? session.name,
+            id: id, kind: .agent, agent: session.agent, name: session.title ?? session.name,
             conversationId: record?.conversationId, cwd: record?.workingDirectory)
     }
 
@@ -110,106 +188,5 @@ extension HostEngine {
         guard list != lingering.shown else { return }
         lingering.shown = list
         broadcast(.lingeringSessions(list))
-    }
-
-    // MARK: Agents that cannot be taken over
-
-    /// An attach to the session's broker failed in its driver: a Codex thread that Codex no
-    /// longer trusts the folder of (`untakeableCodes`) is listed. Any other failure is not.
-    func noteRefusedAttach(_ session: SessionInfo, _ error: AgentFailure) {
-        guard session.agent == .codex, Self.untakeableCodes.contains(error.logWord),
-              !lingering.agents.contains(session.id)
-        else { return }
-        lingering.agents.append(session.id)
-        log("host: the agent of session \(session.id) cannot be taken over (\(error.logWord)); listed")
-        publishLingering()
-    }
-
-    /// The session's agent was taken over, stopped or forgotten: it is no longer listed.
-    func forgetLingering(_ sessionId: String) {
-        guard let index = lingering.agents.firstIndex(of: sessionId) else { return }
-        lingering.agents.remove(at: index)
-        publishLingering()
-    }
-
-    // MARK: Ending
-
-    /// `ClientMessage.endLingeringSessions`: the user's End or End all. Each id is looked up
-    /// in the engine's own list and ended only while it is still the same: a terminal by its
-    /// name, its pane's pid and that process's start time, read again now; an agent by a
-    /// proven stop of its broker. The requester gets the list as it is afterwards, and the
-    /// first reason one was not ended.
-    func endLingeringSessions(_ ids: [String]) async -> [ServerMessage] {
-        guard !ids.isEmpty, ids.count <= LingeringSession.maxCount else { return [.error(Self.lingeringInvalid)] }
-        var failure: String?
-        var asked: Set<String> = []
-        for id in ids where asked.insert(id).inserted {
-            guard id.utf8.count <= LingeringSession.maxIdBytes else {
-                failure = failure ?? Self.lingeringUnknown
-                continue
-            }
-            guard lingering.ending.insert(id).inserted else { continue }
-            let refusal = await endLingering(id)
-            lingering.ending.remove(id)
-            failure = failure ?? refusal
-        }
-        await listLingeringTerminals()
-        return [.lingeringSessions(lingeringList())] + (failure.map { [.error($0)] } ?? [])
-    }
-
-    private func endLingering(_ id: String) async -> String? {
-        if id.hasPrefix(LingeringTerminals.terminalPrefix) {
-            return await endTerminal(String(id.dropFirst(LingeringTerminals.terminalPrefix.count)))
-        }
-        if id.hasPrefix(LingeringTerminals.agentPrefix) {
-            return await endAgent(String(id.dropFirst(LingeringTerminals.agentPrefix.count)))
-        }
-        return Self.lingeringUnknown
-    }
-
-    /// Kills the terminal session `name` and waits until it and its process are gone
-    /// (`TerminalHandoff.close`), only while tmux still lists a live pane of it with the
-    /// listed pid running an agent, and the kernel still gives that pid the listed start
-    /// time. Returns why not, or nil once it ended.
-    private func endTerminal(_ name: String) async -> String? {
-        guard let listed = lingering.terminals.first(where: { $0.name == name }) else { return Self.lingeringUnknown }
-        let panes: [TmuxPane]
-        do {
-            panes = try await tmux.panes()
-        } catch {
-            return Self.lingeringTmuxFailed
-        }
-        let pane = panes.first { $0.session == name && $0.pid == listed.pid && !$0.dead }
-        guard let pane, LingeringTerminals.agentCommand(pane.command)?.0 == listed.agent,
-              let started = orphanProbe.startTime(listed.pid).flatMap(OrphanReaper.microseconds),
-              started == OrphanReaper.microseconds(listed.startedAt)
-        else {
-            log("host: the terminal session \(name) is not what was listed; not ended")
-            return Self.lingeringChanged
-        }
-        do throws(HandoffFailure) {
-            try await handoff.close(window: name, processes: [listed.identity])
-        } catch {
-            log("host: the terminal session \(name) did not end")
-            return Self.lingeringNotEnded
-        }
-        log("host: ended the terminal session \(name) from before the update, as the user asked")
-        return nil
-    }
-
-    /// Stops the broker of a listed session that no driver holds, with proof
-    /// (`stopColdAgent`); the session stays, and its next start launches an agent of its own.
-    private func endAgent(_ sessionId: String) async -> String? {
-        guard lingering.agents.contains(sessionId), isKnown(sessionId) else { return Self.lingeringUnknown }
-        // Taken over meanwhile (an attach went through): nothing of it lingers.
-        guard registry.session(sessionId) == nil else {
-            forgetLingering(sessionId)
-            return nil
-        }
-        guard drive.starting[sessionId] == nil else { return Self.lingeringBusy }
-        guard await stopColdAgent(of: sessionId) else { return Self.lingeringNotStopped }
-        forgetLingering(sessionId)
-        log("host: stopped the agent of session \(sessionId), which could not be taken over, as the user asked")
-        return nil
     }
 }

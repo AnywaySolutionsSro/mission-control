@@ -15,6 +15,18 @@ struct LingeringSessionsProtocolTests {
         #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(server)) == server)
         let client = ClientMessage.endLingeringSessions(ids: ["terminal:demo-1", "agent:x"])
         #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(client)) == client)
+        let proven = ClientMessage.endLingeringSessions(
+            ids: ["terminal:demo-1"], proof: PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1, 2])))
+        #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(proven)) == proven)
+    }
+
+    @Test func aProofOfAnEndFitsOnlyItsIds() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let one = PresenceStatement.endLingering(ids: ["terminal:a", "terminal:b"]).message(signedAt: at)
+        #expect(String(decoding: one, as: UTF8.self).hasPrefix("mc-presence-1|lingering-end|"))
+        #expect(one != PresenceStatement.endLingering(ids: ["terminal:b", "terminal:a"]).message(signedAt: at))
+        #expect(one != PresenceStatement.endLingering(ids: ["terminal:a\u{0}terminal:b"]).message(signedAt: at))
+        #expect(one != PresenceStatement.endLingering(ids: ["terminal:a"]).message(signedAt: at))
     }
 
     @Test func whatIsShownIsCleanedAndBounded() {

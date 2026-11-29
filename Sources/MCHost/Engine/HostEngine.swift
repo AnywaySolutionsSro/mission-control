@@ -243,6 +243,8 @@ public actor HostEngine {
     /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
     /// old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
+        // Nothing is resumed until the old terminals were listed once (`HostEngine+Lingering`).
+        lingering.checked = false
         await tmux.relock()
         try await reattachSessions(after: cause)
         // After the brokers: the stored sessions' names are final, and so is what holds a

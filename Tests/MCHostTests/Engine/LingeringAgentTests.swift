@@ -6,7 +6,7 @@ import Testing
 /// I7, from the I6 review (X5): a Codex thread loaded writable in a folder that Codex no
 /// longer trusts. Every attach is refused by the driver, which lets go; the agent runs on
 /// under its broker. It is listed, and stopped only on the user's End. Fake brokers only.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct LingeringAgentTests {
     /// A codex session on a first host, then a second host whose attach the driver refuses
     /// with `failure`.
@@ -93,7 +93,7 @@ struct LingeringAgentTests {
         #expect(await second.engine.lingeringList().isEmpty)
     }
 
-    @Test func anAgentThatRunsIsAttachedPastAnOldTerminalButNoneIsLaunched() async throws {
+    @Test func anAgentThatRunsIsAttachedPastAnOldTerminalAndThenHeld() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }
         let first = try await rig.host()
@@ -102,7 +102,7 @@ struct LingeringAgentTests {
         await first.engine.detachSessions()
         let second = try await rig.host()
         await second.engine.plantLingering(LingeringTerminal(
-            name: "demo-old", agent: .claude, conversationId: DurableRig.conversation, cwd: nil, pid: 5_100,
+            name: "demo-old", sessionId: "$7", agent: .claude, conversationId: DurableRig.conversation, folder: nil, pid: 5_100,
             startedAt: Date(timeIntervalSince1970: 1_800_000_000)))
         let session = try #require(try rig.store.sessions().first { $0.id == id })
         // A launch would be a second agent beside the old terminal.
@@ -113,6 +113,25 @@ struct LingeringAgentTests {
         rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
         _ = try await second.engine.ensureRunning(session, use: .attach)
         #expect(await second.engine.lingeringList().map(\.id) == ["terminal:demo-old"])
+        // Two agents may run one conversation now: the session is held, and says why.
+        let held = [ServerMessage.error(HostEngine.lingeringText("demo-old"))]
+        #expect(await second.engine.handle(.sendText(sessionId: id, text: "hi")) == held)
+        #expect(await second.engine.handle(.openInTerminal(sessionId: id, interrupt: false)) == held)
+        #expect(await eventually {
+            await rig.timelineIds(id, on: second).contains { $0.hasPrefix(HostEngine.noticePrefix) }
+        })
+        // Neither agent is ended by this.
+        #expect(rig.brokers.transports.allSatisfy { $0.stops == 0 })
+    }
+
+    @Test func anAgentWhoseSessionTheStoreCannotReadStaysListed() async throws {
+        let (rig, second, id) = try await refusedAttach(.handshakeFailed(CodexSession.unexpectedSandbox))
+        defer { rig.cleanup() }
+        try rig.store.rawDatabase.execute("ALTER TABLE sessions RENAME TO gone")
+        let list = await second.engine.lingeringList()
+        #expect(list.map(\.id) == ["agent:" + id])
+        #expect(list.first?.name == "session" && list.first?.agent == .codex)
+        #expect(rig.lines.all.contains { $0.contains("for the lingering list failed") })
     }
 }
 

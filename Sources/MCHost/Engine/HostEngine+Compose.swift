@@ -52,6 +52,7 @@ extension HostEngine {
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        if let held = conflictRefusal(session.id) { return held }
         // A session the old engine runs that still waits on its terminal (a Codex session
         // before its first hook) gets nothing: it could answer a dialog there.
         if session.drive == nil, needsTerminal(sessionId: session.id) { return [.error(Self.needsTerminalReason)] }

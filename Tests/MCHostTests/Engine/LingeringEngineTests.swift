@@ -9,6 +9,7 @@ import Testing
 enum OldTerminal {
     static let conversation = "AAAAAAAA-0000-4000-8000-0000000000A7"
     static let started = Date(timeIntervalSince1970: 1_800_000_100)
+    static let second = "CCCCCCCC-0000-4000-8000-0000000000C7"
     static let claude =
         "/usr/bin/env -u CLAUDECODE PATH=/usr/bin:/bin /opt/claude/bin/claude --settings /tmp/mc/s.json --permission-mode default --resume \(conversation)"
     static let codex = "/opt/codex/bin/codex resume \(conversation) --cd /tmp/demo --sandbox workspace-write"
@@ -20,6 +21,7 @@ enum OldTerminal {
     ) {
         tmux.set {
             $0.windows.insert(name)
+            $0.ids[name] = "$\(pid)"
             $0.listed[name] = ["\(pid)\t\(dead ? 1 : 0)\t\(path)\t\(command)"]
         }
         processes.run(pid, startedAt: started)
@@ -30,7 +32,7 @@ enum OldTerminal {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct LingeringEngineTests {
     @Test func theTuisOfAnEarlierBuildAreListedAtStartAndNothingElse() async throws {
         let t = try await HandoffHarness(before: { tmux, processes in
@@ -47,8 +49,9 @@ struct LingeringEngineTests {
         #expect(list.map(\.id) == ["terminal:demo-aaaaaa", "terminal:demo-cccccc"])
         #expect(list[0] == LingeringSession(
             id: "terminal:demo-aaaaaa", kind: .terminal, agent: .claude, name: "demo-aaaaaa",
-            conversationId: OldTerminal.conversation.lowercased(), cwd: "/tmp/demo"))
-        #expect(list[1].agent == .codex && list[1].cwd == nil)
+            conversationId: OldTerminal.conversation.lowercased(), cwd: LingeringTerminals.canonical("/tmp/demo")))
+        // Codex's `--cd` names its folder; the pane's own is not absolute.
+        #expect(list[1].agent == .codex && list[1].cwd == LingeringTerminals.canonical("/tmp/demo"))
         // The conversation they name is held: no session, live or resumed, may take it.
         #expect(await !t.engine.conversationIsFree(OldTerminal.conversation, for: ""))
         #expect(await t.engine.lingeringHolder(of: OldTerminal.conversation.lowercased()) == "demo-aaaaaa")
@@ -56,12 +59,25 @@ struct LingeringEngineTests {
         #expect(!t.tmux.state.withLock { $0.windows.isEmpty })
     }
 
-    @Test func aStoredSessionsWindowIsNeverListed() async throws {
+    @Test func aHandOffWindowIsNeverListed() async throws {
         let t = try await HandoffHarness()
         let session = try await t.started()
+        #expect(await t.open(session.id) == [])
         OldTerminal.add(session.name, pid: 5_010, to: t.tmux, t.processes)
         await t.engine.listLingeringTerminals()
         #expect(await OldTerminal.ids(t.engine).isEmpty)
+    }
+
+    @Test func aTuiThatSharesADrivenSessionsNameIsLeftToTheUser() async throws {
+        let t = try await HandoffHarness()
+        let session = try await t.started()
+        OldTerminal.add(session.name, pid: 5_011, command: "claude", path: "/var/empty", to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        #expect(await OldTerminal.ids(t.engine) == ["terminal:" + session.name])
+        // The hand-off tick does not close it: only the user's End does.
+        try await t.engine.reconcileSessions()
+        #expect(t.tmux.windows.contains(session.name))
+        #expect(t.tmux.state.withLock { $0.killTargets }.isEmpty)
     }
 
     @Test func aSessionOnAConversationAnOldTerminalHoldsStartsNothing() async throws {
@@ -101,6 +117,8 @@ struct LingeringEngineTests {
         // Every client hears the change.
         #expect(await eventually { events.messages.last?.lingeringIds == ["terminal:demo-bbbbbb"] })
         #expect(t.processes.killed.isEmpty)
+        // The kill named tmux's id of that session, never a name.
+        #expect(t.tmux.state.withLock { $0.killTargets } == ["$5001"])
     }
 
     @Test func aTuiThatOutlivesItsWindowIsKilledByItsIdentityOnly() async throws {
@@ -213,6 +231,95 @@ struct LingeringEngineTests {
         #expect(!events.messages.contains { $0.lingeringIds != nil })
     }
 
+    @Test func anOldCodexTuiHoldsEveryConversationOfItsFolder() async throws {
+        let t = try await HandoffHarness()
+        let session = try await t.started(agent: .codex)
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        let folder = try #require(try t.h.store.launchRecord(sessionId: session.id)).workingDirectory
+        // A new-thread Codex TUI of the old engine names no conversation, only its folder.
+        let command = "/opt/codex/bin/codex --cd \(folder) --sandbox workspace-write --ask-for-approval on-request --no-alt-screen"
+        OldTerminal.add("demo-codex1", pid: 5_030, command: command, path: "/", to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        await #expect(throws: HostEngine.lingeringRefusal("demo-codex1")) { _ = try await t.engine.ensureRunning(session) }
+        // The session was marked: it is held with a notice that points to the banner.
+        #expect(await t.engine.handle(.sendText(sessionId: session.id, text: "hi")) == [.error(HostEngine.lingeringText("demo-codex1"))])
+        #expect(await eventually {
+            await t.h.timelineItems(session.id).contains { $0.kind == .notice(text: HostEngine.lingeringNotice("demo-codex1")) }
+        })
+        // Once the TUI is gone, the session is free again.
+        t.tmux.set { $0.windows.remove("demo-codex1") }
+        try await t.engine.reconcileSessions()
+        #expect(await t.engine.conflictRefusal(session.id) == nil)
+    }
+
+    @Test func anOldClaudeTuiHoldsAnotherConversationOfItsFolder() async throws {
+        let t = try await HandoffHarness { $0[1].conversation = OldTerminal.second }
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        let folder = try #require(try t.h.store.launchRecord(sessionId: session.id)).workingDirectory
+        // Its argv names another conversation: after `/resume` in the TUI it may run any.
+        let other = "/opt/claude/bin/claude --resume BBBBBBBB-0000-4000-8000-0000000000B7"
+        OldTerminal.add("demo-claude", pid: 5_031, command: other, path: folder, to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        await #expect(throws: HostEngine.lingeringRefusal("demo-claude")) { _ = try await t.engine.ensureRunning(session) }
+        // A conversation this run started new is held only by a TUI that names it.
+        let fresh = try await t.h.start(prompt: "Reply with the word hi")
+        #expect(await eventually { (try? t.h.store.launch(sessionId: fresh)?.conversationId) == OldTerminal.second.lowercased() })
+        await t.engine.listLingeringTerminals()
+        #expect(await t.engine.conflictRefusal(fresh) == nil)
+        #expect(await t.engine.conflictRefusal(session.id) != nil)
+    }
+
+    @Test func aTuiWhoseFolderIsUnknownHoldsEveryConversationOfItsAgent() async throws {
+        let t = try await HandoffHarness()
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        OldTerminal.add("demo-nofold", pid: 5_032, command: "'/Applications/My Tools/claude' --resume x", path: "", to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        await #expect(throws: HostEngine.lingeringRefusal("demo-nofold")) { _ = try await t.engine.ensureRunning(session) }
+    }
+
+    @Test func nothingIsResumedBeforeTheFirstGoodListing() async throws {
+        let t = try await HandoffHarness(before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await #expect(throws: AgentFailure.refused(HostEngine.lingeringCheckingCode)) { _ = try await t.engine.ensureRunning(session) }
+        #expect(AgentFailure.refused(HostEngine.lingeringCheckingCode).message == HostEngine.lingeringChecking)
+        #expect(HostErrorCode(hostText: HostEngine.lingeringChecking) == .busy)
+        t.tmux.set { $0.failing = [] }
+        try await t.engine.reconcileSessions()
+        _ = try await t.engine.ensureRunning(session)
+    }
+
+    @Test func aHeldSessionIsNotForkedNorHandedToATerminal() async throws {
+        let t = try await HandoffHarness()
+        let session = try await t.started()
+        let command = "/opt/claude/bin/claude --resume \(HandoffHarness.conversation)"
+        OldTerminal.add("demo-old222", pid: 5_040, command: command, to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        let held = [ServerMessage.error(HostEngine.lingeringText("demo-old222"))]
+        #expect(await t.open(session.id) == held)
+        let fork = await t.engine.handle(.runCommand(sessionId: session.id, command: .fork(itemId: nil)))
+        #expect(fork == held)
+        // Neither agent was ended.
+        #expect(await t.engine.liveSessionIds == [session.id])
+        #expect(t.tmux.state.withLock { $0.killTargets }.isEmpty)
+    }
+
+    @Test func aLaptopProvesItsEndForExactlyTheseIds() async throws {
+        let t = try await HandoffHarness(before: { tmux, processes in OldTerminal.add("demo-aaaaaa", pid: 5_001, to: tmux, processes) })
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: nil))
+        let reply = await t.engine.handle(.endLingeringSessions(ids: ["terminal:demo-aaaaaa"]), client: laptop)
+        #expect(reply.count == 1)
+        #expect(reply.first?.lingeringIds == nil)
+        #expect(t.tmux.windows == ["demo-aaaaaa"])
+        #expect(await t.engine.presenceStatement(for: .endLingeringSessions(ids: ["a", "b"]))?.0 == .endLingering(ids: ["a", "b"]))
+    }
+
     @Test func endIsASlowRequestThatNamesNoSession() {
         let message = ClientMessage.endLingeringSessions(ids: ["terminal:a"])
         #expect(message.isSlowRequest)
@@ -224,10 +331,50 @@ struct LingeringEngineTests {
     }
 }
 
+extension HostEngine {
+    /// What a restart forgets: no conversation counts as started new in this run.
+    func forgetFreshConversations() {
+        lingering.fresh = []
+    }
+}
+
 extension ServerMessage {
     /// The ids of a `lingeringSessions` message; nil for any other.
     var lingeringIds: [String]? {
         guard case .lingeringSessions(let list) = self else { return nil }
         return list.map(\.id)
+    }
+}
+
+/// The Resume list checks the same hold as a launch.
+@Suite(.timeLimit(.minutes(5)))
+struct LingeringResumeListTests {
+    @Test func theResumeListRefusesAConversationAnOldTuiMayRun() async throws {
+        try await withLifecycle { h in
+            let dir = h.home + "/.claude/projects/" + ConversationIndex.claudeDirectoryName(h.projectPath)
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try Data(#"{"type":"user","message":{"content":"hello there"}}"#.utf8).write(
+                to: URL(fileURLWithPath: dir + "/" + Fake.claudeId + ".jsonl"))
+            // An old Claude TUI in the project's folder that names another conversation.
+            await h.engine.plantLingering(LingeringTerminal(
+                name: "demo-old", sessionId: "$3", agent: .claude, conversationId: nil,
+                folder: LingeringTerminals.canonical(h.projectPath), pid: 5_200, startedAt: OldTerminal.started))
+            let reply = await h.engine.handle(
+                .resumeConversation(projectPath: h.projectPath, agent: .claude, conversationId: Fake.claudeId))
+            #expect(reply == [.error(HostEngine.lingeringText("demo-old"))])
+            #expect(try h.store.sessions().isEmpty)
+            #expect(h.recorder.specs.isEmpty)
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(5)))
+struct LingeringCloseTests {
+    @Test func aTerminalWhoseEndCannotBeSeenIsReported() async throws {
+        let t = try await HandoffHarness(before: { tmux, processes in OldTerminal.add("demo-aaaaaa", pid: 5_001, to: tmux, processes) })
+        // tmux kills it but can no longer list its sessions: the end is not proven.
+        t.tmux.set { $0.failing = ["list-sessions"] }
+        let reply = await t.engine.handle(.endLingeringSessions(ids: ["terminal:demo-aaaaaa"]))
+        #expect(reply.last == .error(HostEngine.lingeringNotEnded))
     }
 }
