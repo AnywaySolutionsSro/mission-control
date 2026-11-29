@@ -68,7 +68,7 @@ struct RecentCleanupsTests {
         #expect(summary(C.result(freed: 1, classes: ["appWorktree": 1, "appBuildFolder": 1, "buildFolder": 1, "appCache": 1]))
             == "Freed 0 KB: 2 build folders, 1 cache folder, 1 worktree")
         #expect(summary(C.result(freed: 1, classes: ["brokerJournal": 2, "scratchpad": 1, "newerClass": 1]))
-            == "Freed 0 KB: 2 broker journals, 1 item, 1 scratchpad")
+            == "Freed 0 KB: 2 old session logs, 1 item, 1 scratchpad")
         #expect(summary(C.result(freed: 1, classes: ["needsReview": 2], mode: .click)) == "Freed 0 KB: 2 leftovers")
         // What was left alone is said, from the whole count.
         #expect(summary(C.result(freed: 1, classes: ["scratchpad": 1], failedCount: 7)) == "Freed 0 KB: 1 scratchpad (7 left alone)")
@@ -199,8 +199,8 @@ struct RecentCleanupsTests {
         }
         #expect(hostile.title.hasPrefix("~/a"))
         let sent = CleanupRecord(
-            at: Fixtures.now, path: "/x", bytes: 1, cleanupClass: "x", outcome: .trashed, note: "", automatic: true,
-            displayPath: "~/\u{202E}" + String(repeating: "é", count: 5_000))
+            at: Fixtures.now, path: C.home + "/\u{202E}" + String(repeating: "é", count: 5_000), bytes: 1, cleanupClass: "x",
+            outcome: .trashed, note: "", automatic: true, displayPath: "~/\u{202E}" + String(repeating: "é", count: 5_000))
         let long = CleanupRowModel(sent)
         #expect(long.title.count <= AppModel.Limits.path && !long.title.contains("\u{202E}") && long.title.hasPrefix("~/"))
     }

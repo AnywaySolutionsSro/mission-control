@@ -103,6 +103,9 @@ public final class HousekeepingStore {
     public internal(set) var isConfirming = false
     /// Proposals whose clean-up the user confirmed here.
     public internal(set) var confirmed: Set<UUID> = []
+    /// The size of the Studio's disk, as the last scan measured it (Settings caps the
+    /// low-disk threshold at it).
+    public internal(set) var volumeTotalBytes: Int64?
 
     init() {}
 }

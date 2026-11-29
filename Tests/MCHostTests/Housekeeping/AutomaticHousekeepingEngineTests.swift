@@ -48,7 +48,12 @@ final class HousekeepingRig: @unchecked Sendable {
     }
 
     /// Points the engine at the rig's folders. Called after the fixture is on disk.
-    func start(on: Bool = true) async {
+    /// `workedOn`: Octopod ran a session in `demo`'s own checkout yesterday, so its build
+    /// folders may go by themselves.
+    func start(on: Bool = true, housekeeping: HousekeepingConfig? = nil, workedOn: Bool = true) async {
+        if workedOn {
+            try? await h.engine.sessionCheckouts.save([DiskScope.canonical(project): h.clock.now.addingTimeInterval(-86_400)])
+        }
         let trashed = h.base.appendingPathComponent("trashed")
         try? FileManager.default.createDirectory(at: trashed, withIntermediateDirectories: true)
         await h.engine.useHousekeeping(home: h.base.path, scratchRoot: h.base.path + "/scratch") { [self] url in
@@ -62,7 +67,7 @@ final class HousekeepingRig: @unchecked Sendable {
             probe: LoadProbe(loadPerCore: { [self] in probes.withLock { $0 += 1 }; return 0.1 }, thermalIsCalm: { true }),
             volume: { [self] _ in (1_000_000_000_000, free.withLock { $0 }) })
         var config = h.config
-        if on { config.housekeeping = HousekeepingConfig(cleansAutomatically: true) }
+        config.housekeeping = housekeeping ?? HousekeepingConfig(cleansAutomatically: on)
         await h.engine.reconfigure(config, notifier: nil)
     }
 
@@ -181,6 +186,10 @@ extension StreamRecorder {
         // The host shows its own home as "~"; the log itself keeps only the whole path.
         #expect(report.recentCleanups[3].displayPath == "~" + r.userBuild.dropFirst(r.h.base.path.count))
         #expect(cleanups.allSatisfy { $0.displayPath == nil })
+        // Where a worktree's commits are, and what a restore could take back, come as fields.
+        #expect(cleanups.map(\.mergedInto) == ["main", nil, nil, nil])
+        #expect(cleanups.map(\.restorable) == [false, false, true, true])
+        #expect(report.cleanupCount == 4)
         // One result is announced, after the fresh report.
         #expect(await eventually { stream.results.count == 1 })
         let result = try #require(stream.results.first)

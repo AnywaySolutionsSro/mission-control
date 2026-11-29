@@ -80,7 +80,7 @@ import Testing
             HousekeepingReport(
                 scannedAt: Date(timeIntervalSince1970: 9), volumeTotalBytes: 10, volumeFreeBytes: 5, items: items,
                 totals: [HousekeepingTotal(label: "Claude transcripts", path: "/t", bytes: 9)], isComplete: true, lastCleanup: last,
-                recentCleanups: records, needsReviewBytes: 77)
+                recentCleanups: records, needsReviewBytes: 77, cleanupCount: 180)
         }
         let worst = report(items: items, records: records)
         #expect(try JSONEncoder().encode(worst).count > 1 << 20)
@@ -92,6 +92,7 @@ import Testing
         // Records go first, then items; the rest of the report stays.
         #expect(fitted.recentCleanups.isEmpty && fitted.items.count < items.count && !fitted.items.isEmpty)
         #expect(fitted.items == Array(items.prefix(fitted.items.count)))
+        #expect(fitted.cleanupCount == 180)
         #expect(fitted.lastCleanup == last && fitted.needsReviewBytes == 77 && fitted.totals == worst.totals && fitted.scannedAt == worst.scannedAt)
         // Dropping some records is enough when the items are few.
         let some = HousekeepingWire.fitted(report(items: Array(items.prefix(2)), records: records), maxBytes: 600_000)
