@@ -25,6 +25,9 @@ import Observation
 /// - `lastId`, the watch cursor, is never a plan: plan ids are fixed (`plan`), so after a
 ///   `/clear` the new conversation's plan would match it and skip the reset (R2 M-1).
 /// - An ended conversation shows its still-running calls as stopped (R2 M-6).
+/// - Echoes (`TimelineStore+Echoes`) are the client's own user rows, drawn below the
+///   host's rows until the host's item with the same id arrives; that item then takes its
+///   place in the host's order like any new item.
 /// - A call keeps fewer than `Limits.childrenPerCall` calls under it. At the limit the
 ///   oldest finished ones go (running ones only when there are not enough finished). They
 ///   are counted (`ToolCallRow.hiddenChildren`, `hiddenFailed`) and forgotten like trimmed
@@ -73,18 +76,24 @@ public final class TimelineStore {
     public private(set) var stripOverrides: [String: Bool] = [:]
     /// The ids of the rows built anew (not taken from the cache) since the last update
     /// began: spec §8a.2's "one delta invalidates exactly one row", observable in tests.
-    @ObservationIgnored public private(set) var lastBuiltRowIds: [String] = []
+    @ObservationIgnored public internal(set) var lastBuiltRowIds: [String] = []
+    /// Echo rows, oldest first, drawn after the held rows (`TimelineStore+Echoes`).
+    @ObservationIgnored var echoes: [EchoRow] = []
+    /// Echoes removed without the host's item of their id: each moved the rows below it.
+    /// An echo the host's item takes over counts nothing.
+    @ObservationIgnored public internal(set) var rowIdentityChanges = 0
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
     public var rows: [TimelineRow] {
         access(keyPath: \.rows)
-        return slots.map(row(for:))
+        return slots.map(row(for:)) + echoes.map(\.row)
     }
 
+    /// The rows held, echoes included.
     public var rowCount: Int {
         access(keyPath: \.rows)
-        return slots.count
+        return slots.count + echoes.count
     }
 
     /// Rows above the window, revealed by `showEarlier()`: those held, and those set aside
@@ -319,8 +328,14 @@ public final class TimelineStore {
 
     // MARK: Ingest
 
-    /// True when the item became a new row.
+    /// True when the item became a new row. The host's item for an echo takes the echo's
+    /// place among the rows but is no new row: it was drawn already.
     private func ingest(_ item: TimelineItem) -> Bool {
+        let wasEcho = dropEcho(item.id)
+        return ingestHostItem(item) && !wasEcho
+    }
+
+    private func ingestHostItem(_ item: TimelineItem) -> Bool {
         let piece: Piece
         switch item.kind {
         case .plan(let steps):
@@ -427,6 +442,11 @@ public final class TimelineStore {
             }
         }
         return anchor
+    }
+
+    /// A row, plan or unknown record holds `id`, or held it before it was trimmed away.
+    func holds(_ id: String) -> Bool {
+        locations[id] != nil || others.contains(id) || trimmed.contains(id)
     }
 
     /// Forgets `Limits.childrenTrimmed` calls under `parent` (counted from now on) and
@@ -556,10 +576,10 @@ public final class TimelineStore {
 
     // MARK: Rows
 
-    private func publish() {
+    func publish() {
         withMutation(keyPath: \.rows) {}
         lastBuiltRowIds = []
-        visibleRows = slots.suffix(windowSize).map(row(for:))
+        visibleRows = slots.suffix(windowSize).map(row(for:)) + echoes.map(\.row)
     }
 
     private func row(for slot: Slot) -> TimelineRow {

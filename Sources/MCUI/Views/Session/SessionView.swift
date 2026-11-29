@@ -208,8 +208,16 @@ struct SessionView: View {
             caretRequest: model.composerCaretRequest,
             mentions: mentions,
             onKey: model.composerKey,
+            caretAtEnd: caretAtEnd,
+            draftKeeping: DraftKeeping(model: model, sessionId: session.id),
             onSend: model.sendComposer
         )
+    }
+
+    /// The caret of this session's composer is at the end of its draft.
+    var caretAtEnd: () -> Bool {
+        let (model, id) = (model, session.id)
+        return { model.isComposerCaretAtEnd(in: id) }
     }
 
     /// The `@` picker's actions; the caret they report is also what the key router reads
@@ -407,6 +415,7 @@ struct ConversationBody: View {
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
             pending: model.pendingChips(for: session.id),
+            localIds: Set(store.echoIds),
             pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),

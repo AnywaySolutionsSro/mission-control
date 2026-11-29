@@ -220,13 +220,57 @@ struct ComposerKeyTests {
         #expect(interrupts.isEmpty)
     }
 
-    @Test func theArrowsMoveTheCaretUntilThePromptHistoryTakesThem() {
+    /// ↑ / ↓ reach the prompt history through the router, once the editor has found the
+    /// caret on the first or last line as laid out.
+    @Test func theArrowsRecallPromptsOnlyFromTheEdgeTheEditorReports() {
         let model = makeModel()
+        // Before the editor checks the caret's line the key is not taken: no recall.
         #expect(!model.composerKey(.up))
-        #expect(!model.composerKey(.down))
+        #expect(!model.handle(.up))
+        #expect(model.composerDraft.isEmpty)
+        model.setComposerDraft("unsent", for: Self.idle)
+        #expect(model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft == "Now fix the worst page")
+        #expect(model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft == "Run the crawl")
+        // Nothing older: the arrow moves the caret.
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        #expect(model.recallByKey(.next, in: Self.idle))
+        #expect(model.recallByKey(.next, in: Self.idle))
+        #expect(model.composerDraft == "unsent")
+        #expect(!model.recallByKey(.next, in: Self.idle))
+        // The edge is only the routed key's: nothing is left set.
+        #expect(!model.keyContext.caretOnFirstLine && !model.keyContext.caretOnLastLine)
         #expect(!model.composerKey(.newline))
         // Return with nothing to confirm is the editor's: it sends.
         #expect(!model.composerKey(.submit))
+    }
+
+    @Test func nothingIsRecalledWhileSomethingElseHasTheKeyboard() {
+        let model = makeModel()
+        // Another session's editor (a late report) recalls nothing here.
+        #expect(!model.recallByKey(.previous, in: Self.working))
+        #expect(model.handle(KeyInput(key: "k", modifiers: .command)))
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        model.closePalette()
+        #expect(model.perform(.focusComposer))
+        #expect(!model.recallByKey(.previous, in: Self.idle))
+        #expect(model.composerDraft.isEmpty)
+        model.show(.decided)
+        #expect(!model.perform(.historyPrevious))
+        #expect(!model.perform(.historyNext))
+    }
+
+    /// U7's rule: while the `@` picker is open the arrows are the picker's.
+    @Test func noRecallWhileTheMentionPickerIsOpen() {
+        let model = MentionModelTests().makeModel()
+        let id = MentionModelTests.id
+        model.apply(.timeline(sessionId: id, items: Self.conversation, reset: true))
+        model.setComposerDraft("ask @pla", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla", caret: 8)
+        #expect(model.mentionPicker != nil)
+        #expect(!model.recallByKey(.previous, in: id))
+        #expect(model.composerDraft(for: id) == "ask @pla")
     }
 
     @Test func tabAcceptsTheHighlightedMention() {
@@ -246,44 +290,52 @@ struct ComposerKeyTests {
 
     // MARK: The caret
 
-    @Test func theRouterKnowsWhichEdgeTheCaretIsOn() {
+    @Test func theRouterKnowsWhenTheCaretIsAtTheEnd() {
         let model = makeModel()
-        let text = "one\ntwo\nthree"
+        let text = "one\ntwo"
         model.setComposerDraft(text, for: Self.idle)
-        // Never reported: at the end, so not on the first line of three.
+        // Never reported: at the end.
         #expect(model.keyContext.caretAtEnd)
-        #expect(model.keyContext.caretOnLastLine)
-        #expect(!model.keyContext.caretOnFirstLine)
         model.noteComposerCaret(sessionId: Self.idle, text: text, caret: 2)
-        #expect(model.keyContext.caretOnFirstLine)
-        #expect(!model.keyContext.caretOnLastLine)
         #expect(!model.keyContext.caretAtEnd)
-        model.noteComposerCaret(sessionId: Self.idle, text: text, caret: 5)
-        #expect(!model.keyContext.caretOnFirstLine)
-        #expect(!model.keyContext.caretOnLastLine)
         model.noteComposerCaret(sessionId: Self.idle, text: text, caret: text.utf16.count)
-        #expect(model.keyContext.caretOnLastLine)
         #expect(model.keyContext.caretAtEnd)
         #expect(!model.keyContext.draftIsEmpty)
-    }
-
-    @Test func aSelectionAStaleReportOrABadOffsetIsOnNoEdge() {
-        let model = makeModel()
-        model.setComposerDraft("one", for: Self.idle)
+        // A selection, an offset past the text, or a report about another text is not the end.
         for caret in [nil, 99, -1] as [Int?] {
-            model.noteComposerCaret(sessionId: Self.idle, text: "one", caret: caret)
-            #expect(!model.keyContext.caretOnFirstLine)
-            #expect(!model.keyContext.caretAtEnd)
+            model.noteComposerCaret(sessionId: Self.idle, text: text, caret: caret)
+            #expect(!model.isComposerCaretAtEnd(in: Self.idle))
         }
-        model.noteComposerCaret(sessionId: Self.idle, text: "another text", caret: 1)
-        #expect(!model.keyContext.caretOnLastLine)
+        model.noteComposerCaret(sessionId: Self.idle, text: "another text", caret: 12)
+        #expect(!model.keyContext.caretAtEnd)
         // Another session's caret says nothing about this one.
-        model.noteComposerCaret(sessionId: Self.working, text: "one", caret: 0)
+        model.noteComposerCaret(sessionId: Self.working, text: text, caret: 0)
         #expect(model.keyContext.caretAtEnd)
         // An emoji is two UTF-16 units: the end is after both.
         model.setComposerDraft("🙂", for: Self.idle)
         model.noteComposerCaret(sessionId: Self.idle, text: "🙂", caret: 2)
+        #expect(model.isComposerCaretAtEnd(in: Self.idle))
+        model.show(.decided)
         #expect(model.keyContext.caretAtEnd)
+    }
+
+    @Test func rightAtTheEndAcceptsTheHighlightedMention() {
+        let model = MentionModelTests().makeModel()
+        let id = MentionModelTests.id
+        model.setComposerDraft("ask @pla now", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla now", caret: 8)
+        model.noteComposerCaret(sessionId: id, text: "ask @pla now", caret: 8)
+        #expect(model.mentionPicker != nil)
+        // Mid-text → moves the caret.
+        #expect(!model.composerKey(.right))
+        #expect(model.composerDraft(for: id) == "ask @pla now")
+        model.setComposerDraft("ask @pla", for: id)
+        model.composerCaretMoved(sessionId: id, text: "ask @pla", caret: 8)
+        model.noteComposerCaret(sessionId: id, text: "ask @pla", caret: 8)
+        #expect(model.composerKey(.right))
+        #expect(model.composerDraft(for: id).hasPrefix("ask @planner"))
+        // With no list open → is the caret's.
+        #expect(!model.composerKey(.right))
     }
 
     // MARK: The composer view
@@ -309,6 +361,22 @@ struct ComposerKeyTests {
         box.text = "/co"
         #expect(composer().handleKey(.down))
         #expect(offered == [.cancel, .up])
+        // → accepts from the `/` list only with the caret at the end of the text.
+        box.text = "/co"
+        func withCaret(atEnd: Bool) -> Composer {
+            Composer(
+                text: Binding(get: { box.text }, set: { box.text = $0 }),
+                isFocused: Binding(get: { box.focused }, set: { box.focused = $0 }),
+                agent: .claude, permissionMode: .rules, caretAtEnd: { atEnd }, onSend: {})
+        }
+        #expect(!withCaret(atEnd: false).handleKey(.right))
+        #expect(!composer().handleKey(.right))
+        #expect(box.text == "/co")
+        #expect(withCaret(atEnd: true).handleKey(.right))
+        #expect(box.text.hasPrefix("/co") && box.text.count > 3)
+        box.text = "plain"
+        #expect(!withCaret(atEnd: true).handleKey(.right))
+        #expect(!composer(disabledReason: Composer.disconnected).handleKey(.right))
         // A composer that is off offers nothing: ⇧⇥ is still swallowed, the rest falls through.
         box.text = ""
         #expect(composer(disabledReason: Composer.disconnected).handleKey(.previous))

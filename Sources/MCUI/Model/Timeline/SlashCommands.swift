@@ -151,7 +151,7 @@ struct SlashSuggestions: Equatable {
             return acceptHighlighted(in: items, text: text).map { ($0.state, $0.text) }
         case .cancel:
             return (SlashSuggestions(dismissed: text), nil)
-        case .previous, .newline:
+        case .previous, .newline, .right:
             return nil
         }
     }

@@ -10,35 +10,25 @@ extension AppModel {
     var keyContext: KeyContext {
         let session = isShowingSession ? selectedSession : nil
         let draft = session.map { composerDraft(for: $0.id) } ?? ""
-        let caret = caretEdges(in: draft, sessionId: session?.id)
+        let edge = focusClock.caretEdge
+        let atEnd = session.map { isComposerCaretAtEnd(in: $0.id) } ?? true
         let card = decidableCard.flatMap { $0.question == nil ? $0.id : nil }
         return KeyContext(
             turnRunning: session?.canInterrupt == true, draftIsEmpty: draft.allSatisfy(\.isWhitespace),
-            caretOnFirstLine: caret.first, caretOnLastLine: caret.last, caretAtEnd: caret.end,
+            caretOnFirstLine: edge == .previous, caretOnLastLine: edge == .next, caretAtEnd: atEnd,
             completionOpen: mentionPicker != nil, pendingApproval: card,
             offersSessionScope: card.map(offersSessionScope) ?? false, canCancel: cancellable != nil)
     }
 
-    /// Whether the caret is on the draft's first line, on its last, and at its end. A caret
-    /// never reported is at the end; a selection, or a report about another text, is on no
-    /// edge.
-    private func caretEdges(in draft: String, sessionId: String?) -> (first: Bool, last: Bool, end: Bool) {
-        guard let known = focusClock.caret, known.sessionId == sessionId else {
-            return (!draft.contains { $0.isNewline }, true, true)
-        }
-        let text = draft.utf16
-        guard known.text == draft, let offset = known.offset, (0...text.count).contains(offset) else {
-            return (false, false, false)
-        }
-        let split = text.index(text.startIndex, offsetBy: offset)
-        let newline: (UInt16) -> Bool = { $0 == 0x0A || $0 == 0x0D }
-        return (!text[..<split].contains(where: newline), !text[split...].contains(where: newline), offset == text.count)
-    }
-
-    /// A key of the session composer, after its own lists had it: Escape, Tab, ⇧⇥ and the
-    /// arrows go through the router. Escape, Tab and ⇧⇥ never leave the composer, whatever
-    /// they did; an arrow the router has no use for moves the caret.
+    /// A key of the session composer, after its own lists had it: Escape, Tab, ⇧⇥, → and
+    /// Return go through the router. Escape, Tab and ⇧⇥ never leave the composer, whatever
+    /// they did. ↑ and ↓ in the composer are left to the editor: it checks the caret's line as
+    /// laid out and then asks `recallByKey`. While something is open over the composer (Esc
+    /// Esc's rewind) the arrows are routed at once.
     func composerKey(_ command: EditorCommand) -> Bool {
+        if command == .up || command == .down, !focus.current.isTransient {
+            return false
+        }
         guard let input = KeyInput(command) else { return false }
         // The editor has the keyboard, whatever its report (it follows a moment later).
         if !isComposerFocused, !focus.current.isTransient {
@@ -54,7 +44,8 @@ extension AppModel {
         case .openRewind: openRewindByKeys()
         case .confirm: confirmRewindByKeys()
         case .cycleMode: cycleShownMode()
-        case .historyPrevious, .historyNext: recallPrompt(intent)
+        case .historyPrevious: recallShownPrompt(.previous)
+        case .historyNext: recallShownPrompt(.next)
         case .acceptCompletion: mentionKey(.next)
         case .approvalAllow: approveByKey(.allow)
         case .approvalDeny: approveByKey(.deny)
@@ -64,10 +55,29 @@ extension AppModel {
         }
     }
 
-    /// ↑ / ↓ at the composer's edge. The prompt history is the composer's own (`PromptHistory`);
-    /// until it takes the key here, the arrow moves the caret.
-    private func recallPrompt(_ intent: KeyIntent) -> Bool {
-        false
+    /// ↑ on the first line or ↓ on the last, as the editor laid the text out: the key goes
+    /// through the router with that edge, so nothing is recalled while a completion or
+    /// anything else is open over the composer. False: the arrow moves the caret.
+    public func recallByKey(_ step: PromptRecall, in sessionId: String) -> Bool {
+        reconcileFocus()
+        guard focus.current == .composer(sessionId: sessionId) else { return false }
+        focusClock.caretEdge = step
+        defer { focusClock.caretEdge = nil }
+        return handle(step == .previous ? .up : .down)
+    }
+
+    /// The router's `.historyPrevious` / `.historyNext`: the shown session's prompt history.
+    private func recallShownPrompt(_ step: PromptRecall) -> Bool {
+        guard isShowingSession, let id = selectedSession?.id else { return false }
+        return recallPrompt(step, in: id)
+    }
+
+    /// The caret of `sessionId`'s composer is at the end of its draft, with nothing selected.
+    /// A caret never reported is at the end; a report about another text is not.
+    public func isComposerCaretAtEnd(in sessionId: String) -> Bool {
+        guard let known = focusClock.caret, known.sessionId == sessionId else { return true }
+        let draft = composerDraft(for: sessionId)
+        return known.text == draft && known.offset == draft.utf16.count
     }
 
     /// ⇧⇥: the next permission mode, when the session has modes to cycle. Always taken: the
@@ -174,6 +184,7 @@ extension KeyInput {
         case .up: self = .up
         case .down: self = .down
         case .submit: self = .return
+        case .right: self = .right
         case .newline: return nil
         }
     }

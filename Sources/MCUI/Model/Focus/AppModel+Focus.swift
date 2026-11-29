@@ -25,6 +25,8 @@ struct FocusClock {
     var lastTyped: (sessionId: String, at: Date)?
     /// The composer's text and caret (UTF-16; nil while text is selected), as last reported.
     var caret: (sessionId: String, text: String, offset: Int?)?
+    /// The edge the editor says the caret is on, while its ↑ or ↓ is routed (`recallByKey`).
+    var caretEdge: PromptRecall?
     var isReconciling = false
     /// Posts a VoiceOver announcement; `polite` waits for speech in progress to end.
     var announce: @MainActor (String, Bool) -> Void = FocusClock.post

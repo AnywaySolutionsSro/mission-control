@@ -242,6 +242,7 @@ struct KeyRouterTests {
         #expect(KeyInput(EditorCommand.up) == .up)
         #expect(KeyInput(EditorCommand.down) == .down)
         #expect(KeyInput(EditorCommand.submit) == .return)
+        #expect(KeyInput(EditorCommand.right) == .right)
         #expect(KeyInput(EditorCommand.newline) == nil)
     }
 }
