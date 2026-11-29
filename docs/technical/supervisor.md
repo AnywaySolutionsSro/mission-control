@@ -982,7 +982,59 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 - `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
 - A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, a project path that is empty or over 4 096 bytes, a negative use count, or a life that is not above zero and at most 8 hours.
 
-No code gives, stores or uses a grant. The supervisor still acts only on the user's click.
+**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate and the stores below exist and are tested, but nothing calls them: no message gives a grant and nothing is carried out under one. The supervisor still acts only on the user's click.
+
+### The gate
+
+`GrantGate.evaluate(_:context:grants:usage:budget:enabled:now:)` (`Sources/MCHost/Supervisor/Grants/GrantGate.swift`) is a pure function. It returns `.card` or `.perform(grantId:)`.
+
+`GrantContext` is what the host tells it about the project:
+- `project`;
+- `ownSessions(grant)`: the sessions that grant may message or control, which are those the Supervisor started under it or from a card of its goal;
+- `goalOfStep(stepId)`;
+- `codexTrusted`: whether the project's folder is trusted for Codex;
+- `defaultModel` and `defaultEffort`: the project's defaults.
+
+- Only three actions can be performed, each under one scope:
+  - `.startBrief` under `startSessions`. All of these must hold:
+    - the brief's mode is one of the grant's modes;
+    - the brief runs in a worktree when the grant says `worktreeOnly`;
+    - the grant's `uses` are under its `max`;
+    - the agent is `.claude`. A Codex brief, or one with no agent (the project's default), needs `codexTrusted`;
+    - for a grant given for a goal, the brief's step belongs to that goal by `goalOfStep`. A brief with no step, or an unknown step, is a card;
+    - the brief costs no more than the defaults (`GrantGate.costsNoMore`). The model is none or the default model; any other model is a card, a cheaper one too, because the gate has no price order of models. The effort is none, the default effort, or one ranked no higher than a ranked default in `GrantGate.effortOrder` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`). An effort outside that list counts only when it equals the default.
+  - `.replyToSession` under `messageOwnSessions`: to one of the grant's `ownSessions`, with fewer uses in the last hour than `maxPerHour`.
+  - `.sessionControl` under `controlOwnSessions`: `interrupt` or `compact` only, of one of the grant's `ownSessions`.
+- Everything else is a card: decision reviews, batches (`.startBriefs`), git actions, notes, plans, clean-ups, grants, `setModel`, `stopTask`, `resume`, `.unknown`.
+- Everything is a card while `enabled` is false, while the budget is not `active`, and for no project.
+- A grant covers an action only in its own project (exact path), from `createdAt` until before `expiresAt`, and never once it has a `revokedAt`.
+- `GrantUsage` holds each grant's use times. A use counts against the rate while it is later than one hour before `now`. A use dated after `now` counts too.
+- `BudgetView` is `active`, `limited` or `stopped`. `SupervisorBudget.State.notConfigured` reads as `stopped`.
+- When several grants cover an action, the one that expires first is used (ties by id).
+- Grants add up. Two live `startSessions` grants in one project allow both counts, and the gate takes whichever expires first. Nothing limits how many grants a project has.
+- `SupervisorGrant.isLive(at:)` is the one liveness rule; the gate and `GrantStore.recordUse` both use it.
+
+### The grant store
+
+`GrantStore` (`Sources/MCHost/Supervisor/Grants/GrantStore.swift`) keeps `supervisor_grants` and `supervisor_grant_uses` ([store.md](store.md#supervisor)). Like the notes table, it is made on first use.
+
+- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. A reused id is a store error.
+- A draft longer than 8 hours, or for no project, cannot exist: `GrantDraft`'s initializer returns nil and its decoding fails. So `give` has no such case to refuse.
+- `live(now:)` returns the grants given by `now`, not expired and never revoked, soonest to expire first, at most 512. A row that is not a valid `SupervisorGrant` (an unknown scope, a count or a life outside the limits, an empty path, a bad id) is left out.
+- `revoke(_:at:)` revokes one grant, or every grant when the id is nil, that is not revoked and not expired at `at`. A grant given for later is revoked too. Each gets a `revoked` audit row in the same transaction. It returns how many it revoked.
+- `recordUse(_:proposalId:action:at:)` checks again, inside its transaction, what the gate checked: the grant is live (`Failure.notLive`), and under its count or its hourly rate (`Failure.usedUp`). Then, in that same transaction, it writes the `used` audit row (with the action's hash), adds one to `uses` and stores the time. If any of these fails, none is written.
+- `usage(now:)` returns the use times later than one hour before `now`, oldest first, as a `GrantUsage`. When there are more than 512, it keeps the newest 512.
+- Triggers keep a grant's terms ([store.md](store.md#audit-rules-enforced-by-triggers)): no delete or replace, no change of scope, project, goal or times, `revoked_at` set once, `uses` only one up. Use times are append-only.
+
+### The audit
+
+`AuditStore` (`Sources/MCHost/Supervisor/Grants/AuditStore.swift`) keeps `supervisor_audit`. Triggers refuse every update and every delete. They also refuse an insert that would replace a row: `INSERT OR REPLACE` deletes without firing a delete trigger.
+
+- `AuditEntry` kinds: `given`, `used`, `revoked`, `expired`.
+- A `used` entry holds the proposal's id and `payloadHash`: the lowercase hex SHA-256 of the action's JSON with sorted keys. It never holds the action or its prompt. The other kinds hold neither.
+- `append(_:)` writes one entry. A time outside 1970 to `Date.distantFuture` is a store error.
+- `latest(limit:)` returns the newest entries first, at most 512. A row with an unknown kind, a bad id, a malformed hash, or a proposal id and hash on the wrong kind is left out.
+- `GrantStore` writes `given`, `revoked` and `used` entries. Nothing writes `expired` entries yet.
 
 ## Proposal records
 
