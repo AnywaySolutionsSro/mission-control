@@ -37,6 +37,8 @@ public struct PendingStop: Equatable, Sendable {
     public let taskId: String
     /// Echoed by a host that names its answers (`commandOutput.requestId`).
     public let requestId: UUID
+    /// When it was sent: past `AppModel.commandAnswerWindow` it is given up as refused.
+    public let sentAt: Date
 }
 
 /// The Agents view's state: which session it is open over, the highlighted row, the
@@ -130,9 +132,9 @@ public struct AgentsViewState: Equatable, Sendable {
     /// A stop of `taskId` was sent as `requestId`: its row says "Stopping…" and its answer is
     /// awaited. At most `BackgroundTaskInfo.maxTasks` are awaited; past that the oldest is
     /// forgotten.
-    func stopping(_ taskId: String, in sessionId: String, requestId: UUID) -> AgentsViewState {
+    func stopping(_ taskId: String, in sessionId: String, requestId: UUID, at sentAt: Date) -> AgentsViewState {
         var next = self.showing(.stopping, for: taskId, in: sessionId)
-        let queue = (pending[sessionId] ?? []) + [PendingStop(taskId: taskId, requestId: requestId)]
+        let queue = (pending[sessionId] ?? []) + [PendingStop(taskId: taskId, requestId: requestId, sentAt: sentAt)]
         next.pending[sessionId] = Array(queue.suffix(BackgroundTaskInfo.maxTasks))
         return next
     }
@@ -156,15 +158,20 @@ public struct AgentsViewState: Equatable, Sendable {
         return next
     }
 
-    /// An error that names no request (an older host): every stop awaited is refused.
-    func stopsFailed(_ reason: String) -> AgentsViewState {
+    /// Every stop awaited that was sent before `cutoff` (all, when nil) is given up, refused
+    /// with `reason`: an error that names no request (an older host), a dropped link, or no
+    /// answer within the window. Its row can be stopped again.
+    func stopsFailed(_ reason: String, sentBefore cutoff: Date? = nil) -> AgentsViewState {
         var next = self
         for (sessionId, queue) in pending {
-            for stop in queue {
+            let (failed, kept) = (
+                queue.filter { stop in cutoff.map { stop.sentAt <= $0 } ?? true },
+                queue.filter { stop in cutoff.map { stop.sentAt > $0 } ?? false })
+            for stop in failed {
                 next = next.showing(.refused(reason), for: stop.taskId, in: sessionId)
             }
+            next.pending[sessionId] = kept.isEmpty ? nil : kept
         }
-        next.pending = [:]
         return next
     }
 

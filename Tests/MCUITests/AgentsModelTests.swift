@@ -309,10 +309,46 @@ struct AgentsModelTests {
         #expect(sent.commands.count == 2)
     }
 
+    /// Re-review: a stop never answered is given up when the link drops: the row says so
+    /// and it can be stopped again.
+    @Test func aDroppedLinkRefusesEveryStopStillAwaited() {
+        let model = F.model(sent: sent)
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        model.apply(.reconnecting(attempt: 1))
+        var row = model.agentRows(for: F.claudeId)[3]
+        #expect(row.stopNote == .refused(AppModel.offlineMessage))
+        #expect(model.agentsView.pending[F.claudeId] == nil)
+        model.apply(.connected)
+        row = model.agentRows(for: F.claudeId)[3]
+        #expect(row.stop == .task(F.shell.id))
+        #expect(model.toggleAgents())
+        model.agentsView.open?.selectedId = row.id
+        #expect(model.handle(.character("x")))
+        #expect(sent.commands == [.stopTask(id: F.shell.id), .stopTask(id: F.shell.id)])
+    }
+
+    /// Re-review: past `commandAnswerWindow` without an answer, a stop is refused; a newer
+    /// one still waits. The Now card's Stop works again.
+    @Test func aStopUnansweredPastTheWindowIsRefused() {
+        let clock = TestClock()
+        let model = F.model(sessions: [F.session(tasks: [F.shell, F.watcher])], sent: sent, clock: clock)
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        clock.advance(AppModel.commandAnswerWindow - 5)
+        model.stopBackgroundTask(F.watcher.id, sessionId: F.claudeId)
+        clock.advance(6)
+        model.tick()
+        let rows = model.agentRows(for: F.claudeId)
+        #expect(rows[3].stopNote == .refused(AppModel.noAnswerMessage))
+        #expect(rows[4].stopNote == .stopping)
+        #expect(model.agentsView.pending[F.claudeId]?.map(\.taskId) == [F.watcher.id])
+        model.stopBackgroundTask(F.shell.id, sessionId: F.claudeId)
+        #expect(sent.commands.count == 3)
+    }
+
     @Test func awaitedStopsAreBounded() {
         var state = AgentsViewState()
         for index in 0..<70 {
-            state = state.stopping("t\(index)", in: "s", requestId: UUID())
+            state = state.stopping("t\(index)", in: "s", requestId: UUID(), at: Fixtures.now)
         }
         #expect(state.pending["s"]?.count == BackgroundTaskInfo.maxTasks)
         #expect(state.pending["s"]?.first?.taskId == "t6")
@@ -326,8 +362,8 @@ struct AgentsModelTests {
     }
 
     @Test func askingTwiceKeepsOneRecordPerTaskOnTheRow() {
-        let state = AgentsViewState().stopping("a", in: "s", requestId: UUID()).stopping("a", in: "s", requestId: UUID())
-            .stopping("b", in: "s", requestId: UUID())
+        let state = AgentsViewState().stopping("a", in: "s", requestId: UUID(), at: Fixtures.now).stopping("a", in: "s", requestId: UUID(), at: Fixtures.now)
+            .stopping("b", in: "s", requestId: UUID(), at: Fixtures.now)
         #expect(state.stops["s"]?.map(\.taskId) == ["a", "b"])
         #expect(state.pending["s"]?.map(\.taskId) == ["a", "a", "b"])
     }

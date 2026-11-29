@@ -1048,8 +1048,11 @@ on the command backdrop. Nothing here asks the host anything until a row is open
   a session in a terminal. A subagent or the main agent is stopped with
   `interrupt(sessionId:)`, labelled "Interrupt turn".
 - **Answers.** Two things are kept apart. `AgentsViewState.pending` is, per session, the
-  stops sent and not answered (`PendingStop`: task id and request id, oldest first, at most
-  64); only an answer removes one. `stops` is what each task's row shows (stopping,
+  stops sent and not answered (`PendingStop`: task id, request id and `sentAt`, oldest
+  first, at most 64); only an answer removes one, or giving up on it: `failCommands` (a
+  dropped link, `handoffLinkLost`; no answer within `commandAnswerWindow`, 15 s, on `tick`
+  via `expireCommands`) refuses each stop sent before its cutoff with the offline or
+  no-answer message, so its row can be stopped again. `stops` is what each task's row shows (stopping,
   stopped, refused). A `commandOutput(… .stopTask, .done, requestId:)` settles the stop
   with that id (an id never sent settles nothing); one without an id (an older host) settles
   the oldest. A `failure` answering `runCommand` with item `stopTask` names no request id,
@@ -1086,7 +1089,8 @@ on the command backdrop. Nothing here asks the host anything until a row is open
 - **Not shown.** Token use: no message on the wire carries a subagent's or a task's tokens.
   A background task's start is when this client first saw it listed. A Claude agent run in
   the background can appear twice, as the subagent call that launched it (done once
-  launched) and as a background agent. A subagent stops only with its turn.
+  launched) and as a background agent. A subagent stops only with its turn. A `failure`
+  carries no request id, so it settles the oldest awaited stop of its session.
 
 ## Plan mode at start
 

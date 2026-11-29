@@ -144,10 +144,6 @@ extension AppModel {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
         }
-        let stops = agentsView.stopsFailed(Self.hostErrorMessage)
-        if stops != agentsView {
-            agentsView = stops
-        }
         failCommands(askedBefore: nil, Self.hostErrorMessage)
     }
 
@@ -171,13 +167,18 @@ extension AppModel {
         }
     }
 
-    /// Every panel refresh, sign-in page and dry run asked before `cutoff` (all, when nil)
-    /// ends with `message`.
+    /// Every panel refresh, sign-in page, dry run and background-task stop asked before
+    /// `cutoff` (all, when nil) ends with `message`.
     func failCommands(askedBefore cutoff: Date?, _ message: String) {
         let next = panels.failingRefreshes(before: cutoff, message).failingSignIns(before: cutoff, message)
         if next != panels {
             panels = next
         }
         failRewind(askedBefore: cutoff, message)
+        // A stop never answered is refused, so its row can be stopped again.
+        let stops = agentsView.stopsFailed(message, sentBefore: cutoff)
+        if stops != agentsView {
+            agentsView = stops
+        }
     }
 }

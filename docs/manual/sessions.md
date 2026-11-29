@@ -132,7 +132,7 @@ Each row shows the title (the subagent's task, or the command), what it is (**Ma
 - ⌃X then ⌃K asks what it will do, for example "Stop 2 background tasks and interrupt the turn?" or "Interrupt the turn?". Return (or **Stop all**) does it: each background task is stopped, and the turn is interrupted once when a subagent or the main agent runs. Escape (or **Keep running**) takes the question back. For a moment after an interrupt or **Stop all**, `x` and Return do nothing, so a key pressed twice acts once.
 - Escape, ⇧⌘A again or a click outside closes the view. The keyboard goes back where it was.
 
-If the agent refuses to stop a task, the row says so in red ("Didn't stop: not running"), and `x` can try again. Pressing Stop again while a stop waits for its answer does nothing.
+If the agent refuses to stop a task, the row says so in red ("Didn't stop: not running"), and `x` can try again. Pressing Stop again while a stop waits for its answer does nothing. A stop with no answer after 15 seconds, or when the connection drops, shows why on its row ("Didn't stop: No answer from the agent.") and can be tried again.
 
 If an interrupt reaches no running agent, the toast says why: "Couldn't interrupt atelier-a11c: no turn is running".
 

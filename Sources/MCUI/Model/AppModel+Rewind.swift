@@ -88,7 +88,7 @@ extension AppModel {
               session.backgroundTasks?.contains(where: { $0.id == taskId }) == true,
               !agentsView.isAwaiting(taskId, in: sessionId) else { return }
         let requestId = UUID()
-        agentsView = agentsView.stopping(taskId, in: sessionId, requestId: requestId)
+        agentsView = agentsView.stopping(taskId, in: sessionId, requestId: requestId, at: clock())
         sendCommand(.stopTask(id: taskId), sessionId: sessionId, requestId: requestId)
     }
 
