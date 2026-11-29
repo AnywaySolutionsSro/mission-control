@@ -58,7 +58,7 @@ struct GrantStore: Sendable {
         case notLive
         /// Its count of sessions, or its rate of messages in the last hour, is reached.
         case usedUp
-        /// The grant it would make is outside `SupervisorGrant.Limits`.
+        /// The grant it would make ends after `validTimes` or is outside `SupervisorGrant.Limits`.
         case outsideLimits
     }
 
@@ -90,15 +90,14 @@ struct GrantStore: Sendable {
     }
 
     /// Stores the grant the user gave and its `given` audit row, together. Its life starts at
-    /// `at` cut to the whole second, so it lasts exactly `draft.durationSeconds`, and must end
-    /// within `validTimes`. A reused id is a store error.
+    /// `at` cut to the whole second, so it lasts exactly `draft.durationSeconds`. A start
+    /// outside `validTimes` is `Failure.timeOutOfRange`; an end outside it, or a grant
+    /// `SupervisorGrant` refuses, is `Failure.outsideLimits`. A reused id is a store error.
     func give(_ draft: GrantDraft, id: UUID, at: Date) throws -> SupervisorGrant {
         guard Self.validTimes.contains(at.timeIntervalSince1970) else { throw Failure.timeOutOfRange }
         let start = Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down))
         let end = start.addingTimeInterval(TimeInterval(draft.durationSeconds))
-        guard Self.validTimes.contains(end.timeIntervalSince1970) else { throw Failure.timeOutOfRange }
-        // Unreachable for a valid draft and a whole-second start; kept so a change to either fails closed.
-        guard let grant = SupervisorGrant(
+        guard Self.validTimes.contains(end.timeIntervalSince1970), let grant = SupervisorGrant(
             id: id, scope: draft.scope, projectPath: draft.projectPath, goalId: draft.goalId, createdAt: start,
             expiresAt: end, uses: 0, revokedAt: nil) else { throw Failure.outsideLimits }
         let scope = String(decoding: try JSONEncoder().encode(grant.scope), as: UTF8.self)

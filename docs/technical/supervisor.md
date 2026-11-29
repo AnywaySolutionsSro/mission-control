@@ -846,7 +846,7 @@ These rules hold for all of them:
 
 `GrantStore` (`Sources/MCHost/Supervisor/Grants/GrantStore.swift`) keeps `supervisor_grants` and `supervisor_grant_uses` ([store.md](store.md#supervisor)). Like the notes table, it is made on first use.
 
-- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A time outside 1970 to `Date.distantFuture` (start or end) throws `Failure.timeOutOfRange`; a reused id is a store error.
+- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. A reused id is a store error.
 - A draft longer than 8 hours, or for no project, cannot exist: `GrantDraft`'s initializer returns nil and its decoding fails. So `give` has no such case to refuse.
 - `live(now:)` returns the grants given by `now`, not expired and never revoked, soonest to expire first, at most 512. A row that is not a valid `SupervisorGrant` (an unknown scope, a count or a life outside the limits, an empty path, a bad id) is left out.
 - `revoke(_:at:)` revokes one grant, or every grant when the id is nil, that is not revoked and not expired at `at`. A grant given for later is revoked too. Each gets a `revoked` audit row in the same transaction. It returns how many it revoked.

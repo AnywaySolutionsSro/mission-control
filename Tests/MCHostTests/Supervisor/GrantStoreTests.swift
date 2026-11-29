@@ -49,6 +49,13 @@ import Testing
         #expect(try audit.latest(limit: 10) == [.given(grantId: grant.id, at: t0)])
     }
 
+    @Test func aGrantForNoGoalIsStoredWithoutOne() throws {
+        let draft = try #require(GrantDraft(scope: .controlOwnSessions, projectPath: Self.project, durationSeconds: 60))
+        let grant = try grants.give(draft, id: Self.uuid(2), at: t0)
+        #expect(grant.goalId == nil)
+        #expect(try grants.live(now: t0 + 1) == [grant])
+    }
+
     @Test func aFractionalTimeIsCutToTheSecondSoTheLifeIsExact() throws {
         let grant = try give(at: t0 + 0.731, hours: 8)
         #expect(grant.createdAt == t0)
@@ -68,10 +75,13 @@ import Testing
 
     @Test func aGrantOutsideTheValidTimesIsRefusedAndNothingIsWritten() throws {
         let draft = try #require(Self.draft())
-        for bad in [-1.0, Date.distantFuture.timeIntervalSince1970, .nan, .infinity] {
+        for bad in [-1.0, .nan, .infinity] {
             #expect(throws: GrantStore.Failure.timeOutOfRange) {
                 try grants.give(draft, id: Self.uuid(1), at: Date(timeIntervalSince1970: bad))
             }
+        }
+        #expect(throws: GrantStore.Failure.outsideLimits) {
+            try grants.give(draft, id: Self.uuid(1), at: .distantFuture)
         }
         #expect(try audit.latest(limit: 10).isEmpty)
     }
