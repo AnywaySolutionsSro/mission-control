@@ -25,10 +25,10 @@ Clients can also attach to the pane and show it as a live terminal.
 |---|---|
 | tmux control | `Sources/MCHost/Sessions/TmuxController.swift`, `KeystrokeQueue.swift`, `Sources/MCHost/Lifecycle/TmuxController+Respawn.swift` |
 | tmux lockdown | `Sources/MCHost/Sessions/TmuxLockdown.swift` |
-| Launch command lines | `Sources/MCHost/Sessions/ClaudeCommand.swift`, `CodexCommand.swift`, `WorkerSettings.swift`, `Sources/MCHost/Lifecycle/LaunchFlags.swift` |
-| Dialogs on screen | `Sources/MCHost/Sessions/DialogTable.swift`, `DialogWatcher.swift`, `CodexDialog.swift`, `IdlePrompt.swift`, `ClaudeInputBox.swift`, `Sources/MCHost/Engine/HostEngine+Dialogs.swift`, `HostEngine+Trust.swift` |
-| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+CodexHook.swift`, `HostEngine+Interrupt.swift` |
-| Status line | `Sources/MCHookKit/StatusLine.swift`, `Sources/MCHost/Engine/HostEngine+StatusLine.swift` |
+| Launch command lines | `Sources/MCHost/Sessions/ClaudeCommand.swift`, `CodexCommand.swift`, `WorkerSettings.swift` |
+| Dialogs on screen | `Sources/MCHost/Sessions/DialogTable.swift`, `DialogWatcher.swift`, `CodexDialog.swift`, `IdlePrompt.swift`, `Sources/MCHost/Engine/HostEngine+Dialogs.swift`, `HostEngine+Trust.swift` |
+| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+CodexHook.swift` |
+| Status line | `Sources/MCHookKit/StatusLine.swift` (the host ignores its reports) |
 | Transcript tailing | `Sources/MCHost/Timeline/`, `Sources/MCHost/Agents/` |
 | Live terminal | `Sources/MCUI/Views/TerminalPane.swift` |
 
@@ -120,9 +120,9 @@ Fail safe: any invalid input or failure prints nothing and exits 0. The agent th
 | `postToolUse`, `postToolUseFailure` | Working, never from idle. Background tasks are re-read |
 | `subagentStart`, `subagentStop`, `postCompact` | No status change |
 | `sessionEnd` | Done and marked for cleanup, unless the process goes on |
-| `statusline` | Model, context used and cost for the session; the subscription limits for the host |
+| `statusline` | Nothing: usage and metrics come from the drivers ([health-and-housekeeping.md](health-and-housekeeping.md#subscription-usage)) |
 
-Claude Code fires no `Stop` after the user interrupts a turn. `HostEngine+Interrupt.swift` reads the turn's end from `PostToolUseFailure` with `is_interrupt`, or from the pane a moment later.
+An interrupt goes to the session's driver (`HostEngine+Compose.swift`); `PostToolUse` and `PostToolUseFailure` change nothing any more.
 
 ## Dialogs the hooks do not cover
 
@@ -163,7 +163,7 @@ The host only reads these files. It never writes under `~/.claude` or `~/.codex`
 
 ## Restart, resume and model changes
 
-`Sources/MCHost/Lifecycle/HostEngine+Relaunch.swift` types commands into an idle pane (`/restart`, `/exit`, `/quit`, `/model …`, `/effort`), or respawns the pane with the resume command line (`LaunchFlags.claudeResume`, `LaunchFlags.codexResume`). `TmuxController+Respawn.swift` keeps the pane with `remain-on-exit` and runs `respawn-pane`.
+Gone from this engine: restart, model and effort go through the drivers ([agents-and-lifecycle.md](agents-and-lifecycle.md#restart-model-change-and-resume)). `TmuxController+Respawn.swift` is left, with no caller in the host.
 
 ## The live terminal
 

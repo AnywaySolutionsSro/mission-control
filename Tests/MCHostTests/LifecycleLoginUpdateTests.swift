@@ -40,7 +40,7 @@ private extension StreamRecorder {
             try await h.addSession(id: "c", agent: .codex)
             let recorder = await h.subscribe()
             h.cli.answer([Fake.claude, "auth", "status", "--json"], .ok(#"{"loggedIn":false}"#, status: 1))
-            h.tmux.screens(SessionNaming.name(project: "demo", id: "c"), ["■ Your access token could not be refreshed."])
+            h.cli.answer([h.codex, "login", "status"], .ok(status: 1))
             await h.engine.lifecycleTick()
             #expect(await recorder.waitFor { _ in recorder.lifecycle(of: Fake.claudeId)?.needsLogin == true })
             #expect(await eventually { recorder.lifecycle(of: "c")?.needsLogin == true })
@@ -52,7 +52,6 @@ private extension StreamRecorder {
             // The next probe finds Claude signed in again (after another app's login).
             h.clock.advance(by: 61)
             LifecycleHarness.answerHealthy(h.cli, codex: h.codex)
-            h.tmux.screens(SessionNaming.name(project: "demo", id: "c"), ["› ready"])
             await h.engine.lifecycleTick()
             #expect(await eventually { recorder.lifecycle(of: Fake.claudeId)?.needsLogin == false })
             #expect(await eventually { recorder.lifecycle(of: "c")?.needsLogin == false })
@@ -102,22 +101,7 @@ private extension StreamRecorder {
             let recorder = await h.subscribe()
             _ = await h.engine.handle(.updateAgent(agent: .codex))
             #expect(await recorder.waitForMessage { $0 == .agentUpdate(
-                agent: .codex, phase: .succeeded, message: "Codex the new version; resumed 0 of 0 session(s).") })
-        }
-    }
-
-    @Test func codexUpdatesWhenIdleAndResumesItsSessions() async throws {
-        try await withLifecycle { h in
-            let recorder = await h.subscribe()
-            try await h.addSession(id: "c", agent: .codex, launch: SessionLaunch(sessionId: "c", conversationId: Fake.codexThread, launchedVersion: "0.172.0"))
-            h.updater.answer([h.codex, "update"], .ok("Update ran successfully! Please restart Codex."))
-            h.cli.answer([h.codex, "--version"], .ok("codex-cli 0.173.0"))
-            #expect(await h.engine.handle(.updateAgent(agent: .codex)).isEmpty)
-            #expect(h.updater.calls == [[h.codex, "update"]])
-            #expect(await recorder.waitForMessage { $0 == .agentUpdate(agent: .codex, phase: .started, message: nil) })
-            #expect(await recorder.waitForMessage { $0 == .agentUpdate(agent: .codex, phase: .succeeded, message: "Codex 0.173.0; resumed 1 of 1 session(s).") })
-            #expect(h.tmux.calls.contains { $0.first == "respawn-pane" && $0.contains("resume") })
-            #expect(try h.launch("c")?.launchedVersion == "0.173.0")
+                agent: .codex, phase: .succeeded, message: "Codex the new version; restarted 0 running session(s).") })
         }
     }
 
@@ -148,24 +132,6 @@ private extension StreamRecorder {
             #expect(await h.engine.handle(.updateAgent(agent: .codex)) == [.error("update already running")])
             gate.open()
             #expect(await first.isEmpty)
-        }
-    }
-
-    @Test func claudeRestartsItsOutdatedIdleSessions() async throws {
-        try await withLifecycle { h in
-            let recorder = await h.subscribe()
-            let old = SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId, launchedVersion: "2.1.300")
-            let idle = try await h.addSession(launch: old)
-            try await h.addSession(id: "busy", status: .working, launch: SessionLaunch(sessionId: "busy", launchedVersion: "2.1.300"))
-            try await h.addSession(id: "current", launch: SessionLaunch(sessionId: "current", launchedVersion: "2.1.332"))
-            #expect(await h.engine.handle(.updateAgent(agent: .claude)).isEmpty)
-            #expect(h.tmux.calls == LifecycleHarness.typed(idle.name, "/restart"))
-            #expect(await recorder.waitForMessage { $0 == .agentUpdate(
-                agent: .claude, phase: .succeeded,
-                message: "Restarted 1 session(s) on 2.1.332; 1 session(s) that are not idle can restart once they are.") })
-            try h.store.removeSession(id: "busy")
-            _ = await h.engine.handle(.updateAgent(agent: .claude))
-            #expect(await recorder.waitForMessage { $0 == .agentUpdate(agent: .claude, phase: .succeeded, message: "Restarted 0 session(s) on 2.1.332.") })
         }
     }
 

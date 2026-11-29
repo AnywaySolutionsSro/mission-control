@@ -17,7 +17,8 @@ extension HealthMonitor {
     /// The host's monitor: the real probes, measuring `engine`'s sessions by their processes.
     public static func forHost(engine: HostEngine, runner: ProcessRunning, home: String) -> HealthMonitor {
         let sampler = HealthSampler(
-            runner: runner, tools: HealthSampler.Tools(), home: home, sessions: { await engine.healthSessions() })
+            runner: runner, tools: HealthSampler.Tools(), home: home, sessions: { await engine.healthSessions() },
+            codexLimits: { await engine.codexLimits() })
         return HealthMonitor(sampler: sampler)
     }
 }

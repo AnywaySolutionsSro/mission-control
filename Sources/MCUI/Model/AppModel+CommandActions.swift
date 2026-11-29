@@ -15,6 +15,8 @@ extension AppModel {
         case .show(let surface, let argument): return show(surface, argument: argument, sessionId: sessionId)
         case .openTerminal: openInTerminal(sessionId: sessionId)
         case .rewind(let kind): return rewind(kind, sessionId: sessionId)
+        case .openSession(let id): select(session: id)
+        case .openProject(let path): openProject(path)
         }
         return true
     }
@@ -27,7 +29,7 @@ extension AppModel {
             showToast(.error, "Not connected: the command was not sent.")
             return false
         }
-        onSend(.runCommand(sessionId: sessionId, command: command))
+        sendCommand(command, sessionId: sessionId)
         return true
     }
 

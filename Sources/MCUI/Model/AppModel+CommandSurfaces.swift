@@ -17,7 +17,6 @@ public struct CommandArgumentRequest: Equatable, Sendable {
 /// The palette's other surfaces: rows that open something Octopod already has (the model
 /// and effort menus, modes, rename, resume, end), and the argument sheet.
 extension AppModel {
-    static let mentionHint = "Type @ in the message to mention a file."
     static let backgroundHint = "Background work is shown on the session's status chip."
 
     // MARK: Surfaces
@@ -39,8 +38,8 @@ extension AppModel {
         case .endSession: requestEndSelected()
         case .review: openReview(sessionId: sessionId)
         case .mention:
-            showToast(.info, Self.mentionHint)
-            return false
+            // `@` in the composer: the picker opens on it, as when it is typed.
+            insertIntoComposer("@", sessionId: sessionId)
         case .background:
             showToast(.info, Self.backgroundHint)
             return false
@@ -76,10 +75,10 @@ extension AppModel {
         return true
     }
 
-    /// The model menu's own rule (a live link, a settled session, no change in flight),
-    /// said out loud for a typed `/model x`.
+    /// The model menu's own rule (a live link, a session that takes the change now, no
+    /// change in flight), said out loud for a typed `/model x`.
     private func canChangeModel(_ lifecycle: SessionLifecycleModel) -> Bool {
-        guard connection == .connected, lifecycle.isSettled, !lifecycle.isSwitching, !lifecycle.isBusy else {
+        guard connection == .connected, lifecycle.canChooseModel else {
             showToast(.info, "The model can change once this turn ends.")
             return false
         }

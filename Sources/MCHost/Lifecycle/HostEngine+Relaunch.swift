@@ -10,48 +10,28 @@ struct ResumeRequest: Sendable, Equatable {
     let effort: String?
 }
 
-/// Restart, resume and model changes (research lifecycle.md §4, §7.3, §7.5). A restart
-/// keeps the conversation: Claude re-execs itself with `/restart`; otherwise the agent is
-/// asked to exit and its pane runs the resume command line with every launch flag again.
+/// Restart, model and effort changes, and resuming a saved conversation (spec §6, §8).
 ///
-/// Every command here is typed by the host, with an Enter. It is typed only into an idle
-/// session whose pane shows its agent's prompt right then (`typeCommand`): on any other
-/// screen the Enter would answer whatever dialog is there.
+/// - A restart stops the session's agent and starts it again on its own conversation: an
+///   installed update applies, and nothing of the conversation is lost.
+/// - A model or effort change reaches a live agent at once (`AgentSession.apply`), also while
+///   it works; the stored choice is what every later launch of the session repeats.
 extension HostEngine {
-    static let notAtPromptReason = "the session is not waiting at its prompt"
-    static let notIdleReason = "the session is not idle"
-
-    /// Types `text` and Enter into `session` (one `withSettledSession` let through), if
-    /// its screen, read just before, shows the agent's prompt. Otherwise nothing is typed.
-    func typeCommand(_ text: String, into session: SessionInfo) async throws {
-        let agent = session.agent
-        do {
-            try await tmux.sendCommand(name: session.name, text: text) { IdlePrompt.isShowing($0, agent: agent) }
-        } catch TmuxError.screenNotReady {
-            throw LifecycleFailure(Self.notAtPromptReason)
-        }
-    }
+    static let busyReason = "session is busy"
 
     // MARK: Restart
 
     func restartSession(_ sessionId: String, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         await withSettledSession(sessionId) { session in
-            try await self.restart(session, lifecycle)
+            try await self.restart(session)
         }
     }
 
-    /// Claude: `/restart` in place (same id, same flags, applies an installed update).
-    /// Codex: quit, then `codex resume <thread>` with all flags.
-    func restart(_ session: SessionInfo, _ lifecycle: AgentLifecycle) async throws {
-        var launch = storedLaunch(session.id)
-        if session.agent == .codex {
-            let command = try await codexResumeCommand(session, launch, lifecycle)
-            try await relaunch(session, exit: "/quit", command: command, lifecycle)
-        } else {
-            try await typeCommand("/restart", into: session)
-        }
-        launch.launchedVersion = await lifecycle.inventory.probe(session.agent)?.version?.description
-        saveLaunch(launch)
+    /// Stops the session's agent and starts it again on its conversation (`ensureRunning`).
+    func restart(_ session: SessionInfo) async throws {
+        await stopAgent(of: session.id)
+        _ = try await ensureRunning(session)
+        log("host: session \(session.id) restarted")
     }
 
     // MARK: Model and effort
@@ -60,58 +40,54 @@ extension HostEngine {
         _ sessionId: String, model: String?, effort: String?, _ lifecycle: AgentLifecycle
     ) async -> [ServerMessage] {
         guard model != nil || effort != nil else { return [.error("nothing to change")] }
-        return await withSettledSession(sessionId) { session in
-            var launch = self.storedLaunch(session.id)
-            let catalog = await self.catalog(for: session.agent)
-            // Codex needs a model in its command; an effort alone keeps the current one.
-            let wanted = session.agent == .codex ? (model ?? launch.model) : model
-            guard session.agent != .codex || wanted != nil else { throw LifecycleFailure("choose a model too") }
-            guard case .success(let choice) = catalog.validate(model: wanted, effort: effort) else {
-                throw LifecycleFailure("unknown model or effort")
-            }
-            let next = LaunchChoice(model: choice.model ?? launch.model, effort: choice.effort ?? launch.effort)
-            if session.agent == .codex {
-                try await self.typeCommand(Self.codexModelCommand(next), into: session)
-            } else {
-                try await self.switchClaude(session, launch: launch, to: next, modelChanged: model != nil, lifecycle)
-            }
-            launch.model = next.model
-            launch.effort = next.effort
-            self.saveLaunch(launch)
+        let found: SessionInfo?
+        do {
+            found = try session(sessionId)
+        } catch {
+            return [.error(HostErrorText.storeFailure)]
         }
+        guard let session = found else { return [.error(HostErrorText.unknownSession)] }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        guard case .success(let choice) = await sessionCatalog(of: session).validate(model: model, effort: effort) else {
+            return [.error("unknown model or effort")]
+        }
+        var launch = storedLaunch(session.id)
+        let driver = registry.session(session.id)
+        // Each part is stored once the agent took it: a model taken and an effort refused
+        // leave the stored launch as the agent now runs.
+        var failure: AgentFailure?
+        do throws(AgentFailure) {
+            if let model = choice.model {
+                try await driver?.apply(.model(model))
+                launch.model = model
+            }
+            if let effort = choice.effort {
+                try await driver?.apply(.effort(effort))
+                launch.effort = effort
+            }
+        } catch {
+            log("host: changing the model of session \(session.id) failed (\(error.logWord))")
+            failure = error
+        }
+        saveLaunch(launch)
+        await announceLifecycle(of: session)
+        return failure.map { [.error($0.message)] } ?? []
     }
 
-    /// `/model <slug> --reasoning=<level>`: session-only in Codex, validated by it again.
-    static func codexModelCommand(_ choice: LaunchChoice) -> String {
-        "/model " + (choice.model ?? "") + (choice.effort.map { " --reasoning=" + $0 } ?? "")
-    }
-
-    /// A new model needs a restart with `--model` (typing `/model` would save it as the
-    /// user's default). A new effort goes through the slider, else a restart with `--effort`.
-    private func switchClaude(
-        _ session: SessionInfo, launch: SessionLaunch, to next: LaunchChoice, modelChanged: Bool,
-        _ lifecycle: AgentLifecycle
-    ) async throws {
-        if !modelChanged, let effort = next.effort {
-            let settle = lifecycle.timing.settle
-            let applied = try await tmux.withKeyboard(name: session.name) { keyboard in
-                try await ClaudeEffortSlider.apply(effort, keyboard: keyboard, settle: settle)
-            }
-            if applied { return }
-            log("host: the effort slider of session \(session.id) did not answer; restarting with --effort")
+    /// The models a session may switch to: what its agent listed in its catalog when it has
+    /// one, else the agent's own list (`catalog(for:)`).
+    func sessionCatalog(of session: SessionInfo) async -> ModelCatalog {
+        if let models = compose.catalogs[session.id]?.models, let listed = ModelCatalog.listed(models, agent: session.agent) {
+            return listed
         }
-        guard let conversation = launch.conversationId else { throw LifecycleFailure("this session cannot be restarted") }
-        let command = LaunchFlags.claudeResume(
-            claudePath: config.claudePath, conversationId: conversation, settings: try paths.settingsURL(sessionId: session.id),
-            mode: session.permissionMode, choice: next)
-        try await relaunch(session, exit: "/exit", command: command, lifecycle)
+        return await catalog(for: session.agent)
     }
 
     // MARK: Resume
 
     func resumeConversation(_ request: ResumeRequest, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         guard request.agent == .claude || request.agent == .codex else { return [.error("unknown agent")] }
-        guard let conversation = LaunchFlags.conversationId(request.conversationId) else {
+        guard let conversation = ConversationIndex.conversationId(request.conversationId) else {
             return [.error("invalid conversation")]
         }
         guard let project = scanProjects().first(where: { $0.path == request.projectPath }) else {
@@ -143,7 +119,7 @@ extension HostEngine {
     /// Stores the session bound to its conversation and starts its agent on it
     /// (`ensureRunning`, which resumes a stored conversation and checks again that nobody
     /// else holds it). Any failure rolls the session back, as a failed start does.
-    private func launchResumed(_ session: SessionInfo, conversation: String, choice: LaunchChoice) async -> [ServerMessage] {
+    func launchResumed(_ session: SessionInfo, conversation: String, choice: LaunchChoice) async -> [ServerMessage] {
         do {
             try store.upsert(session)
         } catch {
@@ -168,69 +144,14 @@ extension HostEngine {
 
     // MARK: Helpers
 
-    /// What a resumed or restarted session's process gets, as when it first started: what
-    /// its agent reads (Claude's plan tools), its id, the hook socket and the login PATH.
-    func sessionEnvironment(_ session: SessionInfo) async -> [String: String] {
-        var env = session.agent == .claude ? ClaudeCommand.environment : [:]
-        env["MC_SESSION_ID"] = session.id
-        env["MC_HOOK_SOCKET"] = paths.hookSocket.path
-        env["PATH"] = await cleanedSessionPath()
-        return env
-    }
-
     /// The `PATH` every session gets, new, resumed or restarted: the login shell's, without
-    /// what must not be on it (`SessionPath.cleaned`); nil leaves tmux's own.
+    /// what must not be on it (`SessionPath.cleaned`).
     func cleanedSessionPath() async -> String? {
         await sessionPath().map { SessionPath.cleaned($0) }
     }
 
-    func codexResumeCommand(
-        _ session: SessionInfo, _ launch: SessionLaunch, _ lifecycle: AgentLifecycle
-    ) async throws -> [String] {
-        guard let thread = launch.conversationId else { throw LifecycleFailure("this session cannot be restarted") }
-        guard let codex = await lifecycle.inventory.probe(.codex)?.path else {
-            throw LifecycleFailure("Codex is not installed")
-        }
-        let request = CodexLaunchRequest(
-            codexPath: codex, hookBinary: hookBinary, projectPath: checkoutRoot(of: session).path,
-            mode: session.permissionMode)
-        guard let base = try lifecycle.codexLaunch(request) else {
-            throw LifecycleFailure("Codex sessions are not available on this host")
-        }
-        return LaunchFlags.codexResume(launch: base, threadId: thread, choice: launch.choice)
-    }
-
-    /// Asks the agent to exit (`exit` typed), waits for its pane to die, then runs
-    /// `command` in the same pane. An agent that does not exit in time is replaced anyway.
-    func relaunch(
-        _ session: SessionInfo, exit: String, command: [String], _ lifecycle: AgentLifecycle
-    ) async throws {
-        let timing = lifecycle.timing
-        try await tmux.setRemainOnExit(name: session.name, true)
-        do {
-            try await typeCommand(exit, into: session)
-        } catch {
-            // Nothing was typed: the pane goes back to ending with its agent.
-            try? await tmux.setRemainOnExit(name: session.name, false)
-            throw error
-        }
-        var exited = false
-        for _ in 0..<timing.exitPolls where !exited {
-            try? await lifecycle.sleep(timing.exitPoll)
-            exited = (try? await tmux.paneIsDead(name: session.name)) == true
-        }
-        if !exited { log("host: session \(session.id) did not exit in time; replacing it") }
-        // In the folder it ran in: its worktree, when it has one.
-        try await tmux.respawn(
-            name: session.name, cwd: checkoutRoot(of: session),
-            env: await sessionEnvironment(session), command: command)
-        try? await tmux.setRemainOnExit(name: session.name, false)
-        // An exit that still reached `sessionEnded` must not reconcile the new process away.
-        endedSessions.remove(session.id)
-        noteActivity(of: session.id)
-    }
-
-    /// Runs `body` for a known, idle session, marked busy meanwhile.
+    /// Runs `body` for a known session that is between turns, marked busy meanwhile. A
+    /// session open in a terminal is refused.
     func withSettledSession(
         _ sessionId: String, _ body: @escaping (SessionInfo) async throws -> Void
     ) async -> [ServerMessage] {
@@ -241,25 +162,19 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let session = found else { return [.error(HostErrorText.unknownSession)] }
-        // Everything `body` does is typed into, or read from, a pane.
-        if let reason = Self.paneRefusal(for: session) { return [.error(reason)] }
-        guard isSettled(session) else { return [.error("session is busy")] }
-        guard session.status == .idle else { return [.error(Self.notIdleReason)] }
-        // Flagged as needing the user (a screen nobody recognised, a trust question, a
-        // Codex session before its first hook): the host types nothing into it.
-        guard !needsTerminal.contains(session.id), dialogState.trust[session.id] == nil, !awaitsCodexHook(session) else {
-            return [.error(Self.notAtPromptReason)]
-        }
+        if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
+        guard isSettled(session) else { return [.error(Self.busyReason)] }
         await setBusy(true, session)
         let replies: [ServerMessage]
         do {
             try await body(session)
             replies = []
-        } catch let failure as LifecycleFailure {
+        } catch let failure as AgentFailure {
+            log("host: changing session \(session.id) failed (\(failure.logWord))")
             replies = [.error(failure.message)]
         } catch {
             log("host: changing session \(session.id) failed: \(error)")
-            replies = [.error("tmux failed")]
+            replies = [.error(HostErrorText.storeFailure)]
         }
         await setBusy(false, session)
         return replies

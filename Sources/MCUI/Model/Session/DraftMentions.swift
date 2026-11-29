@@ -33,21 +33,37 @@ public enum DraftMentions {
         }
     }
 
-    /// The images among `attachments` the host stored inside `folder` (the session's), as
-    /// image mentions of their path relative to it. The drivers read an image mention only
-    /// there and refuse the whole message otherwise, so an image stored anywhere else is no
-    /// mention: its host path still goes in the text (`AttachmentPrompt`), as before.
-    public static func images(from attachments: [ComposerAttachment], in folder: String) -> [Mention] {
+    /// The images among `attachments` as image mentions: one the host stored inside `folder`
+    /// (the session's) by its path relative to it, one stored in the host's upload folder for
+    /// session `sessionId` (`…/attachments/<sessionId>/<name>`) by its absolute path. The
+    /// drivers read an image mention only from those two places and refuse the whole message
+    /// otherwise, so an image stored anywhere else is no mention: its host path still goes in
+    /// the text (`AttachmentPrompt`), as before.
+    public static func images(from attachments: [ComposerAttachment], in folder: String, sessionId: String? = nil) -> [Mention] {
         let prefix = folder.hasSuffix("/") ? folder : folder + "/"
         return attachments.compactMap { attachment in
-            guard attachment.kind == .image, let path = attachment.hostPath, prefix.count > 1, path.hasPrefix(prefix)
-            else { return nil }
+            guard attachment.kind == .image, let path = attachment.hostPath else { return nil }
+            let name = CardText.plain(attachment.name, maxLength: 128)
+            if let sessionId, isUpload(path, of: sessionId) { return Mention(kind: .image, name: name, path: path) }
+            guard prefix.count > 1, path.hasPrefix(prefix) else { return nil }
             let relative = String(path.dropFirst(prefix.count))
             // Contained, with nothing hidden, and a file rather than a folder.
             guard MentionPicker.isAcceptable(Mention(kind: .file, name: "", path: relative)), !relative.hasSuffix("/")
             else { return nil }
-            return Mention(kind: .image, name: CardText.plain(attachment.name, maxLength: 128), path: relative)
+            return Mention(kind: .image, name: name, path: relative)
         }
+    }
+
+    /// The upload folder's name on the host, beside the session folders.
+    static let uploadsFolder = "attachments"
+
+    /// True when `path` is a file directly in the host's upload folder of `sessionId`.
+    static func isUpload(_ path: String, of sessionId: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard path.hasPrefix("/"), parts.count >= 4, !sessionId.isEmpty else { return false }
+        let name = String(parts[parts.count - 1])
+        return parts[parts.count - 2] == sessionId && parts[parts.count - 3] == uploadsFolder
+            && MentionPicker.isAcceptable(Mention(kind: .file, name: "", path: name)) && !parts.contains("..")
     }
 
     private static func ranges(of token: String, in text: NSString, first: Bool) -> [NSRange] {

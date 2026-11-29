@@ -23,8 +23,11 @@ public struct AgentStatus: Codable, Sendable, Hashable {
     public let agent: AgentKind
     /// An executable was found.
     public let installed: Bool
-    /// It answered `--version`.
+    /// It answered `--version`, and Octopod supports that version (Codex: one minor).
     public let usable: Bool
+    /// Why an installed agent is not usable, in words for the user ("Octopod supports Codex
+    /// 0.172; this Mac has 0.180.0"). Nil when it is usable, and from a host that predates it.
+    public let unusableReason: String?
     public let path: String?
     public let version: String?
     /// `nil` while unknown (not checked yet, or the check failed).
@@ -46,8 +49,10 @@ public struct AgentStatus: Codable, Sendable, Hashable {
     public init(
         agent: AgentKind, installed: Bool, usable: Bool, path: String?, version: String?,
         loggedIn: Bool?, loginExpiresAt: Date?, updateAvailable: Bool?, latestVersion: String?,
-        models: [AgentModelOption], defaultModel: String?, defaultEffort: String?, isDefault: Bool
+        models: [AgentModelOption], defaultModel: String?, defaultEffort: String?, isDefault: Bool,
+        unusableReason: String? = nil
     ) {
+        self.unusableReason = unusableReason
         self.agent = agent
         self.installed = installed
         self.usable = usable

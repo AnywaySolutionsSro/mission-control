@@ -26,13 +26,6 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
             "session_id": .string(thread.uppercased()), "transcript_path": .string("/nowhere/rollout.jsonl"),
         ]))
         #expect(try h.store.launch(sessionId: session.id)?.conversationId == thread)
-        // And a resume after a reboot continues that thread with the session's own flags.
-        let record = try #require(try h.store.launchRecord(sessionId: session.id))
-        let resume = try ResumeCommand.arguments(
-            for: record, mode: .rules,
-            tools: .init(claudePath: "/c/claude", codexPath: codex, hookBinary: h.hookBinary),
-            settings: { throw HostPathsError.invalidSessionId })
-        #expect(Array(resume.prefix(5)) == [codex, "resume", thread, "--cd", h.projectPath])
     }
 
 
@@ -42,8 +35,6 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
         let expected = try CodexCommand.arguments(
             codexPath: codex, hookBinary: request.hookBinary, projectPath: "/p", mode: .bypass, prompt: nil)
         #expect(try AgentLifecycle.codexLaunch(request) == expected)
-        #expect(LaunchFlags.codexResume(launch: expected, threadId: thread, choice: LaunchChoice()).prefix(3)
-            == [codex, "resume", thread])
     }
 
     // MARK: Supervisor excerpts

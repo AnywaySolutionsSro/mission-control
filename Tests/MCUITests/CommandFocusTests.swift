@@ -25,7 +25,7 @@ struct CommandFocusTests {
     }
 
     var commands: [SessionCommand] {
-        sent.all.compactMap { if case .runCommand(_, let command, _) = $0 { command } else { nil } }
+        sent.all.compactMap { if case .runCommand(_, let command, _, _) = $0 { command } else { nil } }
     }
 
     static let escape = KeyInput(key: KeyEquivalent.escape.character, modifiers: [])
@@ -177,7 +177,8 @@ struct CommandFocusTests {
         let model = makeModel()
         let index = model.paletteIndex(for: Self.id)
         model.togglePalette()
-        #expect(model.palette?.index == index)
+        // The session's own rows, then the places to go to (⌘K only).
+        #expect(model.palette?.index.rows.prefix(index.rows.count).elementsEqual(index.rows) == true)
         let probe = SanitizeProbe()
         CommandPalette.$probe.withValue(probe) {
             for query in ["c", "co", "con", "cont", "conte", "contex", "context", "x", "", "m"] {
@@ -267,10 +268,13 @@ struct CommandFocusTests {
             agents: [], models: AgentFixtures.claudeModels, modes: [], mcp: [])
     }
 
-    /// Mid-turn the model cannot change: a typed `/model` or `/effort` says so and keeps
-    /// the draft. Between turns it applies.
+    /// Mid-turn, a session whose catalog lists no models cannot change it: a typed `/model`
+    /// or `/effort` says so and keeps the draft. One whose catalog lists them takes it at
+    /// once (task I3). Between turns it applies.
     @Test func aTypedModelChangeMidTurnSaysSoAndKeepsTheDraft() {
-        let model = makeModel(catalog: modelCatalog(Self.id))
+        let bare = modelCatalog(Self.id)
+        let model = makeModel(catalog: SessionCatalog(
+            sessionId: Self.id, commands: bare.commands, agents: [], models: [], modes: [], mcp: []))
         model.apply(.agentInventory(AgentFixtures.both))
         model.apply(.sessionLifecycle(AgentFixtures.lifecycle(Self.id)))
         model.onSend = { self.sent.record($0) }
@@ -282,6 +286,11 @@ struct CommandFocusTests {
         model.setComposerDraft("/effort low", for: Self.id)
         model.sendComposer()
         #expect(model.composerDraft(for: Self.id) == "/effort low" && sent.all.isEmpty)
+        // With the session's own models, the change applies mid-turn.
+        model.apply(.sessionCatalog(bare))
+        model.setComposerDraft("/model sonnet", for: Self.id)
+        model.sendComposer()
+        #expect(sent.all.contains { if case .setSessionModel(Self.id, "sonnet", nil) = $0 { true } else { false } })
         // A settled session takes it.
         let settled = "s-e5d2"
         model.apply(.sessionCatalog(modelCatalog(settled)))

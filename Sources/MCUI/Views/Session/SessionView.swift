@@ -209,6 +209,7 @@ struct SessionView: View {
             agent: session.agent,
             // A switch in flight shows at once (`AppModel+Modes`).
             permissionMode: model.chipMode(for: session),
+            modeAppliesNextTurn: model.modeAppliesNextTurn(for: session),
             // Hidden until the agent's status line has reported them.
             modelName: session.modelName,
             contextUsed: session.contextUsed,

@@ -56,7 +56,7 @@ extension AppModel {
             agent: base.agent, modelLabel: current?.label ?? base.modelLabel, model: current?.id ?? base.model,
             effort: base.effort, models: models, efforts: current?.efforts ?? base.efforts, pending: base.pending,
             isBusy: base.isBusy, restartAvailable: base.restartAvailable, needsLogin: base.needsLogin,
-            isSettled: base.isSettled, isKnown: base.isKnown)
+            isSettled: base.isSettled, isKnown: base.isKnown, takesChangesMidTurn: true)
         return MenuChoices(lifecycle: lifecycle, modelsFromCatalog: true, effortsFromCatalog: current != nil)
     }
 
@@ -70,6 +70,11 @@ extension AppModel {
     /// The mode chip of a shown session: the switch in flight, else the session's.
     public func chipMode(for session: SessionRowModel) -> PermissionMode {
         modeChanges[session.id]?.to ?? session.permissionMode
+    }
+
+    /// The chip's mode was narrowed while the turn runs: it applies from the next turn.
+    public func modeAppliesNextTurn(for session: SessionRowModel) -> Bool {
+        nextTurnModes[session.id].map { $0 == chipMode(for: session) } ?? false
     }
 
     /// ⇧⇥ does something here: a live link and a catalog with more than one mode.
@@ -120,16 +125,17 @@ extension AppModel {
         return modeChanges[sessionId]?.from ?? shown
     }
 
-    static let bypassReason = "let a session run everything without asking"
-
-    /// The chip moves first, then the message goes: one model update. "Allow everything"
-    /// is proven first when this Mac has an approval key (one Touch ID): the host refuses
-    /// it from a laptop without the proof. A declined prompt sends nothing, and the chip
-    /// goes back.
+    /// The chip moves first, then the message goes: one model update. A switch that lets
+    /// the agent do more is signed from a laptop; a declined signature puts the chip back.
     private func sendMode(_ mode: PermissionMode, from: PermissionMode, sessionId: String) {
         modeChanges[sessionId] = ModeChange(from: from, to: mode, sentAt: clock())
-        guard mode == .bypass else { return onSend(.setSessionMode(sessionId: sessionId, mode: mode)) }
-        sendProven(.setMode(sessionId: sessionId, mode: mode), reason: Self.bypassReason, declined: { [self] in
+        let midTurn = sessions.first { $0.id == sessionId }?.status == .working
+        nextTurnModes[sessionId] = midTurn && mode.isNarrower(than: from) ? mode : nil
+        guard !mode.isNarrower(than: from) else {
+            onSend(.setSessionMode(sessionId: sessionId, mode: mode))
+            return
+        }
+        sendProven(.setMode(sessionId: sessionId, mode: mode), reason: Self.modeReason, declined: { [self] in
             revertModeChange(of: sessionId)
         }) { proof in
             .setSessionMode(sessionId: sessionId, mode: mode, proof: proof)
@@ -176,6 +182,11 @@ extension AppModel {
     /// After the sessions change: a switch the session now reports is done, and the
     /// catalogs, switches and question of sessions that went go with them.
     func reconcileModes(live: Set<String>) {
+        // A turn that ended (or a session that went) takes its next-turn note with it.
+        let waiting = nextTurnModes.filter { entry in sessions.first { $0.id == entry.key }?.status == .working }
+        if waiting != nextTurnModes {
+            nextTurnModes = waiting
+        }
         let open = modeChanges.filter { change in
             live.contains(change.key) && sessions.first { $0.id == change.key }?.permissionMode != change.value.to
         }

@@ -4,9 +4,11 @@ import MCProtocol
 /// Updating an agent from anywhere (research lifecycle.md §3, §7.4).
 ///
 /// - Claude installs updates itself in the background and keeps the versions running
-///   sessions use; "update" restarts the idle sessions that run an older build.
-/// - Codex: `codex update` also updates the shared app-server daemon, which may interrupt
-///   running work, so it runs only while every Codex session is idle; then they resume.
+///   sessions use; "update" restarts the idle sessions whose agent runs an older build.
+/// - Codex: `codex update` replaces the binary every Codex session's agent runs, so it runs
+///   only while every Codex session is between turns; then each live agent starts again on
+///   its conversation. A session without a live agent starts on the new version when it is
+///   next used.
 extension HostEngine {
     /// The bounded tail of a failed update's output that clients see.
     static let maxUpdateMessage = 300
@@ -29,8 +31,10 @@ extension HostEngine {
         var restarted = 0
         var waiting = 0
         for session in storedSessions(of: .claude) where await lifecycleState(of: session).restartAvailable {
-            // Only an idle session is restarted, and only one sitting at its prompt.
-            guard isSettled(session), session.status == .idle else {
+            // Only a live agent is restarted, and only between turns; the others start on
+            // the installed build when they are next used.
+            guard registry.session(session.id) != nil else { continue }
+            guard isSettled(session) else {
                 waiting += 1
                 continue
             }
@@ -63,13 +67,13 @@ extension HostEngine {
         }
         await refreshInventory(lifecycle)
         var resumed = 0
-        for session in codexSessions where await restartSession(session.id, lifecycle).isEmpty {
-            resumed += 1
+        for session in codexSessions where registry.session(session.id) != nil {
+            if await restartSession(session.id, lifecycle).isEmpty { resumed += 1 }
         }
         let version = await lifecycle.inventory.probe(.codex)?.version?.description ?? "the new version"
         broadcast(.agentUpdate(
             agent: .codex, phase: .succeeded,
-            message: "Codex \(version); resumed \(resumed) of \(codexSessions.count) session(s)."))
+            message: "Codex \(version); restarted \(resumed) running session(s)."))
     }
 
     /// The end of the update's error output (else its output), as plain text.

@@ -64,7 +64,7 @@ extension AppModel {
     /// each image stored inside the session's folder (`DraftMentions.images`).
     func finishAttachmentSend(_ sessionId: String, draft: String, paths: [String], mentions: [Mention] = []) {
         guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
-        let images = DraftMentions.images(from: attachments.attachments(for: sessionId), in: session.projectPath)
+        let images = DraftMentions.images(from: attachments.attachments(for: sessionId), in: session.projectPath, sessionId: sessionId)
         // Refused (a full offline queue): the draft and the uploaded attachments stay, and
         // the next Send tries again without uploading them twice.
         guard sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths), mentions: mentions + images)

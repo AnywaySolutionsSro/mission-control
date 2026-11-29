@@ -43,6 +43,25 @@ public enum SessionCommand: Codable, Sendable, Hashable {
         self == .unknown || self == .review(.unknown)
     }
 
+    /// True when a laptop must prove presence to run it: it changes what the agent may do,
+    /// which files it holds, what it loads or what the user's configuration says, or it
+    /// starts something outside this conversation. The host decides with each driver's own
+    /// table (`ClaudeParity`, `CodexParity`), which agree with this one; the client signs
+    /// the request when this says so. A dry run of a rewind changes nothing.
+    public var needsPresence: Bool {
+        switch self {
+        case .rewindFiles(_, let dryRun): !dryRun
+        case .rewindConversation, .fork, .mcpReconnect, .mcpToggle, .mcpLogin, .reloadPlugins, .reloadSkills, .addDirectory,
+             .memoryMode:
+            true
+        case .compact, .newConversation, .review, .mcpList, .context, .usage, .status, .permissionRules, .hooks, .memoryFiles,
+             .stopTask, .taskOutput, .export, .goal, .queueList, .queueDelete, .cleanBackground:
+            false
+        // Never run; if it ever were, not without the user.
+        case .unknown: true
+        }
+    }
+
     public var name: Name {
         switch self {
         case .compact: .compact
