@@ -220,3 +220,56 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs with `GitHardening`.
 
 `HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+
+## Suggestions
+
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store and the schedule.
+
+### Model
+
+`Suggestion` (`Sources/MCProtocol/Suggestions.swift`) is one item.
+
+- Its id is `"<kind>:<subject>"`, for example `brewFormula:ripgrep` (`Suggestion.id(kind:subject:)`).
+- `facts` is what a dismissal is tied to, for example `14.1.0->14.1.1`.
+- `Urgency` is ordered `info < soon < urgent`.
+- `Action` is what the card's button does: `runUpdate(command:)`, `copyCommand`, `updateAgent`, `openSoftwareUpdate`, `reviewCleanup`, `openDoctor(prompt:)`, `openIdea` or `none`. On the wire it is a flat object with a `type`, for example `{"type":"runUpdate","command":[…]}`.
+- Decoding is lenient, so a newer host never breaks a client:
+  - an unknown kind reads as `unknown`;
+  - an unknown urgency reads as `info`;
+  - an unknown action type, or a known type with a malformed payload, reads as `none`. An action is never guessed.
+
+### Store
+
+A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/MCHost/Initiative/SuggestionFact.swift`). `SuggestionStore` (`Sources/MCHost/Initiative/SuggestionStore.swift`, `SuggestionStore+Mutes.swift`) keeps them in two tables of the host store, created by migration 17 (`Migrations.all`):
+
+- `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed, a snooze time and, for an item no check reports any more, `unreported_since`.
+- `supervisor_suggestion_mutes`: the mutes. The kind is stored as its raw text, so a newer host's mute can still be listed (`rawMutes()`) and removed (`unmute(rawKind:subject:)`). An empty subject mutes the whole kind.
+
+`replace(kind:with:now:)` takes a check's whole result for one kind.
+
+- **Bounds.** It drops:
+  - facts of another kind;
+  - a repeated id (the first is kept);
+  - a subject over 256 bytes (`maxSubjectBytes`);
+  - everything past 200 facts (`maxPerKind`).
+  It also cuts the title to 200 bytes, the detail to 1000 and the facts to 256 (`Headline.truncate`).
+- **A fact already reported** keeps its first-seen date.
+- **When the facts change**, any dismissal of the item ends.
+- **When the urgency rises**, any snooze ends.
+- **An item the check no longer reports** is removed. It is kept, hidden, only while it carries a dismissal or an unexpired snooze, so an item that drops out of one check and comes back does not nag again. That memory lasts 7 days (`unreportedRetention`): an item that returns later is new, and is shown.
+
+The other methods:
+
+- `visible(now:projectPath:)` shows reported items that are not dismissed for their current facts, not snoozed and not muted. When a project is given, it shows only that project's items. The order is urgent, then soon, then the oldest, at most `maxShown` (50), with a count of the rest.
+- `dismiss` and `snooze(_:until:)` return false for an item no check reports.
+- `mute` and `unmute` take a kind and a subject; a nil or empty subject means the whole kind. `mutes()` lists them for Settings.
+
+### Schedule
+
+`CheckSchedule` (`Sources/MCHost/Initiative/CheckSchedule.swift`) works out when each check is next due from its last run.
+
+- A check that never ran is due at the start, then after its own interval.
+- `due(at:)` lists the checks that have waited longest first.
+- A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
+- An interval that is not a positive, finite number is dropped.
+- `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.

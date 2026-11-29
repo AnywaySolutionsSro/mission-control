@@ -77,6 +77,8 @@ All tables are `STRICT`.
 | `supervisor_ideas` | Ideas, with status and dismiss reason |
 | `supervisor_messages` | Thread messages, per project and for the global thread |
 | `supervisor_message_actions` | What a message proposes (`ThreadAction` as JSON) |
+| `supervisor_suggestions` | The suggestions feed: one row per item, with its dismissal and snooze (`SuggestionStore`, `Sources/MCHost/Initiative/`) |
+| `supervisor_suggestion_mutes` | Mutes per kind and subject; an empty subject mutes the whole kind |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
 
@@ -142,6 +144,7 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 | 14 | `decision_questions` (`Store.questionsMigration`) |
 | 15 | `supervisor_proposal_starts` (`SupervisorStore.startsMigration`) |
 | 16 | `session_titles` (`Store.titlesMigration`) |
+| 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
 
 ### Why version 13 exists
 
