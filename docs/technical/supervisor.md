@@ -274,7 +274,7 @@ The other methods:
 - An interval that is not a positive, finite number is dropped.
 - `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.
 
-### Checks
+### Checks: packages
 
 Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the `kinds` it reports and an `interval`, and returns a `CheckResult`:
 
@@ -313,3 +313,20 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
 - **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
 - **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
 - **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.
+
+### Checks: macOS, disk and clean-up
+
+Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop (G5) runs the command, measures the disk or takes the housekeeping report, and hands the result in. Tests use fixtures and never run `softwareupdate`.
+
+- **macOS updates** (`MacOSUpdateCheck`). The command is `/usr/sbin/softwareupdate --list` (`executable`, `arguments`), with a 180 s timeout, every 24 h (`interval`). It only lists: Octopod never installs, downloads or runs anything with `sudo` (ruling R36). `parse(_:)` reads the `* Label:` line and the `Title: …, Version: …` line under it.
+  - Each update becomes one fact of kind `macOSUpdate`. Its subject is the label, its facts the version, and its action `openSoftwareUpdate`. The title is "<title> <version> is available"; the version is left out when the title already holds it.
+  - The label is the subject, and labels change with every build, so muting one update would not hold: the feed (G7) offers only the kind mute for `macOSUpdate`.
+  - A title or label holding "Security" or "Rapid" is `urgent`. The label is checked too, because a Rapid Security Response says so in its label (`macOS Security Response 26.1 (a)-…`) while its title may not; spec §17.1 names the title only. Another recommended update is `soon`; one that is not recommended is `info`. "The Studio restarts." is added when the tool says the update restarts the Mac.
+  - The output is untrusted. Runs of spaces are collapsed. A label or title must match `^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$`; a version must match `^[0-9A-Za-z][0-9A-Za-z ._()+-]{0,63}$`. An update that fails either pattern, or has no version, is dropped. So is a repeated label, and a title line with no label before it. Every other line is ignored, and reading stops once 20 updates are kept (`maxUpdates`). `parseCounting(_:)` also returns how many listed updates were dropped, for the service's log line; what follows the cap is not counted.
+- **Disk pressure** (`DiskPressureCheck.fact(free:total:threshold:)`). It runs every hour (`interval`) and takes the free and total bytes of the home folder's volume and the low-disk threshold.
+  - Under the threshold the fact is `soon`; under half of it, `urgent`. At or over the threshold, or with a threshold that is not positive, there is no fact.
+  - Its subject is `home` and its action `reviewCleanup`. The title and detail give whole decimal gigabytes, rounded down. Its facts are the urgency band alone (`"soon"` or `"urgent"`), so a dismissal returns only when things get materially worse: when the disk drops under half the threshold.
+- **Clean-up to review** (`CleanupReviewCheck.fact(needsReviewBytes:)`). After each housekeeping scan it takes the total of the leftovers housekeeping does not remove by itself.
+  - The result is one `info` fact with subject `leftovers` and action `reviewCleanup`, for example "2 GB of leftovers are worth a look".
+  - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
+  - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.
