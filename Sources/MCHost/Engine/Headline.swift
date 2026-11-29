@@ -20,6 +20,10 @@ public enum Headline {
     /// and changes nothing that runs; the other three are shown when they are set.
     static let bashMembers: Set<String> = ["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]
     static let backgroundNote = "· in background"
+    /// What separates a command from its notes.
+    static let noteGap = "  "
+    /// Milliseconds past this are shown as written, not as seconds.
+    static let maxExactSeconds = 9_007_199_254_740_992.0
     static let unsandboxedNote = "· sandbox disabled"
 
     /// The detail shown on a card and whether it was cut to `maxDetailBytes`.
@@ -67,14 +71,17 @@ public enum Headline {
         TextSanitizer.plain(project + " · " + toolName + " needs you", maxLength: maxLength)
     }
 
-    /// The Bash command, then one line for each member that changes how it runs (in the
-    /// background, a timeout, the sandbox off); for an edit tool "Path: <resolved target>" on
+    /// The Bash command with a suffix for each member that changes how it runs (in the
+    /// background, a timeout, the sandbox off), as in `npm test  · in background · timeout
+    /// 600 s`; for an edit tool "Path: <resolved target>" on
     /// its own line, then each other input field; otherwise the tool input as compact JSON.
     /// Cut to `maxDetailBytes`.
     public static func detail(toolName: String, input: JSONValue) -> Detail {
         let text: String
         if toolName == "Bash", let command = input["command"]?.stringValue {
-            text = ([command] + bashNotes(input)).joined(separator: "\n")
+            // On the command's own line: a card stays one line when its command is.
+            let notes = bashNotes(input)
+            text = notes.isEmpty ? command : command + noteGap + notes.joined(separator: " ")
         } else if let field = editTargets[toolName] {
             text = editDetail(input, pathField: field)
         } else {
@@ -84,7 +91,7 @@ public enum Headline {
         return Detail(text: cut, truncated: cut != text)
     }
 
-    /// One line per Bash member that changes how the command runs. `false` and absent are the
+    /// One note per Bash member that changes how the command runs. `false` and absent are the
     /// defaults and say nothing; any other value is shown, as written when it is not `true`.
     private static func bashNotes(_ input: JSONValue) -> [String] {
         var notes: [String] = []
@@ -92,12 +99,21 @@ public enum Headline {
             notes.append(background == .bool(true) ? backgroundNote : "· run_in_background: " + compactJSON(background))
         }
         if let timeout = input["timeout"], timeout != .null {
-            notes.append("· timeout " + compactJSON(timeout) + " ms")
+            notes.append("· timeout " + duration(timeout))
         }
         if let unsandboxed = set(input["dangerouslyDisableSandbox"]) {
             notes.append(unsandboxed == .bool(true) ? unsandboxedNote : "· dangerouslyDisableSandbox: " + compactJSON(unsandboxed))
         }
         return notes
+    }
+
+    /// A timeout in milliseconds as whole seconds when it is that (`600 s`), else as written
+    /// (`1500 ms`, and a value that is no number as its JSON).
+    private static func duration(_ timeout: JSONValue) -> String {
+        guard case .number(let milliseconds) = timeout, milliseconds.isFinite, abs(milliseconds) < maxExactSeconds,
+              milliseconds.truncatingRemainder(dividingBy: 1_000) == 0
+        else { return compactJSON(timeout) + " ms" }
+        return String(Int64(milliseconds / 1_000)) + " s"
     }
 
     /// A flag's value unless it is absent, null or `false`.

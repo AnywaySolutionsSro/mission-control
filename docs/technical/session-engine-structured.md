@@ -659,10 +659,11 @@ Details that matter:
   to run outside the sandbox (`Headline.disablesSandbox`, reason "asks to run outside the
   sandbox"), then Codex bypass, then the rules. Each of the first three is asked even when a
   rule would allow it.
-- **What a Bash card shows.** `Headline.detail` gives the command and then one line for each
-  member that changes how it runs: `· in background`, `· timeout <n> ms`, `· sandbox
-  disabled`. A value of the wrong kind is shown as written. The record an allow must match
-  holds those lines.
+- **What a Bash card shows.** `Headline.detail` gives the command and, after two spaces on
+  the same line, a note for each member that changes how it runs: `· in background`,
+  `· timeout 600 s` (whole seconds; otherwise `· timeout 1500 ms`), `· sandbox disabled`. So
+  a one-line command stays a one-line card. A value of the wrong kind is shown as written.
+  The record an allow must match holds those notes.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only

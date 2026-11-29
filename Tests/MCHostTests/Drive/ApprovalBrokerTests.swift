@@ -101,18 +101,25 @@ struct ApprovalBrokerTests {
     @Test func whatChangesHowACommandRunsIsOnTheCard() {
         defer { box.remove() }
         let push = "git push --force"
-        #expect(box.asked(bash(["run_in_background": true], command: push))?.detail == "git push --force\n· in background")
-        #expect(box.asked(bash(["timeout": 600_000], command: push))?.detail == "git push --force\n· timeout 600000 ms")
-        #expect(box.asked(bash(["dangerouslyDisableSandbox": true], command: push))?.detail == "git push --force\n· sandbox disabled")
+        #expect(box.asked(bash(["run_in_background": true], command: push))?.detail == "git push --force  · in background")
+        #expect(box.asked(bash(["timeout": 600_000], command: push))?.detail == "git push --force  · timeout 600 s")
+        #expect(box.asked(bash(["dangerouslyDisableSandbox": true], command: push))?.detail == "git push --force  · sandbox disabled")
+        // The card stays one line when the command is; a command of several lines keeps them.
+        #expect(box.asked(bash(["run_in_background": true, "timeout": 600_000], command: "npm test && git push"))?.detail
+            == "npm test && git push  · in background · timeout 600 s")
+        #expect(box.asked(bash(["timeout": 1_000], command: "git push\nrm x"))?.detail == "git push\nrm x  · timeout 1 s")
+        for (timeout, shown) in [(JSONValue.number(0), "0 s"), (1_500, "1500 ms"), (-2_000, "-2 s"), (1e300, "1e+300 ms")] {
+            #expect(box.asked(bash(["timeout": timeout], command: push))?.detail == "git push --force  · timeout " + shown)
+        }
         let all = box.asked(bash(
             ["run_in_background": true, "timeout": 1_500.5, "dangerouslyDisableSandbox": true, "description": "Push"], command: push))
-        #expect(all?.detail == "git push --force\n· in background\n· timeout 1500.5 ms\n· sandbox disabled")
+        #expect(all?.detail == "git push --force  · in background · timeout 1500.5 ms · sandbox disabled")
         #expect(all?.denyOnly == false)
         // The defaults say nothing; a value of the wrong kind is shown as written.
         let quiet = box.asked(bash(["run_in_background": false, "dangerouslyDisableSandbox": false, "timeout": .null], command: push))
         #expect(quiet?.detail == push)
         let odd = box.asked(bash(["run_in_background": "yes", "timeout": "soon", "dangerouslyDisableSandbox": 1], command: push))
-        #expect(odd?.detail == "git push --force\n· run_in_background: \"yes\"\n· timeout \"soon\" ms\n· dangerouslyDisableSandbox: 1")
+        #expect(odd?.detail == "git push --force  · run_in_background: \"yes\" · timeout \"soon\" ms · dangerouslyDisableSandbox: 1")
     }
 
     @Test func aBashMemberTheCardDoesNotShowIsDenyOnlyEvenWhenARuleWouldAllow() throws {
@@ -142,7 +149,7 @@ struct ApprovalBrokerTests {
             let draft = box.asked(bash(["dangerouslyDisableSandbox": flag]), cwd: box.root, offersSessionScope: true)
             #expect(draft?.ruleReason == ApprovalBroker.sandboxReason, "\(flag)")
             #expect(draft?.denyOnly == false)
-            #expect(draft?.detail.hasPrefix("git status\n· ") == true)
+            #expect(draft?.detail.hasPrefix("git status  · ") == true)
         }
         #expect(box.dispose(bash(["dangerouslyDisableSandbox": false]), cwd: box.root) == .answer(BrokerFixtures.once, rule: "git status"))
         // The phone's allow and "for this session" never apply to it (the driver marks it).

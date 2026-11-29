@@ -53,7 +53,7 @@ struct ClaudeSessionApprovalTests {
         let input = #"{"command":"make","timeout":600000,"run_in_background":true,"dangerouslyDisableSandbox":true}"#
         let (session, transport, request) = try await asking([H.canUseTool("f1", input: input)])
         #expect(request.alwaysEscalate && request.readable)
-        #expect(ApprovalBroker.shown(request).detail == "make\n· in background\n· timeout 600000 ms\n· sandbox disabled")
+        #expect(ApprovalBroker.shown(request).detail == "make  · in background · timeout 600 s · sandbox disabled")
         try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
         #expect(transport.written.last?["response"]?["response"]?["updatedInput"]
             == ["command": "make", "timeout": 600_000, "run_in_background": true, "dangerouslyDisableSandbox": true])
