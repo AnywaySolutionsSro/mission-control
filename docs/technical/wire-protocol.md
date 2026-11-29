@@ -116,6 +116,7 @@ How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppM
 | `setSessionModel`, `restartSession`, `listConversations`, `beginLogin`, `submitLoginCode` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
 | `sendSupervisorMessage` | `SupervisorPanelStore.noteError` | The global supervisor panel stops waiting |
 | none, code `failed`, with a `path` (a project's supervisor run) | `ProjectPageStore.noteRunFailure` | That project's page shows "Last run failed: …" beside Ideas until its next run |
+| `addSupervisorNote` | `ProjectPageStore.noteSaveFailed(path:)` | The page lets that project's notes be sent again (Save is no longer "Saving…") |
 | `addProjectSource`, `removeProjectSource` | `ProjectSourcesModel.noteFailure(path:removal:_:)` | Only the add or removal in flight for that same path takes it; a failed source removal puts back only its own source |
 | `fetchProjectLogo` | `ProjectLogos.noteFailure(of:)` | The named fetch's place is freed; `notFound` raises no toast |
 
@@ -309,7 +310,7 @@ An older or newer peer:
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
-`ClientMessage.addSupervisorNote(projectPath:text:)` saves a note for a listed project and `deleteSupervisorNote(projectPath:id:)` deletes one. The host answers nothing on success and pushes `projectState` to every client on the project page; otherwise it answers one error ("unknown project", "a note is at most 500 bytes", "empty note", "that note is already saved", "this project already has 20 notes", "unknown note", "store failure"). A host that predates them answers "unsupported message" (`LineCodec.decodeKnown`). See [supervisor.md](supervisor.md#notes-on-the-wire-and-on-the-page).
+`ClientMessage.addSupervisorNote(projectPath:text:)` saves a note for a listed project and `deleteSupervisorNote(projectPath:id:)` deletes one. The host answers nothing on success and pushes `projectState` to every client on the project page; otherwise it answers one error ("unknown project", "a note is at most 500 bytes", "empty note", "that looks like a secret", "that note is already saved", "this project already has 20 notes", "unknown note", "store failure"). A host that predates them answers "unsupported message" (`LineCodec.decodeKnown`). See [supervisor.md](supervisor.md#notes-on-the-wire-and-on-the-page).
 
 `ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason`, `scope` and `confirmedAt`, which no host sends yet: the page still reads notes without them), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 

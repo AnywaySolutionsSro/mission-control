@@ -74,10 +74,10 @@ Notes are short facts about the project that the supervisor should always keep i
 
 ![Notes and proposed notes](../../Tests/MCUITests/__Snapshots__/ProjectNotesTests/theNotesListAndTheCards.project-notes-light.png)
 
-- **Add a note.** Type it in **Add a note…** at the top of the right column, then press **Add** or Return. The note shows in the list once the Studio has saved it.
-- **Save a proposed note.** When you ask the supervisor in the Thread to remember something, it answers with a **Proposed note** card. Nothing is saved until you press **Save note**. A long note opens with **Show all** first. Once the note is saved, the card shows **Saved**.
+- **Add a note.** Type it in **Add a note…** at the top of the right column, then press **Add** or Return. The field empties as soon as the note is sent; the note shows in the list once the Studio has saved it. If the Studio refuses it, a message says why and the typed text is not kept.
+- **Save a proposed note.** When you ask the supervisor in the Thread to remember something, it answers with a **Proposed note** card. Nothing is saved until you press **Save note**. A long note opens with **Show all** first. While the Studio saves it, the card shows **Saving…**; once the note is saved, **Saved**.
 - **Delete a note** with its trash button. It leaves the list once the Studio has deleted it.
-- **Limits.** A project keeps at most 20 notes, of at most 500 bytes each. The list shows how many it has ("3 of 20"). With 20 notes, the field and the cards say "20 notes is the limit": delete one first. A note that is already saved, ignoring case and spacing, can't be saved twice.
+- **Limits.** A project keeps at most 20 notes, of at most 500 bytes each. The list shows how many it has ("3 of 20"). With 20 notes, the field and the cards say "20 notes is the limit": delete one first. A note that is already saved, ignoring case and spacing, can't be saved twice. A note that looks like a password, token or key is refused: "that looks like a secret".
 - **Where they live.** Notes stay on the Studio, in Octopod's own store. The laptop shows the Studio's notes and can add and delete them; nothing is kept on the laptop. Notes are sent to the supervisor's API with each run of the project, so never put a secret in one.
 - A note is one line: line breaks become spaces.
 - A **Proposed note** marked **Global** is meant for every project. This version shows it but can't save it.
@@ -187,7 +187,7 @@ Newer supervisors can propose more kinds of cards. In this version they show wha
 
 The supervisor panel shows the session and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
 
-![Cards](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
+![A proposed note with Save note, the session control cards, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
 ### The start picker
 

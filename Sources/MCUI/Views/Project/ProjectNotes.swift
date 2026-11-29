@@ -37,7 +37,7 @@ struct ProjectNotes: View {
 
     /// "3 of 20".
     static func count(_ page: ProjectPageStore) -> String {
-        "\(page.notes.count) of \(SupervisorNoteLimits.maxNotes)"
+        "\(page.noteCount) of \(SupervisorNoteLimits.maxNotes)"
     }
 }
 
@@ -76,7 +76,7 @@ struct NoteField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if page.notes.count >= SupervisorNoteLimits.maxNotes {
+        if page.noteCount >= SupervisorNoteLimits.maxNotes {
             Chip(text: NoteSaveBlock.full.label, tone: .neutral, symbol: nil)
         } else {
             HStack(spacing: Metrics.sm) {

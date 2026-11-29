@@ -23,6 +23,8 @@ public struct ProjectNoteModel: Equatable, Sendable, Identifiable {
 
 /// Why a note can't be saved on this page now.
 public enum NoteSaveBlock: Equatable, Sendable {
+    /// This page sent the same note and the host has not answered yet.
+    case saving
     /// The same note is saved already.
     case saved
     /// The project has `SupervisorNoteLimits.maxNotes` notes.
@@ -31,6 +33,7 @@ public enum NoteSaveBlock: Equatable, Sendable {
     /// What a card or the notes list says instead of its Save.
     public var label: String {
         switch self {
+        case .saving: "Saving…"
         case .saved: "Saved"
         case .full: "\(SupervisorNoteLimits.maxNotes) notes is the limit"
         }
@@ -38,13 +41,17 @@ public enum NoteSaveBlock: Equatable, Sendable {
 }
 
 extension ProjectPageStore {
-    /// Why `text` can't be saved now, by the notes the host last sent; nil when it can.
+    /// Why `text` can't be saved now, by the notes the host last sent and those this page is
+    /// saving; nil when it can.
     public func noteBlock(_ text: String) -> NoteSaveBlock? {
         let key = ProjectNoteModel.key(text)
         if notes.contains(where: { ProjectNoteModel.key($0.text) == key }) {
             return .saved
         }
-        return notes.count >= SupervisorNoteLimits.maxNotes ? .full : nil
+        if savingNotes.contains(key) {
+            return .saving
+        }
+        return noteCount >= SupervisorNoteLimits.maxNotes ? .full : nil
     }
 
     func noteProposal(_ messageId: UUID) -> NoteProposalModel? {
@@ -62,6 +69,7 @@ extension AppModel {
     /// limit changed, or one the page says is saved already or does not fit.
     public func saveProposedNote(messageId: UUID) {
         guard let page = projectPage, let proposal = page.noteProposal(messageId), canSaveNote(proposal, on: page) else { return }
+        page.markSaving(proposal.text)
         onSend(.addSupervisorNote(projectPath: page.projectPath, text: proposal.text))
     }
 
@@ -75,6 +83,7 @@ extension AppModel {
     public func addNote(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let page = projectPage, canAddNote(trimmed, on: page) else { return }
+        page.markSaving(trimmed)
         onSend(.addSupervisorNote(projectPath: page.projectPath, text: trimmed))
     }
 

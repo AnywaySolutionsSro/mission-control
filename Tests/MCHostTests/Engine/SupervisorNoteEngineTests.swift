@@ -16,7 +16,7 @@ import Testing
             let project = ProjectInfo(name: "demo", path: harness.projectPath)
             let supervisor = SupervisorService(
                 store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
-                projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(),
+                projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
                 clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
             self.harness = harness
             self.supervisor = supervisor
@@ -24,7 +24,8 @@ import Testing
                 store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-                clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
+                clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, git: .none(hostRoot: harness.paths.root),
+                review: ChangeReview.none)
         }
 
         var path: String { harness.projectPath }
@@ -79,6 +80,48 @@ import Testing
         let exact = String(repeating: "x", count: SupervisorNoteLimits.maxBytes)
         #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: exact)) == [])
         #expect(await rig.supervisor.notes(projectPath: rig.path).map(\.text) == [exact])
+    }
+
+    /// A note that looks like a credential never reaches the store, whether it comes from the
+    /// list's field (typed or pasted) or a card, or from a laptop.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "ghp_" + String(repeating: "a1B2", count: 9), "GITHUB_TOKEN=abc123def456", "deploy with OPENAI_API_KEY=x",
+    ])
+    func aSecretIsRefusedWhoeverSendsIt(_ text: String) async throws {
+        let rig = try Rig()
+        defer { rig.harness.cleanup() }
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: nil))
+        for client in [nil, laptop] {
+            #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: text), client: client)
+                == [.error("that looks like a secret")])
+        }
+        #expect(await rig.supervisor.notes(projectPath: rig.path).isEmpty)
+        // Prose about a token is not a secret.
+        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: "The bearer token lives in the keychain"))
+            == [])
+    }
+
+    @Test func memoryFailuresReadAsWhatTheyAre() {
+        #expect(SupervisorService.message(for: SupervisorNotesStore.MemoryFailure.secret) == "that looks like a secret")
+        #expect(SupervisorService.message(for: SupervisorNotesStore.MemoryFailure.needsReason) == "a decision needs its reason")
+        #expect(SupervisorService.message(for: SupervisorNotesStore.MemoryFailure.unknownNote) == "unknown note")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSavedNoteIsAProjectFact() async throws {
+        let rig = try Rig()
+        defer { rig.harness.cleanup() }
+        #expect(await rig.engine.handle(.addSupervisorNote(projectPath: rig.path, text: "We release on Fridays")) == [])
+        let note = try #require(try SupervisorNotesStore(store: rig.harness.store).memory(projectPath: rig.path).first)
+        #expect(note.kind == .fact && note.scope == .project && note.reason == nil)
+    }
+
+    @Test func theirErrorsNameTheProject() {
+        let id = UUID()
+        #expect(ClientMessage.addSupervisorNote(projectPath: "/p", text: "x").errorSubject
+            == HostErrorSubject(request: RequestName.addSupervisorNote, path: "/p"))
+        #expect(ClientMessage.deleteSupervisorNote(projectPath: "/p", id: id).errorSubject
+            == HostErrorSubject(request: "deleteSupervisorNote", path: "/p", itemId: id.uuidString))
     }
 
     @Test(.timeLimit(.minutes(1))) func withoutASupervisorBothSayNotAvailable() async throws {

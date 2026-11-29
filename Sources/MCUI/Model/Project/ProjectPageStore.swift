@@ -29,7 +29,13 @@ public final class ProjectPageStore {
     public private(set) var runFailure: String?
     public private(set) var budget: BudgetPillModel?
     /// The notes the user saved for the project, oldest first, as the host last sent them.
+    /// One that is empty once cleaned is not listed, but still counts (`noteCount`).
     public private(set) var notes: [ProjectNoteModel] = []
+    /// How many notes the host sent for the project (at most 20): what its limit counts.
+    public private(set) var noteCount = 0
+    /// Notes sent from this page (`ProjectNoteModel.key`) and not yet answered: the host's
+    /// next state, or its error for `addSupervisorNote`, clears them.
+    public private(set) var savingNotes: Set<String> = []
 
     /// The thread composer's text.
     public var draft = ""
@@ -113,8 +119,10 @@ public final class ProjectPageStore {
         ideas = visible(listed.map(IdeaCardModel.init))
         thread = Array(state.thread.filter { $0.projectPath == projectPath }.map(ThreadBubbleModel.init).suffix(Self.threadLimit))
         busy = state.busy
-        notes = Array(state.notes.filter { $0.projectPath == projectPath }.prefix(SupervisorNoteLimits.maxNotes)
-            .compactMap(ProjectNoteModel.init))
+        let stored = state.notes.filter { $0.projectPath == projectPath }.prefix(SupervisorNoteLimits.maxNotes)
+        noteCount = stored.count
+        notes = stored.compactMap(ProjectNoteModel.init)
+        savingNotes = []
         if busy {
             runFailure = nil
         }
@@ -125,6 +133,17 @@ public final class ProjectPageStore {
     func noteRunFailure(path: String, _ message: String) {
         guard path == projectPath else { return }
         runFailure = CardText.plain(message, maxLength: AppModel.Limits.toast)
+    }
+
+    /// A note this page just sent: blocked until the host answers.
+    func markSaving(_ text: String) {
+        savingNotes.insert(ProjectNoteModel.key(text))
+    }
+
+    /// The host refused a note for this project (`addSupervisorNote`'s error): it may be sent again.
+    func noteSaveFailed(path: String?) {
+        guard path == nil || path == projectPath else { return }
+        savingNotes = []
     }
 
     func apply(_ idea: SupervisorIdea) {

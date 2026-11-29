@@ -8,7 +8,7 @@ import Testing
 /// S8: the project's notes. A "Proposed note" card and the page's notes list send the same
 /// request; deleting asks the host; the list shows only what the host's state holds.
 @MainActor
-struct ProjectNotesTests {
+@Suite(.timeLimit(.minutes(15))) struct ProjectNotesTests {
     typealias F = ProjectFixtures
 
     static func note(_ n: Int, _ text: String, project: String = F.path) -> SupervisorNote {
@@ -43,8 +43,11 @@ struct ProjectNotesTests {
     }
 
     @Test func theCardAndTheListSendTheSameRequest() {
-        let id = propose(1, .saveNote(projectPath: F.path, text: "We release on Fridays", kind: .fact, scope: .project))
-        model.saveProposedNote(messageId: id)
+        let message = LogoFixtures.proposal(1, .saveNote(projectPath: F.path, text: "We release on Fridays", kind: .fact, scope: .project))
+        show(notes: [], thread: [message])
+        model.saveProposedNote(messageId: message.id)
+        // The host answered (here: a state without it), so the same note may be sent again.
+        show(notes: [], thread: [message])
         model.addNote("We release on Fridays")
         #expect(sent.all == [
             .addSupervisorNote(projectPath: F.path, text: "We release on Fridays"),
@@ -120,7 +123,10 @@ struct ProjectNotesTests {
         #expect(page.notes.first?.text == "Mine")
         #expect(page.notes.count == SupervisorNoteLimits.maxNotes - 1)
         #expect(!page.notes.contains { $0.text == "Theirs" })
-        #expect(ProjectNotes.count(page) == "19 of 20")
+        // The note that is empty once cleaned is not listed, but counts as the host counts it.
+        #expect(page.noteCount == SupervisorNoteLimits.maxNotes)
+        #expect(ProjectNotes.count(page) == "20 of 20")
+        #expect(page.noteBlock("Something new") == .full)
     }
 
     @Test func theCardsAndFieldsButtonsSendOnlyWhatTheyShow() throws {
@@ -145,7 +151,46 @@ struct ProjectNotesTests {
         // The live card is gone: Save sends nothing.
         model.apply(.projectState(F.state(ideas: [], thread: [])))
         card.save()
-        #expect(sent.all.allSatisfy { if case .addSupervisorNote = $0 { true } else { false } })
+        // The card's save, then the field's (its text was empty: nothing), then the delete of a
+        // note the page does not list (nothing).
+        #expect(sent.all == [.addSupervisorNote(projectPath: F.path, text: "Fridays only")])
+    }
+
+    @Test func aDoubleClickSendsOnceUntilTheHostAnswers() throws {
+        let id = propose(8, .saveNote(projectPath: F.path, text: "Fridays only"))
+        let page = try #require(model.projectPage)
+        model.saveProposedNote(messageId: id)
+        model.saveProposedNote(messageId: id)
+        model.addNote("fridays  ONLY")
+        #expect(sent.all.count == 1)
+        #expect(page.noteBlock("Fridays only") == .saving)
+        #expect(NoteSaveBlock.saving.label == "Saving…")
+        // Another project's error leaves it waiting; this project's lets it be sent again.
+        model.apply(.failure(HostError(.failed, message: "x", subject: HostErrorSubject(
+            request: RequestName.addSupervisorNote, path: F.other))))
+        #expect(page.noteBlock("Fridays only") == .saving)
+        model.apply(.failure(HostError(.failed, message: "that looks like a secret", subject: HostErrorSubject(
+            request: RequestName.addSupervisorNote, path: F.path))))
+        #expect(page.noteBlock("Fridays only") == nil)
+        model.addNote("Fridays only")
+        // An older host's error, and the host's next state, end the wait too.
+        model.apply(.error("that looks like a secret"))
+        #expect(page.noteBlock("Fridays only") == nil)
+        model.addNote("Fridays only")
+        model.apply(.projectState(F.state(ideas: [], thread: [])))
+        #expect(page.noteBlock("Fridays only") == nil)
+        #expect(sent.all.count == 3)
+    }
+
+    @Test func theNoteFieldHoldsTheKeyboardFromShortcuts() throws {
+        let page = try #require(model.projectPage)
+        model.setEditing(.noteText, true)
+        #expect(model.isTextInputFocused && !model.rootTakesKeyboard)
+        #expect(!model.handle(KeyInput(key: "r", modifiers: [])))
+        #expect(page.composerFocusToken == 0)
+        model.setEditing(.noteText, false)
+        #expect(model.handle(KeyInput(key: "r", modifiers: [])))
+        #expect(page.composerFocusToken == 1)
     }
 
     @Test func aCardWithoutAPageSavesNothing() throws {
@@ -160,7 +205,7 @@ struct ProjectNotesTests {
 
 /// The notes list above the ideas, and the card's three endings.
 @MainActor
-@Suite(.serialized, .snapshots(record: .missing))
+@Suite(.serialized, .snapshots(record: .missing), .timeLimit(.minutes(15)))
 struct ProjectNotesSnapshotTests {
     typealias F = ProjectFixtures
 
