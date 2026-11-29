@@ -69,14 +69,27 @@ struct LeftoverScanner: Sendable {
     let sessionsKnown: Bool
     /// The kinds of app cache looked for (`OwnedCaches.table`; replaced in tests).
     let cacheKinds: [OwnedCaches.Kind]
+    /// How long a project's checkout is quiet before its build folders are automatic, and how
+    /// old a scratchpad is before it is (`HousekeepingConfig`).
+    let buildFolderDays: Int
+    let scratchpadDays: Int
+    /// The real paths of the checkouts where Octopod ran a session lately (`SessionCheckouts`),
+    /// and the folders the user listed: only there is a project's build folder automatic.
+    let workedOn: Set<String>
+    let buildFolderProjects: [String]
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
     init(
         git: GitRunner, scope: DiskScope, liveDirectories: [String], now: Date, deadline: Date,
         appWorktrees: Set<String> = [], excluded: [String] = [], openWorktrees: Set<String> = [],
-        liveSessionIds: Set<String>? = nil, sessionsKnown: Bool = true, cacheKinds: [OwnedCaches.Kind] = OwnedCaches.table
+        liveSessionIds: Set<String>? = nil, sessionsKnown: Bool = true, cacheKinds: [OwnedCaches.Kind] = OwnedCaches.table,
+        buildFolderDays: Int = 7, scratchpadDays: Int = 7, workedOn: Set<String> = [], buildFolderProjects: [String] = []
     ) {
+        self.buildFolderDays = buildFolderDays
+        self.scratchpadDays = scratchpadDays
+        self.workedOn = workedOn
+        self.buildFolderProjects = buildFolderProjects
         self.sessionsKnown = sessionsKnown
         self.cacheKinds = cacheKinds
         self.git = git
@@ -241,7 +254,7 @@ struct LeftoverScanner: Sendable {
             let ignored = (try? await git.git(["check-ignore", "-q", name], in: root))?.status == 0
             let classed = CleanupClass.buildFolder(
                 inAppWorktree: isAppWorktree(root), ignoredByGit: ignored, isLive: false, inScope: outside == nil,
-                quiet: quietTime(of: root))
+                quiet: quietTime(of: root), days: buildFolderDays, isWorkedOn: isWorkedOn(root))
             found.append(Leftover.found(self.leftover(.buildFolder, path, classed, outside: outside), project: project))
         }
         return found
@@ -287,8 +300,9 @@ struct LeftoverScanner: Sendable {
     /// then is the folder walked for its age.
     private func scratchpad(_ path: String, isLive: Bool, isKnown: Bool) -> (CleanupClass, note: String) {
         let age = Self.age(of: path, at: now, until: deadline)
-        let classed = CleanupClass.scratchpad(projectIsLive: isLive, projectIsKnown: isKnown, age: age ?? 0, ownedByUser: true)
-        return age == nil && classed.note == CleanupClass.recentScratchNote ? (classed.0, note: Self.unreadNote) : classed
+        let classed = CleanupClass.scratchpad(
+            projectIsLive: isLive, projectIsKnown: isKnown, age: age ?? 0, ownedByUser: true, days: scratchpadDays)
+        return age == nil && classed.note == CleanupClass.recentScratchNote(days: scratchpadDays) ? (classed.0, note: Self.unreadNote) : classed
     }
 
     /// The longest name Claude Code gives a scratch folder before it cuts it and adds a hash.
@@ -367,6 +381,12 @@ struct LeftoverScanner: Sendable {
     /// name cut for length starts), or to anything under it, counts.
     func isExcluded(scratchProject name: String) -> Bool {
         excluded.contains { $0 == "/" || Self.names(name, $0) || name.hasPrefix(Self.escaped($0) + "-") }
+    }
+
+    /// Octopod ran a session in this checkout lately, or the user listed it.
+    func isWorkedOn(_ checkout: String) -> Bool {
+        let real = DiskScope.canonical(checkout)
+        return workedOn.contains(real) || HousekeepingRows.covers(buildFolderProjects, real)
     }
 
     /// How long neither the folder nor anything directly in it has changed; 0 when it cannot be read.
