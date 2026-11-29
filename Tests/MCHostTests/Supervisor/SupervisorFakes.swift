@@ -368,7 +368,9 @@ extension SupervisorTools {
         -> (text: String, isError: Bool)
     {
         let context = ToolContext(kind: .chat, files: files, allowsProposals: true)
-        switch await registry.call(name, input: input, context: context, remaining: &remaining) {
+        var allowance = RunAllowance(bytes: remaining)
+        defer { remaining = allowance.bytes }
+        switch await registry.call(name, input: input, context: context, allowance: &allowance) {
         case .text(let text): return (text, false)
         case .refused(let reason): return (reason, true)
         case .proposal: return ("proposal", false)

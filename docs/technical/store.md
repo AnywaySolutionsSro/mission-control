@@ -81,6 +81,7 @@ All tables are `STRICT`.
 | `supervisor_suggestion_mutes` | Mutes per kind and subject; an empty subject mutes the whole kind |
 | `supervisor_message_contexts` | The context a global-thread message was sent with |
 | `supervisor_proposal_starts` | Sessions started from proposals, and dismissed proposals |
+| `supervisor_notes` | The notes the user saved per project (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes) |
 
 See [supervisor.md](supervisor.md).
 

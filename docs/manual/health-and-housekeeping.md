@@ -44,7 +44,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 1. Press **Clean up safe items…**. It shows exactly what would be removed.
 2. Press **Remove N items (SIZE)**, or **Cancel**.
 
-Worktrees are removed through git, which refuses one with unsaved work. Folders go to the Trash. The Studio checks every item again first. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
+Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again first. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
 
 The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It runs only when you confirm it.
 
@@ -68,7 +68,7 @@ The card also shows whether Octopod opens at login.
 
 Each item shows OK, WARNING or UNKNOWN. An item that isn't OK has a command to fix it, with **Copy**; **All power settings at once** combines the power settings. The check changes nothing.
 
-FileVault reads OK only when it is off, because with FileVault on the Studio waits at an unlock screen after a restart and the host can't start until someone unlocks it. Decide for yourself: FileVault protects the Studio's disk if the Mac is stolen.
+FileVault reads OK only when it is off. This is on purpose: with FileVault on, the Studio waits at an unlock screen after a restart, automatic login is not available, and the host can't start until someone unlocks it. Both FileVault details name the trade-off: FileVault protects the Studio's disk if the Mac is stolen. Decide for yourself; a WARNING here is not a fault.
 
 ![Readiness checklist](../../Tests/MCUITests/__Snapshots__/RecoveryUITests/readinessChecklist.readiness-checklist-light.png)
 

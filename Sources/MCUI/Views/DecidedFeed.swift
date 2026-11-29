@@ -1,7 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// "Decided for you": what rules and other clients decided, newest first, with why.
+/// "Decided for you": what rules decided and what expired, newest first, with why. The
+/// user's own decisions (in the app or from the phone) are not listed.
 struct DecidedFeed: View {
     @Bindable var model: AppModel
 

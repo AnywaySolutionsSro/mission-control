@@ -1,3 +1,4 @@
+import MCProtocol
 import SwiftUI
 
 /// The conversation: a lazily built column of rows, anchored at the bottom, that follows
@@ -20,10 +21,9 @@ struct ConversationList: View {
     /// centre; nil follows the tail again.
     var cursorId: String?
     /// Messages sent but not yet in the conversation, drawn below its rows.
-    var queued: [QueuedBubbleModel] = []
-    /// A queued bubble's "Send now"; nil hides it (not a working Claude session).
-    var onSendNow: (() -> Void)?
-    var onOpenTerminal: () -> Void = {}
+    var pending: [PendingChip] = []
+    /// A pending message's "Take back" and "Send again"; nil hides them (read-only).
+    var pendingActions: PendingInputActions?
     /// Attachments this client sent, by host path: shown as thumbnails in the user's bubbles.
     var attachments: [String: ComposerAttachment] = [:]
     /// Which tool strips are open; a strip's line asks `onToggleStrip` to open or fold it.
@@ -42,9 +42,8 @@ struct ConversationList: View {
                     showEarlier
                 }
                 ForEach(rows, content: markedRow)
-                ForEach(queued) { message in
-                    QueuedBubble(
-                        message: message, agentName: agentName, onSendNow: onSendNow, onOpenTerminal: onOpenTerminal)
+                ForEach(pending) { chip in
+                    PendingInputBubble(chip: chip, agentName: agentName, actions: pendingActions)
                 }
             }
             .scrollTargetLayout()
@@ -57,11 +56,12 @@ struct ConversationList: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        // Only while following: a reading user's line never moves as a row below grows.
+        .defaultScrollAnchor(follow.isFollowing ? .bottom : nil, for: .sizeChanges)
         .onScrollPhaseChange(phaseChanged)
         .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
-        .onChange(of: queued.map(\.id), followTail)
+        .onChange(of: pending.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
@@ -169,12 +169,14 @@ struct TimelineRowView: View {
             }
         case .tools(let id, let calls):
             if let call = calls.first, let question = call.question {
-                QuestionExchangeView(call: call, question: question)
+                QuestionExchangeView(call: call, question: question, agentName: agentName)
             } else {
                 ToolStepsView(
                     calls: calls, isExpanded: expansion.isExpanded(id),
                     highlightsFailures: !expansion.expandsByDefault, onToggle: toggle)
             }
+        case .notice(_, let at, let text):
+            NoticeRow(text: text, at: at)
         }
     }
 
@@ -183,3 +185,4 @@ struct TimelineRowView: View {
         onToggleStrip?(row.id)
     }
 }
+

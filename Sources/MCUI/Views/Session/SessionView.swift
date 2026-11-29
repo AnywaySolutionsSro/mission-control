@@ -103,7 +103,8 @@ struct SessionView: View {
             text: draft,
             isFocused: $model.isComposerFocused,
             agent: session.agent,
-            permissionMode: session.permissionMode,
+            // A switch in flight shows at once (`AppModel+Modes`).
+            permissionMode: model.chipMode(for: session),
             // Hidden until the agent's status line has reported them.
             modelName: session.modelName,
             contextUsed: session.contextUsed,
@@ -112,9 +113,23 @@ struct SessionView: View {
             menus: menus,
             attachments: model.attachments.attachments(for: session.id),
             attachmentActions: AttachmentActions(add: addAttachments, remove: removeAttachment),
-            onSendNow: model.sendComposerNow,
+            onCycleMode: cycleMode,
+            bypassConfirmation: bypassConfirmation,
             onSend: model.sendComposer
         )
+    }
+
+    /// ⇧⇥ and the mode chip, while the session's catalog has modes to cycle.
+    var cycleMode: (() -> Void)? {
+        guard model.canCycleMode(sessionId: session.id) else { return nil }
+        let (model, id) = (model, session.id)
+        return { model.cycleMode(sessionId: id) }
+    }
+
+    /// "Allow everything?" while this session's switch to it waits for a yes.
+    var bypassConfirmation: BypassConfirmation? {
+        guard model.pendingBypassConfirmation == session.id else { return nil }
+        return BypassConfirmation(confirm: model.confirmBypass, cancel: model.cancelBypass)
     }
 
     /// This session's draft, bound to the session rather than to the selection: a late
@@ -136,17 +151,19 @@ struct SessionView: View {
 
     /// The chips' menus, once the host reports what the session can change.
     var menus: ComposerMenus? {
-        let lifecycle = model.lifecycle(for: session)
-        guard lifecycle.isKnown else { return nil }
+        let choices = model.menuChoices(for: session)
+        guard choices.lifecycle.isKnown else { return nil }
         return ComposerMenus(
-            lifecycle: lifecycle,
+            lifecycle: choices.lifecycle,
             open: model.composerMenu,
             actions: ComposerMenuActions(
                 toggle: model.toggleComposerMenu,
                 chooseModel: model.chooseSessionModel,
                 chooseEffort: model.chooseSessionEffort,
                 restart: restart,
-                signIn: signIn))
+                signIn: signIn),
+            modelsFromCatalog: choices.modelsFromCatalog,
+            effortsFromCatalog: choices.effortsFromCatalog)
     }
 
     func signIn() {
@@ -232,7 +249,7 @@ struct ConversationBody: View {
     let store: TimelineStore?
 
     var body: some View {
-        switch ConversationPhase.of(store, hasQueued: !model.queuedMessages.messages(for: session.id).isEmpty) {
+        switch ConversationPhase.of(store, hasQueued: !model.pendingInputs(for: session.id).isEmpty) {
         case .rows:
             if let store {
                 list(store)
@@ -264,9 +281,8 @@ struct ConversationBody: View {
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
-            queued: model.queuedBubbles(for: session.id),
-            onSendNow: sendNow,
-            onOpenTerminal: model.openTerminalPane,
+            pending: model.pendingChips(for: session.id),
+            pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),
             onToggleStrip: toggleStrip,
@@ -287,14 +303,13 @@ struct ConversationBody: View {
         model.conversationJumpedToLatest(in: session.id)
     }
 
-    /// The queued bubbles' "Send now", while it can act (`AppModel.canSendNow`).
-    var sendNow: (() -> Void)? {
-        guard model.canSendNow(session.id) else { return nil }
-        return sendQueuedNow
+    /// A pending message's buttons act on this session's message.
+    func takeBack(_ id: UUID) {
+        model.cancelSent(id, sessionId: session.id)
     }
 
-    func sendQueuedNow() {
-        model.sendQueuedNow(sessionId: session.id)
+    func sendAgain(_ id: UUID) {
+        model.sendAgain(id, sessionId: session.id)
     }
 }
 

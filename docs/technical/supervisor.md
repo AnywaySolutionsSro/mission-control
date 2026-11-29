@@ -3,7 +3,7 @@
 The supervisor writes project summaries, proposes ideas and answers in discussion threads. It calls the Anthropic Messages API with its own API key, under a monthly budget. It reads and proposes. It never edits a file, runs a command, starts a session or sends text to one.
 
 - Host code: `Sources/MCHost/Supervisor/`.
-- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
+- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorActions.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
 - Client code: `Sources/MCUI/Model/Supervisor/`, `Sources/MCUI/Model/Project/`, `Sources/MCUI/Views/Supervisor/`, `Sources/MCUI/Views/Project/`.
 
 Work sessions never use the API key. They run on the user's agent subscriptions.
@@ -16,8 +16,11 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `SupervisorAgent` | `SupervisorAgent.swift` | The model loop: a request, the tools it asks for, and again |
 | `AnthropicClient` | `AnthropicClient.swift` | `POST https://api.anthropic.com/v1/messages`, the key in `x-api-key` only |
 | `SupervisorStore` | `SupervisorStore.swift`, `+Global`, `+Starts` | Ledger, summaries, ideas, messages. See [store.md](store.md) |
+| `SupervisorNotesStore` | `SupervisorNotesStore.swift`, `SupervisorService+Notes.swift` | The notes the user saved per project. See [Notes](#notes) |
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
+| `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift`, `HardenedSupervisorGit.swift` | The only git the tools can reach: reads of commits and refs through `GitHardening`, with the repository's programs switched off |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift` | What a run may read of a project |
 
@@ -34,7 +37,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `refreshProjectSummary(projectPath:)` | Starts a summary run |
 | `requestIdeas(projectPath:)` | Starts an ideas run |
 | `acceptIdea(id:startsSession:)` | Marks the idea accepted. Answers with `newSessionDraft` unless `startsSession` is true |
-| `dismissIdea(id:reason:)` | Marks the idea dismissed |
+| `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
@@ -55,7 +58,7 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 | `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
 
 - `SupervisorRunKind.allowedModels` holds exactly these two models.
-- A run makes at most 8 requests (`SupervisorRunKind.maxRequests`), tool rounds included. The last request may call no tool.
+- A run makes at most 8 requests (`SupervisorRunKind.maxRequests`), tool rounds included. The last request may call no tool. A request is also sent as the last one when no further request as costly would fit the run's cap (`SupervisorAgent.isLast`, see [The last request](#the-last-request)).
 - No request starts that could take the run past its cap.
 - One run per project at a time. One global run at a time.
 - `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. A hook point for a scheduled daily summary exists in `SupervisorService`. Nothing calls it.
@@ -78,7 +81,7 @@ The budget is the user's, set in Settings and stored as `SupervisorConfig` in `c
 |---|---|
 | `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
 | `active` | Runs are admitted |
-| `limited` | Past the warning. Only on-demand runs are admitted |
+| `limited` | Past the warning. Only on-demand runs are admitted. Nothing schedules a run (`SupervisorService.digest` has no caller), so in practice it runs like `active`; the client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
 | `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
 
 ### How spending is counted
@@ -88,6 +91,8 @@ Costs are estimates from token counts and list prices, not the bill.
 - `ModelPrice` (`SupervisorPricing.swift`) holds USD per million tokens: Haiku 1 in and 5 out, Sonnet 3 in and 15 out. Cache reads cost 0.1 times input. Cache writes cost 1.25 times input. An unknown model is priced at the highest rate.
 - Every request is charged 5% above its estimate (`BudgetPolicy.costMargin`).
 - Before a request is sent, `SupervisorSpendGate` reserves its worst case in the ledger (`supervisor_runs.reserved_usd`). After the answer the reservation is settled to `charged_usd`.
+- The worst case (`ModelPrice.worstCase`) counts the whole request body as written to the cache, at the cache-write price and about three bytes per token, plus all of `max_tokens` as output. Real text runs nearer four bytes per token, so this overestimates any body; `SupervisorAgentBudgetTests` pins that it is at least the cost of the body fully cache-written at three bytes per token.
+- Requests carry cache breakpoints ([Prompt caching](#prompt-caching)). A request that reads the cache is charged less than its reservation; the reservation never assumes a cache hit.
 - `BudgetPolicy.admit` refuses a request that could take the period's spending past the hard stop, however many are in flight.
 
 The ledger rows are never deleted. A trigger enforces it.
@@ -115,12 +120,13 @@ Everything a run reads was written by a repository, a session or a model.
 
 - `SupervisorText.clean` turns it into inert, bounded text.
 - `UntrustedFence` wraps it in a block whose delimiters carry a random nonce. The text can neither close the block nor open a new one. The prompt tells the model to treat the inside as data.
-- Tool results are fenced the same way.
+- Tool results are fenced the same way, and so are the project's saved notes ([Notes in the prompt](#notes-in-the-prompt)).
+- The fence paragraph of both system prompts names what is untrusted: repository content, commit messages, diffs, branch names, pull-request titles, check names, session titles and activity, artifact files, other projects' files, tool results, saved notes and earlier messages.
 - `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision the rules flag as touching secrets is described by the host's own tool name and headline only.
 
 ## Tools
 
-`SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema and a handler (`Tools/SupervisorTool.swift`).
+`SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema, the run kinds it is offered to, a `cost` (`.none`, `.subprocess` or `.external`) and a handler (`Tools/SupervisorTool.swift`).
 
 The handler's type is the safety property:
 
@@ -129,19 +135,115 @@ The handler's type is the safety property:
 
 No handler is given anything that can change the app. `SupervisorAppAccess` holds only reading closures.
 
-Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 KiB of tool output per run (`maxRunBytes`).
+### Groups
+
+Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
+
+`SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system` and `globalSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
+
+The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind.
+
+### The run's allowance
+
+`RunAllowance` (`RunAllowance.swift`) bounds what one run's tool calls take from the host:
+
+| Allowance | Summary | Ideas | Chat |
+|---|---|---|---|
+| Tool output (`bytes`, from `SupervisorRunKind.toolBytes`) | 64 KiB | 128 KiB | 128 KiB |
+| Git processes (`subprocesses`) | 24 | 24 | 24 |
+| GitHub-backed reads (`external`) | 2 | 2 | 2 |
+
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+
+1. refuses a tool that is unknown or not offered to the run;
+2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
+3. spends the cost before the handler runs, even when the handler then refuses, and refuses a call whose cost is spent ("refused: this run has started all the git commands it may", "refused: this run has asked GitHub all it may");
+4. cuts a read's text to the bytes left and takes at least one byte per read.
+
+Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCallsPerResponse`), one proposal per reply.
+
+### What a tool can reach
+
+`ToolContext` is everything one run's tools may see: the run's project (`files`), its ideas, the listed projects, sessions and decisions, `SupervisorAppAccess`, and:
+
+- `git` (`SupervisorGitReading`): read-only git, never a raw process runner. See [The git the tools can reach](#the-git-the-tools-can-reach);
+- `project`: a listed project by name. `ProjectLookup.match` matches the name exactly, ignoring case, against the projects the host lists. Two matches are `.ambiguous`; no match, or a folder that cannot be opened, is `.unknown`. A path is never a name;
+- `reads` (`SupervisorSelfReads`): the supervisor's own ideas, latest summary and budget, read from the ledger;
+- `home`: the user's home folder, shown as `~` in paths a tool returns.
+
+`SupervisorService.withHostReads` (`SupervisorService+Runs.swift`) fills these for project runs and for the global thread.
+
+### The git the tools can reach
+
+`SupervisorGitRequest` (`SupervisorGitReading.swift`) is the only form a git read can take; `HardenedSupervisorGit` (`HardenedSupervisorGit.swift`) runs it. What is guaranteed:
+
+- **Subcommands.** Only `log`, `show`, `diff` (run as `diff-tree -r`, with `-p` unless a summary is asked for), `rev-parse` (always `--verify`, exactly one revision), `ls-tree` (exactly one tree), `for-each-ref` and `merge-base` (exactly two commits, no options or paths; it answers one object id). There is no `status` and no porcelain `diff`.
+- **No content of the working tree or the index reaches the output.** Git still opens the index to set the repository up, but nothing compares or shows it. `diff` takes exactly two revisions. Each revision of `show`, `diff`, `merge-base` and `ls-tree` is first resolved with `rev-parse --verify --quiet --end-of-options` to one full object id (`<rev>^{commit}`, or `<rev>^{tree}` for `ls-tree`, or `<rev>:<path>` as given for `show`), and only those ids reach the command. A revision that expands to nothing or to several (`^@`, `^!`, `^-`) fails there. No value may start with `:`, so the index forms (`:path`, `:0:path`, `:/text`) are refused, and a `diff` or `ls-tree` revision may hold no `:` at all, so it always names a commit or a tree.
+- **Options.** Each subcommand takes only its own output-only flags (`--unified` only for `show` and `diff`, `--format` only for `log`, `show` and `for-each-ref`). Nothing else can be passed.
+- **Values.** Revisions go after `--end-of-options`, paths after them. Every value is non-empty, one line without control characters and at most 1 KiB, with at most 16 in all. None starts with `-`, `/`, `~` or `:`, and none has a `..` component (also after a `rev:` prefix). A request that breaks any of this is refused before a process starts.
+- **Only the project's own repository** (`HardenedSupervisorGit+Ownership.swift`). Before any read, a hardened `rev-parse --path-format=absolute --absolute-git-dir --git-common-dir` is checked:
+  - for a main repository, the real paths of both must be the project's `<root>/.git`;
+  - for a linked worktree, the project's `.git` must be a regular file (by lstat, so not a symlink to another worktree's `.git` file), the git directory must be `<common>/worktrees/<name>`, the common directory must be the real `.git` folder of the repository it sits in, and the worktree's `gitdir` back-pointer, read with `ProjectFiles.readRegularFile` (no symlink, no FIFO, at most 4 KiB), must name this project's `.git`;
+  - under the common directory, `objects` and `refs` must be real folders, not symlinks; `objects/pack` a real folder or absent; `packed-refs` a regular file or absent; and neither `objects/info/alternates` nor `objects/info/http-alternates` may exist;
+  - the project's real parent path may not hold a `:`, which would split `GIT_CEILING_DIRECTORIES`.
+
+  Anything else is refused ("the project is not a git repository of its own"): a folder that is not a repository, one inside another repository, a `.git` file or symlink to another repository, a `commondir` naming another repository, borrowed `objects` or `refs`, alternates, a fake or rewritten worktree, and a submodule checkout. Every git also runs without the inherited `GIT_*` variables that would change the repository, objects, history or config it reads (`env -u`, `HardenedSupervisorGit.unsetVariables`): `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_INDEX_FILE`, `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_EXTERNAL_DIFF`, `GIT_NAMESPACE`, `GIT_EXEC_PATH`, `GIT_PAGER`, `GIT_REPLACE_REF_BASE`, `GIT_GRAFT_FILE` and `GIT_SHALLOW_FILE`. It runs with `GIT_NO_REPLACE_OBJECTS=1`, so no replace ref stands in for an object.
+
+  What remains: this is a scoping check, not the security boundary, which is that nothing runs. Two ways past it are left: symlinks deeper inside `objects` or `refs` (a fan-out folder, a pack file, `refs/heads`) can make git read another repository's objects or refs, and whoever can write the project's `.git` while a read runs can change which repository git reads. Either way, git only reads; nothing runs.
+- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
+- **No author renamed.** Only a `.mailmap` in the work tree could still reach author names. `log` and `show` get `--no-mailmap`, and a format that applies a mailmap (`%aN`, `%aE`, `%aL`, `%cN`, `%cE`, `%cL`, `mailmap`) is refused, so no content of the working tree reaches the output.
+- **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
+  - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
+  - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
+  - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
+  - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
+
+  `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
+- **Bounded answer.** A read returns at most 4 MiB (`HardenedSupervisorGit.maxOutputBytes`). A larger answer, or one past the runner's own output limit (`SystemProcessRunner.outputLimit`, which bounds what is held while git runs), is refused as too large.
+- **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff`, `merge-base` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
+
+`SupervisorGitHostileRepoTests` plants a program that writes a marker and checks, for each plant, that an unguarded read does run it and that no accepted request does:
+
+- each of `diff.external`, a driver's `textconv` and `command`, and a filter's `clean`, `smudge` and `process`, one repository each;
+- a filter and `diff.external` in an included config;
+- all of them at once, with the pagers, `core.worktree` outside, `.git/info/attributes` and an outside mailmap;
+- a checked-out submodule with `diff.submodule=diff` and its own `diff.external`, `textconv`, `command`, filters and attributes (a submodule bump still shows as two object ids);
+- `^@`, `^!` and `^-` revisions, which fail, and `:path` revisions, which are refused.
+
+It also checks that a project folder inside another repository, a `.git` file or symlink pointing at another repository (or at another repository's worktree `.git` file), a `commondir` naming another repository, symlinked `objects` and `refs`, alternates (configured, or inherited as `GIT_ALTERNATE_OBJECT_DIRECTORIES`), a fake worktree, a worktree whose `commondir` was rewritten, and a parent folder named `co:lon` are refused, each with a control that shows an unguarded git reading the other repository. The project's own linked worktree is read, a work-tree `.mailmap` renames nobody, and a symlink to an outside folder shows nothing of it.
+
+### The last request
+
+`SupervisorAgent.isLast` sends a request as the run's last when it is the eighth, or when `spent + 2 × worstCase > runCapUSD`: after it no request as costly would fit the run's cap. The last request is sent with `tool_choice: none` (an ideas run: `submit_ideas`), so the model answers with what it has instead of the run failing on its cap. It is usually the run's last indeed: a reply that still asks for tools gets one more round only while the cap allows, and otherwise the run ends with "the run reached its own spending cap".
+
+### Prompt caching
+
+A request carries at most two cache breakpoints (`SupervisorAgent.cacheBreakpoint`, `{"type": "ephemeral"}`):
+
+- on the last tool definition, so requests 2 to 8 of a run read the definitions at the cache price;
+- on the last content block of the newest message (a non-empty first user text becomes one text block for it), so the next request reads the conversation so far at the cache price too. It is left off the last request, since no request follows to read it.
+
+A run offered no tool of its own (a run without a project: no tools, or an ideas run with only `submit_ideas`) makes one request and gets no breakpoint at all.
+
+`SupervisorAgent.cachesPrompt` is the one switch that turns all breakpoints off (spec R3).
+
+The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-haiku-5-5` and `claude-sonnet-5-5` as supported, names tool definitions and tool-result blocks as cacheable, allows up to four breakpoints, and gives a minimum cacheable prompt of 512 tokens for both models. A shorter prompt is simply not cached, with no error. Changing `tool_choice` on the last request invalidates only the cached messages, not the tools or the system prompt. No gate per model is needed. `SupervisorUsage` and `ModelPrice` already count cache reads and writes. Reservations never assume a cache hit: they count the whole body as written to the cache (see [How spending is counted](#how-spending-is-counted)).
+
+### Notes in the prompt
+
+`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. The note lines inside the fence take at most 4 KiB (`SupervisorPrompts.maxNotesBytes`, `notesBody`): when they do not all fit, the newest that fit are kept and a first line says how many older notes were left out. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`): summaries, ideas and chats. Text in a note that looks like a fence delimiter or holds the nonce is defanged like any fenced text. The global thread's runs carry no notes. Where notes come from: [Notes](#notes).
 
 ### Project read tools
 
-`Tools/ProjectReadTools.swift`. Offered only when the run has a project.
+`Tools/ProjectReadTools.swift`, group `project`. Offered only when the run has a project.
 
-| Tool | Runs | Does |
-|---|---|---|
-| `read_file` | all kinds | Reads lines of a text file in the project |
-| `list_dir` | all kinds | Lists a directory in the project |
-| `search` | all kinds | Finds lines holding a literal text, case-insensitive |
-| `git_status` | chat | Branch, head, upstream, changed files, recent commits |
-| `find_project_logos` | chat | Paths of images that could be the project's logo |
+| Tool | Runs | Cost | Does |
+|---|---|---|---|
+| `read_file` | all kinds | none | Reads lines of a text file in the project |
+| `list_dir` | all kinds | none | Lists a directory in the project |
+| `search` | all kinds | none | Finds lines holding a literal text, case-insensitive |
+| `git_status` | chat | external | Branch, head, upstream, changed files, recent commits |
+| `find_project_logos` | chat | none | Paths of images that could be the project's logo |
 
 `ProjectFiles` confines the three file tools to the project root.
 
@@ -153,7 +255,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### App read tools
 
-`Tools/AppReadTools.swift`. Chat runs only.
+`Tools/AppReadTools.swift`, group `app`. Every tool costs nothing beyond its output bytes. Chat runs only.
 
 | Tool | Does |
 |---|---|
@@ -168,7 +270,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### Housekeeping tools
 
-`Tools/HousekeepingTools.swift`. Chat runs only.
+`Tools/HousekeepingTools.swift`, group `housekeeping`. Chat runs only.
 
 | Tool | Does |
 |---|---|
@@ -179,7 +281,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### Proposal tools
 
-`Tools/ProposalTools.swift`, `SessionProposal.swift`. Chat runs only. Each needs a project.
+`Tools/ProposalTools.swift`, `SessionProposal.swift`, group `proposals`. Chat runs only. Each needs a project.
 
 | Tool | `ThreadAction` | The user's click sends |
 |---|---|---|
@@ -198,6 +300,47 @@ A proposal travels on the `ThreadMessage.action` of the supervisor's reply.
 
 The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No MCP server is built. `SupervisorToolRegistry.isExposedToSessions` is `false`.
 
+### Git read tools
+
+`Tools/GitReadTools.swift`, group `git`. No tools in this group yet.
+
+### Project navigation tools
+
+`Tools/ProjectNavTools.swift`, group `projects`. No tools in this group yet.
+
+### Review read tools
+
+`Tools/ReviewReadTools.swift`, group `review`. No tools in this group yet.
+
+### Self read tools
+
+`Tools/SelfReadTools.swift`, group `self`. No tools in this group yet.
+
+### Git proposal tools
+
+`Tools/GitProposalTools.swift`, group `gitProposal`. No tools in this group yet.
+
+### Note tools
+
+`Tools/NoteTools.swift`, group `notes`. No tools in this group yet.
+
+### Session read tools
+
+`Tools/SessionReadTools.swift`, group `sessions`. No tools in this group yet.
+
+### Session control tools
+
+`Tools/SessionControlTools.swift`, group `sessionControl`. No tools in this group yet.
+
+### Decision review tools
+
+`Tools/DecisionReviewTools.swift`, group `decisionReview`. No tools in this group yet.
+
+### Studio read tools
+
+`Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
+
+
 ## Sessions started from proposals
 
 A session started from a proposal carries a `StartOrigin` in `startSession`.
@@ -205,6 +348,24 @@ A session started from a proposal carries a `StartOrigin` in `startSession`.
 - `HostEngine+Proposals.swift` refuses a second start of the same proposal with "that proposal already started a session".
 - `SupervisorStore+Starts.swift` records the start in `supervisor_proposal_starts`.
 - The idea or message then comes back with `started` set, on every client.
+
+## Notes
+
+Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCHost/Supervisor/SupervisorNotesStore.swift`) keeps them in the host's store, in the `supervisor_notes` table: `id`, `project_path`, `text`, `created_at`, `STRICT`, with an index on (`project_path`, `created_at`).
+
+- **Not a numbered migration.** `SupervisorNotesStore.schema` is `CREATE ... IF NOT EXISTS`, and every method of the store runs it first. The table exists wherever a note is read or written, and it takes no version in `Migrations.all`.
+- **Normalized text.** `SupervisorNotesStore.normalized` is `SupervisorText.line`: control, format and hidden characters removed, every run of whitespace and newlines one space, trimmed, at most `SupervisorNoteLimits.maxBytes` (500) bytes, cut on a character boundary and ending in "…" when cut.
+- **Limits.** A project keeps at most `SupervisorNoteLimits.maxNotes` (20) notes. `add` refuses an empty note (`Failure.empty`), a twenty-first note (`.full`) and a note whose text equals one the project has, ignoring case (`.duplicate`). The count, the duplicate check and the insert run in one transaction. A reused id, or a time outside `validTimes`, is a store error.
+- **Bounded reads.** `notes(projectPath:)` reads the first 20 rows whose `created_at` lies in `validTimes` (from 1970 to `Date.distantFuture`; infinities and anything outside are left out), oldest first, takes at most 501 characters of each text and normalizes it again. A row whose id is not a UUID, or whose text is empty once cleaned, is left out. A table edited by hand cannot give a run more than 20 notes of 500 bytes.
+- **Delete.** `delete(_:projectPath:)` deletes a note only when it belongs to that project.
+
+`SupervisorService+Notes.swift` makes a `SupervisorNotesStore` over the service's `Store` where it needs one:
+
+- `notes(projectPath:)` returns the notes, or none when the store fails (logged). `state(of:)` puts them in `ProjectSupervisorState.notes`, so the page still opens.
+- `storedNotes(projectPath:)` throws instead. Every project run reads its notes with it ([Notes in the prompt](#notes-in-the-prompt)); when they cannot be read, the run fails with "store failure" before any request, rather than going ahead without the user's notes.
+- `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
+
+No client message reaches these methods yet: there is no user-visible behaviour.
 
 ## The global thread
 

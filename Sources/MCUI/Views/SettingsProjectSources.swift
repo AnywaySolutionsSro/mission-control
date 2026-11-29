@@ -29,10 +29,10 @@ struct ProjectSourcesCard: View {
     @ViewBuilder private var list: some View {
         VStack(spacing: Metrics.xxs) {
             if sources.statuses != nil {
-                ForEach(sources.folderSources) { status in
+                ForEach(sources.shownFolderSources) { status in
                     ProjectSourceRow(model: model, status: status)
                 }
-                if sources.folderSources.isEmpty {
+                if sources.shownFolderSources.isEmpty {
                     note("folder.badge.questionmark", "No sources yet: nothing to suggest or add projects from.")
                 }
             } else {

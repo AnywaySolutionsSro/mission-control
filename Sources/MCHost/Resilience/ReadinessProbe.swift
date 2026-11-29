@@ -23,7 +23,8 @@ public struct ReadinessItem: Identifiable, Equatable, Sendable {
 }
 
 /// Reads (never writes) what decides whether the Studio stays reachable: power settings,
-/// Remote Login, Tailscale, automatic login and FileVault. Every read is a fixed command
+/// Remote Login, Tailscale, automatic login and FileVault. FileVault reads OK when off on
+/// purpose: only then does the Mac restart and log in unattended; the details name the trade-off. Every read is a fixed command
 /// with an argument array; output is bounded and parsed defensively, and anything that
 /// cannot be read shows as unknown.
 public struct ReadinessProbe: Sendable {
@@ -198,10 +199,10 @@ public struct ReadinessProbe: Sendable {
         if text.contains("FileVault is On") {
             return ReadinessItem(
                 id: "fileVault", title: "FileVault", state: .warning,
-                detail: "On: after a crash or power cut the Studio stops at the unlock screen and nothing starts, ssh included, until someone types the password. For a planned restart, unlock it once in advance:",
+                detail: "On: after a crash or power cut the Studio stops at the unlock screen and nothing starts, ssh included, until someone types the password. This is a trade-off, not a fault: FileVault protects the disk if the Mac is stolen. For a planned restart, unlock it once in advance:",
                 fix: fix)
         }
-        return ReadinessItem(id: "fileVault", title: "FileVault", state: .ok, detail: "Off: the Studio restarts without an unlock screen.")
+        return ReadinessItem(id: "fileVault", title: "FileVault", state: .ok, detail: "Off: the Studio restarts by itself, with no unlock screen, which unattended restarts and automatic login need. The trade-off: its disk isn't encrypted if the Mac is stolen.")
     }
 
     /// One `pmset` command for every power setting that needs fixing, or nil.

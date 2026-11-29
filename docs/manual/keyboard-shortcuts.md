@@ -18,6 +18,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
+| ⌘Z | Undo, while a toast offers **Undo** (a removed project source or a dismissed idea) and no text field has the keyboard |
 | Escape | Close or cancel the front thing (search, reply, panel, project page) |
 
 ## Cards (Inbox and Home) and lists
@@ -68,8 +69,8 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | ↑ ↓ (or `j` `k`) | Choose a project or conversation |
 | Typing | Jump to a project by name |
-| ← → or `1`–`3` | Choose the agent or permission mode |
-| Return | Next step; starts from Name or First prompt |
+| ← → or `1`–`3` | Choose the agent or permission mode (a digit also moves on) |
+| Return | Next step, in order; starts from First prompt, resumes from Conversation |
 | Shift-Return | New line in the first prompt |
 | Tab / Shift-Tab | Next / previous step |
 | ⌘Return | Start session, or Resume |

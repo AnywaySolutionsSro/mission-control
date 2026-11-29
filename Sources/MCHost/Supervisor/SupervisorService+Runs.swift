@@ -56,11 +56,15 @@ extension SupervisorService {
         return []
     }
 
-    private func pushState(_ path: String) {
+    /// Sends the project's state to its subscribers. False (logged) when the state cannot be read.
+    @discardableResult
+    func pushState(_ path: String) -> Bool {
         do {
             broadcast(.projectState(try state(of: path)), to: path)
+            return true
         } catch {
             log("supervisor: cannot read the state of a project: \(error)")
+            return false
         }
     }
 
@@ -93,14 +97,20 @@ extension SupervisorService {
         do {
             // A chat may propose a session for one of these (`propose_session`).
             ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
-            prompt = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
+            let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
+            prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
         } catch {
             return "store failure"
         }
-        let task = SupervisorTask(
-            kind: run.kind, system: SupervisorPrompts.system(run.kind, fence: fence), user: prompt, files: files,
-            fence: fence, projectPath: project.path, ideas: ideas, projects: await listedProjects(), sessions: running,
-            decisions: recentDecisions(), app: app)
+        let listed = await listedProjects()
+        // What is offered depends only on the kind, the project and where proposals may go.
+        let parts = SupervisorTools.registry.promptParts(in: ToolContext(kind: run.kind, files: files, allowsProposals: true))
+        let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
+        let task = withHostReads(
+            SupervisorTask(
+                kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
+                ideas: ideas, projects: listed, sessions: running, decisions: recentDecisions(), app: app),
+            projects: listed)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
@@ -177,6 +187,41 @@ extension SupervisorService {
                 try ledger.insert(summary, runId: run.id)
                 broadcast(.projectSummary(summary), to: run.projectPath)
             }
+            return nil
+        }
+    }
+
+    /// The task with what the host's read tools need: read-only git over the gatherer's
+    /// process runner, the listed projects by name, the supervisor's own records and the
+    /// home folder.
+    func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
+        var task = task
+        task.git = HardenedSupervisorGit(runner: gatherer.runner)
+        task.project = { name in ProjectLookup.match(name, in: projects) }
+        task.reads = SupervisorSelfReads(
+            ideas: { path in await self.recordedIdeas(projectPath: path) },
+            summary: { path in await self.recordedSummary(projectPath: path) },
+            budget: { await self.budget() })
+        task.home = NSHomeDirectory()
+        return task
+    }
+
+    /// A project's ideas as the ledger has them; none (logged) when it cannot be read.
+    func recordedIdeas(projectPath: String) -> [(idea: SupervisorIdea, dismissReason: String?)] {
+        do {
+            return try ledger.allIdeas(projectPath: projectPath)
+        } catch {
+            log("supervisor: a tool cannot read the ideas: \(error)")
+            return []
+        }
+    }
+
+    /// A project's latest summary; none (logged) when it cannot be read.
+    func recordedSummary(projectPath: String) -> ProjectSummary? {
+        do {
+            return try ledger.latestSummary(projectPath: projectPath)
+        } catch {
+            log("supervisor: a tool cannot read the summary: \(error)")
             return nil
         }
     }
