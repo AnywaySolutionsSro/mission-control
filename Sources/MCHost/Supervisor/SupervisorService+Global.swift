@@ -18,7 +18,7 @@ extension SupervisorService {
             do {
                 return [.supervisorThread(try globalState()), .supervisorBudget(await budget())]
             } catch {
-                return [.error("store failure")]
+                return [.error(HostErrorText.storeFailure)]
             }
         case .sendSupervisorMessage(let text, let context):
             return await sendGlobal(text, context: context, client: client)
@@ -51,7 +51,7 @@ extension SupervisorService {
             checked = SupervisorContextCheck.validate(
                 raw, projects: await projects() ?? [], sessions: running, decisions: decisions)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         guard !busy.contains(Self.globalKey) else { return [.error("the supervisor is still answering")] }
         // From here to the launch nothing suspends but the refusal check itself.
@@ -64,7 +64,7 @@ extension SupervisorService {
             try ledger.insertGlobal(message, context: checked.context, runId: nil)
             earlier = try ledger.globalThread().filter { $0.id != message.id }
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         broadcast(.threadMessage(message), to: Self.globalKey)
         let turn = GlobalTurn(
@@ -95,7 +95,7 @@ extension SupervisorService {
         do {
             try ledger.begin(run)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(Self.globalKey)
         runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
@@ -153,7 +153,7 @@ extension SupervisorService {
             do {
                 try ledger.insertGlobal(reply, context: nil, runId: run.id)
             } catch {
-                return "store failure"
+                return HostErrorText.storeFailure
             }
             broadcast(.threadMessage(reply), to: Self.globalKey)
             return nil

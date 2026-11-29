@@ -17,8 +17,12 @@ extension AppModel {
         if subject.answers(RequestName.sendSupervisorMessage) {
             supervisorPanel.noteError()
         }
-        if subject.answers(RequestName.addProjectSource, RequestName.removeProjectSource),
-           projectSources.noteError(error.message) {
+        if subject.request == nil, error.code == .failed, let path = subject.path {
+            // A project's supervisor run that failed after its request was answered.
+            projectPage?.noteRunFailure(path: path, error.message)
+        }
+        if subject.answers(RequestName.addProjectSource, RequestName.removeProjectSource), let path = subject.path,
+           projectSources.noteFailure(path: path, removal: subject.answers(RequestName.removeProjectSource), error.message) {
             return flushQueuedProjectAdd()
         }
         if subject.answers(RequestName.fetchProjectLogo), let path = subject.path {

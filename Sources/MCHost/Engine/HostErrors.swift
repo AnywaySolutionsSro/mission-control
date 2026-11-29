@@ -8,10 +8,17 @@ import MCProtocol
 /// `ClientFeature.structuredErrors` (`ServerMessage.forClient`).
 extension ServerMessage {
     /// This reply as an answer to `request`: an `error` becomes a `failure` naming the
-    /// request's subject. Every other message is unchanged.
+    /// request's subject, and a `failure` without a subject gets it. Every other message is
+    /// unchanged.
     func answering(_ request: ClientMessage) -> ServerMessage {
-        guard case .error(let text) = self else { return self }
-        return .failure(HostError(HostErrorCode(hostText: text), message: text, subject: request.errorSubject))
+        switch self {
+        case .error(let text):
+            .failure(HostError(HostErrorCode(hostText: text), message: text, subject: request.errorSubject))
+        case .failure(let error) where error.subject == nil:
+            .failure(HostError(error.code, message: error.message, subject: request.errorSubject))
+        default:
+            self
+        }
     }
 
     /// The message as a client with or without structured errors reads it. A client that
@@ -29,6 +36,16 @@ extension ServerMessage {
     }
 }
 
+/// The host's error texts that a client acts on, shared by the handlers that send them and
+/// the code table (`HostErrorCode(hostText:)`). An older client matches them as text.
+enum HostErrorText {
+    static let unknownSession = "unknown session"
+    static let unknownProject = "unknown project"
+    static let storeFailure = "store failure"
+    /// Followed by ": " and the project's path.
+    static let noLogo = "the project has no logo"
+}
+
 extension HostErrorCode {
     /// The code of one of the host's own error texts: the fixed texts its handlers return.
     /// A text it does not list (a refusal's own reason) is `refused`.
@@ -42,10 +59,10 @@ extension HostErrorCode {
         }
     }
 
-    private static let fixedTexts: [String: HostErrorCode] = [
-        "unknown session": .unknownSession,
+    static let fixedTexts: [String: HostErrorCode] = [
+        HostErrorText.unknownSession: .unknownSession,
         HostEngine.timelineUnknownSession: .unknownSession,
-        "unknown project": .unknownProject,
+        HostErrorText.unknownProject: .unknownProject,
         "unknown decision": .unknownItem,
         "unknown idea": .unknownItem,
         "unknown proposal": .unknownItem,
@@ -53,7 +70,7 @@ extension HostErrorCode {
         "unknown conversation": .unknownItem,
         "unknown agent": .invalid,
         HostEngine.notAQuestionError: .unknownItem,
-        "store failure": .storeFailure,
+        HostErrorText.storeFailure: .storeFailure,
         HostEngine.timelineStoreFailure: .storeFailure,
         HostEngine.timelineUnavailable: .unavailable,
         HostEngine.structuredUnavailable: .unavailable,
@@ -82,7 +99,7 @@ extension HostErrorCode {
     ]
 
     private static let prefixes: [(prefix: String, code: HostErrorCode)] = [
-        ("the project has no logo", .notFound),
+        (HostErrorText.noLogo, .notFound),
         ("supervisor: ", .failed),
         ("could not start session", .failed),
         ("logo: ", .failed),

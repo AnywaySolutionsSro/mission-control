@@ -98,7 +98,9 @@ How the host fills it (`Sources/MCHost/Engine/HostErrors.swift`):
 
 - Request handlers still return `error(text)`. `ControlServer.serve` turns each `error` reply into a `failure` with `ServerMessage.answering(request)`: the subject is `ClientMessage.errorSubject` of the request it answers, and the code is `HostErrorCode(hostText:)`, a table of the host's own fixed texts. A text not in the table is `refused`. The "too many requests" refusal of a full lane names its request the same way.
 - A supervisor run's failure, pushed later through the `ClientOutbox`, is sent as a `failure` with code `failed`: a global run's names the request `sendSupervisorMessage`, a project run's names the project's path.
-- `ClientWriter` turns every message into the form the client reads (`ServerMessage.forClient`) when it encodes it. Until the client's `hello` announces `ClientFeature.structuredErrors`, and for a client that never does, every `failure` goes out as `error(message)`. After it, every `error` goes out as a `failure`; one without a subject (health, ports, a line that did not decode) has none.
+- A handler that returns a `failure` itself without a subject gets its request's subject the same way. The refusals of `HealthWatch` (`watchHealth`) and `PortWatcher` (`watchPorts`, too many watches) name their request too.
+- `ClientWriter` turns every message into the form the client reads (`ServerMessage.forClient`) when it encodes it. Until the client's `hello` announces `ClientFeature.structuredErrors`, and for a client that never does, every `failure` goes out as `error(message)`. That text is the `failure`'s `message`, so it is cut to 8 KiB as well. After the announcement, every `error` goes out as a `failure`; one no request caused (a line that did not decode, the link's last word) has no subject.
+- The texts a client acts on are shared constants (`HostErrorText`: "unknown session", "unknown project", "store failure", "the project has no logo"), used by the handlers and the code table alike. `HostErrorTableTests` fails when a handler's fixed `.error("…")` text has no code in the table and is not a listed plain refusal, or when a table entry is no longer sent.
 - The host announces `HostFeature.structuredErrors` in its snapshot.
 
 How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppModel.applyHostError` gives each handler only the errors that answer its own request (`RequestName`):
@@ -111,10 +113,13 @@ How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppM
 | `openInTerminal`, `returnFromTerminal` | `commandsFailed(_:)` | The named session's hand-off stops waiting |
 | `setSessionModel`, `restartSession`, `listConversations`, `beginLogin`, `submitLoginCode` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
 | `sendSupervisorMessage` | `SupervisorPanelStore.noteError` | The global supervisor panel stops waiting |
-| `addProjectSource`, `removeProjectSource` | `ProjectSourcesModel.noteError` | The add or removal in flight shows the reason |
+| none, code `failed`, with a `path` (a project's supervisor run) | `ProjectPageStore.noteRunFailure` | That project's page shows "Last run failed: …" beside Ideas until its next run |
+| `addProjectSource`, `removeProjectSource` | `ProjectSourcesModel.noteFailure(path:removal:_:)` | Only the add or removal in flight for that same path takes it; a failed source removal puts back only its own source |
 | `fetchProjectLogo` | `ProjectLogos.noteFailure(of:)` | The named fetch's place is freed; `notFound` raises no toast |
 
-An `unknownSession` error naming a session this client knows is gone raises no toast (`isQuiet`). Every other error is a toast and changes nothing else.
+An `unknownSession` error answering a per-session panel's request (`AppModel.scopedRequests`, the requests `scope(of:)` covers) for a session this client knows is gone raises no toast (`isQuiet`). Every other error is a toast and changes nothing else.
+
+`HostConnection` counts a `failure` like an `error` as the host's last word ([remote-link.md](remote-link.md)).
 
 A plain `error(text)` comes only from a host that predates structured errors, or before the `hello`. For it the client keeps the older text matching (`applyLegacyError`): every handler that may be waiting reacts, `revertModeChanges(namedIn:)` reverts the chips whose session id the text contains, timeline texts go to the watched session, and `PortsModel` takes `error("invalid message")` as a host without ports.
 

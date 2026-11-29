@@ -257,7 +257,10 @@ public actor HostConnection {
                     receivedPong(nonce)
                     continue
                 }
-                if case .error = message { endedOnError = true } else { endedOnError = false }
+                switch message {
+                case .error, .failure: endedOnError = true
+                default: endedOnError = false
+                }
                 deliver(message)
                 if case .event(_, .snapshot) = message {
                     startHeartbeat(features: HostFeature.announced(in: line), on: channel)

@@ -20,8 +20,15 @@ import Testing
     @Test func otherRepliesAreUnchanged() {
         let request = ClientMessage.listProjects
         #expect(ServerMessage.projects([]).answering(request) == .projects([]))
-        let failure = ServerMessage.failure(HostError(.failed, message: "m"))
-        #expect(failure.answering(request) == failure)
+        let named = ServerMessage.failure(HostError(.failed, message: "m", subject: HostErrorSubject(path: "/p")))
+        #expect(named.answering(request) == named)
+    }
+
+    /// Review round 1: a handler's own `failure` without a subject gets its request's.
+    @Test func aHandlersFailureWithoutASubjectGetsTheRequests() {
+        let request = ClientMessage.interrupt(sessionId: "s-1")
+        let reply = ServerMessage.failure(HostError(.busy, message: "m")).answering(request)
+        #expect(reply == .failure(HostError(.busy, message: "m", subject: HostErrorSubject(request: "interrupt", sessionId: "s-1"))))
     }
 
     @Test(arguments: [
@@ -110,6 +117,25 @@ import Testing
             let client = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
             try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
             #expect(try await readMessage(ServerMessage.self, from: client) == .error("unknown session"))
+            await client.close()
+        }
+    }
+
+    /// Review round 1: the logo fetch's "no logo" and a panel request's "unknown session"
+    /// arrive with their code and subject, so the client can stay quiet about them.
+    @Test func aMissingLogoAndAGoneSessionArriveTargeted() async throws {
+        try await withControl { h in
+            let client = try await connect(h, features: ClientFeature.announced)
+            try await send(ClientMessage.fetchProjectLogo(projectPath: h.projectPath), on: client)
+            let logo = try await readMessage(ServerMessage.self, from: client)
+            #expect(logo == .failure(HostError(
+                .notFound, message: "\(HostErrorText.noLogo): \(h.projectPath)",
+                subject: HostErrorSubject(request: "fetchProjectLogo", path: h.projectPath))))
+            try await send(ClientMessage.listChanges(sessionId: "gone", base: .head), on: client)
+            let gone = try await readMessage(ServerMessage.self, from: client)
+            #expect(gone == .failure(HostError(
+                .unknownSession, message: HostErrorText.unknownSession,
+                subject: HostErrorSubject(request: "listChanges", sessionId: "gone"))))
             await client.close()
         }
     }

@@ -142,7 +142,13 @@ import Testing
 
     /// Review round 2, N2: a link the host ended with an error is a failed attempt. If it
     /// counted as a success the client would reconnect a quarter second later, for ever.
-    @Test func aLinkTheHostEndedWithAnErrorKeepsTheBackoffGrowing() async throws {
+    /// An error as the host's last word, plain (older host) or structured (OLD3).
+    static func lastWord(_ text: String, structured: Bool) -> ServerMessage {
+        structured ? .failure(HostError(.busy, message: text)) : .error(text)
+    }
+
+    @Test(arguments: [false, true])
+    func aLinkTheHostEndedWithAnErrorKeepsTheBackoffGrowing(structured: Bool) async throws {
         let sleeper = SleepRecorder()
         let refused = (0..<3).map { _ in FakeChannel() }
         let fine = FakeChannel()
@@ -152,14 +158,14 @@ import Testing
         #expect(await states.next() == .connecting)
         for (attempt, channel) in refused.enumerated() {
             #expect(await states.next() == .connected)
-            try channel.serve(.error("too many requests"))
+            try channel.serve(Self.lastWord("too many requests", structured: structured))
             channel.drop()
             #expect(await states.next() == .reconnecting(attempt: attempt + 1))
         }
         #expect(await states.next() == .connected)
         #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1)])
         // A link that ends after anything else starts the backoff over.
-        try fine.serve(.error("only a reply"))
+        try fine.serve(Self.lastWord("only a reply", structured: structured))
         try fine.serve(.projects([]))
         fine.drop()
         #expect(await states.next() == .reconnecting(attempt: 1))
@@ -168,7 +174,8 @@ import Testing
 
     /// Review round 3, M4: a pong after an error shows the host did not end the link with
     /// that error. The drop that follows is an ordinary one and the backoff starts over.
-    @Test func aPongAfterAnErrorMeansTheHostDidNotEndTheLink() async throws {
+    @Test(arguments: [false, true])
+    func aPongAfterAnErrorMeansTheHostDidNotEndTheLink(structured: Bool) async throws {
         let sleeper = SleepRecorder()
         let channels = (0..<3).map { _ in FakeChannel() }
         let connection = connection(ChannelScript(channels.map { .channel($0) }), sleeper: sleeper)
@@ -177,7 +184,7 @@ import Testing
         #expect(await states.next() == .connecting)
         for channel in channels.prefix(2) {
             #expect(await states.next() == .connected)
-            try channel.serve(.error("only a reply"))
+            try channel.serve(Self.lastWord("only a reply", structured: structured))
             try channel.serve(.pong(nonce: 7))
             channel.drop()
             #expect(await states.next() == .reconnecting(attempt: 1))

@@ -115,7 +115,7 @@ extension HostEngine {
             return [.error("invalid conversation")]
         }
         guard let project = scanProjects().first(where: { $0.path == request.projectPath }) else {
-            return [.error("unknown project")]
+            return [.error(HostErrorText.unknownProject)]
         }
         // Only a conversation of this project, as listed: never an arbitrary id.
         guard lifecycle.conversations.contains(agent: request.agent, projectPath: project.path, id: conversation) else {
@@ -249,9 +249,9 @@ extension HostEngine {
         do {
             found = try session(sessionId)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
-        guard let session = found else { return [.error("unknown session")] }
+        guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         guard isSettled(session) else { return [.error("session is busy")] }
         guard session.status == .idle else { return [.error(Self.notIdleReason)] }
         // Flagged as needing the user (a screen nobody recognised, a trust question, a

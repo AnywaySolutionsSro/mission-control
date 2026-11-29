@@ -25,6 +25,8 @@ public final class ProjectPageStore {
     /// Oldest first.
     public private(set) var thread: [ThreadBubbleModel] = []
     public private(set) var busy = false
+    /// Why this project's last supervisor run failed (sanitized), until the next run starts.
+    public private(set) var runFailure: String?
     public private(set) var budget: BudgetPillModel?
 
     /// The thread composer's text.
@@ -109,6 +111,16 @@ public final class ProjectPageStore {
         ideas = visible(listed.map(IdeaCardModel.init))
         thread = Array(state.thread.filter { $0.projectPath == projectPath }.map(ThreadBubbleModel.init).suffix(Self.threadLimit))
         busy = state.busy
+        if busy {
+            runFailure = nil
+        }
+    }
+
+    /// A current host's error for a supervisor run of this project (its subject names the
+    /// project's path). Another project's is ignored.
+    func noteRunFailure(path: String, _ message: String) {
+        guard path == projectPath else { return }
+        runFailure = CardText.plain(message, maxLength: AppModel.Limits.toast)
     }
 
     func apply(_ idea: SupervisorIdea) {
