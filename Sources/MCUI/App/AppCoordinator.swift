@@ -156,6 +156,8 @@ public final class AppCoordinator {
     /// Ends the connection and the host; `start()` then returns.
     public func stop() async {
         stopped = true
+        // Nothing queued is written any more: nothing to wait for.
+        unsent = 0
         outboxSink.finish()
         await connection?.stop()
         host?.stop()
@@ -214,14 +216,19 @@ public final class AppCoordinator {
         outboxSink.yield(message)
     }
 
-    /// Waits until every message queued so far was written to the connection (or failed),
-    /// at most `limit`. True when none is left. Quitting uses it before the host and the
-    /// connection are torn down.
-    public func drainOutbox(within limit: Duration) async -> Bool {
+    /// Waits, at most `limit`, until every message queued so far was written to the
+    /// connection (or failed) and the host has answered every removal sent from an Undo
+    /// toast (`AppModel.awaitsHostAnswer`). True when nothing is left to wait for. Stopping
+    /// ends the wait. Quitting uses it before the connection is torn down.
+    public func settle(within limit: Duration) async -> Bool {
         let deadline = ContinuousClock.now + limit
-        while unsent > 0, ContinuousClock.now < deadline {
+        while !isSettled, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        return unsent == 0
+        return isSettled
+    }
+
+    private var isSettled: Bool {
+        stopped || (unsent == 0 && !model.awaitsHostAnswer)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MCProtocol
 
@@ -36,9 +37,15 @@ extension AppModel {
     }
 
     /// Whether ⌘Z is the toast's Undo now: never while a text field or the New session
-    /// panel has the keyboard, where ⌘Z is the field's own undo.
+    /// panel has the keyboard, where ⌘Z is the field's own undo. Any field counts, tracked
+    /// or not: the key window's first responder being text (`textFieldHasKeyboard`) is enough.
     public var undoKeyIsActive: Bool {
-        toast?.canUndo == true && !isTextInputFocused && !isComposingSession
+        toast?.canUndo == true && !isTextInputFocused && !isComposingSession && !textFieldHasKeyboard()
+    }
+
+    /// The key window's first responder is text: a field's editor or a text view.
+    static func keyWindowEditsText() -> Bool {
+        NSApplication.shared.keyWindow?.firstResponder is NSText
     }
 
     /// The toast's Undo: puts the change back, sends nothing, and closes the toast.
@@ -70,6 +77,12 @@ extension AppModel {
         heldAction = nil
         undoDeadline?.cancel()
         held.commit()
+    }
+
+    /// A removal from an Undo toast was sent and the host has not answered it yet: a source
+    /// removal without the new list or an error, an idea dismissal not yet listed as dismissed.
+    public var awaitsHostAnswer: Bool {
+        !projectSources.removalsInFlight.isEmpty || !(projectPage?.dismissing.isEmpty ?? true)
     }
 
     /// A message could not be written to the host: a removal it carried comes back.

@@ -121,10 +121,15 @@ struct AppCoordinatorTests {
         model.removeProjectSource("~/old")
         #expect(model.toast?.canUndo == true)
         #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
-        // What `AppShell.prepareToQuit` does, before `stopHost` tears the connection down.
+        // Committed and written; until the host answers, settling waits (here, to its limit).
         model.flushHeldAction()
-        #expect(await coordinator.drainOutbox(within: .seconds(2)))
-        #expect(channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        #expect(await !coordinator.settle(within: .milliseconds(100)))
+        #expect(await eventually { channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)) })
+        #expect(await !coordinator.settle(within: .milliseconds(50)))
+        #expect(model.awaitsHostAnswer)
+        // The host's new list answers it.
+        channel.push(.projectSources([]))
+        #expect(await coordinator.settle(within: .seconds(2)))
         coordinator.stopHost()
         await coordinator.stop()
         await running.value
@@ -137,8 +142,12 @@ struct AppCoordinatorTests {
             host: nil, notifications: router(model)
         )
         coordinator.enqueue(.listAgents) // never started: never written
-        #expect(await !coordinator.drainOutbox(within: .milliseconds(20)))
+        #expect(await !coordinator.settle(within: .milliseconds(20)))
         #expect(coordinator.unsent == 1)
+        // Stopped: nothing will be written, so nothing is waited for.
+        await coordinator.stop()
+        #expect(coordinator.unsent == 0)
+        #expect(await coordinator.settle(within: .seconds(2)))
     }
 
     @Test func sendingWhileOfflineShowsAToast() async throws {

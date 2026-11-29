@@ -137,6 +137,43 @@ struct UndoToastTests {
         #expect(model.toast == nil)
     }
 
+    @Test func commandZStaysWithAnyFieldThatHasTheKeyboard() {
+        let model = makeModel()
+        model.showUndoToast("held", commit: {}, undo: {})
+        #expect(!AppModel.keyWindowEditsText()) // no key window in tests
+        // A field the model does not track (Settings › Supervisor, Review, Artifacts).
+        model.textFieldHasKeyboard = { true }
+        #expect(!model.undoKeyIsActive)
+        #expect(!model.handle(KeyInput(key: "z", modifiers: .command)))
+        #expect(model.toast?.canUndo == true)
+    }
+
+    @Test func quittingWaitsForTheHostsAnswer() async throws {
+        let rig = try ShellRig()
+        let shell = try SettingsViewTests().shell(rig, role: .both)
+        await SettingsViewTests().settle(shell)
+        let model = shell.model
+        model.removeProjectSource("~/not-a-source")
+        #expect(model.toast?.canUndo == true)
+        // A generous limit: the real host answers in milliseconds, but a loaded machine is slow.
+        await shell.prepareToQuit(within: .seconds(20))
+        // Sent, and answered by the real host before quitting goes on.
+        #expect(!model.awaitsHostAnswer)
+        #expect(model.projectSources.submitError == "That folder isn’t a project source.")
+        shell.prepareForTermination()
+        await shell.shutdown()
+    }
+
+    @Test func anIdeaDismissalWaitsForTheHostToo() throws {
+        let model = openedProject()
+        #expect(!model.awaitsHostAnswer)
+        model.dismissIdea(Fixtures.id(102))
+        model.flushHeldAction()
+        #expect(model.awaitsHostAnswer)
+        model.apply(.ideaUpdated(F.idea(2, title: "x", status: .dismissed)))
+        #expect(!model.awaitsHostAnswer)
+    }
+
     // MARK: Ideas
 
     @Test func aStatePushDuringUndoDoesNotBringTheIdeaBack() {

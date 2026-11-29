@@ -101,6 +101,8 @@ public final class AppModel {
     @ObservationIgnored var undoDeadline: Task<Void, Never>?
     @ObservationIgnored var undoLifetime = AppModel.defaultUndoLifetime
     @ObservationIgnored var undoMaxLife = AppModel.defaultUndoMaxLife
+    /// Whether some text field has the keyboard, wherever it is (`AppModel+Undo`).
+    @ObservationIgnored var textFieldHasKeyboard: @MainActor () -> Bool = AppModel.keyWindowEditsText
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
     /// Changed files per session against HEAD, from the latest change list.

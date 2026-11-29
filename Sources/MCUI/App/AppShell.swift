@@ -410,11 +410,12 @@ public final class AppShell {
     }
 
     /// Quitting, while the app waits (`applicationShouldTerminate` answers `.terminateLater`):
-    /// what an Undo toast holds back is committed, and the outbox gets up to `limit` to
-    /// write it to the connection. Only then does the app go on to `willTerminate`.
+    /// what an Undo toast holds back is committed, then up to `limit` passes until it is
+    /// written and the host has answered it (`AppCoordinator.settle`). Only then does the
+    /// app go on to `willTerminate`, which closes the connection.
     public func prepareToQuit(within limit: Duration = AppShell.quitFlushLimit) async {
         model.flushHeldAction()
-        _ = await coordinator?.drainOutbox(within: limit)
+        _ = await coordinator?.settle(within: limit)
     }
 
     public static let quitFlushLimit: Duration = .seconds(2)
