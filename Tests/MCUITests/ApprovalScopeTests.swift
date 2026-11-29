@@ -153,6 +153,34 @@ struct ApprovalScopeTests {
         #expect(ScopeControl.offlineNote.contains("for this session"))
     }
 
+    // MARK: Authentication
+
+    @Test func aSignedApprovalKeepsItsScope() async {
+        let signer = FakePresenceSigner()
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.scoped(1)], sent: sent)
+        model.presenceSigner = signer
+        model.approveForSession(id: Fixtures.id(1))
+        #expect(await until { !sent.all.isEmpty })
+        guard case .decide(let id, .allow, nil, let proof?, .session?, nil, nil) = sent.all.first else {
+            Issue.record("not a signed session-wide allow: \(sent.all)")
+            return
+        }
+        #expect(id == Fixtures.id(1))
+        #expect(!proof.signature.isEmpty)
+        #expect(signer.signed.count == 1)
+    }
+
+    @Test func aGatedApprovalKeepsItsModeSwitch() async {
+        let gate = PassingGate()
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
+        model.approvalGate = gate
+        model.notePlanShown(id: Fixtures.id(1))
+        model.approvePlan(id: Fixtures.id(1), acceptingEdits: true)
+        #expect(await until { !sent.all.isEmpty })
+        #expect(gate.asked == [Fixtures.id(1)])
+        #expect(sent.all == [.decide(id: Fixtures.id(1), verdict: .allow, message: nil, switchMode: .acceptEdits)])
+    }
+
     // MARK: Secrets
 
     @Test func aSecretQuestionUsesASecureFieldAndHidesItsAnswer() throws {
@@ -189,5 +217,18 @@ struct ApprovalScopeTests {
         // It still goes to the agent, once, when submitted.
         model.submitQuestion(id: Fixtures.id(1))
         #expect(sent.all == [.answerQuestion(id: Fixtures.id(1), answers: [QuestionAnswer(selected: [], other: secret)])])
+    }
+}
+
+/// Asks nobody and lets every approval through; records what it was asked about.
+@MainActor
+final class PassingGate: ApprovalGate {
+    private(set) var asked: [UUID] = []
+
+    func needsAuthentication(for record: DecisionRecord) -> Bool { true }
+
+    func authorize(_ record: DecisionRecord) async -> Bool {
+        asked.append(record.id)
+        return true
     }
 }
