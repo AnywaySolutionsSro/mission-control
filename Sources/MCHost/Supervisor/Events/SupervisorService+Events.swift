@@ -28,13 +28,16 @@ extension SupervisorService {
         goal.projectPath.map(ThreadKey.project) ?? .global
     }
 
-    /// One look at the board (from `initiativeTick`): new events go to their threads, the feed
-    /// drops the items of goals no longer followed, and the goals with news may be woken.
+    /// One look at the followed, active goals (from `initiativeTick`): new events go to their
+    /// threads, the feed drops the items of goals no longer followed, and the goals with news
+    /// may be woken. Skipped while the Studio has heavy work: deriving may count a finished
+    /// session's changes with git.
     func followTick() async {
+        guard await !app.heavyWork() else { return }
         let plans: [GoalWithSteps]
         let listed: [SessionInfo]
         do {
-            plans = try await derivedBoard { $0.status == .active }
+            plans = try await derivedBoard { $0.status == .active && $0.follows }
             listed = try sessions.sessions()
         } catch {
             log("supervisor: the event inbox cannot read the board: \(error)")
@@ -43,9 +46,9 @@ extension SupervisorService {
         let now = clock()
         for (goal, event) in followWatch.observe(plans, sessions: listed) {
             inbox.add(event, thread: Self.thread(of: goal), at: now)
-            if event.wakes { followWatch.wanted[goal.id] = Self.thread(of: goal) }
+            if event.wakes, goal.follows { followWatch.wanted[goal.id] = Self.thread(of: goal) }
         }
-        let goals = plans.filter { $0.goal.follows }.map { Self.wakeGoal($0, sessions: listed) }
+        let goals = plans.map { Self.wakeGoal($0, sessions: listed) }
         do {
             try SuggestionStore(store: sessions).retire(
                 kinds: Self.wakeKinds, keeping: Set(goals.compactMap { $0.map(Self.feedId) }), now: now)
@@ -58,7 +61,7 @@ extension SupervisorService {
 
     /// Starts at most one wake per project for the followed goals with news that `WakePolicy`
     /// admits, within the day's cap. A goal whose feed item the user dismissed for the same
-    /// step states is not woken. A project the Supervisor is busy with waits for a later tick.
+    /// step states, snoozed or muted is not woken (`putAway`), and its news is dropped. A project the Supervisor is busy with waits for a later tick.
     private func wake(_ candidates: [WakeGoal], plans: [GoalWithSteps], now: Date) async {
         let waiting = candidates.filter { followWatch.wanted[$0.id] != nil }
         guard !waiting.isEmpty else { return }
@@ -77,7 +80,7 @@ extension SupervisorService {
             }
         }
         for (path, group) in Dictionary(grouping: due, by: \.projectPath).sorted(by: { $0.key < $1.key }) {
-            let fresh = group.filter { !dismissed($0) }
+            let fresh = group.filter { !putAway($0, now: now) }
             for goal in group where !fresh.contains(goal) { followWatch.wanted[goal.id] = nil }
             guard !fresh.isEmpty, today < WakePolicy.maxPerDay, let project = await project(path),
                   await refusal(path: path, origin: .event) == nil
@@ -89,11 +92,13 @@ extension SupervisorService {
         }
     }
 
-    /// Whether the user dismissed the goal's feed item for these step states (a store failure
-    /// reads as dismissed: nothing is spent on it).
-    private func dismissed(_ goal: WakeGoal) -> Bool {
+    /// Whether the user put the goal's item away: dismissed for these step states (as either
+    /// kind, so a flip between step ready and review ready does not raise it again), snoozed,
+    /// or muted. A store failure reads as put away: nothing is spent on it.
+    private func putAway(_ goal: WakeGoal, now: Date) -> Bool {
         do {
-            return try SuggestionStore(store: sessions).isDismissed(Self.feedId(goal), facts: goal.facts)
+            return try SuggestionStore(store: sessions).isPutAway(
+                goal.kind, subject: goal.id.uuidString, facts: goal.facts, kinds: Self.wakeKinds, now: now)
         } catch {
             log("supervisor: cannot read the feed of a followed goal: \(error)")
             return true
@@ -127,9 +132,12 @@ extension SupervisorService {
     }
 
     /// A digest of the steps' states (id, mark and derived status, in order): equal exactly
-    /// when the plan stands where it stood.
+    /// when the plan stands where it stood. `proposed` counts as no status: a card (a wake's
+    /// own among them) changes nothing the user dismissed.
     static func stateFacts(_ steps: [GoalStep]) -> String {
-        let states = steps.sorted { $0.order < $1.order }.map { "\($0.id.uuidString):\($0.manual.rawValue):\($0.derived?.rawValue ?? "-")" }
+        let states = steps.sorted { $0.order < $1.order }.map { step in
+            "\(step.id.uuidString):\(step.manual.rawValue):\(step.derived.flatMap { $0 == .proposed ? nil : $0.rawValue } ?? "-")"
+        }
         return SHA256.hash(data: Data(states.joined(separator: ",").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -154,9 +162,14 @@ extension SupervisorService {
         pushChangedFeeds()
     }
 
-    /// The thread's pending events, taken for its next turn; its goals' news is told.
-    func takeEvents(_ thread: ThreadKey) -> [EventInbox.Entry] {
-        followWatch.told(thread)
+    /// The thread's pending events, taken for its next turn. A typed turn tells every goal's
+    /// news; a wake tells only the news of the goals it is for (`woken`).
+    func takeEvents(_ thread: ThreadKey, woken: Set<UUID>? = nil) -> [EventInbox.Entry] {
+        if let woken {
+            followWatch.wanted = followWatch.wanted.filter { !woken.contains($0.key) }
+        } else {
+            followWatch.told(thread)
+        }
         return inbox.drain(thread)
     }
 

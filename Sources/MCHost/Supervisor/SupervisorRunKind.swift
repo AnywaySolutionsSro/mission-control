@@ -52,11 +52,14 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
         self == .ideas && origin == .scheduled ? "claude-haiku-5-5" : model
     }
 
-    /// The cap of a run of this kind and origin: $0.30 for a scheduled ideas run (spec §17.2);
-    /// `runCapUSD` for every other.
+    /// The cap of a run of this kind and origin: $0.30 for a scheduled ideas run (spec §17.2)
+    /// and for a wake (`event`, at most 24 a day, so at most $7.20 a day); `runCapUSD` for every other.
     func runCapUSD(_ origin: SupervisorRunOrigin) -> Double {
-        self == .ideas && origin == .scheduled ? 0.30 : runCapUSD
+        (self == .ideas && origin == .scheduled) || origin == .event ? Self.unattendedCapUSD : runCapUSD
     }
+
+    /// The cap of a scheduled ideas run and of a wake.
+    static let unattendedCapUSD = 0.30
 
     /// Requests per run, tool rounds included. The last one may not call read tools.
     var maxRequests: Int {
@@ -69,7 +72,8 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
 
 /// Why a run happens: the user asked (on demand), a schedule fired, or the host started it
 /// after something happened (an event, such as a followed session finishing). Past the
-/// budget's warning threshold only on-demand runs are admitted. Nothing starts an event run yet.
+/// budget's warning threshold only on-demand runs are admitted. The only event runs are wakes
+/// (`SupervisorService+Events`).
 public enum SupervisorRunOrigin: String, Codable, Sendable, CaseIterable {
     case onDemand, scheduled, event
 

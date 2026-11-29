@@ -118,6 +118,8 @@ struct ToolContext: Sendable {
     var reads = SupervisorSelfReads()
     /// The user's home folder, shown as "~" in the paths a tool returns.
     var home = ""
+    /// A wake's run (`SupervisorService+Events`): read tools and only the next-step proposal.
+    var isWake = false
 }
 
 extension ToolContext {
@@ -229,8 +231,16 @@ struct SupervisorTool: Sendable {
     }
 
     func isOffered(in context: ToolContext) -> Bool {
-        kinds.contains(context.kind) && (!needsProject || context.files != nil)
-            && (isReadOnly || context.allowsProposals || (worksInPanel && context.allowsPanelProposals))
+        guard kinds.contains(context.kind), !needsProject || context.files != nil else { return false }
+        if context.isWake { return isReadOnly || Self.wakeProposal(name) }
+        return isReadOnly || context.allowsProposals || (worksInPanel && context.allowsPanelProposals)
+    }
+
+    /// The one proposing tool a wake is offered: the delegation tools' `propose_session` (the
+    /// next step, as a brief), and only while the chat offers them (`DelegationTools.isOffered`,
+    /// which also takes v1's tool of that name away). Until then a wake proposes nothing.
+    static func wakeProposal(_ name: String, delegation: Bool = DelegationTools.isOffered) -> Bool {
+        delegation && name == DelegationTools.proposeSession
     }
 
     /// The tool as the Messages API takes it.

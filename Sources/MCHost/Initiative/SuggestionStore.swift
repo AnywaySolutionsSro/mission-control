@@ -125,11 +125,19 @@ struct SuggestionStore: Sendable {
         }
     }
 
-    /// Whether item `id` is dismissed for exactly `facts`.
-    func isDismissed(_ id: String, facts: String) throws -> Bool {
-        try store.withDatabase { db in
+    /// Whether the user put `subject`'s items away, in one read: an item of any of `kinds`
+    /// about it is dismissed for exactly `facts` or snoozed past `now`, or `kind` is muted
+    /// (whole, or for `subject`).
+    func isPutAway(_ kind: Suggestion.Kind, subject: String, facts: String, kinds: [Suggestion.Kind], now: Date) throws -> Bool {
+        let names = kinds.map { SQLValue.text($0.rawValue) }
+        return try store.withDatabase { db in
             try db.query(
-                "SELECT EXISTS (SELECT 1 FROM supervisor_suggestions WHERE id = ? AND dismissed_facts = ?)", [.text(id), .text(facts)]
+                """
+                SELECT EXISTS (SELECT 1 FROM supervisor_suggestions WHERE subject = ? AND kind IN (\(BoardStore.placeholders(kinds.count)))
+                               AND (dismissed_facts = ? OR snoozed_until > ?))
+                    OR EXISTS (SELECT 1 FROM supervisor_suggestion_mutes WHERE kind = ? AND subject IN ('', ?))
+                """,
+                [.text(subject)] + names + [.text(facts), .real(now.timeIntervalSince1970), .text(kind.rawValue), .text(subject)]
             ) { $0.int(0) }[0] != 0
         }
     }

@@ -49,7 +49,7 @@ struct SupervisorTask: Sendable {
         ToolContext(
             kind: kind, files: files, projectPath: projectPath, ideas: ideas, allowsProposals: allowsProposals,
             isProjectThread: isProjectThread, allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app,
-            git: git, project: project, reads: reads, home: home)
+            git: git, project: project, reads: reads, home: home, isWake: origin == .event)
     }
 }
 

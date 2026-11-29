@@ -318,7 +318,7 @@ Events are host-made facts (ids, states, times), never transcript text.
   "step 2 finished; step 3 is ready" without being asked. A wake happens only for a goal the
   user marked "Follow", only within the budget (§5.4: `active`, ≤ 24 a day, at most one per
   5 minutes per goal), and its result is a feed item, never a focus change (§8.5). Under the
-  API brain a wake is a `chat` run with origin `scheduled`: it stops at the warning line.
+  API brain a wake is a `chat` run with origin `event` (unattended, capped at $0.30): it stops at the warning line.
 
 A wake thinks; it does not act. Whatever it proposes is a card, unless a grant covers it (§7).
 

@@ -54,6 +54,7 @@ extension SupervisorService {
             return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(path)
+        if case .wake = work { wakeRuns[path] = run.id }
         pushState(path)
         runs[run.id] = Task { await self.execute(run, work: work, project: project, client: client) }
         return []
@@ -84,7 +85,9 @@ extension SupervisorService {
         } catch {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }
-        busy.remove(run.projectPath)
+        // A wake that gave way no longer holds the project: the typed message's run does.
+        if yieldedWakes.remove(run.id) == nil { busy.remove(run.projectPath) }
+        if wakeRuns[run.projectPath] == run.id { wakeRuns[run.projectPath] = nil }
         pushState(run.projectPath)
         await broadcastBudget()
         runs[run.id] = nil
@@ -111,7 +114,8 @@ extension SupervisorService {
         }
         let listed = await listedProjects()
         // What is offered depends only on the kind, the project and where proposals may go.
-        let parts = SupervisorTools.registry.promptParts(in: ToolContext(kind: run.kind, files: files, allowsProposals: true))
+        let parts = SupervisorTools.registry.promptParts(
+            in: ToolContext(kind: run.kind, files: files, allowsProposals: true, isWake: run.origin == .event))
         let system = SupervisorPrompts.system(
             run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance, wake: run.origin == .event)
         let task = withHostReads(
@@ -123,6 +127,8 @@ extension SupervisorService {
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
         let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
+        // A wake that gave way before its turn began spends nothing.
+        if yieldedWakes.contains(run.id) { return Self.wakeGaveWay }
         switch await BrainEvent.answer(of: brain.turn(turn)) {
         case .failure(let failure):
             return await note(failure)
@@ -155,10 +161,10 @@ extension SupervisorService {
                 project: project, context, summary: summary, thread: thread,
                 idea: try message.ideaId.flatMap { try ledger.idea(id: $0) }, latest: message.body, fence: fence,
                 ideas: ideas, events: takeEvents(.project(project.path)))
-        case .wake:
+        case .wake(let goals):
             return SupervisorPrompts.wake(
                 project: project, context, summary: summary, thread: try ledger.thread(projectPath: project.path),
-                events: takeEvents(.project(project.path)), fence: fence)
+                events: takeEvents(.project(project.path), woken: Set(goals.map(\.id))), fence: fence)
         }
     }
 
@@ -212,12 +218,26 @@ extension SupervisorService {
     /// thread message (the run's end pushes the project's state to whoever has it open); the
     /// feed item is what the user sees.
     private func storeWake(_ text: String, action: ThreadAction?, goals: [WakeGoal], of run: SupervisorStore.Run) throws {
+        // A wake that gave way to a typed message leaves nothing: no reply, no card, no item.
+        guard !yieldedWakes.contains(run.id) else { return }
         let reply = ThreadMessage(
             id: UUID(), projectPath: run.projectPath, role: .supervisor,
             body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil, action: action)
         try ledger.insert(reply, runId: run.id)
         recordProposal(of: reply, thread: run.projectPath)
         postWake(goals, answer: reply.body)
+    }
+
+    /// The ledger's error of a wake that gave way to a typed message.
+    static let wakeGaveWay = "the wake gave way to the user's message"
+
+    /// Stops the project's wake, if one runs, so the user's message can start: its turn is
+    /// cancelled, its answer will be dropped and its ledger row kept, and the project is free.
+    func yieldWake(_ path: String) async {
+        guard let id = wakeRuns.removeValue(forKey: path) else { return }
+        yieldedWakes.insert(id)
+        busy.remove(path)
+        await brain.cancel(thread: .project(path))
     }
 
     /// Records the HEAD an ideas run saw once it stored its ideas, so scheduled ideas wait for

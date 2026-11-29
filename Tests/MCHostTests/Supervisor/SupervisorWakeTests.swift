@@ -9,21 +9,22 @@ struct WakeRig {
     let store: Store
     let project: TempProject
     let clock: TestDate
-    let brain: ScriptedBrain
+    let brain: any SupervisorBrain & Recording
     let logs = SupervisorLogs()
 
     static let answer = "Step 2 finished; step 3 is ready."
 
     static func with(
-        _ events: [BrainEvent] = [.finished(text: answer, usage: .dollars(0))], _ body: (WakeRig) async throws -> Void
+        _ events: [BrainEvent] = [.finished(text: answer, usage: .dollars(0))], app: SupervisorAppAccess = SupervisorAppAccess(),
+        _ body: (WakeRig) async throws -> Void
     ) async throws {
-        let rig = try WakeRig(brain: ScriptedBrain(events: events))
+        let rig = try WakeRig(brain: ScriptedBrain(events: events), app: app)
         defer { rig.project.cleanup() }
         try await body(rig)
         await rig.service.waitForRuns()
     }
 
-    init(brain: ScriptedBrain) throws {
+    init(brain: any SupervisorBrain & Recording, app: SupervisorAppAccess = SupervisorAppAccess()) throws {
         project = try TempProject()
         store = try Store(path: ":memory:")
         clock = TestDate()
@@ -31,7 +32,7 @@ struct WakeRig {
         let (clock, logs, listed) = (clock, logs, [project.info])
         service = SupervisorService(
             store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
-            timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { clock.now },
+            timeline: { _ in [] }, app: app, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { clock.now },
             calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } }, home: "", brain: brain)
     }
 
@@ -39,14 +40,18 @@ struct WakeRig {
     var board: BoardStore { BoardStore(store: store) }
     var wakes: [BrainTurn] { brain.turns.withLock { $0 }.filter { $0.origin == .event } }
 
+    func send(_ text: String) async -> [ServerMessage] {
+        await service.handle(.sendThreadMessage(projectPath: path, text: text, ideaId: nil), client: nil)
+    }
+
     /// A goal of this project (or `path`) with `steps` steps, each linked to a session working on it.
-    func goal(steps: Int = 1, follows: Bool = true, path: String? = nil) throws -> GoalWithSteps {
+    func goal(steps: Int = 1, follows: Bool = true, path: String? = nil, linked: Int? = nil) throws -> GoalWithSteps {
         let draft = PlanDraft(
             goalId: nil, goalTitle: "Ship the inbox", projectPath: path ?? self.path,
             steps: (0..<steps).map { DraftStep(title: "Step \($0 + 1)", workflow: .implement) }, baseRevision: nil)
         let plan = try board.save(draft, id: UUID(), at: clock.now)
         if follows { try board.setGoal(plan.goal.id, status: nil, follows: true) }
-        for (index, step) in plan.steps.enumerated() {
+        for (index, step) in plan.steps.prefix(linked ?? steps).enumerated() {
             let id = "\(plan.goal.id.uuidString.prefix(8))-\(index)"
             try board.link(step: step.id, sessionId: id)
             try session(id, .working, path: path)
@@ -61,7 +66,7 @@ struct WakeRig {
     }
 
     func set(_ plan: GoalWithSteps, _ status: SessionStatus) throws {
-        for step in plan.steps { try session(try #require(step.sessionId), status, path: plan.goal.projectPath) }
+        for id in plan.steps.compactMap(\.sessionId) { try session(id, status, path: plan.goal.projectPath) }
     }
 
     /// One tick, then the runs it started.
@@ -79,6 +84,46 @@ struct WakeRig {
 
     func feed() async -> [Suggestion] {
         await service.suggestions(projectPath: nil).items
+    }
+}
+
+/// A brain whose turns a test reads.
+protocol Recording {
+    var turns: SupervisorLogs.Box<[BrainTurn]> { get }
+}
+
+extension ScriptedBrain: Recording {}
+
+/// A brain whose wake turns wait until they are cancelled, then answer anyway (so a reply
+/// that arrives after a wake gave way is seen to be dropped); other turns answer at once.
+struct HoldingBrain: SupervisorBrain, Recording {
+    let turns = SupervisorLogs.Box<[BrainTurn]>([])
+    private let released = SupervisorLogs.Box<[ThreadKey: AsyncStream<Void>.Continuation]>([:])
+
+    func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent> {
+        turns.withLock { $0.append(input) }
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        if input.origin == .event { released.withLock { $0[input.thread] = open } } else { open.finish() }
+        return AsyncStream { continuation in
+            Task {
+                for await _ in gate {}
+                continuation.yield(.proposal(.saveNote(projectPath: "/p", text: "late", kind: nil, reason: nil, scope: nil)))
+                continuation.yield(.finished(text: input.origin == .event ? "Late wake." : "Typed answer.", usage: .dollars(0)))
+                continuation.finish()
+            }
+        }
+    }
+
+    func cancel(thread: ThreadKey) async {
+        released.withLock { $0.removeValue(forKey: thread) }?.finish()
+    }
+}
+
+extension SupervisorService {
+    /// A tick, then a wake giving way, with nothing in between: the wake's run has not begun.
+    func tickThenYield(_ path: String) async {
+        await followTick()
+        await yieldWake(path)
     }
 }
 
@@ -105,8 +150,10 @@ struct WakeRig {
 
     @Test func theNextTypedMessageCarriesThePendingEventsOnceInsideTheFence() async throws {
         try await WakeRig.with { rig in
-            let plan = try rig.goal(follows: false)
+            // Past the warning nothing wakes it; the typed messages still run.
+            let plan = try rig.goal()
             await rig.tick()
+            try rig.spend(170)
             try rig.set(plan, .done)
             await rig.tick()
             #expect(rig.wakes.isEmpty)
@@ -188,6 +235,9 @@ struct WakeRig {
             await rig.tick()
             #expect(rig.wakes.isEmpty && rig.brain.turns.withLock { $0 }.isEmpty)
             #expect(await rig.feed().isEmpty)
+            // Its changes are not watched at all.
+            #expect(await rig.service.inbox.count(.project(rig.path)) == 0)
+            #expect(await rig.service.followWatch.goals.isEmpty)
         }
     }
 
@@ -273,15 +323,22 @@ struct WakeRig {
             #expect(rig.wakes.count == 1)
             #expect(await rig.feed().isEmpty)
             #expect(await rig.service.followWatch.wanted.isEmpty)
-            // A new state is news again.
+            // Its work ends: the item would read "ready for review", but the steps stand where
+            // they stood, so the dismissal holds for that kind too.
             try rig.set(plan, .done)
             await rig.tick()
+            #expect(rig.wakes.count == 1)
+            #expect(await rig.feed().isEmpty)
+            // A new state is news again: the user marks the step done and the session goes on.
+            try rig.board.setManual(.done, step: plan.steps[0].id)
+            try rig.set(plan, .idle)
+            await rig.tick()
             #expect(rig.wakes.count == 2)
-            #expect(await rig.feed().map(\.kind) == [.reviewReady])
+            #expect(await rig.feed().map(\.kind) == [.stepReady])
         }
     }
 
-    @Test func aWakeUnderTheAPIBrainIsAScheduledChatRunAndStopsAtTheWarning() async throws {
+    @Test func aWakeUnderTheAPIBrainIsAnEventChatRunCappedAt30CentsAndStopsAtTheWarning() async throws {
         try await WakeRig.with { rig in
             let plan = try rig.goal()
             await rig.tick()
@@ -290,6 +347,7 @@ struct WakeRig {
             let wake = try #require(rig.wakes.first)
             #expect(wake.kind == .chat && wake.thread == .project(rig.path) && wake.tools.allowsProposals)
             #expect(wake.prompt.system.contains(SupervisorPrompts.wakeTask))
+            #expect(SupervisorTask(wake).runCapUSD == 0.30 && SupervisorRunKind.chat.runCapUSD(.event) == 0.30)
             let origins = try rig.store.rawDatabase.query("SELECT origin, kind FROM supervisor_runs") { "\(try $0.text(0)) \(try $0.text(1))" }
             #expect(origins == ["event chat"])
             // Unattended, so each request stops at the warning line.
@@ -311,6 +369,14 @@ struct WakeRig {
             try rig.set(plan, .idle)
             await rig.tick()
             #expect(rig.wakes.count == 1)
+            // Through the real tool path a wake is offered no proposing tool until the delegation
+            // tools are (A6): read tools only, and no proposals paragraph. So the card here comes
+            // from the scripted brain, to show what the service makes of one.
+            let wake = try #require(rig.wakes.first)
+            let offered = SupervisorTools.registry.offered(in: wake.tools)
+            #expect(!offered.isEmpty && offered.allSatisfy(\.isReadOnly))
+            #expect(!wake.prompt.system.contains(SupervisorPrompts.proposals))
+            #expect(!wake.prompt.system.contains(SupervisorPrompts.wakeProposals))
             let records = try ProposalStore(store: rig.store).open()
             #expect(records.map(\.proposal.action) == [.startBrief(brief)] && records[0].thread == rig.path)
             let message = try #require(try SupervisorStore(store: rig.store).thread(projectPath: rig.path).last)
@@ -373,9 +439,10 @@ struct WakeRig {
 
     @Test func aStepWhoseSessionIsGoneOrEndedIsReadyForReview() throws {
         let goal = Goal(id: UUID(), title: "G", projectPath: "/p", status: .active, follows: true, createdAt: .distantPast)
+        let stepId = UUID()
         func plan(_ derived: DerivedStatus?, manual: ManualStatus = .todo, session: String? = "s") -> GoalWithSteps {
             GoalWithSteps(goal: goal, steps: [GoalStep(
-                id: UUID(), goalId: goal.id, order: 0, title: "S", note: nil, workflow: .implement, dependsOn: [], manual: manual,
+                id: stepId, goalId: goal.id, order: 0, title: "S", note: nil, workflow: .implement, dependsOn: [], manual: manual,
                 sessionId: session, derived: derived)])
         }
         func info(_ status: SessionStatus) -> SessionInfo {
@@ -392,6 +459,8 @@ struct WakeRig {
         // The digest changes with any step's mark or status.
         #expect(SupervisorService.stateFacts(plan(.running).steps) != SupervisorService.stateFacts(plan(.needsYou).steps))
         #expect(SupervisorService.stateFacts([]).count == 64)
+        // A card for a step (`proposed`) is no change of its state.
+        #expect(SupervisorService.stateFacts(plan(.proposed).steps) == SupervisorService.stateFacts(plan(nil).steps))
     }
 
     @Test func anEmptyAnswerStillNamesTheItemAndAnOpenRecordIsNoEvent() async throws {
@@ -406,6 +475,126 @@ struct WakeRig {
         }
     }
 
+    @Test func aSnoozedOrMutedItemStopsTheWakeBeforeItSpends() async throws {
+        try await WakeRig.with { rig in
+            let plan = try rig.goal()
+            await rig.tick()
+            try rig.set(plan, .waitingOnMe)
+            await rig.tick()
+            let item = try #require(await rig.feed().first)
+            #expect(await rig.service.handle(.snoozeSuggestion(id: item.id, days: 1), client: nil) == [])
+            rig.clock.advance(by: WakePolicy.minimumGap)
+            try rig.set(plan, .done)
+            await rig.tick()
+            #expect(rig.wakes.count == 1)
+            // The snooze ends; a mute of the kind stops it again.
+            rig.clock.advance(by: 86_400)
+            #expect(await rig.service.handle(.muteSuggestions(kind: .reviewReady, subject: nil, muted: true), client: nil) == [])
+            try rig.set(plan, .idle)
+            await rig.tick()
+            #expect(rig.wakes.count == 1)
+            #expect(await rig.service.handle(.muteSuggestions(kind: .reviewReady, subject: nil, muted: false), client: nil) == [])
+            try rig.set(plan, .done)
+            await rig.tick()
+            #expect(rig.wakes.count == 2)
+        }
+    }
+
+    @Test func aWakesOwnCardAndItsOutcomeNeverWakeItAgain() async throws {
+        try await WakeRig.with { rig in
+            let plan = try rig.goal(steps: 2, linked: 1)
+            await rig.tick()
+            try rig.set(plan, .waitingOnMe)
+            await rig.tick()
+            #expect(rig.wakes.count == 1)
+            // A card for the next step (as a wake's would be) makes that step `proposed`, and the
+            // user dismisses it: an event each, neither wakes, and the item stays dismissed.
+            let item = try #require(await rig.feed().first)
+            #expect(await rig.service.handle(.dismissSuggestion(id: item.id), client: nil) == [])
+            let brief = try #require(SessionBrief(
+                title: "Step 2", prompt: "Do it", workflow: .implement, agent: .claude, model: nil, effort: nil, mode: .plan,
+                isolation: .worktree, stepId: plan.steps[1].id))
+            let message = ThreadMessage(
+                id: UUID(), projectPath: rig.path, role: .supervisor, body: "Next.", at: rig.clock.now, ideaId: nil,
+                action: .startBrief(brief))
+            try SupervisorStore(store: rig.store).insert(message, runId: nil)
+            await rig.service.recordProposal(of: message, thread: rig.path)
+            for _ in 0..<3 {
+                rig.clock.advance(by: WakePolicy.minimumGap)
+                await rig.tick()
+            }
+            let record = try #require(try ProposalStore(store: rig.store).open().first)
+            #expect(await rig.service.handle(.dismissProposalRecord(id: record.proposal.id), client: nil) == [])
+            for _ in 0..<3 {
+                rig.clock.advance(by: WakePolicy.minimumGap)
+                await rig.tick()
+            }
+            #expect(rig.wakes.count == 1)
+            let events = await rig.service.inbox.threads[.project(rig.path)]?.map(\.event) ?? []
+            #expect(events == [.step(id: plan.steps[1].id, status: .proposed), .proposal(id: record.proposal.id, outcome: .dismissed)])
+        }
+    }
+
+    @Test func aTypedMessageIsNeverRefusedBecauseOfAWake() async throws {
+        let brain = HoldingBrain()
+        let rig = try WakeRig(brain: brain)
+        defer { rig.project.cleanup() }
+        let plan = try rig.goal()
+        await rig.tick()
+        try rig.set(plan, .idle)
+        await rig.service.followTick()
+        #expect(await eventually { rig.wakes.count == 1 })
+        // The wake's turn is in flight; the user's message stops it and runs.
+        #expect(await rig.send("What now?") == [])
+        await rig.service.waitForRuns()
+        let turns = brain.turns.withLock { $0 }
+        #expect(turns.map(\.origin) == [.event, .onDemand])
+        let thread = try SupervisorStore(store: rig.store).thread(projectPath: rig.path)
+        #expect(thread.map(\.body) == ["What now?", "Typed answer."])
+        #expect(await rig.feed().isEmpty)
+        #expect(try ProposalStore(store: rig.store).open().count == 1)
+        let rows = try rig.store.rawDatabase.query("SELECT origin, status, COALESCE(error, '') FROM supervisor_runs ORDER BY started_at, origin") {
+            "\(try $0.text(0)) \(try $0.text(1)) \(try $0.text(2))"
+        }
+        #expect(rows.contains("event ok ") && rows.contains("onDemand ok "))
+        let (busy, wakeRuns, yielded) = (await rig.service.busy, await rig.service.wakeRuns, await rig.service.yieldedWakes)
+        #expect(!busy.contains(rig.path) && wakeRuns.isEmpty && yielded.isEmpty)
+        // A wake that gave way before its turn began never asks the brain.
+        rig.clock.advance(by: WakePolicy.minimumGap)
+        try rig.set(plan, .done)
+        await rig.service.tickThenYield(rig.path)
+        await rig.service.waitForRuns()
+        #expect(rig.wakes.count == 1)
+        #expect(try rig.store.rawDatabase.query("SELECT error FROM supervisor_runs WHERE origin = 'event' AND status = 'error'") {
+            try $0.text(0)
+        } == [SupervisorService.wakeGaveWay])
+        // No wake running: nothing to give way.
+        await rig.service.yieldWake(rig.path)
+    }
+
+    @Test func noLookWhileTheStudioHasHeavyWork() async throws {
+        var app = SupervisorAppAccess()
+        app.heavyWork = { true }
+        try await WakeRig.with(app: app) { rig in
+            let plan = try rig.goal()
+            await rig.tick()
+            try rig.set(plan, .idle)
+            await rig.tick()
+            #expect(rig.wakes.isEmpty)
+            #expect(await rig.service.followWatch.goals.isEmpty)
+        }
+    }
+
+    @Test func aWakeIsOfferedOnlyTheNextStepProposal() {
+        #expect(!SupervisorTool.wakeProposal(DelegationTools.proposeSession))
+        #expect(SupervisorTool.wakeProposal(DelegationTools.proposeSession, delegation: true))
+        #expect(!SupervisorTool.wakeProposal(DelegationTools.proposeSessions, delegation: true))
+        let proposing = [SessionProposal.tool]
+        #expect(SupervisorPrompts.proposing(proposing, wake: true) == [SupervisorPrompts.wakeProposals])
+        #expect(SupervisorPrompts.proposing(proposing) == [SupervisorPrompts.proposals])
+        #expect(!SupervisorPrompts.wakeProposals.contains("latest message") && SupervisorPrompts.wakeTask.contains("plain sentences, no Markdown"))
+    }
+
     @Test func theFeedStorePostsOneItemAndRetiresOthers() throws {
         let store = try Store(path: ":memory:")
         let feed = SuggestionStore(store: store)
@@ -418,14 +607,27 @@ struct WakeRig {
         try feed.post(fact("c"), now: now)
         #expect(try feed.visible(now: now, projectPath: nil).items.map(\.id).sorted() == ["reviewReady:b", "stepReady:a", "stepReady:c"])
         #expect(try feed.dismiss("stepReady:a"))
-        #expect(try feed.isDismissed("stepReady:a", facts: "f1") && !feed.isDismissed("stepReady:a", facts: "f2"))
+        let kinds = SupervisorService.wakeKinds
+        // Dismissed as either kind holds for both; other facts do not.
+        #expect(try feed.isPutAway(.reviewReady, subject: "a", facts: "f1", kinds: kinds, now: now))
+        #expect(try !feed.isPutAway(.stepReady, subject: "a", facts: "f2", kinds: kinds, now: now))
+        #expect(try feed.snooze("stepReady:c", until: now.addingTimeInterval(60)))
+        #expect(try feed.isPutAway(.stepReady, subject: "c", facts: "other", kinds: kinds, now: now))
+        #expect(try !feed.isPutAway(.stepReady, subject: "c", facts: "other", kinds: kinds, now: now.addingTimeInterval(61)))
+        try feed.mute(kind: .reviewReady, subject: "b")
+        #expect(try feed.isPutAway(.reviewReady, subject: "b", facts: "x", kinds: kinds, now: now))
+        #expect(try !feed.isPutAway(.stepReady, subject: "b", facts: "x", kinds: kinds, now: now))
+        try feed.mute(kind: .stepReady, subject: nil)
+        #expect(try feed.isPutAway(.stepReady, subject: "z", facts: "x", kinds: kinds, now: now))
+        try feed.unmute(kind: .stepReady, subject: nil)
+        let later = now.addingTimeInterval(61)
         try feed.retire(kinds: SupervisorService.wakeKinds, keeping: ["stepReady:c"], now: now)
-        #expect(try feed.visible(now: now, projectPath: nil).items.map(\.id) == ["stepReady:c"])
+        #expect(try feed.visible(now: later, projectPath: nil).items.map(\.id) == ["stepReady:c"])
         // The dismissed one is kept, hidden, while its facts stay the same.
         try feed.post(fact("a"), now: now)
-        #expect(try feed.visible(now: now, projectPath: nil).items.map(\.id) == ["stepReady:c"])
+        #expect(try feed.visible(now: later, projectPath: nil).items.map(\.id) == ["stepReady:c"])
         try feed.post(fact("a", facts: "f2"), now: now)
-        #expect(try feed.visible(now: now, projectPath: nil).items.count == 2)
+        #expect(try feed.visible(now: later, projectPath: nil).items.count == 2)
         #expect(throws: StoreError.self) { try feed.post(fact(String(repeating: "x", count: 300)), now: now) }
         #expect(throws: StoreError.self) { try feed.post(fact("d"), now: Date(timeIntervalSince1970: .infinity)) }
     }
