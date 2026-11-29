@@ -649,7 +649,7 @@ struct CodexRestoreEdgeTests {
         #expect(await R.allEvents(session) == [.exited(CodexHandTransport.stoppedExit)])
     }
 
-    // MARK: The log, the ids and the fixtures
+    // MARK: The log and the ids
 
     @Test func theLogOfARestoreHoldsCountsOnly() async throws {
         let log = CodexLog()
@@ -683,60 +683,5 @@ struct CodexRestoreEdgeTests {
         #expect(correlator.next() == 42)
         correlator.reserve(through: .max)
         #expect(correlator.next() == RPCCorrelator.maxReserved + 1)
-    }
-
-    @Test func theJournalFixturesNameNoPersonalData() throws {
-        for fixture in R.fixtures {
-            let replay = R.replay(fixture)
-            for record in replay.records {
-                // A record's line is Base64 in the file, so the folder's own scan cannot read it.
-                let text = String(decoding: record.line, as: UTF8.self)
-                #expect(!text.contains(NSHomeDirectory()), "\(fixture) record \(record.seq) names the real home")
-                for (pattern, what) in AgentScriptTests.personalPatterns {
-                    #expect(text.range(of: pattern, options: .regularExpression) == nil, "\(fixture) record \(record.seq) holds \(what)")
-                }
-                #expect(record.id.map { $0.uuidString.hasPrefix("00000000-0000-4000-8000-") } ?? (record.direction == .agentToHost))
-            }
-            #expect(replay.records.map(\.seq) == Array(1...Int64(replay.records.count)))
-            #expect(replay.records.first?.direction == .hostToAgent)
-        }
-    }
-
-    /// How each journal fixture is made: the script of its turn, how many steps of it run,
-    /// and whether the approval is answered.
-    private static let recipes: [String: (turn: String, steps: Int, answers: Bool)] = [
-        "idle": ("codex/turn", .max, false), "mid-turn": ("codex/turn", 8, false), "open-approval": ("codex/approval-accept", 6, false),
-        "answered-approval": ("codex/approval-accept", .max, true), "exited": ("codex/crash", .max, false),
-    ]
-
-    /// The fixtures are what a live session leaves in a journal: each is made again here,
-    /// from the scripts of the session tests, and compared. The lines of each direction must
-    /// be the same, in the same order. How the two directions interleave is the broker's to say.
-    @Test(arguments: ["idle", "mid-turn", "open-approval", "answered-approval", "exited"])
-    func theJournalFixturesAreWhatALiveSessionJournals(_ name: String) async throws {
-        let recipe = try #require(Self.recipes[name])
-        let fixture = "codex/journal-\(name)"
-        let expected = R.replay(fixture)
-        let trusted = !R.untrusted.contains(fixture)
-        let steps = H.script(trusted ? H.trustedStart : H.untrustedStart).steps + H.script([recipe.turn]).steps.prefix(recipe.steps)
-        let transport = CodexJournalingTransport(AgentScript(steps: steps))
-        let session = CodexSession(spec: H.spec(folderTrusted: trusted), transport: transport, clock: { R.hostTime }, log: { _ in })
-        let events = CodexEvents(session.events)
-        try await session.start()
-        _ = try await session.send(codexInput("go", id: R.message))
-        if recipe.answers {
-            #expect(await events.wait { !$0.compactMap(\.codexApproval).isEmpty })
-            try await session.answer(R.approval, with: .allow(scope: .once, switchMode: nil))
-        }
-        let entries = expected.records.count + (expected.exit == nil ? 0 : 1)
-        #expect(await codexEventually { transport.entries.count >= entries })
-        let made = JournalFileScan.parse(transport.journal, floor: 1, limits: JournalLimits())
-        for direction in [JournalRecord.Direction.agentToHost, .hostToAgent] {
-            let lines = made.records.filter { $0.direction == direction }.map { String(decoding: $0.line, as: UTF8.self) }
-            #expect(lines == expected.records.filter { $0.direction == direction }.map { String(decoding: $0.line, as: UTF8.self) })
-        }
-        #expect(made.exit?.exit == expected.exit && !made.corrupt)
-        #expect(made.records.map(\.at) == made.records.map { R.time($0.seq) })
-        _ = await session.stop()
     }
 }

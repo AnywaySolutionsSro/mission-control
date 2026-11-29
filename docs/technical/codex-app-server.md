@@ -645,11 +645,14 @@ continue from there, and `api-key` and `wrong-version` are starts that fail. Onl
 `handshake` is a recording; the others are written by hand from the 0.172 schema. No test
 runs `codex` or reads `~/.codex`.
 
-Restore is tested by `CodexRestoreTests` and `CodexRestoreEdgeTests`, with
-`CodexRestoreHarness.swift`. The journals are `journal-idle` (a folder Codex does not trust),
+Restore is tested by `CodexRestoreTests`, `CodexRestoreEdgeTests` and
+`CodexRestoreJournalTests`, with `CodexRestoreHarness.swift`. The journals are `journal-idle` (a folder Codex does not trust),
 `journal-mid-turn`, `journal-open-approval`, `journal-answered-approval` and `journal-exited`
 (a trusted folder), in the same fixtures folder, in the journal's on-disk format.
 `theJournalFixturesAreWhatALiveSessionJournals` makes each one again from the scripts above
 through a transport that journals (`CodexJournalingTransport`) and compares the lines.
 `theRestoredStateIsTheLiveOne` feeds each journal to a live session, line by line, and
 requires the same events as the restore gives.
+`aJournalThatWasPinnedCutAndLostItsStreamedPiecesRestores` restores from a journal that a
+real `Journal` wrote to a temp folder with `CodexLaunch.ephemeralPrefixes`, pinned, cut after
+each turn and read back by `JournalReader`.

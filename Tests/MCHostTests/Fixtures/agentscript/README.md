@@ -123,7 +123,7 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 
 The `codex/journal-*.journal` files are a session broker's journal as it is on disk
 (`docs/technical/session-broker.md`): one entry per line, numbered from 1, each agent line in
-Base64. `CodexRestoreEdgeTests.theJournalFixturesAreWhatALiveSessionJournals` makes each one
+Base64. `CodexRestoreJournalTests.theJournalFixturesAreWhatALiveSessionJournals` makes each one
 again from the scripts named above and compares the lines, and
 `theJournalFixturesNameNoPersonalData` applies the scan below to the decoded lines. The fake
 agent does not replay them.
