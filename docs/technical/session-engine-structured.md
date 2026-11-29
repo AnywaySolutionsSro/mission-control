@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper, session driver, commands, catalog and history, the approval broker, and the Codex app-server wire, launch policy, event mapper and session driver (`CodexSession`) are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper, session driver (with its restore from a journal), commands, catalog and history, the approval broker, and the Codex app-server wire, launch policy, event mapper, session driver (`CodexSession`) with its commands, catalog, history and queue, and the Codex sign-in (`CodexLogin`) are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -232,7 +232,12 @@ nothing. Running tool calls are not closed here: `LiveTimeline` closes them.
   below) is dropped.
 - Item ids have one shape per kind: the message's UUID for a message of Octopod's,
   `<message id>:t<n>` for the n-th text block of a message (streamed and final blocks are
-  counted alike), `plan`, `notice:claude:<n>`, and the tool id for a call. A tool id that is a
+  counted alike), `plan`, `notice:claude:<uuid or digest>`, and the tool id for a call. A
+  notice row's id comes from its line alone (`ClaudeEventMapper.noticeId`): the line's
+  `uuid`, or without one a 64-bit FNV-1a digest of the whole line, as 16 hex digits. So the
+  same line read again, live or from a journal, is the same row. The "New conversation" row
+  of a `/clear` is `notice:claude:conversation:<the new conversation's id>`. Two lines without a `uuid`
+  that are alike in every member share one row. A tool id that is a
   UUID, contains `:` or is `plan` is not mapped.
 - The model and the CLI version must pass `LaunchRecord.isSafeOption`. The working directory
   (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character
@@ -311,7 +316,7 @@ every file under the folder, at any depth, except the `.agentscript` files, whic
 ## Claude: session driver
 
 `ClaudeSession` (`Sources/MCHost/Agents/Claude/Stream/ClaudeSession.swift`, `+Control`, `+Files`,
-`+Approvals`) is the actor that drives one `claude -p` process through an `AgentTransport`. It
+`+Approvals`, `+Start`, `+Restore`, `+Durable`) is the actor that drives one `claude -p` process through an `AgentTransport`. It
 conforms to `AgentSession`. The host does not create one yet.
 
 `ClaudeSession.make(spec:makeTransport:clock:requestTimeout:log:)` builds the session for a
@@ -321,6 +326,10 @@ no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODE
 `CODEX_HOME` or `MC_*` variable reaches the process.
 
 ### Start and the handshake
+
+`start()` first asks a transport that is a `ReplayingTransport` for its replay. When there is
+one, the process was already running: the session is restored from the journal and no
+`initialize` is sent (see [Restore](#restore)). Otherwise:
 
 `start()` spawns the process, sends `initialize` and waits for the reply. Only the answer to
 that request id counts, and only while no shutdown is under way. The reply is judged by the
@@ -335,7 +344,8 @@ writes after it. The checks run in this order, and a failure stops the process
 | The reply is an object | `handshakeFailed` |
 | `claude_code_version` is 2.1.332 or newer | `versionUnsupported` (found `unknown` when the reply names none) |
 | `account.apiProvider` is `firstParty` and `account.subscriptionType` is set | `apiKeyInUse` |
-| `current_permission_mode`, when present, is one of the four known modes, and is bypass only for a session launched in bypass | `handshakeFailed` |
+| `current_permission_mode`, when present, is one of the four known modes | `handshakeFailed` |
+| it is bypass only for a session launched in bypass | `refused("bypass not launched")` |
 
 Then the session emits `ready` and `catalog`.
 - `ready` comes from the reply, because `system/init` arrives only after the first message.
@@ -387,7 +397,8 @@ handles it on the actor.
   the consumer is behind. `stop()` lifts the wait, so what the transport still holds is read
   to its end.
 - A consumer that cancels abandons the queue, and the session then runs its one shutdown
-  (the same as `stop()`, without the interrupt).
+  (the same as `stop()`, without the interrupt). A session under a broker detaches instead
+  ([Under a broker](#under-a-broker)).
 - A `control_response` goes to the request that waits for it (`ControlCorrelator`). One
   that matches no open request is counted.
 - A `control_request` goes to the approval path (below). A refusal is written from a task
@@ -395,8 +406,13 @@ handles it on the actor.
   output. Refusals are written one after the other, so a burst from a process that reads
   its input is answered in order. At most 256 may wait; one more ends the session as
   unresponsive. A process that reads nothing is stopped sooner, by the first write that
-  times out.
-- An oversized line is `notice(.oversizedLine)`.
+  times out. A refusal that was written counts as the request's answer (`answeredRequests`).
+  One that could not be written is not dropped in silence: the session emits
+  `notice(.warning("unanswerable-request"))`, unless it is being stopped.
+- An oversized line is `notice(.oversizedLine)`. The first one in a session is followed by
+  `notice(.warning("history-incomplete"))`: a line of the process is gone for good. The
+  warning is raised once per session, and also by an exit whose `lost` is above 0 when no
+  line was dropped before. A restored session raises it at the same places.
 - Everything else goes to the mapper.
 - A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
   kinds are counted by name; the rest count together. The counts are logged once, when the
@@ -413,7 +429,7 @@ gets a line's text, a tool's input or the CLI's error message.
 | Call | Wire | Notes |
 |---|---|---|
 | `send` | a `user` line whose `uuid` is the message's `clientId` | `injected` when a turn runs, or when an earlier message was sent and its turn has not begun; else `startedTurn`. Text of 1 byte to 1 MiB. `queueForNextTurn` is `unsupported`. Image mentions are attached as content blocks (see [Images](#images-claudeattachments)); other mentions are not read: the text goes as typed. A message whose first word is `/` plus a name in `ClaudeParity.notAsText` is `refused("Use the command palette for /<name>")`. Sends go out in the order they were made: each waits for the one before it |
-| `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true` |
+| `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true`, and the message is then no longer counted as queued |
 | `interrupt` | `interrupt` | the CLI then withdraws open requests and ends the turn |
 | `apply(.model)` | `set_model` | the name must pass `LaunchRecord.isSafeOption` |
 | `apply(.effort)` | `apply_flag_settings {settings:{effortLevel}}` | same check |
@@ -637,13 +653,16 @@ have no answer yet. Ids are `octopod_<n>`.
 - A request is opened before its line is written, so an answer that arrives during the
   write is kept for the caller.
 - At most 64 requests are open at once. One more is `refused("too many requests")`.
+- `reserve(_:)` and `reserve(through:)` move the counter past ids a journal names
+  ([Restore](#restore)), up to 2^53.
 - Each request has a deadline: the session's `requestTimeout` (30 s by default) on the
   injected clock. While any request is open, a watchdog task compares the deadlines with
   that clock every `requestTimeout / 8` (1 ms to 100 ms). A request past its deadline fails
   with `timedOut(<subtype>)`. The session goes on, and a late answer is counted and dropped.
 - A refusal by the CLI is `refused(<error_code>)`, or `refused("error")` without a code.
 - A line the transport refuses as too long is `refused("line too long")`. Any other write
-  failure is `notRunning`.
+  failure is `notRunning`. A write that fails because the session was already stopped for
+  cause fails with that cause.
 - Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
   injected clock does: a process that stopped reading its input blocks the transport's
   write. A write not done in time is `timedOut("write")`; the line may still be written
@@ -672,8 +691,9 @@ have no answer yet. Ids are `octopod_<n>`.
 | One with no usable id | cannot be answered: emits `notice(.warning("unanswerable-request"))` and counts it |
 
 `answer(_:with:)` writes only for a request that is open in the session and in the mapper
-and has no answer being written. Anything else throws `refused("unknown request")` and
-writes nothing: an id the process never sent, an answered one, one the CLI withdrew. The
+and has no answer being written. An id that already has its answer throws
+`refused("already answered")`. Anything else throws `refused("unknown request")` and
+writes nothing: an id the process never sent, or one the CLI withdrew. The
 request is closed only after its line was written; a failed write leaves it open. A write
 that timed out ends the session, so nothing is answered after it.
 
@@ -697,10 +717,298 @@ that timed out ends the session, so nothing is answered after it.
 - A mode switch that fails after a plan's approval does not fail the answer: the session
   emits `notice(.warning("mode-switch-failed"))`.
 
+### Restore
+
+`ClaudeSession+Restore.swift`. A session's broker journals every line of the process (`in`)
+and every line written to it (`out`); see
+[session-broker.md](session-broker.md#replay-contract). A host that attaches to a process
+that is already running gets them as a `TransportReplay`, and the session folds them instead
+of shaking hands (spec §6a.2, R22).
+
+`start()` calls `transport.start()`, then `replay()`.
+
+- A broker's transport (`DurableTransport`) bounds its own attach: retries, a busy broker's
+  30 s, the replay's 60 s. The session sets no shorter wait. When `replay()` is nil and
+  `failure()` is set, the broker was never reached: `start()` throws
+  `launchFailed("broker")` and writes nothing.
+- Any other replaying transport must hand the replay over within `requestTimeout` of real
+  time. Otherwise `start()` throws `timedOut("replay")`.
+- A `stop()` that came while the replay was awaited stands: `start()` throws `notRunning`
+  and nothing is folded.
+- `replay()` returning nil is a fresh launch: the handshake above runs.
+- The live stream is read only after the last record is folded. The fold has no suspension,
+  so no call and no live line comes between two records.
+
+**The fold.** Records, gaps and drops are walked in sequence order. A record whose number is
+not above the last folded one is skipped, so a record handed over twice has no second effect.
+
+| In the replay | What the session does |
+|---|---|
+| an `in` record | handles the line as a live one, with the record's `at` as its time |
+| an `out` control request (`octopod_<n>`) | never uses that id again (`ControlCorrelator.reserve`). The first `initialize` among them is the handshake's request |
+| an `out` `cancel_async_message` request | remembers the message it names, when it is one of this session's. When the answer says `cancelled: true`, the message is `inputState(.dropped)`, as `cancelInput` reports it. The answer may be further on in the journal or come live after the restore |
+| an `out` `user` line | its `uuid` is one of this session's messages, so its echo and its `command_lifecycle` are shown. A clear command that starts a turn is noted as `send` notes it, so the first init may name a new conversation |
+| an `out` control response | the request with that id has its answer: it is no longer open in the session or the mapper, it owes no refusal, and its id is among `answeredRequests` |
+| any other `out` line | counted (`replay-unread`), nothing else |
+| a gap | nothing is shown (below) |
+| a drop (`JournalDrop`) | `notice(.oversizedLine)` at its place, as for a live line that was too long |
+| an exit | the session ends: every open request is withdrawn, a running turn ends `interrupted`, `exited` is the last event |
+
+The `initialize` reply in the journal goes through the same checks as a live one (version,
+subscription, mode), and every `system/init` through the same checks too. A journal that
+fails one makes the fold throw. The fold itself stops nothing; what `start()` then does is
+under "What `start()` throws" below.
+
+`out` records are read with `ClaudeInbound.decode`, the decoder of the process's own lines:
+ids are bounded and checked the same way. They are untrusted like every record, because the
+journal is a file. An `out` record can only close a request, reserve an id or name a message
+to cancel. It never opens a request and is never written anywhere, whatever it says.
+
+**Nothing is written while folding.** No `initialize`, no message, no answer.
+
+**Requests this host cannot show.** Some requests of the CLI's never become a card: a
+subtype Octopod does not handle, a second request under an id that is open, one past 256
+open. A live session refuses each at once, so the CLI does not wait on it. A fold keeps the
+refusal instead (`owed`), and drops it when the journal holds an answer to that id further
+on. After the fold, `start()` writes what is still owed, in the order the requests came
+(`settle`). This is not an answer on the user's behalf: no host will ever have a card for
+such a request, and the line is a deny, a decline or an error, never an allow.
+
+- A fold keeps at most 128 owed refusals (`maxOwedRefusals`). A request past that gets no
+  answer from this host. The session emits `notice(.warning("unanswerable-request"))` once
+  and goes on: many unanswered requests in a journal do not mean the process stopped reading
+  its input, so they never end the session.
+- A request asked twice under one id in the journal is owed one refusal.
+
+**Approvals.** A request that is open at the end of the fold is emitted once, as the
+`approval` event the first host got, and waits for `answer`. The restore answers none. The
+same rules apply to the answer as before the restart (open, shown in full, fits the
+request).
+
+- `openRequests` lists the requests that wait, oldest first.
+- `answeredRequests` lists the ids that have their answer, by this session or in the
+  journal: the most recent 1 024. An engine that restored a session resolves its stored
+  decisions with it.
+- **For the engine (I6): both refusals mean "closed".** After a cut, the records of a
+  request that was answered before it are gone, and a later host no longer knows the id:
+  `answer` then throws `refused("unknown request")`, where a host that still has the
+  records throws `refused("already answered")`. Neither wrote anything, and in both cases
+  the stored decision is settled: the request is not open and must not be shown again.
+- `answer` for an id that has its answer throws `refused("already answered")` and writes
+  nothing. For an id that was never asked or was withdrawn it throws
+  `refused("unknown request")`. When the CLI uses an answered id for a new request, that
+  request is open and the id is no longer among the answered ones.
+
+**Gaps.** A gap is a range of numbers the journal no longer holds: a checkpoint cut them
+(the session was at rest then), or they were streamed pieces that the ring dropped (the
+complete `assistant` line repeats them). Nothing is shown for a gap. `TransportReplay` does
+not say why a range is gone, so the session treats every gap the same way:
+
+- The first `system/init` may be in it. The next init is then not compared with the
+  launched conversation; the host that read the first one did that. The API-key and bypass
+  checks still apply to every init.
+- A streamed piece that names no message is dropped until the next `message_start`
+  (`ClaudeEventMapper.skipped`), so it cannot be added to an earlier message.
+- The answer to a cancel may be in it, so no remembered cancel is waited for any more.
+- A request of Octopod's may be in it. The next request id is above the highest number the
+  replay names, because every request took a number of the journal.
+
+Item ids do not depend on what came before a line, so a row made after a gap has the id it
+has in a session that read every line.
+
+**Incomplete history.** A drop is a line whose content is gone for good, and so are the
+lines an exit counts in `lost`. The session emits `notice(.warning("history-incomplete"))`
+once: after the first drop, or else before the events of an exit that lost lines. A live
+session does the same at the same places, so the same lines give the same events either
+way. A replay without drops and with `lost` 0 never raises it.
+
+**What `start()` throws after a fold**, in this order: what stopped the session while
+folding (`apiKeyInUse`, `refused("bypass not launched")`,
+`handshakeFailed("conversation mismatch")`); why the journaled `initialize` reply is not
+accepted; `handshakeFailed("journal has no handshake")` when the replay holds no accepted
+reply.
+
+**A process that was already running is stopped for two failures only**
+(`ClaudeSession.mustStop`): `apiKeyInUse`, and `refused("bypass not launched")`. An API key
+would be billed and bypass allows everything, so such a process must not run. The transport
+is stopped, and its stream is read to the end, so `exited` is one that was seen. For every
+other failure the session lets go (`detach`, below): the transport is not stopped, the
+events end without `exited`, and the process runs on. That this host cannot restore a
+session is no reason to end a turn that may be running. A process this `start()` launched
+itself is stopped after any failure, as before.
+
+A replay that ends in an exit and has its handshake does not throw: the session is dead, `send` throws `notRunning`,
+and the events end with `exited`.
+
+**A journal nobody is attached to.** `restore(from:)` folds a replay into a session that was
+never started, and ends it. It is for a journal read from disk.
+
+- The events say what the session was when the journal stopped. With an exit in the
+  journal, `exited` is the last one, and what was open is withdrawn. Without one, nothing
+  was seen to end: the events end with `notice(.warning("broker-lost"))`, there is no
+  `exited`, and nothing is withdrawn.
+- The transport is never touched: nothing is started, written or stopped, and no owed
+  refusal is written.
+- A session that was started or restored before throws `refused("already started")` and
+  changes nothing. A fold that throws ends the session too.
+
+**Bounds.** All events of a replay are queued at once, without waiting for the consumer,
+because nothing reads `events` before `start()` returns. Their number is bounded by what the
+broker keeps of a journal (64 MiB of essential records and an 8 MiB ring; a checkpoint at
+each turn end keeps it far below that).
+
+**For the broker.** `ClaudeLaunch+Broker.swift` holds what the host tells a session's broker:
+
+- `ClaudeLaunch.ephemeralPrefixes` is `{"type":"stream_event"`: the lines the broker may
+  drop first.
+- `ClaudeLaunch.isCheckpoint(_:openApprovals:)` is true for a `turnEnded` event, whatever
+  its outcome, when no request is open (`openApprovals == 0`).
+- `ClaudeSession.mayCheckpoint` is the session's own word, at the moment it is asked. It is
+  false while a turn runs, a request is open, the CLI holds a message it has not started
+  on, a message was written whose turn has not begun or that the process has not named yet
+  (its echo or its `command_lifecycle`; waited for until two turns have ended), or a
+  refusal is owed or still being written. Cut then, a restore would not know a message's
+  id or a request's answer.
+
+The host cuts the journal with `ClaudeSession.checkpoint()` (next section), after an event
+passed `isCheckpoint` and it stored that event.
+
+### Under a broker
+
+`ClaudeSession+Durable.swift`. When the transport is a `DurableTransport`
+(`Sources/MCHost/Drive/DurableTransport.swift`), the process runs under a broker and
+outlives the host. The session then behaves differently in five ways.
+
+**Writes carry an id.** Every line goes out with `write(_:id:)`, never `write(_:)`. The
+broker applies an id once, so a write that is repeated is never doubled.
+
+| Line | Write id |
+|---|---|
+| a `user` message | the message's `clientId` |
+| the answer to a request of the CLI's (allow, deny, form result, refusal) | a UUID made from the request's id and a digest (SHA-256) of the request's line |
+| a control request of Octopod's | a UUID made from its request id (`octopod_<n>`), which no restore uses again |
+
+The made ids are a SHA-256 of the parts, in the form of a version 5 UUID
+(`ClaudeSession.derivedId`). So a host that answers a request, crashes, and answers it again
+after a restore writes the same id, and the process gets one answer. The request's line is
+the same bytes live and in the journal. A later request that uses an id again is another
+line, so its answer has another id and is not taken for the first one's. (A request that
+repeats an earlier one byte for byte under the same id would share it.)
+
+**An answer that may have landed stands.** When the write of an answer ends in
+`timedOut("write")` or `notRunning`, the broker may have journaled it. The session keeps
+that answer for the request (`pendingAnswers`). The same answer can be given again: it goes
+out under the same id and closes the request. Any other answer to that request throws
+`refused("answer pending")` and writes nothing, so a process can never get a "yes" and a
+"no" to one request. A refused write (nothing reached the process) keeps nothing, and a
+request the CLI withdraws or asks anew takes its pending answer with it.
+
+**A control request's deadline** counts from the moment its line was written, because the
+write has the transport's own, longer deadline.
+
+**A flood of requests** (more than 256 refusals waiting) does not stop the process, which
+is not this host's to stop for it: the session emits `notice(.warning("unresponsive"))`,
+tries no further write, and detaches.
+
+**The transport's deadline is the deadline.** The transport reconnects and waits out a busy
+broker (up to 30 s) by itself. The session's `writeTimeout` does not apply, and a late write
+never ends the session or stops the process.
+
+| The transport's write fails with | The call throws | The session |
+|---|---|---|
+| `ETIMEDOUT` | nothing yet: the line is written again under the same id, 3 times in all (`durableWriteTries`); then `timedOut("write")` | goes on |
+| `EALREADY` (the same id still waits) | `timedOut("write")` | goes on |
+| `ENOSPC`, `EDQUOT`, `EPIPE`, `EAGAIN` | `refused("disk full")`, `refused("journal full")`, `refused("input closed")`, `refused("not reading")` | goes on; nothing reached the process |
+| any other `writeFailed` | `refused("write failed")` | goes on |
+| `lineTooLong` | `refused("line too long")` | goes on |
+| `notRunning` | `notRunning` | whether the line was journaled is not known; a caller that repeats the call repeats the id |
+
+For `send`, a message whose write ended in `timedOut("write")` or `notRunning` stays one of
+the session's, because it may still land. After a refusal it does not.
+
+**An end of the stream without `exited` is not an exit.** The session reads `failure()`
+first.
+
+- With a failure set, the broker was lost. The session emits
+  `notice(.warning("broker-lost"))` and its events end there, without `exited`. Every later
+  call throws `notRunning`. Nothing is withdrawn: a request that was open is still open in
+  the process. The host scans; it never starts a second agent for the session by itself.
+- With none, the host let go itself (`detach`), and the events just end.
+- `exited` on the stream is an exit, with one exception. When the broker is gone
+  (`failure()` is `.gone`), the transport ends the stream with the journal's exit, or, when
+  the journal holds none, with a crash that names no status, no signal and no output. Only
+  that one is not an exit: nothing was seen to end, so the session treats it as a lost
+  broker (`broker-lost`, no `exited`, nothing withdrawn). A crash the journal recorded is
+  a real exit: `exited`, and what was open is withdrawn. In a replay the two cannot be
+  mixed up: its `exit` is the journal's own, and a replay without one from a broker that is
+  gone ends as a lost broker.
+- `brokerFailure()` gives the host the transport's `failure()`. After `broker-lost` the
+  host reads it, scans, and reaps the process by identity before it starts anything.
+- What `transport.stop` returns is no proof of an exit. `stop()` returns the exit that was
+  seen on the stream. When none was (the broker did not answer the stop), the session ends
+  as for a lost broker, and `stop()` returns a crash value that stands for "not known". A
+  stream that nobody had read yet (a `stop()` during the attach) is read to its end first,
+  without handling its lines, so the exit is still one that was seen.
+
+**`detach()`** ends the session and leaves the process running: for an app that quits or
+is updated. It calls the transport's `detach()`, fails every waiting call with
+`notRunning`, and ends the events without `exited`. Nothing is interrupted, answered or
+withdrawn. It is safe to call at any time and more than once; after it `stop()` stops
+nothing. A consumer that stops reading `events` detaches too, where a process of the host's
+own would be stopped. Over a transport that is not a broker's, `detach()` is `stop()`: such
+a process cannot outlive the host.
+
+**The session owns the pin and knows where the journal may be cut.**
+
+- **Pin.** After a live handshake the session calls `pin(through: position())`. After a
+  restore it calls `pin(through:)` with the number of the record that held the accepted
+  `initialize` reply, whatever an earlier host got to. A fork's handshake ends at its first
+  `system/init`, which names its conversation: live, the session pins again there; restored,
+  it pins through that record.
+- **After each line.** When a line was handled and the next is not asked for yet, the
+  transport's `position()` is exactly that line. The session asks for it only when
+  something needs it (`afterLine`): a request the line asked gets its place in the journal;
+  a session at rest (`mayCheckpoint`) notes the place as a `RestPoint`; a live gap the
+  reader is now past is handled; a full journal is cut again. A restore knows the numbers
+  from the records, and notes the replay's last number when it ends at rest.
+- **`checkpoint()`** cuts the journal at the last place of rest
+  (`checkpoint(through:)`) and returns true. It returns false, and cuts nothing:
+  - when there is no new place, or the session does not run;
+  - while a refusal is owed, or a written message has not been named by the process;
+  - while the consumer has not taken every event up to that place (the host calls it after
+    it stored what it took, and a crash before that must still find the lines);
+  - when the transport is not a broker's.
+- **A full journal is a state, not an event.** The session listens to `degradation`.
+  `journalFull` holds until the broker says otherwise: a recovery, or the nil every welcome
+  begins with. While it holds, the broker reads the process no more until the journal is
+  cut, so the session cuts at once, again after every line it handles, and again when a
+  request got its answer (an answer, a written refusal, a withdrawal), so a paused process
+  is not left paused behind a request that has since closed (`relieve`):
+  1. at the last place of rest, when that is new;
+  2. then behind the reader, in the middle of a turn, but never at or past a request
+     that still needs its answer: an open one, or one that is owed a refusal. The reading
+     task cuts at the line it just handled. Any other caller cuts one before the
+     transport's `position()`: the reader's last line may still be in hand, and may be a
+     request whose place is not noted yet.
+  A reader that lags is cut only as far as it read. A cut inside a turn means a restore
+  would not show all of that turn: the first such cut emits
+  `notice(.warning("journal-cut"))`. A cut at a place of rest tells nothing. Other
+  degradations (`diskFull`) are not the session's to mend.
+- **Live gaps.** The session reads `gaps`. A range at or before the replay's end was
+  folded already. A later one is kept (64 at most) until the reader is past it, and is then
+  treated as a replay's gap: nothing is shown, a streamed piece that names no message
+  belongs to none until the next `message_start`, and `history-incomplete` is not raised.
+
+**`DurableSession`** (`Sources/MCHost/Drive/DurableSession.swift`) is how a host reaches
+`detach()`, `checkpoint()`, `brokerFailure()`, `openRequests` and `answeredRequests`
+without knowing the driver.
+`ClaudeSession` conforms. With no broker they are `stop()`, false and nil.
+
 ### Stop
 
 `stop()` runs one shutdown, whoever calls it and however often; later callers get the same
-exit.
+exit. Under a broker, the exit is the one seen on the stream, and `detach()` shares the
+one shutdown ([Under a broker](#under-a-broker)).
 
 1. It lifts the event queue's hold on reading, so the end of the turn is read even when the
    consumer is behind.
@@ -716,12 +1024,24 @@ A session stopped before `start()` emits `exited` and can no longer be started.
 
 ### Tests
 
-`Tests/MCHostTests/Claude/`: `ClaudeSessionTests` (handshake, the init checks, messages,
+`Tests/MCHostTests/Claude/`: `ClaudeDurableTests` (a session under a broker, against
+`DurableDouble` in `ClaudeDurableHarness.swift`), `ClaudeSessionTests` (handshake, the init checks, messages,
 settings, the environment), `ClaudeCommandsTests` (typed commands, MCP, panels, refusals),
 `ClaudeRewindTests`, `ClaudeSessionFilesTests` (file search, the command list, images,
 history), `ClaudeCatalogTests`, `ClaudeRepliesTests`, `ClaudeAttachmentsTests`,
 `ClaudeHistoryTests` (each with a home and a project folder under the temporary directory), `ClaudeSessionApprovalTests`, `ClaudeSessionLifecycleTests` (stop,
 crash, deadlines, hostile output), `ControlCorrelatorTests`, with `ClaudeSessionHarness.swift`.
+`ClaudeDurableJournalTests` covers the journal (rest, cuts, a full journal, live gaps), and
+`ClaudeBrokerRoundTripTests` runs the session over the real `BrokerTransport` and an
+in-process broker with a `/bin/sh` agent (`RoundTrip`): launch, handshake and pin; a
+detach and re-attach with an open approval that the agent gets answered once; a repeated
+answer; a cut at rest; a stop that gives `exited`.
+`ClaudeRestoreTests` and `ClaudeRestoreEdgeTests` cover the restore, with
+`ClaudeRestoreHarness.swift`: a `ReplayedTransport` (a replay, then lines the test writes by
+hand) and the `journal-*.journal` fixtures in `Fixtures/agentscript/claude/`, which are in the
+journal's own file format and are read with `JournalFileScan`. One test feeds each fixture
+twice, as a replay and as live lines with the calls of its `out` records, and compares the
+events.
 `Tests/MCHostTests/Drive/AgentEventQueueTests.swift` covers the queue. Every test runs
 against `ScriptedTransport`: the fixtures in `Fixtures/agentscript/claude/` or a script
 written in the test. Deadlines use a clock the test moves by hand.
@@ -855,7 +1175,7 @@ app-server's messages into `AgentEvent`s. The details are in
 
 ## Codex session driver
 
-`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its three
+`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its
 extensions) is the `AgentSession` for Codex. It is tested alone against scripted transports;
 the engine does not start one yet.
 
@@ -874,8 +1194,20 @@ the engine does not start one yet.
 - **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
-- **Not yet:** commands, file search, history, queued messages and a fork at launch throw
-  `unsupported`.
+- **Commands:** `perform` runs the native commands of spec §9.2 through `CodexMethod`
+  (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`, and
+  an answer that cannot be read throws `refused("unreadable answer")`.
+  `CodexParity.needsPresence` names the commands the engine must have a presence proof for.
+- **Catalog:** `CodexCatalog` builds it from `CodexParity.commands` and app-server's lists.
+  A skill is never listed under a built-in's name.
+- **Messages:** `/init` is sent as Codex's own prompt, a typed or mentioned skill as a
+  `skill` part. Any other built-in typed as `/name` is refused: the palette is the way to
+  it. Files and images are checked on disk (no symlink followed, under the folder's real
+  path) before their paths are sent. A message for the next turn goes to the thread's queue.
+- **History:** `history()` pages `thread/turns/list`, bounded in pages and rows.
+- **Sign-in:** `CodexLogin` runs `account/login/start` on a short-lived app-server with no
+  thread, and stops it when the sign-in ends or times out.
+- **Not yet:** a fork at launch throws `unsupported`.
 
 The details are in [codex-app-server.md](codex-app-server.md#session-driver).
 

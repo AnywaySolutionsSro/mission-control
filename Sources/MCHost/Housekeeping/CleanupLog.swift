@@ -17,6 +17,9 @@ struct CleanupLog: Sendable {
     static let maxPathBytes = 1_024
     static let maxNoteBytes = 400
     static let maxClassBytes = 64
+    /// The longest branch name a record keeps; a longer one is dropped, never cut (a cut
+    /// name would name another branch).
+    static let maxBranchBytes = 256
     /// The largest file read. A full log fits: 200 records of at most 2 × 1 024 + 400 + 64
     /// bytes of text, six times that when every byte has to be escaped in JSON (3 MiB),
     /// and under 300 bytes each for the rest.
@@ -57,14 +60,19 @@ struct CleanupLog: Sendable {
         try save(records.reversed().map(Self.fitted) + writable(), now: now)
     }
 
-    /// The record with its text cut to the log's limits. A Trash path too long to keep
-    /// whole is dropped: a cut one would name something else.
+    /// The record with its text cut to the log's limits (a path keeps its last component,
+    /// `HousekeepingWire.cutKeepingLeaf`). A Trash path or branch too long to keep whole is
+    /// dropped: a cut one would name something else. It stays `restorable` only while its
+    /// path and Trash path are whole; `displayPath` is never stored.
     static func fitted(_ record: CleanupRecord) -> CleanupRecord {
-        CleanupRecord(
-            id: record.id, at: record.at, path: SupervisorText.bounded(record.path, maxBytes: maxPathBytes), bytes: max(record.bytes, 0),
-            cleanupClass: SupervisorText.bounded(record.cleanupClass, maxBytes: maxClassBytes), outcome: record.outcome,
-            trashPath: record.trashPath.flatMap { $0.utf8.count <= maxPathBytes ? $0 : nil },
-            note: SupervisorText.bounded(record.note, maxBytes: maxNoteBytes), automatic: record.automatic)
+        let trashPath = record.trashPath.flatMap { $0.utf8.count <= maxPathBytes ? $0 : nil }
+        let isWhole = record.path.utf8.count <= maxPathBytes && trashPath != nil
+        return CleanupRecord(
+            id: record.id, at: record.at, path: HousekeepingWire.cutKeepingLeaf(record.path, maxBytes: maxPathBytes),
+            bytes: max(record.bytes, 0), cleanupClass: SupervisorText.bounded(record.cleanupClass, maxBytes: maxClassBytes),
+            outcome: record.outcome, trashPath: trashPath, note: SupervisorText.bounded(record.note, maxBytes: maxNoteBytes),
+            automatic: record.automatic, restorable: record.restorable.map { $0 && isWhole },
+            mergedInto: record.mergedInto.flatMap { $0.utf8.count <= maxBranchBytes ? $0 : nil })
     }
 
     /// Puts `record` in the place of the one with its id; changes nothing when there is none.
@@ -110,6 +118,7 @@ struct CleanupLog: Sendable {
         let paths = [record.path] + [record.trashPath].compactMap { $0 }
         return paths.allSatisfy { $0.hasPrefix("/") && $0.utf8.count <= maxPathBytes }
             && record.note.utf8.count <= maxNoteBytes && record.cleanupClass.utf8.count <= maxClassBytes && record.bytes >= 0
+            && (record.mergedInto?.utf8.count ?? 0) <= maxBranchBytes
     }
 
     func stored() -> Stored {

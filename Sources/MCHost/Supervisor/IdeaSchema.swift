@@ -37,8 +37,9 @@ enum IdeaSchema {
     /// The input of a `submit_ideas` call. Tolerant of the shape models actually send (extra
     /// fields, the list as a JSON string or a bare array, missing optional fields, over-long
     /// text) and strict on content: every string is cleaned and bounded, unusable items are
-    /// dropped, at most `maxIdeas` are kept. Fails only when nothing usable came back.
-    static func validate(_ value: JSONValue) throws(Invalid) -> [IdeaDraft] {
+    /// dropped, at most `limit` (by default `maxIdeas`) are kept. Fails only when nothing
+    /// usable came back.
+    static func validate(_ value: JSONValue, limit: Int = maxIdeas) throws(Invalid) -> [IdeaDraft] {
         guard let items = ideaItems(value) else {
             throw Invalid(reason: "no \"ideas\" list in the answer")
         }
@@ -46,7 +47,7 @@ enum IdeaSchema {
         if drafts.isEmpty, !items.isEmpty {
             throw Invalid(reason: "none of the \(items.count) ideas had a title and a rationale")
         }
-        return Array(drafts.prefix(maxIdeas))
+        return Array(drafts.prefix(max(0, limit)))
     }
 
     /// The list of ideas wherever the model put it: `{"ideas": [...]}`, `{"ideas": "[...]"}`

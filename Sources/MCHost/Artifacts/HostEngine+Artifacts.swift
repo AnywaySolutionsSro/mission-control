@@ -52,7 +52,7 @@ extension HostEngine {
     /// in (its worktree when it has one, else its project), its Claude Code transcript (which
     /// names its scratchpad) and the paths its agent's latest messages mention.
     private func inProject(_ sessionId: String, _ body: (ArtifactRoots) async -> [ServerMessage]) async -> [ServerMessage] {
-        guard let found = try? session(sessionId) else { return [.error("unknown session")] }
+        guard let found = try? session(sessionId) else { return [.error(HostErrorText.unknownSession)] }
         return await body(artifactRoots(of: found))
     }
 

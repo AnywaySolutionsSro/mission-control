@@ -4,23 +4,35 @@ import MCProtocol
 
 /// What the scanner adds for removal: the app's own caches, and one leftover looked at again.
 extension LeftoverScanner {
-    /// The app's cache folders that may be deleted now (`OwnedCaches`): each a real folder
-    /// in bounds under the app's data folder, of no session the host has, with nothing in
-    /// it changed for the entry's age. Nothing when the sessions are not known. They are
-    /// not part of a report: a client is never asked about them. `project` holds the
-    /// kind's folder, the root the entry is deleted inside.
+    /// The app's cache folders that may be deleted now (`OwnedCaches`), and the journals of
+    /// ended brokers (`OwnedCaches.brokerJournals`): each a real folder in bounds under the
+    /// app's data folder, of no session the host has, with nothing in it changed for the
+    /// entry's age. Nothing when the sessions are not known. They are not part of a report:
+    /// a client is never asked about them. `project` holds the kind's folder (the brokers'
+    /// folder for a journal), the root the entry is deleted inside.
     func caches() -> [Leftover] {
         cacheEntries.compactMap(cache)
     }
 
-    /// The one cache at `path`, if an entry of the table is there.
+    /// The one cache at `path`, if an entry of the table is there. A broker's journal or
+    /// socket is judged again on its own (`OwnedCaches.brokerJournal(at:_:)`).
     func cache(at path: String) -> Leftover? {
-        cacheEntries.first { $0.path == path }.flatMap(cache)
+        guard let facts = journalFacts else { return nil }
+        guard (path as NSString).deletingLastPathComponent != facts.root else { return OwnedCaches.brokerJournal(at: path, facts).flatMap(cache) }
+        return cacheEntries.first { $0.path == path }.flatMap(cache)
     }
 
     private var cacheEntries: [OwnedCaches.Entry] {
-        guard sessionsKnown, let liveSessionIds else { return [] }
+        guard let facts = journalFacts, let liveSessionIds else { return [] }
         return OwnedCaches.entries(appSupport: scope.appSupport, liveSessionIds: liveSessionIds, kinds: cacheKinds)
+            + OwnedCaches.brokerJournals(facts)
+    }
+
+    /// What the brokers' folder is judged by; nil when the sessions are not known.
+    private var journalFacts: JournalFacts? {
+        guard sessionsKnown, let liveSessionIds else { return nil }
+        let root = BrokerPaths(dataRoot: URL(fileURLWithPath: scope.appSupport, isDirectory: true)).agents.path
+        return JournalFacts(root: root, liveSessions: liveSessionIds, now: now, storeCreatedAt: storeCreatedAt, deadline: deadline)
     }
 
     private func cache(_ entry: OwnedCaches.Entry) -> Leftover? {
@@ -29,7 +41,7 @@ extension LeftoverScanner {
         else { return nil }
         let item = HousekeepingItem(
             kind: .unknown, path: entry.path, bytes: 0, isSafe: true, isAutomatic: true, note: entry.label,
-            cleanupClass: CleanupClass.appCache.rawValue)
+            cleanupClass: entry.cleanupClass.rawValue)
         return Leftover.found(item, project: entry.root)
     }
 
@@ -63,8 +75,10 @@ extension LeftoverScanner {
 /// in and is still the same folder (device and inode):
 /// - a worktree goes through git itself (`git worktree remove`, which refuses a dirty one,
 ///   then `git branch -d`, which refuses an unmerged one; never the forcing forms);
-/// - what the app made and can make again is deleted for good, through `SafeRemover`, inside
-///   its owning root (the app's worktrees folder for a build folder, its kind's folder for a cache);
+/// - what the app made and can make again, and an ended broker's journal and socket, is
+///   deleted for good, through `SafeRemover`, inside its owning root (the app's worktrees
+///   folder for a build folder, its kind's folder for a cache, the brokers' folder for a
+///   journal or socket);
 /// - everything else goes to the Trash, where it can be put back.
 struct LeftoverCleaner: Sendable {
     enum Verdict: Equatable, Sendable {
@@ -123,8 +137,8 @@ struct LeftoverCleaner: Sendable {
     }
 
     /// The folder a permanent removal must lie inside, whatever its class says: the app's
-    /// own worktrees folder for a build folder, and for a cache its kind's folder (which
-    /// the scanner put in `project`).
+    /// own worktrees folder for a build folder, and for a cache or a journal its kind's
+    /// folder (which the scanner put in `project`).
     static func root(of leftover: Leftover, appSupport: String) -> String {
         leftover.cleanupClass == .appBuildFolder ? appSupport + "/worktrees" : leftover.project
     }
@@ -132,8 +146,14 @@ struct LeftoverCleaner: Sendable {
     /// Deletes for good, inside the class's root. A folder anywhere else is refused, even
     /// one a classifier wrongly put in a permanent class.
     static func delete(_ leftover: Leftover, _ identity: SafeRemover.Identity, appSupport: String) -> Verdict {
+        let (path, root) = (leftover.item.path, root(of: leftover, appSupport: appSupport))
         do {
-            try SafeRemover.removeTree(at: leftover.item.path, expected: identity, inside: root(of: leftover, appSupport: appSupport))
+            // (A broker's socket is the one file deleted for good.)
+            if leftover.cleanupClass == .brokerJournal, path.hasSuffix(OwnedCaches.socketSuffix) {
+                try SafeRemover.removeSocket(at: path, expected: identity, inside: root)
+            } else {
+                try SafeRemover.removeTree(at: path, expected: identity, inside: root)
+            }
             return .removed(.deleted, trashPath: nil)
         } catch {
             return .left(deleteFailed + " (\(error))")

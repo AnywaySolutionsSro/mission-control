@@ -821,8 +821,9 @@ removed in the supported version; nothing to offer).
 Sources: `claude --help`, the recorded `initialize` reply (259 commands and skills, 2.1.332),
 `sdk.d.ts` control requests, `codex --help`, the generated app-server schema (189 client
 methods, 10 server requests, 87 notifications, 0.172.0). Codex's TUI does not publish its
-built-in slash list through app-server; the Codex rows come from the TUI's known set and task X4
-checks them against the binary and records any difference in this table.
+built-in slash list through app-server; the Codex rows come from the TUI's known set. Task X4
+checked them against the strings of the 0.172.0 binary and added the rows from `/plan` down,
+and the note on `/title`. `CodexParity` holds the table as data.
 
 ### 9.1 Claude Code
 
@@ -902,7 +903,7 @@ checks them against the binary and records any difference in this table.
 | `/fork` | `thread/fork {lastTurnId}` | "Fork from here" → new session | native |
 | Esc-Esc backtrack | `thread/revert {beforeTurnId}` | "Rewind conversation to here" (files are not reverted: Codex removed undo) | native |
 | `/undo` | removed in 0.172 | — | n/a |
-| `/rename`, `/title` | `thread/name/set` | title field | native |
+| `/rename` | `thread/name/set` | title field | native |
 | `/review` | `review/start {target}` | palette → target picker | native |
 | `/diff` | `turn/diff/updated`, existing Review | Review | native |
 | `/status` | thread response, token usage, `account/read` (plan type only) | Session info | native |
@@ -931,7 +932,16 @@ checks them against the binary and records any difference in this table.
 | `!` shell command | `thread/shellCommand` is unsandboxed | → terminal | terminal: never sent by Octopod (§7.2) |
 | Folder-trust and hook-review questions | — | banner → terminal | terminal: only the user may answer them (decision) |
 | `/experimental`, `/debug-config` | — | → terminal | terminal: they write global configuration |
-| `/theme`, `/statusline`, `/keymap`, `/vim`, `/raw`, `/realtime` | — | — | n/a: TUI drawing, key handling and voice |
+| `/theme`, `/statusline`, `/title`, `/keymap`, `/vim`, `/raw`, `/realtime`, `/voice`, `/pet` | — | — | n/a: TUI drawing, key handling and voice (in 0.172 `/title` chooses what the terminal title shows; it does not rename the thread) |
+| `/plan` | `collaborationMode` per turn | mode chip | native |
+| `/export` | the host renders the timeline to Markdown | More › Export (an artifact) | native |
+| `/pwd` | the session's folder | Session info | native |
+| `/recap` | — | → terminal | terminal: the recap is written by the TUI itself |
+| `/settings`, `/import`, `/prompts`, `/setup-default-sandbox`, `/daybreak` | — | → terminal | terminal: they write the global Codex configuration or an account setting |
+| `/archive`, `/delete` | — | → terminal | terminal: they change Codex's own list of saved conversations |
+| `/worktree`, `/cd` | — | → terminal | terminal: a session's folder is fixed; a worktree is a new Octopod session |
+| `/app`, `/ide`, `/daemon`, `/rc`, `/subagents`, `/warnings`, `/rollout` | — | → terminal | terminal: screens and services of the TUI and of Codex's own background server |
+| `/test-approval`, `/debug-m-drop`, `/debug-m-update` | — | — | n/a: Codex's own debugging |
 | `/quit`, `/exit` | `stop()` | End session | native |
 | Update the CLI | `updateAgent` (existing) | Settings › Agents | native |
 

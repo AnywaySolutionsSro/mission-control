@@ -9,6 +9,8 @@ struct Leftover: Sendable, Equatable {
     /// a worktree's branch.
     var project = ""
     var branch: String?
+    /// For a worktree: another local branch that contains its HEAD (where its commits stay).
+    var mergedInto: String?
     /// What was at the path when it was classified (`lstat`); nil for a link. A removal
     /// takes only what still has this identity.
     var identity: SafeRemover.Identity?
@@ -22,12 +24,12 @@ struct Leftover: Sendable, Equatable {
         let sized = HousekeepingItem(
             kind: item.kind, path: item.path, bytes: bytes, isSafe: item.isSafe, isAutomatic: item.isAutomatic, note: item.note,
             cleanupClass: item.cleanupClass)
-        return Leftover(item: sized, project: project, branch: branch, identity: identity)
+        return Leftover(item: sized, project: project, branch: branch, mergedInto: mergedInto, identity: identity)
     }
 
     /// The item as found now, with what is at its path.
-    static func found(_ item: HousekeepingItem, project: String = "", branch: String? = nil) -> Leftover {
-        Leftover(item: item, project: project, branch: branch, identity: SafeRemover.identity(of: item.path))
+    static func found(_ item: HousekeepingItem, project: String = "", branch: String? = nil, mergedInto: String? = nil) -> Leftover {
+        Leftover(item: item, project: project, branch: branch, mergedInto: mergedInto, identity: SafeRemover.identity(of: item.path))
     }
 }
 
@@ -77,6 +79,8 @@ struct LeftoverScanner: Sendable {
     /// and the folders the user listed: only there is a project's build folder automatic.
     let workedOn: Set<String>
     let buildFolderProjects: [String]
+    /// When the store's file was made (`OwnedCaches.journal(named:_:)`); nil keeps every broker journal.
+    var storeCreatedAt: Date?
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 
@@ -186,7 +190,7 @@ struct LeftoverScanner: Sendable {
             inScope: outside == nil, quietForADay: quietTime(of: worktree.path) >= Self.quietTime,
             isClean: isClean, mergedInto: merged, hasRemote: remote.exists, isOnRemote: remote.hasHead)
         let item = self.leftover(.worktree, worktree.path, CleanupClass.worktree(facts), outside: outside)
-        return Leftover.found(item, project: project, branch: worktree.branch)
+        return Leftover.found(item, project: project, branch: worktree.branch, mergedInto: merged)
     }
 
     /// Made by the app for a session that ended: in the registry's list, and really under

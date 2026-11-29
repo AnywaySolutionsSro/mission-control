@@ -205,6 +205,8 @@ public final class AppModel {
     @ObservationIgnored var watchedSessionId: String?
     /// `timelines` keys, least recently watched first.
     @ObservationIgnored var timelineOrder: [String] = []
+    /// The per-frame gate for timeline items and the idle sessions' clocks (`AppModel+Timeline`).
+    @ObservationIgnored let timelineFlow = TimelineFlow()
 
     // MARK: Drafts and modes
 
@@ -436,19 +438,11 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
-            agents.requestFailed()
-            commandsFailed()
-            endMentionSearch()
-            revertModeChanges(namedIn: text)
-            supervisorPanel.noteError()
-            guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
-            // A logo that is gone is not worth a toast; its place in the batch is freed.
-            guard !logos.noteError(text) else { return }
-            guard !applyTimelineError(text), !isQuietError(text) else { return }
-            showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+            applyLegacyError(text)
+        case .failure(let error):
+            applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
-            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -728,6 +722,7 @@ public final class AppModel {
         expireCommands()
         pruneQueue()
         rebuildAttention()
+        trimTimelines()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

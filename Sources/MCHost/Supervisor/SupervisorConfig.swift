@@ -20,9 +20,16 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
     public var hardStopUSD: Double
     /// The day of the month the period starts (clamped to short months).
     public var billingDay: Int
+    /// Whether the supervisor proposes ideas for active projects by itself (scheduled ideas,
+    /// spec §17.2). On by default; off, no scheduled run starts.
+    public var scheduledIdeas: Bool
 
-    public init(enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int) {
+    public init(
+        enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int,
+        scheduledIdeas: Bool = true
+    ) {
         self.enabled = enabled
+        self.scheduledIdeas = scheduledIdeas
         self.monthlyCapUSD = monthlyCapUSD
         self.warnUSD = warnUSD
         self.hardStopUSD = hardStopUSD
@@ -38,6 +45,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
         warnUSD = try container.decodeIfPresent(Double.self, forKey: .warnUSD) ?? standard.warnUSD
         hardStopUSD = try container.decodeIfPresent(Double.self, forKey: .hardStopUSD) ?? standard.hardStopUSD
         billingDay = try container.decodeIfPresent(Int.self, forKey: .billingDay) ?? standard.billingDay
+        scheduledIdeas = try container.decodeIfPresent(Bool.self, forKey: .scheduledIdeas) ?? standard.scheduledIdeas
     }
 
     /// What is wrong with the limits, in a line for Settings, or nil when they are usable.
