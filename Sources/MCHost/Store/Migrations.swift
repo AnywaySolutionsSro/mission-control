@@ -134,6 +134,11 @@ enum Migrations {
         Store.titlesMigration,
         // 17: the supervisor's suggestions feed and its mutes (`SuggestionStore`).
         SuggestionStore.schema,
+        // 18: structured sessions (spec R12). The session tables are reset: `sessions` is made
+        // again with what a driven session needs, `session_launch` goes (its columns moved
+        // into `sessions`), pending decisions expire, and decisions keep what an approval
+        // card shows (`Store+Drive`).
+        Store.driveMigration,
     ]
 
     static let sessionLaunch = [

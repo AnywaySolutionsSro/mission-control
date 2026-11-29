@@ -2,12 +2,15 @@ import Foundation
 import MCCore
 import MCProtocol
 
-/// The host's brain: hook intake → rules → pending decisions → the user's decision → the
-/// hook's reply, plus sessions, projects, ntfy and the event stream clients subscribe to.
+/// The host's brain: sessions and the agents that run them, pending decisions and the
+/// user's answers, projects, ntfy and the event stream clients subscribe to.
 ///
-/// Fail safe: any error in the decision path yields a reply without a verdict, so Claude
-/// shows its normal prompt. Only the rules engine's `.allow` or an explicit user decision
-/// ever allows.
+/// Each session's agent is driven through an `AgentSession` (`HostEngine+Drive`): the
+/// registry holds the live ones, and a pump per session turns the driver's events into
+/// session updates, timeline items and decisions (`HostEngine+DriveEvents`).
+///
+/// Fail safe: any error in the decision path leaves a request unanswered or denies it.
+/// Only the rules engine's `.allow` or an explicit user decision ever allows.
 public actor HostEngine {
     public static let defaultGracePeriod: Duration = .seconds(10)
     public static let defaultEventsKept = 10_000
@@ -100,10 +103,25 @@ public actor HostEngine {
     var artifacts = ArtifactService()
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
     var attachments: AttachmentService?
-    /// Reads Claude sessions' background work (`HostEngine+Background`); nil tracks none.
-    let background: BackgroundTaskWatch?
-    /// Each session's background work as last read; absent means none or unknown.
+    /// Each session's background work as its agent last reported it (`HostEngine+DriveEvents`);
+    /// absent means none.
     var backgroundTasks: [String: [BackgroundTaskInfo]] = [:]
+    /// The live agents: at most one driver per session (`HostEngine+Drive`).
+    var registry = SessionRegistry()
+    /// Makes transports and drivers: the real ones in the app, scripted ones in tests.
+    let runtime: AgentRuntime
+    /// The requests live agents wait on, by the decision each is shown as.
+    var pending = PendingApprovals()
+    /// Each agent's subscription windows as a session of it last reported them.
+    var limits: [AgentKind: AgentLimits] = [:]
+    /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
+    var drive = DriveState()
+    /// The environment agents are started from, before it is scrubbed (`launchSpec`).
+    let agentEnvironment: @Sendable () -> [String: String]
+    /// Reads and kills the processes an earlier run left behind (`OrphanReaper`).
+    let orphanProbe: OrphanReaper.Probe
+    /// The id of a new session, which is also a new Claude conversation's: a lowercase UUID.
+    let newSessionId: @Sendable () -> String
     /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
     var housekeeping = HousekeepingState()
     /// The home folder `~` in project sources means (tests point it elsewhere).
@@ -129,10 +147,16 @@ public actor HostEngine {
         supervisor: SupervisorService? = nil,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
-        background: BackgroundTaskWatch? = nil
+        runtime: AgentRuntime = .unavailable,
+        agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
+        orphanProbe: OrphanReaper.Probe = .none,
+        newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
-        self.background = background
+        self.runtime = runtime
+        self.agentEnvironment = agentEnvironment
+        self.orphanProbe = orphanProbe
+        self.newSessionId = newSessionId
         self.git = git ?? GitService(hostRoot: paths.root, tools: .locate(), clock: clock, log: log)
         self.dialogs = DialogWatcher(tmux: tmux)
         self.dialogTiming = dialogTiming
@@ -190,41 +214,20 @@ public actor HostEngine {
     /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
     public var supervisorConfig: SupervisorConfig { config.supervisor }
 
-    /// Points the settings of earlier sessions at `hookBinary`, cleans up after sessions
-    /// that ended while the host was away or marks them interrupted when `cause` says the
-    /// Studio or host restarted under them (`recoverSessions`), deletes orphaned settings
-    /// files, prunes old resolved decisions, and gives decisions left pending by an earlier
-    /// run a grace period in which their hooks can re-attach. Runs before any client can
-    /// start a session.
+    /// Runs before any client can start a session. Kills the agents an earlier run left
+    /// behind (`reapOrphans`), marks the sessions whose turn that run cut short as
+    /// interrupted and expires every pending decision (`recoverSessions`): no process is
+    /// left that could be answered. No agent is started here; a session's agent starts on
+    /// its first input or a resume (`ensureRunning`). Then the housekeeping: worktrees and
+    /// settings files nobody owns, old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
-        try rewriteSettings()
         await tmux.relock()
+        reapOrphans()
         try await recoverSessions(after: cause)
-        await reconcileWorkingSessions()
-        try await restoreAgentState()
         await sweepWorktrees()
         removeOrphanSettings()
         await sweepAttachmentsIfDue()
         pruneDecisions()
-        for decision in try store.pendingDecisions() where waiters.count(for: decision.id) == 0 {
-            startGrace(for: decision.id)
-        }
-    }
-
-    /// Sessions started by an earlier run (possibly from an app bundle that has since moved)
-    /// get settings that run the current hook binary. Best effort per session. Claude Code
-    /// may have read its hooks at start, so a running session can still need a restart.
-    private func rewriteSettings() throws {
-        let settings = try WorkerSettings.make(hookBinary: hookBinary)
-        for session in try store.sessions() {
-            do {
-                if try paths.rewriteSettings(settings, sessionId: session.id) {
-                    log("host: settings of session \(session.id) now run \(hookBinary.path)")
-                }
-            } catch {
-                log("host: could not rewrite the settings of session \(session.id): \(error)")
-            }
-        }
     }
 
     // MARK: - Test hooks

@@ -134,7 +134,6 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             _ = await h.engine.handleHook(h.event(.sessionStart, session: id))
             #expect(log.all.filter { $0.contains("without a usable transcript path") }.count == 4)
             #expect(log.all.filter { $0.contains("ignored a transcript path") }.count == 1)
-            #expect(try h.store.transcriptPath(sessionId: id) == nil)
         }
     }
 
@@ -206,31 +205,6 @@ private let rollout = home + "/.codex/sessions/2026/11/28/rollout-2026-11-28T11-
             _ = await h.engine.handleHook(h.event(.stop, session: id))
             #expect(log.all.contains { $0.hasPrefix("host: recording the first hook of session \(id) failed") })
             #expect(await h.engine.needsTerminal(sessionId: id) == false)
-        }
-    }
-
-    /// A restarted host remembers which Codex sessions have reported a hook: it does not
-    /// send the user back to the terminal or refuse their input. One that never did still
-    /// needs it.
-    @Test func aRestartedHostRemembersTheFirstHook() async throws {
-        try await withCodexHarness { h, _ in
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
-            _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .codex))
-            let ids = try h.store.sessions().map(\.id)
-            _ = await h.engine.handleHook(h.event(.stop, session: ids[0]))
-            #expect(try h.store.sessionsWithHooksSeen() == [ids[0]])
-
-            let restarted = HostEngine(
-                store: h.store, rules: .init(), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t")),
-                notifier: nil, paths: h.paths, config: h.config, hookBinary: h.hookBinary, clock: { h.clock.now })
-            try await restarted.restoreAgentState()
-            #expect(await restarted.needsTerminal(sessionId: ids[0]) == false)
-            #expect(await restarted.handle(.sendText(sessionId: ids[0], text: "go on")).isEmpty)
-            #expect(await restarted.needsTerminal(sessionId: ids[1]))
-            #expect(await restarted.handle(.sendText(sessionId: ids[1], text: "go on")) == [.error("session needs the terminal")])
-            // The flags are the host's own: an update of the session leaves them alone.
-            try h.store.upsert(try #require(try h.session(ids[0])).with(status: .idle, lastActivity: h.clock.now))
-            #expect(try h.store.sessionsWithHooksSeen() == [ids[0]])
         }
     }
 

@@ -71,10 +71,12 @@ extension HostEngine {
         }
     }
 
-    /// The transcript a hook reported, else where Claude Code writes it by default.
+    /// Where Claude Code writes the session's conversation: named after the conversation
+    /// the session is bound to (its own id until then), under the folder it runs in.
     private func claudeTranscript(of session: SessionInfo) -> String? {
-        if let reported = try? store.transcriptPath(sessionId: session.id) { return reported }
-        return ClaudeTranscriptPath.resolve(cwd: session.projectPath, sessionId: session.id, home: NSHomeDirectory())?.path
+        let conversation = storedLaunch(session.id).conversationId ?? session.id
+        return ClaudeTranscriptPath.resolve(
+            cwd: checkoutRoot(of: session).path, sessionId: conversation, home: NSHomeDirectory())?.path
     }
 
     // MARK: - Test hooks

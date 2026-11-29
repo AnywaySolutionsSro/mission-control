@@ -26,7 +26,9 @@ extension HostEngine {
         let live = Set(try await tmux.list())
         let now = clock()
         var removed: [String] = []
-        for session in try store.sessions() where !live.contains(session.name) && session.status != .interrupted {
+        // A driven session has no tmux session: its driver says when its agent is gone.
+        for session in try store.sessions()
+        where session.drive == nil && !live.contains(session.name) && session.status != .interrupted {
             // A session that reported its end needs no start grace: its agent has exited.
             guard endedSessions.contains(session.id)
                     || now.timeIntervalSince(session.lastActivity) >= Self.sessionStartGrace
@@ -72,7 +74,6 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             await checkStalledSessions()
-            await refreshBackgroundTasks()
             lifecycleTick()
             await sweepAttachmentsIfDue()
             await housekeepIfDue()

@@ -4,7 +4,7 @@ import MCHost
 import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
-    /// `mc-hook` is not next to the app's executable, so sessions could not report back.
+    /// No longer thrown: sessions are driven without `mc-hook`. Kept until the hook relay goes.
     case hookMissing
     /// Another Octopod already hosts from this folder; nothing was touched.
     case alreadyRunning
@@ -20,9 +20,9 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
     }
 }
 
-/// The host inside the app (roles `host` and `both`): the engine, its control socket for
-/// the UI (and the laptop, through ssh) and its hook socket for `mc-hook`. Only Unix
-/// sockets in the 0700 host folder; nothing listens on TCP.
+/// The host inside the app (roles `host` and `both`): the engine, which drives each
+/// session's agent as a process of its own, and its control socket for the UI (and the
+/// laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
 @MainActor
 public final class HostRuntime {
     public let paths: HostPaths
@@ -40,7 +40,9 @@ public final class HostRuntime {
     private let keys: any APIKeyProvider
     private let powerAssertions: any PowerAssertions
     private let bootTime: @Sendable () -> Date?
-    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock, engine: HostEngine)?
+    private var servers: (control: ControlServer, lock: HostLock, engine: HostEngine)?
+    /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
+    private var sessionShutdown: Task<Void, Never>?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
     /// Keeps the Studio awake while sessions run (`KeepAwake`), following the engine.
@@ -49,7 +51,8 @@ public final class HostRuntime {
     /// The auto-resume started at the last `start()`, if enabled.
     private(set) var autoResume: Task<Int, Never>?
 
-    /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
+    /// `hookBinary` is where `mc-relay` is looked for (next to it); nil installs no relay.
+    /// The host starts without it: no session needs `mc-hook`. `tmuxServer`
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
     /// sessions get, in the background from `start()`; nil leaves tmux's own. `keys` is
     /// where the supervisor reads its API key: none unless given, so only the app's own
@@ -105,22 +108,21 @@ public final class HostRuntime {
 
     /// Prepares the folder and claims it (`HostLock`) before anything else: a second
     /// instance stops there, before opening the store or touching tmux. Then installs
-    /// `mc-hook` in the folder, loads (or creates) the config, starts the engine (telling it
-    /// whether the Studio or the host restarted under its sessions) and both sockets, keeps
+    /// `mc-relay` in the folder, loads (or creates) the config, starts the engine (telling it
+    /// whether the Studio or the host restarted under its sessions) and its socket, keeps
     /// the Studio awake while sessions run, resumes interrupted sessions when that is on,
     /// and registers the login item (unless the relaunch agent starts the app instead).
     /// Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
-        guard let hookBinary else { throw .hookMissing }
         let resilience: ResilienceConfig
         do {
             try paths.prepare()
             let lock = try HostLock.acquire(at: paths.lock)
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
-            installRelay(nextTo: hookBinary)
-            let (engine, config) = try makeEngine(hookBinary: installHook(hookBinary))
+            if let hookBinary { installRelay(nextTo: hookBinary) }
+            let (engine, config) = try makeEngine()
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
@@ -130,15 +132,8 @@ public final class HostRuntime {
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
                 relay: .executable(at: paths.installedRelay))
-            let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
-            do {
-                try hooks.start()
-            } catch {
-                control.stop()
-                throw error
-            }
-            servers = (control, hooks, lock, engine)
+            servers = (control, lock, engine)
             try marker.markRunning()
             await engine.configureHousekeeping(home: home)
             maintenance = Task { await engine.maintain() }
@@ -179,20 +174,6 @@ public final class HostRuntime {
     /// The remote-access readiness checklist, read with this host's process runner.
     public func checkReadiness() async -> [ReadinessItem] {
         await ReadinessProbe(runner: runner).run()
-    }
-
-    /// Sessions run the host folder's copy of `mc-hook`, which outlives the bundle being
-    /// moved, renamed or replaced by an update. If it cannot be installed, the bundle's.
-    private func installHook(_ bundled: URL) -> URL {
-        do {
-            if try paths.installHook(from: bundled) {
-                log("host: installed mc-hook at \(paths.installedHook.path)")
-            }
-            return paths.installedHook
-        } catch {
-            log("host: could not install mc-hook (\(error)); sessions run \(bundled.path)")
-            return bundled
-        }
     }
 
     /// The file the app's tmux server is locked down with (`TmuxLockdown`): rewritten on
@@ -243,7 +224,7 @@ public final class HostRuntime {
 
     /// The engine and the config it was made from (phone approvals and the health monitor
     /// read it).
-    private func makeEngine(hookBinary: URL) throws -> (HostEngine, HostConfig) {
+    private func makeEngine() throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
@@ -277,7 +258,8 @@ public final class HostRuntime {
             notifier: makeNotifier(config),
             paths: paths,
             config: config,
-            hookBinary: hookBinary,
+            // Nothing runs it any more; the terminal engine's leftovers still name one.
+            hookBinary: paths.installedHook,
             clock: { Date() },
             log: log,
             sessionPath: searchPath,
@@ -286,7 +268,8 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
-            background: .claude(home: home)
+            runtime: .live(log: log),
+            orphanProbe: .live
         )
         link.engine = engine
         return (engine, config)
@@ -321,8 +304,15 @@ public final class HostRuntime {
         }
     }
 
-    /// Stops maintenance and keeping awake, closes both sockets and removes their files, and
-    /// marks the run as cleanly ended.
+    /// Returns once the agents that the last `stop()` began stopping have stopped, or the
+    /// engine's limit has passed. A caller that exits the process waits for it.
+    public func sessionsStopped() async {
+        await sessionShutdown?.value
+    }
+
+    /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
+    /// the run as cleanly ended, and begins stopping every session's agent
+    /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
     public func stop() {
         if servers != nil {
             do {
@@ -339,9 +329,9 @@ public final class HostRuntime {
         let keepAwake = keepAwake
         Task { await keepAwake?.setBusy(false) }
         servers?.control.stop()
-        servers?.hooks.stop()
         if let engine = servers?.engine {
             Task { await engine.setPhone(nil) }
+            sessionShutdown = Task { await engine.shutdownSessions() }
         }
         servers = nil
     }

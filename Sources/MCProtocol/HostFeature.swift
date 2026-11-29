@@ -17,9 +17,9 @@ public enum HostFeature: String, Sendable, CaseIterable {
     case linkAck
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
-    /// only once the host serves it. `structuredSessions` is not announced yet; the task that
-    /// makes `HostEngine` drive sessions through the structured drivers adds it here.
-    public static let current: Set<HostFeature> = [.ping, .linkAck]
+    /// only once the host serves it. `structuredSessions`: `HostEngine` drives sessions through
+    /// the structured drivers, and every session it reports has a `drive`.
+    public static let current: Set<HostFeature> = [.ping, .linkAck, .structuredSessions]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.

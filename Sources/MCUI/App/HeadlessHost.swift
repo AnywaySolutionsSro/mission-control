@@ -34,7 +34,8 @@ public enum HeadlessHost {
         return true
     }
 
-    /// Starts `runtime`, waits for `terminated`, then stops it. Returns the exit status.
+    /// Starts `runtime`, waits for `terminated`, then stops it and waits until the sessions'
+    /// agents have stopped: the process exits next. Returns the exit status.
     public static func run(
         _ runtime: HostRuntime,
         until terminated: @MainActor () async -> Void,
@@ -48,6 +49,7 @@ public enum HeadlessHost {
         }
         await terminated()
         runtime.stop()
+        await runtime.sessionsStopped()
         return 0
     }
 

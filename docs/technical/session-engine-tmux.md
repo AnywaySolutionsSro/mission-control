@@ -4,6 +4,8 @@
 >
 > This page describes the engine that is in `Sources/` today. It stays short on purpose where the code is about to be deleted.
 
+> **Sessions no longer start through this engine.** `HostEngine.startSession`, resume, recovery and quitting go through the structured drivers ([session-engine-structured.md](session-engine-structured.md#engine-integration)). `HostRuntime` starts no `HookIntake`, so no hook reaches the host. Gone from `Sources/`: `HostEngine+Lifecycle.swift` (the hook state machine), `HostEngine+TurnReconcile.swift`, `HostEngine+Background.swift` and `BackgroundTaskWatch.swift`. What is left below (typing, dialogs, hooks, the status line) only acts on a session without a `drive`, which no stored session is, and is removed as its replacement lands.
+
 ## What the engine does
 
 Each session is one agent's terminal UI running in a pane of a dedicated tmux server. The host:
@@ -25,7 +27,7 @@ Clients can also attach to the pane and show it as a live terminal.
 | tmux lockdown | `Sources/MCHost/Sessions/TmuxLockdown.swift` |
 | Launch command lines | `Sources/MCHost/Sessions/ClaudeCommand.swift`, `CodexCommand.swift`, `WorkerSettings.swift`, `Sources/MCHost/Lifecycle/LaunchFlags.swift` |
 | Dialogs on screen | `Sources/MCHost/Sessions/DialogTable.swift`, `DialogWatcher.swift`, `CodexDialog.swift`, `IdlePrompt.swift`, `ClaudeInputBox.swift`, `Sources/MCHost/Engine/HostEngine+Dialogs.swift`, `HostEngine+Trust.swift` |
-| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+Hooks.swift`, `HostEngine+Lifecycle.swift`, `HostEngine+CodexHook.swift`, `HostEngine+Interrupt.swift` |
+| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+Hooks.swift`, `HostEngine+CodexHook.swift`, `HostEngine+Interrupt.swift` |
 | Status line | `Sources/MCHookKit/StatusLine.swift`, `Sources/MCHost/Engine/HostEngine+StatusLine.swift` |
 | Transcript tailing | `Sources/MCHost/Timeline/`, `Sources/MCHost/Agents/` |
 | Live terminal | `Sources/MCUI/Views/TerminalPane.swift` |
@@ -147,7 +149,7 @@ The conversation shown in the session view is read from the agent's own transcri
 - A `TimelineParser` turns lines into `TimelineItem`s: `userMessage`, `assistantText`, `toolCall`, `plan`. Every string is sanitised and bounded in the parser.
 - `TimelineService` tails a session while at least one client watches it. It keeps at most 5 000 items per session. Every 100 ms it pushes up to 256 KiB per watcher, in `timeline` messages of at most 256 items and 32 KiB of encoded items, and no more messages than the client has room for (see [remote-link.md](remote-link.md#chunk-sizes)).
 - `ClientMessage.watchTimeline(sessionId:after:)` starts the stream. The first answer has `reset: true`.
-- `BackgroundTaskWatch` reads Claude's background shells from the same transcript, whether or not anyone watches. They show as `SessionInfo.backgroundTasks`.
+- Background work is no longer read from the transcript: a driven session's agent reports it.
 
 The host only reads these files. It never writes under `~/.claude` or `~/.codex`.
 

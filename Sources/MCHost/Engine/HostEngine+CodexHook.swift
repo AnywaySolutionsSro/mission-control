@@ -89,8 +89,6 @@ extension HostEngine {
         guard let session = try? session(sessionId), awaitsCodexHook(session) else { return }
         codexHooksSeen.insert(sessionId)
         do {
-            // Kept, so a host restart does not send the user back to the terminal.
-            try store.markHooksSeen(sessionId: sessionId)
             try emit(.sessionUpdated(session))
         } catch {
             // It still counts for this run; clients catch up with the session's next update.
@@ -109,16 +107,12 @@ extension HostEngine {
 
     // MARK: - Lifecycle hooks
 
-    /// `sessionStart` and `preToolUse`, the lifecycle hooks both agents report: handled by
-    /// the session's agent (Claude's state machine is in HostEngine+Lifecycle.swift).
+    /// `sessionStart` and `preToolUse`, the lifecycle hooks both agents report. Only a Codex
+    /// session's are handled: a session's state follows its driver's events
+    /// (`HostEngine+DriveEvents`), and Claude's hook state machine is gone.
     func sharedLifecycle(_ envelope: HookEnvelope) async {
-        if let session = try? session(envelope.sessionId), session.agent == .codex {
-            await codexLifecycle(session, envelope)
-        } else if envelope.kind == .sessionStart {
-            await sessionStarted(envelope)
-        } else {
-            markWorking(envelope.sessionId)
-        }
+        guard let session = try? session(envelope.sessionId), session.agent == .codex else { return }
+        await codexLifecycle(session, envelope)
     }
 
     private func codexLifecycle(_ session: SessionInfo, _ envelope: HookEnvelope) async {

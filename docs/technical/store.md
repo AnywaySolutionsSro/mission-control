@@ -13,7 +13,7 @@ The host keeps its durable state in one SQLite database and a few files beside i
 | `resilience.json` | Keep-awake, auto-resume and relaunch switches | `ResilienceConfig` |
 | `run-state.json` | Whether the last run ended cleanly | `RunMarker` |
 | `host.lock` | An exclusive `flock` held by the running host | `HostLock` |
-| `control.sock`, `hook.sock` | The two sockets, mode 0600 | `ControlServer`, `HookIntake` |
+| `control.sock` | The control socket, mode 0600 | `ControlServer` |
 | `settings/<session id>.json` | Per-session agent settings, mode 0600 | `HostPaths`, `WorkerSettings` |
 | `bin/mc-hook`, `bin/mc-relay` | The host's own copies of the helpers | `HostPaths+Replace.swift` |
 | `tmux.conf` | The locked tmux configuration | `TmuxLockdown` |
@@ -57,10 +57,9 @@ The app was called *AI Mission Control*. `DataFolderMigration` (`Sources/MCHost/
 
 | Table | Rows | Notes |
 |---|---|---|
-| `sessions` | One per session | `id`, `name`, `project_path`, `status`, `last_activity`, `task`, `permission_mode`, `model`, `context_used_percent`, `cost_usd`, `agent`, `transcript_path`, `hooks_seen` |
+| `sessions` | One per session | `id`, `name`, `project_path`, `status`, `last_activity`, `task`, `permission_mode`, `model`, `context_used_percent`, `cost_usd`, `agent`, `drive`; host-only: `conversation_id`, `working_directory`, `effort`, `launch_model`, `launched_version`, `pid`, `pgid`, `process_started_at`, `process_executable` (see below) |
 | `session_titles` | One per named session | The name the user gave it (`Store+Titles.swift`) |
-| `session_launch` | One per session | `conversation_id`, `model`, `effort`, `launched_version`, `working_directory`, `extra_arguments` (`Sources/MCHost/Lifecycle/Store+Launch.swift`) |
-| `decisions` | One per permission request | `request_id` is unique |
+| `decisions` | One per permission request | `request_id` is unique. `plan`, `form`, `offers_session_scope` and `notes` hold what an approval card shows |
 | `decision_questions` | One per question decision | The parsed `QuestionPrompt` as JSON (`Store+Questions.swift`) |
 | `events` | The event log | `seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` |
 | `clients` | One per (address, key fingerprint) | Devices seen through `mc-relay` (`Store+Clients.swift`); a missing fingerprint is stored as `''` |
@@ -109,6 +108,22 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 | Client devices | At most 500 (`Store.maxClients`) | `Store+Clients.swift` |
 | Supervisor thread | The newest 200 messages are read (`SupervisorStore.threadLimit`) | `SupervisorStore.swift` |
 
+### The host-only columns of `sessions`
+
+`Store.upsert` writes the `SessionInfo` fields and `drive`. It leaves the other columns alone. They are written by their own methods and never sent to clients.
+
+| Columns | Written by | Meaning |
+|---|---|---|
+| `drive` | `upsert`, `Store.setDrive` (`Store+Drive.swift`) | `structured` or `terminal`. A value this code does not know reads as `structured`. `NULL` is a session that no driver runs (tests only: the migration leaves none) |
+| `conversation_id` | `Store.setConversation`, `saveLaunch` | The agent's conversation: a Claude session id or a Codex thread id. `Store.session(conversationId:)` finds its session without regard to case |
+| `working_directory`, `launch_model`, `effort` | `Store.saveLaunch(LaunchRecord)` (`Sources/MCHost/Resilience/LaunchRecord.swift`) | What every launch of the session repeats. `launchRecord(sessionId:)` falls back to `project_path` for the folder |
+| `launched_version` | `Store.setLaunchedVersion`, `saveLaunch(SessionLaunch)` (`Sources/MCHost/Lifecycle/Store+Launch.swift`) | The CLI version the agent reported at its last handshake |
+| `pid`, `pgid`, `process_started_at`, `process_executable` | `Store.saveProcess` | The process that runs the session's agent. `process_started_at` is whole microseconds since 1970 |
+
+`Store.saveProcess` records nothing without an executable, or for a start time that does not fit. `Store.recordedProcesses` leaves out a row whose numbers do not fit a process id. See [resilience.md](resilience.md#orphaned-agents).
+
+A launch belongs to a stored session: `saveLaunch` for an unknown session stores nothing, and `removeSession` takes the launch with the row.
+
 ## Decisions in the store
 
 - `Store.insert` adds a record. A rule-allowed request is inserted already `allowed`.
@@ -116,6 +131,8 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 - `Store.expire(id:at:reason:)` marks a pending record `expired`.
 - `Store.answer(id:question:at:)` allows a pending question with the user's answers in one transaction.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
+- `Store.decision(id:)` reads one record (`Store+Drive.swift`).
+- `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
 ## Migrations
 
@@ -146,6 +163,17 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 | 15 | `supervisor_proposal_starts` (`SupervisorStore.startsMigration`) |
 | 16 | `session_titles` (`Store.titlesMigration`) |
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
+| 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
+
+### What version 18 does
+
+Version 18 is not additive. Sessions of the tmux engine have no process a driver could attach to, so they are dropped, not converted. Their conversations stay on disk and can be resumed from the Resume list.
+
+- `sessions` is dropped and created again with the columns above. `transcript_path` and `hooks_seen` are gone.
+- `session_launch` is dropped. Its columns moved into `sessions`.
+- `session_titles` is emptied.
+- Every pending decision becomes `expired`, with the reason `sessions were reset by an update`. Resolved decisions are not touched.
+- `decisions` gains `plan`, `form`, `offers_session_scope` and `notes`.
 
 ### Why version 13 exists
 
@@ -156,7 +184,7 @@ Earlier builds numbered versions 9 to 12 differently for a while. Version 13 run
 These follow from the code as it is:
 
 - Append a new group to `Migrations.all`. Never edit or reorder an applied group.
-- Prefer `IF NOT EXISTS`, as every group since version 8 does.
+- Prefer `IF NOT EXISTS`, as every group from version 8 to 17 does. Version 18 cannot run twice on one schema: a test that builds an older database from a fresh one undoes it first (`MigrationSequenceTests.beforeDrive`).
 - A migration must respect the triggers. Resolved decisions cannot be updated.
 - `Tests/MCHostTests/MigrationSequenceTests.swift` checks the sequence.
 

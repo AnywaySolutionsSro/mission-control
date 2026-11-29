@@ -19,13 +19,15 @@ extension HostEngine {
         var title: String?
     }
 
+    static let startFailed = "could not start session"
+
+    /// Validates the request, stores the session, starts its agent and hands it the prompt
+    /// (spec §6.1). Any failure after the session was stored rolls it back: the agent is
+    /// stopped, its worktree discarded, and clients hear `sessionRemoved`.
     func startSession(_ request: NewSession) async -> [ServerMessage] {
         let (agent, mode) = (request.agent, request.mode)
-        let launcher: AgentLauncher
-        switch agentLauncher(agent) {
-        case .success(let found): launcher = found
-        case .failure(let error): return [.error(error.message)]
-        }
+        guard agent != .unknown else { return [.error(Self.unknownAgentReason)] }
+        guard agent != .codex || config.codexPath != nil else { return [.error(Self.codexMissingReason)] }
         let choice: LaunchChoice
         switch await launchChoice(for: agent, model: request.model, effort: request.effort) {
         case .success(let checked): choice = checked
@@ -47,72 +49,96 @@ extension HostEngine {
         }
         guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
         if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
-        let id = UUID().uuidString.lowercased()
-        let name = SessionNaming.name(project: project.name, id: id)
+        let id = newSessionId()
         let session = SessionInfo(
-            id: id, name: name, projectPath: project.path, status: .working, lastActivity: clock(),
-            task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
-            agent: agent, permissionMode: mode, title: title
+            id: id, name: SessionNaming.name(project: project.name, id: id), projectPath: project.path, status: .working,
+            lastActivity: clock(), task: prompt.map { TextSanitizer.plain($0, maxLength: Self.maxTaskLength) },
+            agent: agent, permissionMode: mode, title: title, drive: .structured
         )
-        var env = Self.agentEnvironment(launcher)
-        env["MC_SESSION_ID"] = id
-        env["MC_HOOK_SOCKET"] = paths.hookSocket.path
-        env["PATH"] = await cleanedSessionPath()
         do {
-            // Claude's conversation has the session's id (`--session-id`); Codex names its own,
-            // which its first hook reports (`noteConversation`).
-            let conversation = agent == .claude ? id : nil
-            let launch = AgentLaunch(sessionId: id, mode: mode, prompt: prompt, choice: choice)
-            try writeLaunchSettings(launcher, sessionId: id)
-            let inProject = try launchCommand(launcher, launch, directory: project.path)
-            // The session exists before its hooks can fire; it is rolled back if tmux fails.
             try store.upsert(session)
-            do {
-                try store.setTitle(title, sessionId: id)
-                try emit(.sessionUpdated(session))
-                let cwd = try await checkout(for: session, isolation: request.isolation, title: title ?? prompt ?? project.name)
-                // An agent told its folder (Codex, `--cd`) is told its worktree.
-                let command = cwd.path == project.path ? inProject : try launchCommand(launcher, launch, directory: cwd.path)
-                // Recorded before the agent starts, so a session interrupted at once resumes
-                // where it ran (its worktree, when it has one).
-                saveLaunch(LaunchRecord(
-                    sessionId: id, agent: agent, conversationId: conversation, model: choice.model, effort: choice.effort,
-                    workingDirectory: cwd.path))
-                try await tmux.start(
-                    name: name,
-                    cwd: cwd,
-                    env: env,
-                    command: command
-                )
-                watchLaunch(of: session)
-                log("host: started session \(id) (\(agent.rawValue), \(mode.rawValue)) in \(project.name)")
-                await recordLaunch(of: session, conversationId: conversation, choice: choice)
-                await recordReviewStart(of: session)
-                await recordProposalStart(request.origin, sessionId: id, projectPath: project.path)
-            } catch {
-                // tmux may have created the session before failing: never leave claude running.
-                try? await tmux.kill(name: name)
-                await git.discardWorktree(of: id)
-                try? store.removeSession(id: id)
-                try? emit(.sessionRemoved(id: id))
-                throw error
-            }
+        } catch {
+            log("host: starting a session failed: \(error)")
+            return [.error(Self.startFailed)]
+        }
+        do {
+            try await begin(session, request, prompt: prompt, choice: choice, projectName: project.name)
             return []
         } catch {
-            paths.removeSettings(sessionId: id)
-            log("host: starting a session failed: \(error)")
-            let worktree = (error as? WorktreeFailure).map { ": " + $0.message } ?? ""
-            return [.error("could not start session" + worktree)]
+            await rollBack(session)
+            log("host: starting session \(id) failed: \(Self.startFailureCode(error))")
+            return [.error(Self.startFailed + Self.startFailureDetail(error))]
         }
+    }
+
+    /// The stored session's launch: its checkout, what a later launch repeats, the agent
+    /// itself, and the prompt as its first message. The session exists before its agent
+    /// can say anything.
+    private func begin(
+        _ session: SessionInfo, _ request: NewSession, prompt: String?, choice: LaunchChoice, projectName: String
+    ) async throws {
+        try store.setTitle(session.title, sessionId: session.id)
+        try emit(.sessionUpdated(session))
+        let cwd = try await checkout(for: session, isolation: request.isolation, title: session.title ?? prompt ?? projectName)
+        // Recorded before the agent starts, so every launch runs where the first one did.
+        try store.saveLaunch(LaunchRecord(
+            sessionId: session.id, agent: session.agent, conversationId: nil, model: choice.model, effort: choice.effort,
+            workingDirectory: cwd.path))
+        let driver = try await ensureRunning(session)
+        if let prompt {
+            _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))
+        } else if registry.session(session.id) != nil {
+            // Nothing was asked: the agent waits for its first message. An agent that its
+            // own first event already stopped has set the status itself.
+            _ = setStatus(of: session.id, to: .idle)
+        }
+        log("host: started session \(session.id) (\(session.agent.rawValue), \(session.permissionMode.rawValue)) in \(projectName)")
+        await announceLifecycle(of: session)
+        await recordReviewStart(of: session)
+        await recordProposalStart(request.origin, sessionId: session.id, projectPath: session.projectPath)
+    }
+
+    /// Undoes a session that could not be started: never an agent left running, never a
+    /// row or a worktree left behind.
+    private func rollBack(_ session: SessionInfo) async {
+        await stopAgent(of: session.id)
+        await git.discardWorktree(of: session.id)
+        forgetDrive(of: session.id)
+        forgetLifecycle(of: session.id)
+        try? store.removeSession(id: session.id)
+        await timeline?.remove(sessionId: session.id)
+        try? emit(.sessionRemoved(id: session.id))
+    }
+
+    /// What the user is told beside "could not start session": a worktree's reason, and the
+    /// two agent failures the user can act on. Fixed words, never the agent's.
+    static func startFailureDetail(_ error: any Error) -> String {
+        switch error {
+        case let failure as WorktreeFailure: ": " + failure.message
+        case let failure as AgentFailure where failure == .apiKeyInUse: ": " + failure.message
+        case let failure as AgentFailure:
+            if case .versionUnsupported = failure { ": " + failure.message } else { "" }
+        default: ""
+        }
+    }
+
+    /// A start failure as a word for the log: an agent failure's code, else the error's type.
+    static func startFailureCode(_ error: any Error) -> String {
+        (error as? AgentFailure).map(ClaudeSession.code(of:)) ?? String(describing: type(of: error))
     }
 
     func retire(_ sessionId: String) async -> [ServerMessage] {
         await withSession(sessionId) { session in
-            do {
-                try await self.tmux.kill(name: session.name)
-            } catch {
-                self.log("host: tmux kill failed (session may already be gone): \(error)")
+            await self.stopAgent(of: session.id)
+            if session.drive != .structured {
+                // A conversation open in a terminal: its window goes with the session.
+                do {
+                    try await self.tmux.kill(name: session.name)
+                } catch {
+                    self.log("host: tmux kill failed (session may already be gone): \(error)")
+                }
             }
+            self.expireDecisions(of: session, reason: Self.expiredReason)
             try await self.remove(session)
             await self.git.sessionEnded(session.id)
         }
@@ -122,7 +148,7 @@ extension HostEngine {
         needsTerminal.remove(session.id)
         dialogState.forget(session.id)
         codexHooksSeen.remove(session.id)
-        await forgetBackground(of: session.id)
+        forgetDrive(of: session.id)
         forgetLifecycle(of: session.id)
         lastSeen[session.id] = nil
         do {
@@ -142,7 +168,8 @@ extension HostEngine {
 
     struct StoreFailure: Error {}
 
-    /// Runs `body` for a known session; tmux errors become "tmux failed".
+    /// Runs `body` for a known session. An agent's failure is answered with its own fixed
+    /// words; any other error of a terminal window as "tmux failed".
     func withSession(
         _ id: String,
         _ body: (SessionInfo) async throws -> Void
@@ -159,6 +186,9 @@ extension HostEngine {
             return []
         } catch is StoreFailure {
             return [.error("store failure")]
+        } catch let failure as AgentFailure {
+            log("host: the agent of session \(id) failed: \(ClaudeSession.code(of: failure))")
+            return [.error(failure.message)]
         } catch {
             log("host: tmux failed: \(error)")
             return [.error("tmux failed")]

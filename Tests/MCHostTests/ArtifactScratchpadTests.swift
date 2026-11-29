@@ -200,9 +200,9 @@ import Testing
         try dir.append("a Wrote demo/report.html and \(h.projectPath)/report.html\nu also see x/y.txt\n")
         let roots = await h.engine.artifactRoots(of: session)
         #expect(await roots.mentions() == ["demo/report.html", h.projectPath + "/report.html"])
-        // No hook reported a transcript and the id is no UUID: no scratchpad.
+        // The session is bound to no conversation and its id is no UUID: no scratchpad.
         #expect(roots.transcript == nil)
-        try h.store.setTranscriptPath("/h/.claude/projects/p/\(ArtifactScratchpadTests.sessionId).jsonl", sessionId: "s-1")
+        try h.store.setConversation(ArtifactScratchpadTests.sessionId, sessionId: "s-1")
         #expect(await h.engine.artifactRoots(of: session).transcript?.hasSuffix(ArtifactScratchpadTests.sessionId + ".jsonl") == true)
         let codex = SessionInfo(
             id: "s-2", name: "mc-demo-2", projectPath: h.projectPath, status: .idle, lastActivity: Date(), task: nil, agent: .codex)

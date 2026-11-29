@@ -13,20 +13,21 @@ struct SessionLaunch: Sendable, Equatable {
     var choice: LaunchChoice { LaunchChoice(model: model, effort: effort) }
 }
 
-/// `session_launch` rows. `removeSession` deletes a session's row with it.
+/// How each session was launched, in its own row of `sessions` (`launch_model`, `effort`,
+/// `conversation_id`, `launched_version`). A session that is not stored has no launch.
 extension Store {
+    /// Replaces what is known about the launch of `launch.sessionId`. Nothing is stored for
+    /// a session that does not exist.
     func saveLaunch(_ launch: SessionLaunch) throws {
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO session_launch (session_id, conversation_id, model, effort, launched_version)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET conversation_id = excluded.conversation_id,
-                    model = excluded.model, effort = excluded.effort, launched_version = excluded.launched_version
+                UPDATE sessions SET conversation_id = ?, launch_model = ?, effort = ?, launched_version = ?
+                WHERE id = ?
                 """,
                 [
-                    .text(launch.sessionId), Self.text(launch.conversationId), Self.text(launch.model),
-                    Self.text(launch.effort), Self.text(launch.launchedVersion),
+                    Self.optional(launch.conversationId), Self.optional(launch.model), Self.optional(launch.effort),
+                    Self.optional(launch.launchedVersion), .text(launch.sessionId),
                 ]
             )
         }
@@ -35,10 +36,7 @@ extension Store {
     func launch(sessionId: String) throws -> SessionLaunch? {
         try queue.sync {
             try database.query(
-                """
-                SELECT session_id, conversation_id, model, effort, launched_version
-                FROM session_launch WHERE session_id = ?
-                """,
+                "SELECT id, conversation_id, launch_model, effort, launched_version FROM sessions WHERE id = ?",
                 [.text(sessionId)]
             ) { row in
                 SessionLaunch(
@@ -48,16 +46,14 @@ extension Store {
         }
     }
 
-    /// The session whose agent conversation is `conversationId`, if any.
+    /// The session whose agent conversation is `conversationId`, if any. Ids are compared
+    /// without case: both agents write UUIDs.
     func session(conversationId: String) throws -> String? {
         try queue.sync {
             try database.query(
-                "SELECT session_id FROM session_launch WHERE conversation_id = ?", [.text(conversationId)]
+                "SELECT id FROM sessions WHERE conversation_id = ? COLLATE NOCASE ORDER BY rowid",
+                [.text(conversationId)]
             ) { try $0.text(0) }.first
         }
-    }
-
-    private static func text(_ value: String?) -> SQLValue {
-        value.map { .text($0) } ?? .null
     }
 }

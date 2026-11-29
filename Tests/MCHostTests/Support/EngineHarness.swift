@@ -122,8 +122,13 @@ func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
     return await condition()
 }
 
-/// One engine wired to an in-memory store, a fake tmux, a recording ntfy poster and a
-/// temporary root holding the settings directory and one scanned project, `demo`.
+/// One engine wired to an in-memory store, a scripted agent runtime (`ScriptedRuntime`: no
+/// process ever runs), a fake tmux, a recording ntfy poster and a temporary root holding the
+/// settings directory and one scanned project, `demo`.
+///
+/// Without `scripts`, every agent completes its handshake and then takes any input in
+/// silence (`DriveScripts.idle`). Session ids count up from `DriveScripts.sessionId(1)`,
+/// which is the `SESSION` a script names by default.
 struct EngineHarness {
     let engine: HostEngine
     let store: Store
@@ -135,6 +140,12 @@ struct EngineHarness {
     let projectPath: String
     let config: HostConfig
     let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
+    /// What the scripted runtime made: launch specs, transports, stops.
+    let recorder: Recorder
+    let timeline: TimelineService?
+    var project: String { projectPath }
+    /// The latest scripted transport.
+    var transport: ScriptedTransport? { recorder.transport }
 
     init(
         gracePeriod: Duration = .seconds(30),
@@ -147,9 +158,12 @@ struct EngineHarness {
         timeline: TimelineService? = nil,
         codexPath: String? = nil,
         git: ((URL) -> GitService)? = nil,
-        background: BackgroundTaskWatch? = nil,
         alsoProjects: [String] = [],
-        legacyProjects: [String]? = nil
+        legacyProjects: [String]? = nil,
+        scripts: [String: AgentScript] = DriveScripts.idle,
+        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
+        orphanProbe: OrphanReaper.Probe = .none,
+        runtime given: AgentRuntime? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -184,7 +198,13 @@ struct EngineHarness {
             config = config.addingProjects([demo.path] + alsoProjects.map { projects.appendingPathComponent($0).path })
         }
         self.config = config
+        self.timeline = timeline
         let clock = clock
+        // Drivers measure their deadlines on a clock that moves; the engine's stands still.
+        let (runtime, recorder) = ScriptedRuntime.runtime(scripts: scripts, clock: { Date() }, drivers: drivers)
+        self.recorder = recorder
+        let ids = Mutex(0)
+        let home = base.appendingPathComponent("home").path
         engine = HostEngine(
             store: store,
             rules: RuleEngine(),
@@ -202,8 +222,71 @@ struct EngineHarness {
             dialogTiming: dialogTiming,
             timeline: timeline,
             git: git?(paths.root),
-            background: background
+            runtime: given ?? runtime,
+            agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "never-passed-on"] },
+            orphanProbe: orphanProbe,
+            newSessionId: {
+                ids.withLock { count in
+                    count += 1
+                    return DriveScripts.sessionId(count)
+                }
+            }
         )
+    }
+
+    /// A started engine whose agents replay `scripts`, with a timeline to read back.
+    init(
+        scripts: [String: AgentScript], drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
+        orphanProbe: OrphanReaper.Probe = .none, log: @escaping @Sendable (String) -> Void = { _ in }
+    ) async throws {
+        try self.init(
+            log: log, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts,
+            drivers: drivers, orphanProbe: orphanProbe)
+        try await engine.start()
+    }
+
+    /// An engine started after `cause` over a store that already holds `sessions`.
+    init(
+        restoring sessions: [SessionInfo], cause: RestartCause, scripts: [String: AgentScript] = DriveScripts.idle,
+        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers, orphanProbe: OrphanReaper.Probe = .none,
+        prepare: (EngineHarness) throws -> Void = { _ in }
+    ) async throws {
+        try self.init(
+            timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts, drivers: drivers,
+            orphanProbe: orphanProbe)
+        for session in sessions {
+            try store.upsert(session.inProject(projectPath))
+        }
+        try prepare(self)
+        try await engine.start(after: cause)
+    }
+
+    func sessions() async -> [SessionInfo] {
+        (try? store.sessions()) ?? []
+    }
+
+    func status(_ id: String) async -> SessionStatus? {
+        await sessions().first { $0.id == id }?.status
+    }
+
+    func pendingDecisions() async -> [DecisionRecord] {
+        (try? store.pendingDecisions()) ?? []
+    }
+
+    /// The session's conversation as a client that starts watching now is sent it.
+    func timelineItems(_ id: String) async -> [TimelineItem] {
+        guard let timeline, let session = await sessions().first(where: { $0.id == id }) else { return [] }
+        let watcher = TimelineRecorder()
+        await timeline.watch(session, after: nil, client: watcher.client)
+        await timeline.unwatch(sessionId: id, clientId: watcher.id)
+        return watcher.messages.flatMap { message -> [TimelineItem] in
+            guard case .timeline(_, let items, _) = message else { return [] }
+            return items
+        }
+    }
+
+    func timelineIds(_ id: String) async -> [String] {
+        await timelineItems(id).map(\.id)
     }
 
     /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
