@@ -2,13 +2,16 @@ import Foundation
 import MCProtocol
 
 /// Read tools over the project a run is about: its files, its git state and the images that
-/// could be its logo. Offered only when the run has a project.
+/// could be its logo. Offered only when the run has a project. A doctor run reads the files
+/// with agent config and credential-like names hidden (`ProjectFiles.hidingAgentConfig`).
 enum ProjectReadTools {
     static let gitStatus = "git_status"
     static let findLogos = "find_project_logos"
     static let maxListedCommits = 8
     static let maxListedLogos = 12
     static let missingArguments = ToolRefusal("unknown tool or missing arguments")
+    /// The kinds that read a project's files: every kind, named.
+    static let fileKinds: Set<SupervisorRunKind> = SupervisorRunKind.projectKinds.union([.doctor])
 
     static let group = SupervisorToolGroup(
         name: "project", tools: all,
@@ -21,21 +24,21 @@ enum ProjectReadTools {
             SupervisorTool.schema(
                 ["path": SupervisorTool.string, "offset": SupervisorTool.integer("First line, 1-based"),
                  "limit": SupervisorTool.integer("At most 400 lines")],
-                required: ["path"])
+                required: ["path"]), kinds: fileKinds
         ) { input, files, _ in
             guard let path = input["path"]?.stringValue else { return .failure(missingArguments) }
             return files.readFile(path, offset: int(input["offset"]), limit: int(input["limit"])).mapError(refusal)
         },
         tool(
             SupervisorTools.listDirectory, "List a directory in the project. Use \".\" for the root.",
-            SupervisorTool.schema(["path": SupervisorTool.string], required: ["path"])
+            SupervisorTool.schema(["path": SupervisorTool.string], required: ["path"]), kinds: fileKinds
         ) { input, files, _ in
             guard let path = input["path"]?.stringValue else { return .failure(missingArguments) }
             return files.listDirectory(path).mapError(refusal)
         },
         tool(
             SupervisorTools.search, "Find lines holding a literal text (case-insensitive) under a path in the project.",
-            SupervisorTool.schema(["pattern": SupervisorTool.string, "path": SupervisorTool.string], required: ["pattern"])
+            SupervisorTool.schema(["pattern": SupervisorTool.string, "path": SupervisorTool.string], required: ["pattern"]), kinds: fileKinds
         ) { input, files, _ in
             guard let pattern = input["pattern"]?.stringValue else { return .failure(missingArguments) }
             return files.search(pattern, in: input["path"]?.stringValue).mapError(refusal)
@@ -62,7 +65,7 @@ enum ProjectReadTools {
 
     /// A tool that needs the run's project; without one it refuses (and is never offered).
     private static func tool(
-        _ name: String, _ description: String, _ schema: JSONValue, kinds: Set<SupervisorRunKind> = Set(SupervisorRunKind.allCases),
+        _ name: String, _ description: String, _ schema: JSONValue, kinds: Set<SupervisorRunKind>,
         cost: SupervisorTool.Cost = .none, _ run: @escaping @Sendable (JSONValue, ProjectFiles, ToolContext) async -> Result<String, ToolRefusal>
     ) -> SupervisorTool {
         SupervisorTool(
@@ -71,7 +74,7 @@ enum ProjectReadTools {
                 guard let files = context.files else {
                     return .failure(ToolRefusal("refused: no project is attached, so nothing can be read"))
                 }
-                return await run(input, files, context)
+                return await run(input, context.kind == .doctor ? files.hidingAgentConfig : files, context)
             })
     }
 

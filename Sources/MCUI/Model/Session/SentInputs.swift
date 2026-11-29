@@ -11,13 +11,18 @@ public struct SentInput: Equatable, Identifiable, Sendable {
     public let state: InputState?
     /// "Take back" was asked (`cancelInput`) and the host has not answered yet.
     public let isTakingBack: Bool
+    /// What the message named with `@`: "Send again" sends them again.
+    public let mentions: [Mention]
 
-    public init(id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false) {
+    public init(
+        id: UUID, text: String, sentAt: Date, state: InputState? = nil, isTakingBack: Bool = false, mentions: [Mention] = []
+    ) {
         self.id = id
         self.text = text
         self.sentAt = sentAt
         self.state = state
         self.isTakingBack = isTakingBack
+        self.mentions = mentions
     }
 
     /// The id the drivers give the user's item for this message (`clientId`, lowercased).
@@ -25,11 +30,12 @@ public struct SentInput: Equatable, Identifiable, Sendable {
 
     /// The host's answer. Anything but `queued` ends a take-back: the host decided.
     public func with(state: InputState) -> SentInput {
-        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: isTakingBack && state == .queued)
+        SentInput(
+            id: id, text: text, sentAt: sentAt, state: state, isTakingBack: isTakingBack && state == .queued, mentions: mentions)
     }
 
     public func takingBack() -> SentInput {
-        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true)
+        SentInput(id: id, text: text, sentAt: sentAt, state: state, isTakingBack: true, mentions: mentions)
     }
 }
 
@@ -82,7 +88,9 @@ public struct SentInputs: Equatable, Sendable {
     public func withoutTakeBacks() -> SentInputs {
         var next = self
         next.bySession = bySession.mapValues { inputs in
-            inputs.map { $0.isTakingBack ? SentInput(id: $0.id, text: $0.text, sentAt: $0.sentAt, state: $0.state) : $0 }
+            inputs.map {
+                $0.isTakingBack ? SentInput(id: $0.id, text: $0.text, sentAt: $0.sentAt, state: $0.state, mentions: $0.mentions) : $0
+            }
         }
         return next
     }

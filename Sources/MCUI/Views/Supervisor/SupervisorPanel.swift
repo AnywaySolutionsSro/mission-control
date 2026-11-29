@@ -57,8 +57,9 @@ struct SupervisorEdgeTab: View {
     }
 }
 
-/// Header and budget, what the next message is about, the global thread, quick actions and
-/// the composer. Until the supervisor is set up it says where to do that instead. Docked on
+/// Header and budget, what the next message is about with the Doctor switch beside it, the
+/// global thread, quick actions and the composer. In Doctor mode a note on what the doctor looks at
+/// and costs replaces what the next message is about (`SupervisorDoctorViews.swift`). Until the supervisor is set up it says where to do that instead. Docked on
 /// Home it has no close button and sits flat beside the content instead of floating over it.
 struct SupervisorPanel: View {
     let model: AppModel
@@ -71,7 +72,14 @@ struct SupervisorPanel: View {
             if model.supervisorPanelBudget?.state == .notConfigured {
                 SupervisorPanelNotConfigured()
             } else {
-                SupervisorContextChip(model: model, panel: panel)
+                HStack(spacing: Metrics.xs + 2) {
+                    if panel.isDoctor {
+                        SupervisorDoctorNote(project: model.panelContextProject?.name)
+                    } else {
+                        SupervisorContextChip(model: model, panel: panel)
+                    }
+                    SupervisorDoctorSwitch(model: model)
+                }
                 SupervisorPanelThread(model: model, panel: panel)
                 SupervisorQuickActions(model: model)
                 SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
@@ -249,9 +257,10 @@ struct SupervisorPanelThread: View {
     }
 
     static func placeholder(_ panel: SupervisorPanelStore) -> String {
-        panel.hasLoaded
-            ? "Ask about anything on screen: an approval, a session, your decisions. The supervisor only ever advises."
-            : "Loading the supervisor’s thread…"
+        guard panel.hasLoaded else { return "Loading the supervisor’s thread…" }
+        return panel.isDoctor
+            ? "Ask why an agent misbehaves: hooks, MCP servers, settings, sign-in. The doctor reads and advises; it changes nothing."
+            : "Ask about anything on screen: an approval, a session, your decisions. The supervisor only ever advises."
     }
 }
 

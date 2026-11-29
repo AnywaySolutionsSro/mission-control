@@ -14,6 +14,9 @@ extension AppModel {
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
             revertModeChange(of: sessionId)
         }
+        if subject.answers(RequestName.searchFiles), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            endMentionSearch(id)
+        }
         if subject.answers(RequestName.sendSupervisorMessage) {
             supervisorPanel.noteError()
         }
@@ -43,6 +46,7 @@ extension AppModel {
     func applyLegacyError(_ text: String) {
         agents.requestFailed()
         commandsFailed()
+        endMentionSearch()
         revertModeChanges(namedIn: text)
         supervisorPanel.noteError()
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }

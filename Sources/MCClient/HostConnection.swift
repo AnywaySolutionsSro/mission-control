@@ -38,6 +38,9 @@ public actor HostConnection {
     public nonisolated let states: AsyncStream<ConnectionState>
     /// The round-trip time of each answered ping, and nil whenever a live link ends.
     public nonisolated let latencies: AsyncStream<Duration?>
+    /// What each live link's host announced in its snapshot (`HostFeature`), and an empty
+    /// set whenever a live link ends.
+    public nonisolated let features: AsyncStream<Set<HostFeature>>
     /// The seq of the newest event delivered on `messages`.
     public private(set) var lastSeq: Int64?
     /// The most recent non-nil `ByteChannel.diagnostics()` of a channel that ended
@@ -55,6 +58,7 @@ public actor HostConnection {
     private let messageSink: AsyncStream<ServerMessage>.Continuation
     private let stateSink: AsyncStream<ConnectionState>.Continuation
     let latencySink: AsyncStream<Duration?>.Continuation
+    private let featureSink: AsyncStream<Set<HostFeature>>.Continuation
     private let makeChannel: ChannelFactory
     private let backoff: Backoff
     private let sleepFor: Sleep
@@ -111,6 +115,7 @@ public actor HostConnection {
         (messages, messageSink) = AsyncStream.makeStream()
         (states, stateSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(Self.stateBufferSize))
         (latencies, latencySink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        (features, featureSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.makeChannel = makeChannel
         self.backoff = backoff
         self.sleepFor = sleep
@@ -140,6 +145,7 @@ public actor HostConnection {
         messageSink.finish()
         stateSink.finish()
         latencySink.finish()
+        featureSink.finish()
     }
 
     /// Asks for fresh proof that the link works, for when it may have died unnoticed (wake
@@ -263,7 +269,9 @@ public actor HostConnection {
                 }
                 deliver(message)
                 if case .event(_, .snapshot) = message {
-                    startHeartbeat(features: HostFeature.announced(in: line), on: channel)
+                    let announced = HostFeature.announced(in: line)
+                    featureSink.yield(announced ?? [])
+                    startHeartbeat(features: announced, on: channel)
                 }
             }
         } catch {
@@ -273,6 +281,7 @@ public actor HostConnection {
         stopWriter()
         if connected {
             latencySink.yield(nil)
+            featureSink.yield([])
         }
         if linkDead {
             linkDead = false

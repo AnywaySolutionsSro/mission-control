@@ -140,6 +140,8 @@ public final class AppModel {
         didSet {
             // Typing in the composer withdraws a card's request for the keyboard.
             if isComposerFocused { cardFocusRequest = nil }
+            // The composer lost the keyboard: its `@` picker goes.
+            if !isComposerFocused { closeMentionPicker() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -167,8 +169,24 @@ public final class AppModel {
     public internal(set) var commandArgument: CommandArgumentRequest?
     /// The latest command answer per session, until dismissed (`CommandOutputView`).
     public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
-    /// Raised when the model fills the composer: its caret goes to the end.
+    /// Raised when the model fills the composer: its caret goes to the end, or to
+    /// `composerCaret` when that names the text it fills in.
     public internal(set) var composerCaretRequest = 0
+    public internal(set) var composerCaret: ComposerCaret?
+    /// The `@` picker over the shown session's composer, while a mention is typed (`AppModel+Mentions`).
+    public internal(set) var mentionPicker: MentionPicker?
+    /// The mentions accepted into each session's draft (`DraftMentions`).
+    public internal(set) var composerMentions: [String: [Mention]] = [:]
+    /// The caret the picker's `@word` was read at (UTF-16).
+    @ObservationIgnored var mentionCaret: Int?
+    /// Per session, the draft Escape closed the picker on: it stays closed until the draft changes.
+    @ObservationIgnored var mentionDismissedText: [String: String] = [:]
+    /// What the host announced in its latest snapshot (`apply(hostFeatures:)`).
+    public internal(set) var hostFeatures: Set<HostFeature> = []
+    /// The file search waiting out `mentionDebounce`.
+    @ObservationIgnored var mentionSearch: Task<Void, Never>?
+    /// How the debounce waits (tests wait on their own clock).
+    @ObservationIgnored var mentionSleep: SidebarLayout.Sleep = { try await Task.sleep(for: $0) }
     /// Each session's palette rows, built once per catalog (`AppModel+Commands`).
     public internal(set) var paletteIndexes: [String: PaletteIndex] = [:]
     /// The click-catcher behind the palette or the argument sheet.
@@ -468,13 +486,13 @@ public final class AppModel {
         case .sessionCatalog(let catalog):
             applyCatalog(catalog)
             rebuildPaletteIndex(for: catalog.sessionId)
+            refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
         case .commandOutput(let sessionId, let command, let output):
             applyCommandOutput(sessionId: sessionId, command: command, output: output)
-        case .fileMatches:
-            // The `@` picker reads these (a later task).
-            return
+        case .fileMatches(let sessionId, let requestId, let items):
+            applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }
     }
 
@@ -559,6 +577,8 @@ public final class AppModel {
                 resubscribeSupervisorPanel()
             }
         } else {
+            // A failed link disables the composer, and its picker with it.
+            if case .failed = state { closeMentionPicker() }
             linkLost()
             handoffLinkLost()
             housekeepingLinkLost()

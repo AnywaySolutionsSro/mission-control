@@ -80,6 +80,7 @@ public enum RequestName {
     public static let beginLogin = "beginLogin"
     public static let submitLoginCode = "submitLoginCode"
     public static let sendSupervisorMessage = "sendSupervisorMessage"
+    public static let searchFiles = "searchFiles"
     public static let fetchProjectLogo = "fetchProjectLogo"
     public static let addProjectSource = "addProjectSource"
     public static let removeProjectSource = "removeProjectSource"

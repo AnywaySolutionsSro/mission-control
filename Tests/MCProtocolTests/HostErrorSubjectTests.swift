@@ -30,6 +30,7 @@ struct HostErrorSubjectTests {
             (RequestName.beginLogin, .beginLogin(agent: .claude)),
             (RequestName.submitLoginCode, .submitLoginCode(agent: .claude, code: "c")),
             (RequestName.sendSupervisorMessage, .sendSupervisorMessage(text: "t", context: nil)),
+            (RequestName.searchFiles, .searchFiles(sessionId: "s", query: "q", requestId: id)),
             (RequestName.fetchProjectLogo, .fetchProjectLogo(projectPath: "/p")),
             (RequestName.addProjectSource, .addProjectSource(path: "/p")),
             (RequestName.removeProjectSource, .removeProjectSource(path: "/p")),
