@@ -4,8 +4,13 @@ import Foundation
 /// is drawn collapsed, its first `collapsedLines` lines cut to `collapsedBytes` UTF-8 bytes
 /// on a Character boundary, and the action stays disabled until the user opened it.
 ///
-/// The gate is an allow-list: `allowsAction` is true exactly when `shownText == text`, so a
-/// card that draws `shownText` verbatim (never as Markdown) has drawn all of what it sends.
+/// The gate is an allow-list. `allowsAction` needs both:
+/// - `isOpen`, which is true exactly when `shownText` is all of `text` (compared as UTF-8),
+///   so a card that draws `shownText` verbatim (never as Markdown) has drawn all it sends;
+/// - `intact`: sanitizing did not drop scalars to bound a Character
+///   (`TextSanitizer.hasOverlongClusters`). Such a text is shown, but never sent.
+/// Every Character of a sanitized text has at most `TextSanitizer.maxScalarsPerCharacter`
+/// scalars and no default-ignorable glue, so a text view can wrap it at any Character.
 /// A line is ended by any Character that `isNewline` (so `\r\n`, U+2028 and the like count);
 /// one trailing line break ends the last line rather than starting a new one.
 public struct FullTextGate: Equatable, Sendable {
@@ -18,11 +23,14 @@ public struct FullTextGate: Equatable, Sendable {
     /// More lines or bytes than the collapsed limits.
     public let needsExpanding: Bool
     public private(set) var expanded = false
+    /// The sanitizer kept every scalar it would show (see above); false refuses the action.
+    public let intact: Bool
     /// What a collapsed card draws: a strict prefix of `text` whenever `needsExpanding`.
     private let collapsedText: String
 
-    public init(_ text: String) {
+    public init(_ text: String, intact: Bool) {
         self.text = text
+        self.intact = intact
         lineCount = Self.lines(in: text)
         needsExpanding = lineCount > Self.collapsedLines || text.utf8.count > Self.collapsedBytes
         collapsedText = needsExpanding ? Self.collapse(text) : text
@@ -30,16 +38,21 @@ public struct FullTextGate: Equatable, Sendable {
 
     /// A gate on `text`, opened when the user opened exactly this text. A card keeps the
     /// opened text, not a flag, so a message replaced by another is collapsed again.
-    public static func opened(_ text: String, openedText: String?) -> FullTextGate {
-        var gate = FullTextGate(text)
-        if openedText == text {
+    public static func opened(_ text: String, openedText: String?, intact: Bool) -> FullTextGate {
+        var gate = FullTextGate(text, intact: intact)
+        if openedText?.utf8.elementsEqual(text.utf8) == true {
             gate.expand()
         }
         return gate
     }
 
-    public var allowsAction: Bool {
+    /// All of `text` is drawn.
+    public var isOpen: Bool {
         !needsExpanding || expanded
+    }
+
+    public var allowsAction: Bool {
+        isOpen && intact
     }
 
     /// The text an action may send: `text` once it is all drawn, else nil.
@@ -49,12 +62,12 @@ public struct FullTextGate: Equatable, Sendable {
 
     /// What the card draws now.
     public var shownText: String {
-        allowsAction ? text : collapsedText
+        isOpen ? text : collapsedText
     }
 
     /// Lines not drawn, a cut line counted as drawn.
     public var hiddenLines: Int {
-        allowsAction ? 0 : lineCount - Self.lines(in: collapsedText)
+        isOpen ? 0 : lineCount - Self.lines(in: collapsedText)
     }
 
     public mutating func expand() {

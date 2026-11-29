@@ -1,7 +1,7 @@
 /// Classifies scalars for `TextSanitizer`: hidden (control, format, private-use,
-/// unassigned, line/paragraph separator, invisible fillers, tags, variation
-/// selectors, and combining marks beyond two per base character), whitespace, or
-/// visible.
+/// unassigned, line/paragraph separator, every default-ignorable code point such as
+/// U+034F, U+17B4, U+180B and the Hangul fillers, tags, variation selectors, and
+/// combining marks beyond two per base character), whitespace, or visible.
 struct ScalarFilter {
     enum Kind: Equatable {
         case visible
@@ -29,6 +29,7 @@ struct ScalarFilter {
     /// True for scalars that are never shown as-is: whitespace controls included.
     static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
         invisibleCategories.contains(scalar.properties.generalCategory)
+            || scalar.properties.isDefaultIgnorableCodePoint
             || invisibleRanges.contains { $0.contains(scalar.value) }
     }
 

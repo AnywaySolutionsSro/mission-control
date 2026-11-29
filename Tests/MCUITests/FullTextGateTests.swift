@@ -264,3 +264,14 @@ extension AppModel {
         handleStartKey(input, target: target, approvedPrompt: projectPage?.startRequest(target)?.prompt)
     }
 }
+
+/// Gates on text the sanitizer kept whole, for tests about lines and bytes.
+extension FullTextGate {
+    init(_ text: String) {
+        self.init(text, intact: true)
+    }
+
+    static func opened(_ text: String, openedText: String?) -> FullTextGate {
+        opened(text, openedText: openedText, intact: true)
+    }
+}

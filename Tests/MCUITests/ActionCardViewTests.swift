@@ -143,6 +143,20 @@ struct ActionCardSnapshotTests {
         assertAppearances(of: window, size: SnapshotSize.window, named: "action-cards-panel")
     }
 
+    /// A reply the sanitizer had to cut inside a Character: shown, with why it can't be sent.
+    @Test func aCutReplyIsShownButNeverSent() throws {
+        let model = Models.projectPage(state: F.state(ideas: [], thread: []))
+        let session = try #require(model.projectPageSessions.first).id
+        let message = LogoFixtures.proposal(41, .replyToSession(sessionId: session, text: "ok\na" + String(repeating: "\u{0903}", count: 40)))
+        model.apply(.threadMessage(message))
+        let proposal = try #require(model.projectPage?.replyProposal(message.id))
+        #expect(!proposal.intact)
+        let view = Canvas(alignment: .top) {
+            ReplyProposalCard(model: model, messageId: message.id, proposal: proposal).frame(width: 520)
+        }
+        assertAppearances(of: view, size: CGSize(width: 580, height: 260), named: "cut-reply")
+    }
+
     @Test func aLongReplyWaitsForShowAll() throws {
         let model = Models.projectPage(state: F.state(ideas: [], thread: []))
         let session = try #require(model.projectPageSessions.first).id

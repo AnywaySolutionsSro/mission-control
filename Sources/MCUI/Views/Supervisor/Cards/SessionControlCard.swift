@@ -19,7 +19,7 @@ struct SessionControlCard: View {
             }
             if case .compact(let instructions?) = proposal.control {
                 ExpandableText(
-                    gate: FullTextGate.opened(instructions, openedText: openedText),
+                    gate: FullTextGate.opened(instructions, openedText: openedText, intact: proposal.intact),
                     help: "The instructions for the compacted summary", expand: expand)
             }
             SupervisorOpinion(reason: proposal.reason)

@@ -49,6 +49,13 @@ enum SupervisorText {
         return cut && !text.hasSuffix("…") ? text + "…" : text
     }
 
+    /// False when `multiline(s, maxLength:)` drops scalars to bound a Character
+    /// (`TextSanitizer.hasOverlongClusters`, over the same bounded prefix): the shown text
+    /// is then not the text given, and a card never sends it.
+    static func isIntact(_ s: String, maxLength: Int) -> Bool {
+        !TextSanitizer.hasOverlongClusters(String(s.unicodeScalars.prefix(maxLength * scanFactor)))
+    }
+
     /// A line's leading spaces (a tab counts four), capped, so lists and code keep their shape.
     static func indentation(of line: Substring) -> String {
         var width = 0

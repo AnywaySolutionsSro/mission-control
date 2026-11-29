@@ -107,7 +107,7 @@ struct IdeaCard: View {
 
     /// The gate on `startPrompt`, which is what a start sends.
     static func gate(_ idea: IdeaCardModel, openedText: String?) -> FullTextGate {
-        FullTextGate.opened(idea.startPrompt, openedText: openedText)
+        FullTextGate.opened(idea.startPrompt, openedText: openedText, intact: idea.startPromptIntact)
     }
 
     var body: some View {

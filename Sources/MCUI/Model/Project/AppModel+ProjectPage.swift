@@ -126,13 +126,14 @@ extension AppModel {
     /// refuse starts it unnamed.
     ///
     /// `approvedPrompt` is the prompt the card's `FullTextGate` showed in full. When the live
-    /// prompt is no longer exactly that (the message was replaced while the picker was open),
-    /// nothing starts: the picker closes and a toast says to read it again.
+    /// prompt is no longer exactly that, UTF-8 for UTF-8 (the message was replaced while the
+    /// picker was open), or the sanitizer had to cut inside one of its Characters, nothing
+    /// starts: the picker closes and a toast says why.
     public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode, approvedPrompt: String) {
         guard connection == .connected, let page = projectPage, let request = page.startRequest(target) else { return }
-        guard request.prompt == approvedPrompt else {
+        guard request.prompt.utf8.elementsEqual(approvedPrompt.utf8), Self.isIntact(target, in: page) else {
             cancelStartPicker()
-            showToast(.conflict, Self.changedPromptMessage)
+            showToast(.conflict, Self.isIntact(target, in: page) ? Self.changedPromptMessage : Self.cutPromptMessage)
             return
         }
         let title = (try? SessionTitle.check(page.startName).get()) ?? nil
@@ -148,6 +149,17 @@ extension AppModel {
             onSend(.acceptIdea(id: id, startsSession: true))
         }
         page.markStarted(target)
+    }
+
+    /// What a start refused because its prompt lost characters to the sanitizer says.
+    static let cutPromptMessage = "This prompt can't be started: some of its characters were removed."
+
+    /// The target's prompt kept every scalar it shows (`SupervisorText.isIntact`).
+    static func isIntact(_ target: StartTarget, in page: ProjectPageStore) -> Bool {
+        switch target {
+        case .idea(let id): page.idea(id)?.startPromptIntact == true
+        case .message(let id): page.thread.first { $0.id == id }?.proposal?.intact == true
+        }
     }
 
     /// What a start refused because its prompt changed after it was shown says.

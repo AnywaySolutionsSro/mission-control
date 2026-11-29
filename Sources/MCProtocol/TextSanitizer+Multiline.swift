@@ -6,7 +6,8 @@ extension TextSanitizer {
     /// For multi-line bodies (replies, prompts, tool output). Like `plain`, drops complete
     /// escape sequences and every hidden scalar, but keeps the line structure: CR LF and
     /// the line breaks (LF, VT, FF, NEL, U+2028, U+2029, a lone CR) become `\n`, tab stays,
-    /// any other whitespace becomes a space. Trims whitespace at both ends.
+    /// any other whitespace becomes a space. Trims whitespace at both ends. Bounds each
+    /// Character (`maxScalarsPerCharacter`).
     ///
     /// Returns at most `maxBytes` UTF-8 bytes, ending with `…` when cut. Stops reading the
     /// input once the limit is passed, so a huge input costs only what is kept.
@@ -42,7 +43,7 @@ extension TextSanitizer {
                 pending.removeAll()
             }
         }
-        return fitBytes(String(output), byteLimit: byteLimit)
+        return fitBytes(bounded(String(output), overflow: { _ in "" }).text, byteLimit: byteLimit)
     }
 
     private static func whitespace(_ scalar: Unicode.Scalar) -> Unicode.Scalar {

@@ -31,6 +31,8 @@ public struct GitActionProposalModel: Equatable, Sendable {
 public struct NoteProposalModel: Equatable, Sendable {
     public let projectPath: String
     public let text: String
+    /// `text` kept every scalar it shows (`SupervisorText.isIntact`); else never saved.
+    public let intact: Bool
 
     /// Nil for another action, another project's note, or one with nothing left to save.
     init?(_ action: ThreadAction, projectPath: String) {
@@ -39,6 +41,7 @@ public struct NoteProposalModel: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         self.projectPath = projectPath
         self.text = text
+        intact = SupervisorText.isIntact(raw, maxLength: SupervisorNoteLimits.maxBytes)
     }
 }
 
@@ -47,6 +50,8 @@ public struct SessionControlProposalModel: Equatable, Sendable {
     public let sessionId: String
     public let control: SessionControl
     public let reason: String
+    /// Compact's instructions kept every scalar they show; true for other controls.
+    public let intact: Bool
 
     /// Nil for another action, an unusable session id, or a control with an unusable or
     /// empty value (see `ActionCardText.cleaned`).
@@ -56,6 +61,7 @@ public struct SessionControlProposalModel: Equatable, Sendable {
               let control = ActionCardText.cleaned(raw) else { return nil }
         self.sessionId = sessionId
         self.control = control
+        intact = ActionCardText.instructions(of: raw).map { SupervisorText.isIntact($0, maxLength: SupervisorText.Limits.prompt) } ?? true
         self.reason = ActionCardText.paragraph(reason, maxBytes: ActionCardLimits.reasonBytes)
     }
 }
@@ -120,7 +126,7 @@ enum ActionCardText {
     /// sanitizing (compared with an uncut sanitize, so a cut is never mistaken for a match).
     static func isClean(_ value: String, maxBytes: Int) -> Bool {
         let bytes = value.utf8.count
-        return bytes > 0 && bytes <= maxBytes && TextSanitizer.plain(value, maxLength: bytes + 1) == value
+        return bytes > 0 && bytes <= maxBytes && TextSanitizer.plain(value, maxLength: bytes + 1).utf8.elementsEqual(value.utf8)
     }
 
     static func isCleanId(_ id: String) -> Bool {
@@ -132,6 +138,12 @@ enum ActionCardText {
         case .session(let id): isCleanId(id)
         case .project(let path): isClean(path, maxBytes: ActionCardLimits.pathBytes)
         }
+    }
+
+    /// Compact's raw instructions, if any.
+    static func instructions(of control: SessionControl) -> String? {
+        guard case .compact(let instructions?) = control else { return nil }
+        return instructions
     }
 
     /// The control with its instructions sanitized (empty becomes none); nil when an id or a

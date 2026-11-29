@@ -11,7 +11,7 @@ struct NoteCard: View {
         ActionCardFrame {
             Chip(text: "Proposed note", tone: .accent, symbol: "note.text")
             ExpandableText(
-                gate: FullTextGate.opened(proposal.text, openedText: openedText),
+                gate: FullTextGate.opened(proposal.text, openedText: openedText, intact: proposal.intact),
                 help: "The note, as every later run of this project would read it", expand: expand)
             InertCardLine()
         }

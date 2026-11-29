@@ -26,6 +26,8 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let createdAt: Date
     /// What "Start session" starts with: the proposed prompt, else the title and rationale.
     public let startPrompt: String
+    /// `startPrompt` kept every scalar it shows (`SupervisorText.isIntact`); else never started.
+    public let startPromptIntact: Bool
     /// The session the host recorded as started from this idea: never startable again.
     public let started: ProposalStart?
 
@@ -38,9 +40,15 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
         businessLogic = idea.businessLogic
         createdAt = idea.createdAt
         started = idea.started
-        let proposed = idea.proposedPrompt.map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.prompt) }
-        startPrompt = proposed.flatMap { $0.isEmpty ? nil : $0 }
-            ?? SupervisorText.multiline(idea.title + "\n\n" + idea.rationale, maxLength: SupervisorText.Limits.prompt)
+        let limit = SupervisorText.Limits.prompt
+        let proposed = idea.proposedPrompt.flatMap { raw in
+            let text = SupervisorText.multiline(raw, maxLength: limit)
+            return text.isEmpty ? nil : (text, raw)
+        }
+        let fallback = idea.title + "\n\n" + idea.rationale
+        let source = proposed?.1 ?? fallback
+        startPrompt = proposed?.0 ?? SupervisorText.multiline(fallback, maxLength: limit)
+        startPromptIntact = SupervisorText.isIntact(source, maxLength: limit)
     }
 
     /// Newest first; equal times keep a stable order.
@@ -103,6 +111,8 @@ public struct LogoProposalModel: Equatable, Sendable {
 public struct ReplyProposalModel: Equatable, Sendable {
     public let sessionId: String
     public let text: String
+    /// `text` kept every scalar it shows (`SupervisorText.isIntact`); else never sent.
+    public let intact: Bool
 
     /// Nil for another action, or one with nothing to send.
     init?(_ action: ThreadAction) {
@@ -111,6 +121,7 @@ public struct ReplyProposalModel: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         self.sessionId = sessionId
         self.text = text
+        intact = SupervisorText.isIntact(raw, maxLength: SupervisorText.Limits.prompt)
     }
 }
 
@@ -119,6 +130,8 @@ public struct ReplyProposalModel: Equatable, Sendable {
 public struct SessionProposalModel: Equatable, Sendable {
     public let ideaId: UUID?
     public let prompt: String
+    /// `prompt` kept every scalar it shows (`SupervisorText.isIntact`); else never started.
+    public let intact: Bool
 
     /// Nil for an action that is not a session, or one with nothing to start.
     init?(_ action: ThreadAction) {
@@ -127,6 +140,7 @@ public struct SessionProposalModel: Equatable, Sendable {
         guard !prompt.isEmpty else { return nil }
         self.ideaId = ideaId
         self.prompt = prompt
+        intact = SupervisorText.isIntact(raw, maxLength: SupervisorText.Limits.prompt)
     }
 }
 

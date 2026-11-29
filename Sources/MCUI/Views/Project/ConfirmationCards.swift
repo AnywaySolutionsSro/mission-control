@@ -38,7 +38,7 @@ struct ReplyProposalCard: View {
     @State private var openedText: String?
 
     private var gate: FullTextGate {
-        FullTextGate.opened(proposal.text, openedText: openedText)
+        FullTextGate.opened(proposal.text, openedText: openedText, intact: proposal.intact)
     }
 
     var body: some View {
@@ -74,13 +74,14 @@ struct ReplyProposalCard: View {
 
     /// Connected, the session still listed, and all of the text drawn.
     static func canSend(_ proposal: ReplyProposalModel, in model: AppModel, gate: FullTextGate) -> Bool {
-        gate.text == proposal.text && gate.allowsAction
+        gate.text.utf8.elementsEqual(proposal.text.utf8) && gate.allowsAction && proposal.intact
             && model.connection == .connected && model.projectPageSessions.contains { $0.id == proposal.sessionId }
     }
 
     /// Sends only what this card drew: the page's live proposal must still be this one.
     func send() {
-        guard Self.canSend(proposal, in: model, gate: gate), model.projectPage?.replyProposal(messageId) == proposal else { return }
+        guard Self.canSend(proposal, in: model, gate: gate), let live = model.projectPage?.replyProposal(messageId),
+              live.sessionId == proposal.sessionId, live.text.utf8.elementsEqual(proposal.text.utf8) else { return }
         model.sendProposedReply(messageId: messageId)
     }
 

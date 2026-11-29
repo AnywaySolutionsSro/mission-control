@@ -363,10 +363,14 @@ The client draws a supervisor message's proposal as a card under it (spec §8). 
 
 - A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
 - Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
-- `allowsAction` is true exactly when `shownText == text`: an allow-list, not a guess from layout.
+- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen` and `intact`: an allow-list, not a guess from layout.
+- `intact` comes from the card model (`SupervisorText.isIntact`, through `TextSanitizer.hasOverlongClusters`). It is false when sanitizing dropped scalars to bound a Character. Such a text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
 - `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
 
 `Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
+
+What is guaranteed: when a gated button is enabled, the card has drawn every Character of the text it sends, verbatim, wrapping as the text view wraps. The sanitizer removed the glue that stops wrapping and bounded every Character, so no line runs past the well's edge. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads through the real `ReplyProposalCard` and `IdeaCard` and checks this. What is not guaranteed: that the user reads it, or that a glyph looks unlike another (look-alike letters stay).
 
 The gate guards these buttons:
 
@@ -381,6 +385,8 @@ The gate guards these buttons:
 
 - On `.project` (`ProjectThread.swift`): git action, note, session control and decision review.
 - On `.panel` (`SupervisorPanel.swift`): session control and decision review only. The panel draws v1's clean-up card itself.
+
+`CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
 `GitActionCard`, `NoteCard`, `SessionControlCard` and `DecisionReviewCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized:
 

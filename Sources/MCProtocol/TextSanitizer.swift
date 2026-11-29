@@ -23,8 +23,8 @@ public enum TextSanitizer {
     private static let bytesPerCharacter = 4
 
     /// For headlines and notifications. Drops complete escape sequences and every
-    /// hidden scalar (see `ScalarFilter`), turns whitespace runs into one space and
-    /// trims the ends. Malformed or unterminated sequences lose only their introducer.
+    /// hidden scalar (see `ScalarFilter`), turns whitespace runs into one space,
+    /// trims the ends, and bounds each Character (`maxScalarsPerCharacter`). Malformed or unterminated sequences lose only their introducer.
     public static func plain(_ s: String, maxLength: Int) -> String {
         var output = String.UnicodeScalarView()
         var filter = ScalarFilter()
@@ -49,12 +49,13 @@ public enum TextSanitizer {
                 output.append(scalar)
             }
         }
-        return fit(String(output), maxLength: maxLength).text
+        return fit(bounded(String(output), overflow: { _ in "" }).text, maxLength: maxLength).text
     }
 
     /// For commands, paths and diffs on decision cards. Drops and consumes nothing:
-    /// ESC becomes `␛`, newline `␤`, tab `␉`, and every other hidden scalar
-    /// `\u{XXXX}` (uppercase hex, at least four digits). Spaces stay as they are.
+    /// ESC becomes `␛`, newline `␤`, tab `␉`, and every other hidden scalar, and every
+    /// scalar past a Character's bound (`maxScalarsPerCharacter`), `\u{XXXX}` (uppercase
+    /// hex, at least four digits). Spaces stay as they are.
     public static func reveal(_ s: String, maxLength: Int) -> RevealedText {
         var output = ""
         var filter = ScalarFilter()
@@ -68,8 +69,9 @@ public enum TextSanitizer {
                 output.unicodeScalars.append(scalar)
             }
         }
-        let fitted = fit(output, maxLength: maxLength)
-        return RevealedText(text: fitted.text, hadHiddenCharacters: hadHidden, truncated: fitted.truncated)
+        let bound = bounded(output, overflow: token(for:))
+        let fitted = fit(bound.text, maxLength: maxLength)
+        return RevealedText(text: fitted.text, hadHiddenCharacters: hadHidden || bound.changed, truncated: fitted.truncated)
     }
 
     private static func token(for scalar: Unicode.Scalar) -> String {

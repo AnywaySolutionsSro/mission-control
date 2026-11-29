@@ -323,7 +323,10 @@ What each side does with an unknown value:
 
 The protocol target also holds the checks both sides share:
 
-- `TextSanitizer` (`Sources/MCProtocol/TextSanitizer.swift`, `TextSanitizer+Multiline.swift`) and `ScalarFilter` clean text for display.
+- `TextSanitizer` (`Sources/MCProtocol/TextSanitizer.swift`, `TextSanitizer+Multiline.swift`, `TextSanitizer+Clusters.swift`) and `ScalarFilter` clean text for display.
+  - `ScalarFilter` hides controls, format characters, private-use and unassigned scalars, line and paragraph separators, every default-ignorable code point (U+034F, U+17B4, U+17B5, U+180B–U+180F, the Hangul fillers and the like), tags, variation selectors, and combining marks beyond two per base.
+  - Every Character keeps at most `TextSanitizer.maxScalarsPerCharacter` (8) scalars and one Prepend scalar. `plain` and `multiline` drop the rest; `reveal` shows them as `\u{XXXX}` tokens and sets `hadHiddenCharacters`. So no Character draws as one long run that a text view would clip instead of wrapping.
+  - `TextSanitizer.hasOverlongClusters` says whether that bound would drop anything. Checks that compare a value with its uncut sanitization treat such a value as changed.
 - `EscapeSequence` recognises terminal escape sequences.
 - `ShellQuote` quotes one argument for the remote shell and says which arguments are safe.
 - `HostAddress` validates an ssh destination so it can never be read as an option.

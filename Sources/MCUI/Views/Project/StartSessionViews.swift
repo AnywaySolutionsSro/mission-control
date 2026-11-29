@@ -250,7 +250,7 @@ struct ProposalCard: View {
 
     /// The gate on the prompt a start sends.
     static func gate(_ proposal: SessionProposalModel, openedText: String?) -> FullTextGate {
-        FullTextGate.opened(proposal.prompt, openedText: openedText)
+        FullTextGate.opened(proposal.prompt, openedText: openedText, intact: proposal.intact)
     }
 
     var body: some View {
