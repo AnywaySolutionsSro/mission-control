@@ -438,7 +438,7 @@ import Testing
             try repo.commitAll()
             try repo.write("a.txt", "two\n")
             let real = ChangeReview(tools: GitFixture.tools())
-            let headless = ChangeReview(tools: .fake, runner: FakeGit { args in
+            let headless = ChangeReview(tools: GitFixture.tools(), runner: FakeGit { args in
                 let command = FakeGit.command(args)
                 guard command.contains("-U3") else { return try Self.passThrough(real, args) }
                 return ProcessResult(status: 0, stdout: Data("@@ -1 +1 @@\n-one\n+\(Self.secret)\n".utf8), stderr: Data())

@@ -33,8 +33,8 @@ It has four entry points:
 
 ### The git itself
 
-- `GitTools.located` finds `git` and `gh` once. Every caller uses that same git. `gh` is optional.
-- `GitInstalls` (`Sources/MCHost/Git/GitInstall.swift`) looks at the git once: the real binary (`xcrun -f git` for `/usr/bin/git`, which only finds and starts the developer tools' git), its version (`git --version`) and its `git-core` folder (`git --exec-path`). These questions run without the host's own `GIT_` variables.
+- `GitTools` (`Sources/MCHost/Git/GitTools.swift`) is the host's git: the `git` and `gh` paths and the `GitInstalls` that learns what that git is made of. Nothing about it is process-wide. The composition root (`Sources/Octopod/OctopodApp.swift`) calls `GitTools.locate(lookup:)` once, with a real process runner as the lookup, and `HostRuntime` hands that value to the engine (`HostEngine(gitTools:)`: its git service, change review and artifact lister) and to the supervisor (`SupervisorService(git:)`: the project context, scheduled ideas and its git read tools). `gh` is optional. `GitTools.none` has neither and runs nothing; it is `HostEngine`'s default.
+- `GitInstalls` (`Sources/MCHost/Git/GitInstall.swift`) looks at the git once, through its own runner: the real binary (`xcrun -f git` for `/usr/bin/git`, which only finds and starts the developer tools' git), its version (`git --version`) and its `git-core` folder (`git --exec-path`). These questions run without the host's own `GIT_` variables.
 - **The host starts the real binary** (`GitInstall.binary`), never `/usr/bin/git`. That one has to find its git first, which it cannot always do inside the sandbox, and it is not among the programs the sandbox allows.
 - A git older than the May 2024 security releases is refused (`GitInstall.Version.isSafe`, `GitToolError.gitTooOld`): it would ignore `GIT_NO_LAZY_FETCH`. The floors are 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 and 2.45.1.
 - `GitCommands` (`Sources/MCHost/Git/GitCommands.swift`) holds the argument vectors of the panel and the worktrees.

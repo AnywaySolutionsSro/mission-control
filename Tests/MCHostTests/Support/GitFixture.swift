@@ -179,3 +179,19 @@ extension GitTools {
         GitTools(git: systemGit, gh: nil, installs: GitInstalls(known: [GitInstall.fake()]))
     }
 }
+
+/// A real runner that allows real processes for each of its own calls only (`RealProcesses`):
+/// the one seam through which a test whose subject is a real repository runs git. Anything
+/// else the test reaches that starts a process is still refused.
+struct RealGitRunner: ProcessRunning {
+    let real = SystemProcessRunner(timeout: .seconds(30))
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        try await RealProcesses.allowing { try await real.run(executable, args, stdin: stdin) }
+    }
+
+    /// The real git, with its install learned through this runner too.
+    static var tools: GitTools {
+        GitTools(git: GitFixture.git, gh: nil, installs: GitInstalls(runner: RealGitRunner()))
+    }
+}
