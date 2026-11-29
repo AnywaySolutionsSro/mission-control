@@ -199,7 +199,7 @@ No handler is given anything that can change the app. `SupervisorAppAccess` hold
 
 Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
 
-The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them.
+The last four groups are the assistant's: `plan`, `delegation`, `memory` and `follow` (`SupervisorToolGroup.plan` and so on, in `Tools/SupervisorToolGroup.swift`). They hold no tools and no guidance yet, so no run is offered anything from them. `delegation` is `DelegationTools.group(enabled: DelegationTools.isOffered)`, and the switch is off ([Delegation tools](#delegation-tools)).
 
 `SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system`, `globalSystem` and `doctorSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
 
@@ -909,7 +909,56 @@ These rules hold for all of them:
 - `SessionBrief`: `title`, `prompt`, `workflow`, `agent?`, `model?`, `effort?`, `mode`, `isolation`, `stepId?`.
   - `mode` is `plan` or `rules` (`SessionBrief.allowedModes`). The initializer returns nil for `acceptEdits` and `bypass`, for the agent `unknown`, and for a title, prompt, model or effort that is empty or over its bound. Decoding fails for the same, and for any mode or isolation name this version does not know.
   - `mode` and `isolation` are read by their exact names. The lenient readings of `PermissionMode` (unknown reads as `rules`) and `SessionIsolation` (unknown reads as the project's checkout) are not used.
-- `SessionBriefCheck.Input` (`Sources/MCHost/Supervisor/Delegation/SessionBriefInput.swift`) is a brief as a model wrote it: every choice still a string, nothing checked. It exists because a `SessionBrief` cannot hold what a check must refuse. No check uses it yet.
+- `SessionBriefCheck.Input` (`Sources/MCHost/Supervisor/Delegation/SessionBriefInput.swift`) is a brief as a model wrote it: every choice still a string, nothing checked. It exists because a `SessionBrief` cannot hold what a check must refuse.
+
+### The check
+
+`SessionBriefCheck.check(_:project:catalogs:)` (`Delegation/SessionBriefCheck.swift`) turns an `Input` into a `ResolvedBrief` (the `SessionBrief`, its `DelegationTemplates.Opening`, and the plan step it carries out) or a `ToolRefusal`. It checks against `ProjectFacts` (the project's path and the board's plans; only plans of that project count) and `AgentCatalogFacts` per agent (command names and models with their efforts, from the agent's last `SessionCatalog`). Sizes are checked first.
+
+| Input | Rule | Refusal |
+|---|---|---|
+| `prompt` | at most 8 KiB as given, and with the opening added; cleaned with `SupervisorText.clean` and trimmed | `the prompt is too long` |
+| `prompt` | not empty after cleaning | `give the session's prompt` |
+| `prompt` | its first Unicode scalar is not `/` (checked on scalars, so `/` with a combining mark or variation selector joined to it counts) | `the prompt cannot start with a command; choose a workflow` |
+| `prompt` | its first scalar is not a nonspacing mark (Mn) | `the prompt cannot start with a combining mark` |
+| `title` | at most 80 bytes; made one line; empty means the prompt's first line | `the title is too long` |
+| `workflow` | a `DelegationWorkflow` by its exact name | `unknown workflow` |
+| `mode` | `plan` or `rules` by exact name; never read leniently | `a proposed session runs in plan or rules mode` |
+| `agent` | absent, `claude` or `codex` | `unknown agent` |
+| `isolation` | absent (the workflow's `defaultIsolation`), `sameCheckout` or `worktree` | `unknown isolation` |
+| `model` | listed in the named agent's catalog; no agent or no catalog refuses | `unknown model for this agent` |
+| `effort` | needs a `model` | `an effort needs a model` |
+| `effort` | offered by the chosen model | `unknown effort for this model` |
+| `stepId` | a UUID of a step in one of this project's plans | `unknown step` |
+
+A brief that still fails `SessionBrief.init` (a catalog that lists an empty model) is refused with `not a brief a session may have`.
+
+### Workflows
+
+`DelegationTemplates` (`Delegation/DelegationTemplates.swift`) gives each workflow its opening. The command is used only when the agent's catalog lists it exactly; the model picks a workflow and never names the command. Codex is given no command.
+
+| Workflow | Command (Claude, if listed) | Sentence otherwise |
+|---|---|---|
+| `brainstorm` | `/superpowers:brainstorming` | Explore the idea and its options before deciding anything; change no files. |
+| `plan` | `/superpowers:writing-plans` | Write a plan before any code. |
+| `implement` | `/superpowers:test-driven-development` | Implement this test-first: a failing test, then the code that makes it pass. |
+| `review` | none | Review the changes and report what you find, most severe first; change no files. |
+| `debug` | `/superpowers:systematic-debugging` | Find the root cause before changing anything, and prove the fix with a test. |
+| `research` | none | Research this and leave a written report; do not change the project's code. |
+| `free` | none | none |
+
+`DelegationTemplates.prompt(for:opening:)` puts a command before the prompt on the same line (the prompt is its argument), or a sentence and a blank line before it. The brief's `prompt` holds the result, so the card shows what the session gets.
+
+### Delegation tools
+
+`Tools/DelegationTools.swift`, group `delegation`. Chat runs only, a project thread only (`needsProject`, proposals allowed).
+
+The chat registry does not offer them: `DelegationTools.isOffered` is `false`, so `SupervisorToolGroup.delegation` is `group(enabled: false)`, with no tools and no guidance. The `propose_session` the chat calls is v1's ([Proposal tools](#proposal-tools)), whose card starts a session. The switch stays off until the brief and batch cards and the board and catalog reads are wired; turning it on also removes v1's `propose_session` from `ProposalTools.all`, which has the same name. `DelegationToolsTests` tests the tools through a registry with the switch on.
+
+- `propose_session` → `ThreadAction.startBrief`. Without `workflow` the brief is `free`; without `mode` it is `plan` for `brainstorm`, `plan`, `review` and `research`, and `rules` for the rest. A field that is not a string is left out. The v1 forms still work: a bare `prompt` is a `free` brief; `ideaId` (alone or with `prompt`) is checked by `SessionProposal.validate` and gives `startSession(ideaId:prompt:)`. `ideaId` with any other brief field is refused (`give either an ideaId or a brief, not both`); neither gives `refused: give an ideaId or a prompt`.
+- `propose_sessions` → `ThreadAction.startBriefs`. `briefs` holds two to four briefs (`a batch is two to four sessions`, `at most 4 sessions at once`, counted before any is read). Each is an object (`session n: not a brief`), needs a `stepId` (`each session of a batch carries a step of the plan`) and passes the check (a refusal is named `session n: …`). The steps are of one plan (`the steps are of more than one plan`), each once (`a step appears twice`), and none reaches another through `dependsOn`, directly or further down (`these steps depend on each other`). At most one brief may change the project's own checkout: a brief with `isolation` `sameCheckout` counts unless it is a reading workflow (`brainstorm`, `plan`, `review`, `research`) in `plan` mode (`at most one session of a batch may change the project's checkout`).
+
+The tools read the board through `SupervisorSelfReads.board` and the catalogs through `SupervisorSelfReads.catalog`. Neither starts anything: the card and the user's click do. Until the host wires those two reads, a brief with a `stepId`, `model` or `effort` is refused.
 
 ## Memory
 
