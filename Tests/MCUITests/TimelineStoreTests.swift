@@ -87,12 +87,16 @@ struct TimelineStoreTests {
         #expect(last.first?.status == .failed)
     }
 
-    /// A notice gets its own row with the structured session view; until then it is not drawn.
-    @Test func aNoticeIsNotARowYet() {
+    /// A notice is a row of its own; an id that later arrives as the other kind of row is
+    /// laid out again in place.
+    @Test func aNoticeIsARowAndAnIdThatChangesKindIsRebuilt() {
         let store = store([F.user("u-1", 0, "hi"), TimelineItem(id: "n-1", at: F.at(1), kind: .notice(text: "Interrupted"))])
-        #expect(store.rows.map(\.id) == ["u-1"])
-        store.merge([F.user("n-1", 2, "a notice does not become a row")])
-        #expect(store.rows.map(\.id) == ["u-1"])
+        #expect(store.rows.map(\.id) == ["u-1", "n-1"])
+        store.merge([F.user("n-1", 2, "now a message")])
+        guard case .user("n-1", _, "now a message")? = store.rows.last else { Issue.record("no message"); return }
+        store.merge([TimelineItem(id: "u-1", at: F.at(0), kind: .notice(text: "now a notice"))])
+        guard case .notice("u-1", _, "now a notice")? = store.rows.first else { Issue.record("no notice"); return }
+        #expect(store.rows.count == 2)
     }
 
     @Test func plansAndUnknownRecordsAreNotRows() {
@@ -249,19 +253,57 @@ struct TimelineStoreTests {
         #expect(store.lastId == "?last")
     }
 
-    @Test func mergingFiveThousandItemsIsFast() {
+    /// The fastest of `runs` timings of `body`. Other work on the machine only ever adds
+    /// time, so the minimum is the closest to what the work itself costs.
+    func fastest(of runs: Int = 25, _ body: () -> Duration) -> Duration {
+        (0..<runs).map { _ in body() }.min() ?? .zero
+    }
+
+    /// Scaling, not speed: how long a merge takes says more about the machine than about
+    /// the store, but how the time grows with the input is the store's own.
+    @Test func mergingFiveThousandItemsScalesLinearly() {
         let items = F.long(count: 5_000)
         let store = TimelineStore(sessionId: "s-1")
-        let clock = ContinuousClock()
-        let elapsed = clock.measure { store.merge(items) }
+        store.merge(items)
         #expect(store.rowCount == 3_750)
         #expect(store.visibleRows.count == TimelineStore.Limits.window)
-        #expect(elapsed < .milliseconds(50), "merge took \(elapsed)")
-        // Appending one item to a large store stays cheap (below the cap: no trim).
-        let large = TimelineStore(sessionId: "s-2")
-        large.merge(Array(items.prefix(4_000)))
-        let one = clock.measure { large.merge([F.user("u-next", 1, "next")]) }
-        #expect(one < .milliseconds(5), "append took \(one)")
+        let clock = ContinuousClock()
+        func merging(_ count: Int) -> Duration {
+            let part = Array(items.prefix(count))
+            return fastest {
+                let fresh = TimelineStore(sessionId: "s-1")
+                return clock.measure { fresh.merge(part) }
+            }
+        }
+        // Eight times the items can never take more than 8× the time while the work is linear
+        // (today about 2×: a merge also has a part that does not grow, drawing the window).
+        // Quadratic work breaks the bound once it costs about as much at 4000 items as the
+        // 50 ms this test used to allow at 5000, whatever the machine's speed.
+        let eighth = merging(500)
+        let whole = merging(4_000)
+        #expect(whole < eighth * 8, "merging 4000 items took \(whole), 500 took \(eighth)")
+    }
+
+    /// Appending to a large store costs what appending to a small one does (below the cap:
+    /// no trim), so a long conversation does not slow down with every message.
+    @Test func appendingToALargeStoreCostsNoMoreThanToASmallOne() {
+        let items = F.long(count: 4_000)
+        let clock = ContinuousClock()
+        func appending(to count: Int) -> Duration {
+            let part = Array(items.prefix(count))
+            return fastest {
+                let store = TimelineStore(sessionId: "s-2")
+                store.merge(part)
+                return clock.measure {
+                    for index in 0..<200 { store.merge([F.user("u-next-\(index)", 1, "next")]) }
+                }
+            }
+        }
+        // Sixteen times the store. Today the two cost the same; an append that redoes real work
+        // for every stored item (sorting, rebuilding the rows) costs many times more there.
+        let small = appending(to: 250)
+        let large = appending(to: 4_000)
+        #expect(large < small * 4, "200 appends to 4000 items took \(large), to 250 took \(small)")
     }
 
     // MARK: States

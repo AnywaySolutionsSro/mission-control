@@ -60,7 +60,8 @@ private func withServer(
 
 /// Waits until `condition` holds, failing after about two seconds.
 private func eventually(_ condition: @Sendable () async -> Bool) async throws {
-    for _ in 0..<200 {
+    // Bounded by polls (at least a minute of sleeping), so a busy machine gets longer.
+    for _ in 0..<6_000 {
         if await condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }

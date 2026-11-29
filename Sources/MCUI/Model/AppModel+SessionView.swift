@@ -97,6 +97,7 @@ extension AppModel {
             switch row {
             case .user(let id, _, _), .assistant(let id, _, _): id
             case .tools(let id, let calls): calls.contains { $0.question != nil } ? nil : id
+            case .notice: nil
             }
         }
     }

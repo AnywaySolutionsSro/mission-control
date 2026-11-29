@@ -111,6 +111,7 @@ struct Sidebar: View {
             HStack(spacing: 0) {
                 SectionLabel(title: "Projects")
                 Spacer(minLength: Metrics.sm)
+                ProjectSuggestionsButton(model: model)
                 AddProjectSourceButton(model: model, style: .icon)
             }
             .padding(.leading, Metrics.md)
@@ -132,7 +133,7 @@ struct Sidebar: View {
         case .home: 0
         case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
-        case .decided: model.decided.count
+        case .decided: model.decidedRows.count
         case .dashboard: 0
         }
     }

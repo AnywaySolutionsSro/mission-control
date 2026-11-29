@@ -80,7 +80,7 @@ The host looks for what AI work left on the Studio's disk. The scan is local. It
 | `scanLeftovers` | `housekeeping(HousekeepingReport)` to every client |
 | `cleanUpLeftovers(ids:)` | `housekeepingResult(HousekeepingResult)`, then `housekeeping` |
 
-A scan also runs once a day (`HostEngine.housekeepingInterval`). The first scheduled scan waits 10 minutes after the host started (`housekeepingStartDelay`).
+A scan also runs by itself when `HousekeepingSchedule` says so (see Schedule and Scheduled runs).
 
 ### What is found
 
@@ -100,11 +100,11 @@ The host decides. A model never does, and a client never does. `LeftoverScanner`
 
 | Class | An item is in it only when all of this holds | Removed how (`CleanupClass.removal`) |
 |---|---|---|
-| `appWorktree` | a worktree in `WorktreeRegistry` whose session ended, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; `git status --porcelain` empty; its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
+| `appWorktree` | a worktree in `WorktreeRegistry` whose record is marked ended and whose session the store no longer has, really under the app's `worktrees` folder; not locked; no session uses it; quiet for a day; clean (below); its HEAD is contained in another local branch **and**, when the repository has a remote, in a remote-tracking branch | `git`: `git worktree remove`, then `git branch -d`, never the forcing forms. Files git ignores in the worktree are deleted with it; the item's note starts by saying so (`CleanupClass.appWorktreeLoss`) |
 | `appBuildFolder` | one of `LeftoverScanner.buildFolders` at the top of an app worktree; git ignores it; no session works in that checkout; quiet for a day | `permanent` |
 | `buildFolder` | the same in a project's own checkout or a worktree the user made; the checkout quiet for 7 days | `trash` |
 | `scratchpad` | `<scratch root>/<project>/<session>`, the user's; `<project>` is exactly the name of a folder the host knows (a registered project, a session's folder, an app worktree); nothing anywhere in it changed for a week; no live session in its project | `trash` |
-| `appCache` | a folder under the app's data folder that the app can recreate (found by a later task) | `permanent` |
+| `appCache` | an entry of `OwnedCaches` (below): a real folder in bounds under the app's data folder, of no session the store has, with nothing in it changed for the entry's age. The table is empty today, so nothing is in this class | `permanent` |
 | `brokerJournal` | the journal folder of a broker that has ended (found by a later task) | `permanent` |
 | `needsReview` | safe by the rules, but not the app's to take: a clean, merged worktree the user made; a worktree merged locally whose commits are not on the remote; a build folder in a checkout used this week (this day, in an app worktree); a week-old scratchpad of a session the host did not run, such as `claude` in a terminal | never by itself: the user's click |
 | `never` | uncommitted, untracked or unmerged work; a live session uses it; an app worktree whose session has not ended; locked; changed in the last day; out of bounds (below) | not removed |
@@ -129,11 +129,21 @@ Scratchpads:
 
 On the wire, `HousekeepingItem.cleanupClass` carries the class as text (absent from older hosts; shown only). `isSafe` is true for every class but `never`, and `isAutomatic` is `CleanupClass.isAutomatic`: every class but `needsReview` and `never`. `Leftover.cleanupClass` reads it back and answers `never` for a missing or unknown one.
 
-The engine does not yet tell the scanner which worktrees are the app's or what is excluded, so today no worktree is `appWorktree` and nothing is excluded. `LeftoverCleaner` still sends every folder to the Trash; removal by class comes with the next housekeeping task.
+**Clean** (`LeftoverScanner.isClean`) means all of:
+
+- `git status --porcelain --untracked-files=all` prints nothing, run with `LeftoverScanner.cleanOptions`: `-c status.showUntrackedFiles=all -c core.trustctime=true -c core.checkStat=default`. They override what the repository's or the user's config could hide from both `git status` and `git worktree remove`: untracked files (`status.showUntrackedFiles=no`), and an edit of the same size with its modification time put back (`core.trustctime=false`, `core.checkStat=minimal`);
+- no file is marked assume-unchanged or skip-worktree: edits in such a file show in no status. `HiddenChangeScan` (`Sources/MCHost/Housekeeping/HiddenChangeScan.swift`) runs the hardened `git ls-files -v -z` and reads it as a stream, so a repository of any size is checked: one 64 KiB chunk is held at a time, and each is released before the next is read. It looks only at the first byte of each NUL-terminated record: `S` or any byte outside `A`…`Z` is a hit, and git is killed at the first one;
+- git answered both. The listing counts as clean only when it ended without a hit and git exited with 0. A timeout (60 s), a read that fails, more than 256 MiB of output, or a git that cannot be started reads as not clean.
+
+`isClean` is asked last of a worktree's facts, so the least time passes between that answer and a removal. Git compares change times by the second: an edit made in the same second as the last index refresh, with its size and modification time kept, is not seen.
+
+The engine builds the scanner from what it knows at that moment (`HostEngine.currentScanner`): where every stored session works, the registry's ended worktrees (`appWorktrees`), its other worktrees (`openWorktrees`: the app's, `never`, "its session has not ended") and the stored session ids. When the store cannot be read, the scanner is told the sessions are unknown (`sessionsKnown`), and every item is `never` ("the sessions could not be read"). Exclusions are not passed yet (a later task adds the setting).
+
+`OwnedCaches` (`Sources/MCHost/Housekeeping/OwnedCaches.swift`) is the table of app caches: kinds of `<app data>/<folder>/<session id>` folders that the app remakes. **The table is empty.** Nothing under the host's data folder qualifies today: a session's attachments are removed by `AttachmentService.sweep`, and its settings file by `HostPaths.removeOrphanSettings`. The mechanism is in place and tested with a fixture kind: `LeftoverScanner.caches()` turns entries into leftovers of no stored session, found only on an automatic run and only when the session ids are known; they are never in a report.
 
 ### Schedule
 
-`HousekeepingSchedule` (`Sources/MCHost/Housekeeping/HousekeepingSchedule.swift`) decides when an automatic run happens. It is pure: `decide(at:_:lowDiskBytes:)` is given the time and the Studio's `Conditions` and answers `.wait(until:)` or `.run(Mode)`. It is not wired into the engine yet: until then the scan below still runs once a day.
+`HousekeepingSchedule` (`Sources/MCHost/Housekeeping/HousekeepingSchedule.swift`) decides when an automatic run happens. It is pure: `decide(at:_:lowDiskBytes:)` is given the time and the Studio's `Conditions` and answers `.wait(until:)` or `.run(Mode)`. The engine asks it on its tick (see Scheduled runs).
 
 | Trigger | Due |
 |---|---|
@@ -162,23 +172,77 @@ A due run that is not quiet asks again in 5 minutes (`Settings.recheck`, never u
 
 A path counts by where it really is. Symlinks are resolved first. `DiskMeter` measures folders without following symlinks or leaving the volume, until a deadline.
 
-### Cleaning
+### Scheduled runs
 
-`HostEngine.cleanUp` scans again and removes only the named items that are safe right now. `LeftoverCleaner`:
+`HostEngine.housekeepIfDue()` (`Sources/MCHost/Housekeeping/HostEngine+Housekeeping.swift`) is called on every engine tick. It never waits for a run.
 
-- removes a worktree through git: `git worktree remove`, which refuses a dirty one, then `git branch -d`, which refuses an unmerged one. It never uses the forcing forms;
-- moves a folder to the Trash.
+- It reads the stored sessions. When the store cannot be read, nothing happens on that tick.
+- It tells the schedule how many sessions ended since the last tick, by comparing the sets of session ids (`sessionsChanged`). A session that ends while another starts still counts.
+- It asks the schedule when the schedule said to (`.wait(until:)`), but at least once a minute, because free space is only seen by asking (`HostEngine.nextCheck`); and on the tick that saw a session end. A time that is not ahead reads as a minute from now, so the tick never asks on every pass. The `Conditions` come from the stored sessions (any `working`), `LoadProbe` (`Sources/MCHost/Housekeeping/LoadProbe.swift`: 1-minute load per core, thermal state; an unknown load reads as busy) and `DiskMeter.volume`.
+- On `.run` it starts the run as a task of its own (`HousekeepingState.running`) at `.utility` priority (`.background` for that mode), and returns. While that run goes on, the schedule answers "wait", so no second run starts. `configureHousekeeping` keeps the schedule of a run in progress.
+- The run scans. With `HousekeepingConfig.cleansAutomatically` on it then removes every item whose class is automatic. With it off it only scans. It is off unless the user turns it on in Settings.
+- The run ends with `finished(at:)`.
+- A run that removed something scans again and broadcasts one `housekeepingResult`. A run that removed nothing broadcasts none, and does not replace `HousekeepingReport.lastCleanup`.
 
-`HousekeepingResult` lists what was `cleaned`, what `failed`, and `freedBytes`.
+### Removal
 
-### Automatic cleaning
+`HostEngine.cleanUp` serves both a client's `cleanUpLeftovers` (the named items) and a scheduled run. It scans, then hands each chosen item to `LeftoverCleaner` (`Sources/MCHost/Housekeeping/LeftoverCleaner.swift`).
 
-`HousekeepingConfig.cleansAutomatically` is off unless the user turns it on in Settings. With it on, the daily scan removes the items marked `isAutomatic`, which today are:
+**What is chosen** (`HostEngine.inOrder`). An item that lies inside another chosen item is dropped: git takes a worktree whole, and deleting a build folder in it first would change the worktree's date and make it fail its own check. Its size is counted once, in the item that holds it. Items go in this order: Trash, permanent, git.
 
-- a build folder of a checkout quiet for a week (`buildFolder`);
-- a scratchpad a week old of a folder the host knows (`scratchpad`).
+**The log comes first.** Before anything is removed, the engine proves that `CleanupLog` can be written (an append of nothing). If it cannot, nothing is removed: a scheduled run has only scanned, and a click gets each item back with "the cleanup log cannot be written". Each removal is appended to the log as it completes. If an append fails, that removal is the last of the run, and the host's log names it: its class, its outcome, a short hash of its path (`HousekeepingWire.pathHash`) and the path. The host's log keeps paths readable (see [resilience.md](resilience.md#logging)).
 
-A worktree is automatic only as `appWorktree`, which needs the engine to name the app's worktrees (see Classes). A result that cleaned something is broadcast as `housekeepingResult`.
+**Classified again.** `LeftoverCleaner.remove` trusts nothing from the scan. For each item, at its turn:
+
+1. It asks the engine for a scanner over the facts as they are now (`HostEngine.currentScanner`).
+2. `LeftoverScanner.current(_:)` classifies that one item again from disk and git, looking only at that path. Its project must be one the host scans; a worktree must be in git's list; a build folder must be at the top of the project's checkout or of one of its worktrees; a scratchpad must be `<scratch root>/<project>/<session>`.
+3. The item is removed only when its class is the same as in the scan and is not `never`, and when what is at its path has the device and inode the scan saw (`Leftover.identity`, from `SafeRemover.identity(of:)`, `lstat`; a link has none).
+
+A session that started between the scan and the removal therefore keeps its checkout, its project's build folder and its scratchpads. When the store cannot be read at that moment, the item is left.
+
+**By class** (`LeftoverCleaner.method`):
+
+| `CleanupClass.removal` | How |
+|---|---|
+| `git` | `git worktree remove` with `LeftoverScanner.cleanOptions`, then `git branch -d`, through `GitRunner` (so with `GitHardening`'s options); never the forcing forms. A refusal leaves the worktree and is reported. `WorktreeRegistry` then forgets the record of the worktree that was removed |
+| `trash` | the identity is checked once more, then `FileManager.trashItem(at:resultingItemURL:)`; the resulting URL is kept as the record's `trashPath` |
+| `permanent` | `SafeRemover.removeTree`, inside the class's root (`LeftoverCleaner.root`): the app's `worktrees` folder for `appBuildFolder`, the kind's own folder for `appCache`. A folder anywhere else is refused, even if a classifier wrongly called it the app's |
+
+A `needsReview` item, which only a click removes, goes through git when it is a worktree and to the Trash otherwise.
+
+**`SafeRemover`** (`Sources/MCHost/Housekeeping/SafeRemover.swift`) is the only code that deletes a folder for good. `removeTree(at:expected:inside:)`:
+
+- refuses (`outside`) a path that is not absolute and plain (no `.`, `..` or empty component), or not strictly inside the real path of its root;
+- opens the folder with `O_DIRECTORY | O_NOFOLLOW` and refuses (`changed`) when it is now a link, a file or gone, when its device and inode are not the ones classified, or when its real path (`F_GETPATH`) is not the path classified, which also covers a parent swapped for a link;
+- removes what is in it relative to open descriptors (`openat` with `O_NOFOLLOW`, `unlinkat`), so a name swapped during the walk leads nowhere else. It does not use `fts`, which walks by path;
+- unlinks a link and never follows it; a hard-linked file loses only the name inside the tree;
+- does not enter a folder on another device (a volume mounted inside): the walk stops with `EXDEV`;
+- gives the user's own rights back to a folder in the tree that the user owns but may not read or change, as a read-only module cache needs. It does so on the open descriptor (`fchmod`), after the device check. Only a folder that cannot be opened at all is opened up by name first (`fchmodat` with `AT_SYMLINK_NOFOLLOW`), and only when it is on the tree's device. A folder outside the tree is never changed;
+- goes at most 64 folders deep. One descriptor is open per level, and a process may hold 256 by default;
+- stops at the first thing it cannot remove. What it removed before stays removed, and the failure is reported.
+
+**The log.** `CleanupLog` (`Sources/MCHost/Housekeeping/CleanupLog.swift`) holds every removal, by a click or automatic, as a `CleanupRecord`: `id`, `at`, `path`, `bytes`, `cleanupClass`, `outcome` (`trashed`, `deleted`, `removedByGit`, later `restored`), `trashPath`, `note`, `automatic`. The note is the item's note; for an app worktree it starts with "files git ignores in it are deleted with it" and names the branch that holds its commits.
+
+- File: `cleanup-log.json` in the host folder, mode 600, written atomically, and only into a private folder of the user's (`HostPaths.secureDirectory`).
+- Limits: 200 records, 30 days. Expired records are dropped when read and leave the file at the next write.
+- Text limits: 1 024 bytes for a path, 400 for a note, 64 for a class. Longer text is cut when the record is written; the record is kept. A Trash path over the limit is left out, because a cut one would name something else.
+- The file is opened with `O_NOFOLLOW` and read only when it is the user's own regular file of at most 4 MiB, which a full log of the longest records fits. A file that cannot be read reads as empty, and the host's log says so. A damaged file is moved to `cleanup-log.json.damaged` before the next write; a link, a folder or someone else's file there is never written over (the write fails).
+- A stored record whose path is not absolute, or whose text is over the limits, is not read back.
+
+A failure to remove is not a record: it is in `HousekeepingResult.failed` and in the host's log.
+
+### What clients receive
+
+- `HousekeepingReport.recentCleanups`: the newest 50 records of the log. `needsReviewBytes`: the size of every `needsReview` item found, listed or not. Both are absent from older hosts and read as empty and 0.
+- `HousekeepingResult.trashedBytes`: the part of `freedBytes` that went to the Trash, which frees nothing until the Trash is emptied. 0 from older hosts.
+- `HousekeepingResult.cleanedCount` and `failedCount`: how many items were removed and left. `cleaned` and `failed` list at most 100 each. From an older host the counts are the lists' lengths; a count is never read as less than its list.
+- `CleanupRecord.Outcome` reads an outcome it does not know as `unknown`.
+
+**Always one wire line.** A folder name can be long and made of characters JSON writes as six bytes each. `HousekeepingWire` (`Sources/MCHost/Housekeeping/HousekeepingWire.swift`) keeps what is sent under the 1 MiB line (`LineCodec.maxLineBytes`):
+
+- an item whose path is over 1 024 bytes is sent with a cut path (`HousekeepingWire.cutPath`): `…<12 hex digits of the SHA-256 of the whole path> <the start of the path>…`. It starts with "…", so it equals no real path, and two long paths that start alike differ by the hash. Its `id` is built from it, so it names no leftover and a click cannot pick it. It is sent as not safe; `isAutomatic` stays what it is, and the note says "its path is too long to pick here; an automatic run may still remove it" or, when it is not automatic, "its path is too long to act on from here". The host's own runs use the whole path;
+- a result's cleaned paths are cut to 256 bytes and its "path: why not" lines to 384;
+- the host measures the report's wire line, encoded as the wire encodes it (`LineCodec`, envelope included), and cuts it down until it is at most 512 KiB: first the log's records, then the items, halved each time. A report that lost anything has `isComplete` false.
 
 ### The supervisor's view
 
@@ -192,6 +256,8 @@ Projects come from the configured sources (`HostConfig.projectRoots`, `projectSo
 - `ProjectSourceGuard` (`Sources/MCHost/Sessions/ProjectSourceGuard.swift`) checks every change to the sources.
 - `HostEngine+ProjectSources.swift` serves `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` and `removeProjectSource`. A change is written into `config.json`, read fresh so nothing else in it is lost, and announced to every client as `projectSources` and `projects`.
 - From a laptop, adding or removing a source needs a presence proof.
+- The client removes a source with Undo (`Sources/MCUI/Model/Project/AppModel+ProjectSources.swift`, `AppModel+Undo.swift`). After Touch ID, the source is hidden (`ProjectSourcesModel.hiddenPaths`) and the message is held by an Undo toast. It is sent when the toast goes: its model-owned deadline (8 s, paused while hovered, 30 s at most), closing it, another toast, or closing the window that shows it (`flushHeldAction(toastId:)`). Quitting: `AppDelegate.applicationShouldTerminate` (`Sources/Octopod/OctopodApp.swift`) answers `.terminateLater` and runs `AppShell.prepareToQuit`, which commits the held action and then `AppCoordinator.settle` waits, at most 2 s (`AppShell.quitFlushLimit`), until every queued message is written to the connection and the host has answered the removal (`AppModel.awaitsHostAnswer`: `ProjectSourcesModel.removalsInFlight` and `ProjectPageStore.dismissing` are empty). Only then does the app reach `willTerminate`, where `prepareForTermination` stops the host and the ssh master. A removal the host has not answered after 2 s may or may not have been applied. The wait ends at once when the coordinator is stopped (`unsent` is reset) or the model is not connected, since nothing can be written or answered then. Undo sends nothing. ⌘Z is the toast's Undo through one local key monitor (`Sources/MCUI/App/UndoKeyMonitor.swift`, installed by `AppShell` through `AppEnvironment.installUndoKey`, and removed through `removeUndoKey` in `prepareForTermination`; the default environment installs nothing). It decides when the key is pressed (`AppModel.shouldHandleUndoKey`): ⌘Z with no other modifier, matched by the Z key position (`kVK_ANSI_Z`) or by the character, so non-Latin layouts and Caps Lock work; a toast with Undo; no tracked field; not the New session panel; and the key window's first responder is not an `NSText`, not a text input client with marked text (an input method composing, e.g. in the live terminal), and not inside a `WKWebView` (`responderTakesText`). Any other ⌘Z passes on untouched to the field or the Edit menu. If the connection is gone after Touch ID or when the toast goes, or the write throws (`AppModel.sendFailed`), the source comes back with the offline message. A host `error` while a removal is in flight (`removalsInFlight`) puts the source back with the error, which still shows as a toast; a `projectSources` list without the source clears it from both sets (a list that still has it, sent for another reason, does not).
+- Settings › Housekeeping says what each removal does: build folders and scratchpads go to the Trash (`LeftoverCleaner.moveToTrash`), worktrees are removed through git.
 
 ### Project logos
 

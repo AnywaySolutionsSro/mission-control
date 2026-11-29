@@ -153,7 +153,7 @@ enum ClaudeOutbound: Sendable, Equatable {
 
     /// A suggestion that stays in this session and does not switch it into bypass: bypass is a
     /// mode the user picks (with a presence proof from a laptop), never an approval's side effect.
-    private static func isEchoable(_ suggestion: JSONValue) -> Bool {
+    static func isEchoable(_ suggestion: JSONValue) -> Bool {
         suggestion["destination"] == .string("session")
             && !(suggestion["type"] == .string("setMode") && suggestion["mode"] == .string("bypassPermissions"))
     }

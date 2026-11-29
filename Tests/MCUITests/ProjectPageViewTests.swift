@@ -43,6 +43,8 @@ struct ProjectPageActionTests {
         card.discuss()
         #expect(page.discussingIdeaId == page.ideas[0].id)
         card.dismiss()
+        #expect(sent.all.isEmpty) // held back while its Undo toast shows
+        model.dismissToast()
         #expect(sent.all == [.dismissIdea(id: Fixtures.id(101), reason: nil)])
     }
 
@@ -63,8 +65,9 @@ struct ProjectPageActionTests {
         #expect(IdeaCard.statusChip(.dismissed) == nil)
         #expect(IdeaCard.statusChip(.accepted)?.text == "Accepted")
         #expect(IdeaCard.statusChip(.discussing)?.tone == .accent)
-        #expect(IdeaCard.statusChip(.snoozed)?.text == "Snoozed")
+        #expect(IdeaCard.statusChip(.snoozed) == nil)
         #expect(BudgetPill.tone(.success) == .success)
+        #expect(BudgetPill.tone(.warning) == .signal)
         #expect(BudgetPill.tone(.neutral) == .neutral)
         #expect(BudgetPill.tone(.danger) == .danger)
 

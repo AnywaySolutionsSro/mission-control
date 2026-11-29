@@ -224,7 +224,7 @@ private func lines(_ range: Range<Int>, prefix: String = "m") -> String {
     /// default keeps messages at 64 KiB. An item above that is kept and travels alone.
     @Test func anItemLargerThanAMessageTravelsAlone() async throws {
         #expect(TimelineService.Settings().maxMessageBytes == 32 * 1_024)
-        #expect(TimelineService.Settings().maxItemBytes == 256 * 1_024)
+        #expect(TimelineService.Settings().maxItemBytes == 768 * 1_024)
         var settings = TimelineService.Settings()
         settings.maxMessageBytes = 200
         settings.maxItemBytes = 400_000

@@ -67,6 +67,8 @@ public final class AppCoordinator {
     private let outbox: AsyncStream<ClientMessage>
     private let outboxSink: AsyncStream<ClientMessage>.Continuation
     private var connection: HostConnection?
+    /// Messages queued and not yet written (or failed).
+    private(set) var unsent = 0
     private var started = false
     private var stopped = false
 
@@ -110,8 +112,7 @@ public final class AppCoordinator {
         await cache?.restore(into: model)
         let connection = makeConnection(role)
         self.connection = connection
-        let sink = outboxSink
-        model.onSend = { sink.yield($0) }
+        model.onSend = { [weak self] in self?.enqueue($0) }
         await connection.start()
         await withDiscardingTaskGroup { group in
             group.addTask { await self.notifications.activate() }
@@ -156,6 +157,8 @@ public final class AppCoordinator {
     /// Ends the connection and the host; `start()` then returns.
     public func stop() async {
         stopped = true
+        // Nothing queued is written any more: nothing to wait for.
+        unsent = 0
         outboxSink.finish()
         await connection?.stop()
         host?.stop()
@@ -168,11 +171,8 @@ public final class AppCoordinator {
             if wasConnected, state != .connected {
                 await cache?.save(model)
             }
-            // Each connection asks for the agents (New session, Settings → Agents) and the
-            // projects (the sidebar lists them all, each with its logo).
             if state == .connected {
-                outboxSink.yield(.listAgents)
-                outboxSink.yield(.listProjects)
+                AppModel.connectRequests.forEach { enqueue($0) }
             }
         }
     }
@@ -203,7 +203,32 @@ public final class AppCoordinator {
                 try await connection.send(message)
             } catch {
                 model.showToast(.error, Self.notConnectedMessage)
+                model.sendFailed(message)
             }
+            unsent = max(0, unsent - 1)
         }
+    }
+
+    func enqueue(_ message: ClientMessage) {
+        unsent += 1
+        outboxSink.yield(message)
+    }
+
+    /// Waits, at most `limit`, until every message queued so far was written to the
+    /// connection (or failed) and the host has answered every removal sent from an Undo
+    /// toast (`AppModel.awaitsHostAnswer`). True when nothing is left to wait for. Stopping
+    /// or losing the connection ends the wait. Quitting uses it before the connection is torn down.
+    public func settle(within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while !isSettled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return isSettled
+    }
+
+    /// Nothing left to wait for: stopped, not connected (no write or answer can come), or
+    /// everything written and answered.
+    private var isSettled: Bool {
+        stopped || model.connection != .connected || (unsent == 0 && !model.awaitsHostAnswer)
     }
 }

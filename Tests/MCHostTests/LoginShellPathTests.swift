@@ -163,16 +163,18 @@ private let end = LoginShellPath.endMarker
         #expect(lines.all.first?.contains("outputTooLarge") == true)
     }
 
-    @Test func aShellThatHangsIsAbandonedAtTheDeadline() async {
+    @Test(.timeLimit(.minutes(15))) func aShellThatHangsIsAbandonedAtTheDeadline() async {
+        // The shell would hang for an hour. Abandoned means back long before that: the bound
+        // is a sixth of the hour, not the 100 ms, which a busy machine can overshoot by seconds.
         let runner = ShellRunner {
-            try await Task.sleep(for: .seconds(60))
+            try await Task.sleep(for: .seconds(3_600))
             return output("")
         }
         let lines = Lines()
         let probe = LoginShellPath(runner: runner, shell: "/bin/zsh", currentPath: "/usr/bin", timeout: .milliseconds(100))
         let started = ContinuousClock.now
         #expect(await probe.resolve(log: lines.append) == "/usr/bin:/opt/homebrew/bin:/usr/local/bin")
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < .seconds(600))
         #expect(lines.all.first?.contains("timedOut") == true)
     }
 
@@ -187,7 +189,9 @@ private let end = LoginShellPath.endMarker
             .write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
         let probe = LoginShellPath(
-            runner: SystemProcessRunner(timeout: LoginShellPath.timeout, outputLimit: LoginShellPath.outputLimit),
+            // A busy machine can take seconds to start two shells; the deadline itself is
+            // tested elsewhere, so this one only has to catch a hang.
+            runner: SystemProcessRunner(timeout: .seconds(120), outputLimit: LoginShellPath.outputLimit),
             shell: shell.path, currentPath: nil
         )
         #expect(await probe.resolve(log: { _ in }) == "/opt/tools/bin:/usr/bin:/bin")

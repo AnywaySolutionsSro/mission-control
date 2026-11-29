@@ -258,7 +258,7 @@ are kept small where that needs no protocol change.
 
 | What | Line size | Who decides |
 |---|---|---|
-| `timeline` messages | 32 KiB (`TimelineService.Settings.maxMessageBytes`; an item larger than that travels alone, up to `maxItemBytes`, 256 KiB) | host |
+| `timeline` messages | 32 KiB (`TimelineService.Settings.maxMessageBytes`; an item larger than that travels alone, up to `maxItemBytes`, 768 KiB) | host |
 | `fileChunk` | 32 KiB of text (`ReviewLimits.chunkBytes`) | host |
 | Download and upload chunks | 16 KiB at first, doubling to 512 KiB while a chunk takes under 250 ms (`ChunkPacer`); a 100 KB/s link settles near 25 KB | client |
 | `fileDiff` | up to 512 KiB, one line | host; **exception** |
@@ -272,9 +272,13 @@ are kept small where that needs no protocol change.
 - **Logos** are asked for 4 at a time (`ProjectLogos.batch` in
   `Sources/MCUI/Model/Project/ProjectLogos.swift`), never more: each answer lets the next
   one go. A logo that does not check out, or the host's "the project has no logo: <path>" (an
-  older host names no path; it is then taken for the oldest fetch out), frees its place too and is asked for again only after the next
-  project list. On the host logos go through the bulk lane.
+  older host names no path; it is then taken for the oldest fetch out), frees its place too
+  and is asked for again only after the next project list. So do "unknown project" and
+  "too many requests", which name nothing: they free the oldest place and are still shown.
+  On the host logos go through the bulk lane.
 - **Known exceptions.** A card behind a 512 KiB diff waits about 1.8 s on the degraded link.
+  A single timeline item may be as large as 768 KiB (a long streamed message) and then
+  travels as one line, which costs a card behind it more still.
   A logo is one line: a PNG of up to 400 KiB (`ProjectLogoLimits.maxPNGBytes`), which is 533 KiB as base64: behind the
   largest one a card waits about 5.6 s, behind a 200 KB one about 2.3 s (see Measured). Paging `fileDiff` and chunking logos
   need protocol changes; they are assigned to task N2 (Remote efficiency) of
@@ -301,10 +305,10 @@ with 5 MB queued. "Card" is an event; "confirm" is an interactive reply and meas
 
 | Stall per loss, compression | Card behind timeline history (32 KiB) | Card behind a download (20 KB chunks) |
 |---|---|---|
-| 150 ms, 3× | 172 ms | 298 ms |
-| **225 ms, 3× (asserted: card ≤ 500 ms, confirm ≤ 600 ms)** | **244 ms** | **360 ms** |
+| 150 ms, 3× | 172 ms | 299 ms |
+| **225 ms, 3× (asserted: card ≤ 500 ms, confirm ≤ 600 ms)** | **244 ms** | **370 ms** |
 | 300 ms, 3× | 289 ms | 399 ms |
-| 225 ms, 2× | 335 ms | 356 ms |
+| 225 ms, 2× | 335 ms | 363 ms |
 | 300 ms, 2× | 417 ms | 400 ms |
 
 Every row is asserted to stay within the 500 ms budget of spec §8a.1.

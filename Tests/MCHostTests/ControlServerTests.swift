@@ -10,9 +10,11 @@ private func withServers(
     firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout,
     limits: ControlServer.Limits = ControlServer.Limits(),
     relay: RelayPeerCheck = .nobody,
+    manyProjects: Bool = false,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
-    let harness = try EngineHarness(gracePeriod: gracePeriod)
+    let harness = try EngineHarness(gracePeriod: gracePeriod, alsoProjects: manyProjects ? manyProjectNames : [])
+    if manyProjects { try addManyProjects(harness) }
     let control = try ControlServer(
         engine: harness.engine, path: harness.paths.controlSocket.path, relay: relay, limits: limits)
     let hooks = try HookIntake(
@@ -62,12 +64,14 @@ private func rawLine(from connection: LineConnection, timeout: Duration = .secon
     }
 }
 
-/// Enough projects that one `projects` reply is far larger than a socket's buffers.
+/// Enough projects that one `projects` reply is far larger than a socket's buffers and a
+/// client's window (about 100 KB).
+private let manyProjectNames = (0..<900).map { "project-with-a-long-name-\($0)" }
+
 private func addManyProjects(_ h: EngineHarness) throws {
     let projects = URL(fileURLWithPath: h.projectPath).deletingLastPathComponent()
-    for index in 0..<1_500 {
-        let git = projects.appendingPathComponent("project-with-a-long-name-\(index)/.git")
-        try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+    for name in manyProjectNames {
+        try FileManager.default.createDirectory(at: projects.appendingPathComponent(name + "/.git"), withIntermediateDirectories: true)
     }
 }
 
@@ -173,8 +177,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     /// sent behind large replies was not even read until the client had taken them all.
     /// Now it is read at once and its pong overtakes the replies still queued.
     @Test func aPingIsAnsweredAheadOfLargeRepliesTheClientHasNotRead() async throws {
-        try await withServers { h in
-            try addManyProjects(h)
+        try await withServers(manyProjects: true) { h in
             let client = try await connectControl(h, hello: false)
             for _ in 1...3 { try await send(ClientMessage.listProjects, on: client) }
             try await Task.sleep(for: .milliseconds(300))
@@ -202,8 +205,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     /// And when the client leaves, everything it held is released, although slow requests
     /// were still waiting to send.
     @Test func aFullWindowAndPipelinedRequestsNeverStopTheReadLoop() async throws {
-        try await withServers { h in
-            try addManyProjects(h)
+        try await withServers(manyProjects: true) { h in
             let client = try await connectControl(h, hello: false)
             var received: Int64 = 0
             // Reads one message and counts its bytes, as a client's `Pinger` does.
@@ -258,8 +260,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     /// finds no room is answered with an error; the link stays, the read loop never waits,
     /// and later requests are served.
     @Test func aRequestThatFindsItsLaneFullIsRefusedAndTheLinkStays() async throws {
-        try await withServers(limits: limits { $0.requestsPerLane = 2 }) { h in
-            try addManyProjects(h)
+        try await withServers(limits: limits { $0.requestsPerLane = 2 }, manyProjects: true) { h in
             let client = try await connectControl(h)
             try await send(ClientMessage.ping(nonce: LinkAck.nonce(received: 0, sequence: 1)), on: client)
             for _ in 1...10 { try await send(ClientMessage.listProjects, on: client) }
@@ -303,8 +304,7 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
     /// The same laptop seen from the write side: it stops taking bytes without closing.
     /// A write that makes no progress for the limit ends the connection.
     @Test func aLaptopThatStopsReadingIsDropped() async throws {
-        try await withServers(limits: limits { $0.stalledWrite = .milliseconds(200) }, relay: .thisProcess) { h in
-            try addManyProjects(h)
+        try await withServers(limits: limits { $0.stalledWrite = .milliseconds(200) }, relay: .thisProcess, manyProjects: true) { h in
             let client = try await connectLaptop(h)
             #expect(await eventually { await h.engine.remoteClientCount == 1 })
             for _ in 1...3 { try await send(ClientMessage.listProjects, on: client) }
@@ -443,13 +443,26 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         #expect(HookIntake.defaultFirstLineTimeout == .seconds(5))
     }
 
-    /// M3: a hook connection must send its envelope promptly or it is closed.
+    /// M3: a hook connection must send its envelope promptly or it is closed. "Promptly" is
+    /// the intake's own first-line timeout, shown by order instead of by a stopwatch: a
+    /// silent connection made earlier, to an intake that waits an hour, is still served
+    /// after the one to the 200 ms intake was closed.
     @Test func aSilentHookConnectionIsClosed() async throws {
         try await withServers(firstLineTimeout: .milliseconds(200)) { h in
-            let hook = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
-            let started = ContinuousClock.now
-            #expect(try await readMessage(HookReply.self, from: hook, timeout: .seconds(5)) == nil)
-            #expect(ContinuousClock.now - started < .seconds(3))
+            try h.addSession()
+            let patientPath = h.paths.hookSocket.deletingLastPathComponent().appendingPathComponent("patient.sock").path
+            let patient = try HookIntake(engine: h.engine, path: patientPath, firstLineTimeout: .seconds(3_600))
+            try patient.start()
+            defer { patient.stop() }
+            let waiting = try await UnixSocketClient.connect(path: patientPath)
+            let silent = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
+            // End of stream: the host closed it. (This side giving up would throw instead.)
+            #expect(try await readMessage(HookReply.self, from: silent) == nil)
+            // The patient intake's connection is older and just as silent, and still open.
+            #expect(try h.session()?.status == .working)
+            try await send(h.event(.stop), on: waiting)
+            #expect(try await readMessage(HookReply.self, from: waiting) == nil)
+            #expect(try h.session()?.status == .idle)
         }
     }
 

@@ -148,8 +148,11 @@ struct PortsModelTests {
     }
 
     @Test func aPortIsOpeningUntilItsForwardWorks() async throws {
+        // The forward never becomes ready, and is not given up on while the test looks: with
+        // the default few seconds, a busy run reported "didn't start in time" first.
         let forwarder = PortForwarder(
-            host: PortFixtures.studio, launcher: InertForwardLauncher(), probe: OpenLoopback(accepting: false))
+            host: PortFixtures.studio, launcher: InertForwardLauncher(), probe: OpenLoopback(accepting: false),
+            readyTimeout: .seconds(3_600))
         let model = makeModel(forwarder: forwarder)
         let opening = Task { await model.ports.open(PortFixtures.astro) }
         #expect(await eventually { model.ports.status(of: PortFixtures.astro) == .opening })

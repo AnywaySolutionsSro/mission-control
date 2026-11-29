@@ -137,6 +137,57 @@ struct KeyboardTests {
         #expect(!model.isComposingSession)
     }
 
+    /// ⌘ shortcuts are the window's, whatever text field has focus: typing in the composer,
+    /// the search field or a reply never swallows ⌘N, ⌘F or ⌘0…4.
+    @Test func commandShortcutsWorkWhileATextFieldHasFocus() {
+        let model = makeModel()
+        model.setEditing(.search, true)
+        model.setEditing(.threadMessage, true)
+        #expect(press(model, "2", .command))
+        #expect(model.selection.area == .sessions)
+        #expect(press(model, "f", .command))
+        #expect(press(model, "n", .command))
+        #expect(model.isComposingSession)
+        // Plain keys still belong to the field.
+        model.cancelNewSession()
+        model.setEditing(.search, true)
+        #expect(!press(model, "j"))
+        let focusRequests = model.searchFocusToken
+        #expect(!model.perform(.focusSearch))
+        #expect(model.searchFocusToken == focusRequests)
+        // The menu's New Session is a ⌘ chord too.
+        #expect(model.perform(.newSession, isCommandChord: true))
+        #expect(model.isComposingSession)
+    }
+
+    /// A ⌘ chord widens only the window's shortcuts: no caller can approve, deny or reply
+    /// while a field or a reply is open by claiming a command chord.
+    @Test(arguments: [KeyIntent.approve, .deny, .reply])
+    func aCommandChordNeverDecidesWhileTyping(intent: KeyIntent) {
+        let sent = SentMessages()
+        let model = makeModel()
+        model.onSend = { sent.record($0) }
+        model.setEditing(.search, true)
+        #expect(!model.perform(intent, isCommandChord: true))
+        model.setEditing(.search, false)
+        model.beginReply()
+        #expect(!model.perform(intent, isCommandChord: true))
+        #expect(!sent.all.contains { if case .decide = $0 { true } else { false } })
+    }
+
+    /// No ⌘ or ⌘⇧ key maps to a decision at all.
+    @Test func noCommandKeyIsADecision() {
+        let decisions: [KeyIntent] = [.approve, .deny, .reply]
+        for code in UInt8(32)...UInt8(126) {
+            let key = Character(UnicodeScalar(code))
+            for modifiers in [EventModifiers.command, [.command, .shift]] {
+                if let intent = KeyMap.intent(for: KeyInput(key: key, modifiers: modifiers)) {
+                    #expect(!decisions.contains(intent))
+                }
+            }
+        }
+    }
+
     @Test func slashFocusesSearchAndEscapeClearsIt() {
         let model = makeModel()
         #expect(press(model, "/"))

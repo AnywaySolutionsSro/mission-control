@@ -56,6 +56,10 @@ public struct AppEnvironment {
     public var workspaceEvents: NotificationCenter
     /// Reports keys and clicks in the app, for the lock's idle countdown.
     public var observeActivity: @MainActor (@escaping @MainActor () -> Void) -> Void
+    /// Installs the Undo toast's ⌘Z monitor for the model (`UndoKeyMonitor`); its token
+    /// goes to `removeUndoKey` when the app quits. The default installs nothing.
+    public var installUndoKey: @MainActor (AppModel) -> Any?
+    public var removeUndoKey: @MainActor (Any) -> Void
     /// The app's SSH key setup; nil leaves it out (tests that do not exercise it).
     public var access: AccessEnvironment?
 
@@ -87,8 +91,12 @@ public struct AppEnvironment {
         authenticator: any DeviceAuthenticating = LocalDeviceAuthenticator(),
         workspaceEvents: NotificationCenter = NotificationCenter(),
         observeActivity: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
+        installUndoKey: @escaping @MainActor (AppModel) -> Any? = { _ in nil },
+        removeUndoKey: @escaping @MainActor (Any) -> Void = { _ in },
         access: AccessEnvironment? = nil
     ) {
+        self.installUndoKey = installUndoKey
+        self.removeUndoKey = removeUndoKey
         self.relaunchAgent = relaunchAgent
         self.sshControlDirectory = sshControlDirectory
         self.sweepOrphanedForwards = sweepOrphanedForwards
@@ -152,6 +160,8 @@ public struct AppEnvironment {
             offlineCache: .standard(),
             workspaceEvents: NSWorkspace.shared.notificationCenter,
             observeActivity: { ActivityMonitor.install($0) },
+            installUndoKey: { UndoKeyMonitor.install(for: $0) },
+            removeUndoKey: { NSEvent.removeMonitor($0) },
             access: .live()
         )
     }
@@ -270,6 +280,8 @@ public final class AppShell {
     /// The previous role's stop, which the next role waits for (it frees the sockets).
     @ObservationIgnored private var pendingStop: Task<Void, Never>?
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
+    /// The Undo toast's ⌘Z (`UndoKeyMonitor`), removed when the app quits.
+    @ObservationIgnored private(set) var undoKeyMonitor: Any?
     /// Set by a scene view that can open the main window.
     @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
     /// The self-updater, or nil when updates are off.
@@ -320,6 +332,7 @@ public final class AppShell {
         settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
         model.attention.use(store: store.preferences.attentionMarks)
         model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
+        undoKeyMonitor = environment.installUndoKey(model)
         // Posted on the main thread just before the app exits; the block runs synchronously.
         terminationObserver = environment.appEvents.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
@@ -409,9 +422,24 @@ public final class AppShell {
         return role
     }
 
+    /// Quitting, while the app waits (`applicationShouldTerminate` answers `.terminateLater`):
+    /// what an Undo toast holds back is committed, then up to `limit` passes until it is
+    /// written and the host has answered it (`AppCoordinator.settle`). Only then does the
+    /// app go on to `willTerminate`, which closes the connection.
+    public func prepareToQuit(within limit: Duration = AppShell.quitFlushLimit) async {
+        model.flushHeldAction()
+        _ = await coordinator?.settle(within: limit)
+    }
+
+    public static let quitFlushLimit: Duration = .seconds(2)
+
     /// Quitting: the host's sockets are removed before the app exits (synchronously, as
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
+        if let token = undoKeyMonitor {
+            environment.removeUndoKey(token)
+        }
+        undoKeyMonitor = nil
         coordinator?.stopHost()
         // Forwards first, each on a connection of its own; then the masters.
         model.ports.stopAll()

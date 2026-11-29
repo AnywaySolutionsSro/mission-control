@@ -3,7 +3,7 @@
 Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, and lets the user answer their permission requests from the app, on the Studio itself or from a laptop.
 
 - One Swift package, `Package.swift`, Swift 6 language mode, macOS 26.
-- One app, `Octopod`, and two helper executables, `mc-hook` and `mc-relay`.
+- One app, `Octopod`, and three helper executables: `mc-hook`, `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); nothing starts it yet).
 - No server and no TCP listener. Everything goes through Unix sockets in one private folder, and through ssh.
 
 [targets.md](targets.md) lists every target. The user's view is in the manual: [../manual/README.md](../manual/README.md).
@@ -65,6 +65,8 @@ Both sockets are Unix sockets with mode 0600. `UnixSocketServer` (`Sources/MCSoc
 - `AppCoordinator` (`Sources/MCUI/App/AppCoordinator.swift`) owns the connection. `Endpoint` is either the local socket or the Studio through ssh. The protocol is the same either way.
 - `AppModel` (`Sources/MCUI/Model/AppModel.swift` and its extensions) holds what the window shows. It applies `ServerMessage`s and sends `ClientMessage`s.
 - Views are in `Sources/MCUI/Views/`. They format what the model holds.
+
+The menu bar extra's label is `MenuBarLabel` (`Sources/MCUI/App/AppScenes.swift`): the octopus mark as a template image, `BrandMark.menuBarImage`, made once by `BrandMark.templateImage()` (`Sources/MCUI/Theme/BrandMark+Template.swift`), followed by `AppModel.waitingCount` when it is above zero. A `MenuBarExtra` label renders images and text, not SwiftUI shapes, so the image is drawn from `BrandMark`'s own paths into a 16-point `NSImage` with `isTemplate` set. macOS then tints it for light and dark menu bars and for the highlighted item. The drawing handler is `@Sendable`, because AppKit may draw the image off the main thread.
 
 All text from the host is sanitised when the model takes it in (`TextSanitizer`), with the display limits in `AppModel.Limits`.
 

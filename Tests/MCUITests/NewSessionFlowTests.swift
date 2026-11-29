@@ -76,7 +76,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .project)
     }
 
-    @Test func returnWalksProjectPermissionsPromptAndStarts() {
+    @Test func returnWalksProjectPermissionsNamePromptAndStarts() {
         let model = makeModel()
         model.beginNewSession()
         press(model, Self.down)
@@ -85,6 +85,9 @@ struct NewSessionFlowTests {
         #expect(press(model, Self.right))
         #expect(model.newSessionPermissionMode == .acceptEdits)
         #expect(press(model, Self.enter))
+        #expect(model.newSessionStep == .name)
+        // Return in the (empty) Name step moves on; it never starts the session.
+        model.confirmNewSessionStep()
         #expect(model.newSessionStep == .prompt)
         model.newSessionPrompt = "Fix the flaky test"
         #expect(press(model, Self.enter))
@@ -155,7 +158,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .permissions)
         #expect(press(model, "2"))
         #expect(model.newSessionPermissionMode == .acceptEdits)
-        #expect(model.newSessionStep == .prompt)
+        #expect(model.newSessionStep == .name)
     }
 
     @Test(arguments: [(Character("1"), PermissionMode.rules), ("2", .acceptEdits), ("3", .bypass)])
@@ -222,10 +225,16 @@ struct NewSessionFlowTests {
     }
 
     @Test func thePromptCheckMatchesTheHost() {
-        #expect(NewSessionPrompt.problem("") == nil)
-        #expect(NewSessionPrompt.problem("Fix the build") == nil)
-        #expect(NewSessionPrompt.problem("fix\tit") == nil)
-        #expect(NewSessionPrompt.problem("—dash is fine") == nil)
+        #expect(NewSessionPrompt.problem("", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("Fix the build", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("fix\tit", agent: .claude) == nil)
+        #expect(NewSessionPrompt.problem("—dash is fine", agent: .claude) == nil)
+    }
+
+    @Test func thePromptCheckNamesTheChosenAgent() {
+        #expect(NewSessionPrompt.problem("purge", agent: .codex) == "Write at least two words: Codex reads a single word as a command.")
+        #expect(NewSessionPrompt.problem("-p go", agent: .codex) == "A prompt can’t start with “-”: Codex would read it as an option.")
+        #expect(NewSessionPrompt.problem("purge", agent: .unknown) == "Write at least two words: The agent reads a single word as a command.")
     }
 
     @Test func withoutProjectsTheStepWaitsAndTheFirstListedIsHighlighted() {
@@ -294,7 +303,7 @@ struct NewSessionFlowTests {
         #expect(model.newSessionStep == .permissions)
         PermissionModeSegment(model: model, mode: .bypass, isSelected: false).choose()
         #expect(model.newSessionPermissionMode == .bypass)
-        #expect(model.newSessionStep == .prompt)
+        #expect(model.newSessionStep == .name)
         NewSessionStepSection(model: model, step: .project, summary: nil) { EmptyView() }.select()
         #expect(model.newSessionStep == .project)
     }

@@ -3,8 +3,8 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// Housekeeping in the engine: scans on demand and once a day, cleans only on a client's
-/// request or (switched on) the safest class, and always by the scanner's rules.
+/// Housekeeping in the engine on a client's request: scans, and cleans only what is named
+/// and safe by the scanner's rules. Scheduled runs: `AutomaticHousekeepingEngineTests`.
 @Suite struct HostEngineHousekeepingTests {
     /// The harness's project as a real repository that ignores `.build`, with one in it, and
     /// an old scratchpad; housekeeping pointed at the harness's folders, the Trash a folder.
@@ -31,7 +31,8 @@ import Testing
             if configured {
                 let trashed = trashed
                 await h.engine.useHousekeeping(home: h.base.path, scratchRoot: scratch) { url in
-                    (try? FileManager.default.moveItem(at: url, to: trashed.appendingPathComponent(UUID().uuidString))) != nil
+                    let place = trashed.appendingPathComponent(UUID().uuidString)
+                    return (try? FileManager.default.moveItem(at: url, to: place)) != nil ? place : nil
                 }
             }
         }
@@ -79,7 +80,7 @@ import Testing
         let s = try await Setup()
         defer { s.h.cleanup() }
         let scratch = s.h.base.appendingPathComponent("scratch").path
-        await s.h.engine.useHousekeeping(home: s.h.base.path, scratchRoot: scratch) { _ in false }
+        await s.h.engine.useHousekeeping(home: s.h.base.path, scratchRoot: scratch) { _ in nil }
         // A session starts in the project between the scan the user saw and the click.
         let id = "buildFolder:" + s.build
         try s.h.addSession()
@@ -102,49 +103,6 @@ import Testing
         #expect(await s.h.engine.supervisorDiskUsage(path: s.h.projectPath, depth: 1) == nil)
         await s.h.engine.housekeepIfDue()
         #expect(FileManager.default.fileExists(atPath: s.build))
-    }
-
-    @Test func theDailyScanOnlyCleansWhenTheUserTurnedThatOn() async throws {
-        let s = try await Setup()
-        defer { s.h.cleanup() }
-        let stream = await s.h.subscribe()
-        defer { stream.cancel() }
-        @Sendable func reports() -> Int {
-            stream.messages.filter { if case .housekeeping = $0 { true } else { false } }.count
-        }
-        // Not due yet: the first scan waits ten minutes after the start.
-        await s.h.engine.housekeepIfDue()
-        #expect(reports() == 0)
-        s.h.clock.advance(by: HostEngine.housekeepingStartDelay + 1)
-        await s.h.engine.housekeepIfDue()
-        #expect(await eventually { reports() == 1 })
-        #expect(FileManager.default.fileExists(atPath: s.build))
-        await s.h.engine.housekeepIfDue()
-        #expect(reports() == 1)
-
-        // Switched on: the next day's scan removes the safest class (the build folder of an
-        // idle project), not the scratchpad, and says so.
-        var config = s.h.config
-        config.housekeeping = HousekeepingConfig(cleansAutomatically: true)
-        await s.h.engine.reconfigure(config, notifier: nil)
-        s.h.clock.advance(by: HostEngine.housekeepingInterval)
-        await s.h.engine.housekeepIfDue()
-        #expect(!FileManager.default.fileExists(atPath: s.build))
-        #expect(FileManager.default.fileExists(atPath: s.scratchpad))
-        @Sendable func results() -> [HousekeepingResult] {
-            stream.messages.compactMap { message -> HousekeepingResult? in
-                if case .housekeepingResult(let result) = message { return result }
-                return nil
-            }
-        }
-        #expect(await eventually { results().count == 1 })
-        #expect(results().first?.automatic == true && results().first?.cleaned == [s.build])
-        // Nothing left in that class the day after: a scan, and no result is announced.
-        let before = reports()
-        s.h.clock.advance(by: HostEngine.housekeepingInterval)
-        await s.h.engine.housekeepIfDue()
-        #expect(await eventually { reports() > before })
-        #expect(results().count == 1)
     }
 
     @Test func theSupervisorReadsTheDiskThroughTheEngine() async throws {
@@ -198,8 +156,8 @@ import Testing
     }
 
     func call(_ name: String, _ input: JSONValue, _ context: ToolContext) async -> ToolOutcome {
-        var remaining = SupervisorTools.maxRunBytes
-        return await SupervisorTools.registry.call(name, input: input, context: context, remaining: &remaining)
+        var allowance = RunAllowance(kind: .chat)
+        return await SupervisorTools.registry.call(name, input: input, context: context, allowance: &allowance)
     }
 
     @Test func theDiskAndTheLeftoversAreReadForTheModel() async {

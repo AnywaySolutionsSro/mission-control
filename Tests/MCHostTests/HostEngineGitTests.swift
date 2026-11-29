@@ -20,7 +20,7 @@ struct HostEngineGitTests {
             let logs = logs
             h = try EngineHarness(respond: respond, log: logs.append, git: { root in
                 GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh), log: logs.append)
-            })
+            }, alsoProjects: ["real"])
             repo = h.base.appendingPathComponent("projects/real").path
             try FileManager.default.moveItem(atPath: fixture.repo, toPath: repo)
         }
@@ -58,6 +58,11 @@ struct HostEngineGitTests {
             #expect(Array(start[4...5]) == ["-c", path])
             #expect(try r.git(["branch", "--show-current"], in: path) == "mc/" + session.id.prefix(8) + "-fix-the-bug")
             #expect(await r.h.engine.checkoutRoot(of: session).path == path)
+            // The supervisor's worktree list names the session by this directory.
+            let engine = r.h.engine
+            #expect(await engine.supervisorSessionDirectory(sessionId: session.id) == path)
+            #expect(await SupervisorAppAccess.reading { engine }.sessionDirectory(session.id) == path)
+            #expect(await engine.supervisorSessionDirectory(sessionId: "no-such-session") == nil)
             // The review shows the worktree's changes, not the project's.
             #expect(await r.h.engine.reviewRoot(of: session).path == path)
             try "draft".write(toFile: path + "/review-me.txt", atomically: true, encoding: .utf8)
@@ -208,6 +213,9 @@ struct HostEngineGitTests {
             let engine = r.h.engine
             #expect(await engine.handle(.gitStatus(target: .session(id: "nope"))) == [.error("unknown session")])
             #expect(await engine.handle(.gitStatus(target: .project(path: "/etc"))) == [.error("unknown project")])
+            // P1: a repository the source only suggests is no project.
+            let suggested = try r.h.makeFolder("projects/suggested", git: true)
+            #expect(await engine.handle(.gitStatus(target: .project(path: suggested))) == [.error("unknown project")])
             #expect(await engine.handle(.previewGitAction(target: .project(path: r.repo + "/../real"), action: .push))
                 == [.error("unknown project")])
             #expect(await engine.handle(.previewGitAction(target: .session(id: "nope"), action: .push)) == [.error("unknown session")])

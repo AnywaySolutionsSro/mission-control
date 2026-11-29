@@ -6,7 +6,8 @@ import Synchronization
 import Testing
 @testable import MCUI
 
-/// A link to a pretend host: records what the app writes, answers hello with `greeting`.
+/// A link to a pretend host: records what the app writes, answers hello with `greeting`
+/// and every ping with its pong.
 final class ScriptedChannel: ByteChannel, Sendable {
     private let stream: AsyncThrowingStream<Data, any Error>
     private let input: AsyncThrowingStream<Data, any Error>.Continuation
@@ -27,6 +28,11 @@ final class ScriptedChannel: ByteChannel, Sendable {
         written.withLock { $0.append(message) }
         if case .hello = message, let greeting {
             push(greeting)
+        }
+        // A host that announces pings answers them. Unanswered, the heartbeat would declare
+        // this link dead after 30 s of wall time, which a busy run can spend in one test.
+        if case .ping(let nonce) = message {
+            push(.pong(nonce: nonce))
         }
     }
 
@@ -54,12 +60,24 @@ extension Heartbeat {
         interval: .seconds(3600), silenceLimit: .seconds(7200), probeTimeout: .seconds(3600), helloTimeout: .seconds(3600))
 }
 
-/// Polls a main-actor condition for up to about 5 s.
+/// How long the main-actor waits below go on: counted in polls, never in seconds.
+enum MainActorWait {
+    /// At least a minute of sleeping on an idle machine. A busy one stretches every poll,
+    /// so the budget grows with the load instead of running out because of it.
+    static let polls = 6_000
+    static let pause: Duration = .milliseconds(10)
+}
+
+/// Waits until a main-actor condition holds. Every poll gives the main actor away for a
+/// whole turn, so however long other tests' renders hold it (minutes, in a full parallel
+/// run), the work this waits for gets its turns before the condition is read again. A
+/// wall-clock deadline does not: it can pass during a single suspension, before that work
+/// ran at all. False only after `MainActorWait.polls` such turns.
 @MainActor
 func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<MainActorWait.polls {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(for: MainActorWait.pause)
     }
     return condition()
 }
@@ -107,10 +125,11 @@ struct AppCoordinatorTests {
                 return true
             }
         }
-        #expect(await eventually { written().count == 5 })
+        #expect(await eventually { written().count == 6 })
         #expect(written().dropFirst() == [
             .listAgents,
             .listProjects,
+            .listProjectSources,
             .decide(id: Fixtures.id(1), verdict: .allow, message: nil),
             .interrupt(sessionId: Fixtures.sessions[0].id),
         ])
@@ -123,6 +142,50 @@ struct AppCoordinatorTests {
         await coordinator.stop()
         await running.value
         #expect(center.delegate != nil)
+    }
+
+    @Test func quittingWritesAHeldRemovalBeforeTeardown() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.removeProjectSource("~/old")
+        #expect(model.toast?.canUndo == true)
+        #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        // Committed and written; until the host answers, settling waits (here, to its limit).
+        model.flushHeldAction()
+        #expect(await !coordinator.settle(within: .milliseconds(100)))
+        #expect(await eventually { channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)) })
+        #expect(await !coordinator.settle(within: .milliseconds(50)))
+        #expect(model.awaitsHostAnswer)
+        // The host's new list answers it.
+        channel.push(.projectSources([]))
+        #expect(await coordinator.settle(within: .seconds(2)))
+        coordinator.stopHost()
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func drainingGivesUpAtItsLimit() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
+            host: nil, notifications: router(model)
+        )
+        // Not connected: nothing can be written or answered, so nothing is waited for.
+        coordinator.enqueue(.listAgents)
+        #expect(await coordinator.settle(within: .seconds(2)))
+        model.apply(.connected) // never started: never written
+        #expect(await !coordinator.settle(within: .milliseconds(20)))
+        #expect(coordinator.unsent == 1)
+        // Stopped: nothing will be written, so nothing is waited for.
+        await coordinator.stop()
+        #expect(coordinator.unsent == 0)
+        #expect(await coordinator.settle(within: .seconds(2)))
     }
 
     @Test func sendingWhileOfflineShowsAToast() async throws {

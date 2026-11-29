@@ -163,7 +163,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Sessions | `startSession`, `renameSession`, `sendText`, `sendNow`, `interrupt`, `retire`, `resumeSession`, `setSessionModel`, `restartSession`, `resumeConversation` |
 | Structured sessions | `runCommand`, `setSessionMode`, `searchFiles`, `openInTerminal`, `returnFromTerminal`, `cancelInput` |
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
-| Project sources | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource`, `removeProjectSource` |
+| Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
 | Timeline | `watchTimeline`, `unwatchTimeline` |
 | Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage` |
 | Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `updateAgent` |
@@ -185,7 +185,7 @@ All cases of `ServerMessage`.
 |---|---|
 | Link | `event`, `error`, `pong` |
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
-| Project sources | `projectSources`, `projectSourcePreview`, `directoryListing` |
+| Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
 | Timeline | `timeline` |
 | Structured sessions | `sessionCatalog`, `fileMatches`, `commandOutput`, `inputState` |
 | Supervisor | `projectState`, `ideaUpdated`, `threadMessage`, `projectSummary`, `supervisorBudget`, `newSessionDraft`, `supervisorThread` |
@@ -220,7 +220,31 @@ Three kinds of delivery exist:
 - `Verdict`: `allow`, `deny`.
 - `ProjectInfo`: `name`, `path`, `logoHash`, `hasGit`.
 
-Other payload types sit in the file named after their area: `Artifacts.swift`, `Attachments.swift`, `Git.swift`, `Review.swift`, `Health.swift`, `Housekeeping.swift`, `Lifecycle.swift`, `Ports.swift`, `SignIn.swift`, `Supervisor.swift`, `SupervisorContext.swift`, `Timeline.swift`, `Questions.swift`, `ProjectSources.swift`, `ProjectLogos.swift`, `Presence.swift`, `ClientDevice.swift`.
+Other payload types sit in the file named after their area: `Artifacts.swift`, `Attachments.swift`, `Git.swift`, `Review.swift`, `Health.swift`, `Housekeeping.swift`, `Lifecycle.swift`, `Ports.swift`, `SignIn.swift`, `Supervisor.swift`, `SupervisorActions.swift`, `SupervisorContext.swift`, `Timeline.swift`, `Questions.swift`, `ProjectSources.swift`, `ProjectLogos.swift`, `Presence.swift`, `ClientDevice.swift`.
+
+## Supervisor actions and notes
+
+`ThreadMessage.action` carries what a supervisor reply proposes (`ThreadAction`, `Sources/MCProtocol/Supervisor.swift`). It is encoded as `{"<case>":{...}}`. Every case is only a proposal: the user's click on its card acts, through a request the app already sends.
+
+| Case | Fields | Since |
+|---|---|---|
+| `startSession` | `ideaId?`, `prompt` | v1 |
+| `chooseProjectLogo` | `projectPath`, `candidates` | v1 |
+| `replyToSession` | `sessionId`, `text` | v1 |
+| `cleanUp` | `items` | v1 |
+| `gitAction` | `target` (`GitTarget`), `action` (`GitAction`) | supervisor tools v2 |
+| `saveNote` | `projectPath`, `text` | supervisor tools v2 |
+| `sessionControl` | `sessionId`, `control` (`SessionControl`), `reason` | supervisor tools v2 |
+| `reviewDecision` | `decisionId`, `suggestion?` (`Verdict`, left out when none), `reason` | supervisor tools v2 |
+
+`SessionControl` (`Sources/MCProtocol/SupervisorActions.swift`) is `interrupt`, `compact(instructions?)`, `setModel(model?, effort?)`, `stopTask(id)` or `resume`, encoded the same way (`{"interrupt":{}}`, `{"stopTask":{"id":"…"}}`).
+
+An older or newer peer:
+
+- an action case this version does not know decodes as `.unknown`, and `ThreadMessage` reads it as no action;
+- a known case with a control, git action or verdict this version does not know, or with a missing field, fails to decode, and the message also reads as having no action. The message itself always arrives.
+
+`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 ## Structured sessions (version 3)
 

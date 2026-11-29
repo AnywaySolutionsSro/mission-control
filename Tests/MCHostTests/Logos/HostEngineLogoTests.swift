@@ -140,12 +140,14 @@ import Testing
         #expect(await gone.git(h.projectPath) == nil)
         #expect(await gone.artifacts(session.id) == nil)
         #expect(await gone.sessionTimeline(session.id).isEmpty)
+        #expect(await gone.sessionDirectory(session.id) == nil)
         // The default reads nothing either.
         let none = SupervisorAppAccess()
         #expect(await none.usage() == nil)
         #expect(await none.git(h.projectPath) == nil)
         #expect(await none.artifacts(session.id) == nil)
         #expect(await none.sessionTimeline(session.id).isEmpty)
+        #expect(await none.sessionDirectory(session.id) == nil)
     }
 
     @Test func withoutATimelineServiceASessionHasNoMessages() async throws {

@@ -5,10 +5,10 @@ import MCProtocol
 /// click): from an image inside the project's repository, or from bytes the user picked.
 /// Either is validated and rasterized here (`LogoRasterizer`) before anything is stored.
 extension HostEngine {
-    /// The projects the configured sources yield, each with its logo's hash. A source that
-    /// cannot be scanned yields none (Settings › Projects says why).
+    /// The explicit projects (P1), each with its logo's hash; no folder is walked for them.
+    /// One that is gone yields none (Settings › Projects says why).
     func scanProjects() -> [ProjectInfo] {
-        scanSources().projects.map(withLogo)
+        scanExplicitProjects().map(withLogo)
     }
 
     func withLogo(_ project: ProjectInfo) -> ProjectInfo {

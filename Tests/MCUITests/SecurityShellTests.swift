@@ -35,7 +35,7 @@ final class SecurityRig {
         var environment = shellRig.environment()
         environment.authenticator = authenticator
         environment.workspaceEvents = workspace
-        environment.observeActivity = { [unowned self] note in activity = note }
+        environment.observeActivity = { [weak self] note in self?.activity = note }
         environment.fontFamilies = { SettingsViewTests.families }
         if withAccess {
             var files = access.environment

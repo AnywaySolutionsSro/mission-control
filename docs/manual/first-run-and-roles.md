@@ -15,7 +15,7 @@ You can change the role later with **Octopod › Change Role…**, or with **Cha
 
 1. Choose **This Mac runs the sessions**.
 2. Allow notifications when macOS asks.
-3. Add the folders that hold your projects in **Settings › Projects** (see [Projects and project sources](projects.md)).
+3. Add the folders that hold your projects as sources in **Settings › Projects**, then add the suggested projects you work on (see [Projects and project sources](projects.md)).
 4. Sign Claude Code or Codex in if they aren't yet (see [Agents and sign-in](agents-and-sign-in.md)).
 
 The Studio registers Octopod as a login item, so the host is back after a restart. Settings › General › Studio shows whether that worked, for example "Octopod is a login item." or "Waiting for your approval in System Settings › General › Login Items." See [Health and housekeeping](health-and-housekeeping.md#keep-the-studio-available) for the other Studio switches.
