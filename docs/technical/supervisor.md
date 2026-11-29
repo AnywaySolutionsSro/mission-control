@@ -37,7 +37,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `refreshProjectSummary(projectPath:)` | Starts a summary run |
 | `requestIdeas(projectPath:)` | Starts an ideas run |
 | `acceptIdea(id:startsSession:)` | Marks the idea accepted. Answers with `newSessionDraft` unless `startsSession` is true |
-| `dismissIdea(id:reason:)` | Marks the idea dismissed |
+| `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
@@ -81,7 +81,7 @@ The budget is the user's, set in Settings and stored as `SupervisorConfig` in `c
 |---|---|
 | `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
 | `active` | Runs are admitted |
-| `limited` | Past the warning. Only on-demand runs are admitted |
+| `limited` | Past the warning. Only on-demand runs are admitted. Nothing schedules a run (`SupervisorService.digest` has no caller), so in practice it runs like `active`; the client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
 | `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
 
 ### How spending is counted
@@ -177,29 +177,40 @@ Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCall
 
 `SupervisorGitRequest` (`SupervisorGitReading.swift`) is the only form a git read can take; `HardenedSupervisorGit` (`HardenedSupervisorGit.swift`) runs it. What is guaranteed:
 
-- **Subcommands.** Only `log`, `show`, `diff` (run as `diff-tree -r`, with `-p` unless a summary is asked for), `rev-parse` (always `--verify`, exactly one revision), `ls-tree` (exactly one tree) and `for-each-ref`. There is no `status` and no porcelain `diff`.
-- **Nothing reads the working tree or the index.** `diff` takes exactly two revisions. Each revision of `show`, `diff` and `ls-tree` is first resolved with `rev-parse --verify --quiet --end-of-options` to one full object id (`<rev>^{commit}`, `<rev>^{tree}` for `ls-tree`, or `<rev>:<path>` as given for `show`), and only those ids reach the command. A revision that expands to nothing or to several (`^@`, `^!`, `^-`) fails there. No value may start with `:`, so the index forms (`:path`, `:0:path`, `:/text`) are refused.
+- **Subcommands.** Only `log`, `show`, `diff` (run as `diff-tree -r`, with `-p` unless a summary is asked for), `rev-parse` (always `--verify`, exactly one revision), `ls-tree` (exactly one tree), `for-each-ref` and `merge-base` (exactly two commits, no options or paths; it answers one object id). There is no `status` and no porcelain `diff`.
+- **No content of the working tree or the index reaches the output.** Git still opens the index to set the repository up, but nothing compares or shows it. `diff` takes exactly two revisions. Each revision of `show`, `diff`, `merge-base` and `ls-tree` is first resolved with `rev-parse --verify --quiet --end-of-options` to one full object id (`<rev>^{commit}`, or `<rev>^{tree}` for `ls-tree`, or `<rev>:<path>` as given for `show`), and only those ids reach the command. A revision that expands to nothing or to several (`^@`, `^!`, `^-`) fails there. No value may start with `:`, so the index forms (`:path`, `:0:path`, `:/text`) are refused, and a `diff` or `ls-tree` revision may hold no `:` at all, so it always names a commit or a tree.
 - **Options.** Each subcommand takes only its own output-only flags (`--unified` only for `show` and `diff`, `--format` only for `log`, `show` and `for-each-ref`). Nothing else can be passed.
 - **Values.** Revisions go after `--end-of-options`, paths after them. Every value is non-empty, one line without control characters and at most 1 KiB, with at most 16 in all. None starts with `-`, `/`, `~` or `:`, and none has a `..` component (also after a `rev:` prefix). A request that breaks any of this is refused before a process starts.
-- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git starts with `GIT_CEILING_DIRECTORIES` set to the repository's parent, so a project folder that is not a repository fails instead of reading one around it. Every git also gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
+- **Only the project's own repository** (`HardenedSupervisorGit+Ownership.swift`). Before any read, a hardened `rev-parse --path-format=absolute --absolute-git-dir --git-common-dir` is checked:
+  - for a main repository, the real paths of both must be the project's `<root>/.git`;
+  - for a linked worktree, the project's `.git` must be a regular file (by lstat, so not a symlink to another worktree's `.git` file), the git directory must be `<common>/worktrees/<name>`, the common directory must be the real `.git` folder of the repository it sits in, and the worktree's `gitdir` back-pointer, read with `ProjectFiles.readRegularFile` (no symlink, no FIFO, at most 4 KiB), must name this project's `.git`;
+  - under the common directory, `objects` and `refs` must be real folders, not symlinks; `objects/pack` a real folder or absent; `packed-refs` a regular file or absent; and neither `objects/info/alternates` nor `objects/info/http-alternates` may exist;
+  - the project's real parent path may not hold a `:`, which would split `GIT_CEILING_DIRECTORIES`.
+
+  Anything else is refused ("the project is not a git repository of its own"): a folder that is not a repository, one inside another repository, a `.git` file or symlink to another repository, a `commondir` naming another repository, borrowed `objects` or `refs`, alternates, a fake or rewritten worktree, and a submodule checkout. Every git also runs without the inherited `GIT_*` variables that would change the repository, objects, history or config it reads (`env -u`, `HardenedSupervisorGit.unsetVariables`): `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_INDEX_FILE`, `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_EXTERNAL_DIFF`, `GIT_NAMESPACE`, `GIT_EXEC_PATH`, `GIT_PAGER`, `GIT_REPLACE_REF_BASE`, `GIT_GRAFT_FILE` and `GIT_SHALLOW_FILE`. It runs with `GIT_NO_REPLACE_OBJECTS=1`, so no replace ref stands in for an object.
+
+  What remains: this is a scoping check, not the security boundary, which is that nothing runs. Two ways past it are left: symlinks deeper inside `objects` or `refs` (a fan-out folder, a pack file, `refs/heads`) can make git read another repository's objects or refs, and whoever can write the project's `.git` while a read runs can change which repository git reads. Either way, git only reads; nothing runs.
+- **No file outside the repository.** `log`, `show` and `diff` always end their revisions with `--`. Every git gets `--work-tree=<repository>` (whatever `core.worktree` says), `mailmap.file=/dev/null` and an empty `mailmap.blob`. A symlink in the repository shows as its link text only.
+- **No author renamed.** Only a `.mailmap` in the work tree could still reach author names. `log` and `show` get `--no-mailmap`, and a format that applies a mailmap (`%aN`, `%aE`, `%aL`, `%cN`, `%cE`, `%cL`, `mailmap`) is refused, so no content of the working tree reaches the output.
 - **No repository program.** Every git runs as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening` and `-c diff.submodule=short`. `log`, `show` and `diff` also get:
   - `--no-ext-diff --no-textconv`: no `diff.external`, no driver `command` or `textconv`;
-  - `--submodule=short --ignore-submodules=all`: a submodule shows as two object ids, so no child git starts in it with its own config;
+  - `--submodule=short` (and `-c diff.submodule=short`): a submodule change shows as its two object ids (`Subproject commit …`), so no child git starts in it with its own config;
   - every filter the configs name emptied (`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process= -c filter.<name>.required=false`), the names, from included files too, found with a hardened `git config -z --get-regexp`;
   - the empty tree as `--attr-source`, so the work tree's `.gitattributes` assigns nothing.
 
   `.git/info/attributes` may still name a driver or a filter; with all of the above, none of their programs runs. A config that cannot be read, or a filter name that could not be passed back, refuses the read.
-- **Cost.** One git process for the read, one more per revision of `show`, `diff` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
+- **Bounded answer.** A read returns at most 4 MiB (`HardenedSupervisorGit.maxOutputBytes`). A larger answer, or one past the runner's own output limit (`SystemProcessRunner.outputLimit`, which bounds what is held while git runs), is refused as too large.
+- **Cost.** One git process for the ownership check, one for the read, one more per revision of `show`, `diff`, `merge-base` and `ls-tree`, and one more (the config query) for `log`, `show` and `diff`.
 
 `SupervisorGitHostileRepoTests` plants a program that writes a marker and checks, for each plant, that an unguarded read does run it and that no accepted request does:
 
 - each of `diff.external`, a driver's `textconv` and `command`, and a filter's `clean`, `smudge` and `process`, one repository each;
 - a filter and `diff.external` in an included config;
 - all of them at once, with the pagers, `core.worktree` outside, `.git/info/attributes` and an outside mailmap;
-- a checked-out submodule with `diff.submodule=diff` and its own `diff.external`, `textconv`, `command`, filters and attributes;
+- a checked-out submodule with `diff.submodule=diff` and its own `diff.external`, `textconv`, `command`, filters and attributes (a submodule bump still shows as two object ids);
 - `^@`, `^!` and `^-` revisions, which fail, and `:path` revisions, which are refused.
 
-It also checks that a project folder inside another repository reads nothing, and that a symlink to an outside folder shows nothing of it. Status and changed files stay on `SupervisorAppAccess.git`, the Git panel's own path.
+It also checks that a project folder inside another repository, a `.git` file or symlink pointing at another repository (or at another repository's worktree `.git` file), a `commondir` naming another repository, symlinked `objects` and `refs`, alternates (configured, or inherited as `GIT_ALTERNATE_OBJECT_DIRECTORIES`), a fake worktree, a worktree whose `commondir` was rewritten, and a parent folder named `co:lon` are refused, each with a control that shows an unguarded git reading the other repository. The project's own linked worktree is read, a work-tree `.mailmap` renames nobody, and a symlink to an outside folder shows nothing of it.
 
 ### The last request
 
@@ -373,7 +384,7 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store and the schedule.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. The checks, the service loop, the wire messages and the UI come in later tasks (G2–G8). What exists now is the model, the store, the schedule and the checks.
 
 ### Model
 
@@ -423,3 +434,63 @@ The other methods:
 - A failed run waits `max(interval, 6 h)` (`failureRetry`), so a broken tool never causes a retry storm.
 - An interval that is not a positive, finite number is dropped.
 - `lastRuns` (time and failure, per check) is what a caller persists. It passes them back to `init(intervals:startedAt:lastRuns:)` after a restart. A run dated after the start (a clock that went back) counts as run at the start.
+
+### Checks: packages
+
+Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the `kinds` it reports and an `interval`, and returns a `CheckResult`:
+
+- `facts(_:skipped:)`: the findings and how many entries failed validation;
+- `notInstalled`: the tool is at none of its candidate paths. The check is skipped silently and nothing is run;
+- `failed(_:)`: a host-written reason to log. It never holds the tool's output.
+
+**The package checks** (`Sources/MCHost/Initiative/Checks/`) run once a day:
+
+| Check | Id | Command it runs | Action on the card |
+|---|---|---|---|
+| `BrewCheck` | `brew` | `brew outdated --json=v2` | formula: `runUpdate` of `<brew> upgrade --formula <name>`; cask: `copyCommand` of `brew upgrade --cask <name>` |
+| `NpmCheck` | `npm` | `npm outdated -g --json` | `runUpdate` of `<npm> install -g <name>@<latest>` |
+| `PnpmCheck` | `pnpm` | `pnpm outdated -g --format json` | `runUpdate` of `<pnpm> add -g <name>@<latest>` |
+| `PipCheck` | `pip` | `python3 -m pip list --user --outdated --format=json` | `runUpdate` of `<python3> -m pip install --user --upgrade <name>==<latest>` |
+
+- **Where the tools come from.** `ToolLocator` (`Sources/MCHost/Initiative/ToolLocator.swift`) takes the first executable of fixed paths: `/opt/homebrew/bin`, then `/usr/local/bin`. For pip it then tries `/Library/Developer/CommandLineTools/usr/bin/python3`, which is found only when the Command Line Tools are installed. It never uses `/usr/bin/python3`, a stub that opens an install dialog without them. It never uses `PATH` or a search a repository could influence.
+- **How they run.** `PackageCheckRun` (`Sources/MCHost/Initiative/PackageCheckRun.swift`, with `OutdatedPackage` and `PackageEntry`) runs the fixed argument array through `ProcessRunning`, with no shell and no stdin. The runner is built with `CheckLimits`: a 60 s timeout and 1 MiB of output.
+- **What fails a run.** Each of these fails the whole run, with nothing suggested:
+  - an unexpected exit status (npm and pnpm exit 1 when something is outdated, so 0 and 1 are accepted there; brew and pip need 0);
+  - a timeout, or more than `CheckLimits.outputLimit` bytes of output;
+  - more than 2 000 entries (`CheckLimits.maxEntries`; for brew, formulae and casks together), before any is validated;
+  - text before the JSON (a warning on stdout), or anything that is not JSON of the expected shape;
+  - npm's own error report (`{"error": {…}}`).
+
+  Output that is only whitespace means nothing is outdated, but only with status 0: npm or pnpm exiting 1 with no output fails.
+- **Validation.** Every name passes `PackageName.parse` and both versions pass `PackageVersion.parse` (`Sources/MCHost/Initiative/PackageIdentifiers.swift`), or the entry is dropped and counted in `skipped`.
+  - A name: `^(@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9+._@-]{0,127}$`. Homebrew names may also have one or two `owner/tap/` segments, each starting with a letter or digit.
+  - A version: `^[0-9A-Za-z][0-9A-Za-z+._~-]{0,63}$`.
+  - Each manager narrows the name (`PackageName.parse(_:for:)`): brew allows no `@scope/`; npm and pnpm allow no `@` or `+` after the optional scope; pip names must match `[a-z0-9][a-z0-9._-]*`.
+  - A cask's versions may also hold `,` (`4.30.0,149282`). They are only shown; a cask's command uses only its name.
+  - The patterns are byte scans built once, not regular expressions, and a value longer than any match is rejected before it is split. A hostile entry costs time linear in its length (a test bounds 2 000 entries at under 3 times 1 000).
+  - A value that passes never starts with `-`, so it cannot be read as an option.
+  - pip names are folded to lower case (ASCII letters only) before validation.
+- **What is left out without counting:**
+  - a package already at its target;
+  - a pinned formula (`brew upgrade` would not touch it);
+  - the agent CLIs: any name whose last `/` part, with any `@…` suffix removed, is `codex` or `claude-code` (`PackageEntry.isAgentCLI`), so `@openai/codex`, `openai/tap/codex` and `codex@0.172` too. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
+- **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
+- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
+- **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.
+
+### Checks: macOS, disk and clean-up
+
+Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state into facts. They are pure functions: the service loop (G5) runs the command, measures the disk or takes the housekeeping report, and hands the result in. Tests use fixtures and never run `softwareupdate`.
+
+- **macOS updates** (`MacOSUpdateCheck`). The command is `/usr/sbin/softwareupdate --list` (`executable`, `arguments`), with a 180 s timeout, every 24 h (`interval`). It only lists: Octopod never installs, downloads or runs anything with `sudo` (ruling R36). `parse(_:)` reads the `* Label:` line and the `Title: …, Version: …` line under it.
+  - Each update becomes one fact of kind `macOSUpdate`. Its subject is the label, its facts the version, and its action `openSoftwareUpdate`. The title is "<title> <version> is available"; the version is left out when the title already holds it.
+  - The label is the subject, and labels change with every build, so muting one update would not hold: the feed (G7) offers only the kind mute for `macOSUpdate`.
+  - A title or label holding "Security" or "Rapid" is `urgent`. The label is checked too, because a Rapid Security Response says so in its label (`macOS Security Response 26.1 (a)-…`) while its title may not; spec §17.1 names the title only. Another recommended update is `soon`; one that is not recommended is `info`. "The Studio restarts." is added when the tool says the update restarts the Mac.
+  - The output is untrusted. Runs of spaces are collapsed. A label or title must match `^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$`; a version must match `^[0-9A-Za-z][0-9A-Za-z ._()+-]{0,63}$`. An update that fails either pattern, or has no version, is dropped. So is a repeated label, and a title line with no label before it. Every other line is ignored, and reading stops once 20 updates are kept (`maxUpdates`). `parseCounting(_:)` also returns how many listed updates were dropped, for the service's log line; what follows the cap is not counted.
+- **Disk pressure** (`DiskPressureCheck.fact(free:total:threshold:)`). It runs every hour (`interval`) and takes the free and total bytes of the home folder's volume and the low-disk threshold.
+  - Under the threshold the fact is `soon`; under half of it, `urgent`. At or over the threshold, or with a threshold that is not positive, there is no fact.
+  - Its subject is `home` and its action `reviewCleanup`. The title and detail give whole decimal gigabytes, rounded down. Its facts are the urgency band alone (`"soon"` or `"urgent"`), so a dismissal returns only when things get materially worse: when the disk drops under half the threshold.
+- **Clean-up to review** (`CleanupReviewCheck.fact(needsReviewBytes:)`). After each housekeeping scan it takes the total of the leftovers housekeeping does not remove by itself.
+  - The result is one `info` fact with subject `leftovers` and action `reviewCleanup`, for example "2 GB of leftovers are worth a look".
+  - Under 100 MB (`minimumBytes`) there is no fact. The title gives the size in whole GB, or whole MB under 1 GB, rounded down; the detail gives it as housekeeping writes sizes (`HousekeepingFormat.bytes`).
+  - Its facts are a coarse tier (`tiers`): `<1 GB`, `1-5 GB`, `5-20 GB` or `20+ GB`. A dismissal holds while the leftovers grow a little and returns when they reach the next tier.

@@ -76,8 +76,9 @@ enum TailFollowLogic {
 
     static func callCount(_ row: TimelineRow) -> Int {
         switch row {
-        case .tools(_, let calls): calls.count
-        case .user, .assistant: 0
+        // A nested call growing the last strip is new output too.
+        case .tools(_, let calls): calls.reduce(calls.count) { $0 + $1.children.count }
+        case .user, .assistant, .notice: 0
         }
     }
 

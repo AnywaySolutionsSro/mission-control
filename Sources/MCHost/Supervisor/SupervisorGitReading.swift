@@ -7,7 +7,9 @@ import Foundation
 /// or to give an argument list of one's own: the model's values go only after
 /// `--end-of-options` (revisions) or as relative paths after the revisions.
 ///
-/// Nothing reads the working tree or the index, and no program the repository (or one of
+/// No content of the working tree or the index reaches the output (git still opens the
+/// index to set the repository up), only a repository of the project's own is read, and no
+/// program the repository (or one of
 /// its submodules) configures runs (`HardenedSupervisorGit`).
 protocol SupervisorGitReading: Sendable {
     /// What the request printed in `repo`, or why it was refused or failed.
@@ -21,20 +23,24 @@ struct SupervisorGitRequest: Equatable, Sendable {
         case log
         /// One commit, or one blob or tree named `<revision>:<path>`.
         case show
-        /// Between two commits, run as `diff-tree`: never the working tree or the index.
+        /// Between two commits, run as `diff-tree`: nothing of the working tree or the index is compared.
         case diff
         /// Always with `--verify`: exactly one revision, never a file test.
         case revParse = "rev-parse"
         /// Exactly one tree.
         case lsTree = "ls-tree"
         case forEachRef = "for-each-ref"
+        /// The best common ancestor of exactly two commits: one object id.
+        case mergeBase = "merge-base"
 
         /// The git words the subcommand runs as.
         var command: [String] {
             switch self {
             case .diff: ["diff-tree", "-r"]
             case .revParse: ["rev-parse", "--verify"]
-            case .log, .show, .lsTree, .forEachRef: [rawValue]
+            // No `.mailmap` of the work tree renames an author.
+            case .log, .show: [rawValue, "--no-mailmap"]
+            case .lsTree, .forEachRef, .mergeBase: [rawValue]
             }
         }
 
@@ -43,7 +49,7 @@ struct SupervisorGitRequest: Equatable, Sendable {
         /// nil when revisions are passed as given.
         func target(of revision: String) -> String? {
             switch self {
-            case .diff: revision + "^{commit}"
+            case .diff, .mergeBase: revision + "^{commit}"
             case .lsTree: revision + "^{tree}"
             case .show: revision.contains(":") ? revision : revision + "^{commit}"
             case .log, .revParse, .forEachRef: nil
@@ -62,13 +68,14 @@ struct SupervisorGitRequest: Equatable, Sendable {
             case .revParse: [.abbrevRef]
             case .lsTree: [.recursive, .nameOnly]
             case .forEachRef: [.format]
+            case .mergeBase: []
             }
         }
 
         /// How many revisions it takes.
         var revisionCount: ClosedRange<Int> {
             switch self {
-            case .diff: 2...2
+            case .diff, .mergeBase: 2...2
             case .lsTree, .revParse: 1...1
             case .log, .show, .forEachRef: 0...SupervisorGitRequest.maxValues
             }
@@ -137,9 +144,9 @@ struct SupervisorGitRequest: Equatable, Sendable {
     /// Paths relative to the repository; placed after the revisions (after `--` for a blob reader).
     var paths: [String] = []
 
-    /// The flags every blob reader gets: no external diff or textconv, and submodules shown
-    /// as two object ids, so no child git starts in a submodule with its own config.
-    static let blobGuards = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=all"]
+    /// The flags every blob reader gets: no external diff or textconv, and a submodule change
+    /// shown as its two object ids, so no child git starts in a submodule with its own config.
+    static let blobGuards = ["--no-ext-diff", "--no-textconv", "--submodule=short"]
 
     /// The argument list from the subcommand on, or nil when the request is not allowed. A
     /// blob reader always gets `blobGuards`, and `--` always ends its revisions, so no value
@@ -160,14 +167,20 @@ struct SupervisorGitRequest: Equatable, Sendable {
         SupervisorGitRequest(subcommand: subcommand, options: options, revisions: revisions, paths: paths)
     }
 
+    /// Format placeholders that apply a `.mailmap` (which could come from the work tree).
+    static let mailmapPlaceholders = ["%aN", "%aE", "%aL", "%cN", "%cE", "%cL", "mailmap"]
+
     private var isAllowed: Bool {
         let formats = options.compactMap { if case .format(let text) = $0 { text } else { nil } }
         let values = revisions + paths + formats
         return values.count <= Self.maxValues && values.allSatisfy(Self.isPlain)
+            && !formats.contains { format in Self.mailmapPlaceholders.contains { format.contains($0) } }
             && options.allSatisfy { subcommand.options.contains($0.kind) }
             && subcommand.revisionCount.contains(revisions.count)
             && (revisions + paths).allSatisfy(Self.staysInside)
-            && (subcommand != .revParse && subcommand != .forEachRef || paths.isEmpty)
+            && (![.revParse, .forEachRef, .mergeBase].contains(subcommand) || paths.isEmpty)
+            // diff and merge-base take commits and ls-tree a tree: never a `rev:path`.
+            && (![.diff, .lsTree, .mergeBase].contains(subcommand) || !revisions.contains { $0.contains(":") })
     }
 
     /// Non-empty, bounded, one line, no control characters.

@@ -166,8 +166,9 @@ These follow from the code as it is:
 
 | Field | Meaning |
 |---|---|
-| `projectRoots` | The project sources' paths, in order. Default `["~/code"]` |
-| `projectSourceDetails` | Kind and depth of the sources that are not a folder one level deep |
+| `projectRoots` | The project sources' paths, folders and explicit projects, in order. Default `["~/code"]` |
+| `explicitProjects` | `true` once the projects are the explicit entries (P1). Absent in an older file, which the host migrates once |
+| `projectSourceDetails` | Kind and depth of the sources that are not a folder one level deep: every explicit project (`kind: project`) |
 | `ntfy` | `NtfyConfig`: `server`, `topic`, `enabled`, `kinds` |
 | `claudePath`, `tmuxPath` | Absolute paths, resolved at first run |
 | `codexPath` | Optional. Filled in once a `codex` executable exists |

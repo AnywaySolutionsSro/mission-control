@@ -14,7 +14,7 @@ struct BrandMark: View {
     }
 
     /// Maps a point in the 100 by 100 design space into `rect`.
-    static func point(_ x: CGFloat, _ y: CGFloat, in rect: CGRect) -> CGPoint {
+    nonisolated static func point(_ x: CGFloat, _ y: CGFloat, in rect: CGRect) -> CGPoint {
         CGPoint(x: rect.minX + x / 100 * rect.width, y: rect.minY + y / 100 * rect.height)
     }
 

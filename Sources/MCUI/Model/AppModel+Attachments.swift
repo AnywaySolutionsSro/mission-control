@@ -47,6 +47,10 @@ extension AppModel {
         guard !attachments.isBlocked(sessionId) else { return }
         guard connection == .connected else {
             attachments.failAll(sessionId, reason: Self.attachmentsOfflineReason)
+            // Attachments already uploaded (a send refused earlier) show no failure: say why here.
+            if attachments.attachments(for: sessionId).allSatisfy({ $0.hostPath != nil }) {
+                showToast(.error, Self.attachmentsOfflineReason)
+            }
             return
         }
         let draft = composerDrafts[sessionId] ?? ""
@@ -57,7 +61,9 @@ extension AppModel {
 
     func finishAttachmentSend(_ sessionId: String, draft: String, paths: [String]) {
         guard sessions.contains(where: { $0.id == sessionId }) else { return }
-        sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths))
+        // Refused (a full offline queue): the draft and the uploaded attachments stay, and
+        // the next Send tries again without uploading them twice.
+        guard sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths)) else { return }
         attachments.finishSend(sessionId)
         // Text typed while the upload ran stays in the composer.
         if composerDrafts[sessionId] == draft {

@@ -14,7 +14,7 @@ Each project has a page with its sessions, git state, a summary, ideas and a cha
 
 ![A project page](../../Tests/MCUITests/__Snapshots__/ProjectPageViewTests/populated.project-light.png)
 
-The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y**, **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
+The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
 
 The left column holds:
 
@@ -42,7 +42,7 @@ In **Settings › Supervisor**:
 2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
 3. Under **Monthly limits**, set:
    - **Monthly cap**: the API credit for one billing period (at most $200);
-   - **Warn at** (80 % of the cap unless you change it): "Past this, only work you ask for runs.";
+   - **Warn at** (80 % of the cap unless you change it): "Past this, the state turns Limited (amber): the hard stop is near. Work you ask for still runs.";
    - **Hard stop at** (95 % unless you change it): "Past this, nothing runs until the next period.";
    - **Billing day**: the day of the month your credit resets. The supervisor stays **Not configured** until you pick one.
 4. Also set a matching spend limit in the Anthropic Console as a backstop.
@@ -52,7 +52,7 @@ In **Settings › Supervisor**:
 | State | Meaning |
 |---|---|
 | **Active** | Below the warning line. |
-| **Limited** | Past **Warn at**. |
+| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor never runs on its own, so nothing else changes. |
 | **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
 | **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
 
@@ -74,14 +74,14 @@ The supervisor writes a short summary of each project. **Refresh** on the projec
 
 - its kind: **Idea**, **Recommendation**, **Opinion** or **Question**;
 - **Business logic** when the supervisor thinks it needs a business decision from you;
-- its state, once it has one: **Accepted**, **Discussing** or **Snoozed**;
+- its state, once it has one: **Accepted** or **Discussing**;
 - the prompt a new session would start with.
 
 Its buttons:
 
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
-- **Dismiss**: removes the idea at once.
+- **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
 
 ## Thread
 

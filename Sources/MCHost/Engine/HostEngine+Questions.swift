@@ -1,7 +1,7 @@
 import Foundation
 import MCProtocol
 
-/// Claude's `AskUserQuestion`: a question for the user, never a permission.
+/// An agent's `AskUserQuestion`: a question for the user, never a permission.
 ///
 /// The hook path turns it into a pending decision carrying the parsed question, whatever
 /// the rules or the session's permission mode say. The user's answer comes back as
@@ -10,8 +10,10 @@ import MCProtocol
 /// deny whose message tells Claude the user skipped. Approve never answers a question,
 /// and the phone never does either.
 extension HostEngine {
-    /// `DecisionRecord.ruleReason` of a question.
-    public static let questionReason = "Claude asks you"
+    /// `DecisionRecord.ruleReason` of a question: "Claude asks you", "Codex asks you".
+    public static func questionReason(_ agent: AgentKind) -> String {
+        Headline.agentName(agent) + " asks you"
+    }
     /// The reason of a question whose input this app cannot show.
     public static let unreadableQuestionReason = "a question the app cannot show · answer in the terminal"
     static let answerInAppError = "a question is answered, not approved: update Octopod"
@@ -26,9 +28,9 @@ extension HostEngine {
             ?? Headline.detail(toolName: QuestionLimits.toolName, input: input)
         let record = DecisionRecord(
             id: UUID(), sessionId: session.id, requestId: envelope.requestId.uuidString,
-            toolName: QuestionLimits.toolName, headline: Headline.question(question, project: project),
+            toolName: QuestionLimits.toolName, headline: Headline.question(question, project: project, agent: session.agent),
             detail: detail.text, status: .pending, decidedBy: nil, reason: nil, createdAt: clock(), decidedAt: nil,
-            ruleReason: question == nil ? Self.unreadableQuestionReason : Self.questionReason,
+            ruleReason: question == nil ? Self.unreadableQuestionReason : Self.questionReason(session.agent),
             detailTruncated: detail.truncated, question: question
         )
         try store.insert(record)
@@ -85,14 +87,24 @@ extension HostEngine {
 }
 
 extension Headline {
-    /// "<project> · Claude asks: <first question>", plain text.
-    static func question(_ question: QuestionPrompt?, project: String) -> String {
-        let first = question?.items.first.map { ": " + $0.question } ?? " a question"
-        return TextSanitizer.plain(project + " · Claude asks" + first, maxLength: maxLength)
+    /// The session's agent as people read it: "Claude", "Codex", or "The agent".
+    static func agentName(_ agent: AgentKind) -> String {
+        switch agent {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .unknown: "The agent"
+        }
     }
 
-    /// The phone push for a question: never its text (it passes through the ntfy server).
+    /// "<project> · Claude asks: <first question>", plain text, naming the session's agent.
+    static func question(_ question: QuestionPrompt?, project: String, agent: AgentKind) -> String {
+        let first = question?.items.first.map { ": " + $0.question } ?? " a question"
+        return TextSanitizer.plain(project + " · " + agentName(agent) + " asks" + first, maxLength: maxLength)
+    }
+
+    /// The phone push for a question: never its text (it passes through the ntfy server),
+    /// nor which agent asks.
     static func questionNotification(project: String) -> String {
-        TextSanitizer.plain(project + " · Claude asks a question · answer in the app", maxLength: maxLength)
+        TextSanitizer.plain(project + " · a question for you · answer in the app", maxLength: maxLength)
     }
 }

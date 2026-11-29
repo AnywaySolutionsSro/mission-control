@@ -6,7 +6,7 @@ import Testing
 /// C1: the `claude -p` stream-json launch line. Every value that reaches the argument array is
 /// checked first; a launch that cannot be made safe is refused whole.
 struct ClaudeLaunchTests {
-    static let uuid = "c74b48ff-ab1b-4236-a168-2da670c81cb8"
+    static let uuid = "00000000-0000-4000-8000-000000000001"
     static let message = "d0393293-1111-4222-8333-444455556666"
     static let claude = URL(fileURLWithPath: "/opt/claude/bin/claude")
 

@@ -2,9 +2,10 @@ import Foundation
 import MCProtocol
 import Observation
 
-/// Settings › Projects (W4-ROOTS): the Studio's project sources and the add flow, the same
-/// on both Macs. The path is typed (a laptop's Finder shows the wrong Mac), completed from
-/// the Studio's directory names, and previewed by the Studio before anything is added.
+/// Settings › Projects (W4-ROOTS, P1): the Studio's explicit projects, its folder sources
+/// with their suggestions, and the add flow, the same on both Macs. The path is typed (a
+/// laptop's Finder shows the wrong Mac), completed from the Studio's directory names, and
+/// previewed by the Studio before anything is added (`ProjectSourcesModel+Projects`).
 @MainActor
 @Observable
 public final class ProjectSourcesModel {
@@ -13,6 +14,16 @@ public final class ProjectSourcesModel {
 
     /// As the Studio last scanned them; nil until it answers.
     public private(set) var statuses: [ProjectSourceStatus]?
+    /// Sources removed here that the Studio still lists: held behind an Undo toast, or sent.
+    public private(set) var hiddenPaths: Set<String> = []
+    /// Removals sent and not yet answered by a list without them or an error, which puts
+    /// them back.
+    private(set) var removalsInFlight: Set<String> = []
+
+    /// The folder sources Settings lists: the Studio's, less those just removed here.
+    public var shownFolderSources: [ProjectSourceStatus] {
+        folderSources.filter { !hiddenPaths.contains($0.source.path) }
+    }
     public private(set) var isAdding = false
     public var draftPath = ProjectSourcesModel.initialPath {
         didSet { draftChanged() }
@@ -34,8 +45,35 @@ public final class ProjectSourcesModel {
     public private(set) var submitError: String?
     /// Bumped when the path field should take the keyboard.
     public private(set) var focusToken = 0
-    /// Something outside Settings asked for the add flow; Settings shows Projects.
-    public private(set) var pendingOpen = false
+    /// Something outside Settings asked for the add flow or the suggestions; Settings shows Projects.
+    public internal(set) var pendingOpen = false
+
+    // MARK: Projects and suggestions (P1)
+
+    /// The projects the user added, in the Studio's order.
+    public internal(set) var explicitProjects: [ProjectSourceStatus] = []
+    /// The folders that suggest projects.
+    public internal(set) var folderSources: [ProjectSourceStatus] = []
+    /// Every folder's suggestions, each once, by name.
+    public internal(set) var projectSuggestions: [ProjectInfo] = []
+    /// The suggestion the keyboard is on.
+    public internal(set) var highlightedSuggestion = 0
+    /// The project being added (from a suggestion or an undo), until the Studio answers.
+    public internal(set) var addingProject: String?
+    /// Why the last project add was refused.
+    public internal(set) var projectError: String?
+    /// The project just removed, while its undo is offered (only once the Studio's list
+    /// confirms the removal, and only for a project inside a folder source).
+    public internal(set) var removed: ProjectSource?
+    /// A removal sent and not yet confirmed by the Studio's list, and whether it may be undone.
+    public internal(set) var pendingRemoval: (source: ProjectSource, undoable: Bool)?
+    /// A project outside every folder source whose removal waits for a second press: it
+    /// could not be added back from here.
+    public internal(set) var confirmingRemoval: String?
+    /// An undo pressed while another add was in flight: sent once that one is answered.
+    public internal(set) var queuedAdd: String?
+    /// Bumped when the suggestions list should take the keyboard.
+    public internal(set) var suggestionsFocusToken = 0
 
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
     /// How long typing settles before the Studio is asked; nil asks at once (tests).
@@ -50,6 +88,12 @@ public final class ProjectSourcesModel {
     /// Asks the Studio for its sources.
     public func load() {
         send(.listProjectSources)
+    }
+
+    /// From the sidebar's "N suggestions": Settings opens on Projects, on the suggestions.
+    public func requestSuggestions() {
+        pendingOpen = true
+        suggestionsFocusToken += 1
     }
 
     /// From the sidebar or New Session: Settings opens on Projects with the add flow.
@@ -131,6 +175,19 @@ public final class ProjectSourcesModel {
         return (path, preview.kind, preview.depth, preview.needsConfirmation && confirmsHome)
     }
 
+    func hide(_ path: String) {
+        hiddenPaths.insert(path)
+    }
+
+    func unhide(_ path: String) {
+        hiddenPaths.remove(path)
+    }
+
+    /// A removal went to the Studio; its answer is the new list, or an error.
+    func removalSent(_ path: String) {
+        removalsInFlight.insert(path)
+    }
+
     func submitFailed(_ message: String) {
         isSubmitting = false
         submitError = message
@@ -143,6 +200,12 @@ public final class ProjectSourcesModel {
         switch message {
         case .projectSources(let list):
             statuses = list
+            // A removed source the Studio no longer lists is done: nothing left to hide or
+            // wait for. One it still lists (a list sent for another reason) stays pending.
+            let listed = Set(list.map(\.source.path))
+            hiddenPaths.formIntersection(listed)
+            removalsInFlight.formIntersection(listed)
+            derive(list)
             if isSubmitting { cancelAdding() }
             submitError = nil
         case .projectSourcePreview(let answer):
@@ -155,11 +218,36 @@ public final class ProjectSourcesModel {
         return true
     }
 
-    /// An error while an add was in flight is its refusal; true when it was taken.
+    /// An error while a project add or removal, or a source add, was in flight is its
+    /// refusal; true when it was taken. An error while a source removal from an Undo toast is
+    /// in flight puts that source back with the reason; on its own it is not taken, as it may
+    /// be about something else, so it still shows.
     func noteError(_ text: String) -> Bool {
+        if !removalsInFlight.isEmpty {
+            hiddenPaths.subtract(removalsInFlight)
+            removalsInFlight = []
+            submitError = text
+        }
+        if addingProject != nil {
+            addingProject = nil
+            projectError = text
+            return true
+        }
+        if pendingRemoval != nil {
+            pendingRemoval = nil
+            projectError = text
+            return true
+        }
         guard isSubmitting else { return false }
         submitFailed(text)
         return true
+    }
+
+    /// A removal could not be written to the Studio: its source comes back with `reason`.
+    func removalFailed(_ path: String, reason: String) {
+        removalsInFlight.remove(path)
+        hiddenPaths.remove(path)
+        submitFailed(reason)
     }
 
     // MARK: Asking the Studio

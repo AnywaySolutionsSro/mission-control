@@ -2,8 +2,8 @@ import MCProtocol
 import SwiftUI
 
 /// New session's optional Name step (W4-NAME): one line, never required. Tab and Shift-Tab
-/// move between steps, Return starts the session, Escape closes the panel. Empty starts the
-/// session under its tmux name.
+/// move between steps, Return moves on to the prompt, Escape closes the panel. Empty starts
+/// the session under its tmux name.
 struct NewSessionNameField: View {
     @Bindable var model: AppModel
 
@@ -37,7 +37,7 @@ struct NewSessionNameField: View {
 
     var actions: NameFieldActions {
         NameFieldActions(
-            onChange: change, onSubmit: model.submitNewSession, onCancel: cancel, onStep: step,
+            onChange: change, onSubmit: model.confirmNewSessionStep, onCancel: cancel, onStep: step,
             onFocus: model.nameFocusChanged)
     }
 

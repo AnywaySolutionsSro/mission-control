@@ -8,6 +8,7 @@ let package = Package(
         .executable(name: "Octopod", targets: ["Octopod"]),
         .executable(name: "mc-hook", targets: ["mc-hook"]),
         .executable(name: "mc-relay", targets: ["mc-relay"]),
+        .executable(name: "octopod-agentd", targets: ["octopod-agentd"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.4"),
@@ -40,6 +41,8 @@ let package = Package(
         .executableTarget(name: "Octopod", dependencies: ["MCUI", "MCHost"]),
         .executableTarget(name: "mc-hook", dependencies: ["MCHookKit"]),
         .executableTarget(name: "mc-relay", dependencies: ["MCRelayKit"]),
+        // The per-session broker that outlives the app. All logic is in MCHost (`Broker/`).
+        .executableTarget(name: "octopod-agentd", dependencies: ["MCHost"]),
         .testTarget(name: "MCAccessTests", dependencies: ["MCAccess", "MCHost"]),
         .testTarget(name: "MCRelayKitTests", dependencies: ["MCRelayKit"]),
         .testTarget(name: "MCProtocolTests", dependencies: ["MCProtocol"]),

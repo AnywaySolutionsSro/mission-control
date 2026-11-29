@@ -43,12 +43,14 @@ struct NewSessionAgentTests {
         #expect(model.newSessionSteps == [.project, .agent, .permissions, .name, .prompt])
         #expect(model.newSessionAgents == [.claude, .codex])
         #expect(model.newSessionAgent == .claude)
-        // Return, Return, Return, Return: project, agent, permissions, then start.
+        // Return walks every step in order: project, agent, permissions, name, then the prompt.
         press(model, Self.enter)
         #expect(model.newSessionStep == .agent)
         press(model, Self.enter)
         #expect(model.newSessionStep == .permissions)
         press(model, Self.enter)
+        #expect(model.newSessionStep == .name)
+        model.confirmNewSessionStep()
         #expect(model.newSessionStep == .prompt)
         model.newSessionPrompt = "Polish the grid"
         model.confirmNewSessionStep()
@@ -182,9 +184,13 @@ struct NewSessionAgentTests {
         model.beginNewSession()
         model.setNewSessionMode(.resume)
         model.setNewSessionMode(.resume)
-        #expect(model.newSessionSteps == [.project, .conversation])
+        #expect(model.newSessionSteps == [.project, .permissions, .conversation])
         #expect(model.newSessionStep == .project)
         press(model, Self.enter)
+        // The mode it resumes in is a step of its own, never a silent reuse.
+        #expect(model.newSessionStep == .permissions)
+        press(model, "2")
+        #expect(model.newSessionPermissionMode == .acceptEdits)
         #expect(model.newSessionStep == .conversation)
         #expect(sent.all.last == .listConversations(projectPath: path("atelier")))
         #expect(model.isLoadingConversations)
@@ -200,7 +206,7 @@ struct NewSessionAgentTests {
         press(model, Self.enter)
         #expect(sent.all.last == .resumeConversation(
             projectPath: path("atelier"), agent: .claude, conversationId: "0b6c1f7e-1111-4c1e-9a55-000000000003",
-            permissionMode: .rules))
+            permissionMode: .acceptEdits))
         #expect(!model.isComposingSession)
     }
 
