@@ -155,10 +155,10 @@ extension AppModel {
             cancelStartPicker()
             return true
         }
-        guard let digit = input.key.wholeNumberValue, PermissionMode.allCases.indices.contains(digit - 1) else {
+        guard let digit = input.key.wholeNumberValue, PermissionModeStyle.startModes.indices.contains(digit - 1) else {
             return false
         }
-        startFromSupervisor(target, mode: PermissionMode.allCases[digit - 1])
+        startFromSupervisor(target, mode: PermissionModeStyle.startModes[digit - 1])
         return true
     }
 

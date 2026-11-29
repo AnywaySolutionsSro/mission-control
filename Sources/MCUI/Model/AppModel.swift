@@ -418,6 +418,9 @@ public final class AppModel {
             logos.apply(candidates: items, of: path)
         case .projectSources, .projectSourcePreview, .directoryListing:
             _ = projectSources.apply(message)
+        case .sessionCatalog, .fileMatches, .commandOutput, .inputState:
+            // Structured sessions: nothing shows these until the client model for them lands.
+            return
         }
     }
 

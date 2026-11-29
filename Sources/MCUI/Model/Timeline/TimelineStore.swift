@@ -197,7 +197,8 @@ public final class TimelineStore {
         case .plan(let steps):
             ingestOther(item.id, plan: steps)
             return false
-        case .unknown:
+        case .notice, .unknown:
+            // A notice is not drawn yet: it gets its own row with the structured session view.
             ingestOther(item.id, plan: nil)
             return false
         case .userMessage(let text):

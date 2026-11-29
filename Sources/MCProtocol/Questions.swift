@@ -43,12 +43,38 @@ public struct QuestionItem: Codable, Sendable, Hashable {
     public let options: [QuestionOption]
     /// More than one option may be picked.
     public let multiSelect: Bool
+    /// The answer is a secret (Codex `isSecret`): typed into a secure field, passed to the
+    /// agent and never stored or logged.
+    public let secret: Bool
+    /// The agent's id for this question (Codex), which its answer must name. `nil` for Claude.
+    public let id: String?
 
-    public init(question: String, header: String, options: [QuestionOption], multiSelect: Bool) {
+    public init(
+        question: String, header: String, options: [QuestionOption], multiSelect: Bool, secret: Bool = false,
+        id: String? = nil
+    ) {
         self.question = question
         self.header = header
         self.options = options
         self.multiSelect = multiSelect
+        self.secret = secret
+        self.id = id
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case question, header, options, multiSelect, secret, id
+    }
+
+    /// A question from a host that predates `secret` and `id` has neither; a malformed one
+    /// reads as absent.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        question = try container.decode(String.self, forKey: .question)
+        header = try container.decode(String.self, forKey: .header)
+        options = try container.decode([QuestionOption].self, forKey: .options)
+        multiSelect = try container.decode(Bool.self, forKey: .multiSelect)
+        secret = (try? container.decodeIfPresent(Bool.self, forKey: .secret)) ?? false
+        id = (try? container.decodeIfPresent(String.self, forKey: .id)) ?? nil
     }
 }
 
@@ -85,6 +111,64 @@ public struct QuestionAnswer: Codable, Sendable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         selected = (try? container.decodeIfPresent([Int].self, forKey: .selected)) ?? []
         other = (try? container.decodeIfPresent(String.self, forKey: .other)) ?? nil
+    }
+}
+
+/// What an MCP server asks the user through the agent (an elicitation): a flat form to fill
+/// in, or a page to open. It rides on `DecisionRecord.form`; the answer is `ClientMessage.decide`
+/// with `form`. Every string is the server's: bounded and cleaned by the host, drawn as untrusted.
+public struct FormPrompt: Codable, Sendable, Hashable {
+    public let message: String
+    public let fields: [FormField]
+    /// The page to open instead of (or before) filling in fields; shown, never opened unasked.
+    public let url: String?
+
+    public init(message: String, fields: [FormField], url: String?) {
+        self.message = message
+        self.fields = fields
+        self.url = url
+    }
+
+    /// False when a required field is of a kind this version cannot show: the user could
+    /// not fill it in, so the form can only be declined. An optional one is left out.
+    public var canBeAccepted: Bool {
+        !fields.contains { $0.required && $0.kind == .unknown }
+    }
+}
+
+public struct FormField: Codable, Sendable, Hashable {
+    public enum Kind: Codable, Sendable, Hashable {
+        case text, number, boolean, choice([String])
+        /// A kind from a newer host: the field is shown as unsupported and never filled in.
+        case unknown
+
+        /// The synthesized shape, read by hand, so that a kind this version cannot read is
+        /// `.unknown` and the rest of the form still arrives. Only a value that is not an
+        /// object is refused.
+        public init(from decoder: any Decoder) throws {
+            switch try WireCase.name(in: decoder) {
+            case "text": self = .text
+            case "number": self = .number
+            case "boolean": self = .boolean
+            case "choice":
+                let options = try? WireCase.fields(of: "choice", in: decoder).decode([String].self, forKey: WireKey.value)
+                self = options.map(Kind.choice) ?? .unknown
+            default: self = .unknown
+            }
+        }
+    }
+
+    /// The name the answer is sent under (`decide`'s `form` key).
+    public let key: String
+    public let label: String
+    public let kind: Kind
+    public let required: Bool
+
+    public init(key: String, label: String, kind: Kind, required: Bool) {
+        self.key = key
+        self.label = label
+        self.kind = kind
+        self.required = required
     }
 }
 

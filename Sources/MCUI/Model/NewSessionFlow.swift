@@ -130,8 +130,8 @@ public enum NewSessionKeyMap {
         if let offset = permissionMoves[key] {
             return .move(offset)
         }
-        guard let digit = key.wholeNumberValue, PermissionMode.allCases.indices.contains(digit - 1) else { return nil }
-        return .pickMode(PermissionMode.allCases[digit - 1])
+        guard let digit = key.wholeNumberValue, PermissionModeStyle.startModes.indices.contains(digit - 1) else { return nil }
+        return .pickMode(PermissionModeStyle.startModes[digit - 1])
     }
 
     private static let permissionMoves: [Character: Int] = [

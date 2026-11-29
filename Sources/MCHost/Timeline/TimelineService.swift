@@ -161,7 +161,7 @@ public actor TimelineService {
         switch item.kind {
         case .userMessage(let text): "User: " + text
         case .assistantText(let text): "Agent: " + text
-        case .toolCall, .plan, .unknown: nil
+        case .toolCall, .plan, .notice, .unknown: nil
         }
     }
 
