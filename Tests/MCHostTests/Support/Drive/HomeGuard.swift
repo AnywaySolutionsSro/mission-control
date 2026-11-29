@@ -153,7 +153,8 @@ struct HomeScan {
     }
 
     private func insideHome(_ path: String) -> Bool {
-        homes.contains { Self.isAt(path.lowercased(), $0) }
+        let path = Self.normalized(path)
+        return homes.contains { Self.isAt(path, $0) }
     }
 
     /// The path with its symlinks followed, one component at a time, with `readlink` only:
@@ -190,7 +191,12 @@ struct HomeScan {
         path == root || path.hasPrefix(root + "/")
     }
 
-    /// `.`, `..` and repeated slashes folded, in string code only: no URL, no file system.
+    /// The data volume's firmlink root: `/System/Volumes/Data/Users/x` is `/Users/x`.
+    static let dataVolume = ["system", "volumes", "data"]
+
+    /// `.`, `..` and repeated slashes folded, and a leading `/System/Volumes/Data` (any case)
+    /// dropped, in string code only: no URL, no file system. Every compare and every
+    /// `readlink` sees this spelling, so the firmlinked one cannot slip past the home check.
     static func folded(_ path: String) -> String {
         var parts: [Substring] = []
         for part in path.split(separator: "/", omittingEmptySubsequences: true) {
@@ -199,6 +205,9 @@ struct HomeScan {
             case "..": _ = parts.popLast()
             default: parts.append(part)
             }
+        }
+        if parts.count >= dataVolume.count, parts.prefix(dataVolume.count).map({ $0.lowercased() }) == dataVolume {
+            parts.removeFirst(dataVolume.count)
         }
         return "/" + parts.joined(separator: "/")
     }

@@ -274,7 +274,7 @@ def replay(steps, bindings):
             report(missing, number)
             emit(line, delay)
         elif "oversized" in step:
-            emit("x" * step["oversized"], delay)
+            emit("x" * int(step["oversized"]), delay)
         elif "exit" in step or "signal" in step:
             finish(step)
     # An idle script ends as an idle agent does: when its input closes.
@@ -369,7 +369,7 @@ def check_sent(step, got, bindings):
         want = substitute(step["sendRaw"], bindings, missing)
         ok = got == want
     else:
-        want, ok = f"{step['oversized']} bytes", len(got) == step["oversized"]
+        want, ok = f"{step['oversized']} bytes", len(got) == int(step["oversized"])
     if missing:
         raise ScriptError("unbound variable " + ", ".join(sorted(missing)))
     return ok, want

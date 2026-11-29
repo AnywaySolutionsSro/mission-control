@@ -455,6 +455,23 @@ struct ScriptedRuntimeTests {
         #expect(HomeScan.folded("/a/./b/../c//d/") == "/a/c/d")
         #expect(HomeScan.folded("/../..") == "/")
         #expect(HomeScan.normalized("/Users/X/./.CODEX") == "/users/x/.codex")
+        #expect(HomeScan.folded("/System/Volumes/Data/Users/x") == "/Users/x")
+        #expect(HomeScan.folded("/system/VOLUMES/data") == "/")
+        #expect(HomeScan.folded("/System/Volumes/Preboot/x") == "/System/Volumes/Preboot/x")
+    }
+
+    /// The data volume's firmlinked spelling of the home is the home: caught, and never read.
+    @Test func theFirmlinkedSpellingOfTheHomeIsTheHome() {
+        let firmlinked = "/System/Volumes/Data" + Self.home
+        let spec = Self.spec(
+            executable: firmlinked + "/.codex/bin/codex", arguments: ["/system/volumes/data/users/someone/.claude/x"],
+            environment: ["CODEX_HOME": firmlinked + "/elsewhere"], cwd: firmlinked)
+        #expect(HomeGuard.violations(spec, homes: [Self.home]) == [
+            "executable /System/Volumes/Data/Users/someone/.codex/bin/codex",
+            "working directory /System/Volumes/Data/Users/someone",
+            "argument /system/volumes/data/users/someone/.claude/x",
+            "environment CODEX_HOME=/System/Volumes/Data/Users/someone/elsewhere",
+        ])
     }
 
     /// The guard never looks inside a home: with protected folders that cannot be read (no
