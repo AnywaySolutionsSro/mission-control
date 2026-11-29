@@ -69,6 +69,8 @@ struct LeftoverScanner: Sendable {
     let sessionsKnown: Bool
     /// The kinds of app cache looked for (`OwnedCaches.table`; replaced in tests).
     let cacheKinds: [OwnedCaches.Kind]
+    /// When the store's file was made (`OwnedCaches.journal(named:_:)`); nil keeps every broker journal.
+    var storeCreatedAt: Date?
     /// Whether a listing shows no file git does not check (`HiddenChangeScan`; replaced in tests).
     var showsNoHiddenChange: @Sendable (URL, [String]) async -> Bool = { await HiddenChangeScan().showsNone($0, $1) }
 

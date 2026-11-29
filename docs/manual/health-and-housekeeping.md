@@ -62,11 +62,11 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 | A build folder in such a worktree | git ignores it, the worktree hasn't changed in a day | **deleted for good** (a build makes it again) |
 | A build folder in your own checkout | git ignores it, no session works there, the checkout hasn't changed in a week | to the Trash |
 | A scratchpad of a session Octopod ran | nothing in it changed for a week, no session runs in its project | to the Trash |
-| The saved conversation record of a session you removed | the session is gone from Octopod, its agent has stopped, and nothing in the record changed for a week | **deleted for good** |
+| The saved conversation record of a session Octopod no longer has | the session is no longer in Octopod, its agent has certainly stopped, the record is newer than Octopod's session list, and nothing in it changed for a week | **deleted for good**, with the session's leftover connection file |
 
 **What goes to the Trash** can be put back from the Trash in Finder. It still takes disk space until you empty the Trash.
 
-**What is deleted for good** is only what Octopod made and can make again, or no longer needs: build folders in its own session worktrees, and the saved conversation records of sessions you removed. A record is kept while its session is still in Octopod or its agent may still run. A build folder inside a worktree that is itself removed goes with the worktree.
+**What is deleted for good** is only what Octopod made and can make again, or no longer needs: build folders in its own session worktrees, and the saved conversation records of sessions Octopod no longer has. A record is kept while its session is in Octopod, while its agent may still run, and whenever Octopod can't tell. A build folder inside a worktree that is itself removed goes with the worktree.
 
 **What is never touched:** anything with uncommitted, untracked or unmerged work; a worktree with a file marked `assume-unchanged` or `skip-worktree`; anything a session uses; a worktree whose session has not ended; a link, or anything reached through one; anything on another disk or not owned by you; Claude transcripts and Codex sessions.
 

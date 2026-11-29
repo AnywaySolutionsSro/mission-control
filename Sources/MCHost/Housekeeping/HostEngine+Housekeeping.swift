@@ -81,19 +81,22 @@ extension HostEngine {
 
     /// A scanner over what the host knows right now: where every session works, which
     /// registry worktrees belong to a session that ended (and to none the host still has)
-    /// and which do not. When the store cannot say which sessions there are, the scanner
-    /// is told so, and it calls nothing removable.
+    /// and which do not, and when the store's file was made (older broker journals are
+    /// kept). When the store cannot say which sessions there are, the scanner is told so,
+    /// and it calls nothing removable.
     func currentScanner() -> LeftoverScanner {
         let stored = try? store.sessions()
         let sessions = stored ?? []
         let ids = Set(sessions.map(\.id))
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
-        return LeftoverScanner(
+        var scanner = LeftoverScanner(
             git: git.reader, scope: diskScope, liveDirectories: sessions.map(\.projectPath) + sessions.map { checkoutRoot(of: $0).path },
             now: clock(), deadline: Date().addingTimeInterval(housekeeping.scanTime), appWorktrees: Set(ended),
             openWorktrees: Set(records.map(\.path)).subtracting(ended), liveSessionIds: ids, sessionsKnown: stored != nil,
             cacheKinds: housekeeping.cacheKinds)
+        scanner.storeCreatedAt = OwnedCaches.birthTime(of: paths.database.path)
+        return scanner
     }
 
     /// Scans now, remembers the report and tells every client. `withCaches` also looks for
@@ -127,7 +130,7 @@ extension HostEngine {
     }
 
     /// Scans again and removes the leftovers `wanted` picks (on an automatic run the app's
-    /// own caches are among them), each only if it is still in its class when its turn
+    /// own caches and ended brokers' journals are among them), each only if it is still in its class when its turn
     /// comes, and only while the cleanup log can be written.
     func cleanUp(
         automatic: Bool, priority: TaskPriority = .utility, _ wanted: @Sendable (HousekeepingItem) -> Bool

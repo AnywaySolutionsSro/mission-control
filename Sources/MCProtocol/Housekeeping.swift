@@ -73,7 +73,8 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
     public enum Outcome: String, Codable, Sendable {
         /// In the Trash: it can be put back.
         case trashed
-        /// Deleted for good: something the app made and can make again.
+        /// Deleted for good: something the app made and can make again, or an ended
+        /// broker's journal or socket of a session the host no longer has.
         case deleted
         /// A worktree `git worktree remove` took; its commits stay in the branch the note names.
         case removedByGit

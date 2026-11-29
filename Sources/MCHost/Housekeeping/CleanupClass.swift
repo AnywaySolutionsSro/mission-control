@@ -29,7 +29,8 @@ enum CleanupClass: String, Sendable, CaseIterable {
         case git
         /// To the Trash, where it can be put back.
         case trash
-        /// Deleted for good: only what the app made and can make again.
+        /// Deleted for good: only what the app made and can make again, and what a broker
+        /// that certainly ended left of a session the host no longer has.
         case permanent
         case none
     }
