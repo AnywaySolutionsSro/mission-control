@@ -180,13 +180,15 @@ struct SupervisorStore: Sendable {
 
     // MARK: - Scheduled ideas
 
-    /// The HEAD each project's last scheduled ideas run saw: a side table created in place
-    /// (`IF NOT EXISTS`) on first use, so it needs no migration.
-    static let ideasHeadsTable = """
+    /// The HEAD each project's last scheduled ideas run saw. Appended to `Migrations.all`;
+    /// idempotent (`IF NOT EXISTS`) like the others.
+    static let ideasHeadsMigration = [
+        """
         CREATE TABLE IF NOT EXISTS supervisor_ideas_heads (
             project_path TEXT PRIMARY KEY NOT NULL, head_sha TEXT NOT NULL, at REAL NOT NULL
         ) STRICT
-        """
+        """,
+    ]
 
     /// What scheduled runs started at or after `since` hold or were charged.
     func scheduledSpend(since: Date) throws -> Double {
@@ -217,8 +219,7 @@ struct SupervisorStore: Sendable {
     /// The HEAD the project's last scheduled ideas run saw.
     func lastIdeasHead(projectPath: String) throws -> String? {
         try store.withDatabase { db in
-            try db.execute(Self.ideasHeadsTable)
-            return try db.query(
+            try db.query(
                 "SELECT head_sha FROM supervisor_ideas_heads WHERE project_path = ?", [.text(projectPath)]
             ) { try $0.text(0) }.first
         }
@@ -227,7 +228,6 @@ struct SupervisorStore: Sendable {
     /// Records the HEAD a scheduled ideas run of the project saw.
     func recordIdeasHead(_ head: String, projectPath: String, at: Date) throws {
         try store.withDatabase { db in
-            try db.execute(Self.ideasHeadsTable)
             try db.execute(
                 "INSERT OR REPLACE INTO supervisor_ideas_heads (project_path, head_sha, at) VALUES (?, ?, ?)",
                 [.text(projectPath), .text(head), .real(at.timeIntervalSince1970)])

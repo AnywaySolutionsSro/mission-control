@@ -134,6 +134,8 @@ enum Migrations {
         Store.titlesMigration,
         // 17: the supervisor's suggestions feed and its mutes (`SuggestionStore`).
         SuggestionStore.schema,
+        // 18: the HEAD each project's last scheduled ideas run saw (`SupervisorStore`).
+        SupervisorStore.ideasHeadsMigration,
     ]
 
     static let sessionLaunch = [

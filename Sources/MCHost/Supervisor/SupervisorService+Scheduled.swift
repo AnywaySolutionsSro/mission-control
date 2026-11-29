@@ -16,11 +16,13 @@ extension SupervisorService {
     static let maxCommitSeconds: Int64 = 1 << 40
 
     /// Starts the scheduled ideas run of the due project that has waited longest, and returns
-    /// its path; none when no project is due. Nothing starts without a usable key, with the
-    /// supervisor off, past the warning threshold, at the daily ceiling, while another
-    /// scheduled run is in flight, or for a project the supervisor is busy with. The caller
-    /// (`initiativeTick`) calls it only at quiet moments.
+    /// its path; none when no project is due. Nothing starts with scheduled ideas switched off
+    /// (`SupervisorConfig.scheduledIdeas`), without a usable key, with the supervisor off,
+    /// past the warning threshold, at the daily ceiling, while another scheduled run is in
+    /// flight, or for a project the supervisor is busy with or whose ideas the user muted or
+    /// snoozed (`ideasPaused`). The caller (`initiativeTick`) calls it only at quiet moments.
     func runScheduledIdeasIfDue() async -> [String] {
+        guard config.scheduledIdeas else { return [] }
         if case .refuse = BudgetPolicy.admit(await budgetInputs(), origin: .scheduled, reservationUSD: 0) { return [] }
         let now = clock()
         let candidates: [ScheduledIdeasPolicy.Project]
@@ -31,7 +33,7 @@ extension SupervisorService {
             guard ScheduledIdeasPolicy.hasRoom(spentTodayUSD: spent) else { return [] }
             candidates = try await scheduledCandidates(now: now)
         } catch {
-            log("supervisor: scheduled ideas cannot read the ledger: \(error)")
+            log("supervisor: scheduled ideas cannot read their records: \(error)")
             return []
         }
         let listed = await listedProjects()
@@ -47,14 +49,16 @@ extension SupervisorService {
         return []
     }
 
-    /// The listed projects that are not busy and had no ideas run in the last day, with what
-    /// the policy needs. Only those are read with git.
+    /// The listed projects that are not busy, whose ideas are not muted or snoozed and that had
+    /// no ideas run in the last day, with what the policy needs. Only those are read with git.
     private func scheduledCandidates(now: Date) async throws -> [ScheduledIdeasPolicy.Project] {
         let activity = sessionActivity()
         var candidates: [ScheduledIdeasPolicy.Project] = []
         for project in await listedProjects().prefix(Self.maxScheduledProjects) where !busy.contains(project.path) {
             let lastRun = try ledger.lastIdeasRun(projectPath: project.path)
-            guard !ScheduledIdeasPolicy.ranRecently(lastRun, now: now) else { continue }
+            guard !ScheduledIdeasPolicy.ranRecently(lastRun, now: now),
+                  try !ideasPaused(projectPath: project.path, now: now)
+            else { continue }
             let lastHead = try ledger.lastIdeasHead(projectPath: project.path)
             let (head, committed) = await headAndCommitTime(project.path)
             let latest = [activity[project.path], committed].compactMap { $0 }.max()
@@ -62,6 +66,22 @@ extension SupervisorService {
                 path: project.path, head: head, lastIdeasHead: lastHead, lastIdeasAt: lastRun, lastActivity: latest))
         }
         return candidates
+    }
+
+    /// Whether the feed's state says no ideas for the project now (`SuggestionStore`): ideas
+    /// muted as a kind, an `idea` mute whose subject is the project's exact path, or an
+    /// `idea` item of the project snoozed past `now`. A muted or snoozed project spends nothing.
+    func ideasPaused(projectPath: String, now: Date) throws -> Bool {
+        let kind = SQLValue.text(Suggestion.Kind.idea.rawValue)
+        return try sessions.withDatabase { db in
+            try db.query(
+                """
+                SELECT EXISTS (SELECT 1 FROM supervisor_suggestion_mutes WHERE kind = ? AND subject IN ('', ?))
+                    OR EXISTS (SELECT 1 FROM supervisor_suggestions WHERE kind = ? AND project_path = ? AND snoozed_until > ?)
+                """,
+                [kind, .text(projectPath), kind, .text(projectPath), .real(now.timeIntervalSince1970)]
+            ) { $0.int(0) }[0] != 0
+        }
     }
 
     /// Launches the run (re-checking that no scheduled run started meanwhile) and records the

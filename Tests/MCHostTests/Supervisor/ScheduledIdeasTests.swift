@@ -194,7 +194,7 @@ private extension Int {
         git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
         try h.store.rawDatabase.execute("ALTER TABLE supervisor_runs RENAME COLUMN origin TO gone")
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
-        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: scheduled ideas cannot read the ledger:") })
+        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: scheduled ideas cannot read their records:") })
     }
 
     @Test func aHeadThatCannotBeRecordedIsLoggedAndTheDayStillCounts() async throws {
@@ -202,7 +202,6 @@ private extension Int {
         let h = try ServiceHarness(git: git.fake)
         defer { h.cleanup() }
         git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
-        try h.store.rawDatabase.execute(SupervisorStore.ideasHeadsTable)
         try h.store.rawDatabase.execute(
             "CREATE TRIGGER no_heads BEFORE INSERT ON supervisor_ideas_heads BEGIN SELECT RAISE(ABORT, 'broken'); END")
         #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
@@ -211,6 +210,66 @@ private extension Int {
         // The ledger still holds the run: nothing more that day.
         h.clock.advance(by: 2.h)
         #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+    }
+
+    @Test func theSwitchOffStartsNothing() async throws {
+        let git = ScheduledGit()
+        let h = try ServiceHarness(budget: SupervisorBudgetConfig(billingDay: 1, scheduledIdeas: false), git: git.fake)
+        defer { h.cleanup() }
+        git.set(h.path, head: ScheduledGit.head1, committed: h.clock.now)
+        #expect(await h.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(git.probes == 0 && h.http.requests.isEmpty)
+        // Settings turn it on again.
+        await h.service.reconfigure(budget: SupervisorBudgetConfig(billingDay: 1, scheduledIdeas: true))
+        #expect(await h.service.runScheduledIdeasIfDue() == [h.path])
+        await h.service.waitForRuns()
+    }
+
+    @Test func theSwitchIsOnByDefaultAndKeptInTheConfig() throws {
+        #expect(SupervisorConfig.standard.scheduledIdeas)
+        #expect(SupervisorBudgetConfig().scheduledIdeas)
+        let older = try JSONDecoder().decode(SupervisorConfig.self, from: Data(#"{"enabled":true}"#.utf8))
+        #expect(older.scheduledIdeas)
+        var off = SupervisorConfig.standard
+        off.scheduledIdeas = false
+        let decoded = try JSONDecoder().decode(SupervisorConfig.self, from: JSONEncoder().encode(off))
+        #expect(decoded == off && !decoded.scheduledIdeas)
+        #expect(!SupervisorBudgetConfig(off).scheduledIdeas)
+    }
+
+    @Test func mutedOrSnoozedIdeasSpendNothing() async throws {
+        let other = try TempProject(name: "other")
+        defer { other.cleanup() }
+        let git = ScheduledGit()
+        let mine = try TempProject(name: "mine")
+        defer { mine.cleanup() }
+        let h2 = try ServiceHarness(git: git.fake, projects: [mine.info, other.info])
+        defer { h2.cleanup() }
+        for path in [mine.root.path, other.root.path] { git.set(path, head: ScheduledGit.head1, committed: h2.clock.now) }
+        let feed = SuggestionStore(store: h2.store)
+        // Ideas muted as a kind: nothing anywhere, and no git read.
+        try feed.mute(kind: .idea, subject: nil)
+        #expect(await h2.service.runScheduledIdeasIfDue().isEmpty)
+        #expect(git.probes == 0)
+        try feed.unmute(kind: .idea, subject: nil)
+        // One idea muted (by its id) does not pause the project; the project muted by its path does.
+        try feed.mute(kind: .idea, subject: UUID().uuidString)
+        try feed.mute(kind: .idea, subject: mine.root.path)
+        // The other project's ideas snoozed until tomorrow.
+        try h2.store.rawDatabase.execute(
+            """
+            INSERT INTO supervisor_suggestions (id, kind, subject, project_path, title, detail, urgency, facts, action,
+                first_seen, reported, snoozed_until) VALUES ('idea:x', 'idea', 'x', ?, 't', 'd', 'info', 'x', '{}', 0, 1, ?)
+            """,
+            [.text(other.root.path), .real(h2.clock.now.addingTimeInterval(1.d).timeIntervalSince1970)])
+        #expect(await h2.service.runScheduledIdeasIfDue().isEmpty)
+        // The snooze ends: the other project starts; the muted one never does.
+        h2.clock.advance(by: 1.d + 1)
+        for path in [mine.root.path, other.root.path] { git.set(path, head: ScheduledGit.head1, committed: h2.clock.now) }
+        #expect(await h2.service.runScheduledIdeasIfDue() == [other.root.path])
+        await h2.service.waitForRuns()
+        h2.clock.advance(by: 2.d)
+        #expect(await h2.service.runScheduledIdeasIfDue().isEmpty)
     }
 
     @Test func withoutAKeyOrWithTheSupervisorOffNothingStarts() async throws {

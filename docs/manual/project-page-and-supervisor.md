@@ -38,7 +38,7 @@ The supervisor is an assistant that reads your projects and suggests what to do 
 
 In **Settings › Supervisor**:
 
-1. Turn on **Run the supervisor**.
+1. Turn on **Run the supervisor**. **Suggest ideas on a schedule** (on by default) lets it propose ideas by itself; see [Ideas the supervisor has by itself](#ideas-the-supervisor-has-by-itself).
 2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
 3. Under **Monthly limits**, set:
    - **Monthly cap**: the API credit for one billing period (at most $200);
@@ -90,7 +90,8 @@ The supervisor also proposes ideas without being asked, so you find a few fresh 
 - **When.** At most once a day for each project, and only for a project that is active (a session or a commit in the last 7 days) and has new commits since the supervisor last had ideas for it by itself. It waits for a quiet moment (no session working, the Mac not busy or hot) and works on one project at a time. If you pressed **Ask for ideas** in the last day, it waits.
 - **What it costs.** It uses the cheaper Haiku model, at most $0.30 a run and at most 3 ideas. All of it together spends at most $1.50 a day (about $45 a month), counted in **This period** like everything else. It stops once spending passes **Warn at**.
 - **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
-- **Turning it off.** It runs only while **Run the supervisor** is on and a key is stored. Turning **Run the supervisor** off stops it, together with everything else the supervisor does. A lower **Warn at** stops it sooner in the month. There is no separate switch.
+- **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
+- **Muting.** If you mute ideas in the suggestions ("Don't suggest this again" for the whole kind), the supervisor has no ideas by itself at all, and spends nothing on them.
 
 ## Thread
 

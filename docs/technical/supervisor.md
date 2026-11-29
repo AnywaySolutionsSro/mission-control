@@ -74,7 +74,7 @@ An ideas run must answer through the `submit_ideas` tool. `IdeaSchema.validate(_
 
 ## Budget
 
-The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`.
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, and `scheduledIdeas` (default `true`; absent in an older file reads as `true`). `SupervisorBudgetConfig.init(_:)` carries all of them to the service; saving Settings calls `SupervisorService.reconfigure`.
 
 - The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
 - Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
@@ -847,16 +847,18 @@ The supervisor proposes ideas for active projects by itself (spec §17.2, ruling
 
 - **When.** `initiativeTick()` calls `runScheduledIdeasIfDue()` only at a quiet moment. So only a service with an initiative loop starts scheduled ideas (the app's host; never a test that does not call it directly).
 - **Gates, in order.** Each one that fails starts nothing and reads nothing more:
+  0. The switch: `SupervisorBudgetConfig.scheduledIdeas` (Settings › Supervisor › **Suggest ideas on a schedule**). Off, nothing starts.
   1. `BudgetPolicy.admit` with origin `scheduled`: no usable key, the supervisor switched off, no cap or billing day, past the warning threshold or the hard stop all refuse.
   2. No scheduled run in flight (`SupervisorStore.scheduledRunInFlight`, a `running` ledger row with origin `scheduled`): one scheduled run at a time.
   3. The day's scheduled spending (`SupervisorStore.scheduledSpend(since:)`, reserved plus charged of `scheduled` runs started since the calendar day's start) plus one run's cap ($0.30) fits under `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50; `hasRoom`). A spending that is not a finite, non-negative number leaves no room.
   4. Per listed project (at most 512), skipping one the supervisor is busy with: no ideas run of any origin started in the last 24 hours (`SupervisorStore.lastIdeasRun`). On-demand ideas count, so an **Ask for ideas** defers the scheduled one by a day.
+  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject). A project is skipped when an `idea` mute has its exact path as subject, or when an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A muted or snoozed project is not read with git and spends nothing.
 - **Facts.** Only projects past gate 4 are read with git: one `log -n 1 --no-color --format=%H %ct` through `HardenedGit` (`scheduledProbe`). The output (first 256 bytes) must be exactly a full object id and a commit time from 0 to 2^40 seconds; anything else, or a failed git, gives no HEAD and no commit time. The last activity is the later of that commit time and the latest `lastActivity` of the project's sessions, matched by the exact `projectPath` string (sessions that cannot be read count as none).
 - **Policy.** `ScheduledIdeasPolicy.due` keeps a project whose HEAD is known and differs from `SupervisorStore.lastIdeasHead`, that had no ideas run for `minInterval` (24 hours; a run in the future counts as recent) and whose last activity is at most `activeWithin` (7 days) old. Unknown values are never due. The order is least recently run first (never run first), ties by path.
-- **Start.** The first due project that `refusal(path:origin:)` admits is launched as an `ideas` run with origin `scheduled` and no client. Between the refusal and the launch nothing suspends, and the in-flight check is repeated there. After the launch the HEAD it saw is recorded in `supervisor_ideas_heads` (`recordIdeasHead`), a side table created in place (`CREATE TABLE IF NOT EXISTS`) on every access, not a numbered migration. A failure to record it is logged; the 24-hour gate still holds, because it reads the ledger.
+- **Start.** The first due project that `refusal(path:origin:)` admits is launched as an `ideas` run with origin `scheduled` and no client. Between the refusal and the launch nothing suspends, and the in-flight check is repeated there. After the launch the HEAD it saw is recorded in `supervisor_ideas_heads` (`recordIdeasHead`; migration 18, `SupervisorStore.ideasHeadsMigration`). A failure to record it is logged; the 24-hour gate still holds, because it reads the ledger.
 - **The run.** Haiku, cap $0.30, at most 3 ideas, 8 requests, with the same tools, prompt, dedupe and storage as an on-demand ideas run. Each request reserves its worst case as usual, so the period's hard stop holds too. Its ideas reach the feed as ordinary `new` ideas; nothing happens until the user acts on one.
 - **Worst case.** One run at a time, each at most $0.30, admitted only while the day's total plus $0.30 is at most $1.50: at most $1.50 a day of scheduled work, about $45 a month.
-- An unreadable ledger is logged (`supervisor: scheduled ideas cannot read the ledger: …`) and starts nothing.
+- An unreadable ledger or feed is logged (`supervisor: scheduled ideas cannot read their records: …`) and starts nothing.
 
 ### Suggestion tools
 
