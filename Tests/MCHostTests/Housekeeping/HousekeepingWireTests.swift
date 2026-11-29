@@ -43,18 +43,23 @@ import Testing
     @Test func aResultOfThousandsOfRemovalsListsAHundredAndCountsTheRest() throws {
         let cleaned = (0..<8_000).map { (path: Self.hostile(1_000, "c\($0)"), bytes: Int64(10), trashed: $0 % 2 == 0) }
         let failed = (0..<8_000).map { (path: Self.hostile(1_000, "f\($0)"), problem: String(repeating: "\u{2}", count: 500)) }
-        let result = HousekeepingWire.result(at: Date(timeIntervalSince1970: 5), automatic: true, cleaned: cleaned, failed: failed)
+        let result = HousekeepingWire.result(
+            at: Date(timeIntervalSince1970: 5), mode: .scheduled, cleaned: cleaned, failed: failed,
+            classes: Array(repeating: "buildFolder", count: 5_000) + Array(repeating: "scratchpad", count: 3_000))
         #expect(result.cleaned.count == 100 && result.failed.count == 100)
         #expect(result.cleanedCount == 8_000 && result.failedCount == 8_000)
         #expect(result.freedBytes == 80_000 && result.trashedBytes == 40_000 && result.automatic)
+        #expect(result.mode == .scheduled && result.classCounts == ["buildFolder": 5_000, "scratchpad": 3_000])
         #expect(result.cleaned.allSatisfy { $0.utf8.count <= HousekeepingWire.maxCleanedBytes && $0.hasSuffix("…") })
         #expect(result.failed.allSatisfy { $0.utf8.count <= HousekeepingWire.maxFailedBytes && $0.contains("…: ") })
         #expect(try wireBytes(.housekeepingResult(result)) <= HousekeepingWire.maxReportBytes)
         // A small one is sent whole.
         let small = HousekeepingWire.result(
-            at: Date(timeIntervalSince1970: 5), automatic: false, cleaned: [("/p/.build", 4, true), ("/w", 6, false)], failed: [("/q", "busy")])
+            at: Date(timeIntervalSince1970: 5), mode: .click, cleaned: [("/p/.build", 4, true), ("/w", 6, false)], failed: [("/q", "busy")],
+            classes: ["needsReview", "needsReview"])
         #expect(small == HousekeepingResult(
-            at: Date(timeIntervalSince1970: 5), automatic: false, freedBytes: 10, cleaned: ["/p/.build", "/w"], failed: ["/q: busy"], trashedBytes: 4))
+            at: Date(timeIntervalSince1970: 5), automatic: false, freedBytes: 10, cleaned: ["/p/.build", "/w"], failed: ["/q: busy"], trashedBytes: 4,
+            mode: .click, classCounts: ["needsReview": 2]))
         #expect(small.cleanedCount == 2 && small.failedCount == 1)
     }
 
@@ -70,7 +75,7 @@ import Testing
                 trashPath: Self.hostile(1_000), note: String(repeating: "\u{4}", count: 3_000), automatic: true))
         }
         let cleaned = (0..<8_000).map { (path: Self.hostile(1_000, "c\($0)"), bytes: Int64(1), trashed: true) }
-        let last = HousekeepingWire.result(at: Date(timeIntervalSince1970: 5), automatic: true, cleaned: cleaned, failed: cleaned.map { ($0.path, "x") })
+        let last = HousekeepingWire.result(at: Date(timeIntervalSince1970: 5), mode: .lowDisk, cleaned: cleaned, failed: cleaned.map { ($0.path, "x") })
         func report(items: [HousekeepingItem], records: [CleanupRecord]) -> HousekeepingReport {
             HousekeepingReport(
                 scannedAt: Date(timeIntervalSince1970: 9), volumeTotalBytes: 10, volumeFreeBytes: 5, items: items,

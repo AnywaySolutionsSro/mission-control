@@ -73,13 +73,13 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed.
 
-**The summary.** A run that removed something says so once, in one quiet line: a message in the window and a silent notification, never a dialog. For example: "Freed 3.2 GB: 4 build folders, 2 scratchpads." When some of it went to the Trash, the line ends with how much, for example "1.1 GB is in the Trash until you empty it." A run that removed nothing says nothing.
+**The summary.** A run that removed something says so once, in one quiet line: a message in the window and a silent notification, never a dialog. For example: "Freed 3.2 GB: 4 build folders, 2 scratchpads." When the disk was nearly full and some of it went to the Trash, the line ends with how much, for example "1.1 GB is in the Trash until you empty it." A run that removed nothing says nothing.
 
 ### Recent cleanups
 
-The **Housekeeping** card lists **Recent cleanups**, newest first: the last 8, then "and N more in the last 30 days". Each line shows:
+The **Housekeeping** card and **Settings › Projects › Recent cleanups** list the Studio's recent cleanups, newest first: the last 8, then "and N more in the last 30 days". Each line shows:
 
-- the folder, with your home folder on the Studio shown as `~`;
+- the folder, with your home folder on the Studio shown as `~` (a Studio running an older version shows the whole path);
 - what it was (**Build folder**, **Scratchpad**, **Worktree**, **Cache folder**, …) and whether it was **removed automatically** or **removed by you**, and how long ago;
 - its size;
 - where it went:
@@ -88,7 +88,9 @@ The **Housekeeping** card lists **Recent cleanups**, newest first: the last 8, t
   - **Worktree removed · its commits are in main**: git removed the worktree, and its commits are in the branch named;
   - **Put back from the Trash**.
 
-**Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size. It is one entry, updated by each scan. Remove them with **Clean up safe items…**, or ask the supervisor.
+**Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size. It is one entry, updated by each scan.
+
+In Settings, before the Studio's first scan the section says so; with nothing removed in the last 30 days it says "Nothing was removed in the last 30 days." Remove them with **Clean up safe items…**, or ask the supervisor.
 
 ## Keep the Studio available
 

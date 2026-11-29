@@ -100,10 +100,14 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
     public let note: String
     /// Removed by a scheduled run, not by a click.
     public let automatic: Bool
+    /// `path` as the user reads it, the host's home shortened to "~". Set by the host on the
+    /// records a report carries (never stored in the log); absent from older hosts, where a
+    /// client shows `path`.
+    public let displayPath: String?
 
     public init(
         id: UUID = UUID(), at: Date, path: String, bytes: Int64, cleanupClass: String, outcome: Outcome, trashPath: String? = nil,
-        note: String, automatic: Bool
+        note: String, automatic: Bool, displayPath: String? = nil
     ) {
         self.id = id
         self.at = at
@@ -114,11 +118,38 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
         self.trashPath = trashPath
         self.note = note
         self.automatic = automatic
+        self.displayPath = displayPath
+    }
+
+    /// This record with `displayPath`: `path` with `home` (that folder only, not one that
+    /// starts alike) shortened to "~". Unchanged when `home` is not an absolute folder.
+    public func shown(home: String) -> CleanupRecord {
+        guard home.hasPrefix("/"), home.count > 1 else { return self }
+        let display = path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+        return CleanupRecord(
+            id: id, at: at, path: path, bytes: bytes, cleanupClass: cleanupClass, outcome: outcome, trashPath: trashPath, note: note,
+            automatic: automatic, displayPath: display)
     }
 }
 
 /// What a clean-up did.
 public struct HousekeepingResult: Codable, Sendable, Hashable {
+    /// What started the clean-up.
+    public enum Mode: String, Codable, Sendable {
+        /// A scheduled run at a quiet moment (or after waiting too long for one).
+        case scheduled
+        /// A run because free space was under the threshold.
+        case lowDisk
+        /// The user's click (on the Dashboard or on a proposal).
+        case click
+        /// A mode from a newer host: shown as nothing in particular.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Mode(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
     public let at: Date
     /// Done by a scheduled run, not by a click.
     public let automatic: Bool
@@ -134,10 +165,15 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
     /// The part of `freedBytes` that went to the Trash: it takes space until the Trash is
     /// emptied. 0 from older hosts.
     public let trashedBytes: Int64
+    /// What started it. Nil from older hosts.
+    public let mode: Mode?
+    /// How many items of each cleanup class were removed (`buildFolder`, `scratchpad`, …;
+    /// new ones may appear), over every item, listed or not. Nil from older hosts.
+    public let classCounts: [String: Int]?
 
     public init(
         at: Date, automatic: Bool, freedBytes: Int64, cleaned: [String], failed: [String], trashedBytes: Int64 = 0,
-        cleanedCount: Int? = nil, failedCount: Int? = nil
+        cleanedCount: Int? = nil, failedCount: Int? = nil, mode: Mode? = nil, classCounts: [String: Int]? = nil
     ) {
         self.cleanedCount = max(cleanedCount ?? 0, cleaned.count)
         self.failedCount = max(failedCount ?? 0, failed.count)
@@ -147,6 +183,8 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
         self.cleaned = cleaned
         self.failed = failed
         self.trashedBytes = trashedBytes
+        self.mode = mode
+        self.classCounts = classCounts
     }
 
     public init(from decoder: any Decoder) throws {
@@ -160,6 +198,8 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
         // (Never fewer than are listed, whatever a peer says.)
         cleanedCount = max(try container.decodeIfPresent(Int.self, forKey: .cleanedCount) ?? 0, cleaned.count)
         failedCount = max(try container.decodeIfPresent(Int.self, forKey: .failedCount) ?? 0, failed.count)
+        mode = try container.decodeIfPresent(Mode.self, forKey: .mode)
+        classCounts = try container.decodeIfPresent([String: Int].self, forKey: .classCounts)
     }
 }
 

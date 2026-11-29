@@ -6,12 +6,16 @@ import SwiftUI
 struct RecentCleanupsView: View {
     let recent: RecentCleanupsModel
     let now: Date
+    /// Off where the card around it already says "Recent cleanups" (Settings).
+    var showsHeading = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            Text("Recent cleanups")
-                .font(Typography.small.weight(.semibold))
-                .foregroundStyle(Palette.textSecondary)
+            if showsHeading {
+                Text("Recent cleanups")
+                    .font(Typography.small.weight(.semibold))
+                    .foregroundStyle(Palette.textSecondary)
+            }
             if let worth = recent.worthALook {
                 WorthALookRow(worth: worth)
             }
@@ -89,5 +93,27 @@ struct WorthALookRow: View {
                 .font(Typography.numeric)
                 .foregroundStyle(Palette.textSecondary)
         }
+    }
+}
+
+/// Settings › Projects › Recent cleanups: the same list as the Dashboard's card, from the
+/// Studio's latest report.
+struct RecentCleanupsSettingsCard: View {
+    let model: AppModel
+
+    var body: some View {
+        SettingsCard(title: "Recent cleanups") {
+            if let recent = model.housekeeping.card?.recent, !recent.isEmpty {
+                RecentCleanupsView(recent: recent, now: model.now, showsHeading: false)
+            } else {
+                SettingsNote(symbol: "clock", text: Self.emptyNote(hasScan: model.housekeeping.card != nil))
+            }
+        }
+    }
+
+    static func emptyNote(hasScan: Bool) -> String {
+        hasScan
+            ? "Nothing was removed in the last 30 days."
+            : "Shows after the Studio’s next scan. Press Scan now on the Dashboard to see it sooner."
     }
 }

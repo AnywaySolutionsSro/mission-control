@@ -54,8 +54,7 @@ extension AppModel {
     /// The quiet summary, as a toast (`HousekeepingSummary.toast`): an error only when
     /// nothing was removed and something was left alone.
     func applyHousekeeping(_ result: HousekeepingResult) {
-        let text = HousekeepingSummary.toast(result, records: housekeeping.card?.records ?? [])
-        showToast(result.cleanedCount == 0 && result.failedCount > 0 ? .error : .info, text)
+        showToast(result.cleanedCount == 0 && result.failedCount > 0 ? .error : .info, HousekeepingSummary.toast(result))
     }
 
     /// The link dropped: whatever was asked for will not be answered.

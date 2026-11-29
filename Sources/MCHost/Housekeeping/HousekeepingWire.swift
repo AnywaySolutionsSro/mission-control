@@ -44,16 +44,19 @@ enum HousekeepingWire {
     }
 
     /// What a clean-up did: at most `maxListed` cleaned paths and as many reasons, each cut
-    /// to its limit, with the whole counts and sizes.
+    /// to its limit, with the whole counts and sizes, what started it, and how many of each
+    /// class `classes` (the class of every removed item, in any order) names.
     static func result(
-        at: Date, automatic: Bool, cleaned: [(path: String, bytes: Int64, trashed: Bool)], failed: [(path: String, problem: String)]
+        at: Date, mode: HousekeepingResult.Mode, cleaned: [(path: String, bytes: Int64, trashed: Bool)],
+        failed: [(path: String, problem: String)], classes: [String] = []
     ) -> HousekeepingResult {
         HousekeepingResult(
-            at: at, automatic: automatic, freedBytes: cleaned.reduce(0) { $0 + $1.bytes },
+            at: at, automatic: mode != .click, freedBytes: cleaned.reduce(0) { $0 + $1.bytes },
             cleaned: cleaned.prefix(maxListed).map { SupervisorText.bounded($0.path, maxBytes: maxCleanedBytes) },
             failed: failed.prefix(maxListed).map { SupervisorText.bounded($0.path, maxBytes: maxCleanedBytes) + ": " + $0.problem }
                 .map { SupervisorText.bounded($0, maxBytes: maxFailedBytes) },
-            trashedBytes: cleaned.reduce(0) { $0 + ($1.trashed ? $1.bytes : 0) }, cleanedCount: cleaned.count, failedCount: failed.count)
+            trashedBytes: cleaned.reduce(0) { $0 + ($1.trashed ? $1.bytes : 0) }, cleanedCount: cleaned.count, failedCount: failed.count,
+            mode: mode, classCounts: classes.reduce(into: [:]) { $0[$1, default: 0] += 1 })
     }
 
     /// The report cut down until its wire line fits `maxBytes`: first the log's records, then
