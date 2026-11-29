@@ -42,6 +42,22 @@ struct CodexWireTests {
         #expect(call.receiverThreadIds.count == 511); #expect(call.receiverThreadIds.first == "t1")
     }
 
+    /// N1: ids inside items are bounded too.
+    @Test func everyItemIdIsBounded() {
+        let long = JSONValue.string(String(repeating: "x", count: WireField.maxIdBytes + 1))
+        #expect(CodexThreadItem.decode(["type": "hologram", "id": long]) == .unknown(type: "hologram", id: nil))
+        #expect(CodexThreadItem.decode(["type": "hologram", "id": ""]) == .unknown(type: "hologram", id: nil))
+        #expect(CodexThreadItem.decode(["type": "userMessage", "id": "u", "content": [], "clientId": long])
+            == .userMessage(CodexUserMessage(id: "u", content: [], clientId: nil)))
+        #expect(CodexThreadItem.decode(["type": "commandExecution", "id": "e", "command": "c", "status": "completed", "processId": long])
+            == .commandExecution(CodexCommandExecution(id: "e", command: "c", cwd: nil, status: .completed, aggregatedOutput: nil,
+                                                       exitCode: nil, durationMs: nil, processId: nil)))
+        #expect(CodexThreadItem.decode(["type": "collabAgentToolCall", "id": "a", "tool": "wait", "status": "completed",
+                                        "senderThreadId": long]) == nil)
+        #expect(CodexThreadItem.decode(["type": "subAgentActivity", "id": "s", "agentPath": "/a", "agentThreadId": long,
+                                        "kind": "started"]) == nil)
+    }
+
     @Test func aKnownItemWithoutItsFieldsIsDropped() {
         let broken: [JSONValue] = [
             ["type": "commandExecution", "id": "e1", "status": "inProgress"],

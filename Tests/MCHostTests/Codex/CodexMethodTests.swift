@@ -53,10 +53,6 @@ struct CodexMethodTests {
         #expect(CodexMethod.turnSteer(threadId: "t", expectedTurnId: "u", input: [], clientId: nil).params()["clientUserMessageId"] == nil)
     }
 
-    @Test func aLoadsOwnMembersWinOverThePolicy() {
-        #expect(CodexMethod.load(Self.thread, extra: ["cwd": "/other"])["cwd"] == "/other")
-    }
-
     @Test func startAndResumeBothCarryTheConfig() {
         for method in [CodexMethod.threadStart(Self.thread), .threadResume(id: "t", Self.thread)] {
             #expect(method.params()["config"] == ["model_reasoning_effort": "low"])
@@ -76,6 +72,12 @@ struct CodexMethodTests {
             "threadId": "thr-1", "excludeTurns": true, "cwd": "/ws", "sandbox": "read-only", "approvalPolicy": "never",
             "config": [:],
         ])
+    }
+
+    /// A load's own members (`threadId`, `excludeTurns`) sit beside the policy, never over it.
+    @Test func aResumeKeepsItsIdBesideThePolicy() {
+        let params = CodexMethod.threadResume(id: "thr-9", Self.thread).params()
+        #expect(params["threadId"] == "thr-9"); #expect(params["cwd"] == "/ws"); #expect(params["sandbox"] == "workspace-write")
     }
 
     @Test func aForkIsLoadedReadOnly() {

@@ -29,7 +29,11 @@ Every inbound line is untrusted.
   - a call (`method`) that also carries `result` or `error`.
 
   Only an error may have no id. Very deep nesting is refused by `JSONDecoder`.
-- `WireField` bounds every field it reads. An id is 1–128 bytes, or it is missing. A list keeps at most 512 elements. Every list in the subset goes through it: user-message content, patch changes, subagent receivers, available decisions, questions and options.
+- `WireField` bounds ids and lists, not free text:
+  - Every id in the subset is read with `WireField.id`, so it is 1–128 bytes. That covers thread, turn, item, approval, elicitation, client, process and subagent-thread ids, JSON-RPC string ids, and the ids of unknown items.
+  - An over-long or empty optional id reads as missing. A required one drops the item or makes the request unsupported.
+  - A list keeps at most 512 elements. Every list in the subset is read this way: user-message content, patch changes, subagent receivers, available decisions, questions and options.
+  - Free text (commands, messages, output, diffs) is kept as sent. Only the transport's 8 MiB line bound applies, and the mapper sanitizes and cuts it before it is shown.
 - `CodexThreadItem.decode` returns `nil` without a `type`. It also returns `nil` for a known
   type that lacks its id or a required field. An unknown type is `.unknown(type:id:)`, which
   the mapper skips. An unknown status is `.unknown`. A member of the wrong type counts as
@@ -40,11 +44,15 @@ Every inbound line is untrusted.
   answers an unsupported request itself: with a JSON-RPC error, or with `denied` for the
   legacy `execCommandApproval` and `applyPatchApproval`. It never answers with an allow.
 - A command approval keeps what widens the command, so the card can show it and the broker can escalate it:
-  - `kind`;
+  - `kind`, which is `command` when absent;
   - `additionalPermissions`: the file-system profile as sent, and `network.enabled`;
-  - `networkApprovalContext` (`host`, `protocol`).
+  - `networkApprovalContext`: the host, and a protocol that is one of `http`, `https`, `socks5Tcp` and `socks5Udp`.
+- A command approval decodes as `.unsupported` (fail closed) in any of these cases:
+  - it names neither a command nor a host (a blank command counts as none);
+  - its `networkApprovalContext` is present but unreadable (a blank host, or an unknown protocol);
+  - its `additionalPermissions` is present but has the wrong shape.
 
-  A command approval that names neither a command nor a host decodes as `.unsupported`.
+  `{"fileSystem": null, "network": null}` reads as "asks for nothing more".
 - Amendment decisions in `availableDecisions` are dropped when the request is decoded.
   `CodexApprovalDecision` has only `accept`, `acceptForSession`, `decline` and `cancel`.
 
@@ -65,7 +73,8 @@ Every inbound line is untrusted.
   `turn/start` and `turn/steer` carry the client's message id as `clientUserMessageId`, and
   Codex echoes it on the `userMessage` item.
   `thread/start` and `thread/resume` both send the policy and the `config` map, because Codex
-  keeps neither across a load. `thread/resume` sends `excludeTurns: true`. History is then read
+  keeps neither across a load. A resume's own members (`threadId`, `excludeTurns`) never
+  overlap the policy's: a precondition checks that, and the policy is written last. `thread/resume` sends `excludeTurns: true`. History is then read
   with `thread/turns/list`, oldest first, with every item (`sortDirection: asc`,
   `itemsView: full`).
 - `thread/fork` loads the copy read-only with `on-request`. The forked session resumes it with

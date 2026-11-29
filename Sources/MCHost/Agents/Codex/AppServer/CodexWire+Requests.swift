@@ -54,8 +54,9 @@ struct CodexCommandApproval: Sendable, Equatable {
     let turnId: String
     let itemId: String
     let approvalId: String?
-    /// `command`, `writeStdin` or `humanCommand`; nil when the server does not say.
-    let kind: String?
+    /// `command`, `writeStdin` or `humanCommand`; `command` when the server does not say.
+    let kind: String
+    /// Never empty or blank.
     let command: String?
     let cwd: String?
     let reason: String?
@@ -66,23 +67,29 @@ struct CodexCommandApproval: Sendable, Equatable {
     /// The plain decisions Codex offers (amendments are dropped); nil when it does not say.
     let availableDecisions: [CodexApprovalDecision]?
 
-    /// Nil, so `unsupported`, when it names neither a command nor a host: an approval of
-    /// nothing in particular is never shown as something to allow.
+    /// Nil, so `unsupported`, when it names neither a command nor a host, or when it sends
+    /// permissions or a network context Octopod cannot read: an approval is never shown with
+    /// less than it asks for.
     static func decode(_ value: JSONValue) -> CodexCommandApproval? {
-        let command = WireField.string(value, "command")
-        let network = CodexNetworkContext.decode(value["networkApprovalContext"])
-        guard let ref = ItemRef(value), command != nil || network != nil else { return nil }
+        let command = WireField.string(value, "command").flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        guard let ref = ItemRef(value),
+              case .success(let network) = CodexNetworkContext.decode(value["networkApprovalContext"]),
+              case .success(let permissions) = CodexAdditionalPermissions.decode(value["additionalPermissions"]),
+              command != nil || network != nil
+        else { return nil }
         let decisions = WireField.array(value, "availableDecisions").map { list in
             list.compactMap { $0.stringValue.flatMap(CodexApprovalDecision.init(rawValue:)) }
         }
         return CodexCommandApproval(
-            threadId: ref.threadId, turnId: ref.turnId, itemId: ref.itemId, approvalId: WireField.string(value, "approvalId"),
-            kind: WireField.string(value, "kind"), command: command, cwd: WireField.string(value, "cwd"),
-            reason: WireField.string(value, "reason"),
-            additionalPermissions: CodexAdditionalPermissions.decode(value["additionalPermissions"]), network: network,
+            threadId: ref.threadId, turnId: ref.turnId, itemId: ref.itemId, approvalId: WireField.id(value, "approvalId"),
+            kind: WireField.string(value, "kind") ?? "command", command: command, cwd: WireField.string(value, "cwd"),
+            reason: WireField.string(value, "reason"), additionalPermissions: permissions, network: network,
             availableDecisions: decisions)
     }
 }
+
+/// A member that is there but cannot be read. The request that holds it is unsupported.
+struct WireInvalid: Error, Equatable {}
 
 /// `additionalPermissions`: the file-system profile as sent (shown, never interpreted as a
 /// grant) and whether network access is asked for.
@@ -90,25 +97,39 @@ struct CodexAdditionalPermissions: Sendable, Equatable {
     let fileSystem: JSONValue?
     let network: Bool?
 
-    /// Nil when it is missing, null, or asks for nothing.
-    static func decode(_ value: JSONValue?) -> CodexAdditionalPermissions? {
-        let fileSystem = WireField.value(value, "fileSystem")
-        let network = WireField.bool(value?["network"], "enabled")
-        guard fileSystem != nil || network != nil else { return nil }
-        return CodexAdditionalPermissions(fileSystem: fileSystem, network: network)
+    /// `nil` when it is missing, null, or asks for nothing (`{"fileSystem": null, "network": null}`).
+    /// A failure when any part has the wrong shape.
+    static func decode(_ value: JSONValue?) -> Result<CodexAdditionalPermissions?, WireInvalid> {
+        guard let value, value != .null else { return .success(nil) }
+        guard case .object = value,
+              let fileSystem = WireField.optionalObject(value, "fileSystem"),
+              let networkMember = WireField.optionalObject(value, "network"),
+              let network = WireField.optionalBool(networkMember, "enabled")
+        else { return .failure(WireInvalid()) }
+        guard fileSystem != nil || network != nil else { return .success(nil) }
+        return .success(CodexAdditionalPermissions(fileSystem: fileSystem, network: network))
     }
 }
 
-/// `networkApprovalContext`: the host and its protocol (`http`, `https`, `socks5Tcp`, `socks5Udp`).
+/// The protocol of a managed-network approval.
+enum CodexNetworkProtocol: String, Sendable, Equatable {
+    case http, https, socks5Tcp, socks5Udp, unknown
+}
+
+/// `networkApprovalContext`: the host and its protocol.
 struct CodexNetworkContext: Sendable, Equatable {
     let host: String
-    let networkProtocol: String
+    let networkProtocol: CodexNetworkProtocol
 
-    static func decode(_ value: JSONValue?) -> CodexNetworkContext? {
-        guard let host = WireField.string(value, "host"), !host.isEmpty,
-              let networkProtocol = WireField.string(value, "protocol")
-        else { return nil }
-        return CodexNetworkContext(host: host, networkProtocol: networkProtocol)
+    /// `nil` when missing or null. A failure for an empty host or a protocol this version does
+    /// not know: a connection Octopod cannot name is never offered for approval.
+    static func decode(_ value: JSONValue?) -> Result<CodexNetworkContext?, WireInvalid> {
+        guard let value, value != .null else { return .success(nil) }
+        guard let host = WireField.string(value, "host"), !host.allSatisfy(\.isWhitespace),
+              let name = WireField.string(value, "protocol"),
+              let networkProtocol = CodexNetworkProtocol(rawValue: name), networkProtocol != .unknown
+        else { return .failure(WireInvalid()) }
+        return .success(CodexNetworkContext(host: host, networkProtocol: networkProtocol))
     }
 }
 
@@ -147,9 +168,9 @@ struct CodexElicitation: Sendable, Equatable {
               let message = WireField.string(value, "message") ?? WireField.string(value, "description")
         else { return nil }
         return CodexElicitation(
-            threadId: thread, turnId: WireField.string(value, "turnId"), serverName: server, mode: mode, message: message,
+            threadId: thread, turnId: WireField.id(value, "turnId"), serverName: server, mode: mode, message: message,
             requestedSchema: WireField.value(value, "requestedSchema"), url: WireField.string(value, "url"),
-            elicitationId: WireField.string(value, "elicitationId"), meta: WireField.value(value, "_meta"))
+            elicitationId: WireField.id(value, "elicitationId"), meta: WireField.value(value, "_meta"))
     }
 }
 

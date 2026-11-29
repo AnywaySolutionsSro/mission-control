@@ -121,6 +121,25 @@ enum WireField {
         return Array(items.prefix(maxListCount))
     }
 
+    /// `.some(nil)` when the member is missing or null, `.some(object)` for an object, and `nil`
+    /// (unreadable) for anything else.
+    static func optionalObject(_ value: JSONValue?, _ key: String) -> JSONValue?? {
+        switch value?[key] {
+        case nil, .null?: .some(nil)
+        case .object(let members)?: .some(.object(members))
+        default: nil
+        }
+    }
+
+    /// `.some(nil)` when the member is missing or null, `.some(flag)` for a bool, `nil` otherwise.
+    static func optionalBool(_ value: JSONValue?, _ key: String) -> Bool?? {
+        switch value?[key] {
+        case nil, .null?: .some(nil)
+        case .bool(let flag)?: .some(flag)
+        default: nil
+        }
+    }
+
     /// A member that is there and not null.
     static func value(_ value: JSONValue?, _ key: String) -> JSONValue? {
         guard let member = value?[key], member != .null else { return nil }

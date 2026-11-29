@@ -17,7 +17,7 @@ struct CodexServerRequestTests {
     @Test func theHandBuiltRequestsDecode() throws {
         let requests = try Self.requests()
         #expect(requests.map(\.0) == (0...10).map { JSONRPCID.number(Int64($0)) } + [.string("s-11")]
-            + (12...14).map { JSONRPCID.number(Int64($0)) })
+            + (12...19).map { JSONRPCID.number(Int64($0)) })
         #expect(requests.map(\.1) == [
             .commandApproval(CodexCommandApproval(
                 threadId: "thr-1", turnId: "turn-1", itemId: "exec-2", approvalId: nil, kind: "command",
@@ -48,14 +48,21 @@ struct CodexServerRequestTests {
             .commandApproval(CodexCommandApproval(
                 threadId: "thr-1", turnId: "turn-1", itemId: "net-1", approvalId: nil, kind: "command", command: nil, cwd: nil,
                 reason: "Allow a connection to example.com?", additionalPermissions: nil,
-                network: CodexNetworkContext(host: "example.com", networkProtocol: "https"), availableDecisions: nil)),
+                network: CodexNetworkContext(host: "example.com", networkProtocol: .https), availableDecisions: nil)),
             .commandApproval(CodexCommandApproval(
                 threadId: "thr-1", turnId: "turn-1", itemId: "exec-3", approvalId: nil, kind: "command",
                 command: "/bin/zsh -lc 'curl -o /tmp/x example.com'", cwd: "/ws", reason: nil,
                 additionalPermissions: CodexAdditionalPermissions(fileSystem: ["write": ["/tmp"]], network: true), network: nil,
                 availableDecisions: nil)),
-            // Neither a command nor a host (the host is empty): fail closed.
+            // An empty host, a blank command, an unreadable context, an unknown protocol and
+            // unreadable permissions: each fails closed.
+            .unsupported(method: "item/commandExecution/requestApproval"), .unsupported(method: "item/commandExecution/requestApproval"),
+            .unsupported(method: "item/commandExecution/requestApproval"), .unsupported(method: "item/commandExecution/requestApproval"),
             .unsupported(method: "item/commandExecution/requestApproval"),
+            // Null permissions and context ask for nothing more.
+            .commandApproval(CodexCommandApproval(
+                threadId: "thr-1", turnId: "turn-1", itemId: "exec-8", approvalId: nil, kind: "command", command: "ls", cwd: nil,
+                reason: nil, additionalPermissions: nil, network: nil, availableDecisions: nil)),
         ])
     }
 
@@ -119,7 +126,7 @@ struct CodexServerRequestTests {
         let params: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "approvalId": "a", "command": "ls",
                                  "availableDecisions": .null, "additionalPermissions": .null]
         #expect(CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params) == .commandApproval(
-            CodexCommandApproval(threadId: "t", turnId: "u", itemId: "i", approvalId: "a", kind: nil, command: "ls", cwd: nil,
+            CodexCommandApproval(threadId: "t", turnId: "u", itemId: "i", approvalId: "a", kind: "command", command: "ls", cwd: nil,
                                  reason: nil, additionalPermissions: nil, network: nil, availableDecisions: nil)))
     }
 
@@ -137,10 +144,62 @@ struct CodexServerRequestTests {
     }
 
     @Test func additionalPermissionsAreKeptWhenTheyAskForSomething() {
-        #expect(CodexAdditionalPermissions.decode(["fileSystem": .null, "network": ["enabled": .null]]) == nil)
+        #expect(CodexAdditionalPermissions.decode(["fileSystem": .null, "network": .null]) == .success(nil))
+        #expect(CodexAdditionalPermissions.decode(["fileSystem": .null, "network": ["enabled": .null]]) == .success(nil))
+        #expect(CodexAdditionalPermissions.decode(nil) == .success(nil))
+        #expect(CodexAdditionalPermissions.decode(.null) == .success(nil))
         #expect(CodexAdditionalPermissions.decode(["network": ["enabled": false]])
-            == CodexAdditionalPermissions(fileSystem: nil, network: false))
-        #expect(CodexAdditionalPermissions.decode(nil) == nil)
+            == .success(CodexAdditionalPermissions(fileSystem: nil, network: false)))
+        #expect(CodexAdditionalPermissions.decode(["fileSystem": ["write": ["/tmp"]]])
+            == .success(CodexAdditionalPermissions(fileSystem: ["write": ["/tmp"]], network: nil)))
+    }
+
+    @Test func unreadablePermissionsOrContextFailTheRequest() {
+        let permissions: [JSONValue] = [
+            "all", ["fileSystem": "/"], ["network": true], ["network": ["enabled": "yes"]],
+        ]
+        for value in permissions { #expect(CodexAdditionalPermissions.decode(value) == .failure(WireInvalid()), "\(value)") }
+        let contexts: [JSONValue] = [
+            "example.com", ["host": "example.com"], ["host": " ", "protocol": "https"], ["host": "h", "protocol": "quic"],
+            ["host": "h", "protocol": "unknown"], ["protocol": "https"],
+        ]
+        for value in contexts { #expect(CodexNetworkContext.decode(value) == .failure(WireInvalid()), "\(value)") }
+        #expect(CodexNetworkContext.decode(.null) == .success(nil))
+        for name in ["http", "https", "socks5Tcp", "socks5Udp"] {
+            #expect(CodexNetworkContext.decode(["host": "h", "protocol": .string(name)])
+                == .success(CodexNetworkContext(host: "h", networkProtocol: CodexNetworkProtocol(rawValue: name)!)))
+        }
+    }
+
+    @Test func aBlankCommandWithoutAHostIsUnsupported() {
+        for command in ["", "  ", "\n\t"] {
+            let params: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "command": .string(command)]
+            #expect(CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: params)
+                == .unsupported(method: "item/commandExecution/requestApproval"))
+        }
+        let withHost: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "command": " ",
+                                   "networkApprovalContext": ["host": "h", "protocol": "http"]]
+        guard case .commandApproval(let approval) = CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: withHost)
+        else { Issue.record("an approval expected"); return }
+        #expect(approval.command == nil); #expect(approval.network?.host == "h")
+    }
+
+    /// N1: every id is read through `WireField.id`. An over-long optional id is nil; an
+    /// over-long required one drops what holds it.
+    @Test func everyOptionalRequestIdIsBounded() {
+        let long = JSONValue.string(String(repeating: "x", count: WireField.maxIdBytes + 1))
+        let approval: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "command": "ls", "approvalId": long]
+        guard case .commandApproval(let command) = CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: approval)
+        else { Issue.record("an approval expected"); return }
+        #expect(command.approvalId == nil)
+        let emptyApproval: JSONValue = ["threadId": "t", "turnId": "u", "itemId": "i", "command": "ls", "approvalId": ""]
+        guard case .commandApproval(let empty) = CodexServerRequest.decode(method: "item/commandExecution/requestApproval", params: emptyApproval)
+        else { Issue.record("an approval expected"); return }
+        #expect(empty.approvalId == nil)
+        let elicitation: JSONValue = ["threadId": "t", "serverName": "s", "mode": "url", "message": "m", "turnId": long, "elicitationId": long]
+        guard case .elicitation(let form) = CodexServerRequest.decode(method: "mcpServer/elicitation/request", params: elicitation)
+        else { Issue.record("an elicitation expected"); return }
+        #expect(form.turnId == nil); #expect(form.elicitationId == nil)
     }
 
     @Test func questionsAndOptionsAreBounded() {

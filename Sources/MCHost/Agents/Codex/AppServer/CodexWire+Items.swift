@@ -29,7 +29,7 @@ enum CodexThreadItem: Sendable, Equatable {
     /// Nil without a `type`, or for a known type that lacks its id or a required field.
     static func decode(_ value: JSONValue) -> CodexThreadItem? {
         guard let type = WireField.string(value, "type") else { return nil }
-        guard let decode = decoders[type] else { return .unknown(type: type, id: WireField.string(value, "id")) }
+        guard let decode = decoders[type] else { return .unknown(type: type, id: WireField.id(value, "id")) }
         guard let id = WireField.id(value, "id") else { return nil }
         return decode(id, value)
     }
@@ -37,7 +37,7 @@ enum CodexThreadItem: Sendable, Equatable {
     private static let decoders: [String: @Sendable (String, JSONValue) -> CodexThreadItem?] = [
         "userMessage": { id, value in
             WireField.array(value, "content").map {
-                .userMessage(CodexUserMessage(id: id, content: $0.compactMap(CodexInput.decode), clientId: WireField.string(value, "clientId")))
+                .userMessage(CodexUserMessage(id: id, content: $0.compactMap(CodexInput.decode), clientId: WireField.id(value, "clientId")))
             }
         },
         "agentMessage": { id, value in
@@ -90,7 +90,7 @@ struct CodexCommandExecution: Sendable, Equatable {
         return CodexCommandExecution(
             id: id, command: command, cwd: WireField.string(value, "cwd"), status: status,
             aggregatedOutput: WireField.string(value, "aggregatedOutput"), exitCode: WireField.int(value, "exitCode"),
-            durationMs: WireField.int(value, "durationMs"), processId: WireField.string(value, "processId"))
+            durationMs: WireField.int(value, "durationMs"), processId: WireField.id(value, "processId"))
     }
 }
 
@@ -170,7 +170,7 @@ struct CodexCollabAgentCall: Sendable, Equatable {
 
     static func decode(id: String, _ value: JSONValue) -> CodexCollabAgentCall? {
         guard let tool = WireField.string(value, "tool"), let status = CodexItemStatus.decode(value["status"]),
-              let sender = WireField.string(value, "senderThreadId")
+              let sender = WireField.id(value, "senderThreadId")
         else { return nil }
         let receivers = (WireField.array(value, "receiverThreadIds") ?? []).compactMap { $0.stringValue.flatMap(WireField.boundedId) }
         return CodexCollabAgentCall(
@@ -187,7 +187,7 @@ struct CodexSubAgentActivity: Sendable, Equatable {
     let model: String?
 
     static func decode(id: String, _ value: JSONValue) -> CodexSubAgentActivity? {
-        guard let path = WireField.string(value, "agentPath"), let thread = WireField.string(value, "agentThreadId"),
+        guard let path = WireField.string(value, "agentPath"), let thread = WireField.id(value, "agentThreadId"),
               let kind = WireField.string(value, "kind")
         else { return nil }
         return CodexSubAgentActivity(id: id, agentPath: path, agentThreadId: thread, kind: kind, model: WireField.string(value, "model"))

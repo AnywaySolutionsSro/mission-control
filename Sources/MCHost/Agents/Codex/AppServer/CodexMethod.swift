@@ -178,14 +178,18 @@ extension CodexMethod {
     ])
 
     /// `thread/start` and `thread/resume` send the same policy and `config` every time: Codex
-    /// keeps neither across a load (spec §4.3). A member of `extra` wins over the policy's.
-    static func load(_ thread: CodexThreadParams, extra: [String: JSONValue?]) -> JSONValue {
+    /// keeps neither across a load (spec §4.3). `extra` adds the request's own members and
+    /// never shadows the policy: the policy is written last, and the keys must not overlap.
+    private static func load(_ thread: CodexThreadParams, extra: [String: JSONValue?]) -> JSONValue {
         let policy: [String: JSONValue?] = [
             "cwd": .string(thread.cwd), "sandbox": thread.sandbox.json, "approvalPolicy": thread.approvalPolicy.json,
             "model": thread.model.map(JSONValue.string),
             "config": CodexLaunch.config(effort: thread.effort, hooksEnabled: thread.hooksEnabled),
         ]
-        return obj(policy.merging(extra) { _, extra in extra })
+        precondition(Set(extra.keys).isDisjoint(with: policy.keys))
+        var members = extra
+        for (key, value) in policy { members[key] = value }
+        return obj(members)
     }
 
     /// Loaded read-only: the forked session resumes it with its own policy, and a writable load
