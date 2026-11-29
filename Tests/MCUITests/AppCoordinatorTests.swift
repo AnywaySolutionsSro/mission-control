@@ -141,7 +141,10 @@ struct AppCoordinatorTests {
             role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
             host: nil, notifications: router(model)
         )
-        coordinator.enqueue(.listAgents) // never started: never written
+        // Not connected: nothing can be written or answered, so nothing is waited for.
+        coordinator.enqueue(.listAgents)
+        #expect(await coordinator.settle(within: .seconds(2)))
+        model.apply(.connected) // never started: never written
         #expect(await !coordinator.settle(within: .milliseconds(20)))
         #expect(coordinator.unsent == 1)
         // Stopped: nothing will be written, so nothing is waited for.

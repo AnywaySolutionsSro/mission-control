@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MCProtocol
+import WebKit
 
 /// An action an Undo toast holds back: it runs once the toast goes, unless Undo is pressed.
 struct HeldAction {
@@ -43,9 +44,32 @@ extension AppModel {
         toast?.canUndo == true && !isTextInputFocused && !isComposingSession && !textFieldHasKeyboard()
     }
 
-    /// The key window's first responder is text: a field's editor or a text view.
+    /// The key window's first responder takes text (see `responderTakesText`).
     static func keyWindowEditsText() -> Bool {
-        NSApplication.shared.keyWindow?.firstResponder is NSText
+        responderTakesText(NSApplication.shared.keyWindow?.firstResponder)
+    }
+
+    /// A field's editor or a text view, or anything inside a web view (the Artifacts HTML
+    /// preview), where ⌘Z belongs to the page.
+    static func responderTakesText(_ responder: NSResponder?) -> Bool {
+        if responder is NSText { return true }
+        var view = responder as? NSView
+        while let current = view {
+            if current is WKWebView { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    /// ⌘Z alone (no Shift, Option or Control).
+    static func isUndo(_ input: KeyInput) -> Bool {
+        input.modifiers == .command && input.key == "z"
+    }
+
+    /// Whether a key pressed now is the Undo toast's ⌘Z, judged at that moment: the toast
+    /// offers Undo and no text field, web view or the New session panel has the keyboard.
+    func shouldHandleUndoKey(_ input: KeyInput) -> Bool {
+        Self.isUndo(input) && undoKeyIsActive
     }
 
     /// The toast's Undo: puts the change back, sends nothing, and closes the toast.
@@ -79,8 +103,9 @@ extension AppModel {
         held.commit()
     }
 
-    /// A removal from an Undo toast was sent and the host has not answered it yet: a source
-    /// removal without the new list or an error, an idea dismissal not yet listed as dismissed.
+    /// Something removed here that the host has not confirmed yet: a source removal sent and
+    /// not yet answered by the new list or an error, or an idea dismissed here that the host
+    /// does not yet list as dismissed (its dismissal still held by the toast, or sent).
     public var awaitsHostAnswer: Bool {
         !projectSources.removalsInFlight.isEmpty || !(projectPage?.dismissing.isEmpty ?? true)
     }

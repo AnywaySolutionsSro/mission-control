@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import MCProtocol
 import SwiftUI
 import Testing
+import WebKit
 @testable import MCUI
 
 /// Undo toasts: the model owns their deadline, ⌘Z undoes, quitting or closing sends, and a
@@ -106,46 +108,102 @@ struct UndoToastTests {
 
     // MARK: ⌘Z
 
-    @Test func commandZUndoesWhileAnUndoToastShows() {
+    static func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 6))
+    }
+
+    @Test func commandZUndoesWhileAnUndoToastShows() throws {
         let model = makeModel()
-        let undo = KeyInput(key: "z", modifiers: .command)
-        #expect(!model.handle(undo)) // no Undo toast: not ours
+        let undo = try Self.key("z")
+        #expect(UndoKeyMonitor.handle(undo, model: model) === undo) // no Undo toast: passed on
         var undone = false
         model.showUndoToast("held", commit: {}, undo: { undone = true })
-        #expect(model.handle(undo))
+        // Shift-⌘Z, a plain z, a key without characters, or no model: passed on.
+        let redo = try Self.key("z", [.command, .shift])
+        #expect(UndoKeyMonitor.handle(redo, model: model) === redo)
+        let plain = try Self.key("z", [])
+        #expect(UndoKeyMonitor.handle(plain, model: model) === plain)
+        let empty = try Self.key("")
+        #expect(UndoKeyMonitor.handle(empty, model: model) === empty)
+        #expect(UndoKeyMonitor.handle(undo, model: nil) === undo)
+        #expect(!undone)
+        #expect(UndoKeyMonitor.handle(undo, model: model) == nil)
         #expect(undone)
         #expect(model.toast == nil)
-        #expect(!AppModel.isUndo(KeyInput(key: "z", modifiers: [])))
+    }
+
+    @Test func theMonitorIsInstalledAndRemoved() throws {
+        let model = makeModel()
+        var installed: ((NSEvent) -> NSEvent?)?
+        let token = UndoKeyMonitor.install(for: model) { mask, handler in
+            #expect(mask == .keyDown)
+            installed = handler
+            return "token"
+        }
+        var undone = false
+        model.showUndoToast("held", commit: {}, undo: { undone = true })
+        #expect(try installed?(Self.key("z")) == nil)
+        #expect(undone)
+        var removed: [String] = []
+        UndoKeyMonitor.remove(token) { removed.append($0 as? String ?? "") }
+        UndoKeyMonitor.remove(nil) { _ in removed.append("nil") }
+        #expect(removed == ["token"])
     }
 
     @Test func commandZStaysWithTextFieldsAndTheNewSessionPanel() {
         let model = makeModel()
         let undo = KeyInput(key: "z", modifiers: .command)
         model.showUndoToast("held", commit: {}, undo: {})
-        #expect(model.undoKeyIsActive)
+        #expect(model.shouldHandleUndoKey(undo))
         model.setEditing(.search, true)
-        #expect(!model.undoKeyIsActive)
-        #expect(!model.handle(undo))
+        #expect(!model.shouldHandleUndoKey(undo))
         #expect(model.toast?.canUndo == true)
         model.setEditing(.search, false)
         model.beginNewSession()
-        #expect(!model.undoKeyIsActive)
-        #expect(!model.handle(undo))
+        #expect(!model.shouldHandleUndoKey(undo))
         model.cancelNewSession()
         // The button still works by click.
         model.undoToast()
         #expect(model.toast == nil)
     }
 
-    @Test func commandZStaysWithAnyFieldThatHasTheKeyboard() {
+    /// What has the keyboard is read when ⌘Z is pressed, not when the toast appeared.
+    @Test func focusMovingAfterTheToastShowsDecidesTheKey() throws {
         let model = makeModel()
-        model.showUndoToast("held", commit: {}, undo: {})
-        #expect(!AppModel.keyWindowEditsText()) // no key window in tests
-        // A field the model does not track (Settings › Supervisor, Review, Artifacts).
-        model.textFieldHasKeyboard = { true }
-        #expect(!model.undoKeyIsActive)
-        #expect(!model.handle(KeyInput(key: "z", modifiers: .command)))
+        var fieldFocused = false
+        model.textFieldHasKeyboard = { fieldFocused }
+        var undone = 0
+        model.showUndoToast("held", commit: {}, undo: { undone += 1 })
+        // Into a field (Settings › Supervisor, Review, Artifacts) after the toast showed.
+        fieldFocused = true
+        let undo = try Self.key("z")
+        #expect(UndoKeyMonitor.handle(undo, model: model) === undo)
         #expect(model.toast?.canUndo == true)
+        // Out of it again.
+        fieldFocused = false
+        #expect(UndoKeyMonitor.handle(undo, model: model) == nil)
+        #expect(undone == 1)
+        // The other way: the toast shows while a field has the keyboard, which then leaves.
+        fieldFocused = true
+        model.showUndoToast("held", commit: {}, undo: { undone += 1 })
+        #expect(UndoKeyMonitor.handle(undo, model: model) === undo)
+        fieldFocused = false
+        #expect(UndoKeyMonitor.handle(undo, model: model) == nil)
+        #expect(undone == 2)
+    }
+
+    @Test func textAndWebViewsKeepTheirOwnUndo() {
+        #expect(!AppModel.keyWindowEditsText()) // no key window in tests
+        #expect(!AppModel.responderTakesText(nil))
+        #expect(!AppModel.responderTakesText(NSView()))
+        #expect(AppModel.responderTakesText(NSTextView()))
+        let web = WKWebView()
+        let inside = NSView()
+        web.addSubview(inside)
+        #expect(AppModel.responderTakesText(web))
+        #expect(AppModel.responderTakesText(inside))
     }
 
     @Test func quittingWaitsForTheHostsAnswer() async throws {

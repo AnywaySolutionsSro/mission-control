@@ -270,6 +270,8 @@ public final class AppShell {
     /// The previous role's stop, which the next role waits for (it frees the sockets).
     @ObservationIgnored private var pendingStop: Task<Void, Never>?
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
+    /// The Undo toast's ⌘Z (`UndoKeyMonitor`), removed when the app quits.
+    @ObservationIgnored private(set) var undoKeyMonitor: Any?
     /// Set by a scene view that can open the main window.
     @ObservationIgnored public var windowOpener: (@MainActor () -> Void)?
     /// The self-updater, or nil when updates are off.
@@ -320,6 +322,7 @@ public final class AppShell {
         settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
         model.attention.use(store: store.preferences.attentionMarks)
         model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
+        undoKeyMonitor = UndoKeyMonitor.install(for: model)
         // Posted on the main thread just before the app exits; the block runs synchronously.
         terminationObserver = environment.appEvents.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: nil
@@ -423,6 +426,8 @@ public final class AppShell {
     /// Quitting: the host's sockets are removed before the app exits (synchronously, as
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
+        UndoKeyMonitor.remove(undoKeyMonitor)
+        undoKeyMonitor = nil
         coordinator?.stopHost()
         // Forwards first: they ride the shared master closed next.
         model.ports.stopAll()

@@ -189,8 +189,7 @@ struct ToastView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.accent)
-                    // In Settings too, where the main window's key handler does not reach.
-                    .keyboardShortcut(model.undoKeyIsActive ? KeyboardShortcut("z", modifiers: .command) : nil)
+                    // ⌘Z is decided when pressed, by `UndoKeyMonitor`, never by a shortcut here.
                     .help("Undo (⌘Z)")
                 }
                 Button(action: model.dismissToast) {

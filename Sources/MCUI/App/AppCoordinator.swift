@@ -207,7 +207,7 @@ public final class AppCoordinator {
                 model.showToast(.error, Self.notConnectedMessage)
                 model.sendFailed(message)
             }
-            unsent -= 1
+            unsent = max(0, unsent - 1)
         }
     }
 
@@ -219,7 +219,7 @@ public final class AppCoordinator {
     /// Waits, at most `limit`, until every message queued so far was written to the
     /// connection (or failed) and the host has answered every removal sent from an Undo
     /// toast (`AppModel.awaitsHostAnswer`). True when nothing is left to wait for. Stopping
-    /// ends the wait. Quitting uses it before the connection is torn down.
+    /// or losing the connection ends the wait. Quitting uses it before the connection is torn down.
     public func settle(within limit: Duration) async -> Bool {
         let deadline = ContinuousClock.now + limit
         while !isSettled, ContinuousClock.now < deadline {
@@ -228,7 +228,9 @@ public final class AppCoordinator {
         return isSettled
     }
 
+    /// Nothing left to wait for: stopped, not connected (no write or answer can come), or
+    /// everything written and answered.
     private var isSettled: Bool {
-        stopped || (unsent == 0 && !model.awaitsHostAnswer)
+        stopped || model.connection != .connected || (unsent == 0 && !model.awaitsHostAnswer)
     }
 }
