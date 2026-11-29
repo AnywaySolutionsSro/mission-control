@@ -907,11 +907,11 @@ These rules hold for all of them:
 
 `BoardStore` (`Sources/MCHost/Supervisor/Board/BoardStore.swift`) keeps the board in two tables of the host database, `supervisor_goals` and `supervisor_steps`. They are not a numbered migration: every method first runs `BoardStore.schema` (`CREATE TABLE IF NOT EXISTS`), as `SupervisorNotesStore` does. See [store.md](store.md#supervisor).
 
-- `board()` gives every goal, oldest first, each with its steps in order.
+- `board()` gives every open goal and then the newest closed ones, at most 512 goals (`BoardStore.maxReadGoals`), presented oldest first, each with its steps in order. `save` loads the goal it redrafts by id, so a goal is never out of reach because of the cap.
 - `save(_:id:at:)` stores a `PlanDraft` in one transaction with its checks:
   - a draft without `goalId` is a new goal with id `id`, status `active`, not followed, revision 1;
   - a draft with `goalId` is a new version of that goal's plan. Its `baseRevision` must be the goal's current `revision`, else `.changed`; a missing `baseRevision` is `.changed` too. Its `projectPath` must be the goal's, else `.unknownGoal`. The save adds 1 to the revision and replaces the steps. A step whose `stepId` names a step of that goal keeps its id, manual status and session, the first time it is named. Any other step gets a new id, so a step of another goal is never taken over.
-- `setManual(_:step:)`, `link(step:sessionId:)`, `setGoal(_:status:follows:)` and `remove(goal:)` are the user's edits. An unknown step is `.unknownStep`, an unknown goal `.unknownGoal`.
+- `setManual(_:step:)`, `link(step:sessionId:)`, `setGoal(_:status:follows:)` and `remove(goal:)` are the user's edits. An unknown step is `.unknownStep`, an unknown goal `.unknownGoal`. `setManual` and `link` also raise the goal's revision (it stays at `Int64.max` rather than overflow), so a plan card drafted before the edit is `.changed`.
 - `BoardStore.checked` cleans and checks a draft. `PlanTools` runs the same function, so the card shows what would be stored:
   - more than 40 steps: `.full`;
   - every title becomes one line (`SupervisorText.line`: control, bidi and hidden characters removed, whitespace runs one space) of at most 120 bytes, cut with "…". A title empty once cleaned is `.empty`;
@@ -920,27 +920,28 @@ These rules hold for all of them:
   - a dependency on the step itself, outside the draft, or around a loop: `.cycle` (`BoardStore.hasCycle`, Kahn's ordering). A repeated dependency counts once.
 - A save that would make a 31st open goal (status not `done` or `dropped`) is `.full`. So is `setGoal` reopening a closed goal while 30 are open. Closing a goal and the Follow switch are never refused.
 - `link` takes a session id of 1 to 128 bytes with no hidden characters, newline or tab, else `.tooLong`.
-- Reads are bounded so a hand-edited table cannot hand out more: at most 512 goals and 40 steps a goal; titles, notes and session ids are cut and cleaned again; a row with an id that is not a UUID, a time out of range, an empty title or an unknown workflow is left out; an unknown goal status reads as `paused`, an unknown manual status as `todo`, a negative revision as 0; a dependency on a step the plan does not hold is dropped. The store never sets `derived`.
+- Reads are bounded so a hand-edited table cannot hand out more: at most 512 goals (open first) and 40 steps a goal; titles, notes and session ids are cut and cleaned again; a row with an id that is not a UUID, a time out of range, an empty title or an unknown workflow is left out; an unknown goal status reads as `paused`, an unknown manual status as `todo`, a negative revision as 0; a dependency on a step the plan does not hold is dropped. The store never sets `derived`.
 
 ### Derived status and the next step
 
 `StepStatus` (`Sources/MCHost/Supervisor/Board/StepStatus.swift`) is pure.
 
-`StepStatus.derived(step:session:unreviewedChanges:proposalOpen:)` takes the linked session's `SessionStatus`:
+`StepStatus.derived(step:session:unreviewedChanges:proposalOpen:)` takes the linked session's `SessionInfo`:
 
 | Step | Derived |
 |---|---|
 | no session linked, a brief for it is an open card | `proposed` |
 | no session linked, no open card | none |
+| linked, but the host no longer lists the session | `needsYou` |
+| `needsTerminal` is true | `needsYou` |
 | `working` | `running` |
-| `waitingOnMe` or `interrupted` | `needsYou` |
-| `idle`, `done` or `errored`, with unreviewed changes | `needsYou` |
-| `idle` or `done`, none unreviewed | `finished` |
+| `waitingOnMe`, `idle` (its turn ended; it waits for a prompt) or `interrupted` | `needsYou` |
+| `done` or `errored`, with unreviewed changes | `needsYou` |
+| `done`, none unreviewed | `finished` |
 | `errored`, none unreviewed | `failed` |
-| linked, but the host no longer lists the session | `needsYou` while changes wait, else none |
 | `unknown` | none |
 
-`StepStatus.isDone` is true for a step marked `done` or `skipped`, or `finished`. `StepStatus.next(in:)` is the first step by `order` that is `todo`, is not `running`, `needsYou` or `finished`, and whose dependencies are all done. A dependency the plan does not hold is never done.
+Only a session that really ended (`done`) can finish a step. `StepStatus.isDone` is true for a step marked `done` or `skipped`, or `finished`. `StepStatus.next(in:)` is the first step by `order` that is `todo`, is not `running`, `needsYou` or `finished`, and whose dependencies are all done. A dependency the plan does not hold is never done.
 
 Why the model cannot set a status (AR14): a board the model could mark "done" drifts from the truth, and the board is where an injection would persist. The step schema of `propose_plan` has no status, session or revision field, and the tool refuses any field it does not name.
 

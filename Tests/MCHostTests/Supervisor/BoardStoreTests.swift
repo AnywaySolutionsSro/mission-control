@@ -174,10 +174,10 @@ import Testing
         let next = Self.draft("Ship the brain, v2", goalId: id, steps: [
             Self.step("Adapter, renamed", after: [1], stepId: adapter.id), Self.step("Probe", stepId: probe.id),
             Self.step("Ship", stepId: probe.id), Self.step("Docs", stepId: UUID()),
-        ], base: 1)
+        ], base: 3)
         let saved = try board.save(next, id: UUID(), at: t0.addingTimeInterval(60))
         #expect(saved.goal == Goal(id: id, title: "Ship the brain, v2", projectPath: "/p/demo", status: .paused, follows: true,
-                                   createdAt: t0, revision: 2))
+                                   createdAt: t0, revision: 4))
         #expect(saved.steps.map(\.title) == ["Adapter, renamed", "Probe", "Ship", "Docs"])
         #expect(saved.steps[0].id == adapter.id && saved.steps[0].sessionId == "s-1" && saved.steps[0].manual == .todo)
         #expect(saved.steps[1].id == probe.id && saved.steps[1].manual == .done)
@@ -196,7 +196,8 @@ import Testing
         let grab = Self.draft(goalId: id, steps: [Self.step("Mine", stepId: other.steps[0].id)], base: 1)
         let saved = try board.save(grab, id: UUID(), at: t0)
         #expect(saved.steps[0].id != other.steps[0].id && saved.steps[0].sessionId == nil)
-        #expect(try board.board().first { $0.id == other.id } == other.with(sessionId: "s-9"))
+        let theirs = try #require(try board.board().first { $0.id == other.id })
+        #expect(theirs.steps == other.with(sessionId: "s-9").steps && theirs.goal.revision == 2)
     }
 
     @Test func aDraftForAnUnknownGoalOrAnotherProjectIsRefused() throws {
@@ -217,6 +218,31 @@ import Testing
         #expect(throws: BoardStore.Failure.changed) {
             try board.save(Self.draft(goalId: id, steps: [], base: Int.max), id: UUID(), at: t0)
         }
+        // A step's edit leaves it there rather than overflow.
+        try board.setManual(.done, step: try #require(try board.board().first?.steps.first).id)
+        #expect(try board.board().first?.goal.revision == Int.max)
+    }
+
+    @Test func openGoalsAreReadBeforeOldClosedOnes() throws {
+        // 500 closed goals, 12 newer closed ones, then one open goal made earliest of all.
+        let db = store.rawDatabase
+        try BoardStore.makeSchema(db)
+        for index in 0..<512 {
+            try db.execute(
+                "INSERT INTO supervisor_goals (id, title, project_path, status, follows, created_at, revision) VALUES (?, ?, NULL, ?, 0, ?, 1)",
+                [.text(UUID().uuidString), .text("Closed \(index)"), .text(index % 2 == 0 ? "done" : "dropped"),
+                 .real(t0.timeIntervalSince1970 + Double(index + 1))])
+        }
+        let open = try board.save(draft, id: id, at: t0)
+        let read = try board.board()
+        #expect(read.count == BoardStore.maxReadGoals)
+        #expect(read.first == open && read.first?.steps.count == 3)
+        // The oldest closed goal is the one left out; the rest are oldest first.
+        #expect(!read.contains { $0.goal.title == "Closed 0" })
+        #expect(read.dropFirst().map(\.goal.title) == (1..<512).map { "Closed \($0)" })
+        // The open goal can be redrafted.
+        let next = try board.save(Self.draft(goalId: id, steps: [Self.step("Again")], base: 1), id: UUID(), at: t0)
+        #expect(next.goal.revision == 2 && next.steps.map(\.title) == ["Again"])
     }
 
     // MARK: - The user's edits
@@ -227,7 +253,11 @@ import Testing
         try board.link(step: saved.steps[0].id, sessionId: "s-1")
         let read = try #require(try board.board().first)
         #expect(read.steps[2].manual == .skipped && read.steps[0].sessionId == "s-1")
-        #expect(read.goal.revision == 1)
+        // Each edit of a step raises the revision, so a card drafted before it is stale.
+        #expect(read.goal.revision == 3)
+        #expect(throws: BoardStore.Failure.changed) {
+            try board.save(Self.draft(goalId: id, steps: [Self.step("Other")], base: 1), id: UUID(), at: t0)
+        }
         #expect(throws: BoardStore.Failure.unknownStep) { try board.setManual(.done, step: UUID()) }
         #expect(throws: BoardStore.Failure.unknownStep) { try board.link(step: UUID(), sessionId: "s-1") }
     }

@@ -9,26 +9,31 @@ import MCProtocol
 enum StepStatus {
     /// What the step's session says about it:
     /// - no session linked: `.proposed` while a brief for it is an open card, else nothing;
+    /// - linked, but the host no longer lists the session: `.needsYou` (work ran; the user
+    ///   says what came of it);
+    /// - the session seems stuck on a screen the host does not recognise (`needsTerminal`): `.needsYou`;
     /// - working: `.running`;
-    /// - waiting on the user, or interrupted (it waits to be resumed): `.needsYou`;
-    /// - idle, done or errored with unreviewed changes: `.needsYou`, the review is the user's;
-    /// - idle or done without them: `.finished`; errored without them: `.failed`;
-    /// - a session the host no longer lists: `.needsYou` while changes wait, else nothing;
+    /// - waiting on the user, idle (its turn ended and it waits for the next prompt), or
+    ///   interrupted (it waits to be resumed): `.needsYou`;
+    /// - done or errored with unreviewed changes: `.needsYou`, the review is the user's;
+    /// - done without them: `.finished`; errored without them: `.failed`;
     /// - a status this version does not know: nothing.
-    static func derived(step: GoalStep, session: SessionStatus?, unreviewedChanges: Int, proposalOpen: Bool) -> DerivedStatus? {
+    static func derived(step: GoalStep, session: SessionInfo?, unreviewedChanges: Int, proposalOpen: Bool) -> DerivedStatus? {
         guard step.sessionId != nil else { return proposalOpen ? .proposed : nil }
+        guard let session else { return .needsYou }
+        if session.needsTerminal == true { return .needsYou }
         let waiting = unreviewedChanges > 0
-        switch session {
-        case nil: return waiting ? .needsYou : nil
-        case .working?: return .running
-        case .waitingOnMe?, .interrupted?: return .needsYou
-        case .idle?, .done?: return waiting ? .needsYou : .finished
-        case .errored?: return waiting ? .needsYou : .failed
-        case .unknown?: return nil
+        switch session.status {
+        case .working: return .running
+        case .waitingOnMe, .idle, .interrupted: return .needsYou
+        case .done: return waiting ? .needsYou : .finished
+        case .errored: return waiting ? .needsYou : .failed
+        case .unknown: return nil
         }
     }
 
-    /// Done for the plan: marked done or skipped by the user, or finished by its session.
+    /// Done for the plan: marked done or skipped by the user, or `.finished`, which only a
+    /// session that really ended (`.done`) with nothing left to review derives.
     static func isDone(_ step: GoalStep) -> Bool {
         step.manual != .todo || step.derived == .finished
     }

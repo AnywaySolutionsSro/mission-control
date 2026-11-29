@@ -20,44 +20,71 @@ import Testing
     let s = Self.step("Adapter", session: "s-1")
     let unlinked = Self.step("Adapter")
 
+    /// The linked session as the host lists it.
+    static func session(_ status: SessionStatus, needsTerminal: Bool? = nil) -> SessionInfo {
+        SessionInfo(id: "s-1", name: "demo-s-1", projectPath: "/p/demo", status: status,
+                    lastActivity: Date(timeIntervalSince1970: 0), task: nil, needsTerminal: needsTerminal)
+    }
+
+    static let working = session(.working)
+    static let waitingOnMe = session(.waitingOnMe)
+    static let ended = session(.done)
+
     @Test func aLinkedRunningSessionMakesTheStepRunning() {
-        #expect(StepStatus.derived(step: s, session: .working, unreviewedChanges: 0, proposalOpen: false) == .running)
-        #expect(StepStatus.derived(step: s, session: .working, unreviewedChanges: 4, proposalOpen: true) == .running)
+        #expect(StepStatus.derived(step: s, session: Self.working, unreviewedChanges: 0, proposalOpen: false) == .running)
+        #expect(StepStatus.derived(step: s, session: Self.working, unreviewedChanges: 4, proposalOpen: true) == .running)
     }
 
     @Test func aSessionWaitingOnTheUserMakesTheStepNeedYou() {
-        #expect(StepStatus.derived(step: s, session: .waitingOnMe, unreviewedChanges: 0, proposalOpen: false) == .needsYou)
-        // An interrupted session waits for the user to resume it.
-        #expect(StepStatus.derived(step: s, session: .interrupted, unreviewedChanges: 0, proposalOpen: false) == .needsYou)
-    }
-
-    @Test func anEndedSessionWithUnreviewedChangesNeedsYou() {
-        for ended in [SessionStatus.done, .idle] {
-            #expect(StepStatus.derived(step: s, session: ended, unreviewedChanges: 3, proposalOpen: false) == .needsYou)
-            #expect(StepStatus.derived(step: s, session: ended, unreviewedChanges: 0, proposalOpen: false) == .finished)
-            #expect(StepStatus.derived(step: s, session: ended, unreviewedChanges: -2, proposalOpen: false) == .finished)
+        #expect(StepStatus.derived(step: s, session: Self.waitingOnMe, unreviewedChanges: 0, proposalOpen: false) == .needsYou)
+        // An idle session waits for its next prompt, an interrupted one to be resumed.
+        for status in [SessionStatus.idle, .interrupted] {
+            #expect(StepStatus.derived(step: s, session: Self.session(status), unreviewedChanges: 0, proposalOpen: false) == .needsYou)
         }
     }
 
+    @Test func aSessionStuckOnAScreenNeedsYou() {
+        let stuck = Self.session(.working, needsTerminal: true)
+        #expect(StepStatus.derived(step: s, session: stuck, unreviewedChanges: 0, proposalOpen: false) == .needsYou)
+        let notStuck = Self.session(.working, needsTerminal: false)
+        #expect(StepStatus.derived(step: s, session: notStuck, unreviewedChanges: 0, proposalOpen: false) == .running)
+    }
+
+    @Test func anEndedSessionWithUnreviewedChangesNeedsYou() {
+        #expect(StepStatus.derived(step: s, session: Self.ended, unreviewedChanges: 3, proposalOpen: false) == .needsYou)
+        #expect(StepStatus.derived(step: s, session: Self.ended, unreviewedChanges: 0, proposalOpen: false) == .finished)
+        #expect(StepStatus.derived(step: s, session: Self.ended, unreviewedChanges: -2, proposalOpen: false) == .finished)
+        #expect(StepStatus.derived(step: s, session: Self.session(.idle), unreviewedChanges: 3, proposalOpen: false) == .needsYou)
+    }
+
+    @Test func onlyAnEndedSessionFinishesTheStep() {
+        let statuses: [SessionStatus] = [.working, .waitingOnMe, .idle, .done, .errored, .interrupted, .unknown]
+        let finishing = statuses.filter {
+            StepStatus.derived(step: s, session: Self.session($0), unreviewedChanges: 0, proposalOpen: false) == .finished
+        }
+        #expect(finishing == [.done])
+    }
+
     @Test func aFailedSessionFailsTheStep() {
-        #expect(StepStatus.derived(step: s, session: .errored, unreviewedChanges: 0, proposalOpen: false) == .failed)
-        #expect(StepStatus.derived(step: s, session: .errored, unreviewedChanges: 2, proposalOpen: false) == .needsYou)
+        let errored = Self.session(.errored)
+        #expect(StepStatus.derived(step: s, session: errored, unreviewedChanges: 0, proposalOpen: false) == .failed)
+        #expect(StepStatus.derived(step: s, session: errored, unreviewedChanges: 2, proposalOpen: false) == .needsYou)
     }
 
     @Test func aStatusThisVersionDoesNotKnowDerivesNothing() {
-        #expect(StepStatus.derived(step: s, session: .unknown, unreviewedChanges: 5, proposalOpen: true) == nil)
+        #expect(StepStatus.derived(step: s, session: Self.session(.unknown), unreviewedChanges: 5, proposalOpen: true) == nil)
     }
 
-    @Test func aLinkedSessionTheHostNoLongerListsDerivesOnlyUnreviewedWork() {
-        #expect(StepStatus.derived(step: s, session: nil, unreviewedChanges: 0, proposalOpen: true) == nil)
+    @Test func aLinkedSessionTheHostNoLongerListsNeedsYou() {
+        #expect(StepStatus.derived(step: s, session: nil, unreviewedChanges: 0, proposalOpen: true) == .needsYou)
         #expect(StepStatus.derived(step: s, session: nil, unreviewedChanges: 1, proposalOpen: false) == .needsYou)
     }
 
     @Test func anUnlinkedStepIsProposedOnlyWhileItsBriefIsOpen() {
         #expect(StepStatus.derived(step: unlinked, session: nil, unreviewedChanges: 0, proposalOpen: true) == .proposed)
         #expect(StepStatus.derived(step: unlinked, session: nil, unreviewedChanges: 0, proposalOpen: false) == nil)
-        // A session status means nothing for a step no session was started for.
-        #expect(StepStatus.derived(step: unlinked, session: .working, unreviewedChanges: 9, proposalOpen: false) == nil)
+        // A session means nothing for a step no session was started for.
+        #expect(StepStatus.derived(step: unlinked, session: Self.working, unreviewedChanges: 9, proposalOpen: false) == nil)
     }
 
     // MARK: - Next

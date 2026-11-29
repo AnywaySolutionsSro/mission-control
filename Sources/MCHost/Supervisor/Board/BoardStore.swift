@@ -57,12 +57,14 @@ struct BoardStore: Sendable {
         case empty
     }
 
-    /// Goals read back, oldest first: every open goal and the newest closed ones fit.
+    /// Goals read back: every open goal (at most `BoardLimits.goals`, unless rows were edited
+    /// by hand), then the newest closed ones up to this count.
     static let maxReadGoals = 512
     /// Seconds since 1970 a goal's time may be. A row outside it is left out; `save` refuses it.
     static let validTimes = 0...Date.distantFuture.timeIntervalSince1970
     /// The statuses that count against `BoardLimits.goals`.
     static let closed: Set<Goal.Status> = [.done, .dropped]
+    static let closedNames = closed.map(\.rawValue).sorted()
 
     let store: Store
     /// Ids of new steps.
@@ -73,7 +75,8 @@ struct BoardStore: Sendable {
         self.makeId = makeId
     }
 
-    /// Every goal, oldest first, each with its plan in order. Rows that do not read (an id
+    /// Every open goal and the newest closed ones (at most `maxReadGoals` in all), presented
+    /// oldest first, each with its plan in order. Rows that do not read (an id
     /// that is not a UUID, a time out of range, a title empty once cleaned, an unknown
     /// workflow) are left out; a dependency on a step the plan does not hold is dropped.
     func board() throws -> [GoalWithSteps] {
@@ -99,13 +102,13 @@ struct BoardStore: Sendable {
         }
     }
 
-    /// The user's own mark on a step.
+    /// The user's own mark on a step. Raises the goal's revision.
     func setManual(_ status: ManualStatus, step: UUID) throws {
         try changeStep(step, "manual = ?", .text(status.rawValue))
     }
 
     /// Links the session started for a step. Its id is 1 to `BoardLimits.idBytes` bytes with
-    /// no hidden characters, else `.tooLong`.
+    /// no hidden characters, else `.tooLong`. Raises the goal's revision.
     func link(step: UUID, sessionId: String) throws {
         guard Self.isBoundedId(sessionId, maxBytes: BoardLimits.idBytes) else { throw Failure.tooLong }
         try changeStep(step, "session_id = ?", .text(sessionId))
@@ -157,7 +160,7 @@ struct BoardStore: Sendable {
     }
 
     private func replace(_ db: SQLiteDatabase, _ plan: PlanDraft, goalId: UUID) throws -> GoalWithSteps {
-        guard let current = try Self.board(db).first(where: { $0.id == goalId }), current.goal.projectPath == plan.projectPath else {
+        guard let current = try Self.board(db, id: goalId).first, current.goal.projectPath == plan.projectPath else {
             throw Failure.unknownGoal
         }
         let old = current.goal
@@ -197,19 +200,32 @@ struct BoardStore: Sendable {
         }
     }
 
+    /// Changes one step and raises its goal's revision, so a draft made before the change is
+    /// refused (`.changed`). A revision at `Int64.max` stays there; `save` refuses it.
     private func changeStep(_ step: UUID, _ assignment: String, _ value: SQLValue) throws {
         try store.withDatabase { db in
             try Self.makeSchema(db)
-            let changed = try db.query(
-                "UPDATE supervisor_steps SET \(assignment) WHERE id = ? RETURNING id", [value, .text(step.uuidString)]) { _ in () }
-            guard !changed.isEmpty else { throw Failure.unknownStep }
+            try db.transaction {
+                let goals = try db.query(
+                    "UPDATE supervisor_steps SET \(assignment) WHERE id = ? RETURNING goal_id", [value, .text(step.uuidString)]
+                ) { try $0.text(0) }
+                guard let goal = goals.first else { throw Failure.unknownStep }
+                try db.execute(
+                    "UPDATE supervisor_goals SET revision = revision + 1 WHERE id = ? AND revision < ?",
+                    [.text(goal), .int(Int64.max)])
+            }
         }
     }
 
     private static func openGoals(_ db: SQLiteDatabase) throws -> Int {
-        let closed = Self.closed.map(\.rawValue).sorted()
-        return Int(try db.query(
-            "SELECT COUNT(*) FROM supervisor_goals WHERE status NOT IN (?, ?)", closed.map(SQLValue.text)) { $0.int(0) }[0])
+        Int(try db.query(
+            "SELECT COUNT(*) FROM supervisor_goals WHERE status NOT IN (\(placeholders(closedNames.count)))",
+            closedNames.map(SQLValue.text)) { $0.int(0) }[0])
+    }
+
+    /// `count` bound-value markers, comma-separated.
+    static func placeholders(_ count: Int) -> String {
+        Array(repeating: "?", count: count).joined(separator: ", ")
     }
 
     static func makeSchema(_ db: SQLiteDatabase) throws {
@@ -295,23 +311,39 @@ extension BoardStore {
     /// Bytes of a dependency list read back: `BoardLimits.steps` UUIDs and their spaces.
     static let maxDependencyCharacters = BoardLimits.steps * 37
 
-    static func board(_ db: SQLiteDatabase) throws -> [GoalWithSteps] {
-        let goals = try readGoals(db)
+    /// The goals read back: every open goal first, then the newest closed ones, at most
+    /// `maxReadGoals`, or (with `id`) only that goal. Presented oldest first.
+    static func board(_ db: SQLiteDatabase, id: UUID? = nil) throws -> [GoalWithSteps] {
+        let chosen = selection(id: id)
+        let goals = try readGoals(db, chosen)
         var steps = [UUID: [GoalStep]]()
-        for row in try readSteps(db) {
+        for row in try readSteps(db, chosen) {
             steps[row.goalId, default: []].append(row)
         }
         return goals.map { goal in GoalWithSteps(goal: goal, steps: tidy(steps[goal.id] ?? [])) }
     }
 
-    private static func readGoals(_ db: SQLiteDatabase) throws -> [Goal] {
+    /// The ids of the goals a read takes, as SQL and its values: rows whose time is in
+    /// `validTimes`, open goals first (an unknown status counts as open), then the newest.
+    private static func selection(id: UUID?) -> (sql: String, values: [SQLValue]) {
+        let times: [SQLValue] = [.real(validTimes.lowerBound), .real(validTimes.upperBound)]
+        if let id {
+            return ("SELECT id FROM supervisor_goals WHERE created_at BETWEEN ? AND ? AND id = ?", times + [.text(id.uuidString)])
+        }
+        let closed = closedNames
+        return ("""
+            SELECT id FROM supervisor_goals WHERE created_at BETWEEN ? AND ?
+            ORDER BY status IN (\(placeholders(closed.count))), created_at DESC, rowid DESC LIMIT ?
+            """, times + closed.map(SQLValue.text) + [.int(Int64(maxReadGoals))])
+    }
+
+    private static func readGoals(_ db: SQLiteDatabase, _ chosen: (sql: String, values: [SQLValue])) throws -> [Goal] {
         try db.query(
             """
             SELECT id, substr(title, 1, ?), substr(project_path, 1, ?), status, follows, created_at, revision
-            FROM supervisor_goals WHERE created_at BETWEEN ? AND ? ORDER BY created_at, rowid LIMIT ?
+            FROM supervisor_goals WHERE id IN (\(chosen.sql)) ORDER BY created_at, rowid
             """,
-            [.int(Int64(BoardLimits.titleBytes + 1)), .int(Int64(BoardLimits.pathBytes + 1)), .real(validTimes.lowerBound),
-             .real(validTimes.upperBound), .int(Int64(maxReadGoals))]
+            [.int(Int64(BoardLimits.titleBytes + 1)), .int(Int64(BoardLimits.pathBytes + 1))] + chosen.values
         ) { row -> Goal? in
             let title = cleanTitle(try row.text(1))
             let path = try row.optionalText(2)
@@ -323,8 +355,8 @@ extension BoardStore {
         }.compactMap { $0 }
     }
 
-    /// At most `BoardLimits.steps` rows per goal, in order, of the goals `readGoals` reads.
-    private static func readSteps(_ db: SQLiteDatabase) throws -> [GoalStep] {
+    /// At most `BoardLimits.steps` rows per goal, in order, of the goals `chosen` names.
+    private static func readSteps(_ db: SQLiteDatabase, _ chosen: (sql: String, values: [SQLValue])) throws -> [GoalStep] {
         try db.query(
             """
             SELECT id, goal_id, title, note, workflow, depends_on, manual, session_id FROM (
@@ -332,14 +364,11 @@ extension BoardStore {
                        substr(depends_on, 1, ?) AS depends_on, manual, substr(session_id, 1, ?) AS session_id,
                        position, rowid AS ordinal,
                        row_number() OVER (PARTITION BY goal_id ORDER BY position, rowid) AS rank
-                FROM supervisor_steps
-                WHERE goal_id IN (SELECT id FROM supervisor_goals WHERE created_at BETWEEN ? AND ?
-                                  ORDER BY created_at, rowid LIMIT ?)
+                FROM supervisor_steps WHERE goal_id IN (\(chosen.sql))
             ) WHERE rank <= ? ORDER BY goal_id, position, ordinal
             """,
             [.int(Int64(BoardLimits.titleBytes + 1)), .int(Int64(BoardLimits.noteBytes + 1)), .int(Int64(maxDependencyCharacters)),
-             .int(Int64(BoardLimits.idBytes + 1)), .real(validTimes.lowerBound), .real(validTimes.upperBound),
-             .int(Int64(maxReadGoals)), .int(Int64(BoardLimits.steps))]
+             .int(Int64(BoardLimits.idBytes + 1))] + chosen.values + [.int(Int64(BoardLimits.steps))]
         ) { row -> GoalStep? in
             let title = cleanTitle(try row.text(2))
             guard let id = UUID(uuidString: try row.text(0)), let goalId = UUID(uuidString: try row.text(1)), !title.isEmpty,
