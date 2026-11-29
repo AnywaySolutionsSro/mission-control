@@ -37,11 +37,12 @@ public struct CleanupRowModel: Identifiable, Equatable, Sendable {
     /// class that goes to the Trash, and the log says where it is: the row offers Restore.
     /// (Whether the item is still in the Trash only the Studio can tell.)
     public let canRestore: Bool
-    /// It is in the Trash by the log, of a class that goes there: the row offers "Delete for
-    /// good". The host still checks the record and the Trash first.
+    /// It is in the Trash by the log, of a class that goes there, and the log keeps which
+    /// folder it was (`trashIdentity`): the row offers "Delete for good". The host still
+    /// checks the record and the Trash first.
     public let canDelete: Bool
-    /// For an item in the Trash that cannot be restored from here (its path was cut):
-    /// "Restore it from the Trash in Finder".
+    /// For an item in the Trash that cannot be restored from here (its path was cut, or the
+    /// log does not say which folder it was): "Restore it from the Trash in Finder".
     public let hint: String?
     public let at: Date
 
@@ -52,10 +53,10 @@ public struct CleanupRowModel: Identifiable, Equatable, Sendable {
         detail = name.prefix(1).uppercased() + name.dropFirst() + (record.automatic ? " · removed automatically" : " · removed by you")
         size = HousekeepingFormat.bytes(record.bytes)
         outcomeLabel = Self.label(record)
-        canDelete = record.outcome == .trashed && CleanupClassName.trashClasses.contains(record.cleanupClass)
-            && record.trashPath?.hasPrefix("/") == true
+        let inTrash = record.outcome == .trashed && CleanupClassName.trashClasses.contains(record.cleanupClass)
+        canDelete = inTrash && record.trashPath?.hasPrefix("/") == true && record.trashIdentity != nil
         canRestore = canDelete && record.restorable == true && record.path.hasPrefix("/")
-        hint = canDelete && !canRestore ? "Restore it from the Trash in Finder" : nil
+        hint = inTrash && !canRestore ? "Restore it from the Trash in Finder" : nil
         at = record.at
     }
 

@@ -11,11 +11,14 @@ enum CleanupFixtures {
     static func record(
         _ n: Int, _ path: String, _ cleanupClass: String, _ outcome: CleanupRecord.Outcome, bytes: Int64 = 1_000_000_000,
         trashPath: String? = nil, note: String = "", automatic: Bool = true, ago: TimeInterval = 3_600, restorable: Bool? = nil,
-        mergedInto: String? = nil
+        mergedInto: String? = nil, identified: Bool = true
     ) -> CleanupRecord {
-        CleanupRecord(
+        // A record in the Trash keeps which folder it was, unless told otherwise.
+        let identity = trashPath != nil && identified ? CleanupRecord.TrashIdentity(device: 1, inode: UInt64(1_000 + n)) : nil
+        return CleanupRecord(
             id: Fixtures.id(600 + n), at: Fixtures.ago(ago), path: path, bytes: bytes, cleanupClass: cleanupClass, outcome: outcome,
-            trashPath: trashPath, note: note, automatic: automatic, restorable: restorable, mergedInto: mergedInto)
+            trashPath: trashPath, note: note, automatic: automatic, restorable: restorable, mergedInto: mergedInto,
+            trashIdentity: identity)
     }
 
     static let trashed = record(
@@ -167,6 +170,9 @@ struct RecentCleanupsTests {
         #expect(!row(C.record(7, "/x", "brokerJournal", .trashed, trashPath: "/t", restorable: true)).canDelete)
         #expect(!row(C.record(8, "/x", "scratchpad", .trashed, restorable: true)).canDelete)
         #expect(!row(C.record(9, "/x", "scratchpad", .trashed, trashPath: "relative", restorable: true)).canDelete)
+        // A record that does not say which folder it was (an older host or log): no button, the Finder hint.
+        let unidentified = row(C.record(15, "/x", "scratchpad", .trashed, trashPath: "/t", restorable: true, identified: false))
+        #expect(!unidentified.canDelete && !unidentified.canRestore && unidentified.hint == "Restore it from the Trash in Finder")
         #expect(!row(C.record(7, "/x", "brokerJournal", .trashed, trashPath: "/t", restorable: true)).canRestore)
         #expect(!row(C.record(7, "/x", "appCache", .trashed, trashPath: "/t", restorable: true)).canRestore)
         #expect(!row(C.record(8, "/x", "scratchpad", .trashed, restorable: true)).canRestore)
@@ -331,6 +337,13 @@ struct RecentCleanupsTests {
         model.apply(.housekeeping(C.report(records: [C.trashed])))
         #expect(model.housekeeping.confirmingPurge == C.trashed.id)
 
+        // An error from the Studio gives a waiting row its buttons back.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        actions.restore()
+        #expect(model.housekeeping.changing == [C.trashed.id])
+        model.apply(.error("something is already at that path"))
+        #expect(model.housekeeping.changing.isEmpty && model.toast?.message == "something is already at that path")
+
         // A dropped link: nothing is waiting, nothing is open, and nothing is sent while it is down.
         actions.restore()
         model.apply(.failed("no route"))
@@ -342,13 +355,41 @@ struct RecentCleanupsTests {
         #expect(sent.all.count == before && model.housekeeping.confirmingPurge == nil)
     }
 
+    @Test func aDeletionIsProvenOnALaptopAndDecliningSendsNothing() async throws {
+        let sent = SentMessages()
+        let model = Models.typical()
+        model.onSend = { sent.record($0) }
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        // Declined (Touch ID cancelled): nothing is sent, and the row has its buttons again.
+        signer.declines = true
+        model.beginPurge(C.trashed.id)
+        model.confirmPurge()
+        #expect(await waitUntil { model.housekeeping.changing.isEmpty })
+        #expect(sent.all.isEmpty && signer.signed == [.purgeCleanup(id: C.trashed.id)])
+        // Signed: sent once, with the proof for this record.
+        signer.declines = false
+        model.beginPurge(C.trashed.id)
+        model.confirmPurge()
+        #expect(await waitUntil { !sent.all.isEmpty })
+        guard case .purgeCleanup(let id, let proof?)? = sent.all.first else { Issue.record("no proof: \(sent.all)"); return }
+        #expect(id == C.trashed.id && sent.all.count == 1)
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        // A restore asks for nothing.
+        model.apply(.housekeeping(C.report(records: [C.trashed])))
+        model.restoreCleanup(C.trashed.id)
+        #expect(signer.signed.count == 2 && sent.all.last == .restoreCleanup(id: C.trashed.id))
+    }
+
     @Test func theRowsInTheTrashShowTheirButtons() {
         let model = Models.typical()
         model.onSend = { _ in }
         let cut = C.record(30, C.home + "/code/a-very-long-path/that/was/cut", "scratchpad", .trashed, trashPath: "/t", restorable: false)
         let other = C.record(31, C.home + "/code/atelier/.build", "buildFolder", .trashed, trashPath: "/t2", restorable: true)
         let asked = C.record(32, C.home + "/scratch/s-4", "scratchpad", .trashed, trashPath: "/t3", restorable: true)
-        model.apply(.housekeeping(C.report(records: [C.trashed, cut, other, asked, C.deleted])))
+        let older = C.record(33, C.home + "/scratch/s-5", "scratchpad", .trashed, trashPath: "/t4", restorable: true, identified: false)
+        model.apply(.housekeeping(C.report(records: [C.trashed, cut, other, asked, older, C.deleted])))
         model.beginPurge(other.id)
         model.restoreCleanup(asked.id)
         let view = Canvas(alignment: .top) {

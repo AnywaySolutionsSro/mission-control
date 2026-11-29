@@ -62,13 +62,25 @@ extension AppModel {
         housekeeping.confirmingPurge = nil
     }
 
-    /// The confirmation's Delete: the Studio deletes that one item of its Trash, once.
+    /// The confirmation's Delete: the Studio deletes that one item of its Trash, once. From
+    /// a laptop it is proven first (Touch ID); declining sends nothing and frees the row.
     public func confirmPurge() {
         guard connection == .connected, let id = housekeeping.confirmingPurge, cleanupRow(id)?.canDelete == true,
               housekeeping.changing.insert(id).inserted
         else { return }
         housekeeping.confirmingPurge = nil
-        onSend(.purgeCleanup(id: id))
+        let store = housekeeping
+        sendProven(.purgeCleanup(id: id), reason: Self.purgeReason, declined: { store.changing.remove(id) }) { proof in
+            .purgeCleanup(id: id, proof: proof)
+        }
+    }
+
+    static let purgeReason = "delete a folder from the Studio’s Trash for good"
+
+    /// The host answered a request with an error: a row waiting on a restore or deletion gets
+    /// its buttons back (the error itself is a toast).
+    func housekeepingRequestFailed() {
+        housekeeping.changing = []
     }
 
     private func cleanupRow(_ id: UUID) -> CleanupRowModel? {

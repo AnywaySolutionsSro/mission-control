@@ -28,6 +28,8 @@ struct HousekeepingState: Sendable {
     var scanTime: TimeInterval = 45
     /// The log's records a restore or a deletion is changing now (`HostEngine+CleanupRestore`).
     var busyCleanups: Set<UUID> = []
+    /// The names in the Trash those changes work on: two records that name one never run together.
+    var busyTrashNames: Set<String> = []
     /// Runs after a restore or deletion moved something and before its record is written (tests).
     var afterCleanupChange: @Sendable () -> Void = {}
 }
@@ -108,7 +110,7 @@ extension HostEngine {
             return [.housekeepingResult(result), .housekeeping(await scanLeftovers().report)]
         case .restoreCleanup(let id):
             return await restoreCleanup(id)
-        case .purgeCleanup(let id):
+        case .purgeCleanup(let id, _):
             return await purgeCleanup(id)
         default:
             return [.housekeeping(await scanLeftovers().report)]
@@ -143,6 +145,7 @@ extension HostEngine {
             workedOn: Set(SessionCheckouts.kept(housekeeping.workedOn ?? sessionCheckouts.load(now: clock()), now: clock()).keys),
             buildFolderProjects: settings.buildFolderProjects)
         scanner.storeCreatedAt = OwnedCaches.birthTime(of: paths.database.path)
+        scanner.restoredPaths = Set(cleanups().filter { $0.outcome == .restored }.map(\.path))
         return scanner
     }
 
@@ -234,8 +237,10 @@ extension HostEngine {
         do {
             try cleanupLog.append([CleanupRecord(
                 at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
-                trashPath: trashPath, note: item.note, automatic: automatic, restorable: outcome == .trashed && trashPath != nil,
-                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil)], now: clock())
+                trashPath: trashPath, note: item.note, automatic: automatic,
+                restorable: outcome == .trashed && trashPath != nil && leftover.identity != nil,
+                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil,
+                trashIdentity: outcome == .trashed ? leftover.identity.map(Self.trashIdentity) : nil)], now: clock())
             return true
         } catch {
             // The one removal the cleanup log does not hold is named here instead: its class, a

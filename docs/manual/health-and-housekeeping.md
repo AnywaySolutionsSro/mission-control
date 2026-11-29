@@ -98,22 +98,27 @@ In Settings, before the Studio's first scan the section says so. It says "Nothin
 
 A line that says **Moved to the Trash on the Studio** has two buttons:
 
-- **Restore** puts the folder back where it was. The line then says **Put back from the Trash**.
-- **Delete for good…** asks "Delete it from the Studio’s Trash for good?". **Delete for good** removes that one folder from the Studio's Trash, and nothing else in it; **Cancel** keeps it. The line then says **Deleted for good**. This can't be undone.
+- **Restore** puts the folder back where it was. The line then says **Put back from the Trash**. Housekeeping never removes it again by itself: it is left for you to decide, and shows with the note "you put it back from the Trash: it is left for you to decide".
+- **Delete for good…** asks "Delete it from the Studio’s Trash for good?". **Delete for good** removes that one folder from the Studio's Trash, and nothing else in it; **Cancel** keeps it. On the laptop it asks for Touch ID first. The line then says **Deleted for good**. This can't be undone.
 
 After a click the line says "Working on it on the Studio…" until the Studio answers. Each button sends its request once.
 
-Restore never replaces anything. It says why when it can't put a folder back:
+Octopod acts only on the very folder it put in the Trash. If another folder now has that name in the Trash (after you emptied it, say), it refuses and touches nothing.
 
-- "something is already at that path": a folder or file has the same name there now. Move it away first, or restore from the Trash in Finder under another name;
+When it can't do it, a message says why, and the buttons come back:
+
+- "something is already at that path": a folder or file has the same name there now. Restore never replaces anything. Move it away first, or restore from the Trash in Finder under another name;
 - "it is no longer in the Trash": the Trash was emptied, or the folder was put back or deleted another way;
+- "another folder has that name in the Trash now: use the Trash in Finder";
+- "what is in the Trash there is not the folder that went there": the name in the Trash is a link or a file;
 - "the folder it came from is gone, or is a link now": the folder it was in no longer exists, or is a link (Octopod never restores through a link);
 - "a session works there: put it back when the session ends": a session works in that folder, inside it, or in the checkout that holds it;
-- "it cannot be put back from here: use the Trash in Finder": its path was too long to keep whole, or it is not something housekeeping put in the Trash.
+- "it cannot be put back from here: use the Trash in Finder": its path was too long to keep whole, or it is not something housekeeping put in the Trash;
+- "that cleanup is already being changed": another click on it, or on a line that names the same folder, is still running;
+- "it could not be moved back (…)" or "it could not be deleted (…)", with the system's reason;
+- "the sessions could not be read: nothing is put back" or "the cleanup log cannot be written: nothing is changed": try again later.
 
-When a line has only **Delete for good…** and says "Restore it from the Trash in Finder", its path was too long to keep whole: restore it in Finder.
-
-After an error, press **Scan now** to show the buttons again.
+A line in the Trash that says "Restore it from the Trash in Finder" (on a line of its own) can't be put back from Octopod. Either its path was too long to keep whole (it still has **Delete for good…**), or an older version of Octopod removed it without noting which folder it was (it has no buttons).
 
 ## Keep the Studio available
 

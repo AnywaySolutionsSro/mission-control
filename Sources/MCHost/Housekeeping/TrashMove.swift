@@ -20,6 +20,8 @@ enum TrashMove {
         case gone
         /// The Trash, or the item in it, is a link, a file or someone else's.
         case notAFolder
+        /// The name in the Trash is another folder now (not the device and inode logged).
+        case another
         /// Something is at the path it would go back to.
         case occupied
         /// The folder it would go back into is missing or reached through a link.
@@ -29,11 +31,14 @@ enum TrashMove {
 
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
 
-    /// Moves `name` out of the folder `trash` to `destination`, a plain absolute path.
-    static func restore(_ name: String, trash: String, to destination: String) throws(Failure) {
+    /// Moves the folder `name` out of the folder `trash` to `destination`, a plain absolute
+    /// path, when it is still the folder `expected`.
+    static func restore(_ name: String, expected: SafeRemover.Identity, trash: String, to destination: String) throws(Failure) {
         let trashFolder = try open(trash, ifMissing: .gone, ifLink: .notAFolder)
         defer { close(trashFolder) }
-        _ = try item(name, in: trashFolder)
+        guard try item(name, in: trashFolder) == expected else { throw .another }
+        // The parent is held open: the move goes into this folder, wherever it is by then,
+        // never into whatever a path names after the check (it follows the folder, not the path).
         let parent = try open((destination as NSString).deletingLastPathComponent, ifMissing: .folderGone, ifLink: .folderGone)
         defer { close(parent) }
         let leaf = (destination as NSString).lastPathComponent
@@ -45,11 +50,12 @@ enum TrashMove {
         }
     }
 
-    /// Deletes the folder `name` in `trash` for good, and nothing else.
-    static func purge(_ name: String, trash: String) throws(Failure) {
-        let identity = try identity(of: name, in: trash)
+    /// Deletes the folder `name` in `trash` for good when it is still the folder `expected`,
+    /// and nothing else. (`SafeRemover` checks the identity again on the folder it opened.)
+    static func purge(_ name: String, expected: SafeRemover.Identity, trash: String) throws(Failure) {
+        guard try identity(of: name, in: trash) == expected else { throw .another }
         do {
-            try SafeRemover.removeTree(at: trash + "/" + name, expected: identity, inside: trash)
+            try SafeRemover.removeTree(at: trash + "/" + name, expected: expected, inside: trash)
         } catch {
             throw failure(error)
         }
@@ -59,7 +65,7 @@ enum TrashMove {
     /// at is not the one the record names.
     static func failure(_ removal: SafeRemover.Failure) -> Failure {
         switch removal {
-        case .changed: .gone
+        case .changed: .another
         case .notADirectory, .outside: .notAFolder
         case .failed(let code): .failed(errno: code)
         }

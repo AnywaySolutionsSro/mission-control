@@ -62,10 +62,16 @@ struct CleanupRow: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.head)
-                Text(verbatim: ([row.detail, Age.format(from: row.at, to: now) + " ago"] + [row.hint].compactMap { $0 }).joined(separator: " · "))
+                Text(verbatim: row.detail + " · " + Age.format(from: row.at, to: now) + " ago")
                     .font(Typography.small)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
+                if let hint = row.hint {
+                    Text(verbatim: hint)
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: Metrics.sm)
             VStack(alignment: .trailing, spacing: Metrics.xxs) {
@@ -81,7 +87,7 @@ struct CleanupRow: View {
     }
 
     static func symbol(_ row: CleanupRowModel) -> String {
-        row.canDelete ? "trash" : "checkmark.circle"
+        row.canDelete || row.hint != nil ? "trash" : "checkmark.circle"
     }
 }
 

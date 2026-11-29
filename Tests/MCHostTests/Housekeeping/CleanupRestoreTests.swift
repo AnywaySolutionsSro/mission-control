@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MCProtocol
+import MCSocket
 import Testing
 @testable import MCHost
 
@@ -33,14 +34,17 @@ import Testing
         @discardableResult
         func trashed(
             _ name: String, from original: String, cleanupClass: String = "buildFolder", outcome: CleanupRecord.Outcome = .trashed,
-            restorable: Bool? = true, trashPath: String? = nil
+            restorable: Bool? = true, trashPath: String? = nil, identified: Bool = true
         ) async throws -> CleanupRecord {
             let inTrash = trash + "/" + name
             try FileManager.default.createDirectory(atPath: inTrash, withIntermediateDirectories: true)
             try Data("kept".utf8).write(to: URL(fileURLWithPath: inTrash + "/file"))
+            // What the cleaner logs: the folder's identity, which the move to the Trash keeps.
+            let identity = identified ? SafeRemover.identity(of: inTrash).map(HostEngine.trashIdentity) : nil
             let record = CleanupRecord(
                 at: h.clock.now, path: original, bytes: 4, cleanupClass: cleanupClass, outcome: outcome,
-                trashPath: trashPath ?? inTrash, note: "ignored by git", automatic: true, restorable: restorable)
+                trashPath: trashPath ?? inTrash, note: "ignored by git", automatic: true, restorable: restorable,
+                trashIdentity: identity)
             try await h.engine.cleanupLog.append([record], now: h.clock.now)
             return record
         }
@@ -73,13 +77,36 @@ import Testing
         #expect(Self.exists(original) && Self.exists(original + "/file") && !Self.exists(r.trash + "/node_modules"))
         let restored = try #require(await r.record(record.id))
         #expect(restored.outcome == .restored && restored.trashPath == nil && restored.restorable == false)
+        #expect(restored.trashIdentity == nil)
         #expect(restored.path == original && restored.at == record.at && restored.cleanupClass == "buildFolder")
-        // The answer is a fresh report whose log says so, and every client is told.
-        guard case .housekeeping(let report)? = replies.first else { Issue.record("no report: \(replies)"); return }
-        #expect(report.recentCleanups.first { $0.id == record.id }?.outcome == .restored)
-        #expect(await eventually { stream.messages.contains(.housekeeping(report)) })
+        // Every client, the requester too, gets a fresh report whose log says so; the answer adds no copy.
+        #expect(replies == [])
+        #expect(await eventually {
+            stream.messages.contains { message in
+                guard case .housekeeping(let report) = message else { return false }
+                return report.recentCleanups.first { $0.id == record.id }?.outcome == .restored
+            }
+        })
         // Through the client's message too; a second time it is no longer in the Trash.
         #expect(await r.h.engine.handle(.restoreCleanup(id: record.id)) == [.error(HostEngine.cleanupNotInTrash)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatWasPutBackIsNeverRemovedAutomaticallyAgain() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let original = r.project + "/node_modules"
+        let record = try await r.trashed("node_modules", from: original)
+        #expect(await r.h.engine.restoreCleanup(record.id) == [])
+        // The next scans (and the check made again before any removal) see the log's word.
+        let scanner = await r.h.engine.currentScanner()
+        #expect(scanner.restoredPaths == [original])
+        let again = scanner.leftover(.buildFolder, original, (.buildFolder, note: "ignored by git"), outside: nil)
+        #expect(again.cleanupClass == "needsReview" && !again.isAutomatic && again.isSafe && again.note == LeftoverScanner.restoredNote)
+        // Only the user's click may take it; what is never touched stays so, and other paths are as they were.
+        let never = scanner.leftover(.buildFolder, original, (.never, note: "a session works here"), outside: nil)
+        #expect(never.cleanupClass == "never")
+        let other = scanner.leftover(.buildFolder, r.project + "/.build", (.buildFolder, note: "x"), outside: nil)
+        #expect(other.cleanupClass == "buildFolder" && other.isAutomatic)
     }
 
     @Test(.timeLimit(.minutes(1))) func restoreNeverOverwrites() async throws {
@@ -194,7 +221,7 @@ import Testing
         }
         // One working in a folder whose name only starts the same does not count.
         try r.session("s-9", in: r.project + "/node_modules2")
-        #expect(await r.h.engine.restoreCleanup(record.id).first.map { if case .housekeeping = $0 { true } else { false } } == true)
+        #expect(await r.h.engine.restoreCleanup(record.id) == [])
         #expect(Self.exists(r.project + "/node_modules/file"))
     }
 
@@ -228,14 +255,15 @@ import Testing
         await h.engine.useHousekeeping(home: home, scratchRoot: h.base.appendingPathComponent("scratch").path) { _ in nil }
         let record = CleanupRecord(
             at: h.clock.now, path: home + "/code/z", bytes: 1, cleanupClass: "scratchpad", outcome: .trashed,
-            trashPath: home + "/.Trash/z", note: "", automatic: true, restorable: true)
+            trashPath: home + "/.Trash/z", note: "", automatic: true, restorable: true,
+            trashIdentity: SafeRemover.identity(of: home + "/.Trash/z").map(HostEngine.trashIdentity))
         try await h.engine.cleanupLog.append([record], now: h.clock.now)
         let root = h.paths.root.path
         await h.engine.useHousekeeping { _ = chmod(root, 0o500) }
         defer { chmod(root, 0o700) }
         let replies = await h.engine.restoreCleanup(record.id)
         chmod(root, 0o700)
-        #expect(Self.exists(home + "/code/z") && replies.count == 1)
+        #expect(Self.exists(home + "/code/z") && replies == [])
         #expect(logs.lines.contains { $0.hasPrefix("host: the cleanup log could not note a change to \(record.id)") })
         #expect(await h.engine.cleanups().first?.outcome == .trashed)
     }
@@ -250,13 +278,12 @@ import Testing
         try FileManager.default.createDirectory(atPath: r.trash + "/keep", withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: r.trash + "/scratch/out", withDestinationPath: r.project)
         try Data("mine".utf8).write(to: URL(fileURLWithPath: r.project + "/mine"))
-        let replies = await r.h.engine.purgeCleanup(record.id)
+        #expect(await r.h.engine.purgeCleanup(record.id) == [])
         #expect(!Self.exists(r.trash + "/scratch"))
         #expect(Self.exists(r.trash + "/keep") && Self.exists(r.project + "/mine"))
         let purged = try #require(await r.record(record.id))
         #expect(purged.outcome == .deleted && purged.trashPath == nil && purged.restorable == false)
-        guard case .housekeeping(let report)? = replies.first else { Issue.record("no report: \(replies)"); return }
-        #expect(report.recentCleanups.first { $0.id == record.id }?.outcome == .deleted)
+        #expect(await r.h.engine.lastReport()?.recentCleanups.first { $0.id == record.id }?.outcome == .deleted)
         // Through the client's message; and once deleted it is no longer in the Trash.
         #expect(await r.h.engine.handle(.purgeCleanup(id: record.id)) == [.error(HostEngine.cleanupNotInTrash)])
     }
@@ -300,9 +327,82 @@ import Testing
     }
 
     @Test func aRemoverFailureReadsAsWhatItMeansHere() {
-        #expect(TrashMove.failure(.changed) == .gone)
+        #expect(TrashMove.failure(.changed) == .another)
         #expect(TrashMove.failure(.notADirectory) == .notAFolder && TrashMove.failure(.outside) == .notAFolder)
         #expect(TrashMove.failure(.failed(errno: EACCES)) == .failed(errno: EACCES))
+    }
+
+    // MARK: Which folder
+
+    @Test(.timeLimit(.minutes(1))) func aNameInTheTrashTakenByAnotherFolderIsNeverTouched() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let original = r.project + "/node_modules"
+        let record = try await r.trashed("node_modules", from: original)
+        // The Trash was emptied, and another node_modules went to the Trash under the same name.
+        try FileManager.default.removeItem(atPath: r.trash + "/node_modules")
+        try FileManager.default.createDirectory(atPath: r.trash + "/node_modules", withIntermediateDirectories: true)
+        try Data("other".utf8).write(to: URL(fileURLWithPath: r.trash + "/node_modules/other"))
+        #expect(await r.h.engine.restoreCleanup(record.id) == [.error(HostEngine.cleanupAnother)])
+        #expect(await r.h.engine.purgeCleanup(record.id) == [.error(HostEngine.cleanupAnother)])
+        #expect(Self.exists(r.trash + "/node_modules/other") && !Self.exists(original))
+        #expect(await r.record(record.id)?.outcome == .trashed)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRecordThatDoesNotSayWhichFolderItWasIsRefused() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let record = try await r.trashed("old", from: r.project + "/old", identified: false)
+        #expect(await r.h.engine.restoreCleanup(record.id) == [.error(HostEngine.cleanupUnidentified)])
+        #expect(await r.h.engine.purgeCleanup(record.id) == [.error(HostEngine.cleanupUnidentified)])
+        // A device the system cannot have is no identity either.
+        #expect(HostEngine.identity(CleanupRecord.TrashIdentity(device: Int64.max, inode: 1)) == nil)
+        #expect(Self.exists(r.trash + "/old/file") && !Self.exists(r.project + "/old"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func twoRecordsThatNameOneFolderInTheTrashNeverRunTogether() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let record = try await r.trashed("shared", from: r.project + "/shared")
+        await r.h.engine.markTrashNameBusy("shared")
+        #expect(await r.h.engine.restoreCleanup(record.id) == [.error(HostEngine.cleanupBusy)])
+        #expect(await r.h.engine.purgeCleanup(record.id) == [.error(HostEngine.cleanupBusy)])
+        #expect(Self.exists(r.trash + "/shared/file"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSessionPathThatDiffersOnlyInCaseCountsAsTheSame() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let record = try await r.trashed("build", from: r.project + "/build")
+        try r.session("s-1", in: r.project.uppercased())
+        #expect(await r.h.engine.restoreCleanup(record.id) == [.error(HostEngine.cleanupInUse)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aDeletionFromALaptopNeedsPresenceAndARestoreDoesNot() async throws {
+        let r = try await Rig()
+        defer { r.h.cleanup() }
+        let laptop = LaptopKey()
+        let client = ClientOutbox()
+        client.setFeatures(ClientFeature.current)
+        client.setPresence(.remote(key: laptop.raw))
+        let purged = try await r.trashed("p", from: r.project + "/p")
+        // No proof, or a proof for another record: refused, nothing deleted.
+        #expect(await r.h.engine.handle(.purgeCleanup(id: purged.id), client: client) == [.error(PresenceGate.Refusal.missing.message)])
+        let other = try laptop.proof(.purgeCleanup(id: UUID()), at: r.h.clock.now)
+        #expect(await r.h.engine.handle(.purgeCleanup(id: purged.id, proof: other), client: client)
+            == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(Self.exists(r.trash + "/p/file"))
+        // With a fresh proof for this record, it goes.
+        let proof = try laptop.proof(.purgeCleanup(id: purged.id), at: r.h.clock.now)
+        #expect(await r.h.engine.handle(.purgeCleanup(id: purged.id, proof: proof), client: client) == [])
+        #expect(!Self.exists(r.trash + "/p"))
+        // A restore needs none.
+        let restored = try await r.trashed("q", from: r.project + "/q")
+        #expect(await r.h.engine.handle(.restoreCleanup(id: restored.id), client: client) == [])
+        #expect(Self.exists(r.project + "/q/file"))
+        // The statement is bound to the record.
+        let signed = PresenceStatement.purgeCleanup(id: purged.id).message(signedAt: Date(timeIntervalSince1970: 5))
+        #expect(String(decoding: signed, as: UTF8.self) == "mc-presence-1|cleanup-purge|\(purged.id.uuidString.lowercased())|5")
     }
 
     @Test func theRequestsGoOnTheSlowLane() {
