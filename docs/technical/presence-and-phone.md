@@ -47,6 +47,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `openSignInTerminal`, `beginLogin` for Claude (checked in `HostEngine.refuseSignIn`, `Sources/MCHost/Lifecycle/HostEngine+Login.swift`) | `signIn(agent:)`, signed as `sign-in\|claude` |
 | `returnFromTerminal` from a remote client while the terminal's agent runs (checked in `HostEngine.returnFromTerminal`; without a proof the host answers the code `presenceRequired`, and the client signs and sends again) | `returnFromTerminal(sessionId:)`, signed as `terminal-return\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
+| `purgeCleanup` | `purgeCleanup(id:)`, signed as `cleanup-purge\|<the record's id, lowercase>`. The client signs at the confirmation's "Delete for good" (`AppModel.confirmPurge`, through `sendProven`); a declined prompt sends nothing and frees the row. `restoreCleanup` needs none |
 | `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 
 These need no proof: a deny, a plain approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.

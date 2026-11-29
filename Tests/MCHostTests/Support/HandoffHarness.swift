@@ -183,8 +183,10 @@ struct HandoffHarness {
     var engine: HostEngine { h.engine }
 
     /// `agents` are made over `order`; with `brokerGone`, each runs under a broker that is lost.
+    /// With `brokers`, agents run under those brokers (a fake `BrokerRuntime`).
     init(
-        agents count: Int = 2, brokerGone: Bool = false, identified: Bool = false, log: LogSink = LogSink { _ in },
+        agents count: Int = 2, brokerGone: Bool = false, identified: Bool = false, brokers: BrokerRuntime? = nil,
+        log: LogSink = LogSink { _ in },
         sessionPath: PathSource = PathSource { nil }, configure: ([HandoffAgent]) -> Void = { _ in }
     ) async throws {
         let order = OrderLog()
@@ -209,6 +211,10 @@ struct HandoffHarness {
                     return IdentifiedTransport(identity: { identity.value })
                 },
                 makeSession: scripted.makeSession, clock: scripted.clock)
+        }
+        if let brokers {
+            let (scripted, _) = ScriptedRuntime.runtime(scripts: [:], clock: { Date() }, drivers: [.claude: next])
+            runtime = scripted.brokered(by: brokers)
         }
         h = try EngineHarness(
             respond: tmux.respond, log: log.write, sessionPath: sessionPath.read, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex",

@@ -173,6 +173,13 @@ struct SessionIsolationTests {
     /// The session view is rebuilt for each session: none of the last session's view state
     /// (the conversation's rows mid-transition and scroll position, the composer's text view
     /// with its undo history, slash suggestions, open menus) is carried into the next one.
+    ///
+    /// The keyboard's handover is checked in the same main-actor turn as the switch: the
+    /// layout that inserts the new composer gives it the keyboard there
+    /// (`ComposerTextView.viewDidMoveToWindow`), and the focus coordinator already names it.
+    /// Nothing is read after a later turn, when the composers' deferred focus reports
+    /// (`ComposerEditorCoordinator.focusChanged`) and another test's view update can
+    /// interleave on a loaded machine.
     @Test func switchingSessionsBuildsAFreshSessionView() async throws {
         let model = makeModel()
         model.setComposerDraft("draft of the first", for: Self.ended.id)
@@ -186,22 +193,115 @@ struct SessionIsolationTests {
         let first = try #require(find(ComposerTextView.self, in: window.contentView))
         #expect(first.string == "draft of the first")
         model.select(session: Self.live.id)
+        #expect(model.focus.current == .composer(sessionId: Self.live.id) && model.isComposerFocused)
         window.contentView?.layoutSubtreeIfNeeded()
+        // The same turn: the new composer is in the window beside the fading one, and has the keyboard.
+        let second = try #require(findAll(ComposerTextView.self, in: window.contentView).first { $0 !== first })
+        #expect(window.firstResponder === second)
+        #expect(second.string.isEmpty)
         // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back,
         // on any turn until it is gone and the new one is the only one.
         var tookItBack = false
         let replaced = await eventually {
             tookItBack = tookItBack || window.firstResponder === first
             let views = findAll(ComposerTextView.self, in: window.contentView)
-            return views.count == 1 && views[0] !== first
+            return views.count == 1 && views[0] === second
         }
         #expect(replaced && !tookItBack)
-        let second = try #require(findAll(ComposerTextView.self, in: window.contentView).first)
-        #expect(second !== first)
-        // The new one takes the keyboard (focus is handed over on a later turn).
-        #expect(await eventually { window.firstResponder === second })
-        #expect(second.string.isEmpty)
         #expect(model.composerDraft(for: Self.ended.id) == "draft of the first")
+    }
+
+    // MARK: Late focus reports
+
+    /// The board in a window, its first composer holding the keyboard and the model told so.
+    func focusedBoard(_ model: AppModel) async throws -> (NSWindow, ComposerTextView) {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 760), styleMask: [.titled], backing: .buffered,
+            defer: true)
+        window.contentView = NSHostingView(rootView: SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
+        let first = try #require(find(ComposerTextView.self, in: window.contentView))
+        #expect(await eventually { window.firstResponder === first && model.isComposerFocused })
+        return (window, first)
+    }
+
+    func coordinator(_ textView: ComposerTextView) throws -> ComposerEditorCoordinator {
+        try #require(textView.delegate as? ComposerEditorCoordinator)
+    }
+
+    /// Delivers each composer's late focus report in `order`, with a view update before and
+    /// after each one: the worst place a nested runloop or an animation frame can land.
+    func deliverWithUpdates(_ order: [ComposerTextView], in window: NSWindow) throws {
+        for textView in order {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try coordinator(textView).deliverFocus()
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        // A report an update caused (a composer giving the keyboard away) is heard too.
+        for textView in order {
+            try coordinator(textView).deliverFocus()
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    /// The composer that is not `old`, while both are on screen.
+    func composer(other old: ComposerTextView..., in window: NSWindow) throws -> ComposerTextView {
+        try #require(findAll(ComposerTextView.self, in: window.contentView).first { new in !old.contains { $0 === new } })
+    }
+
+    /// FOC1: the leaving composer's late "false" lands, then a view update, then the new
+    /// composer's late "true". The new composer keeps the keyboard and the model says so.
+    @Test(.timeLimit(.minutes(15))) func aViewUpdateBetweenTheLateFocusReportsLeavesTheNewComposerTheKeyboard() async throws {
+        let model = makeModel()
+        let (window, first) = try await focusedBoard(model)
+        model.select(session: Self.live.id)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let second = try composer(other: first, in: window)
+        #expect(window.firstResponder === second)
+        try deliverWithUpdates([first, second], in: window)
+        #expect(window.firstResponder === second)
+        #expect(model.isComposerFocused && model.focus.current == .composer(sessionId: Self.live.id))
+        // Whatever the main queue still holds changes nothing.
+        #expect(await eventually { findAll(ComposerTextView.self, in: window.contentView).count == 1 })
+        #expect(window.firstResponder === second && model.isComposerFocused)
+    }
+
+    /// FOC1: A, B and back to A before any late report lands; they then land in order with
+    /// a view update between each. The composer shown last keeps the keyboard.
+    @Test(.timeLimit(.minutes(15))) func rapidSwitchesBackAndForthLeaveTheLastComposerTheKeyboard() async throws {
+        let model = makeModel()
+        let (window, first) = try await focusedBoard(model)
+        model.select(session: Self.live.id)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let second = try composer(other: first, in: window)
+        model.select(session: Self.ended.id)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let back = try #require(window.firstResponder as? ComposerTextView)
+        #expect(back !== second)
+        try deliverWithUpdates([first, second, back], in: window)
+        #expect(window.firstResponder === back)
+        #expect(model.isComposerFocused && model.focus.current == .composer(sessionId: Self.ended.id))
+        #expect(await eventually { findAll(ComposerTextView.self, in: window.contentView).count == 1 })
+        #expect(window.firstResponder === back && model.isComposerFocused)
+    }
+
+    /// FOC1: a sheet is open over the window while the session switches (its own runloop
+    /// spins updates between the late reports). When it closes, the new composer still has
+    /// the keyboard.
+    @Test(.timeLimit(.minutes(15))) func aSheetOpenDuringTheSwitchLeavesTheNewComposerTheKeyboard() async throws {
+        let model = makeModel()
+        let (window, first) = try await focusedBoard(model)
+        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        window.beginSheet(sheet, completionHandler: nil)
+        model.select(session: Self.live.id)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let second = try composer(other: first, in: window)
+        try deliverWithUpdates([first, second], in: window)
+        window.endSheet(sheet)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.firstResponder === second)
+        #expect(model.isComposerFocused && model.focus.current == .composer(sessionId: Self.live.id))
     }
 
     func findAll<View: NSView>(_ type: View.Type, in view: NSView?) -> [View] {

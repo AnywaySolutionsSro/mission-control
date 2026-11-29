@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import MCAccess
 import MCClient
@@ -111,7 +112,10 @@ extension HostRuntime {
             portRunner: SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit),
             http: URLSessionPoster(), replies: URLSessionNtfyStream(), secrets: KeychainSecretStore(),
             loginItem: loginItem, loginPath: LoginShellPath.live(), keys: keys, powerAssertions: IOKitPowerAssertions(),
-            bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log),
+            bootTime: { RunMarker.kernelBootTime() }, agentRuntime: AgentRuntime.live(log: log).brokered(by: BrokerRuntime.live(
+                dataRoot: paths.root, build: HostRuntime.appBuild,
+                keepAwake: ResilienceConfig.load(from: paths.resilienceConfig).keepAwake,
+                isRunning: BrokerScanner.isRunning, signal: { Darwin.kill($0, $1) })),
             orphanProbe: OrphanReaper.Probe.live, runsInitiative: runsInitiative, log: log)
     }
 }

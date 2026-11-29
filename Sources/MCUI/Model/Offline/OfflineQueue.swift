@@ -54,10 +54,13 @@ public struct QueuedAction: Identifiable, Equatable, Sendable {
     var sessionId: String { record.sessionId }
 }
 
-/// The verdicts waiting for the link, oldest first. Bounded; a verdict goes only with its
-/// decision or its session (`pruned`).
+/// The verdicts waiting for the link, oldest first. Bounded; a verdict goes with its decision
+/// or its session, or once it has waited `verdictLifetime` (`pruned`).
 public struct OfflineQueue: Equatable, Sendable {
     public static let capacity = 20
+    /// How long a verdict waits for the link (Z0 M-10): an approval given ten minutes ago is
+    /// not sent on its own; the card comes back to decide again.
+    public static let verdictLifetime: TimeInterval = 600
 
     public private(set) var items: [QueuedAction] = []
 
@@ -79,11 +82,15 @@ public struct OfflineQueue: Equatable, Sendable {
     }
 
     /// What may still be sent, and what may not: a verdict whose decision is no longer
-    /// pending, or whose session is gone.
-    public func pruned(isPending: (UUID) -> Bool, hasSession: (String) -> Bool) -> (kept: OfflineQueue, dropped: [QueuedAction]) {
-        let split = Dictionary(grouping: items) { item in
-            hasSession(item.sessionId) && isPending(item.decisionId)
-        }
-        return (OfflineQueue(items: split[true] ?? []), split[false] ?? [])
+    /// pending, or whose session is gone (`dropped`), and one that waited `verdictLifetime`
+    /// by `now` (`expired`).
+    public func pruned(
+        now: Date, isPending: (UUID) -> Bool, hasSession: (String) -> Bool
+    ) -> (kept: OfflineQueue, dropped: [QueuedAction], expired: [QueuedAction]) {
+        let gone = items.filter { !hasSession($0.sessionId) || !isPending($0.decisionId) }
+        let goneIds = Set(gone.map(\.id))
+        let expired = items.filter { !goneIds.contains($0.id) && now.timeIntervalSince($0.queuedAt) >= Self.verdictLifetime }
+        let out = goneIds.union(expired.map(\.id))
+        return (OfflineQueue(items: items.filter { !out.contains($0.id) }), gone, expired)
     }
 }

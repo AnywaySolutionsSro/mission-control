@@ -179,10 +179,25 @@ extension AppModel {
             heldSends = sendable
             showToast(.info, Self.inTerminalMessage(inTerminal))
         }
-        let (kept, dropped) = queue.pruned(isPending: isPending, hasSession: hasSession)
-        guard !dropped.isEmpty else { return }
+        let (kept, dropped, expired) = queue.pruned(now: clock(), isPending: isPending, hasSession: hasSession)
+        guard !dropped.isEmpty || !expired.isEmpty else { return }
         queue = kept
-        showToast(.conflict, Self.droppedMessage(dropped))
+        if !expired.isEmpty {
+            // Too old to send on its own: the card comes back to decide again.
+            let shown = Set(pending.map(\.id))
+            pending += expired.map(\.record).filter { !shown.contains($0.id) }
+            rebuild(userInitiated: false)
+            showToast(.conflict, Self.expiredMessage(expired))
+        }
+        if !dropped.isEmpty {
+            showToast(.conflict, Self.droppedMessage(dropped))
+        }
+    }
+
+    static func expiredMessage(_ expired: [QueuedAction]) -> String {
+        expired.count == 1
+            ? "Not sent: " + expired[0].label + " waited over 10 minutes. Decide again."
+            : "\(expired.count) queued verdicts waited over 10 minutes and were not sent. Decide again."
     }
 
     /// A decision was resolved elsewhere (or expired) while its verdict waited here.

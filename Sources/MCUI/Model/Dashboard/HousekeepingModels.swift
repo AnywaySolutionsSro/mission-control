@@ -103,6 +103,11 @@ public final class HousekeepingStore {
     public internal(set) var isConfirming = false
     /// Proposals whose clean-up the user confirmed here.
     public internal(set) var confirmed: Set<UUID> = []
+    /// Recent cleanups whose restore or deletion was asked for: each is asked once, until the
+    /// next report.
+    public internal(set) var changing: Set<UUID> = []
+    /// The recent cleanup whose "Delete for good?" is open.
+    public internal(set) var confirmingPurge: UUID?
     /// The size of the Studio's disk, as the last scan measured it (Settings caps the
     /// low-disk threshold at it).
     public internal(set) var volumeTotalBytes: Int64?

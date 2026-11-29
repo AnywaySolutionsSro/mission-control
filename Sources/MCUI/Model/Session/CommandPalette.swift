@@ -29,8 +29,10 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
     /// Set when running it writes the user's agent configuration.
     public let caution: String?
 
-    /// The key that does the same, drawn from the shortcut table. No row has one yet.
-    public var keyHint: String? { nil }
+    /// The key that does the same, drawn from the shortcut table: only the Agents row has one.
+    public var keyHint: String? {
+        id == CommandPalette.agentsRow.id ? ShortcutCatalog.hint(for: .openAgents) : nil
+    }
 
     /// The text `/` completion puts into the composer: the title and a space.
     var insertion: String { title + " " }
@@ -50,8 +52,9 @@ public struct KnownRefs: Equatable, Sendable {
     }
 }
 
-/// The palette's rows: built once per catalog (`index`), then ranked per keystroke. Typing in
-/// the palette or after `/` never asks the host anything (spec §8a.1). Without a catalog
+/// The palette's rows, the Agents row first: built once per catalog (`index`), then ranked
+/// per keystroke. Typing in the palette or after `/` never asks the host anything (spec
+/// §8a.1). Without a catalog
 /// (a session the host drives through its terminal) the agents' static lists stand in.
 ///
 /// The catalog is the agent's text:
@@ -137,8 +140,13 @@ public enum CommandPalette {
         let sorted = commands.enumerated().sorted {
             (sectionOrder($0.element.section), $0.offset) < (sectionOrder($1.element.section), $1.offset)
         }
-        return sorted.map(\.element) + agents
+        return [agentsRow] + sorted.map(\.element) + agents
     }
+
+    /// Octopod's own first row: the Agents view (⌘⇧A), in every session.
+    static let agentsRow = PaletteRow(
+        id: "octopod:agents", title: "Agents", summary: "Subagents and background tasks, with Stop",
+        section: Section.octopod, action: .show(.background, argument: nil), caution: nil)
 
     /// The commands that are listed and typed: safe names, one per name (case folded), the
     /// strongest of a collision kept, in catalog order. At most `Limits.commands` are read.
@@ -195,7 +203,7 @@ public enum CommandPalette {
     }
 
     static func fallbackRows(_ agent: AgentKind) -> [PaletteRow] {
-        SlashCommands.all(for: agent).map { command in
+        [agentsRow] + SlashCommands.all(for: agent).map { command in
             PaletteRow(
                 id: "command:" + command.name, title: command.text, summary: command.summary,
                 section: Section.commands, action: .insert(command.insertion), caution: nil)

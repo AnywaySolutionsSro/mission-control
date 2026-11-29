@@ -16,6 +16,8 @@ public enum TextInput: Hashable, Sendable {
     case sessionName, newSessionName, startName
     /// The command palette's field (⌘K) and a command's argument sheet.
     case palette, commandArgument
+    /// The project page's "Add a note" field.
+    case noteText
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -191,6 +193,8 @@ public final class AppModel {
     public internal(set) var commandArgument: CommandArgumentRequest?
     /// The latest command answer per session, until dismissed (`CommandOutputView`).
     public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
+    /// The Agents view (⌘⇧A) and the background tasks and stops it remembers (`AppModel+AgentsView`).
+    public internal(set) var agentsView = AgentsViewState()
     /// Raised when the model fills the composer: its caret goes to the end, or to
     /// `composerCaret` when that names the text it fills in.
     public internal(set) var composerCaretRequest = 0
@@ -588,6 +592,7 @@ public final class AppModel {
             return
         }
         agents.keepLifecycles(of: Set(sessions.map(\.id)))
+        noteAgentTasks()
         reconcileTimelines()
         reconcileHandoff()
         rebuild(userInitiated: false)

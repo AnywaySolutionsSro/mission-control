@@ -1,6 +1,7 @@
 import Foundation
 import MCProtocol
 import MCSocket
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -48,20 +49,31 @@ private func connectLaptop(_ h: EngineHarness) async throws -> LineConnection {
     return connection
 }
 
-/// The next raw line, or `ReadTimeout` (after closing the connection) when none comes.
-private func rawLine(from connection: LineConnection, timeout: Duration = .seconds(10)) async throws -> Data {
-    try await withThrowingTaskGroup(of: Data?.self) { group in
+/// The next raw line. Waits for the line itself, as `readMessage` does: the timer only ends
+/// a read that would hang, so it is generous, and nothing waits for it when the host
+/// answers. A timeout always throws `ReadTimeout`, even when a line arrived as it closed the
+/// connection; it is never left to surface later as a write on a closed connection.
+/// The end of the stream throws `EndOfStream`.
+private func rawLine(from connection: LineConnection, timeout: Duration = .seconds(120)) async throws -> Data {
+    let timedOut = Mutex(false)
+    return try await withThrowingTaskGroup(of: Data?.self) { group in
         group.addTask { try await connection.readLine() }
         group.addTask {
             try await Task.sleep(for: timeout)
+            // Marked before the close: the read it unblocks may finish first.
+            timedOut.withLock { $0 = true }
             await connection.close()
             throw ReadTimeout()
         }
         defer { group.cancelAll() }
-        guard let line = try await group.next() ?? nil else { throw ReadTimeout() }
+        let line = try await group.next() ?? nil
+        if timedOut.withLock({ $0 }) { throw ReadTimeout() }
+        guard let line else { throw EndOfStream() }
         return line
     }
 }
+
+private struct EndOfStream: Error {}
 
 /// Enough projects that one `projects` reply is far larger than a socket's buffers and a
 /// client's window (about 100 KB).

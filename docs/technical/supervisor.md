@@ -44,6 +44,8 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
+| `addSupervisorNote(projectPath:text:)` | Saves a note for the project ([Notes](#notes)). A text over 500 bytes is refused with "a note is at most 500 bytes" before the store is asked (`SupervisorService.longNoteRefusal`) |
+| `deleteSupervisorNote(projectPath:id:)` | Deletes one of the project's notes ([Notes](#notes)) |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
 | `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
 
@@ -562,6 +564,57 @@ Input rules, checked before the engine is asked:
 - Output, at most 6 KiB (`maxPullBytes`): `pull request #12: Fix login`, then `state: open · review: approved · mergeable`, then `checks: 1 passed, 1 failed`, then the names of failed and pending checks. At most 50 names in all (`maxChecks`), failed first; `… N more` counts the rest. Titles and check names are cleaned to one line (`SupervisorText.line`), 200 and 120 bytes.
 - Without a pull request it says "no pull request for this branch", or "GitHub is not available: signedOut" (the `GitHubAccess` value, with the host's reason when there is one). When git itself cannot be read it says "git cannot be read: …".
 
+#### Live state
+
+`Tools/SessionReadTools.swift`, group `sessions`: `session_state`, `session_activity` and `agent_status`. Chat runs (the Thread and the supervisor panel) and the doctor (`kinds: [.chat, .doctor]`), no project needed, cost `.none`: they start no process. The group's guidance: "Use session_state and session_activity to see what a session is doing now."
+
+| Tool | Input | Does |
+|---|---|---|
+| `session_state` | `sessionId` | The session's state now, as host lines |
+| `session_activity` | `sessionId`, `limit?` (1 to 40, 40 by default) | Its latest tool calls and notices, oldest first |
+| `agent_status` | none | The agents' CLIs: version, usable, sign-in |
+
+`sessionId` follows the same rule as the review tools: `AppReadTools.session` takes only a session of `ToolContext.readableSessions`, so a project's own run reads its project's sessions only. Anything else is "refused: no session of this app has that id", and the engine is not asked.
+
+They read through two closures of `SupervisorAppAccess` (`Tools/SupervisorTool.swift`), `sessionState` and `sessionActivity`, and the existing `agents`. `SupervisorAppAccess.reading` wires them to `Sources/MCHost/Engine/HostEngine+SupervisorSessionReads.swift`. The engine answers from what it already holds and calls no `AgentSession` method: a read never starts, resumes, messages or changes a session.
+
+- `HostEngine.supervisorSessionState(sessionId:)` returns a `SupervisorSessionState`: the stored session as clients see it (`flagged`: background tasks and the restriction added), its MCP servers (`ComposeState.mcp`, else the catalog's), its pending decisions in the store, whether its agent's sign-in ended (`lifecycleRuntime.needsLogin`), the model ids its catalog lists (`ComposeState.catalogs`) and the effort it was launched with (`storedLaunch`). It does not probe the CLI. Nil for a session the store does not hold.
+- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. A held timeline that tails a transcript (a session a client opened) reads the transcript's new lines first, as any read of it does. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
+
+`session_state` (`SessionReadTools.describe(_: SupervisorSessionState)`), at most 4 KiB (`maxStateBytes`):
+
+```
+working · claude · structured · "Login fix"
+mode: rules · model: "sonnet" · context 62% · cost $1.20
+background: shell "t1" "npm run dev"
+mcp: "github" needs sign-in
+pending approvals: 1
+```
+
+- The host's own fields come first on every line. Every value an agent wrote (the session's name, the model, the effort, a task's id and command, a server's name, a model id) is one clean line in double quotes, with `\` and `"` escaped (`SessionReadTools.quoted`), so a ` · `, `, ` or `; ` inside it cannot pass for the host's separators.
+- The drive reads `structured`, `open in a terminal`, or `tmux` for a session with no drive.
+- The second line adds `effort "<value>"` after the model when the launch recorded one. Without a model it says `model: default`; without figures, `context unknown` and `cost unknown`.
+- Lines that follow only when they apply: `untrusted folder: read-only` (the restriction), `sign-in ended: the agent must be signed in again`, `background: …` (`kind "id" "command"`, `; ` between them), `mcp: …` (`connected`, `starting`, `failed`, `needs sign-in`, `disabled`, `unknown`), `models: …`, `pending approvals: N`. At most 64 of each list.
+
+`session_activity` (`SessionReadTools.describe(activity:)`), at most 12 KiB (`maxActivityBytes`):
+
+```
+12:01 tool "Bash" · "npm test"
+12:02 notice "Interrupted"
+```
+
+- Each line is the item's hour and minute in the Studio's time zone, `tool "<name>" · "<summary>"` (with ` · running` or ` · failed` when the call did not succeed) or `notice "<text>"`. The agent's text is quoted like the state's values (`SessionReadTools.quoted`), so a ` · failed` inside it cannot pose as the status. A tool's output (`ToolCall.detail`) is never shown. Messages are for `read_session_timeline`; plans are left out.
+- The newest 40 items that fit are kept, oldest first. A first line `… N earlier left out` counts the rest.
+- An item whose tool name, summary, file path or notice looks like it holds a credential reads `(withheld: it touches secrets)` after its time and kind. A background task's command is withheld the same way. `SessionReadTools.touchesSecrets` checks the raw text and the text as it would be shown (cleaned to one line, so a private-use or hidden scalar cannot split a word). Either fires on:
+  - `SupervisorContext.isSecretRelated(text:)` (`Sources/MCProtocol/SupervisorContext.swift`): the words and shapes a decision's text is checked for;
+  - the doctor's redaction (`ConfigRedactor.redactLine`, which also applies `hideTokens`, `Sources/MCHost/Doctor/`) hiding any part of it: secret names in any case or width (`MYSQL_PWD=`, `GH_PAT=`, `SESSION_COOKIE=`, `ACCESS_KEY: v`), credential flags (`curl -u`), the password options of database tools (`mysql -p…`, `redis-cli -a`), URL credentials, token shapes (`sk-…`, `glpat-…`, `AIza…`, JWTs) and long random runs.
+  It fails towards withholding: a long commit hash reads as a secret too. A decision's own check (`isSecretRelated(_ record:)`) is unchanged: the redaction lives in MCHost, which MCProtocol cannot use.
+- With nothing to show it says "(no activity yet)".
+
+`agent_status` (`SessionReadTools.describe(agents:)`), at most 1 KiB (`maxAgentsBytes`): one line per agent from `SupervisorAppAccess.agents` (the engine's inventory), for example `claude 2.1.332 · usable · signed in` and `codex 0.180.0 · not usable: Octopod supports Codex 0.172`. An agent that is not installed reads `codex · not installed`; a missing version reads `version unknown`; the sign-in part is left out while it is unknown. Before the first check it says "(the agents have not been checked yet)".
+
+Every value in these answers was written by an agent or a CLI: each is cleaned to one line (`SupervisorText.line`), 120 bytes for a name and 300 for a command, summary, notice or reason. The agent fences the whole answer (`UntrustedFence`).
+
 ### Self read tools
 
 `Tools/SelfReadTools.swift`, group `self`. The supervisor's own records. Chat runs only (a project thread and the panel), reads only, and every call costs nothing beyond its output bytes.
@@ -624,11 +677,11 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Note tools
 
-`Tools/NoteTools.swift`, group `notes`. No tools in this group yet.
+`Tools/NoteTools.swift`, group `notes`. It holds no tools: `propose_note` is the memory group's ([Memory tools](#memory-tools)).
 
 ### Session read tools
 
-`Tools/SessionReadTools.swift`, group `sessions`. No tools in this group yet.
+`Tools/SessionReadTools.swift`, group `sessions`: `session_state`, `session_activity` and `agent_status`. See [Live state](#live-state).
 
 ### Session control tools
 
@@ -654,11 +707,11 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Doctor tools
 
-`Tools/DoctorReadTools.swift`, group `doctor`: six read tools, offered to the doctor run only (`kinds: [.doctor]`), with or without a project. `Tools/DoctorProposalTools.swift`, group `doctorProposal`, holds no tools yet. Spec: `docs/superpowers/specs/2026-11-29-supervisor-tools-v2-design.md` §15.2.
+`Tools/DoctorReadTools.swift`, group `doctor`: six read tools, offered to the doctor run only (`kinds: [.doctor]`), with or without a project. The doctor is also offered the three [live state](#live-state) reads, `session_state`, `session_activity` and `agent_status`, before its own tools, with their group's guidance. `Tools/DoctorProposalTools.swift`, group `doctorProposal`, holds no tools yet. Spec: `docs/superpowers/specs/2026-11-29-supervisor-tools-v2-design.md` §15.2.
 
 | Tool | Input | Returns | Limit |
 |---|---|---|---|
-| `agent_setup` | `project?` (a listed project's name; default: the attached one) | `AgentSetupCheck.run`: host-made lines and the problems the host sees | 8 KiB |
+| `agent_setup` | `project?` (a listed project's name; default: the attached one) | `AgentSetupCheck.run`: host-made lines and the problems the host sees, then the sessions' [live state](#the-live-part-of-the-check-up) | 8 KiB + 2 KiB |
 | `agent_config` | `target` | The redacted outline of one config file | 16 KiB |
 | `list_hooks` | `agent` (`claude`, `codex`) | Each hook: index, event, matcher, timeout, source file, then its command redacted | 100 hooks, 12 KiB |
 | `read_hook_script` | `path` | A script a hook runs, each line redacted | 400 lines, 32 KiB |
@@ -751,6 +804,24 @@ Only files the doctor may read are looked at; no hook is run. The TOML file is n
 
 **Validity** (`ConfigValidity.swift`). `problems(in:target:)` checks: JSON that parses to an object; `hooks` as event → list of groups → `hooks` list of objects with a string `command` (when the type is `command` or absent) and a numeric `timeout`; event names against the agent's set; `mcpServers` entries with a string `command` or `url`; for TOML, the lines the scanner cannot read. Of a JSON error only its line and column are used: the decoder's message can quote the file.
 
+**The live part of the check-up** (`DoctorReadTools.liveLines`). After the host's lines (cut to `AgentSetupCheck.maxBytes`, 8 KiB), `agent_setup` adds what the engine holds now for the run's sessions (`ToolContext.readableSessions`), read through `SupervisorAppAccess.sessionState`, the same closure as `session_state` ([Live state](#live-state)). It starts, resumes or messages no session. It is the same for every `project`: a session's MCP servers are listed whichever project it belongs to. At most 64 sessions are read (`maxLiveSessions`): those still running (working, waiting on the user, idle) first, then finished ones, each in the listed order.
+
+```
+live, from the sessions the host runs:
+sign-in ended: claude must be signed in again (2 sessions)
+mcp github: needs sign-in (session Login fix · id 1a2b3c4d)
+mcp sentry: failed (session Docs · id 9f8e7d6c)
+mcp: 3 connected (session Login fix · id 1a2b3c4d)
+```
+
+- Problems come first. One `sign-in ended` line per agent whose sign-in ended in some session (`SupervisorSessionState.needsLogin`, which the engine keeps per session), with the number of those sessions. Then each MCP server in a problem state (`SupervisorSessionState.mcp`, at most 64 a session), most severe first (`problemStates`: needs sign-in, failed, unknown, starting, disabled), in the words of `session_state` (`SessionReadTools.words`). Last, one line per session counting its connected servers; their names are not listed.
+- Each line ends with the session's name and the first 8 bytes of its id (`shortIdBytes`).
+- A server's name comes from a config, and a session's name from the user or an agent. `DoctorReadTools.shownName` withholds a name of more than 16 KiB (`nameWindowBytes`) whole, since a secret could sit across any cut. It cleans a shorter name to one line and only then cuts it to 4 KiB, so hidden characters cannot push a secret past the cut. It shows the result bare only when it is plain: ASCII letters, digits, single spaces and `_ . - @ /`, at most 64 bytes, so it cannot hold the line's `:`, `(`, `)` or ` · `. Any other name is one clean line in quotes (`SessionReadTools.quoted`, 120 bytes). A name that looks like it holds a credential (`SessionReadTools.touchesSecrets`: a URL with a user part, a token shape, `NAME=value`) reads `(withheld: it touches secrets)`. `McpServerInfo` carries a name, a state and a tool count; no URL, command or environment of a server reaches this part.
+- Whole lines are kept within 2 KiB (`maxLiveBytes`), header included; a last line `… N more left out` counts the rest.
+- Without a session that reports an MCP server or an ended sign-in it says `live: no session reports an MCP server or an ended sign-in`.
+
+**Recent hook runs are not read** (spec ruling R27). The structured engine does not carry hook events: Claude runs without `--include-hook-events` (ruling R8 of the structured-sessions design), and Codex's app-server is started with hooks disabled, its `hook/*` notifications skipped. So no tool says when a hook last failed or what it printed; a failure is reproduced with a hook test instead. Reading them would need the structured plan to change: Claude's launch adding `--include-hook-events` and its driver keeping the hook events, Codex's app-server running hooks and its driver keeping `hook/*` notifications, both into a bounded per-session record that `SupervisorAppAccess` reads like `sessionActivity`, with each hook's output redacted as `read_hook_script` redacts a script.
+
 `ConfigValidity.knownHookEvents` was written from knowledge of the two CLIs. It was not read from them and is not checked against them by any test, so it can be incomplete or out of date. An event outside it is therefore listed as unknown, with the note "an unknown event is not an error: the host's list of events may be out of date" in `agent_setup` and `check_agent_config`. It never makes a file invalid.
 
 
@@ -795,7 +866,7 @@ The gate guards these buttons:
 - `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
 - `StartSessionPicker` lays its mode pills out on one row where they fit, and on two (`StartSessionPicker.rows`) in a narrower column, through `ViewThatFits`.
 - A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
-- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+- `NoteCard` draws through it too; compact's instructions in `SessionControlCard` do, ready for its button.
 
 ### The v2 cards
 
@@ -806,7 +877,7 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`NoteCard` and `SessionControlCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
+`SessionControlCard` is inert in this build (spec §8.6). It shows a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
 
 #### Decision review
 
@@ -873,7 +944,15 @@ Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCH
 - Runs do not use it: they read the notes with their kinds and dates through `memoryPart` ([Notes in the prompt](#notes-in-the-prompt)), which throws, so a run whose notes cannot be read fails with "store failure" before any request.
 - `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
 
-No client message reaches these methods yet: there is no user-visible behaviour.
+### Notes on the wire and on the page
+
+- **Messages.** `ClientMessage.addSupervisorNote(projectPath:text:)` and `deleteSupervisorNote(projectPath:id:)` (`Sources/MCProtocol/Messages.swift`) join the supervisor line of `HostEngine.handle`; `SupervisorService.handle` calls `addNote` and `deleteNote`. Neither needs a presence proof: a laptop may send both. `addNote` saves through the kinds-aware `add(_:kind:reason:scope:source:id:at:)` as a project `fact` with no reason, so a text that `looksSecret` is refused with "that looks like a secret" (`SupervisorService.message(for: MemoryFailure)`), whoever sends it. A structured error for either names the project's path (and the deleted id) in its subject (`Sources/MCProtocol/HostError+Requests.swift`).
+- **The page's list.** `ProjectPageStore.notes` (`ProjectNoteModel`, `Sources/MCUI/Model/Supervisor/AppModel+SupervisorNotes.swift`) holds the notes of the last `projectState` for this project: at most 20, each one line cleaned by `SupervisorText.line`; a note empty once cleaned is left out. Nothing is added or removed before the host's next state.
+- **Requests.** `AppModel.addNote(_:)` (the list's field) trims the text and sends `addSupervisorNote`. `AppModel.saveProposedNote(messageId:)` (the card) sends the card's text unchanged. `AppModel.deleteNote(_:)` sends `deleteSupervisorNote` for a note the page lists. Nothing is sent while disconnected, for an empty text or one over 500 bytes, or when `ProjectPageStore.noteBlock(_:)` blocks it.
+- **`noteBlock`.** `.saved` when the page lists the same note (whitespace runs as one space, ignoring case, as the store compares); `.saving` while this page sent it and the host has not answered (`ProjectPageStore.savingNotes`, so a double-click sends once); `.full` when the host sent 20 notes (`noteCount`, which counts a note the client does not list because it is empty once cleaned). Its `label` is "Saving…", "Saved" or "20 notes is the limit". `savingNotes` empties on the project's next `projectState`, on an `addSupervisorNote` error naming this project (`AppModel.applyHostError`), and on any error from an older host.
+- **The field clears on send.** `NoteField` empties as soon as `addNote` sends; a refused note's text is not kept (the error shows as a toast).
+- **`NoteCard`** (`Views/Supervisor/Cards/NoteCard.swift`) shows "Proposed note", the text through `ExpandableText` and the full-text gate, and **Save note**. Save is enabled only while the gate allows it and `AppModel.canSaveNote` holds; the click checks that the page's live proposal still has this text. When `noteBlock` blocks the text, the card shows its label as a chip instead of the button. A note proposed with `scope: global` shows a "Global" chip and "Open this in a newer Octopod": this build saves project notes only. `NoteProposalModel.isGlobal` says which.
+- **`ProjectNotes`** (`Views/Project/ProjectNotes.swift`) sits at the top of `ProjectSupervisorColumn`, above Ideas: "Notes" with "n of 20", each note with a Delete button (`ProjectNoteRow`), and `NoteField`, "Add a note…" with **Add** (Return adds too; the field empties once the note is sent). The field reports `TextInput.noteText` while it has the keyboard. With 20 notes the field gives way to "20 notes is the limit".
 
 ## The global thread
 
@@ -1069,7 +1148,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 - **`propose_note`** takes `text`, and optionally `kind` (`fact` by default), `reason` and `scope` (`project` by default). It refuses a missing text, a text or reason over 500 bytes (checked before any other work), a text empty once cleaned, a text or reason that is state ("that is state, not memory") or a secret ("that looks like a secret"), a kind or scope this version does not know (never defaulted), a decision without a reason ("a decision needs its reason"), a project note outside a project thread, a note its scope already has (ignoring case), and a scope with 20 notes. It returns `.saveNote` with the thread's project path, the cleaned text and reason, the kind and the scope.
 - **`propose_note_retire`** takes `noteId`, `reason` and an optional `replacement`. The id must be a UUID of a note `SupervisorSelfReads.notes` returns for the thread's project or for the global scope; anything else is "unknown note". The reason is required ("give the reason"); the replacement is checked like a note's text, and one empty once cleaned is none. It returns `.retireNote`.
-- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id.
+- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id. It ends with "The note is saved only if the user saves it."
 
 ### The memory prompt part
 

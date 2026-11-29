@@ -116,6 +116,7 @@ How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppM
 | `setSessionModel`, `restartSession`, `listConversations`, `beginLogin`, `submitLoginCode` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
 | `sendSupervisorMessage` | `SupervisorPanelStore.noteError` | The global supervisor panel stops waiting |
 | none, code `failed`, with a `path` (a project's supervisor run) | `ProjectPageStore.noteRunFailure` | That project's page shows "Last run failed: …" beside Ideas until its next run |
+| `addSupervisorNote` | `ProjectPageStore.noteSaveFailed(path:)` | The page lets that project's notes be sent again (Save is no longer "Saving…") |
 | `addProjectSource`, `removeProjectSource` | `ProjectSourcesModel.noteFailure(path:removal:_:)` | Only the add or removal in flight for that same path takes it; a failed source removal puts back only its own source |
 | `fetchProjectLogo` | `ProjectLogos.noteFailure(of:)` | The named fetch's place is freed; `notFound` raises no toast |
 
@@ -220,9 +221,9 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Ports | `watchPorts`, `unwatchPorts`, `authorizeForward` |
 | Artifacts | `listArtifacts`, `pinArtifact`, `unpinArtifact`, `readArtifactChunk`, `prepareArtifactDownload`, `readDownloadChunk`, `releaseArtifactDownload` |
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
-| Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
+| Housekeeping | `scanLeftovers`, `cleanUpLeftovers`, `restoreCleanup`, `purgeCleanup` |
 
-Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
+Eight messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only) and `purgeCleanup`. The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
@@ -309,6 +310,8 @@ An older or newer peer:
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
+`ClientMessage.addSupervisorNote(projectPath:text:)` saves a note for a listed project and `deleteSupervisorNote(projectPath:id:)` deletes one. The host answers nothing on success and pushes `projectState` to every client on the project page; otherwise it answers one error ("unknown project", "a note is at most 500 bytes", "empty note", "that looks like a secret", "that note is already saved", "this project already has 20 notes", "unknown note", "store failure"). A host that predates them answers "unsupported message" (`LineCodec.decodeKnown`). See [supervisor.md](supervisor.md#notes-on-the-wire-and-on-the-page).
+
 `ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason`, `scope` and `confirmedAt`, which no host sends yet: the page still reads notes without them), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
@@ -342,6 +345,13 @@ An older or newer peer:
 | `fileMatches(sessionId:requestId:items:)` | The answer to `searchFiles` |
 | `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
 | `inputState(sessionId:clientId:state:)` | What became of a sent message |
+
+The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
+tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and
+`runCommand(.taskOutput(id:))`. Each stop carries a `requestId`; a `commandOutput` that echoes
+it settles that stop. An answer without one (an older host, or a `failure`, which names the
+command but no request id) settles the oldest stop still awaited in that session
+([client-structured-sessions.md](client-structured-sessions.md#agents-view)).
 
 Two existing messages gained optional fields:
 

@@ -122,7 +122,8 @@ struct HostErrorSourcesUITests {
         model.apply(gone("listChanges"))
         #expect(model.toast == nil)
         model.apply(gone("interrupt"))
-        #expect(model.toast?.message == "unknown session")
+        // Not quiet: it says the interrupt did nothing, and why (U11).
+        #expect(model.toast?.message == "Couldn't interrupt atelier-7f3a: unknown session")
     }
 
     @Test func theQuietRequestsAreThoseThePanelsScope() {
