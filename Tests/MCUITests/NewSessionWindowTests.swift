@@ -110,10 +110,12 @@ struct NewSessionWindowTests {
         try await settle()
         #expect(await firstResponder(of: window, becomes: prompt))
 
-        // Shift-Tab in the prompt goes back to the Name.
+        // Shift-Tab in the prompt goes back to the Name, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .name)
         try await settle()
+        let nameAgain = try #require(await appears(NSTextField.self, in: window))
+        #expect(await editing(nameAgain))
 
         // Shift-Tab again goes back to permissions, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
