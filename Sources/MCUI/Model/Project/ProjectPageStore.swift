@@ -31,6 +31,9 @@ public final class ProjectPageStore {
     public var draft = ""
     /// The idea the next message is about ("Discuss"), if any.
     public internal(set) var discussingIdeaId: UUID?
+    /// Ideas dismissed here and not yet confirmed by the host, with whether each was under
+    /// discussion: hidden even while the host still lists them (Undo window, sending).
+    @ObservationIgnored private(set) var dismissing: [UUID: (card: IdeaCardModel, discussing: Bool)] = [:]
     /// Bumped to move the keyboard into the thread composer.
     public internal(set) var composerFocusToken = 0
     /// The card whose permission picker is open, if any (one at a time).
@@ -101,15 +104,18 @@ public final class ProjectPageStore {
         guard state.projectPath == projectPath else { return }
         hasLoaded = true
         summary = state.summary.flatMap { $0.projectPath == projectPath ? SummaryCardModel($0) : nil }
-        ideas = Self.visible(state.ideas.filter { $0.projectPath == projectPath }.map(IdeaCardModel.init))
+        let listed = state.ideas.filter { $0.projectPath == projectPath }
+        confirmDismissals(listed)
+        ideas = visible(listed.map(IdeaCardModel.init))
         thread = Array(state.thread.filter { $0.projectPath == projectPath }.map(ThreadBubbleModel.init).suffix(Self.threadLimit))
         busy = state.busy
     }
 
     func apply(_ idea: SupervisorIdea) {
         guard idea.projectPath == projectPath else { return }
+        confirmDismissals([idea])
         let card = IdeaCardModel(idea)
-        ideas = Self.visible(ideas.filter { $0.id != idea.id } + [card])
+        ideas = visible(ideas.filter { $0.id != idea.id } + [card])
     }
 
     func apply(_ message: ThreadMessage) {
@@ -126,11 +132,31 @@ public final class ProjectPageStore {
         budget = BudgetPillModel(newBudget)
     }
 
-    /// Hides a dismissed idea at once; the host's `ideaUpdated` confirms it.
+    /// Hides a dismissed idea at once, and keeps it hidden from the host's updates until
+    /// they mark it dismissed too.
     func removeIdea(_ id: UUID) {
+        guard let card = idea(id) else { return }
+        dismissing[id] = (card, discussingIdeaId == id)
         ideas.removeAll { $0.id == id }
         if discussingIdeaId == id {
             discussingIdeaId = nil
+        }
+    }
+
+    /// Puts back an idea whose dismissal was undone or could not be sent, with its
+    /// discussion if it had one.
+    func restoreIdea(_ id: UUID) {
+        guard let (card, discussing) = dismissing.removeValue(forKey: id) else { return }
+        ideas = visible(ideas.filter { $0.id != id } + [card])
+        if discussing {
+            discussingIdeaId = id
+        }
+    }
+
+    /// The host lists these ideas as dismissed: nothing is left to hold back for them.
+    private func confirmDismissals(_ listed: [SupervisorIdea]) {
+        for idea in listed where idea.status == .dismissed {
+            dismissing.removeValue(forKey: idea.id)
         }
     }
 
@@ -182,7 +208,8 @@ public final class ProjectPageStore {
         return (text, ideaId)
     }
 
-    private static func visible(_ cards: [IdeaCardModel]) -> [IdeaCardModel] {
-        Array(cards.filter { $0.status != .dismissed }.sorted(by: IdeaCardModel.newestFirst).prefix(ideaLimit))
+    /// Newest first, without dismissed ideas or those dismissed here and not yet confirmed.
+    private func visible(_ cards: [IdeaCardModel]) -> [IdeaCardModel] {
+        Array(cards.filter { $0.status != .dismissed && dismissing[$0.id] == nil }.sorted(by: IdeaCardModel.newestFirst).prefix(Self.ideaLimit))
     }
 }

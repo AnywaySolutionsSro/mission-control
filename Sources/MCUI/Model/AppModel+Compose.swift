@@ -20,7 +20,7 @@ public struct PendingChip: Equatable, Identifiable, Sendable {
     public let input: SentInput
     public let phase: PendingPhase
     /// "Send again" would act now (`AppModel.canSendAgain`).
-    public var offersSendAgain = false
+    public var offersSendAgain: Bool
 
     public var id: UUID { input.id }
 }

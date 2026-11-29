@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire and launch policy are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec and event mapper, and the Codex app-server wire, launch policy and event mapper are in `Sources/`. Nothing drives a session through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -388,8 +388,9 @@ builds the `TransportSpec` does.
 This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, the subset of the
 app-server schema Octopod uses, the closed list of requests it can send, and the launch line
 with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
-default. The part also holds the `0.172` version gate. No driver uses it yet. The details are
-in [codex-app-server.md](codex-app-server.md).
+default. The part also holds the `0.172` version gate, and `CodexEventMapper`, which turns
+app-server's messages into `AgentEvent`s. No driver uses them yet. The details are in
+[codex-app-server.md](codex-app-server.md).
 
 ## Approval broker
 

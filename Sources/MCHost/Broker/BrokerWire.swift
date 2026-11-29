@@ -118,13 +118,13 @@ public struct BrokerWelcome: Codable, Sendable, Equatable {
 /// The name of a message: the one key of its JSON object.
 enum BrokerWireKey: String, CodingKey {
     case hello, write, checkpoint, pin, closeInput, stop, ping
-    case welcome, busy, unsupported, record, gap, written, refused, degraded, recovered, exited, pong
+    case welcome, busy, unsupported, record, gap, dropped, written, refused, degraded, recovered, exited, pong
     case unknown
 }
 
 /// The fields inside a message.
 enum BrokerWireField: String, CodingKey {
-    case protocols, build, afterSeq, id, line, seq, graceMs, from, to, reason, exit
+    case protocols, build, afterSeq, id, line, seq, graceMs, from, to, reason, exit, bytes
 }
 
 enum BrokerWire {
@@ -239,6 +239,8 @@ public enum BrokerToHost: Codable, Sendable, Equatable {
     case record(JournalRecord)
     /// The records `from...to` are no longer kept.
     case gap(from: Int64, to: Int64)
+    /// The agent's line at this number was too long to keep: its content is gone.
+    case dropped(JournalDrop)
     /// The write was journaled at `seq` and given to the agent.
     case written(id: UUID, seq: Int64)
     /// The write was not journaled and not given to the agent.
@@ -278,6 +280,10 @@ public enum BrokerToHost: Codable, Sendable, Equatable {
         case .gap:
             let from = try BrokerWire.seq(fields, .from, least: 1, in: decoder)
             return .gap(from: from, to: try BrokerWire.seq(fields, .to, least: from, in: decoder))
+        case .dropped:
+            let bytes = try fields.decode(Int.self, forKey: .bytes)
+            try BrokerWire.require(bytes >= 0, "negative length", in: decoder)
+            return .dropped(JournalDrop(seq: try BrokerWire.seq(fields, least: 1, in: decoder), bytes: bytes))
         case .written: return .written(id: try fields.decode(UUID.self, forKey: .id), seq: try BrokerWire.seq(fields, least: 1, in: decoder))
         case .refused:
             let reason = try fields.decode(String.self, forKey: .reason)
@@ -304,6 +310,11 @@ public enum BrokerToHost: Codable, Sendable, Equatable {
             try BrokerWire.encode(.gap, to: encoder) {
                 try $0.encode(from, forKey: .from)
                 try $0.encode(to, forKey: .to)
+            }
+        case .dropped(let drop):
+            try BrokerWire.encode(.dropped, to: encoder) {
+                try $0.encode(drop.seq, forKey: .seq)
+                try $0.encode(drop.bytes, forKey: .bytes)
             }
         case .written(let id, let seq): try encodeWrite(.written, id, to: encoder) { try $0.encode(seq, forKey: .seq) }
         case .refused(let id, let reason): try encodeWrite(.refused, id, to: encoder) { try $0.encode(reason, forKey: .reason) }

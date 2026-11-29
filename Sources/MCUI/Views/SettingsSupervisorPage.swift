@@ -145,7 +145,7 @@ struct SupervisorLimitsCard: View {
             SettingsRow(title: "Monthly cap", detail: "The API credit for one billing period.") {
                 DollarField(amount: $limits.monthlyCapUSD)
             }
-            SettingsRow(title: "Warn at", detail: "Past this, only work you ask for runs.") {
+            SettingsRow(title: "Warn at", detail: "Past this, the state turns Limited (amber): the hard stop is near. Work you ask for still runs.") {
                 DollarField(amount: $limits.warnUSD)
             }
             SettingsRow(title: "Hard stop at", detail: "Past this, nothing runs until the next period.") {

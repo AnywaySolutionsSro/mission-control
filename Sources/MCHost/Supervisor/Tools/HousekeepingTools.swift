@@ -14,6 +14,16 @@ enum HousekeepingTools {
     static let maxProposed = 40
     static let unavailable = ToolRefusal("housekeeping is not available on this host")
 
+    /// Where the supervisor runs and how it keeps house.
+    static let group = SupervisorToolGroup(
+        name: "housekeeping", tools: all,
+        guidance: "You run on the user’s Mac Studio (macOS), the machine that hosts these sessions: questions about "
+            + "“this machine”, its disk or its files are about that Mac. Look with your tools instead of giving general "
+            + "advice, and say what you found. For disk space use \(diskOverview), \(diskUsage) and \(leftovers); when "
+            + "the user asks to free space, call \(proposeCleanup) with ids of items the host marks safe. You never remove "
+            + "anything yourself: never say something was cleaned unless the user confirmed a clean-up card and its result "
+            + "said so.")
+
     static let all: [SupervisorTool] = [
         read(diskOverview, "The Studio's disk: its size, what is free, and what AI leftovers could give back.") { _, context in
             guard let report = await context.app.leftovers() else { return .failure(unavailable) }

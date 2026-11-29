@@ -46,12 +46,14 @@ enum QuestionInputs {
             let (task, record, _) = try await ask(h, recorder)
             #expect(record.status == .pending && record.decidedBy == nil)
             #expect(record.headline == "demo · Claude asks: Turn the gateway back on?")
-            #expect(record.ruleReason == HostEngine.questionReason)
+            #expect(record.ruleReason == HostEngine.questionReason(.claude))
             #expect(record.question?.items.first?.options.first?.recommended == true)
             #expect(record.detail.hasPrefix("Restore: Turn the gateway back on?\n  1. Turn gateway back on now"))
             #expect(try h.session()?.status == .waitingOnMe)
             // The push never carries the question's text.
-            #expect(await eventually { h.poster.posted == ["demo · Claude asks a question · answer in the app"] })
+            #expect(await eventually { h.poster.posted == ["demo · a question for you · answer in the app"] })
+            #expect(Headline.question(nil, project: "p", agent: .codex) == "p · Codex asks a question")
+            #expect(HostEngine.questionReason(.unknown) == "The agent asks you")
             // Stored beside the decision, so a snapshot shows it after a restart.
             #expect(try h.store.pendingDecisions().first?.question == record.question)
             task.cancel()

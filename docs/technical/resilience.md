@@ -123,6 +123,7 @@ Two mechanisms start the app. Only one is active at a time.
 - It only reads. It never changes a setting.
 - Every read is a fixed command with an argument array and bounded output.
 - Anything that cannot be read shows as unknown.
+- FileVault reads OK only when it is off, on purpose: only then can the Mac restart and log in unattended. Both FileVault details name the trade-off (the disk is not encrypted when off).
 
 `HostRuntime.checkReadiness` returns the `ReadinessItem`s for Settings.
 

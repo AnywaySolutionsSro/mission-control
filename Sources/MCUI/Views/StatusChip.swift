@@ -77,6 +77,16 @@ struct AgentBadge: View {
         .help(style.label + " session")
     }
 
+    /// The agent's name inside a sentence: "Claude", "Codex", or "the agent".
+    static func name(for agent: AgentKind) -> String {
+        agent == .unknown ? "the agent" : style(for: agent).label
+    }
+
+    /// The agent's name opening a sentence: "Claude", "Codex", or "The agent".
+    static func subject(for agent: AgentKind) -> String {
+        agent == .unknown ? "The agent" : style(for: agent).label
+    }
+
     static func style(for agent: AgentKind) -> (label: String, symbol: String, tone: ChipTone) {
         switch agent {
         case .claude: ("Claude", "asterisk", .violet)
