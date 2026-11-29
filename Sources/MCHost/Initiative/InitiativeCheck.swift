@@ -10,8 +10,15 @@ protocol InitiativeCheck: Sendable {
     var kinds: [Suggestion.Kind] { get }
     /// How often the check runs.
     var interval: TimeInterval { get }
+    /// True when the check runs once at every launch, whatever its last run (spec §17.1:
+    /// the environment check runs "every 6 h and at app start").
+    var runsAtStart: Bool { get }
 
     func run(_ runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult
+}
+
+extension InitiativeCheck {
+    var runsAtStart: Bool { false }
 }
 
 /// What one run of a check found.
@@ -22,6 +29,9 @@ enum CheckResult: Equatable, Sendable {
     case notInstalled
     /// The run failed; the text, written by the host and holding no tool output, is logged.
     case failed(String)
+    /// What the check reads is not there yet (the agent inventory before its first probe):
+    /// the run is not recorded and the store is not touched, so the check stays due.
+    case notReady
 }
 
 /// The limits a check's runner is built with (spec §17.1).

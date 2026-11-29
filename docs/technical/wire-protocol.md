@@ -215,7 +215,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Timeline | `watchTimeline`, `unwatchTimeline` |
 | Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage`, `runHookTest` |
 | Suggestions | `openSuggestions`, `closeSuggestions`, `dismissSuggestion`, `snoozeSuggestion`, `muteSuggestions`, `runSuggestedUpdate`, `openSoftwareUpdate` |
-| Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` |
+| Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
 | Review | `listChanges`, `fileDiff`, `readFile` |
 | Health | `watchHealth`, `unwatchHealth` |

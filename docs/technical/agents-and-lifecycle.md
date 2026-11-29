@@ -98,7 +98,9 @@ The host notices that a sign-in is needed when a session's agent says so (`Agent
 
 ## Updating an agent
 
-`Sources/MCHost/Lifecycle/HostEngine+Update.swift`. `updateAgent(agent:)` reports progress as `agentUpdate(agent:phase:message:)`.
+`Sources/MCHost/Lifecycle/HostEngine+Update.swift`. `updateAgent(agent:facts:)` reports progress as `agentUpdate(agent:phase:message:)`.
+
+- **From a suggestion card** (`facts` set to the item's facts, for example `0.172.1->0.172.3`): the host first reads the inventory again and goes on only if it still offers exactly that update, inside the supported Codex minor (`AgentCliCheck`). Otherwise it sends `phase: .failed` with "The update on offer changed since the suggestion was made; look at it again before updating." (`HostEngine.staleSuggestion`) and runs nothing. Settings sends no facts. See [Checks: agent CLIs and environment](supervisor.md#checks-agent-clis-and-environment).
 
 - **Claude** installs updates itself in the background and keeps the versions running sessions use. "Update" restarts each session whose live agent runs an older build and is between turns. The others say they can restart later; a session without a live agent starts on the installed build when it is next used.
 - **Codex:** `codex update` replaces the binary every Codex session runs. So it runs only while every Codex session is between turns. Then each live Codex agent is restarted ("Codex 0.172.4; restarted 1 running session(s).").

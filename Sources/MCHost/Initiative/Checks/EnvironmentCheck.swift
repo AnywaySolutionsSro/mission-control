@@ -22,6 +22,8 @@ enum EnvironmentCheck {
     static let maxSessions = 64
     /// At most this many MCP items per project (or for the Studio).
     static let maxServers = 64
+    /// At most this many server entries are examined in one call (and for the Studio in all).
+    static let maxExamined = 512
     /// The bytes of a problem's text kept in the detail.
     static let maxProblemBytes = 600
 
@@ -89,7 +91,7 @@ enum EnvironmentCheck {
         var facts: [SuggestionFact] = []
         var seen = Set<String>()
         var dropped = 0
-        for server in mcp where facts.count < maxServers {
+        for server in mcp.prefix(maxExamined) where facts.count < maxServers {
             guard let words = stateWords(server.state) else { continue }
             guard let name = shownName(server.name) else {
                 dropped += 1
@@ -144,10 +146,18 @@ struct EnvironmentSources: Sendable {
 }
 
 /// The environment check as the loop runs it: the check-up of the Studio (no project), then
-/// of each listed project, with the MCP servers its running sessions report. A project's
-/// problem that the Studio's check-up also finds is the Studio's item only. Nothing here
-/// runs a process or a hook. Without a home folder there is nothing to check
-/// (`notInstalled`); a project list or session list that cannot be read fails the run.
+/// of each listed project, with the MCP servers its running sessions report. It runs at every
+/// launch (`runsAtStart`) and every 6 hours, at quiet moments like the package checks.
+///
+/// - A project's problem that the Studio's check-up also finds is the Studio's item only.
+/// - A live MCP server is the project's item only when the project's own files (its
+///   `.mcp.json`, or its entry in `~/.claude.json`) name it; any other (the user's servers,
+///   plugins, connectors) is the Studio's, once.
+/// - Sessions are matched to projects by resolved path, so two spellings of one folder match;
+///   the items carry the path exactly as the host lists the project.
+///
+/// Nothing here runs a process or a hook. Without a home folder there is nothing to check
+/// (`notInstalled`); a project or session list that cannot be read fails the run.
 struct EnvironmentInitiative: InitiativeCheck {
     let sources: EnvironmentSources
     let agents: @Sendable () async -> [AgentStatus]
@@ -156,6 +166,7 @@ struct EnvironmentInitiative: InitiativeCheck {
     var id: String { "environment" }
     var kinds: [Suggestion.Kind] { [.environment] }
     var interval: TimeInterval { EnvironmentCheck.interval }
+    var runsAtStart: Bool { true }
 
     func run(_ runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult {
         guard let studio = AgentConfigRoots.resolved(home: sources.home, project: nil) else { return .notInstalled }
@@ -163,26 +174,66 @@ struct EnvironmentInitiative: InitiativeCheck {
         guard let sessions = await sources.sessions() else { return .failed("the sessions could not be read") }
         let agents = await agents()
         let base = AgentSetupCheck.run(roots: studio, agents: agents)
-        let studioProblems = Set(base.problems.map { $0.code + "\n" + $0.text })
-        var facts = EnvironmentCheck.facts(base, mcp: [])
+        let studioProblems = Set(base.problems.map(Self.key))
+        let running = Self.byResolvedPath(sessions.filter(\.isRunning))
+        var facts: [SuggestionFact] = []
+        var studioServers: [McpServerInfo] = []
         var dropped = 0
-        var seen = Set<String>()
-        for project in projects where seen.insert(project.path).inserted && seen.count <= EnvironmentCheck.maxProjects {
-            guard let roots = AgentConfigRoots.resolved(home: sources.home, project: project.path), roots.project != nil else { continue }
+        for (project, roots) in Self.listed(projects, home: sources.home) {
             let report = AgentSetupCheck.run(roots: roots, agents: agents)
-            let own = AgentSetupReport(lines: [], problems: report.problems.filter { !studioProblems.contains($0.code + "\n" + $0.text) })
-            let found = EnvironmentCheck.factsCounting(
-                own, mcp: await servers(of: sessions.filter { $0.projectPath == project.path }), projectPath: project.path)
+            let own = AgentSetupReport(lines: [], problems: report.problems.filter { !studioProblems.contains(Self.key($0)) })
+            let live = await servers(of: running[roots.project ?? ""] ?? [])
+            let named = Self.projectServerNames(roots)
+            let found = EnvironmentCheck.factsCounting(own, mcp: live.filter { named.contains($0.name) }, projectPath: project.path)
             facts += found.facts
             dropped += found.dropped
+            studioServers += live.filter { !named.contains($0.name) }.prefix(EnvironmentCheck.maxExamined - studioServers.count)
         }
-        return .facts(facts, skipped: dropped)
+        let machine = EnvironmentCheck.factsCounting(base, mcp: studioServers)
+        return .facts(machine.facts + facts, skipped: dropped + machine.dropped)
     }
 
-    /// The MCP servers the project's running sessions report, as the engine holds them.
+    private static func key(_ problem: AgentSetupReport.Problem) -> String {
+        problem.code + "\n" + problem.text
+    }
+
+    /// The listed projects that resolve, each folder once, at most `maxProjects`.
+    private static func listed(_ projects: [ProjectInfo], home: String) -> [(ProjectInfo, AgentConfigRoots)] {
+        var seen = Set<String>()
+        var listed: [(ProjectInfo, AgentConfigRoots)] = []
+        for project in projects where listed.count < EnvironmentCheck.maxProjects {
+            guard let roots = AgentConfigRoots.resolved(home: home, project: project.path), let real = roots.project,
+                  seen.insert(real).inserted
+            else { continue }
+            listed.append((project, roots))
+        }
+        return listed
+    }
+
+    /// Sessions by the resolved path of their project; a path that does not resolve is left out.
+    private static func byResolvedPath(_ sessions: [SessionInfo]) -> [String: [SessionInfo]] {
+        var resolved: [String: String?] = [:]
+        var grouped: [String: [SessionInfo]] = [:]
+        for session in sessions {
+            if resolved[session.projectPath] == nil { resolved[session.projectPath] = ProjectFiles.realPath(session.projectPath) }
+            guard let real = resolved[session.projectPath] ?? nil else { continue }
+            grouped[real, default: []].append(session)
+        }
+        return grouped
+    }
+
+    /// The MCP servers the project's own files name: its `.mcp.json` and its entry in
+    /// `~/.claude.json`.
+    private static func projectServerNames(_ roots: AgentConfigRoots) -> Set<String> {
+        let own: Set<String> = [ConfigTarget.projectMcp.rawValue, "claude-local"]
+        return Set(McpCatalog.snapshot(roots: roots).servers.filter { own.contains($0.source) }.map(\.name))
+    }
+
+    /// The MCP servers the sessions report, as the engine holds them: at most `maxSessions`
+    /// sessions and `maxServers` servers of each.
     private func servers(of sessions: [SessionInfo]) async -> [McpServerInfo] {
         var servers: [McpServerInfo] = []
-        for session in sessions.filter(\.isRunning).prefix(EnvironmentCheck.maxSessions) {
+        for session in sessions.prefix(EnvironmentCheck.maxSessions) {
             servers += (await sessionState(session.id)?.mcp ?? []).prefix(EnvironmentCheck.maxServers)
         }
         return servers

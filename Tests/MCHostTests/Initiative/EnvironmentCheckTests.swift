@@ -101,6 +101,9 @@ import Testing
         }
         let flood = (0..<500).map { McpServerInfo(name: "s\($0)", state: .failed, toolCount: nil) }
         #expect(EnvironmentCheck.facts(Self.report([]), mcp: flood).count == EnvironmentCheck.maxServers)
+        // Only the first `maxExamined` entries are looked at.
+        let ignored = Array(repeating: McpServerInfo(name: "ok", state: .connected, toolCount: nil), count: EnvironmentCheck.maxExamined)
+        #expect(EnvironmentCheck.facts(Self.report([]), mcp: ignored + [flood[0]]).isEmpty)
     }
 
     @Test func projectItemsAreUniquePerProjectAndKeepTheListedPath() throws {
@@ -154,30 +157,41 @@ import Testing
             try home.write("code/other/.claude/settings.json", #"{"model": "opus"}"#)
             let demo = home.project.path
             let other = home.home.appendingPathComponent("code/other").path
+            let failed = { (name: String) in McpServerInfo(name: name, state: .failed, toolCount: nil) }
+            // `github` and `tracker` are the project's own (.mcp.json); `notes` is the user's
+            // (~/.claude.json) and `connector` is no file's: both are the Studio's, once.
             let live = Self.session("s1", project: demo)
+            let respelled = Self.session("s5", project: demo + "/")
             let done = Self.session("s2", project: demo, status: .done)
             let elsewhere = Self.session("s3", project: "/not/listed")
+            let theirs = Self.session("s6", project: other, status: .working)
             let check = Self.check(
                 home,
                 projects: [ProjectInfo(name: "demo", path: demo), ProjectInfo(name: "other", path: other),
                            ProjectInfo(name: "gone", path: "/no/such/folder")],
-                sessions: [live, done, elsewhere, Self.session("s4", project: demo)],
-                states: [Self.state(live, [McpServerInfo(name: "github", state: .needsAuth, toolCount: nil)]),
-                         Self.state(done, [McpServerInfo(name: "old", state: .failed, toolCount: nil)]),
-                         Self.state(elsewhere, [McpServerInfo(name: "far", state: .failed, toolCount: nil)])])
+                sessions: [live, done, elsewhere, Self.session("s4", project: demo), respelled, theirs],
+                states: [Self.state(live, [McpServerInfo(name: "github", state: .needsAuth, toolCount: nil), failed("notes")]),
+                         Self.state(respelled, [McpServerInfo(name: "tracker", state: .needsAuth, toolCount: nil)]),
+                         Self.state(done, [failed("old")]),
+                         Self.state(elsewhere, [failed("far")]),
+                         Self.state(theirs, [failed("notes"), failed("connector")])])
             #expect(check.id == "environment" && check.kinds == [.environment] && check.interval == EnvironmentCheck.interval)
+            #expect(check.runsAtStart)
             guard case .facts(let facts, let skipped) = await check.run(CheckRunner(""), tools: InitiativeFixtures.none) else {
                 Issue.record("the check should report facts")
                 return
             }
             #expect(skipped == 0)
             let studio = facts.filter { $0.projectPath == nil }
-            #expect(studio.map(\.title) == [EnvironmentCheck.titles[AgentSetupCheck.hookFileMissing]])
+            #expect(studio.map(\.title) == [
+                EnvironmentCheck.titles[AgentSetupCheck.hookFileMissing], "MCP server notes failed", "MCP server connector failed",
+            ])
             let mine = facts.filter { $0.projectPath == demo }
-            #expect(mine.map(\.title) == [EnvironmentCheck.titles[AgentSetupCheck.sameKey], "MCP server github needs sign-in"])
-            let theirs = facts.filter { $0.projectPath == other }
-            #expect(theirs.map(\.title) == [EnvironmentCheck.titles[AgentSetupCheck.sameKey]])
-            #expect(facts.count == 4 && Set(facts.map(\.id)).count == 4)
+            #expect(mine.map(\.title) == [
+                EnvironmentCheck.titles[AgentSetupCheck.sameKey], "MCP server github needs sign-in", "MCP server tracker needs sign-in",
+            ])
+            #expect(facts.filter { $0.projectPath == other }.map(\.title) == [EnvironmentCheck.titles[AgentSetupCheck.sameKey]])
+            #expect(facts.count == 7 && Set(facts.map(\.id)).count == 7)
             #expect(!facts.contains { $0.title.contains("old") || $0.title.contains("far") })
             for fact in facts { expectNoSecret(fact.title + fact.detail + (Self.prompt(fact) ?? "")) }
         }

@@ -2,31 +2,23 @@ import Foundation
 import MCProtocol
 
 /// Agent CLI updates (spec §17.1), from the agent inventory the app already keeps, never from
-/// a package manager. A Claude Code update, and a Codex update that stays in the one minor
-/// this Octopod supports, is an `.agentUpdate` with the app's own Update (`updateAgent`). A
+/// a package manager. Only Codex: the inventory knows no latest Claude Code version (Claude
+/// updates itself, and its sessions report `restartAvailable` instead), so there is no Claude
+/// item. A Codex update that stays in the one minor this Octopod supports is an
+/// `.agentUpdate` with the app's own Update (`updateAgent`, sent with the item's facts). A
 /// Codex outside that minor, installed or offered, is an `.agentUnsupported` warning with no
 /// action: "Codex 0.180 is not supported by this Octopod".
 ///
-/// Versions come from the inventory's probes, which read the CLIs' output: each must pass
-/// `PackageVersion.parse` and hold an `N.N.N`, or the agent's item is dropped.
+/// Versions come from the inventory's probes, which read the CLI's output and a file of its:
+/// each must pass `PackageVersion.parse` and hold an `N.N.N`, or the item is dropped.
+/// `AgentStatus.usable` is not read: the versions say more.
 enum AgentCliCheck {
-    /// What each item is about; the agents are machine-wide, so the subject is the agent.
-    static let claudeSubject = "claude"
+    /// What each item is about; the agent is machine-wide, so the subject is the agent.
     static let codexSubject = "codex"
 
-    /// The items for `agents`; only the first status of each agent is read.
+    /// The items for `agents`; only the first Codex status is read.
     static func facts(_ agents: [AgentStatus], supportedCodexMinor: String) -> [SuggestionFact] {
-        let claude = agents.first { $0.agent == .claude }.map(claudeFacts) ?? []
-        let codex = agents.first { $0.agent == .codex }.map { codexFacts($0, supportedMinor: supportedCodexMinor) } ?? []
-        return claude + codex
-    }
-
-    // MARK: - Claude
-
-    private static func claudeFacts(_ status: AgentStatus) -> [SuggestionFact] {
-        guard let installed = installedVersion(status), let latest = offeredVersion(status), latest.parsed > installed.parsed
-        else { return [] }
-        return [update(.claude, name: "Claude Code", subject: claudeSubject, from: installed.text, to: latest.text)]
+        agents.first { $0.agent == .codex }.map { codexFacts($0, supportedMinor: supportedCodexMinor) } ?? []
     }
 
     // MARK: - Codex
@@ -44,7 +36,7 @@ enum AgentCliCheck {
         guard let latest = offeredVersion(status), latest.parsed > installed.parsed else { return found }
         let latestMinor = (latest.parsed.major, latest.parsed.minor)
         if latestMinor == supported {
-            found.append(update(.codex, name: "Codex", subject: codexSubject, from: installed.text, to: latest.text))
+            found.append(update(from: installed.text, to: latest.text))
         } else if latestMinor > supported, found.isEmpty {
             found.append(warning(
                 minor: latest.parsed, facts: "latest \(latest.text)",
@@ -65,11 +57,12 @@ enum AgentCliCheck {
 
     // MARK: - Items
 
-    private static func update(_ agent: AgentKind, name: String, subject: String, from: String, to: String) -> SuggestionFact {
+    private static func update(from: String, to: String) -> SuggestionFact {
         SuggestionFact(
-            kind: .agentUpdate, subject: subject, projectPath: nil, title: "Update \(name) \(from) → \(to)",
-            detail: "\(name) \(to) is available; this Mac has \(from). Update restarts the sessions that are idle.",
-            urgency: .info, facts: "\(from)->\(to)", action: .updateAgent(agent))
+            kind: .agentUpdate, subject: codexSubject, projectPath: nil, title: "Update Codex \(from) → \(to)",
+            detail: "Codex \(to) is available; this Mac has \(from). Update waits until every Codex session is between turns, "
+                + "then restarts them on the new version.",
+            urgency: .info, facts: "\(from)->\(to)", action: .updateAgent(.codex))
     }
 
     private static func warning(minor version: AgentVersion, facts: String, detail: String) -> SuggestionFact {
@@ -102,18 +95,20 @@ enum AgentCliCheck {
 }
 
 /// The agent CLI check as the loop runs it: it reads the inventory the app keeps (no process
-/// runs). An empty inventory (before its first probe) fails the run, so the items stay.
+/// runs), so it runs on a busy Studio too (`InitiativeRunner.busyChecks`). An empty
+/// inventory (before its first probe) is `notReady`: the check stays due and the items stay.
 struct AgentCliInitiative: InitiativeCheck {
+    static let checkId = "agents"
     /// The inventory is read this often; it is only memory.
     static let every: TimeInterval = 3600
-    var id: String { "agents" }
+    var id: String { Self.checkId }
     var kinds: [Suggestion.Kind] { [.agentUpdate, .agentUnsupported] }
     var interval: TimeInterval { Self.every }
     let agents: @Sendable () async -> [AgentStatus]
 
     func run(_ runner: any ProcessRunning, tools: ToolLocator) async -> CheckResult {
         let agents = await agents()
-        guard !agents.isEmpty else { return .failed("the agent inventory is not known yet") }
+        guard !agents.isEmpty else { return .notReady }
         return .facts(AgentCliCheck.facts(agents, supportedCodexMinor: CodexVersionGate.supported), skipped: 0)
     }
 }
