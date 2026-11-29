@@ -52,3 +52,8 @@ version, passed through `TextSanitizer.plain` and cut to 64 characters.
   checks the value types and the failure messages.
 - `Tests/MCProtocolTests/StructuredWireTests.swift` covers the wire types (see
   `wire-protocol.md`).
+
+## Codex
+
+The Codex driver's wire layer (JSON-RPC, the schema subset, the launch policy and the version
+gate) is described in `codex-app-server.md`.
