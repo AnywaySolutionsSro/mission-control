@@ -14,11 +14,11 @@ import Testing
     // MARK: Fixtures
 
     static func grant(
-        _ scope: SupervisorGrant.Scope, id: UInt8 = 1, project: String = project, created: Date = t0,
+        _ scope: SupervisorGrant.Scope, id: UInt8 = 1, project: String = project, goal: UUID? = nil, created: Date = t0,
         hours: Double = 2, uses: Int = 0, revokedAt: Date? = nil
     ) -> SupervisorGrant {
         SupervisorGrant(
-            id: uuid(id), scope: scope, projectPath: project, goalId: nil, createdAt: created,
+            id: uuid(id), scope: scope, projectPath: project, goalId: goal, createdAt: created,
             expiresAt: created.addingTimeInterval(hours * 3_600), uses: uses, revokedAt: revokedAt)!
     }
 
@@ -26,10 +26,23 @@ import Testing
         UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte))
     }
 
-    static func brief(mode: PermissionMode = .plan, isolation: SessionIsolation = .worktree) -> SessionBrief {
+    static func brief(
+        mode: PermissionMode = .plan, isolation: SessionIsolation = .worktree, agent: AgentKind? = .claude,
+        model: String? = nil, effort: String? = nil, step: UUID? = nil
+    ) -> SessionBrief {
         SessionBrief(
-            title: "Look around", prompt: "Read the code and plan.", workflow: .plan, agent: nil, model: nil, effort: nil,
-            mode: mode, isolation: isolation, stepId: nil)!
+            title: "Look around", prompt: "Read the code and plan.", workflow: .plan, agent: agent, model: model,
+            effort: effort, mode: mode, isolation: isolation, stepId: step)!
+    }
+
+    static func context(
+        project: String? = project, ownSessions: @escaping (SupervisorGrant) -> Set<String> = { _ in [own] },
+        goalOfStep: @escaping (UUID) -> UUID? = { _ in nil }, codexTrusted: Bool = false,
+        defaultModel: String? = "standard", defaultEffort: String? = "high"
+    ) -> GrantContext {
+        GrantContext(
+            project: project, ownSessions: ownSessions, goalOfStep: goalOfStep, codexTrusted: codexTrusted,
+            defaultModel: defaultModel, defaultEffort: defaultEffort)
     }
 
     static let widestGrants: [SupervisorGrant] = [
@@ -81,9 +94,16 @@ import Testing
         grants: [SupervisorGrant] = widestGrants, usage: GrantUsage = GrantUsage(useTimes: [:]),
         budget: BudgetView = .active, enabled: Bool = true, now: Date = t0.addingTimeInterval(60)
     ) -> GrantGate.Verdict {
-        GrantGate.evaluate(
-            action, project: project, ownSessions: ownSessions, grants: grants, usage: usage, budget: budget,
-            enabled: enabled, now: now)
+        evaluate(action, context: context(project: project, ownSessions: { _ in ownSessions }), grants: grants,
+                 usage: usage, budget: budget, enabled: enabled, now: now)
+    }
+
+    static func evaluate(
+        _ action: ThreadAction, context: GrantContext, grants: [SupervisorGrant] = widestGrants,
+        usage: GrantUsage = GrantUsage(useTimes: [:]), budget: BudgetView = .active, enabled: Bool = true,
+        now: Date = t0.addingTimeInterval(60)
+    ) -> GrantGate.Verdict {
+        GrantGate.evaluate(action, context: context, grants: grants, usage: usage, budget: budget, enabled: enabled, now: now)
     }
 
     static let start = ThreadAction.startBrief(brief())
@@ -261,5 +281,68 @@ import Testing
         let sooner = Self.grant(scope, id: 5, hours: 1)
         let twinOfSooner = Self.grant(scope, id: 6, hours: 1)
         #expect(Self.evaluate(Self.interrupt, grants: [later, twinOfSooner, sooner]) == .perform(grantId: sooner.id))
+    }
+
+    // MARK: The agent, the goal and the cost
+
+    @Test func aBriefNotExplicitlyForClaudeIsACardUnlessTheFolderIsTrustedForCodex() {
+        for agent: AgentKind? in [.codex, nil] {
+            let start = ThreadAction.startBrief(Self.brief(agent: agent))
+            #expect(Self.evaluate(start, context: Self.context()) == .card)
+            #expect(Self.evaluate(start, context: Self.context(codexTrusted: true)) == .perform(grantId: Self.uuid(1)))
+        }
+        #expect(Self.evaluate(Self.start, context: Self.context(codexTrusted: false)) == .perform(grantId: Self.uuid(1)))
+    }
+
+    @Test func aGrantForAGoalStartsOnlyThatGoalsSteps() {
+        let goal = Self.uuid(30)
+        let mine = Self.uuid(31)
+        let other = Self.uuid(32)
+        let grant = Self.grant(.startSessions(max: 6, modes: [.plan], worktreeOnly: false), goal: goal)
+        let context = Self.context(goalOfStep: { $0 == mine ? goal : ($0 == other ? Self.uuid(33) : nil) })
+        #expect(Self.evaluate(.startBrief(Self.brief(step: mine)), context: context, grants: [grant]) == .perform(grantId: grant.id))
+        #expect(Self.evaluate(.startBrief(Self.brief(step: other)), context: context, grants: [grant]) == .card)
+        #expect(Self.evaluate(.startBrief(Self.brief(step: Self.uuid(34))), context: context, grants: [grant]) == .card)
+        #expect(Self.evaluate(.startBrief(Self.brief(step: nil)), context: context, grants: [grant]) == .card)
+        let anyGoal = Self.grant(.startSessions(max: 6, modes: [.plan], worktreeOnly: false))
+        #expect(Self.evaluate(.startBrief(Self.brief(step: other)), context: context, grants: [anyGoal]) == .perform(grantId: anyGoal.id))
+    }
+
+    @Test func aBriefThatRaisesTheCostAboveTheProjectDefaultIsACard() {
+        let context = Self.context(defaultModel: "standard", defaultEffort: "high")
+        let performs: [SessionBrief] = [
+            Self.brief(), Self.brief(model: "standard"), Self.brief(effort: "high"), Self.brief(effort: "low"),
+            Self.brief(model: "standard", effort: "medium"),
+        ]
+        for brief in performs {
+            #expect(Self.evaluate(.startBrief(brief), context: context) == .perform(grantId: Self.uuid(1)))
+        }
+        let cards: [SessionBrief] = [
+            Self.brief(model: "bigger"), Self.brief(model: "smaller"), Self.brief(effort: "xhigh"), Self.brief(effort: "max"),
+            Self.brief(effort: "ultracode"), Self.brief(model: "bigger", effort: "low"),
+        ]
+        for brief in cards {
+            #expect(Self.evaluate(.startBrief(brief), context: context) == .card)
+        }
+    }
+
+    @Test func withoutAKnownDefaultOnlyABriefThatNamesNothingCanStart() {
+        let context = Self.context(defaultModel: nil, defaultEffort: nil)
+        #expect(Self.evaluate(Self.start, context: context) == .perform(grantId: Self.uuid(1)))
+        #expect(Self.evaluate(.startBrief(Self.brief(model: "standard")), context: context) == .card)
+        #expect(Self.evaluate(.startBrief(Self.brief(effort: "low")), context: context) == .card)
+        let unranked = Self.context(defaultEffort: "ultracode")
+        #expect(Self.evaluate(.startBrief(Self.brief(effort: "ultracode")), context: unranked) == .perform(grantId: Self.uuid(1)))
+        #expect(Self.evaluate(.startBrief(Self.brief(effort: "low")), context: unranked) == .card)
+    }
+
+    @Test func ownSessionsAreAskedPerGrant() {
+        let first = Self.grant(.controlOwnSessions, id: 4, hours: 1)
+        let second = Self.grant(.controlOwnSessions, id: 5, hours: 3)
+        let context = Self.context(ownSessions: { $0.id == second.id ? [Self.own] : [] })
+        #expect(Self.evaluate(Self.interrupt, context: context, grants: [first, second]) == .perform(grantId: second.id))
+        let none = Self.context(ownSessions: { _ in [] })
+        #expect(Self.evaluate(Self.interrupt, context: none, grants: [first, second]) == .card)
+        #expect(Self.evaluate(Self.reply, context: none) == .card)
     }
 }

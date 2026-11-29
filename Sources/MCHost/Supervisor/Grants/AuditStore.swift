@@ -70,7 +70,8 @@ struct AuditEntry: Sendable, Equatable {
 }
 
 /// The append-only audit trail of standing grants, `supervisor_audit` in the host's SQLite
-/// store. Two triggers refuse every update and every delete, as the ledger's does. Not a
+/// store. Triggers refuse every update, every delete, and an insert that would replace a row
+/// (`INSERT OR REPLACE` deletes without firing a delete trigger). Not a
 /// numbered migration: every method first runs `schema`, which is idempotent.
 struct AuditStore: Sendable {
     static let schema = [
@@ -83,6 +84,11 @@ struct AuditStore: Sendable {
             payload_hash TEXT,
             at REAL NOT NULL
         ) STRICT
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_audit_no_replace BEFORE INSERT ON supervisor_audit
+        WHEN EXISTS (SELECT 1 FROM supervisor_audit WHERE seq = NEW.seq)
+        BEGIN SELECT RAISE(ABORT, 'the supervisor audit is append-only'); END
         """,
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_audit_no_update BEFORE UPDATE ON supervisor_audit

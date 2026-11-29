@@ -35,6 +35,12 @@ import Testing
         try grants.give(#require(Self.draft(scope, hours: hours)), id: Self.uuid(id), at: at ?? t0)
     }
 
+    static let reply = ThreadAction.replyToSession(sessionId: "session-own", text: "Carry on")
+
+    func use(_ id: UUID, at: Date, proposal: UInt8 = 50) throws {
+        try grants.recordUse(id, proposalId: Self.uuid(proposal), action: Self.reply, at: at)
+    }
+
     // MARK: Giving
 
     @Test func aGivenGrantIsLiveAndAuditedInTheSameStep() throws {
@@ -162,19 +168,19 @@ import Testing
 
     @Test func aUseIsCountedAndTheCountIsExact() throws {
         try give(.startSessions(max: 2, modes: [.plan], worktreeOnly: false))
-        try grants.recordUse(Self.uuid(1), at: t0 + 1)
-        try grants.recordUse(Self.uuid(1), at: t0 + 2)
-        #expect(throws: GrantStore.Failure.usedUp) { try grants.recordUse(Self.uuid(1), at: t0 + 3) }
+        try use(Self.uuid(1), at: t0 + 1)
+        try use(Self.uuid(1), at: t0 + 2)
+        #expect(throws: GrantStore.Failure.usedUp) { try use(Self.uuid(1), at: t0 + 3) }
         #expect(try grants.live(now: t0 + 4).first?.uses == 2)
         #expect(try grants.usage(now: t0 + 4) == GrantUsage(useTimes: [Self.uuid(1): [t0 + 1, t0 + 2]]))
     }
 
     @Test func theHourlyRateIsExactWhenAUseIsRecorded() throws {
         try give(.messageOwnSessions(maxPerHour: 2))
-        try grants.recordUse(Self.uuid(1), at: t0)
-        try grants.recordUse(Self.uuid(1), at: t0 + 1)
-        #expect(throws: GrantStore.Failure.usedUp) { try grants.recordUse(Self.uuid(1), at: t0 + 3_599) }
-        try grants.recordUse(Self.uuid(1), at: t0 + 3_600)
+        try use(Self.uuid(1), at: t0)
+        try use(Self.uuid(1), at: t0 + 1)
+        #expect(throws: GrantStore.Failure.usedUp) { try use(Self.uuid(1), at: t0 + 3_599) }
+        try use(Self.uuid(1), at: t0 + 3_600)
         #expect(try grants.usage(now: t0 + 3_600).useTimes[Self.uuid(1)] == [t0 + 1, t0 + 3_600])
         #expect(try grants.live(now: t0 + 3_601).first?.uses == 3)
     }
@@ -182,7 +188,7 @@ import Testing
     @Test func aControlGrantHasNoCount() throws {
         try give(.controlOwnSessions)
         for offset in 1...20 {
-            try grants.recordUse(Self.uuid(1), at: t0 + Double(offset))
+            try use(Self.uuid(1), at: t0 + Double(offset))
         }
         #expect(try grants.live(now: t0 + 30).first?.uses == 20)
     }
@@ -191,18 +197,18 @@ import Testing
         let grant = try give(id: 1, hours: 1)
         try give(id: 2)
         _ = try grants.revoke(Self.uuid(2), at: t0 + 1)
-        #expect(throws: GrantStore.Failure.notLive) { try grants.recordUse(Self.uuid(9), at: t0 + 2) }
-        #expect(throws: GrantStore.Failure.notLive) { try grants.recordUse(Self.uuid(2), at: t0 + 2) }
-        #expect(throws: GrantStore.Failure.notLive) { try grants.recordUse(grant.id, at: grant.expiresAt) }
-        #expect(throws: GrantStore.Failure.notLive) { try grants.recordUse(grant.id, at: t0 - 1) }
-        #expect(throws: GrantStore.Failure.timeOutOfRange) { try grants.recordUse(grant.id, at: Date(timeIntervalSince1970: -5)) }
+        #expect(throws: GrantStore.Failure.notLive) { try use(Self.uuid(9), at: t0 + 2) }
+        #expect(throws: GrantStore.Failure.notLive) { try use(Self.uuid(2), at: t0 + 2) }
+        #expect(throws: GrantStore.Failure.notLive) { try use(grant.id, at: grant.expiresAt) }
+        #expect(throws: GrantStore.Failure.notLive) { try use(grant.id, at: t0 - 1) }
+        #expect(throws: GrantStore.Failure.timeOutOfRange) { try use(grant.id, at: Date(timeIntervalSince1970: -5)) }
         #expect(try grants.usage(now: t0 + 2).useTimes.isEmpty)
     }
 
     @Test func usageReadsOnlyTheLastHourAndUsesDatedLater() throws {
         try give(.controlOwnSessions, hours: 8)
         for offset in [0.0, 100, 3_700, 7_000] {
-            try grants.recordUse(Self.uuid(1), at: t0 + offset)
+            try use(Self.uuid(1), at: t0 + offset)
         }
         #expect(try grants.usage(now: t0 + 3_700).useTimes[Self.uuid(1)] == [t0 + 3_700, t0 + 7_000])
         #expect(try grants.usage(now: t0 + 20_000).useTimes.isEmpty)
@@ -212,7 +218,7 @@ import Testing
 
     @Test func theTableRefusesToDeleteAGrantOrChangeItsTerms() throws {
         try give()
-        try grants.recordUse(Self.uuid(1), at: t0 + 1)
+        try use(Self.uuid(1), at: t0 + 1)
         _ = try grants.revoke(Self.uuid(1), at: t0 + 2)
         let db = store.rawDatabase
         let id = SQLValue.text(Self.uuid(1).uuidString)
@@ -227,9 +233,25 @@ import Testing
             "UPDATE supervisor_grants SET revoked_at = NULL WHERE id = ?",
             "UPDATE supervisor_grants SET uses = 0 WHERE id = ?",
             "UPDATE supervisor_grants SET uses = uses + 2 WHERE id = ?",
+            """
+            INSERT OR REPLACE INTO supervisor_grants (id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
+            SELECT id, scope, project_path, goal_id, created_at, expires_at + 3600, 0, NULL FROM supervisor_grants WHERE id = ?
+            """,
+            """
+            REPLACE INTO supervisor_grants (id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
+            SELECT id, scope, project_path, goal_id, created_at, expires_at, 0, NULL FROM supervisor_grants WHERE id = ?
+            """,
+            "INSERT OR REPLACE INTO supervisor_grant_uses (rowid, grant_id, used_at) VALUES (1, ?, 0)",
+            "DELETE FROM supervisor_grant_uses",
+            "UPDATE supervisor_grant_uses SET used_at = 0",
         ] {
             #expect(throws: (any Error).self, "\(sql)") { try db.execute(sql, sql.contains("?") ? [id] : []) }
         }
+        let grant = try #require(try db.query("SELECT expires_at, uses, revoked_at IS NOT NULL FROM supervisor_grants") {
+            [$0.real(0), Double($0.int(1)), Double($0.int(2))]
+        }.first)
+        #expect(grant == [(t0 + 7_200).timeIntervalSince1970, 1, 1])
+        #expect(try grants.usage(now: t0 + 2).useTimes == [Self.uuid(1): [t0 + 1]])
     }
 
     @Test func theTablesAreMadeOnFirstUseAndAgainHarmlessly() throws {
@@ -238,8 +260,50 @@ import Testing
         let names = try store.rawDatabase.query(
             "SELECT name FROM sqlite_master WHERE name LIKE 'supervisor_grant%' ORDER BY name") { try $0.text(0) }
         #expect(names == [
-            "supervisor_grant_uses", "supervisor_grant_uses_grant", "supervisor_grants", "supervisor_grants_fixed_terms",
-            "supervisor_grants_no_delete", "supervisor_grants_revoke_once", "supervisor_grants_uses_step",
+            "supervisor_grant_uses", "supervisor_grant_uses_grant", "supervisor_grant_uses_no_delete",
+            "supervisor_grant_uses_no_replace", "supervisor_grant_uses_no_update", "supervisor_grants",
+            "supervisor_grants_fixed_terms", "supervisor_grants_no_delete", "supervisor_grants_no_replace",
+            "supervisor_grants_revoke_once", "supervisor_grants_uses_step",
         ])
+    }
+
+    // MARK: A use and its audit row are one step
+
+    @Test func aUseWritesItsUsedAuditRowInTheSameStep() throws {
+        try give(.messageOwnSessions(maxPerHour: 1))
+        try use(Self.uuid(1), at: t0 + 5, proposal: 51)
+        let used = try AuditEntry.used(grantId: Self.uuid(1), proposalId: Self.uuid(51), action: Self.reply, at: t0 + 5)
+        #expect(try audit.latest(limit: 10) == [used, .given(grantId: Self.uuid(1), at: t0)])
+    }
+
+    @Test func aRefusedUseWritesNoUsedRow() throws {
+        try give(.messageOwnSessions(maxPerHour: 1))
+        try use(Self.uuid(1), at: t0 + 5)
+        #expect(throws: GrantStore.Failure.usedUp) { try use(Self.uuid(1), at: t0 + 6) }
+        #expect(throws: GrantStore.Failure.notLive) { try use(Self.uuid(9), at: t0 + 6) }
+        #expect(try audit.latest(limit: 10).filter { $0.kind == .used }.count == 1)
+        #expect(try grants.live(now: t0 + 7).first?.uses == 1)
+    }
+
+    @Test func aUseWhoseAuditRowCannotBeWrittenIsNotCounted() throws {
+        try give(.controlOwnSessions)
+        try store.rawDatabase.execute("""
+            CREATE TRIGGER test_audit_full BEFORE INSERT ON supervisor_audit WHEN NEW.kind = 'used'
+            BEGIN SELECT RAISE(ABORT, 'full'); END
+            """)
+        #expect(throws: StoreError.self) { try use(Self.uuid(1), at: t0 + 5) }
+        #expect(try grants.live(now: t0 + 6).first?.uses == 0)
+        #expect(try grants.usage(now: t0 + 6).useTimes.isEmpty)
+    }
+
+    @Test func usageKeepsTheNewestUsesWhenThereAreMoreThanItReads() throws {
+        try give(.controlOwnSessions)
+        for offset in 0...GrantStore.maxRead {
+            try use(Self.uuid(1), at: t0 + 1 + Double(offset))
+        }
+        let times = try #require(try grants.usage(now: t0 + 2_000).useTimes[Self.uuid(1)])
+        #expect(times.count == GrantStore.maxRead)
+        #expect(times.first == t0 + 2)
+        #expect(times.last == t0 + 1 + Double(GrantStore.maxRead))
     }
 }

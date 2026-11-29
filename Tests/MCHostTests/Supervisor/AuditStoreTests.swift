@@ -59,6 +59,12 @@ import Testing
         #expect(throws: (any Error).self) { try db.execute("DELETE FROM supervisor_audit") }
         #expect(throws: (any Error).self) { try db.execute("UPDATE supervisor_audit SET kind = 'revoked'") }
         #expect(throws: (any Error).self) { try db.execute("UPDATE supervisor_audit SET at = 0") }
+        #expect(throws: (any Error).self) {
+            try db.execute("INSERT OR REPLACE INTO supervisor_audit (seq, kind, grant_id, at) SELECT seq, 'revoked', grant_id, at FROM supervisor_audit")
+        }
+        #expect(throws: (any Error).self) {
+            try db.execute("REPLACE INTO supervisor_audit (seq, kind, grant_id, at) VALUES (1, 'expired', 'x', 0)")
+        }
         #expect(try audit.latest(limit: 10) == [.given(grantId: grantId, at: t0)])
     }
 
@@ -118,6 +124,6 @@ import Testing
         #expect(try AuditStore(store: store).latest(limit: 5).isEmpty)
         let names = try store.rawDatabase.query(
             "SELECT name FROM sqlite_master WHERE name LIKE 'supervisor_audit%' ORDER BY name") { try $0.text(0) }
-        #expect(names == ["supervisor_audit", "supervisor_audit_no_delete", "supervisor_audit_no_update"])
+        #expect(names == ["supervisor_audit", "supervisor_audit_no_delete", "supervisor_audit_no_replace", "supervisor_audit_no_update"])
     }
 }

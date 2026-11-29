@@ -5,9 +5,10 @@ import MCProtocol
 /// Not a numbered migration: every method first runs `schema`, which is idempotent.
 ///
 /// `give` is the only way a grant comes to exist, and the host calls it only for the user.
-/// Triggers keep a grant's terms as they were given: its row is never deleted, its scope,
-/// project, goal and times never change, `revoked_at` is set once, and `uses` only goes up
-/// by one. `give` and `revoke` write their audit rows (`AuditStore`) in the same transaction.
+/// Triggers keep a grant's terms as they were given: its row is never deleted or replaced, its
+/// scope, project, goal and times never change, `revoked_at` is set once, and `uses` only goes
+/// up by one. Use times are append-only. `give`, `revoke` and `recordUse` write their audit
+/// rows (`AuditStore`) in the same transaction as the change they record.
 struct GrantStore: Sendable {
     static let schema = [
         """
@@ -25,6 +26,11 @@ struct GrantStore: Sendable {
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_grants_no_delete BEFORE DELETE ON supervisor_grants
         BEGIN SELECT RAISE(ABORT, 'grants are an audit trail'); END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grants_no_replace BEFORE INSERT ON supervisor_grants
+        WHEN EXISTS (SELECT 1 FROM supervisor_grants WHERE id = NEW.id)
+        BEGIN SELECT RAISE(ABORT, 'a grant is never replaced'); END
         """,
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_grants_fixed_terms
@@ -48,6 +54,19 @@ struct GrantStore: Sendable {
         ) STRICT
         """,
         "CREATE INDEX IF NOT EXISTS supervisor_grant_uses_grant ON supervisor_grant_uses (grant_id, used_at)",
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grant_uses_no_replace BEFORE INSERT ON supervisor_grant_uses
+        WHEN EXISTS (SELECT 1 FROM supervisor_grant_uses WHERE rowid = NEW.rowid)
+        BEGIN SELECT RAISE(ABORT, 'grant uses are append-only'); END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grant_uses_no_update BEFORE UPDATE ON supervisor_grant_uses
+        BEGIN SELECT RAISE(ABORT, 'grant uses are append-only'); END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grant_uses_no_delete BEFORE DELETE ON supervisor_grant_uses
+        BEGIN SELECT RAISE(ABORT, 'grant uses are append-only'); END
+        """,
     ]
 
     /// Why a grant was not given, revoked or used.
@@ -141,17 +160,21 @@ struct GrantStore: Sendable {
         }
     }
 
-    /// Counts one use at `at`, after checking again what the gate checked: the grant is live,
-    /// and under its count (`startSessions`) or its hourly rate (`messageOwnSessions`).
-    func recordUse(_ id: UUID, at: Date) throws {
+    /// Counts one use at `at` for the proposal's `action`, after checking again what the gate
+    /// checked: the grant is live, and under its count (`startSessions`) or its hourly rate
+    /// (`messageOwnSessions`). The `used` audit row, the count and the use time are written
+    /// together or not at all. Throws when the action cannot be encoded for its hash.
+    func recordUse(_ id: UUID, proposalId: UUID, action: ThreadAction, at: Date) throws {
         let seconds = at.timeIntervalSince1970
         guard Self.validTimes.contains(seconds) else { throw Failure.timeOutOfRange }
+        let entry = try AuditEntry.used(grantId: id, proposalId: proposalId, action: action, at: at)
         try store.withDatabase { db in
             try Self.makeSchema(db)
             try db.transaction {
                 let found = try Self.grants(db, where: "id = ?3", [.text(id.uuidString)])
                 guard let grant = found.first, grant.isLive(at: at) else { throw Failure.notLive }
                 guard try Self.hasRoom(grant, at: at, db) else { throw Failure.usedUp }
+                try AuditStore.insert(entry, into: db)
                 try db.execute("UPDATE supervisor_grants SET uses = uses + 1 WHERE id = ?", [.text(id.uuidString)])
                 try db.execute(
                     "INSERT INTO supervisor_grant_uses (grant_id, used_at) VALUES (?, ?)", [.text(id.uuidString), .real(seconds)])
@@ -160,17 +183,18 @@ struct GrantStore: Sendable {
     }
 
     /// Every grant's uses later than one hour before `now`, uses dated after `now` included,
-    /// oldest first: what `GrantGate` counts against a rate.
+    /// oldest first: what `GrantGate` counts against a rate. When there are more than
+    /// `maxRead`, the newest are kept.
     func usage(now: Date) throws -> GrantUsage {
         let since = now.addingTimeInterval(-GrantUsage.rateWindowSeconds).timeIntervalSince1970
         let uses = try store.withDatabase { db in
             try Self.makeSchema(db)
             return try db.query(
-                "SELECT grant_id, used_at FROM supervisor_grant_uses WHERE used_at > ? ORDER BY used_at, rowid LIMIT ?",
+                "SELECT grant_id, used_at FROM supervisor_grant_uses WHERE used_at > ? ORDER BY used_at DESC, rowid DESC LIMIT ?",
                 [.real(since), .int(Int64(Self.maxRead))]
             ) { row in (UUID(uuidString: try row.text(0)), Date(timeIntervalSince1970: row.real(1))) }
         }
-        let known = uses.compactMap { id, time in id.map { ($0, [time]) } }
+        let known = uses.reversed().compactMap { id, time in id.map { ($0, [time]) } }
         return GrantUsage(useTimes: Dictionary(known, uniquingKeysWith: +))
     }
 
