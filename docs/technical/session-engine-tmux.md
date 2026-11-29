@@ -127,6 +127,9 @@ Claude Code fires no `Stop` after the user interrupts a turn. `HostEngine+Interr
 Some full-screen prompts of the TUI reach no hook. `DialogWatcher` looks at the bottom of the pane and matches it against `DialogTable`, which is tied to one Claude Code version (`DialogTable.version`).
 
 - The host answers a launch dialog only while the session is starting and its agent has not run yet.
+  - `HostEngine.launchPermit` decides this when the dialog is on the screen, not when the look begins. `DialogWatcher` asks it again before every key, so a hook that comes during an answer stops it before the next key.
+  - A session that is gone (retired) gets no answer.
+- A look that a hook or input overtook (`DialogState.signs` changed while the pane was read) changes nothing: it does not raise the trust card again or set `needsTerminal`. A dialog it answered is still logged.
 - It never answers a trust question by itself. That becomes a card (`SessionInfo.trustPrompt`).
 - It never presses a key on a Codex dialog (`CodexDialog`).
 - A working session with no hook or input for `DialogTiming.stallAfter` is looked at. A screen nobody recognises sets `SessionInfo.needsTerminal`, and the UI offers the raw pane.
