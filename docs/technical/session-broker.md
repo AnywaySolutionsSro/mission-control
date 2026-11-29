@@ -870,11 +870,16 @@ reaped. Nothing that runs under a broker is killed because the install failed.
   runs; a request that comes meanwhile is asked as a live one when it is done.
 - Replayed sign-in states (`authRequired`, a replayed `ready`) change no lifecycle flag.
 - **History and replay.** An attached session's earlier conversation is read from the
-  agent's own files (`AgentSession.history`) before the replay is fed, but only what is older
-  than the replay's first record past the pinned handshake (`replayStart`,
-  `HandshakePinning.handshakeEnd`, `ReplayGate.swift`). The replay shows the rest under ids of
-  its own, so nothing shows twice. A cut journal begins at a place of rest, after which the
-  history ends.
+  agent's own files (`AgentSession.history`) and held (`holdHistory`, `ReplayGate.swift`)
+  until the replay is in the timeline; then the history goes before it, cut by item id
+  (`mergeHistory`, `historyBefore`): up to the first item the replay shows too. The drivers
+  name items alike in both (Claude's assistant text as `<message id>:t<n>`,
+  `ClaudeHistory.StreamTextIds`; tool calls by their tool-use id; a message by its client
+  id), so neither clock matters. Only when no id is shared is the time of the replay's first
+  record past the pinned handshake the cut (`replayStart`, `HandshakePinning`); with no
+  replay, or no such record, the whole history is kept.
+- A replayed `inputState` tells clients nothing: only the agent's live word about a message
+  counts.
 - The start-up waits for each re-attached session's restore to be settled, at most
   `DriveState.settleLimit` (30 s); a slower one goes on settling after the start.
 

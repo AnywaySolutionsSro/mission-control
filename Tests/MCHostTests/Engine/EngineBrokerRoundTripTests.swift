@@ -140,7 +140,8 @@ struct EngineBrokerRoundTripTests {
         #expect(r.rig.status(id) == .waitingOnMe)
         // The earlier turn comes from the transcript, this one from the journal: each once, in order.
         let after = await r.rig.timelineIds(id, on: second)
-        #expect(after == ["old-u", "old-a"] + before, "\(after)")
+        // The assistant's text is named alike in both (`msg_…:tN`): history is cut there.
+        #expect(after == ["old-u", "msg_00:t0", Self.message.uuidString.lowercased()] + before, "\(after)")
         #expect(Set(after).count == after.count)
         #expect(r.lines(r.seen).count == 1)
         #expect(r.lines(r.answers).isEmpty)

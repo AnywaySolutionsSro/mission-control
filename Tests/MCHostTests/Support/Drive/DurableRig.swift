@@ -16,6 +16,8 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     var exitsOnStop = true
     /// The agent's process as the broker names it.
     var agent: ProcessIdentity? = DurableRig.process
+    /// What an attach replays (only its records' numbers and times are read here).
+    var journal: TransportReplay?
     private(set) var stops = 0
     let gaps: AsyncStream<ClosedRange<Int64>> = AsyncStream { $0.finish() }
     let degradation: AsyncStream<BrokerDegradation?> = AsyncStream { $0.finish() }
@@ -51,7 +53,7 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     }
 
     func identity() async -> ProcessIdentity? { lock.withLock { agent } }
-    func replay() async -> TransportReplay? { nil }
+    func replay() async -> TransportReplay? { lock.withLock { journal } }
     func position() async -> Int64 { 0 }
     func failure() async -> BrokerFailure? { failureValue }
     func pin(through seq: Int64) async {}
@@ -168,7 +170,7 @@ extension BrokerScan {
 /// A durable driver a test scripts: on `start` it makes its transport (so the engine sees
 /// a broker's), then emits its greeting (a launch) or its replay (an attach) at once, as a
 /// restore queues everything before `start()` returns.
-final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
+final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unchecked Sendable {
     let spec: AgentLaunchSpec
     let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
@@ -193,6 +195,12 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     var answerRefusal: AgentFailure?
     /// Runs when the engine asks for the open requests (once): a test emits events then.
     var onOpenRequests: (@Sendable () -> Void)?
+    /// The conversation from the agent's own files; nil: none.
+    var past: [TimelineItem]?
+    /// Where its handshake ends in the journal (`HandshakePinning`).
+    var pinned: Int64 = 2
+    /// What its transport's replay holds.
+    var journal: TransportReplay?
     /// How long the engine's question for the open requests takes.
     var openRequestsDelay: Duration = .milliseconds(50)
 
@@ -203,6 +211,7 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     }
 
     var emittedEvents: Int { lock.withLock { count } }
+    var handshakeEnd: Int64 { pinned }
     var answers: [(AgentRequestID, ApprovalAnswer)] { lock.withLock { given } }
     var stops: Int { lock.withLock { counts.stops } }
     var detaches: Int { lock.withLock { counts.detaches } }
@@ -232,6 +241,7 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
         lock.withLock { counts.starts += 1 }
         transport = makeTransport(TransportSpec(
             executable: spec.executable, arguments: [], environment: [:], workingDirectory: spec.workingDirectory)) as? FakeDurable
+        transport?.journal = journal
         if let startFailure {
             transport?.failureValue = transportFailure
             throw startFailure
@@ -263,7 +273,10 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }
-    func history() async throws(AgentFailure) -> [TimelineItem] { throw .unsupported("no history") }
+    func history() async throws(AgentFailure) -> [TimelineItem] {
+        guard let past else { throw .unsupported("no history") }
+        return past
+    }
 
     func stop() async -> AgentExit {
         lock.withLock { counts.stops += 1 }

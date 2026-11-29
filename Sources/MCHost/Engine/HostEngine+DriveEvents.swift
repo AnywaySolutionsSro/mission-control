@@ -85,6 +85,9 @@ extension HostEngine {
             catalogArrived(catalog, of: session)
         case .mcp(let servers):
             mcpArrived(servers, of: session)
+        case .inputState where drive.gate.suppressesSideEffects(sessionId):
+            // A replayed message's state is history: clients are told nothing stale.
+            break
         case .inputState(let clientId, let state):
             inputStateArrived(clientId, state, of: sessionId)
         case .notice(let notice):
@@ -120,6 +123,10 @@ extension HostEngine {
         // Changed in place: a copy per delta would copy the text streamed so far each time.
         let items = drive.timelines[sessionId, default: LiveTimeline()].apply(event, at: clock())
         if isDelta, items.isEmpty { scheduleFlush(of: sessionId) }
+        // What a restore's replay shows: its history is cut where these begin (`mergeHistory`).
+        if drive.gate.suppressesSideEffects(sessionId), drive.attachHistory[sessionId] != nil {
+            drive.replayedIds[sessionId, default: []].formUnion(items.map(\.id))
+        }
         await store(items, of: sessionId)
     }
 

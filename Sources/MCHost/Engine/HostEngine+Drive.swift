@@ -61,6 +61,10 @@ struct DriveState {
     var reattaching = false
     /// Sessions whose stop is being proven (`stopAgent`): their folder stays until it is.
     var proving: Set<String> = []
+    /// A restored session's history, held until its replay is in the timeline (`mergeHistory`).
+    var attachHistory: [String: HeldHistory] = [:]
+    /// The ids of the items a restored session's replay showed, while its history is held.
+    var replayedIds: [String: Set<String>] = [:]
     /// How long the start-up waits for one re-attached session's restore to be settled.
     var settleLimit: Duration = .seconds(30)
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
@@ -171,8 +175,11 @@ extension HostEngine {
         do throws(AgentFailure) {
             let greeting = try await greeting(of: driver, for: session.id, exited: &exited)
             try await recordProcess(of: session.id, transport: box.transport)
-            let replayFrom = use == .attach ? await replayStart(of: driver, transport: box.transport) : nil
-            await seedHistory(of: session, from: driver, conversation: conversation, before: replayFrom)
+            if use == .attach {
+                await holdHistory(of: session, from: driver, conversation: conversation, transport: box.transport)
+            } else {
+                await seedHistory(of: session, from: driver, conversation: conversation)
+            }
             let replayed = use == .attach ? await (driver as? any EventCounting)?.emittedEvents ?? 0 : 0
             // The waits above let other work in: the session may have been ended, or the host quit.
             guard isKnown(session.id) else { throw .refused(Self.sessionEndedCode) }
@@ -361,16 +368,13 @@ extension HostEngine {
     /// The conversation so far, for one this run did not drive (spec §4.5): it replaces what
     /// the timeline holds before any live event is handled. A driver that has no history
     /// leaves the timeline as it is.
-    ///
-    /// `before`: a restore's replay shows the conversation from then on (`replayStart`), with
-    /// ids of its own: only history from before it is seeded, so nothing shows twice.
     private func seedHistory(
-        of session: SessionInfo, from driver: any AgentSession, conversation: AgentLaunchSpec.Conversation, before: Date?
+        of session: SessionInfo, from driver: any AgentSession, conversation: AgentLaunchSpec.Conversation
     ) async {
         guard !conversation.isNew, !drive.seeded.contains(session.id), let timeline else { return }
         do throws(AgentFailure) {
             let history = try await driver.history()
-            await timeline.seed(sessionId: session.id, history: before.map { cut in history.filter { $0.at < cut } } ?? history)
+            await timeline.seed(sessionId: session.id, history: history)
         } catch {
             log("host: no history for session \(session.id) (\(error.logWord))")
         }
@@ -510,6 +514,8 @@ extension HostEngine {
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)
+        drive.attachHistory[sessionId] = nil
+        drive.replayedIds[sessionId] = nil
         drive.recentOutput[sessionId] = nil
         backgroundTasks[sessionId] = nil
         compose.forget(sessionId: sessionId)

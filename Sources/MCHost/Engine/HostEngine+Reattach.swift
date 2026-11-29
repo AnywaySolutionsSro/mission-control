@@ -176,6 +176,7 @@ extension HostEngine {
     /// a notice, nothing of it stays pending, and its folder is deleted.
     func finishCollect(_ sessionId: String) async {
         guard drive.collecting.remove(sessionId) != nil else { return }
+        await mergeHistory(of: sessionId)
         registry.remove(sessionId)
         drive.unreachable.remove(sessionId)
         endGate(of: sessionId)

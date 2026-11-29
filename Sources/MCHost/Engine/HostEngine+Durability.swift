@@ -192,6 +192,15 @@ extension HostEngine {
         return .clear
     }
 
+    // Test hooks: a message as a client's send tracks it, and what the engine knows of it.
+    func trackMessage(_ clientId: UUID, sessionId: String) {
+        compose.track(clientId, sessionId: sessionId, client: nil)
+    }
+
+    func messageState(_ clientId: UUID) -> InputState? {
+        compose.sent[clientId]?.state
+    }
+
     /// Whether nothing may be started for the session until a scan finds its broker again.
     func isUnreachable(_ sessionId: String) -> Bool {
         drive.unreachable.contains(sessionId)

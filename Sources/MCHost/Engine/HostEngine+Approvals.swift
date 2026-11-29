@@ -278,6 +278,7 @@ extension HostEngine {
     /// request is closed ("unknown request" and "already answered" alike).
     func settleRestore(of sessionId: String) async {
         defer { endGate(of: sessionId) }
+        await mergeHistory(of: sessionId)
         let requests = drive.replayed.removeValue(forKey: sessionId) ?? []
         guard let driver = registry.session(sessionId), let durable = driver as? any DurableSession else { return }
         let before = ((try? store.pendingDecisions()) ?? []).filter { $0.sessionId == sessionId }.map(\.id)
