@@ -9,6 +9,10 @@ extension SupervisorService {
 
     /// Why a start from `origin` is refused (its proposal already started a session), or nil.
     public func startRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
+        if let proposal = origin.proposalId {
+            // A session brief's record (`SupervisorService+Briefs`); it fails closed.
+            if let refusal = briefStartRefusal(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath) { return refusal }
+        }
         do {
             let starts = try ledger.starts(projectPath: projectPath)
             let message = try origin.messageId.flatMap { try ledger.message(id: $0, projectPath: projectPath) }
@@ -25,6 +29,9 @@ extension SupervisorService {
     /// message and idea to the project's clients with it. Only a session proposal of this
     /// project's thread and an idea of this project are recorded; anything else is ignored.
     public func recordStart(_ origin: StartOrigin, sessionId: String, projectPath: String) {
+        if let proposal = origin.proposalId {
+            recordBriefStart(proposal, brief: origin.briefIndex ?? 0, sessionId: sessionId, projectPath: projectPath)
+        }
         do {
             let message = try origin.messageId
                 .flatMap { try ledger.message(id: $0, projectPath: projectPath) }

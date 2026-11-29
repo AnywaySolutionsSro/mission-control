@@ -185,6 +185,7 @@ extension SupervisorService {
                     ideaId: message.ideaId, action: action)
                 try ledger.insert(reply, runId: run.id)
                 broadcast(.threadMessage(reply), to: run.projectPath)
+                recordProposal(of: reply, thread: run.projectPath)
             } else {
                 let summary = ProjectSummary(
                     projectPath: run.projectPath, generatedAt: clock(), headSha: headSha,
@@ -227,6 +228,8 @@ extension SupervisorService {
             budget: { await self.budget() },
             suggestions: { await self.suggestions(projectPath: $0) })
         task.reads.notes = { path in await self.memoryNotes(projectPath: path ?? SupervisorNotesStore.globalScope) }
+        task.reads.board = { path in await self.boardGoals(projectPath: path) }
+        task.reads.catalog = app.catalog
         task.home = home
         return task
     }

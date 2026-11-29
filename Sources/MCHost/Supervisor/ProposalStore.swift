@@ -1,0 +1,171 @@
+import Foundation
+import MCProtocol
+
+/// The Supervisor's proposals as records (spec §4.3, AR13), in the host's SQLite store. Not a
+/// numbered migration (AR17): every method first runs `schema`, which is idempotent.
+///
+/// A record is made when a supervisor message proposes an action that is carried out by id
+/// (`SupervisorService.recordsProposal`), and only the host changes it: from `open` to `done`,
+/// `dismissed` or `stale`, once (`settle`). What it proposes never changes. The briefs of a
+/// session proposal that started a session are kept beside it, so none starts twice.
+struct ProposalStore: Sendable {
+    static let schema = [
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_proposals (
+            id TEXT PRIMARY KEY NOT NULL,
+            message_id TEXT NOT NULL,
+            project_path TEXT NOT NULL,
+            action TEXT NOT NULL,
+            state TEXT NOT NULL,
+            done_by TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX IF NOT EXISTS supervisor_proposals_thread ON supervisor_proposals (project_path, created_at)",
+        "CREATE INDEX IF NOT EXISTS supervisor_proposals_state ON supervisor_proposals (state)",
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_brief_starts (
+            proposal_id TEXT NOT NULL,
+            brief INTEGER NOT NULL,
+            session_id TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            PRIMARY KEY (proposal_id, brief)
+        ) STRICT
+        """,
+    ]
+
+    /// A proposal and the thread it was made in: a project's path, or `ThreadMessage.globalThread`.
+    struct Record: Equatable, Sendable {
+        let proposal: SupervisorProposal
+        let thread: String
+    }
+
+    /// UTF-8 bytes of a stored action. Four briefs at `BoardLimits.promptBytes` of cleaned
+    /// text, each byte escaped at most to two, fit under it; a row over it is not read.
+    static let maxActionBytes = 128 << 10
+    /// Records one read returns.
+    static let maxRead = 512
+
+    let store: Store
+
+    /// Stores a new, open proposal made in `thread` at `at`. An action this version cannot
+    /// read (`.unknown`) or one over `maxActionBytes` is a store error.
+    func insert(_ proposal: SupervisorProposal, thread: String, at: Date) throws {
+        guard proposal.action != .unknown, proposal.state == .open else { throw StoreError.invalid("not an open proposal") }
+        let action = String(decoding: try JSONEncoder().encode(proposal.action), as: UTF8.self)
+        guard action.utf8.count <= Self.maxActionBytes else { throw StoreError.invalid("proposal too large") }
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            try db.execute(
+                """
+                INSERT INTO supervisor_proposals (id, message_id, project_path, action, state, done_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'open', NULL, ?, ?)
+                """,
+                [.text(proposal.id.uuidString), .text(proposal.messageId.uuidString), .text(thread), .text(action),
+                 .real(at.timeIntervalSince1970), .real(at.timeIntervalSince1970)])
+        }
+    }
+
+    /// The record with that id; nil when there is none or its row does not read.
+    func record(_ id: UUID) throws -> Record? {
+        try read("id = ?", [.text(id.uuidString)]).first
+    }
+
+    /// The newest records of a thread (at most `limit`, up to `maxRead`), oldest first.
+    func latest(thread: String, limit: Int) throws -> [Record] {
+        try read("project_path = ?", [.text(thread)], limit: limit).reversed()
+    }
+
+    /// The open records of every thread, newest first (at most `maxRead`).
+    func open() throws -> [Record] {
+        try read("state = 'open'", [], limit: Self.maxRead)
+    }
+
+    /// Moves an open record to `state` (`done` with who did it). Nil when the record is not
+    /// open (any more): a state is settled once.
+    func settle(_ id: UUID, to state: SupervisorProposal.State, doneBy: SupervisorProposal.Actor?, at: Date) throws -> Record? {
+        let actor = try doneBy.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        let changed: [Void] = try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.query(
+                "UPDATE supervisor_proposals SET state = ?, done_by = ?, updated_at = ? WHERE id = ? AND state = 'open' RETURNING id",
+                [.text(state.rawValue), actor.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(id.uuidString)]
+            ) { _ in () }
+        }
+        return changed.isEmpty ? nil : try record(id)
+    }
+
+    /// Records that the brief at `brief` of the proposal started `sessionId`. False when that
+    /// brief had started one already (the first start is kept).
+    func recordStart(_ id: UUID, brief: Int, sessionId: String, at: Date) throws -> Bool {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try !db.query(
+                """
+                INSERT INTO supervisor_brief_starts (proposal_id, brief, session_id, started_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT DO NOTHING RETURNING brief
+                """,
+                [.text(id.uuidString), .int(Int64(brief)), .text(sessionId), .real(at.timeIntervalSince1970)]
+            ) { _ in () }.isEmpty
+        }
+    }
+
+    /// The briefs of the proposal that started a session, by position.
+    func starts(_ id: UUID) throws -> Set<Int> {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return Set(try db.query(
+                "SELECT brief FROM supervisor_brief_starts WHERE proposal_id = ? LIMIT ?",
+                [.text(id.uuidString), .int(Int64(BoardLimits.batch))]
+            ) { Int($0.int(0)) })
+        }
+    }
+
+    // MARK: - Reading
+
+    /// The rows `filter` takes whose action is at most `maxActionBytes`, newest first, at most
+    /// `limit` (clamped to 0…`maxRead`).
+    private func read(_ filter: String, _ values: [SQLValue], limit: Int = 1) throws -> [Record] {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.query(
+                """
+                SELECT id, message_id, project_path, action, state, done_by FROM supervisor_proposals
+                WHERE length(CAST(action AS BLOB)) <= ? AND (\(filter)) ORDER BY created_at DESC, rowid DESC LIMIT ?
+                """,
+                [.int(Int64(Self.maxActionBytes))] + values + [.int(Int64(min(max(limit, 0), Self.maxRead)))]
+            ) { row in
+                (try row.text(0), try row.text(1), try row.text(2), try row.text(3), try row.text(4), try row.optionalText(5))
+            }.compactMap(Self.record)
+        }
+    }
+
+    /// A row as a record; nil for an id that is not a UUID, an action or actor that does not
+    /// decode, or a path over `BoardLimits.pathBytes`. A state this version does not know
+    /// reads as `stale`, and so does an action it cannot read.
+    private static func record(
+        _ row: (id: String, message: String, thread: String, action: String, state: String, doneBy: String?)
+    ) -> Record? {
+        let decoder = JSONDecoder()
+        guard let id = UUID(uuidString: row.id), let message = UUID(uuidString: row.message),
+              row.thread.utf8.count <= BoardLimits.pathBytes,
+              let action = try? decoder.decode(ThreadAction.self, from: Data(row.action.utf8))
+        else { return nil }
+        var actor: SupervisorProposal.Actor?
+        if let raw = row.doneBy {
+            guard let decoded = try? decoder.decode(SupervisorProposal.Actor.self, from: Data(raw.utf8)) else { return nil }
+            actor = decoded
+        }
+        let state = SupervisorProposal.State(rawValue: row.state) ?? .fallback
+        return Record(
+            proposal: SupervisorProposal(id: id, messageId: message, action: action, state: state, doneBy: actor),
+            thread: row.thread)
+    }
+
+    static func makeSchema(_ db: SQLiteDatabase) throws {
+        for statement in schema {
+            try db.execute(statement)
+        }
+    }
+}

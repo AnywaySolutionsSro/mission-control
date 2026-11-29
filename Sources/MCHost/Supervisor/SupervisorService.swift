@@ -150,6 +150,7 @@ public actor SupervisorService {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
                 return [.projectState(state), .supervisorBudget(await budget())]
+                    + proposalReplies(for: state.thread, in: project.path)
             } catch {
                 return [.error(HostErrorText.storeFailure)]
             }
@@ -177,6 +178,16 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal:
+            return await handleBoard(message, client: client)
+        case .actOnProposal(let id, let selection, let proof):
+            return await actOnProposal(id, selection: selection, proof: proof, client: client)
+        case .dismissProposalRecord(let id):
+            return dismissProposalRecord(id)
+        case .editNote(let id, let text):
+            return editNote(id, text: text)
+        case .confirmNote(let id):
+            return confirmNote(id)
         default:
             return [.error("not a supervisor message")]
         }

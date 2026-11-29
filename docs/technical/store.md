@@ -87,6 +87,8 @@ All tables are `STRICT`.
 | `supervisor_notes` | The notes the user saved per project, and the global ones (`project_path` empty) (`SupervisorNotesStore`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#notes). The memory columns `kind`, `scope`, `reason`, `source_message` and `confirmed_at` are added on first use by `ALTER TABLE … ADD COLUMN` when `PRAGMA table_info` lacks them, see [supervisor.md](supervisor.md#kinds-scopes-and-dates-in-the-store) |
 | `supervisor_grants` | Standing grants the user gave (`GrantStore`, `Sources/MCHost/Supervisor/Grants/`). Not a numbered migration: made on first use. Nothing writes it yet, see [supervisor.md](supervisor.md#grants) |
 | `supervisor_grant_uses` | The time of each use of a grant, which a message rate counts |
+| `supervisor_proposals` | Proposal records: what a supervisor message proposed (`ThreadAction` as JSON, at most 128 KiB), its thread (a project's path or the global thread), its state (`open`, `done`, `dismissed`, `stale`) and who carried it out (`ProposalStore`, `Sources/MCHost/Supervisor/ProposalStore.swift`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#proposal-records). Only the host writes it; a state is settled once |
+| `supervisor_brief_starts` | Per proposal record and brief position, the session that brief started; the key (`proposal_id`, `brief`) keeps the first (`ProposalStore.recordStart`) |
 | `supervisor_audit` | The grants' audit trail: given, used (proposal id and payload hash), revoked, expired (`AuditStore`). Not a numbered migration: made on first use |
 
 See [supervisor.md](supervisor.md).

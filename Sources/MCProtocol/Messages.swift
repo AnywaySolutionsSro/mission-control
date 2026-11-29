@@ -154,6 +154,30 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case addSupervisorNote(projectPath: String, text: String)
     /// Deletes one of a listed project's notes; answered like `addSupervisorNote`.
     case deleteSupervisorNote(projectPath: String, id: UUID)
+    // The Supervisor as a development assistant. A client sends these only to a host that
+    // announces `HostFeature.supervisorAssistant` (`ClientMessage.requiredFeature`); a host
+    // that predates them skips the line.
+    /// Subscribes this client to the board: answered with `boardState` (and `goalUpdated` for
+    /// a goal that did not fit it), then `goalUpdated` and `goalRemoved` as the board changes.
+    case openBoard
+    case closeBoard
+    /// The user's own goal: a new one with no steps when no goal has its id, else a new title,
+    /// status or "Follow" for that goal. A new title needs the goal's current `revision`.
+    case saveGoal(Goal)
+    /// The user's own mark on a step (`todo`, `done`, `skipped`).
+    case setStep(id: UUID, status: ManualStatus)
+    case removeGoal(id: UUID)
+    case followGoal(id: UUID, on: Bool)
+    /// Carries out a proposal record (`SupervisorProposal`) by its id: the host looks up what
+    /// it proposed and checks it again against the current state first. `selection` names the
+    /// rows of a batch to start (nil: all). `proof` is for a proposal that needs presence.
+    case actOnProposal(id: UUID, selection: [Int]? = nil, proof: PresenceProof? = nil)
+    /// Dismisses an open proposal record; it can never be carried out after that.
+    case dismissProposalRecord(id: UUID)
+    /// The user's new text for a saved note, project or global; it also confirms the note.
+    case editNote(id: UUID, text: String)
+    /// The user vouches for a saved note again ("check" in the memory view).
+    case confirmNote(id: UUID)
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
     /// The host answers with `conversations` for this (scanned) project.
@@ -329,7 +353,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectSummary(ProjectSummary)
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
-    case newSessionDraft(projectPath: String, prompt: String)
+    /// With `brief` and `origin` (a session brief acted on, `actOnProposal`), the start sheet
+    /// takes the brief's title, workflow, agent, model, effort, mode and isolation, and its
+    /// `startSession` carries `origin`. Both are absent from a host that predates them.
+    case newSessionDraft(projectPath: String, prompt: String, brief: SessionBrief? = nil, origin: StartOrigin? = nil)
     /// Which agents are installed and usable (on subscribe, on `listAgents` and on change).
     case agentInventory([AgentStatus])
     /// Resumable conversations of a project, newest first.
@@ -401,6 +428,18 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput, requestId: UUID? = nil)
     /// What became of the message a client sent with this `clientId`.
     case inputState(sessionId: String, clientId: UUID, state: InputState)
+    // The Supervisor as a development assistant (`HostFeature.supervisorAssistant`). An older
+    // client skips these lines.
+    /// The board, open goals first, to a client that opened it. Goals that do not fit the
+    /// line's budget (`BoardWire.maxStateBytes`) follow as `goalUpdated`.
+    case boardState([GoalWithSteps])
+    case goalUpdated(GoalWithSteps)
+    case goalRemoved(UUID)
+    /// A proposal record, when its message is shown and whenever its state changes.
+    case proposalUpdated(SupervisorProposal)
+    /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and
+    /// after every change).
+    case globalNotes([SupervisorNote])
 }
 
 // MARK: - HostEvent coding

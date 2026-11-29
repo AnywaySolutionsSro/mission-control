@@ -41,6 +41,8 @@ extension ClientMessage {
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
              .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _):
             path
+        case .saveGoal(let goal):
+            goal.projectPath
         default:
             nil
         }
@@ -52,8 +54,12 @@ extension ClientMessage {
              .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
              .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
-             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id):
+             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id),
+             .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
+             .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id):
             id.uuidString
+        case .saveGoal(let goal):
+            goal.id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
             id
         case .runCommand(_, let command, _, _):
@@ -90,4 +96,7 @@ public enum RequestName {
     public static let addProjectSource = "addProjectSource"
     public static let removeProjectSource = "removeProjectSource"
     public static let addSupervisorNote = "addSupervisorNote"
+    public static let actOnProposal = "actOnProposal"
+    public static let saveGoal = "saveGoal"
+    public static let editNote = "editNote"
 }

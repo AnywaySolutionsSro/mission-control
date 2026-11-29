@@ -26,11 +26,15 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Answers `ClientMessage.openSignInTerminal` with `ServerMessage.signInTerminal`: Claude
     /// signs in in a terminal window on the Studio that the client shows.
     case signInTerminal
+    /// Serves the Supervisor as a development assistant: the board (`openBoard` and the goal
+    /// and step messages), proposal records acted on by id (`actOnProposal`), and note edits
+    /// (`editNote`, `confirmNote`). A client sends none of them to a host without it.
+    case supervisorAssistant
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
-        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal,
+        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .supervisorAssistant,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.
