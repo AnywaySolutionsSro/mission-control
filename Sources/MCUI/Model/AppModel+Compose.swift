@@ -43,6 +43,7 @@ extension AppModel {
     public func sendComposer() {
         guard canWriteToSession, let id = selection.sessionId,
               sessions.contains(where: { $0.id == id }) else { return }
+        closeMentionPicker()
         guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
         let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }

@@ -52,4 +52,53 @@ struct MentionSnapshotTests {
         }
         assertAppearances(of: view, size: CGSize(width: 640, height: 420), named: "composer-mention-picker")
     }
+
+    /// Twenty rows, the 16th highlighted: the list shows the eight ending at it.
+    @Test func aLongListScrollsToTheHighlight() {
+        let files = (1...20).map { FileMatch(path: "Sources/MCHost/Engine/Part\($0).swift", isDirectory: false) }
+        let actions = MentionActions(
+            picker: picker("part", files: files, moves: 15), caretMoved: { _, _ in }, key: { _ in false }, accept: { _ in })
+        let view = Canvas(alignment: .bottom) {
+            Composer(
+                text: .constant("look at @part"), isFocused: .constant(true), agent: .claude, permissionMode: .rules,
+                mentions: actions, onSend: {})
+        }
+        assertAppearances(of: view, size: CGSize(width: 640, height: 700), named: "composer-mention-long")
+    }
+
+    /// Accepted mentions are tinted in the text.
+    @Test func chipsInTheComposer() {
+        let mentions = [
+            Mention(kind: .agent, name: "planner", path: nil),
+            Mention(kind: .file, name: "MCHost", path: "Sources/MCHost/"),
+        ]
+        let actions = MentionActions(picker: nil, mentions: mentions, caretMoved: { _, _ in }, key: { _ in false }, accept: { _ in })
+        let view = Canvas(alignment: .bottom) {
+            Composer(
+                text: .constant("ask @planner to read @Sources/MCHost/, then stop"), isFocused: .constant(true),
+                agent: .claude, permissionMode: .rules, mentions: actions, onSend: {})
+        }
+        assertAppearances(of: view, size: CGSize(width: 640, height: 200), named: "composer-mention-chips")
+    }
+
+    /// The window holds the highlight: the first eight rows, then the eight ending at it.
+    @Test func theWindowFollowsTheHighlight() {
+        #expect(MentionPickerView.window(count: 3, selection: 2) == 0..<3)
+        #expect(MentionPickerView.window(count: 20, selection: 0) == 0..<8)
+        #expect(MentionPickerView.window(count: 20, selection: 7) == 0..<8)
+        #expect(MentionPickerView.window(count: 20, selection: 15) == 8..<16)
+        #expect(MentionPickerView.window(count: 20, selection: 19) == 12..<20)
+        #expect(MentionPickerView.window(count: 0, selection: 0) == 0..<0)
+        #expect(MentionPickerView.window(count: 20, selection: 99) == 12..<20)
+        #expect(MentionPickerView.position(of: 8..<16, count: 20) == "9–16 of 20")
+        #expect(MentionPickerView.position(of: 0..<3, count: 3) == nil)
+    }
+
+    @Test func announcementsAndHighlight() {
+        #expect(MentionPickerView.openedAnnouncement(rows: 1) == "1 mention")
+        #expect(MentionPickerView.openedAnnouncement(rows: 3) == "3 mentions")
+        let view = MentionPickerView(picker: picker("host", moves: 1), onAccept: { _ in })
+        #expect(view.highlighted == "@Sources/MCHost/Engine/HostEngine.swift, File")
+        #expect(MentionPickerView(picker: picker("zzz", files: []), onAccept: { _ in }).highlighted == nil)
+    }
 }

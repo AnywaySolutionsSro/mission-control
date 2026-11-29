@@ -50,6 +50,9 @@ public enum ShortcutCatalog {
         Shortcut("area-decided", command("3"), "Decided for you", .showArea(.decided), .anywhere),
         Shortcut("area-dashboard", command("4"), "Dashboard", .showArea(.dashboard), .anywhere),
         Shortcut("supervisor", command("j"), "Supervisor", .toggleSupervisor, .anywhere),
+        Shortcut(
+            "supervisor-doctor", KeyInput(key: "j", modifiers: [.command, .shift]), "Supervisor Doctor",
+            .toggleSupervisorDoctor, .anywhere),
         Shortcut("next-session", KeyInput(key: tabKey, modifiers: .control), "Next session", .nextSession, .anywhere),
         Shortcut(
             "previous-session", KeyInput(key: tabKey, modifiers: [.control, .shift]), "Previous session",

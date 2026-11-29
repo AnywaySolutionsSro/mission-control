@@ -3,9 +3,12 @@ import MCProtocol
 
 /// The mentions a draft holds: what the user accepted from the `@` picker, plus the images
 /// attached to it when it goes. A mention is sent only while its text (`@path`, `@agent`,
-/// `$skill`) is still in the draft as a word of its own, so deleting the text drops it.
+/// `$skill`) is still in the draft as a word of its own: after the start or whitespace, and
+/// before the end, whitespace or closing punctuation (`@a.swift,` counts). Deleting or
+/// changing the text drops it.
 public enum DraftMentions {
-    /// The most mentions one draft keeps; accepting more replaces none and adds none.
+    /// The most mentions one draft keeps; accepting more replaces none and adds none (the
+    /// caller first drops those no longer in the text, `present`).
     public static let limit = 64
 
     /// `list` with `mention` added once, at the end.
@@ -63,14 +66,23 @@ public enum DraftMentions {
         return found
     }
 
+    /// What may follow a mention's text: whitespace, or punctuation that ends a sentence or
+    /// a bracket (not `/`, `.`-then-letters or `-`, which would make it another name).
+    private static let after = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;:!?)]}\"'"))
+
     private static func isWord(_ range: NSRange, in text: NSString) -> Bool {
-        let blank = CharacterSet.whitespacesAndNewlines
-        let before = range.location == 0 || isBlank(text.character(at: range.location - 1), blank)
+        let before = range.location == 0 || isIn(text.character(at: range.location - 1), .whitespacesAndNewlines)
         let end = range.location + range.length
-        return before && (end == text.length || isBlank(text.character(at: end), blank))
+        guard before, end < text.length else { return before }
+        let next = text.character(at: end)
+        // A full stop ends a sentence only when nothing but whitespace or the end follows it.
+        if next == 0x2E {
+            return end + 1 == text.length || isIn(text.character(at: end + 1), .whitespacesAndNewlines)
+        }
+        return isIn(next, after)
     }
 
-    private static func isBlank(_ unit: unichar, _ blank: CharacterSet) -> Bool {
-        Unicode.Scalar(unit).map(blank.contains) ?? false
+    private static func isIn(_ unit: unichar, _ set: CharacterSet) -> Bool {
+        Unicode.Scalar(unit).map(set.contains) ?? false
     }
 }

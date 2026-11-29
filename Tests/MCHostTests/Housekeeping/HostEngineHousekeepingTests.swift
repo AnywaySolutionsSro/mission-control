@@ -124,17 +124,17 @@ import Testing
         #expect(await none.diskUsage("~", 1) == nil)
     }
 
-    @Test func theSwitchIsOffUntilSetAndSurvivesTheConfigFile() throws {
+    @Test func theSwitchIsOnUntilTurnedOffAndSurvivesTheConfigFile() throws {
         let h = try EngineHarness()
         defer { h.cleanup() }
-        #expect(h.config.housekeeping == nil)
-        #expect(HousekeepingConfig().cleansAutomatically == false)
+        #expect(h.config.housekeeping == nil && h.config.effectiveHousekeeping.cleansAutomatically)
+        #expect(HousekeepingConfig().cleansAutomatically)
         var config = h.config
         let old = try JSONDecoder().decode(HostConfig.self, from: try JSONEncoder().encode(config))
         #expect(old.housekeeping == nil)
-        config.housekeeping = HousekeepingConfig(cleansAutomatically: true)
+        config.housekeeping = HousekeepingConfig(cleansAutomatically: false)
         let read = try JSONDecoder().decode(HostConfig.self, from: try JSONEncoder().encode(config))
-        #expect(read.housekeeping?.cleansAutomatically == true)
+        #expect(read.housekeeping?.cleansAutomatically == false)
     }
 }
 

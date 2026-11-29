@@ -395,6 +395,19 @@ actor LinkScript {
         #expect(Heartbeat.legacy == Heartbeat(interval: .seconds(15), silenceLimit: .seconds(30), probeTimeout: .seconds(3)))
     }
 
+    /// Each live link's snapshot says what its host announced; a link that ends announces nothing.
+    @Test func theAnnouncedFeaturesFollowTheLink() async throws {
+        let connection = connection(LinkScript([PingChannel(host: .pingOnly)]))
+        var features = connection.features.makeAsyncIterator()
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+        #expect(await features.next() == [.ping])
+        await connection.stop()
+        #expect(await features.next() == [])
+        #expect(await features.next() == nil)
+    }
+
     /// Review round 1, finding 3: a host from before `linkAck` answers a ping in turn,
     /// behind a slow request. It is pinged every 15 s with plain nonces, never at once,
     /// and is not declared dead before 30 s of silence.

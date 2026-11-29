@@ -349,6 +349,10 @@ extension AppModel {
             toggleSupervisorPanel()
             return true
         }
+        if intent == .toggleSupervisorDoctor {
+            toggleSupervisorDoctor()
+            return true
+        }
         if intent == .focusComposer {
             return toggleComposerFocus()
         }

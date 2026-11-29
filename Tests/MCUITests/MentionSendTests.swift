@@ -129,6 +129,20 @@ struct MentionSendTests {
     }
 
     /// Only stored images inside the folder, at a contained path, become mentions.
+    /// Punctuation that ends a sentence or a bracket may follow a mention; anything that would
+    /// make it another name may not.
+    @Test func punctuationAfterAMentionKeepsIt() {
+        let kept = ["@src/a.swift, and", "see @src/a.swift)", "see @src/a.swift.", "@src/a.swift.\nnext", "@src/a.swift?", "@src/a.swift\""]
+        for text in kept {
+            #expect(DraftMentions.present([Self.file], in: text) == [Self.file], "\(text)")
+        }
+        // Before it, only the start or whitespace: the picker never puts one after anything else.
+        let dropped = ["@src/a.swift.bak", "@src/a.swift/x", "@src/a.swift-old", "@src/a.swiftx", "x@src/a.swift", "(@src/a.swift)"]
+        for text in dropped {
+            #expect(DraftMentions.present([Self.file], in: text).isEmpty, "\(text)")
+        }
+    }
+
     @Test func onlyStoredImagesInTheFolderBecomeMentions() {
         func stored(_ path: String, kind: AttachmentKind = .image) -> ComposerAttachment {
             AttachmentSamples.make("x.png", kind: kind, state: .uploaded(path: path))

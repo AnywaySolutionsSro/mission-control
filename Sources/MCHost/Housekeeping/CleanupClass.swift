@@ -72,13 +72,10 @@ struct WorktreeFacts: Equatable, Sendable {
 
 extension CleanupClass {
     static let outsideNote = "outside the folders housekeeping may touch"
-    static let recentScratchNote = "used in the last week"
     /// `git worktree remove` takes the files git ignores along: said wherever an app worktree is offered or logged.
     static let appWorktreeLoss = "files git ignores in it are deleted with it; "
     /// A worktree or an app worktree's build folder is left alone for this long after a change.
     static let dayQuiet: TimeInterval = 86_400
-    /// A project's build folder, or a scratchpad, for this long.
-    static let weekQuiet: TimeInterval = 7 * 86_400
 
     static func worktree(_ facts: WorktreeFacts) -> (CleanupClass, note: String) {
         if facts.isLive { return (.never, "a session is using it") }
@@ -96,29 +93,56 @@ extension CleanupClass {
         return (.appWorktree, appWorktreeLoss + "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended")
     }
 
-    /// `quiet` is how long nothing at the top of the checkout changed.
+    /// `quiet` is how long nothing at the top of the checkout changed; `days` is how long a
+    /// project's own checkout must be quiet (the setting, at least one), an app worktree's a
+    /// day. `isWorkedOn`: Octopod ran a session in the checkout lately, or the user listed
+    /// it; a project's build folder in any other checkout (one that is only run, whose
+    /// `node_modules` would be missed) waits for the click.
     static func buildFolder(
-        inAppWorktree: Bool, ignoredByGit: Bool, isLive: Bool, inScope: Bool, quiet: TimeInterval
+        inAppWorktree: Bool, ignoredByGit: Bool, isLive: Bool, inScope: Bool, quiet: TimeInterval, days: Int = 7,
+        isWorkedOn: Bool = false
     ) -> (CleanupClass, note: String) {
         if isLive { return (.never, "a session works in this checkout") }
         if !inScope { return (.never, outsideNote) }
         if !ignoredByGit { return (.never, "git does not ignore it: it may hold source") }
         let note = "ignored by git (it can be built again), no session works here"
         // (A time that is not a number fails the comparison: it reads as not quiet.)
-        guard quiet >= (inAppWorktree ? dayQuiet : weekQuiet) else { return (.needsReview, note) }
-        return (inAppWorktree ? .appBuildFolder : .buildFolder, note)
+        guard quiet >= (inAppWorktree ? dayQuiet : period(days)) else { return (.needsReview, note) }
+        if inAppWorktree { return (.appBuildFolder, note) }
+        guard isWorkedOn else { return (.needsReview, notWorkedOnNote) }
+        return (.buildFolder, note)
     }
 
-    /// `age` is how long nothing anywhere in the scratchpad changed. `projectIsKnown`: its
-    /// name is exactly that of a project, session folder or app worktree the host knows;
-    /// any other scratchpad (a `claude` run in a terminal) is never automatic.
+    static let notWorkedOnNote = "ignored by git, but no Octopod session worked here lately and it is not listed in Settings"
+
+    /// `age` is how long nothing anywhere in the scratchpad changed; `days` how old it must
+    /// be (the setting, at least one). `projectIsKnown`: its name is exactly that of a
+    /// project, session folder or app worktree the host knows; any other scratchpad (a
+    /// `claude` run in a terminal) is never automatic.
     static func scratchpad(
-        projectIsLive: Bool, projectIsKnown: Bool, age: TimeInterval, ownedByUser: Bool
+        projectIsLive: Bool, projectIsKnown: Bool, age: TimeInterval, ownedByUser: Bool, days: Int = 7
     ) -> (CleanupClass, note: String) {
         if !ownedByUser { return (.never, "not owned by you") }
         if projectIsLive { return (.never, "a session runs in its project") }
-        guard age >= weekQuiet else { return (.never, recentScratchNote) }
-        guard projectIsKnown else { return (.needsReview, "a week old, of a session Octopod did not run") }
-        return (.scratchpad, "a scratch folder of a session that ended over a week ago")
+        guard age >= period(days) else { return (.never, recentScratchNote(days: days)) }
+        guard projectIsKnown else { return (.needsReview, "\(named(days, article: true)) old, of a session Octopod did not run") }
+        return (.scratchpad, "a scratch folder of a session that ended over \(named(days, article: true)) ago")
+    }
+
+    /// "used in the last week", "… day" or "… 3 days".
+    static func recentScratchNote(days: Int) -> String {
+        "used in the last " + named(days, article: false)
+    }
+
+    /// `days` (at least one) as a time.
+    private static func period(_ days: Int) -> TimeInterval {
+        TimeInterval(max(days, 1)) * dayQuiet
+    }
+
+    /// A week and a day by name ("a week", or "week" without the article); other counts as "3 days".
+    private static func named(_ days: Int, article: Bool) -> String {
+        let days = max(days, 1)
+        let name = [1: "day", 7: "week"][days]
+        return name.map { article ? "a " + $0 : $0 } ?? "\(days) days"
     }
 }

@@ -46,12 +46,13 @@ struct LeftoverFixture {
     func scanner(
         live: [String] = [], age: TimeInterval = 30 * 86_400, deadline: Date = .distantFuture, app: Set<String> = [],
         excluded: [String] = [], open: Set<String> = [], sessions: Set<String>? = nil, known: Bool = true,
-        kinds: [OwnedCaches.Kind] = OwnedCaches.table
+        kinds: [OwnedCaches.Kind] = OwnedCaches.table, workedOn: Set<String>? = nil
     ) -> LeftoverScanner {
+        // (Octopod ran a session in the repository's own checkout lately, unless told otherwise.)
         LeftoverScanner(
             git: runner, scope: scope(), liveDirectories: live, now: Date().addingTimeInterval(age), deadline: deadline,
             appWorktrees: app, excluded: excluded, openWorktrees: open, liveSessionIds: sessions, sessionsKnown: known,
-            cacheKinds: kinds)
+            cacheKinds: kinds, workedOn: workedOn ?? [DiskScope.canonical(repo)])
     }
 
     /// A worktree where the app makes them, `<host folder>/worktrees/<repo key>/<session>`, on branch `name`.

@@ -112,6 +112,8 @@ public enum KeyIntent: Hashable, Sendable {
     case openProject
     /// Opens or closes the supervisor panel (`⌘J`), in every area.
     case toggleSupervisor
+    /// Turns the supervisor panel's Doctor mode on or off (`⇧⌘J`), opening the panel to turn it on.
+    case toggleSupervisorDoctor
     /// The next or previous session in the sidebar's order (⌃⇥ / ⌃⇧⇥), and the nth (⌥⌘1…9,
     /// counted from 0).
     case nextSession, previousSession, session(Int)
@@ -150,6 +152,7 @@ public enum KeyIntent: Hashable, Sendable {
     public static let userActions: [KeyIntent] = [
         .moveNext, .movePrevious, .reply, .openLiveView, .newSession, .focusSearch, .cancel, .confirm,
         .focusComposer, .toggleTerminal, .interrupt, .endSession, .openProject, .toggleSupervisor,
+        .toggleSupervisorDoctor,
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
         .approvalAllowForSession, .jumpToApproval, .showShortcuts,

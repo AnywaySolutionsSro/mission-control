@@ -2,7 +2,8 @@ import Foundation
 
 /// The `@word` being typed at the caret, which opens the mention picker (spec §8a.3): an `@`
 /// at the start of the text or right after whitespace, then no whitespace up to the caret.
-/// `a@b.c` (an address) and `(@x` are not mentions.
+/// A later `@` is part of the word (`@node_modules/@scope/x`). `a@b.c` (an address) and
+/// `(@x` are not mentions.
 public enum MentionQuery {
     /// The longest word after the `@`, in UTF-8 bytes. A longer word is not a mention being
     /// typed, and no keystroke scans further than this.
@@ -28,15 +29,15 @@ public enum MentionQuery {
         return index.samePosition(in: text)
     }
 
-    /// The `@` that starts the word ending at `index`, when it is at a word start.
+    /// The `@` that starts the word ending at `index`: the first `@` back from it that is at a
+    /// word start (one inside the word is part of it).
     private static func mentionStart(in text: String, before index: String.Index) -> String.Index? {
         var cursor = index
         var bytes = 0
         while cursor > text.startIndex {
             let previous = text.index(before: cursor)
             let character = text[previous]
-            if character == "@" {
-                guard previous == text.startIndex || text[text.index(before: previous)].isWhitespace else { return nil }
+            if character == "@", previous == text.startIndex || text[text.index(before: previous)].isWhitespace {
                 return previous
             }
             bytes += character.utf8.count

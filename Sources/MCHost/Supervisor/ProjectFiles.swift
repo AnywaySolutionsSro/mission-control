@@ -46,6 +46,9 @@ struct ProjectFiles: Sendable {
     /// The mount flags of a path's volume (`PathGuard.mountFlags`).
     let mountFlags: @Sendable (String) -> UInt32?
     let maxSearchBytes: Int
+    /// A doctor run's view (`hidingAgentConfig`): names that hold `doctorHiddenWords` and
+    /// the `doctorHiddenNames` folders are refused too, as secrets are.
+    private(set) var hidesAgentConfig = false
     /// `realpath`; tests stand in for a path that is swapped while it is being checked.
     let resolveLinks: @Sendable (String) -> String?
     /// The mount flags of an open file's volume (`fstatfs`), asked of each folder a walk opens.
@@ -112,7 +115,7 @@ struct ProjectFiles: Sendable {
         guard Self.kind(of: directory) == S_IFDIR, let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
             return .failure(.notADirectory)
         }
-        let visible = names.sorted().filter { !Self.isSensitive($0) }
+        let visible = names.sorted().filter { !hides($0) }
         var lines = visible.prefix(Self.maxEntries).map { name in
             switch Self.kind(of: directory + "/" + name) {
             case S_IFDIR: name + "/"
@@ -147,7 +150,7 @@ struct ProjectFiles: Sendable {
         guard joined == root || joined.hasPrefix(root + "/") else { return .failure(.outside) }
         // As written (before symlinks), only the part below the root: the root's own name never counts.
         let written = String(joined.dropFirst(root.count))
-        if written.split(separator: "/").contains(where: { Self.isSensitive(String($0)) }) { return .failure(.sensitive) }
+        if written.split(separator: "/").contains(where: { hides(String($0)) }) { return .failure(.sensitive) }
         // No link out of the root is followed, so resolving cannot wait on another volume.
         guard PathGuard.staysInside(root: root, relative: written) else { return .failure(.outside) }
         guard let resolved = resolveLinks(joined) else { return .failure(.notFound) }
@@ -155,7 +158,7 @@ struct ProjectFiles: Sendable {
         guard resolved == root || resolved.hasPrefix(root + "/") else { return .failure(.outside) }
         guard PathGuard.isLocal(flags: mountFlags(resolved)) else { return .failure(.network) }
         let inside = resolved.dropFirst(root.count).split(separator: "/")
-        return inside.contains(where: { Self.isSensitive(String($0)) }) ? .failure(.sensitive) : .success(resolved)
+        return inside.contains(where: { hides(String($0)) }) ? .failure(.sensitive) : .success(resolved)
     }
 
     func relative(_ path: String) -> String {
@@ -200,5 +203,26 @@ struct ProjectFiles: Sendable {
     /// (`SensitiveNames`, shared with artifacts, the review and attachments).
     static func isSensitive(_ name: String) -> Bool {
         SensitiveNames.isSensitive(component: name)
+    }
+
+    /// Words a doctor run never opens a name holding (case- and width-insensitive): the agents'
+    /// credential and token files are named so (spec §15.2).
+    static let doctorHiddenWords = ["auth", "credential", "token", "secret"]
+    /// Folders of agent config a doctor run reads only through redacted readers (S15).
+    static let doctorHiddenNames: Set<String> = [".codex"]
+
+    /// The same project with agent config and credential-like names hidden as well.
+    var hidingAgentConfig: ProjectFiles {
+        var copy = self
+        copy.hidesAgentConfig = true
+        return copy
+    }
+
+    /// Whether one path component is refused and left out of listings and searches.
+    func hides(_ name: String) -> Bool {
+        guard !Self.isSensitive(name) else { return true }
+        guard hidesAgentConfig else { return false }
+        let folded = name.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+        return Self.doctorHiddenNames.contains(folded) || Self.doctorHiddenWords.contains(where: folded.contains)
     }
 }

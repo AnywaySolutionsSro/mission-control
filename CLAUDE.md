@@ -37,4 +37,5 @@ The repository keeps two sets of Markdown documentation. They must always descri
 - **Security first:**
   - Tests never touch real user data, `~/.claude`, `~/.codex`, or the `-L mission-control` tmux server.
   - Nothing ever modifies the user's global agent configs.
+  - Exception, for building the Supervisor doctor's config-change card (task S18) only: the shipped app may edit `~/.claude/settings.json` or `~/.codex/config.toml` after the user clicks the card. The card shows the exact change first and keeps a backup. Development, tests and agents still never touch these files.
 - **Commits:** local only. Commits are `<type>: <description>`. Nothing is pushed without the owner's go-ahead.

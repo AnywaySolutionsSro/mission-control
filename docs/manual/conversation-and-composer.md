@@ -85,12 +85,14 @@ Attachments need the connection. Offline: "Not connected. Send again when the St
 
 Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
 
-- **Files** of the session's folder come first, from the agent's own file search. They follow what you type after `@`. While the search runs, the list says **Searching files…**.
-- **Agents** (Claude) or **skills** (Codex) follow the files. They show at once, without waiting for the Studio.
+- **Agents** (Claude) or **skills** (Codex) show at once, without waiting for the Studio.
+- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
 
-↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`, with a space after it. You can also click a row. Escape closes the list; it opens again when you type. While nothing is listed yet, Tab does nothing and Return sends what you typed.
+The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
 
-What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. Mentions in the composer are tinted. When you send, the message names them for the agent too. If you delete a mention's text, it is no longer named.
+Escape closes the list; it opens again when you change the text. The list also closes when you send, when you click outside the composer, and when the composer is turned off. While nothing is listed yet, Tab does nothing and Return sends what you typed. Holding Tab or Return acts once.
+
+What goes in is exactly what the row shows: `@path` for a file or folder, `@name` for an agent, `$name` for a Codex skill. An `@` later in a path (`@node_modules/@scope/pkg`) is part of it. Mentions in the composer are tinted. When you send, the message names them for the agent too, as long as each one's text is still there as you inserted it: it may be followed by a space, a line break, or `,` `;` `:` `!` `?` `)` `]` `}` quotes or a full stop that ends the sentence. If you delete or change a mention's text (for example `@a.swift.bak`), it is no longer named, but the text still goes as you typed it.
 
 A file name with hidden characters (for example a right-to-left mark) shows them as `\u{…}` and says **Hidden characters**. It can't be mentioned. Files outside the session's folder are never listed.
 

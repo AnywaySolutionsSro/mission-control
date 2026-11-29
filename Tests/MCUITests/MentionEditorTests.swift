@@ -72,6 +72,69 @@ struct MentionEditorTests {
         #expect(coordinator.textView.selectedRange() == NSRange(location: 0, length: 0))
     }
 
+    /// Accepting is one undoable change: ⌘Z gives back the `@word` as typed.
+    @Test func undoGivesBackTheTypedWord() throws {
+        let reports = Reports()
+        let coordinator = coordinator("see @pla now", reports: reports)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = coordinator.textView
+        let undo = try #require(coordinator.textView.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        let edit = ComposerCaret.Edit(before: "see @pla now", location: 4, length: 4, replacement: "@planner")
+        coordinator.place("see @planner now", caret: ComposerCaret(text: "see @planner now", offset: 13, edit: edit))
+        undo.endUndoGrouping()
+        #expect(coordinator.textView.string == "see @planner now")
+        #expect(coordinator.textView.selectedRange() == NSRange(location: 13, length: 0))
+        #expect(reports.carets.isEmpty)
+        undo.undo()
+        #expect(coordinator.textView.string == "see @pla now")
+        window.contentView = nil
+    }
+
+    /// The view no longer shows the text the edit was made from: it shows the model's text.
+    @Test func aStaleEditFallsBackToTheText() {
+        let reports = Reports()
+        let coordinator = coordinator("see @plaX", reports: reports)
+        coordinator.textView.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        let edit = ComposerCaret.Edit(before: "see @pla", location: 4, length: 4, replacement: "@planner ")
+        coordinator.place("see @planner ", caret: ComposerCaret(text: "see @planner ", offset: 13, edit: edit))
+        #expect(!coordinator.textView.hasMarkedText())
+        #expect(coordinator.textView.string == "see @planner ")
+        #expect(coordinator.textView.selectedRange() == NSRange(location: 13, length: 0))
+        coordinator.place("abc", caret: nil)
+        #expect(coordinator.textView.selectedRange() == NSRange(location: 3, length: 0))
+        coordinator.place("abc", caret: ComposerCaret(text: "abc", offset: 1))
+        #expect(coordinator.textView.selectedRange() == NSRange(location: 1, length: 0))
+    }
+
+    /// A forward delete leaves the caret where it is, and still re-reads the `@word`.
+    @Test func aForwardDeleteReportsTheCaret() {
+        let reports = Reports()
+        let coordinator = coordinator("@plaX", reports: reports)
+        coordinator.textView.setSelectedRange(NSRange(location: 4, length: 0))
+        reports.carets = []
+        coordinator.textView.deleteForward(nil)
+        #expect(reports.text == "@pla")
+        #expect(reports.carets.last == 4)
+    }
+
+    /// A held Tab accepts once: its repeats never reach the composer (or move focus).
+    @Test func aHeldTabActsOnce() {
+        var commands: [EditorCommand] = []
+        let editor = ComposerEditor(
+            text: .constant(""), isFocused: .constant(false), onSubmit: {},
+            onCommand: { commands.append($0); return true })
+        let coordinator = ComposerEditorCoordinator(parent: editor)
+        coordinator.textView.keyIsRepeat = true
+        #expect(coordinator.perform(#selector(NSResponder.insertTab(_:)), shift: false))
+        #expect(coordinator.perform(#selector(NSResponder.insertNewline(_:)), shift: false))
+        #expect(commands.isEmpty)
+        coordinator.textView.keyIsRepeat = false
+        #expect(coordinator.perform(#selector(NSResponder.insertTab(_:)), shift: false))
+        #expect(commands == [.next])
+    }
+
     @Test func chipsAreTintedAndCleared() throws {
         let reports = Reports()
         let coordinator = coordinator("see @planner now", reports: reports)

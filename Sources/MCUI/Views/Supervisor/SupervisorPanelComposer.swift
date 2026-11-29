@@ -43,6 +43,9 @@ struct SupervisorPanelComposer: View {
         if model.supervisorPanelBudget?.allowsWork == false {
             return "The supervisor is stopped for this month."
         }
+        if model.supervisorPanel.isDoctor {
+            return "Ask the doctor about your agents' setup…"
+        }
         return model.panelTarget == nil ? "Ask the supervisor…" : "Ask about what you're looking at…"
     }
 

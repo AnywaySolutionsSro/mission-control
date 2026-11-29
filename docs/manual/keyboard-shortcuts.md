@@ -15,6 +15,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘4 | Dashboard |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
+| ⇧⌘J | Turn the supervisor's Doctor mode on or off (opens the panel) |
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
