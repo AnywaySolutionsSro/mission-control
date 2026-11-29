@@ -71,8 +71,14 @@ final class FakeLauncher: ProcessLauncher {
     var terminations: Int { state.withLock { $0.terminations } }
 
     func launch(executable: URL, arguments: [String]) throws -> LaunchedProcess {
-        state.withLock { $0.launches.append(Launch(executable: executable, arguments: arguments)) }
+        let count = state.withLock { state in
+            state.launches.append(Launch(executable: executable, arguments: arguments))
+            return state.launches.count
+        }
         if fails { throw FakeError() }
+        // Every launch hands out the same descriptors, and the channel closes them: a second
+        // channel would close them again, and by then they may be another test's.
+        #expect(count == 1, "one channel per FakeLauncher")
         let (out, err, holds) = (remoteOut, remoteErr, holdsStderr)
         return LaunchedProcess(readFD: local[0], writeFD: local[1], errorFD: local[2], terminate: { [self] in
             state.withLock { $0.terminations += 1 }

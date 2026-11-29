@@ -6,13 +6,11 @@ Date: 2026-11-29. Status: design, not built. Plan:
 Builds on, and does not change:
 
 - `docs/superpowers/specs/2026-11-29-supervisor-tools-v2-design.md` ("v2"): the tool catalogue
-  (S0–S13), the environment doctor (S14 onward), automatic housekeeping (H1–H6) and the
-  initiative feed (G-tasks). v2's rulings are cited as R1–R34.
+  (S0–S13), the environment doctor (§15, S14–S18), automatic housekeeping (§16, H1–H6) and the
+  initiative feed (§17, G1–G8, plan `2026-11-29-supervisor-initiative.md`). v2's rulings are
+  cited by their R numbers.
 - `docs/superpowers/specs/2026-11-29-structured-sessions-design.md` ("structured"): the session
   engine (tasks F, B, C, X, U, I, N, D, Z).
-
-The doctor and feed parts of v2 are being written while this document is. Their task ids
-(S14+, G…) are cited as that spec names them today; task A1 reconciles them before any code.
 
 Rulings of this document are AR1–AR24 (§12). In the text, "the Supervisor" is the product and
 "the brain" is whatever model process answers for it.
@@ -62,7 +60,7 @@ how much attention it costs.
 | 6 | **Ship:** push, draft PR, CI state, release, local first | `propose_git_action` (S6), `pull_request` (S4) | `ship_readiness` (host facts), a ship step; release work is delegated to a session | 3 |
 | 7 | **Memory:** notes, decisions, preferences, per project and global | 20 notes per project (S7, S8) | kinds, a global scope, dates, staleness, retire proposals, a memory view (§9) | 1 |
 | 8 | **Briefings:** daily and weekly | a scheduled-summary hook nothing calls | a daily and a weekly briefing as one feed item each (§8.5) | 3 |
-| 9 | **Triage problems** | the doctor (S14+) | the doctor as a mode of the same conversation, on either brain | 2 |
+| 9 | **Triage problems** | the doctor (S14–S18) | the doctor as a mode of the same conversation, on either brain | 2 |
 | 10 | **Research** | nothing (web tools rejected, R11) | a research workflow: a plan-mode session does it and leaves a report artifact the Supervisor reads (`read_artifact`, S4) | 1 |
 | 11 | **Steer with less clicking** | every action is a click | standing grants (§7): bounded, timed, revocable, audited | 4 |
 
@@ -484,7 +482,7 @@ Return); revoke everything 1.
 
 1. The Supervisor never takes focus, opens a sheet, plays a sound or bounces the Dock.
 2. What it starts by itself (wakes, briefings, "step ready") appears only as an item in the
-   initiative feed (G-tasks), under that feed's rules: ignorable, `x` dismisses, nothing
+   initiative feed (v2 §17, G5–G7), under that feed's rules: ignorable, `x` dismisses, nothing
    repeats once dismissed. This design adds three item kinds: `stepReady`, `reviewReady`,
    `briefing`.
 3. A card in a thread never has default focus and is never bound to Return unless the user
@@ -699,3 +697,12 @@ Each: what, why, cost if wrong.
 3. **The brain's model and effort** (AR9), and the window thresholds (50% / 70%).
 4. **User hooks in the brain** (AR12): load them (default) or not.
 5. **Briefing times**, and whether briefings exist at all.
+
+## 16. The owner's decisions (2026-11-29)
+
+These settle §15 and override any part of this spec that conflicts with them.
+
+1. **Brain: API key only.** The Supervisor keeps running on its own metered key, capped at $200 (warn at 160, stop at 190). The subscription session brain (`SessionBrain`, its launch line, and the window-share budget) is **out of scope**: tasks A0, A9 and A10 are dropped, and A11 shrinks to budget routing, Settings and streaming on the API brain. `OctopodMCPServer` (A8) is built only if another feature needs it. Otherwise it is dropped too. Every assistant capability must work within the API caps, so prefer Haiku where it is enough and use prompt caching.
+2. **Grants: yes,** within the limits of §7: created only by the owner, nothing granted by default, revocable, time-boxed, visible and audited, and never covering approval of a session's tool use. This amends binding rule 6 for owner-created grants only, so A16 is unblocked. The `CLAUDE.md` wording is the owner's to update.
+3. **No user hooks in the brain.** This is moot with the API brain, and it stays the rule if a session brain is ever added.
+4. **Briefings: daily at about 08:00 and weekly on Monday morning,** each as one quiet feed card that can be dismissed with one key. Both can be turned off in Settings.

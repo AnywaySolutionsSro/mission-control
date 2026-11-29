@@ -13,8 +13,8 @@ struct ProtocolCompatTests {
         #expect(try LineCodec.decode(T.self, from: data.dropLast()) == value)
     }
 
-    @Test func theCurrentVersionIsTwo() {
-        #expect(ProtocolVersion.current == 2)
+    @Test func theCurrentVersionIsThree() {
+        #expect(ProtocolVersion.current == 3)
     }
 
     /// Version 2: an older client cannot read `decidedBy: phone`, so it is told to update.
@@ -32,8 +32,8 @@ struct ProtocolCompatTests {
 
     @Test func helloCarriesTheProtocolVersion() throws {
         let data = try LineCodec.encode(ClientMessage.hello(cursor: 7))
-        #expect(String(decoding: data, as: UTF8.self).contains(#""protocolVersion":2"#))
-        try roundTrip(ClientMessage.hello(cursor: nil, protocolVersion: 3))
+        #expect(String(decoding: data, as: UTF8.self).contains(#""protocolVersion":3"#))
+        try roundTrip(ClientMessage.hello(cursor: nil, protocolVersion: 4))
     }
 
     @Test func aHelloWithoutAVersionStillDecodes() throws {
@@ -56,7 +56,7 @@ struct ProtocolCompatTests {
 
     @Test func aSnapshotWithoutTheNewFieldsDecodesWithDefaults() throws {
         let event = try decode(HostEvent.self, #"{"snapshot":{"sessions":[],"pending":[]}}"#)
-        #expect(event == .snapshot(sessions: [], pending: [], resolved: [], protocolVersion: 2))
+        #expect(event == .snapshot(sessions: [], pending: [], resolved: [], protocolVersion: 3))
     }
 
     @Test func everyKnownEventRoundTrips() throws {
