@@ -41,7 +41,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
 
     @Test func theLogRequestIsExact() {
         let request = SupervisorGit.logRequest(ref: "main", since: "v1", path: "Sources/A.swift", limit: 20, skip: 0)
-        #expect(request.arguments == ["log"] + SupervisorGitRequest.blobGuards + [
+        #expect(request.arguments == SupervisorGitRequest.Subcommand.log.command + SupervisorGitRequest.blobGuards + [
             "--no-color", "--max-count=20", "--format=%h%x1f%as%x1f%an%x1f%s", "--end-of-options", "v1..main", "--", "Sources/A.swift",
         ])
         let skipped = SupervisorGit.logRequest(ref: "HEAD", since: nil, path: nil, limit: 50, skip: 1_000)
@@ -63,8 +63,8 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
             == Request(subcommand: .diff, options: [.noColor, .numstat], revisions: ["main", "HEAD"]))
         #expect(SupervisorGit.diffRequest(from: Self.shaA, path: "a.txt")
             == Request(subcommand: .diff, options: [.noColor], revisions: [Self.shaA, "HEAD"], paths: ["a.txt"]))
-        #expect(SupervisorGit.aheadRequest(base: "main")
-            == Request(subcommand: .log, options: [.noColor, .maxCount(500), .format("%H%x1f%P")], revisions: ["main..HEAD"]))
+        #expect(SupervisorGit.mergeBaseRequest(base: "main") == Request(subcommand: .mergeBase, revisions: ["main", "HEAD"]))
+        #expect(SupervisorGit.mergeBaseRequest(base: "main").arguments == ["merge-base", "--end-of-options", "main", "HEAD"])
         #expect(SupervisorGit.branchesRequest == Request(
             subcommand: .forEachRef,
             options: [.format("%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:short)%1f%(committerdate:unix)%1f%(subject)")],
@@ -72,7 +72,7 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
         #expect(SupervisorGit.worktreesRequest == Request(
             subcommand: .forEachRef, options: [.format("%(refname:short)%1f%(objectname:short)%1f%(worktreepath)")],
             revisions: ["refs/heads"]))
-        for request in [SupervisorGit.diffRequest(from: "main", path: "a.txt"), SupervisorGit.aheadRequest(base: "main"),
+        for request in [SupervisorGit.diffRequest(from: "main", path: "a.txt"), SupervisorGit.mergeBaseRequest(base: "main"),
                         SupervisorGit.branchesRequest, SupervisorGit.worktreesRequest] {
             #expect(request.arguments != nil)
         }
@@ -299,44 +299,32 @@ final class RecordingSupervisorGit: SupervisorGitReading, Sendable {
 
     // MARK: - Diff
 
-    /// A facade that answers the "ahead" log with `ahead` and every diff with `diff`.
-    static func diffing(ahead: String, diff: String) -> (git: SupervisorGit, facade: RecordingSupervisorGit) {
-        make { $0.subcommand == .log ? .success(ahead) : .success(diff) }
+    /// A facade that answers `merge-base` with `fork` and every diff with `diff`.
+    static func diffing(fork: String, diff: String) -> (git: SupervisorGit, facade: RecordingSupervisorGit) {
+        make { $0.subcommand == .mergeBase ? .success(fork) : .success(diff) }
     }
 
     @Test func aBranchIsComparedWithThePointWhereItLeftItsBase() async throws {
-        let unit = Self.unit
-        let ahead = "\(Self.shaC)\(unit)\(Self.shaB)\n\(Self.shaB)\(unit)\(Self.shaA)\n"
-        let (git, facade) = Self.diffing(ahead: ahead, diff: "2\t1\ta.txt\n")
+        let (git, facade) = Self.diffing(fork: Self.shaA + "\n", diff: "2\t1\ta.txt\n")
         let text = try (await git.diff(base: "main", path: nil)).get()
         #expect(text == "changes on HEAD since it left main (at aaaaaaaaaaaa)\na.txt | +2 -1\n1 file changed")
-        #expect(facade.requests == [SupervisorGit.aheadRequest(base: "main"), SupervisorGit.diffRequest(from: Self.shaA, path: nil)])
-        let (one, oneFacade) = Self.diffing(ahead: ahead, diff: Self.patch("a.txt"))
+        #expect(facade.requests == [SupervisorGit.mergeBaseRequest(base: "main"), SupervisorGit.diffRequest(from: Self.shaA, path: nil)])
+        let (one, oneFacade) = Self.diffing(fork: Self.shaA, diff: Self.patch("a.txt"))
         #expect(try (await one.diff(base: "main", path: "a.txt")).get()
             == "changes on HEAD since it left main (at aaaaaaaaaaaa)\n" + Self.patch("a.txt"))
         #expect(oneFacade.requests.last == SupervisorGit.diffRequest(from: Self.shaA, path: "a.txt"))
+        let (same, _) = Self.diffing(fork: String(repeating: "0", count: 64), diff: "")
+        #expect(try (await same.diff(base: "main", path: nil)).get().hasSuffix("(at 000000000000)\n(no files changed)"))
     }
 
-    @Test func aBranchWithNothingOfItsOwnShowsNoDiff() async throws {
-        let (git, facade) = Self.diffing(ahead: "\n", diff: "9\t9\tnever.txt\n")
-        #expect(try (await git.diff(base: "main", path: nil)).get() == "(no changes: HEAD has no commit that main lacks)")
-        #expect(facade.requests.count == 1)
-    }
-
-    @Test func historiesThatMeetMoreThanOnceAreComparedDirectlyAndSaySo() async throws {
-        let unit = Self.unit
-        let merged = "\(Self.shaC)\(unit)\(Self.shaB) \(Self.shaA)\n"                       // two points
-        let rootless = "\(Self.shaC)\(unit)\n"                                              // none
-        let odd = "\(Self.shaC)\(unit)not-a-commit-id\n"                                    // not an object id
-        let long = (0..<SupervisorGit.maxBaseCommits).map { _ in "\(Self.shaC)\(unit)\(Self.shaA)" }.joined(separator: "\n")
-        for ahead in [merged, rootless, odd, long] {
-            let (git, facade) = Self.diffing(ahead: ahead, diff: "1\t0\ta.txt\n")
-            let text = try (await git.diff(base: "main", path: nil)).get()
-            #expect(text == SupervisorGit.directNote("main") + "\na.txt | +1 -0\n1 file changed")
-            #expect(facade.requests.last == SupervisorGit.diffRequest(from: "main", path: nil))
+    @Test func aMergeBaseThatIsNoObjectIdNeverReachesTheDiff() async {
+        let odd = ["", "\n", "main", "--output=x", Self.shaA.uppercased(), Self.shaA + " " + Self.shaB, Self.shaA + "\n" + Self.shaB,
+                   String(Self.shaA.dropLast()), String(repeating: "\u{ff11}", count: 40), Self.shaA + "x"]
+        for fork in odd {
+            let (git, facade) = Self.diffing(fork: fork, diff: "9\t9\tnever.txt\n")
+            #expect(await git.diff(base: "main", path: nil) == .failure(.unavailable(SupervisorGit.unreadable)), "\(fork.debugDescription)")
+            #expect(facade.requests == [SupervisorGit.mergeBaseRequest(base: "main")])
         }
-        let (git, _) = Self.diffing(ahead: merged, diff: "")
-        #expect(try (await git.diff(base: "main", path: nil)).get() == SupervisorGit.directNote("main") + "\n(no files changed)")
     }
 
     // MARK: - Branches and worktrees

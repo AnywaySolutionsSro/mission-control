@@ -312,23 +312,19 @@ The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No M
 | `git_branches` | ideas, chat | subprocess | none | Local branches, newest commit first: name, upstream with ahead and behind, date, subject. At most 60 |
 | `git_worktrees` | chat | subprocess | none | Worktrees with a branch checked out: path (the home folder as `~`), branch, head, and the session whose id is the folder's name. At most 40. The session is matched by the folder's name alone, and the path is what the repository's own records say |
 
-The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `maxSkip`, `maxStatFiles`, `maxListBytes`, `maxPatchBytes`, `maxMessageBytes`, `maxBranches`, `maxWorktrees`, `maxBaseCommits`). An output that was cut ends in "(cut)".
+The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `maxSkip`, `maxStatFiles`, `maxListBytes`, `maxPatchBytes`, `maxMessageBytes`, `maxBranches`, `maxWorktrees`). An output that was cut ends in "(cut)".
 
-**Requests.** These are the only ones made (`logRequest`, `showRequest`, `aheadRequest`, `diffRequest`, `branchesRequest`, `worktreesRequest`); the facade adds its own guards.
+**Requests.** These are the only ones made (`logRequest`, `showRequest`, `mergeBaseRequest`, `diffRequest`, `branchesRequest`, `worktreesRequest`); the facade adds its own guards.
 
 - `git_log`: `log --no-color --max-count=<limit + skip> --format=%h%x1f%as%x1f%an%x1f%s --end-of-options <ref | since..ref> -- [path]`. The facade has no `--skip`, so the skipped commits are read and dropped.
 - `git_show`: `show --no-color --numstat --format=%H%x1f%aI%x1f%an%x1f%B%x1e --end-of-options <commit> --`, or with a path `show --no-color --format=%h --end-of-options <commit> -- <path>`.
-- `git_diff`: first `log --no-color --max-count=500 --format=%H%x1f%P --end-of-options <base>..HEAD --`, then `diff-tree -r --no-color --numstat --end-of-options <from> HEAD --`, or with a path `diff-tree -r -p --no-color --end-of-options <from> HEAD -- <path>`.
+- `git_diff`: first `merge-base --end-of-options <base> HEAD`, then `diff-tree -r --no-color --numstat --end-of-options <merge base> HEAD --`, or with a path `diff-tree -r -p --no-color --end-of-options <merge base> HEAD -- <path>`.
 - `git_branches`: `for-each-ref --format=%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:short)%1f%(committerdate:unix)%1f%(subject) --end-of-options refs/heads`. The facade has no `--sort` or `--count`, so the lines are sorted and capped here.
 - `git_worktrees`: `for-each-ref --format=%(refname:short)%1f%(objectname:short)%1f%(worktreepath) --end-of-options refs/heads`. There is no `worktree list` in the facade, so a worktree on a detached HEAD is not listed.
 
-**Where a diff starts.** The facade has no `merge-base`. `git_diff` reads the commits `HEAD` has and `base` lacks, with their parents (`aheadRequest`, at most 500):
+**Where a diff starts.** `git_diff` asks the facade's `merge-base` for the commit where `HEAD` left `base`, and diffs from it, so changes made only on `base` are not part of the answer. The output starts with "changes on HEAD since it left <base> (at <id>)". The answer of `merge-base` must be one full lowercase object id (`objectId`); anything else is "refused: git printed something that could not be read", and no diff runs. Histories with no common commit are refused by the facade.
 
-- no such commit: the answer is "(no changes: HEAD has no commit that <base> lacks)" and no diff runs;
-- exactly one commit outside that list is a parent of a commit in it (`forkPoint`): that commit is the merge base, and the diff runs from it. The output starts with "changes on HEAD since it left <base> (at <id>)";
-- several, none, 500 commits or more, or a parent that is not an object id: the diff runs from `base` itself, and the output starts with `directNote`: "compared with <base> itself: changes made only on <base> show reversed".
-
-**Revisions.** `GitRef.parse` (`GitRef.swift`) is the only form a revision takes: 1–200 bytes of `A-Z a-z 0-9 . _ / -`, optionally followed by `~` and one to three digits. It does not start with `-`, `.` or `/`, holds no `..` or `//`, and does not end in `/` or `.lock`. So it is never an option, a range, `@{…}`, `^@`, `^!`, `:path` or `rev:path`. The two ranges (`since..ref`, `base..HEAD`) are built by the host from parsed names. A value that fails is refused as "refused: not a branch, tag or commit name" before any git starts.
+**Revisions.** `GitRef.parse` (`GitRef.swift`) is the only form a revision takes: 1–200 bytes of `A-Z a-z 0-9 . _ / -`, optionally followed by `~` and one to three digits. It does not start with `-`, `.` or `/`, holds no `..` or `//`, and does not end in `/` or `.lock`. So it is never an option, a range, `@{…}`, `^@`, `^!`, `:path` or `rev:path`. The one range (`since..ref`) is built by the host from two parsed names. A value that fails is refused as "refused: not a branch, tag or commit name" before any git starts.
 
 **Paths.** `SupervisorGit.checked(path:)`: the path passes `ReviewFileReader.isValid`, is one line of at most 1 KiB, does not start with `-` or `:` (pathspec magic) and holds no `*`, `?`, `[` or `\`, so git takes it literally. Otherwise "refused: not a path of one file in the project". A path `ReviewFileReader.isSensitive` names is refused at any revision ("refused: the path may hold secrets").
 
@@ -341,9 +337,11 @@ The limits are constants of `SupervisorGit` (`maxCommits`, `defaultCommits`, `ma
 
 **Cleaning.** Every field goes through `SupervisorText.line` and every message and patch through `SupervisorText.clean`, so no control, bidi or zero-width scalar is returned. Lines are split at LF bytes, never at Characters (CR LF is one Character). A file name git quoted stays quoted in a file list.
 
+**Size.** The facade refuses an answer of git over its own cap (`HardenedSupervisorGit.tooLarge`), so nothing larger is ever held or scanned here.
+
 **Cost in processes.** One call spends one of the run's 24 `subprocesses`. It starts more than one git: the facade's own checks and resolutions for each request, and two requests for `git_diff`.
 
-Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTests`, and `SupervisorGitRepositoryTests`, which runs the tools' reads in real temporary repositories: a moved base, a secret file, a folder path, a tag of a blob, uncommitted, staged and untracked work with `status.showUntrackedFiles=no`, and the hostile repositories of `SupervisorGitHostileRepoTests` (each program-running config, an included config, every plant at once with `diff.srcPrefix`, a hostile submodule).
+Tests: `GitRefTests`, `SupervisorGitTests` (a recording facade), `GitReadToolTests`, and `SupervisorGitRepositoryTests`, which runs the tools' reads in real temporary repositories: a moved base, a secret file, a folder path, a tag of a blob, a folder that is no repository, uncommitted, staged and untracked work with `status.showUntrackedFiles=no`, and the hostile repositories of `SupervisorGitHostileRepoTests` (each program-running config, an included config, every plant at once with `diff.srcPrefix`, a hostile submodule).
 
 ### Project navigation tools
 

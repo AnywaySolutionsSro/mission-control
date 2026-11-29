@@ -124,29 +124,13 @@ extension SupervisorGit {
 
     // MARK: - A branch against its base
 
-    static func directNote(_ base: String) -> String {
-        "compared with \(base) itself: changes made only on \(base) show reversed"
-    }
-
-    /// Each commit of `%H%x1f%P` with its parents.
-    static func commits(_ raw: String) -> [(id: Substring, parents: [Substring])] {
-        lines(raw).compactMap { entry in
-            fields(entry, 2).map { ($0[0], $0[1].split(separator: " ")) }
-        }
-    }
-
-    /// The one commit outside `ahead` that a commit of `ahead` has as a parent: where HEAD
-    /// left its base. It is the merge base when it is the only such commit. Nil when there
-    /// are several or none, when the list was cut at `maxBaseCommits`, or when git printed
-    /// something that is not an object id.
-    static func forkPoint(_ ahead: [(id: Substring, parents: [Substring])]) -> String? {
-        guard ahead.count < maxBaseCommits else { return nil }
-        let own = Set(ahead.map(\.id))
-        let outside = Set(ahead.flatMap(\.parents)).subtracting(own)
-        guard outside.count == 1, let point = outside.first, [40, 64].contains(point.utf8.count),
-              point.utf8.allSatisfy({ UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 || UInt8(ascii: "a")...UInt8(ascii: "f") ~= $0 })
+    /// The one full object id git printed (lowercase hex, 40 or 64 digits); nil for anything else.
+    static func objectId(_ raw: String) -> String? {
+        let id = raw.trimmingCharacters(in: .newlines)
+        guard [40, 64].contains(id.utf8.count),
+              id.utf8.allSatisfy({ UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 || UInt8(ascii: "a")...UInt8(ascii: "f") ~= $0 })
         else { return nil }
-        return String(point)
+        return id
     }
 
     // MARK: - Branches and worktrees

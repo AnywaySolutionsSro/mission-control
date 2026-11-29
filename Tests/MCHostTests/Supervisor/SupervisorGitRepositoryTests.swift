@@ -116,7 +116,9 @@ import Testing
         let patch = try (await repo.git.diff(base: "main", path: "a.txt")).get()
         #expect(patch.contains("\n+feat line\n") && !patch.contains("UNCOMMITTED-MARK"))
         #expect(await repo.git.diff(base: "main", path: ".env") == .failure(.sensitivePath))
-        #expect(try (await repo.git.diff(base: "feat", path: nil)).get() == "(no changes: HEAD has no commit that feat lacks)")
+        let head = try await repo.sha("feat")
+        #expect(try (await repo.git.diff(base: "feat", path: nil)).get()
+            == "changes on HEAD since it left feat (at \(head.prefix(12)))\n(no files changed)")
         #expect(await repo.git.diff(base: "no-such-branch", path: nil) == .failure(.unavailable(SupervisorGitRequest.failed.reason)))
     }
 
@@ -208,11 +210,7 @@ import Testing
         let git = SupervisorGit(git: HardenedSupervisorGit(runner: SystemProcessRunner()), root: plain.root)
         for result in [await git.branches(), await git.worktrees(home: ""), await git.show(commit: "HEAD", path: nil),
                        await git.log(ref: nil, since: nil, path: nil, limit: nil, skip: nil), await git.diff(base: "main", path: nil)] {
-            guard case .failure(.unavailable(let reason)) = result else {
-                Issue.record("read a folder that is no repository: \(result)")
-                continue
-            }
-            #expect(reason.hasPrefix("refused: ") && !reason.contains("fatal"))
+            #expect(result == .failure(.unavailable(HardenedSupervisorGit.notOwn.reason)))
         }
     }
 

@@ -24,8 +24,6 @@ struct SupervisorGit: Sendable {
     static let maxMessageBytes = 4 << 10
     static let maxBranches = 60
     static let maxWorktrees = 40
-    /// Commits of `base..HEAD` read to find where HEAD left its base.
-    static let maxBaseCommits = 500
 
     static let unreadable = "refused: git printed something that could not be read"
     static let notOneFile = "refused: that path is not one file changed there"
@@ -84,21 +82,19 @@ struct SupervisorGit: Sendable {
     }
 
     /// What `HEAD` changed since it left `base`: file names and line counts, or with `path`
-    /// the patch of that one file. The comparison starts at the one commit where HEAD's own
-    /// commits leave `base`'s history; when there is no single such commit, `base` itself is
-    /// compared and the output says so. Uncommitted work is never read: no base, no diff.
+    /// the patch of that one file. The comparison starts at the merge base of `base` and
+    /// `HEAD`, which the facade's `merge-base` gives. Uncommitted work is never read: no
+    /// base, no diff.
     func diff(base: String?, path: String?) async -> Result<String, Failure> {
         await attempt { () async throws(Failure) -> String in
             guard let given = base else { throw .uncommitted }
             let base = try Self.checked(ref: given)
             let path = try Self.checked(path: path)
-            let ahead = Self.commits(try await read(Self.aheadRequest(base: base)))
-            guard !ahead.isEmpty else { return "(no changes: HEAD has no commit that \(base) lacks)" }
-            let fork = Self.forkPoint(ahead)
-            let raw = try await read(Self.diffRequest(from: fork ?? base, path: path))
-            let note = fork.map { "changes on HEAD since it left \(base) (at \($0.prefix(12)))" } ?? Self.directNote(base)
-            guard let path else { return note + "\n" + Self.cut(Self.statLines(raw).joined(separator: "\n"), maxBytes: Self.maxListBytes) }
-            return note + "\n" + (try Self.patch(raw, of: path))
+            guard let fork = Self.objectId(try await read(Self.mergeBaseRequest(base: base))) else { throw .unavailable(Self.unreadable) }
+            let raw = try await read(Self.diffRequest(from: fork, path: path))
+            let note = "changes on HEAD since it left \(base) (at \(fork.prefix(12)))\n"
+            guard let path else { return note + Self.cut(Self.statLines(raw).joined(separator: "\n"), maxBytes: Self.maxListBytes) }
+            return note + (try Self.patch(raw, of: path))
         }
     }
 
@@ -141,10 +137,9 @@ struct SupervisorGit: Sendable {
         return SupervisorGitRequest(subcommand: .show, options: [.noColor, .format("%h")], revisions: [commit], paths: [path])
     }
 
-    /// The commits HEAD has and `base` lacks, each with its parents.
-    static func aheadRequest(base: String) -> SupervisorGitRequest {
-        SupervisorGitRequest(
-            subcommand: .log, options: [.noColor, .maxCount(maxBaseCommits), .format("%H%x1f%P")], revisions: ["\(base)..HEAD"])
+    /// The commit where `HEAD` left `base`.
+    static func mergeBaseRequest(base: String) -> SupervisorGitRequest {
+        SupervisorGitRequest(subcommand: .mergeBase, revisions: [base, "HEAD"])
     }
 
     static func diffRequest(from: String, path: String?) -> SupervisorGitRequest {
