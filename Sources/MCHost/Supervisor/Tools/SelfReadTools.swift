@@ -44,16 +44,16 @@ enum SelfReadTools {
     static let all: [SupervisorTool] = [
         tool(
             readDecision,
-            "Read one approval request in full: status, who decided, tool, session, headline, why the rules ask and "
-                + "the command. A request that touches secrets is shown without its command.",
-            ["id": SupervisorTool.string("A request id from list_decisions")], required: ["id"]
+            "One approval request in full: status, who decided, tool, session, headline, why the rules ask, and the "
+                + "command (left out when it touches secrets).",
+            ["id": SupervisorTool.string("From list_decisions")], required: ["id"]
         ) { input, context in
             guard let record = decision(input, context) else { return .failure(unknownDecision) }
             return .success(describe(decision: record, sessions: context.sessions))
         },
         tool(
-            listIdeas, "List every idea of this project, newest first: id, kind, status, title, the start of its "
-                + "rationale and why the user dismissed it.",
+            listIdeas, "Every idea of this project, newest first: id, kind, status, title, the start of its "
+                + "rationale, why the user dismissed it.",
             ["status": statusSchema], needsProject: true
         ) { input, context in
             switch status(input) {
@@ -64,8 +64,8 @@ enum SelfReadTools {
             }
         },
         tool(
-            readSummary, "Read the latest summary of a listed project, with when it was made and the commit it saw.",
-            ["project": SupervisorTool.string("A project name from list_projects")], required: ["project"]
+            readSummary, "The latest summary of a listed project, when it was made and the commit it saw.",
+            ["project": SupervisorTool.string("From list_projects")], required: ["project"]
         ) { input, context in
             let name = input["project"]?.stringValue ?? ""
             guard (1...maxInputBytes).contains(name.utf8.count) else { return .failure(ToolRefusal(ProjectLookup.unknownReason)) }

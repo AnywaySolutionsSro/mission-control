@@ -27,11 +27,10 @@ enum GitProposalTools {
         SupervisorTool(
             name: proposeGitAction,
             description: "Propose pushing the branch, opening a draft pull request or removing an ended session's kept "
-                + "worktree, only when the user asks. Without sessionId it is the project's own checkout. The user "
-                + "reviews the exact command and confirms; nothing runs until then.",
+                + "worktree; without sessionId, for the project's own checkout. The user confirms the exact command.",
             inputSchema: SupervisorTool.schema(
                 ["action": .object(["type": .string("string"), "enum": .array(GitAction.allCases.map { .string($0.rawValue) })]),
-                 "sessionId": SupervisorTool.string("A session id from list_sessions, or a kept worktree's session")],
+                 "sessionId": SupervisorTool.string("From list_sessions, or a kept worktree's session")],
                 required: ["action"]),
             kinds: [.chat], needsProject: true, cost: .subprocess, handler: .propose(propose(_:_:)))
     ]

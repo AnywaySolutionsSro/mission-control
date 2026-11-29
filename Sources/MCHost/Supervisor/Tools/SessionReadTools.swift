@@ -57,7 +57,7 @@ enum SessionReadTools {
         name: "sessions", tools: all,
         guidance: "Use \(sessionState) and \(sessionActivity) to see what a session is doing now.")
 
-    private static let sessionId = SupervisorTool.string("A session id from list_sessions")
+    private static let sessionId = SupervisorTool.sessionIdField
 
     static let all: [SupervisorTool] = [
         tool(

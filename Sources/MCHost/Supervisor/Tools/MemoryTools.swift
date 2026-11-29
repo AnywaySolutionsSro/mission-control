@@ -23,8 +23,7 @@ enum MemoryTools {
         SupervisorTool(
             name: proposeNote,
             description: "Propose a note for the user to save: a fact, preference or decision (with its reason), for this "
-                + "project or global. Never state a tool can read (commits, session ids, branch status). Nothing is saved "
-                + "until the user clicks.",
+                + "project or global. Never something a tool can read (commits, session ids, branch status).",
             inputSchema: SupervisorTool.schema(
                 ["text": maxLength(SupervisorNoteLimits.maxBytes),
                  "kind": .object(["type": .string("string"), "enum": .array(MemoryKind.allCases.map { .string($0.rawValue) })]),
@@ -34,8 +33,8 @@ enum MemoryTools {
             kinds: [.chat], needsProject: false, handler: .propose(proposeNote(_:_:))),
         SupervisorTool(
             name: proposeRetire,
-            description: "Propose retiring a saved note (by its id) that is wrong or outdated, with the reason, and optionally "
-                + "the text that replaces it. The user sees old and new side by side; nothing changes until they click.",
+            description: "Propose retiring a saved note that is wrong or outdated, with the reason and optionally its "
+                + "replacement. The user sees old and new side by side.",
             inputSchema: SupervisorTool.schema(
                 ["noteId": SupervisorTool.string("The id of a saved note"), "reason": maxLength(BoardLimits.noteBytes),
                  "replacement": maxLength(SupervisorNoteLimits.maxBytes)],

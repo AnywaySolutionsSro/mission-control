@@ -99,7 +99,8 @@ protocol StreamingProcessRunning: ProcessRunning {
 /// folder with a fixed environment, never a shell. On a timeout, too much output or
 /// cancellation the whole group gets SIGTERM, then SIGKILL after `killGrace`; when the
 /// command exits, what it left in its group is killed. A check forced on a busy Studio
-/// (`CheckPriority.isBackground`) runs at nice 10 in the Darwin background band.
+/// (`CheckPriority.isBackground`) runs at nice 10 in the Darwin background band from its first
+/// instruction (`Spawn.process(_:background:)`), and so does everything it forks.
 struct CheckProcessRunner: StreamingProcessRunning {
     let directory: URL
     let environment: [String: String]
@@ -107,9 +108,12 @@ struct CheckProcessRunner: StreamingProcessRunning {
     let outputLimit: Int
     var killGrace: Duration = .seconds(1)
     let groups: ProcessGroups
-    /// Starts the leader. Tests stand in a quit that comes while it starts.
-    var spawn: @Sendable (TransportSpec) throws(TransportFailure) -> Spawn.Child = { spec throws(TransportFailure) in
-        try Spawn.process(spec)
+    /// Starts the leader, in the background when the check is forced (it is lowered before its
+    /// first instruction, so nothing it forks runs at normal priority). Tests stand in a quit
+    /// that comes while it starts.
+    var spawn: @Sendable (TransportSpec, _ background: Bool) throws(TransportFailure) -> Spawn.Child = {
+        spec, background throws(TransportFailure) in
+        try Spawn.process(spec, background: background)
     }
     /// Collects the exited leader: its wait status, or nil when it cannot be collected.
     var reap: @Sendable (pid_t) -> Int32? = { Spawn.reap($0) }
@@ -121,14 +125,11 @@ struct CheckProcessRunner: StreamingProcessRunning {
     /// As `run(_:_:stdin:)`, with `onOutput` given each chunk as it is read (an update's live log).
     func run(_ executable: URL, _ args: [String], stdin: Data?, onOutput: OutputHandler?) async throws -> ProcessResult {
         guard !groups.isClosed else { throw CancellationError() }
-        let child = try spawn(TransportSpec(
-            executable: executable, arguments: args, environment: environment, workingDirectory: directory))
+        let child = try spawn(
+            TransportSpec(executable: executable, arguments: args, environment: environment, workingDirectory: directory),
+            CheckPriority.isBackground)
         // Closed while it started: it is killed at once, then collected as usual.
         if !groups.insert(child.pid) { killpg(child.pid, SIGKILL) }
-        if CheckPriority.isBackground {
-            _ = setpriority(PRIO_PROCESS, id_t(child.pid), 10)
-            _ = setpriority(PRIO_DARWIN_PROCESS, id_t(child.pid), PRIO_DARWIN_BG)
-        }
         close(child.stdin)
         let control = GroupControl(pid: child.pid, killGrace: killGrace)
         let limits = (timeout: timeout, output: outputLimit)
