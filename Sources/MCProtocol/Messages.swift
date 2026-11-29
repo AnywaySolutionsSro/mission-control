@@ -254,6 +254,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
+    /// the host looks the test up by its message, runs it once if the config still has that
+    /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
+    /// it needs a presence proof (`PresenceStatement.hookTest`). A host that predates it drops it.
+    case runHookTest(messageId: UUID, proof: PresenceProof? = nil)
     // Composer attachments (see Attachments.swift). Each step is answered with
     // `attachmentProgress`, the last with `attachmentStored`, any refusal with `attachmentError`.
     /// Starts an upload into the session's folder: the file's name (only a sanitized part is
@@ -331,6 +336,27 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case returnFromTerminal(sessionId: String, proof: PresenceProof? = nil)
     /// Takes back a message the agent has not taken yet (`InputState.queued`).
     case cancelInput(sessionId: String, clientId: UUID)
+    // The supervisor's suggestions feed (spec §17.3, §17.4). Nothing here acts by itself:
+    // each is the user's click.
+    /// Subscribes this client to the whole feed (Home); answered with `suggestions`, and
+    /// sent again whenever the feed or the mutes change.
+    case openSuggestions
+    case closeSuggestions
+    /// Hides an item until its facts change (an idea: dismisses the idea).
+    case dismissSuggestion(id: String)
+    /// Hides an item for `days`, which must be 1 or 7.
+    case snoozeSuggestion(id: String, days: Int)
+    /// "Don't suggest this again" for one subject of `kind`, or (nil) the whole kind; `muted`
+    /// false undoes it.
+    case muteSuggestions(kind: Suggestion.Kind, subject: String?, muted: Bool)
+    /// Runs the one fixed update of an outdated-package item, after the host checked its
+    /// versions again (answered and followed by `updateProgress`). `facts` are the item's
+    /// facts as the card showed them: nothing runs unless they are still the stored and the
+    /// freshly checked ones. From a laptop it needs a presence proof over the id and facts.
+    case runSuggestedUpdate(id: String, facts: String, proof: PresenceProof? = nil)
+    /// Opens Software Update on the Studio; nothing is installed. From a laptop it needs a
+    /// presence proof.
+    case openSoftwareUpdate(proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -440,6 +466,33 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and
     /// after every change).
     case globalNotes([SupervisorNote])
+    /// The whole suggestions feed (urgent first, at most 50, `more` counts the rest) and the
+    /// mutes, on `openSuggestions` and whenever either changes.
+    case suggestions(items: [Suggestion], more: Int, mutes: [SuggestionMute])
+    /// An update started with `runSuggestedUpdate`: its state and the last of its log (at
+    /// most 64 KiB, sanitized).
+    case updateProgress(id: String, state: UpdateState, logTail: String)
+}
+
+/// One "Don't suggest this again": a subject of `kind`, or (nil) the whole kind.
+public struct SuggestionMute: Codable, Sendable, Hashable {
+    public let kind: Suggestion.Kind
+    public let subject: String?
+
+    public init(kind: Suggestion.Kind, subject: String?) {
+        self.kind = kind
+        self.subject = subject
+    }
+}
+
+/// Where an update of a suggested package stands (spec §17.4).
+public enum UpdateState: Codable, Sendable, Hashable {
+    case running
+    case succeeded
+    /// The command exited with `status` (124: stopped after the time limit).
+    case failed(status: Int32)
+    /// Nothing ran, for the reason given (the versions changed, another update runs, …).
+    case refused(String)
 }
 
 // MARK: - HostEvent coding

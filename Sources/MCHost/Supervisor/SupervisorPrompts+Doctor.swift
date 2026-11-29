@@ -27,7 +27,7 @@ extension SupervisorPrompts {
     /// Nothing of the screen, the project's git, its sessions or its summary.
     static func doctor(
         _ latest: ThreadMessage, thread: [ThreadMessage], projects: [ProjectInfo], project: ProjectInfo?,
-        fence: UntrustedFence
+        fence: UntrustedFence, lead: String = "Reply to the user's latest message.", latestLabel: String = "the user's latest message"
     ) -> String {
         let names = projects.prefix(maxListedProjects).map { SupervisorText.line($0.name, maxBytes: 200) }
         var parts = [fence.wrap("the user's projects", names.isEmpty ? "(none)" : names.joined(separator: "\n"))]
@@ -37,7 +37,22 @@ extension SupervisorPrompts {
             "\(message.role.rawValue): \(SupervisorText.bounded(message.body, maxBytes: maxThreadMessageBytes))"
         }
         parts.append(fence.wrap("thread so far", turns.isEmpty ? "(empty)" : turns.joined(separator: "\n\n")))
-        parts.append(fence.wrap("the user's latest message", latest.body))
-        return "Reply to the user's latest message.\n\n" + parts.joined(separator: "\n\n")
+        parts.append(fence.wrap(latestLabel, latest.body))
+        return lead + "\n\n" + parts.joined(separator: "\n\n")
+    }
+
+    static let continuationLead = "The user ran the hook test you proposed. The host's result, with the hook's output, is "
+        + "below. Continue the diagnosis from it: say what it shows and what to do next."
+
+    /// The user's prompt of a doctor run that continues after a hook test the user ran: as
+    /// `doctor`, with the host's result message (the hook's output inside) in place of the
+    /// user's latest message.
+    static func doctorContinuation(
+        _ result: ThreadMessage, thread: [ThreadMessage], projects: [ProjectInfo], project: ProjectInfo?,
+        fence: UntrustedFence
+    ) -> String {
+        doctor(
+            result, thread: thread, projects: projects, project: project, fence: fence, lead: continuationLead,
+            latestLabel: "the hook test's result")
     }
 }

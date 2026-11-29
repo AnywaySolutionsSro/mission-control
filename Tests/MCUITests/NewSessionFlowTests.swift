@@ -334,6 +334,9 @@ struct NewSessionFlowTests {
         #expect(model.showsLiveTerminal)
         #expect(!press(model, "j"))
         model.beginNewSession()
+        // It opens on the shown session's project at the prompt (spec §8a.6); the project step's keys.
+        #expect(model.newSessionStep == .prompt)
+        model.goToNewSessionStep(.project)
         #expect(press(model, "j"))
         #expect(model.newSessionProjectPath == path("billing-api"))
     }

@@ -131,11 +131,15 @@ public actor HostEngine {
     /// The home folder the agents keep their conversations under (`~/.claude`, `~/.codex`),
     /// as the host was given it. `nil`: none is read (an engine built without one).
     let agentHome: String?
+    /// Runs the doctor's hook tests (`HostEngine+Messages.hookTestRunner`). No default: the
+    /// composition root passes the real one, tests a fake.
+    let hookProcesses: any HookProcessRunning
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
     /// `gitTools` is the host's git: what the git service, the change review and the
-    /// artifact lister run when `git` or `review` is not given. It has no default.
+    /// artifact lister run when `git` or `review` is not given. It has no default, nor has
+    /// `hookProcesses`, what runs a doctor's hook test.
     public init(
         store: Store,
         rules: RuleEngine,
@@ -152,6 +156,7 @@ public actor HostEngine {
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
         gitTools: GitTools,
+        hookProcesses: any HookProcessRunning,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
         review: ChangeReview? = nil,
@@ -162,6 +167,7 @@ public actor HostEngine {
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
+        self.hookProcesses = hookProcesses
         self.review = review ?? ChangeReview(tools: gitTools)
         self.agentHome = home
         self.projectHome = home ?? Self.noHome

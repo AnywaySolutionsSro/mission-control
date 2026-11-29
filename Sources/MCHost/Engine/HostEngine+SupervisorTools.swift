@@ -106,6 +106,11 @@ extension SupervisorAppAccess {
         access.sessionState = { await engine()?.supervisorSessionState(sessionId: $0) }
         access.sessionActivity = { await engine()?.supervisorSessionActivity(sessionId: $0, limit: $1) ?? [] }
         access.catalog = { await engine()?.supervisorCatalog(agent: $0) }
+        access.sessionWork = { await engine()?.supervisorSessionWork(sessionId: $0) }
+        access.sessionGit = { await engine()?.supervisorSessionGit(sessionId: $0) }
+        access.attentionFacts = {
+            await engine()?.supervisorAttentionFacts() ?? SupervisorAttentionFacts(now: Date(), working: [:])
+        }
         return access
     }
 }

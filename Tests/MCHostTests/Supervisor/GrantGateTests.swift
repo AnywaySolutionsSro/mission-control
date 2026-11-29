@@ -65,6 +65,7 @@ import Testing
         .startBriefs([brief()]),
         .retireNote(noteId: uuid(8), reason: "old", replacement: nil),
         .giveGrant(GrantDraft(scope: .controlOwnSessions, projectPath: project, durationSeconds: 3_600)!),
+        .hookTest(agent: .codex, event: "Stop", command: "node ~/.codex/hooks/a.js", source: "~/.codex/hooks.json", sample: "{}"),
         .unknown,
     ]
 
@@ -85,6 +86,7 @@ import Testing
         case .startBriefs: "startBriefs"
         case .retireNote: "retireNote"
         case .giveGrant: "giveGrant"
+        case .hookTest: "hookTest"
         case .unknown: "unknown"
         }
     }
@@ -113,7 +115,7 @@ import Testing
     // MARK: What can be performed
 
     @Test func theFixtureCoversEveryCase() {
-        #expect(Set(Self.everyAction.map(Self.caseName)).count == 14)
+        #expect(Set(Self.everyAction.map(Self.caseName)).count == 15)
     }
 
     @Test func withGrantsDisabledEverythingIsACard() {
