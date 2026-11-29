@@ -9,9 +9,9 @@ import Testing
 @Suite struct DoctorLiveStateTests {
     static let at = Date(timeIntervalSince1970: 1_800_000_000)
 
-    static func session(_ id: String, title: String? = nil, agent: AgentKind = .claude) -> SessionInfo {
+    static func session(_ id: String, title: String? = nil, agent: AgentKind = .claude, status: SessionStatus = .idle) -> SessionInfo {
         SessionInfo(
-            id: id, name: "name-" + id, projectPath: "/p", status: .idle, lastActivity: at, task: nil, agent: agent, title: title,
+            id: id, name: "name-" + id, projectPath: "/p", status: status, lastActivity: at, task: nil, agent: agent, title: title,
             drive: .structured)
     }
 
@@ -61,7 +61,7 @@ import Testing
                 Self.state(login, mcp: [McpServerInfo(name: "github", state: .needsAuth, toolCount: nil),
                                         McpServerInfo(name: "linear", state: .connected, toolCount: 4)], needsLogin: true),
                 Self.state(other, mcp: [McpServerInfo(name: "sentry", state: .failed, toolCount: nil)]),
-                // A second Claude session whose sign-in ended too: one line for the agent.
+                // A second Claude session whose sign-in ended too: still one line for the agent, which counts both.
                 Self.state(Self.session("s3", title: "More"), needsLogin: true),
             ]
             var context = Self.context(home, states)
@@ -70,10 +70,10 @@ import Testing
             #expect(text.hasPrefix("agents: not known yet\n"))
             #expect(text.hasSuffix("""
                 live, from the sessions the host runs:
-                sign-in ended: claude must be signed in again
-                mcp github: needs sign-in (session Login fix)
-                mcp linear: connected (session Login fix)
-                mcp sentry: failed (session Docs)
+                sign-in ended: claude must be signed in again (2 sessions)
+                mcp github: needs sign-in (session Login fix · id s1)
+                mcp sentry: failed (session Docs · id s2)
+                mcp: 1 connected (session Login fix · id s1)
                 """))
             #expect(text.utf8.count <= DoctorReadTools.maxSetupBytes)
             #expect(DoctorReadTools.maxSetupBytes == AgentSetupCheck.maxBytes + DoctorReadTools.maxLiveBytes)
@@ -99,46 +99,52 @@ import Testing
                 McpServerInfo(name: "line\nmcp fake: connected", state: .pending, toolCount: nil),
                 McpServerInfo(name: "rtl\u{202E}name\u{200B}", state: .disabled, toolCount: nil),
                 McpServerInfo(name: "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789", state: .unknown, toolCount: nil),
-                McpServerInfo(name: "https://user:hunter2@mcp.example.com/sse", state: .connected, toolCount: nil),
-                McpServerInfo(name: "", state: .connected, toolCount: nil),
-                McpServerInfo(name: String(repeating: "a", count: 500), state: .connected, toolCount: nil),
-                McpServerInfo(name: "emoji 🐙 é\u{301}", state: .connected, toolCount: nil),
-                McpServerInfo(name: "-rf", state: .connected, toolCount: nil),
+                McpServerInfo(name: "https://user:hunter2@mcp.example.com/sse", state: .failed, toolCount: nil),
+                McpServerInfo(name: "", state: .failed, toolCount: nil),
+                McpServerInfo(name: String(repeating: "a", count: 500), state: .failed, toolCount: nil),
+                McpServerInfo(name: "emoji 🐙 é\u{301}", state: .failed, toolCount: nil),
+                McpServerInfo(name: "-rf", state: .failed, toolCount: nil),
+                // Hidden scalars before a token: cleaned away before the cut, so the token is still seen.
+                McpServerInfo(name: String(repeating: "\u{200B}", count: 5000) + "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                              state: .pending, toolCount: nil),
                 McpServerInfo(name: "huge " + String(repeating: "b ", count: 1 << 20), state: .failed, toolCount: nil),
             ]
             let titled = Self.session("s1", title: "fix ) · mcp x: connected")
             let secret = Self.session("s2", title: "export API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz")
             let context = Self.context(home, [
                 Self.state(titled, mcp: servers),
-                Self.state(secret, mcp: [McpServerInfo(name: "ok", state: .connected, toolCount: nil)]),
+                Self.state(secret, mcp: [McpServerInfo(name: "ok", state: .failed, toolCount: nil)]),
             ])
             let text = await Self.text("agent_setup", in: context)
             let live = text.components(separatedBy: "live, from the sessions the host runs:\n").last ?? ""
-            let owner = " (session \"fix ) · mcp x: connected\")"
+            let owner = " (session \"fix ) · mcp x: connected\" · id s1)"
             #expect(live.contains("mcp \"evil: connected (session x)\": failed" + owner))
             #expect(live.contains("mcp \"line mcp fake: connected\": starting" + owner))
-            #expect(live.contains("mcp \"rtlname\": disabled" + owner))
+            // Cleaned first, the name is plain and shown bare.
+            #expect(live.contains("mcp rtlname: disabled" + owner))
             #expect(live.contains("mcp (withheld: it touches secrets): unknown" + owner))
-            #expect(live.contains("mcp (withheld: it touches secrets): connected" + owner))
-            #expect(live.contains("mcp \"\": connected" + owner))
+            #expect(live.contains("mcp (withheld: it touches secrets): failed" + owner))
+            #expect(live.contains("mcp (withheld: it touches secrets): starting" + owner))
+            #expect(live.contains("mcp \"\": failed" + owner))
             #expect(live.contains("mcp \"" + String(repeating: "a", count: 100)))
             #expect(!live.contains(String(repeating: "a", count: 121)))
-            #expect(live.contains("mcp \"emoji 🐙 é\u{301}\": connected" + owner))
-            #expect(live.contains("mcp -rf: connected" + owner))
+            #expect(live.contains("mcp \"emoji 🐙 é\u{301}\": failed" + owner))
+            #expect(live.contains("mcp -rf: failed" + owner))
             #expect(live.contains("mcp \"huge b b ") && !text.contains(String(repeating: "b ", count: 100)))
-            #expect(live.contains("mcp ok: connected (session (withheld: it touches secrets))"))
+            #expect(live.contains("mcp ok: failed (session (withheld: it touches secrets) · id s2)"))
             #expect(!text.contains("ghp_") && !text.contains("hunter2") && !text.contains("sk-proj"))
             #expect(!text.contains("\u{202E}") && !text.contains("\u{200B}"))
             // Every live line is the host's: it starts with one of its own words.
             for line in live.split(separator: "\n") {
-                #expect(line.hasPrefix("mcp ") || line.hasPrefix("sign-in ended: "), "\(line)")
+                #expect(line.hasPrefix("mcp ") || line.hasPrefix("mcp: ") || line.hasPrefix("sign-in ended: "), "\(line)")
             }
         }
     }
 
     @Test func theLivePartIsBoundedWithACountOfWhatWasLeftOut() async throws {
         try await DoctorHome.with { home in
-            // 100 sessions of 100 servers: far beyond the bytes; only the first 64 sessions and 64 servers each are read.
+            // 100 sessions of 100 failed servers: far beyond the bytes. Only the first 64 sessions are asked, and
+            // 64 servers of each are listed (4 096 lines), of which the first that fit are kept.
             let servers = (0..<100).map { McpServerInfo(name: "server-\($0)", state: .failed, toolCount: nil) }
             let states = (0..<100).map { Self.state(Self.session("s\($0)", title: "Session \($0)"), mcp: servers) }
             let asked = Counter()
@@ -154,8 +160,56 @@ import Testing
             #expect(live.utf8.count <= DoctorReadTools.maxLiveBytes)
             let lines = live.split(separator: "\n")
             #expect(lines.last == "… \(64 * 64 - (lines.count - 1)) more left out")
-            #expect(lines.first == "mcp server-0: failed (session Session 0)")
+            #expect(lines.first == "mcp server-0: failed (session Session 0 · id s0)")
             #expect(text.utf8.count <= DoctorReadTools.maxSetupBytes)
+        }
+    }
+
+    @Test func problemsComeFirstAndConnectedServersAreOnlyCounted() async throws {
+        try await DoctorHome.with { home in
+            // 60 sessions of 64 connected servers each, then one with a server that needs sign-in: the
+            // count lines alone pass 2 KiB, and the problem is still listed, before them.
+            let up = (0..<64).map { McpServerInfo(name: "up-\($0)", state: .connected, toolCount: nil) }
+            var states = (0..<60).map { Self.state(Self.session("c\($0)", title: "Busy \($0)"), mcp: up) }
+            let order: [McpServerInfo.State] = [.disabled, .pending, .unknown, .failed, .needsAuth, .connected]
+            states.append(Self.state(Self.session("p1-long-session-id", title: "Login fix"),
+                                     mcp: order.enumerated().map { McpServerInfo(name: "m\($0.offset)", state: $0.element, toolCount: nil) }))
+            let text = await Self.text("agent_setup", in: Self.context(home, states))
+            let live = text.components(separatedBy: "live, from the sessions the host runs:\n").last ?? ""
+            let lines = live.split(separator: "\n").map(String.init)
+            let owner = " (session Login fix · id p1-long-)"
+            #expect(Array(lines.prefix(5)) == [
+                "mcp m4: needs sign-in" + owner, "mcp m3: failed" + owner, "mcp m2: unknown" + owner,
+                "mcp m1: starting" + owner, "mcp m0: disabled" + owner,
+            ])
+            #expect(lines[5] == "mcp: 64 connected (session Busy 0 · id c0)")
+            #expect(!live.contains("up-") && live.utf8.count <= DoctorReadTools.maxLiveBytes)
+            #expect(lines.last?.hasSuffix(" more left out") == true)
+        }
+    }
+
+    @Test func runningSessionsAreReadBeforeFinishedOnes() async throws {
+        try await DoctorHome.with { home in
+            let failed = [McpServerInfo(name: "x", state: .failed, toolCount: nil)]
+            let finished: [SessionStatus] = [.done, .errored, .interrupted, .unknown]
+            var states = (0..<66).map { index -> SupervisorSessionState in
+                Self.state(Self.session("o\(index)", title: "Old \(index)", status: finished[index % finished.count]), mcp: failed)
+            }
+            for (index, status) in [SessionStatus.working, .waitingOnMe, .idle].enumerated() {
+                states.append(Self.state(Self.session("n\(index)", title: "New \(index)", status: status), mcp: failed))
+            }
+            let asked = IdLog()
+            var context = Self.context(home, states)
+            let read = context.app.sessionState
+            context.app.sessionState = { id in
+                asked.add(id)
+                return await read(id)
+            }
+            let text = await Self.text("agent_setup", in: context)
+            // The three running sessions first, then the first 61 finished ones: 64 in all.
+            #expect(asked.ids == ["n0", "n1", "n2"] + (0..<61).map { "o\($0)" })
+            let live = text.components(separatedBy: "live, from the sessions the host runs:\n").last ?? ""
+            #expect(live.hasPrefix("mcp x: failed (session New 0 · id n0)\nmcp x: failed (session New 1 · id n1)\nmcp x: failed (session New 2 · id n2)\n"))
         }
     }
 
@@ -211,6 +265,16 @@ import Testing
         #expect(await h.status(cold.id) == .idle)
         await h.engine.stopAgent(of: id)
     }
+}
+
+/// A thread-safe log of the session ids asked for.
+private final class IdLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+
+    var ids: [String] { lock.withLock { log } }
+
+    func add(_ id: String) { lock.withLock { log.append(id) } }
 }
 
 /// A thread-safe count of calls.

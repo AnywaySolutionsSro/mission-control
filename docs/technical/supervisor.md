@@ -802,17 +802,19 @@ Only files the doctor may read are looked at; no hook is run. The TOML file is n
 
 **Validity** (`ConfigValidity.swift`). `problems(in:target:)` checks: JSON that parses to an object; `hooks` as event → list of groups → `hooks` list of objects with a string `command` (when the type is `command` or absent) and a numeric `timeout`; event names against the agent's set; `mcpServers` entries with a string `command` or `url`; for TOML, the lines the scanner cannot read. Of a JSON error only its line and column are used: the decoder's message can quote the file.
 
-**The live part of the check-up** (`DoctorReadTools.liveLines`). After the host's lines (cut to `AgentSetupCheck.maxBytes`, 8 KiB), `agent_setup` adds what the engine holds now for the run's sessions (`ToolContext.readableSessions`, the first 64, `maxLiveSessions`), read through `SupervisorAppAccess.sessionState`, the same closure as `session_state` ([Live state](#live-state)). It starts, resumes or messages no session. It is the same for every `project`: a session's MCP servers are listed whichever project it belongs to.
+**The live part of the check-up** (`DoctorReadTools.liveLines`). After the host's lines (cut to `AgentSetupCheck.maxBytes`, 8 KiB), `agent_setup` adds what the engine holds now for the run's sessions (`ToolContext.readableSessions`), read through `SupervisorAppAccess.sessionState`, the same closure as `session_state` ([Live state](#live-state)). It starts, resumes or messages no session. It is the same for every `project`: a session's MCP servers are listed whichever project it belongs to. At most 64 sessions are read (`maxLiveSessions`): those still running (working, waiting on the user, idle) first, then finished ones, each in the listed order.
 
 ```
 live, from the sessions the host runs:
-sign-in ended: claude must be signed in again
-mcp github: needs sign-in (session Login fix)
-mcp sentry: failed (session Docs)
+sign-in ended: claude must be signed in again (2 sessions)
+mcp github: needs sign-in (session Login fix · id 1a2b3c4d)
+mcp sentry: failed (session Docs · id 9f8e7d6c)
+mcp: 3 connected (session Login fix · id 1a2b3c4d)
 ```
 
-- One `sign-in ended` line per agent whose sign-in ended in any session (`SupervisorSessionState.needsLogin`), then one line per MCP server of each session (`SupervisorSessionState.mcp`, at most 64 a session), in the words of `session_state` (`SessionReadTools.words`).
-- A server's name comes from a config, and a session's name from the user or an agent. `DoctorReadTools.shownName` shows each one bare only when it is plain: ASCII letters, digits, single spaces and `_ . - @ /`, at most 64 bytes, so it cannot hold the line's `:`, `(`, `)` or ` · `. Any other name is one clean line in quotes (`SessionReadTools.quoted`, 120 bytes). A name that looks like it holds a credential (`SessionReadTools.touchesSecrets`: a URL with a user part, a token shape, `NAME=value`) reads `(withheld: it touches secrets)`. `McpServerInfo` carries a name, a state and a tool count; no URL, command or environment of a server reaches this part.
+- Problems come first. One `sign-in ended` line per agent whose sign-in ended in some session (`SupervisorSessionState.needsLogin`, which the engine keeps per session), with the number of those sessions. Then each MCP server in a problem state (`SupervisorSessionState.mcp`, at most 64 a session), most severe first (`problemStates`: needs sign-in, failed, unknown, starting, disabled), in the words of `session_state` (`SessionReadTools.words`). Last, one line per session counting its connected servers; their names are not listed.
+- Each line ends with the session's name and the first 8 bytes of its id (`shortIdBytes`).
+- A server's name comes from a config, and a session's name from the user or an agent. `DoctorReadTools.shownName` first cleans the name's first 16 KiB (`nameWindowBytes`) to one line and cuts that to 4 KiB, so hidden characters cannot push a secret past the cut. It shows the result bare only when it is plain: ASCII letters, digits, single spaces and `_ . - @ /`, at most 64 bytes, so it cannot hold the line's `:`, `(`, `)` or ` · `. Any other name is one clean line in quotes (`SessionReadTools.quoted`, 120 bytes). A name that looks like it holds a credential (`SessionReadTools.touchesSecrets`: a URL with a user part, a token shape, `NAME=value`) reads `(withheld: it touches secrets)`. `McpServerInfo` carries a name, a state and a tool count; no URL, command or environment of a server reaches this part.
 - Whole lines are kept within 2 KiB (`maxLiveBytes`), header included; a last line `… N more left out` counts the rest.
 - Without a session that reports an MCP server or an ended sign-in it says `live: no session reports an MCP server or an ended sign-in`.
 
