@@ -103,7 +103,9 @@ public final class CardLayoutStore {
     private(set) var verdicts: [Key: LayoutVerdict] = [:]
     @ObservationIgnored private var inFlight: [Key: Task<Void, Never>] = [:]
     @ObservationIgnored let width: CGFloat
-    @ObservationIgnored let measure: @Sendable (String, CGFloat) -> LayoutVerdict
+    /// Tests that check what a text is, not how fast it lays out, give the shared store a
+    /// budget no load can exceed.
+    @ObservationIgnored var measure: @Sendable (String, CGFloat) -> LayoutVerdict
     /// Tests measure on the calling thread, so snapshots never show "Checking…".
     @ObservationIgnored var measuresInline = false
 

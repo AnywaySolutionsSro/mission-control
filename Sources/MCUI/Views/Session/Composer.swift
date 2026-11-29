@@ -39,8 +39,11 @@ struct Composer: View {
     /// The session's prebuilt command rows (`AppModel.paletteIndex`); nil: the agent's
     /// fallback list.
     var commandIndex: PaletteIndex?
-    /// Raised by the model when it fills the draft (a palette pick): caret to the end.
+    /// Raised by the model when it fills the draft (a palette pick): caret to the end, or
+    /// where `mentions.caret` says (a mention went in).
     var caretRequest = 0
+    /// The `@` picker and the draft's mentions; nil: no mentions.
+    var mentions: MentionActions?
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
     @State var memo = SuggestionMemo()
@@ -107,7 +110,11 @@ struct Composer: View {
             RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous),
             stroke: Interaction.focusRing(isFocused: isFocused && isEnabled, rest: Palette.strokeStrong), floating: true)
         .overlay(alignment: .topLeading) {
-            if let menus, let open = menus.open, items.isEmpty {
+            if let picker = mentions?.picker {
+                MentionPickerView(picker: picker, isSearching: mentions?.isSearching == true, onAccept: acceptMention)
+                    .padding(.bottom, Metrics.sm)
+                    .frame(height: 0, alignment: .bottom)
+            } else if let menus, let open = menus.open, items.isEmpty {
                 ComposerMenuPanel(
                     menu: open, lifecycle: menus.lifecycle, actions: menus.actions,
                     modelsFromCatalog: menus.modelsFromCatalog, effortsFromCatalog: menus.effortsFromCatalog)
@@ -134,7 +141,8 @@ struct Composer: View {
             // No "send now": Return already sends into the running turn, and Control-Return
             // falls back to a line break.
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
-            onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler)
+            caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
+            onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -165,8 +173,12 @@ struct Composer: View {
         return "Return sends, also while \(name) works: it gets the message in its current step. ⇧⇥ changes the mode."
     }
 
-    /// The editor's keys: the suggestion list's while it is open, then ⇧⇥ for the mode.
+    /// The editor's keys: the `@` picker's, then the suggestion list's while it is open,
+    /// then ⇧⇥ for the mode.
     func handleKey(_ command: EditorCommand) -> Bool {
+        if let mentions, mentions.key(command) {
+            return true
+        }
         guard let outcome = suggestions.handle(command, text: text, items: visibleSuggestions) else {
             return cycleMode(on: command)
         }
@@ -181,6 +193,9 @@ struct Composer: View {
     /// highlighted row fills the editor. False when no list is open.
     @discardableResult
     func acceptHighlighted() -> Bool {
+        if let mentions, mentions.picker != nil {
+            return mentions.key(.next)
+        }
         guard let outcome = suggestions.acceptHighlighted(in: visibleSuggestions, text: text) else { return false }
         suggestions = outcome.state
         fill(outcome.text)
@@ -202,6 +217,17 @@ struct Composer: View {
             onCycleMode?()
         }
         return true
+    }
+
+    /// A clicked mention row goes into the draft (the model puts the caret after it).
+    func acceptMention(_ row: Int) {
+        mentions?.accept(row)
+    }
+
+    /// The draft's mentions still in the text, as the editor's chip ranges.
+    var chipRanges: [NSRange] {
+        guard let mentions, !mentions.mentions.isEmpty else { return [] }
+        return DraftMentions.ranges(of: mentions.mentions, in: text)
     }
 
     /// A clicked suggestion: its command goes into the editor, which keeps the keyboard.

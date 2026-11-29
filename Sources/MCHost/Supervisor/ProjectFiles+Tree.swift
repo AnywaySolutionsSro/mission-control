@@ -333,7 +333,7 @@ extension ProjectFiles {
         withExtendedLifetime(directory.node) {
             var found: [Child] = []
             for name in Self.names(in: directory.node.descriptor, walk: &walk)
-            where !Self.isSensitive(name) && !Self.skippedDirectories.contains(name.lowercased()) {
+            where !hides(name) && !Self.skippedDirectories.contains(name.lowercased()) {
                 var info = stat()
                 // On failure `info` stays zeroed: type 0, which is left out.
                 _ = fstatat(directory.node.descriptor, name, &info, AT_SYMLINK_NOFOLLOW)

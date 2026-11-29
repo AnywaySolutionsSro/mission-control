@@ -41,9 +41,9 @@ import Testing
     }
 
     @Test func theRequestBeforeAnEmptyPurseIsTheLast() {
-        #expect(SupervisorAgent.isLast(request: 2, spent: 0.10, worst: 0.21, cap: 0.50))
-        #expect(!SupervisorAgent.isLast(request: 2, spent: 0.05, worst: 0.20, cap: 0.50))
-        #expect(SupervisorAgent.isLast(request: 8, spent: 0, worst: 0.01, cap: 0.50))
+        #expect(SupervisorAgent.isLast(request: 2, maxRequests: 8, spent: 0.10, worst: 0.21, cap: 0.50))
+        #expect(!SupervisorAgent.isLast(request: 2, maxRequests: 8, spent: 0.05, worst: 0.20, cap: 0.50))
+        #expect(SupervisorAgent.isLast(request: 8, maxRequests: 8, spent: 0, worst: 0.01, cap: 0.50))
     }
 
     /// The first reply is charged just enough that the second request, however small, must
