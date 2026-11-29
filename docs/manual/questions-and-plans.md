@@ -43,4 +43,6 @@ The Now card also has **Interrupt**, which stops the agent's current turn (⌘.)
 
 ### Plan mode
 
+A session can start in **Plan** mode: pick **Plan** (`3`) in New session, or in the start picker of a supervisor proposal. The agent plans first and asks before it changes anything. Shift-Tab in the composer moves a running session in and out of it.
+
 Octopod has no separate card for approving a plan. When Claude asks to leave plan mode and start work, the request arrives as an ordinary [approval card](approvals.md), and its detail shows the request as plain text. Approve lets Claude go ahead; Reply sends it your changes.

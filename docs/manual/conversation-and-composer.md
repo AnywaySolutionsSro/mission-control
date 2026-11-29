@@ -2,7 +2,7 @@
 
 > **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today Octopod reads the conversation from the agent's own records and types your messages into its terminal. This page describes today's behaviour, and this part will change.
 
-The **Conversation** view (⌘T switches between it and the Terminal) shows the session as a chat: your messages, the agent's replies, the tools it ran, and the approvals and questions waiting on you.
+The **Conversation** view shows the session as a chat: your messages, the agent's replies, the tools it ran, and the approvals and questions waiting on you.
 
 ![The conversation view](../../Tests/MCUITests/__Snapshots__/SessionViewSnapshotTests/conversationWithPlanToolsAndApproval.session-conversation-light.png)
 
@@ -17,7 +17,7 @@ The **Conversation** view (⌘T switches between it and the Terminal) shows the 
 - **Subagent work** shows under the step that started it, indented behind a line. The newest 24 of its steps show, and older ones are counted ("3 earlier steps").
 - **"edited"** on a step means you changed what the tool would run before it ran.
 
-When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The terminal still shows the session." with **Open terminal**.
+When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The host can't read this agent's conversation." **Open in terminal** (⌘T) still works.
 
 ## Sending a message
 
@@ -89,4 +89,4 @@ Type `/` at the start of the composer to see the agent's commands. Up to six mat
 
 **Codex:** `/new`, `/compact`, `/model`, `/approvals`, `/review`, `/diff`, `/status`, `/init`, `/mention`, `/undo`, `/mcp`, `/quit`.
 
-A command is sent to the agent as text. Some commands open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't switch to the terminal for you: press ⌘T to answer it there. If the session stays on such a screen, the conversation shows **This session is waiting in its terminal**.
+A command is sent to the agent as text. Some commands open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't open the terminal for you: press ⌘T to open the session in a terminal and answer it there (see [Open in terminal](sessions.md#open-in-terminal)).
