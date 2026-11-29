@@ -309,8 +309,18 @@ final class OutboxRecorder: Sendable {
 }
 
 extension ServerMessage {
+    /// The text of an error, plain or structured.
     var errorText: String? {
-        if case .error(let text) = self { return text }
+        switch self {
+        case .error(let text): text
+        case .failure(let error): error.message
+        default: nil
+        }
+    }
+
+    /// The subject of a structured error.
+    var errorSubject: HostErrorSubject? {
+        if case .failure(let error) = self { return error.subject }
         return nil
     }
 

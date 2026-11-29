@@ -45,6 +45,7 @@ extension AppModel {
 
     func applyHousekeeping(_ report: HousekeepingReport) {
         housekeeping.card = HousekeepingCardModel(report)
+        housekeeping.volumeTotalBytes = report.volumeTotalBytes
         housekeeping.isWorking = false
         if housekeeping.card?.safeRows.isEmpty == true {
             housekeeping.isConfirming = false

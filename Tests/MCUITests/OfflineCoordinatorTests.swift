@@ -92,7 +92,7 @@ struct OfflineCoordinatorTests {
         let running = Task { await coordinator.start() }
         #expect(await eventually { model.connection == .connected })
         triggers.continuation.yield(.wake)
-        #expect(await eventually { second.writes.first == .hello(cursor: 1) })
+        #expect(await eventually { second.writes.first == .hello(cursor: 1, features: ClientFeature.announced) })
         #expect(first.writes.contains { if case .ping = $0 { true } else { false } })
         #expect(await eventually { model.connection == .connected })
         await coordinator.stop()
@@ -148,7 +148,7 @@ struct OfflineCoordinatorTests {
         #expect(await eventually { cache.load(host: "studio")?.timelines.first?.items == [item] })
 
         await first.close()
-        #expect(await eventually { second.writes.first == .hello(cursor: 1) })
+        #expect(await eventually { second.writes.first == .hello(cursor: 1, features: ClientFeature.announced) })
         #expect(cache.load(host: "studio")?.sessions.count == Fixtures.sessions.count)
         await coordinator.stop()
         await running.value

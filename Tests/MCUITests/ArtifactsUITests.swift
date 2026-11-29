@@ -82,6 +82,16 @@ struct ArtifactsUITests {
 
     func cleanup() { try? FileManager.default.removeItem(at: base) }
 
+    /// Waits for the model's task `key` (an artifact's download, or "preview") to end. The
+    /// download inside it runs on the shared pool, not the main actor, so a count of
+    /// main-actor polls does not bound it; its end does, and the downloader's own reply
+    /// timeout bounds that.
+    func finished(_ model: ArtifactsModel, _ key: String) async {
+        let task = model.tasks[key]
+        #expect(task != nil, "no task \(key)")
+        await task?.value
+    }
+
     // MARK: Model
 
     @Test func listingsAndNoticesComeFromTheHost() async {
@@ -124,8 +134,11 @@ struct ArtifactsUITests {
         model.download(artifact, sessionId: "s", isLocal: false)
         model.download(artifact, sessionId: "s", isLocal: false)
         #expect(model.transfers[artifact.id] == .running(0))
-        #expect(await waitUntil { if case .done = model.transfers[artifact.id] { true } else { false } })
-        guard case .done(let url)? = model.transfers[artifact.id] else { return }
+        await finished(model, artifact.id)
+        guard case .done(let url)? = model.transfers[artifact.id] else {
+            Issue.record("not finished: \(String(describing: model.transfers[artifact.id]))")
+            return
+        }
         #expect(try String(contentsOf: url, encoding: .utf8) == "hello")
         #expect(stub.sent.count == 1)
         // A late progress report never overrides the result.
@@ -142,14 +155,17 @@ struct ArtifactsUITests {
         }
         let artifact = ArtifactFixtures.items[3]
         model.download(artifact, sessionId: "s", isLocal: false)
-        #expect(await waitUntil { model.transfers[artifact.id] == .failed("the file changed, list again") })
+        await finished(model, artifact.id)
+        #expect(model.transfers[artifact.id] == .failed("the file changed, list again"))
         // An error for a running transfer is not a panel notice.
         #expect(model.notice == nil)
         stub.respond = { _ in [] }
         let other = ArtifactFixtures.items[0]
         model.download(other, sessionId: "s", isLocal: false)
+        let cancelled = model.tasks[other.id]
         model.cancel(other.id)
-        #expect(await waitUntil { model.transfers[other.id] == nil })
+        await cancelled?.value
+        #expect(cancelled != nil && model.transfers[other.id] == nil)
     }
 
     @Test func errorsAreDescribedForPeople() {
@@ -179,8 +195,11 @@ struct ArtifactsUITests {
         serve(Data("# Plan".utf8))
         model.openPreview(items[0], sessionId: "s", isLocal: false)
         #expect(model.preview?.content == .loading)
-        #expect(await waitUntil { if case .ready = model.preview?.content { true } else { false } })
-        guard case .ready(let url)? = model.preview?.content else { return }
+        await finished(model, "preview")
+        guard case .ready(let url)? = model.preview?.content else {
+            Issue.record("not finished: \(String(describing: model.preview?.content))")
+            return
+        }
         #expect(FileManager.default.fileExists(atPath: url.path))
         model.closePreview(isLocal: false)
         #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -190,7 +209,8 @@ struct ArtifactsUITests {
             return [.artifactError(id: id, code: .refused, message: "sensitive files are never served")]
         }
         model.openPreview(items[3], sessionId: "s", isLocal: false)
-        #expect(await waitUntil { model.preview?.content == .failed("sensitive files are never served") })
+        await finished(model, "preview")
+        #expect(model.preview?.content == .failed("sensitive files are never served"))
         #expect(model.notice == nil)
     }
 
@@ -198,21 +218,24 @@ struct ArtifactsUITests {
         defer { cleanup() }
         let model = makeModel()
         let items = ArtifactFixtures.items
-        var held: [ClientMessage] = []
+        let (asked, asking) = AsyncStream.makeStream(of: ClientMessage.self)
         stub.respond = { message in
-            held.append(message)
+            asking.yield(message)
             return []
         }
         model.openPreview(items[0], sessionId: "s", isLocal: false)
-        try #require(await waitUntil { !held.isEmpty })
+        let loading = try #require(model.tasks["preview"])
+        var requests = asked.makeAsyncIterator()
+        let request = try #require(await requests.next())
         // The first preview's download finishes after the user moved on to another.
         model.preview = ArtifactsModel.Preview(artifact: items[3], content: .loading)
-        guard case .readArtifactChunk(_, let id, _, _) = try #require(held.first) else {
-            Issue.record("the preview asked for \(held)")
+        guard case .readArtifactChunk(_, let id, _, _) = request else {
+            Issue.record("the preview asked for \(request)")
             return
         }
         model.apply(.artifactChunk(id: id, offset: 0, data: Data("x".utf8), eof: true))
-        #expect(await waitUntil { model.tasks["preview"] == nil })
+        await loading.value
+        #expect(model.tasks["preview"] == nil)
         #expect(model.preview?.artifact == items[3])
         let previews = base.appendingPathComponent("previews/docs-site/notes")
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: previews.path)) ?? []).isEmpty)

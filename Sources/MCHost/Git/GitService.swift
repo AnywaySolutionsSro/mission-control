@@ -69,7 +69,11 @@ public actor GitService {
 
     /// The panel's facts for `target`, read in `directory`. `keptFor` lists the kept
     /// worktrees of that project.
-    func info(target: GitTarget, directory: String, worktreePath: String?, keptFor repo: String?) async -> GitInfo {
+    /// The checkout's git state. With `readsGitHub` false no `gh` runs: the GitHub part is
+    /// `.unknown` with no pull request (the supervisor's proposal check needs git only).
+    func info(
+        target: GitTarget, directory: String, worktreePath: String?, keptFor repo: String?, readsGitHub: Bool = true
+    ) async -> GitInfo {
         let summary: GitStatusSummary
         switch await status(in: directory) {
         case .success(let read): summary = read
@@ -81,7 +85,7 @@ public actor GitService {
             )
         }
         let commits = await commits(in: directory)
-        let github = await gitHub(branch: summary.rawBranch, in: directory)
+        let github = readsGitHub ? await gitHub(branch: summary.rawBranch, in: directory) : GitHubFacts(access: .unknown)
         return GitInfo(
             target: target, branch: summary.branch, headSha: summary.headSha, upstream: summary.upstream,
             ahead: summary.ahead, behind: summary.behind, changedFiles: summary.changedFiles, commits: commits,

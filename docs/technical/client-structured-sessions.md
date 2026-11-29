@@ -1,7 +1,7 @@
 # Client model for structured sessions
 
 How the macOS client sends messages into a running turn, cycles permission modes, runs
-commands from the palette and the `/` list, and draws what a structured session adds to the
+commands from the palette and the `/` list, mentions files, agents and skills with `@`, and draws what a structured session adds to the
 conversation (notices, nested subagent work). The wire
 types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`.
@@ -15,8 +15,11 @@ types are in [wire-protocol.md](wire-protocol.md). Spec: §8 and §8a of
 - Every sender goes through `submit`: the composer, the Review sheet, attachments.
 - While the link comes back, the message waits in the offline queue
   (`AppModel+Offline.swift`). The `clientId` is minted when the message is queued
-  (`QueuedAction.Kind.sendText(sessionId:text:clientId:)`), so a resend names the same message.
-  Its chip shows once the message is sent.
+  (`QueuedAction.Kind.sendText(sessionId:text:clientId:mentions:)`), so a resend names the same
+  message. Its chip shows once the message is sent.
+- A message's mentions (`[Mention]`, see "Mentions" below) go with it through `submit`,
+  `deliver`, the offline queue and its `SentInput`. "Send again" sends them again, and a
+  taken-back message brings them back into the draft. No mentions go as `mentions: nil`.
 - Removed: `QueuedMessages`, `AppModel+Queued`, `QueuedBubble`, "Send now", and
   `EditorCommand.sendNow`. Control-Return (`insertLineBreak:`) now reads as `.newline`.
 
@@ -98,7 +101,9 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
     `setSessionMode(sessionId:mode:proof:)`. The chip (`chipMode(for:)`) moves in the same
     update.
   - A session update that reports the mode settles the change.
-  - An `.error` reverts only the change of a session whose id it names.
+  - A `failure` answering that session's `setSessionMode` reverts only its change
+    (`revertModeChange(of:)`). From an older host, an `.error` reverts only the change of a
+    session whose id its text names (`revertModeChanges(namedIn:)`).
   - A change not confirmed within 5 s (`modeConfirmWindow`, checked on `tick`) reverts.
   - A lost link or a snapshot drops every unconfirmed change.
   - In the session composer ⇧⇥ is always the mode key: it never moves focus, and it does
@@ -245,6 +250,92 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - A link is text with Copy (⌘⇧C) and Open (⌘⇧O). It is never opened by itself. Open
     appears only for a clean `http`/`https` URL with a host and no user name or password.
 
+## Mentions: the `@` picker
+
+The composer's `@` picker (spec §8, §8a.3) lists files from the agent's own search, then the
+session's agents (Claude) or skills (Codex).
+
+- **The word.** `MentionQuery.active(in:caret:)` (`Sources/MCUI/Model/Session/MentionQuery.swift`)
+  finds the `@word` at the caret: the first `@` back from the caret that is at the start of
+  the text or after whitespace, then no whitespace up to the caret. A later `@` belongs to the
+  word (`@node_modules/@scope/x`). The caret is a UTF-16 offset. The range runs to the end of
+  the word; the query is the text before the caret. A word longer than 256 bytes is not a mention.
+- **Reporting the caret.** `ComposerEditor.onCaret` reports the text and the caret from
+  `textViewDidChangeSelection`, and from `textDidChange` before the text itself (so a forward
+  delete, which leaves the caret, re-reads the word). The caret is nil while text is selected
+  or an input method composes. Changes made by `updateNSView` or `place` are not reported.
+  `AppModel.composerCaretMoved(sessionId:text:caret:)` (`Sources/MCUI/Model/AppModel+Mentions.swift`)
+  opens, ranks or closes `AppModel.mentionPicker`.
+- **Rows.** `MentionPicker` (`Model/Session/MentionPicker.swift`) is a value.
+  - `MentionIndex` (`MentionIndex.swift`) holds the agents or skills, built once when the
+    picker opens and again when a `sessionCatalog` arrives. Names must pass
+    `CommandPalette.isSafeName`, once each without case.
+  - `typing(_:newId:)` ranks at once: the last file answer filtered by the query (its letters
+    in order, over UTF-8 folded when the answer came), then the local rows. It returns the
+    `searchFiles(sessionId:query:requestId:)` the query needs, or nil when the query did not change.
+  - `receiving(requestId:items:catalog:)` takes only the latest request's answer and reads at
+    most 512 items. The highlight stays on its row while that row is listed, when the user
+    moved it or it was on a file; an unmoved highlight on an agent or skill gives way to the
+    best file. `ending(requestId:)` stops the wait without an answer.
+  - At most 20 rows; agents and skills keep five places when files would fill the list.
+  - A keystroke folds no string: the budget tests count through `MentionPicker.$probe`
+    (zero per keystroke) and time a keystroke over 512 files, 1 000 skills and a
+    20 000-character draft (the fastest of seven runs, within 40 ms: the 8 ms budget with
+    ×5 headroom for a loaded test machine).
+- **Host paths are untrusted.** A path that is empty, absolute, starts with `~`, has an empty,
+  `.` or `..` part, holds a NUL or is over 1 024 bytes is not listed (`isContainedPath`). A
+  folder gets one trailing `/`. Rows are drawn through `TextSanitizer.reveal`
+  (`MentionPicker.label(for:)`, once per row); a path with hidden characters is listed with
+  them as tokens and fails `isAcceptable`, so a picked path is inserted exactly as listed.
+- **File search.** Only a host that announces `HostFeature.structuredSessions` is asked
+  (`canSearchFiles`). `HostConnection.features` yields each snapshot's announced features
+  (`Sources/MCClient/HostConnection.swift`, empty when a live link ends), and `AppCoordinator`
+  passes them to `AppModel.apply(hostFeatures:)`. Today's host does not announce it, so the
+  picker lists agents and skills only and never says "Searching files…".
+  - `scheduleMentionSearch` sends the search after `mentionDebounce` (60 ms) of quiet, through
+    `mentionSleep` (tests use a virtual clock); `sendMentionSearch` checks again that the
+    request is still the open picker's latest and the host searches.
+  - `ServerMessage.fileMatches` goes to `applyFileMatches`. An `.error` from the host, or
+    `mentionSearchTimeout` (2 s) without an answer, ends the wait (`endMentionSearch`).
+  - `isSearchingMentions` is the picker's wait while the host searches.
+- **Keys.** `Composer.handleKey` asks `AppModel.mentionKey(_:)` first, which decides on the
+  picker as it is at the moment of the key. ↑/↓ move. Tab accepts, and is kept while nothing is
+  listed, so focus never leaves the composer. Return accepts while rows are listed and
+  otherwise sends. A held Return or Tab acts once (`EditorCommandHandling.perform` ignores the
+  repeats). Escape goes through `AppModel.handle`: `cancel()` closes the picker after the
+  palette and its sheet, keeps the composer focused, and keeps it closed until that session's
+  draft changes (`mentionDismissedText`, per session).
+- **Closing.** Besides Escape, the picker closes when the session changes, the message is
+  sent (`sendComposer`), the draft no longer has the `@word` at `mentionCaret`
+  (`mentionDraftChanged`, from `setComposerDraft`), the link fails or the session ends (the
+  composer is disabled), or the composer loses the keyboard (`isComposerFocused` false). A row
+  is not focusable, so clicking one keeps the composer's keyboard.
+- **Accepting.** `acceptMention(at:)` finds the `@word` again in the live draft (nothing
+  changes if it went) and replaces it with `MentionPicker.insertion(for:)`, plus a space unless
+  whitespace already follows. The caret goes after the mention and after a following space or
+  tab, never past a line break. Mentions no longer in the text are dropped, then the new one
+  is added (`DraftMentions.adding`, at most 64). `composerCaret` carries the new text, the
+  caret and the `Edit` (the `@word`'s range and its replacement); on the next `caretRequest`,
+  `ComposerEditorCoordinator.place(_:caret:)` makes it through `shouldChangeText`,
+  `replaceCharacters` and `didChangeText` as one undo step, after ending an input-method
+  composition. If the view no longer shows the text the edit was made from, it shows the
+  model's text instead. Any other draft change clears `composerCaret`.
+- **The list.** `MentionPickerView` shows `window(count:selection:)`: the first `visibleRows`
+  (8) rows, or the eight ending at the highlight once it moves past them, so the highlight is
+  in view from the first frame; `position(of:count:)` adds "9–16 of 20". It is not a scroll
+  view: the mouse wheel does not move it. VoiceOver hears "N mentions" when it opens, each new
+  highlight, and the note.
+- **Chips and sending.** `DraftMentions.ranges(of:in:)` finds each mention's text as a word of
+  its own: after the start or whitespace, and before the end, whitespace, `, ; : ! ? ) ] }`,
+  quotes, or a full stop followed by whitespace or the end. `MentionChips.draw` tints those
+  ranges with the layout manager's temporary attributes, so the text and the caret are
+  untouched. `sendComposer` sends `draftMentions(for:)`, the mentions whose text is still
+  there. With attachments, `finishAttachmentSend` adds an image mention for each image stored
+  inside the session's `projectPath`, by its path relative to it
+  (`DraftMentions.images(from:in:)`). Both drivers read image mentions only under the
+  session's folder and refuse the whole message otherwise; uploads are stored in the host's
+  attachment folder, so today they stay text only (their host paths, `AttachmentPrompt`).
+
 ## Conversation rows
 
 `TimelineStore` (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) handles the new row kinds.
@@ -257,13 +348,139 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - Only the parent's strip row is rebuilt.
   - A call whose parent isn't held, a question, or a call under a question, is drawn as
     before.
-  - `ToolStrip` draws a parent with its children indented behind a hairline. It shows the
-    newest 24 children and counts the rest.
+  - `ToolStrip` draws a parent with its children indented behind a hairline
+    (`NestedToolSteps` in `Views/Session/ToolCapsule.swift`). It shows the newest 24
+    children and counts the rest ("12 earlier steps"). A click on the count shows every
+    child the store keeps, and "Show fewer" goes back.
+  - The store keeps fewer than `TimelineStore.Limits.childrenPerCall` (250) children per
+    call. At 250, 50 are forgotten like trimmed rows: the oldest finished ones first, and
+    running ones only when there are not enough finished. They are counted in
+    `ToolCallRow.hiddenChildren`, and the failed ones among them in `hiddenFailed`. A late
+    result for a forgotten child is ignored.
+  - Nested calls count as steps: `ToolCallRow.stepCount` is the call, its children and its
+    forgotten children. `ToolStepsSummary` counts children in its steps, running, failed and
+    edits, and forgotten children in its steps and failed. `ToolText.stripLabel` counts them.
 - **Edited calls.** `ToolCall.userModified == true` shows "edited" on the capsule
   (`ToolCallRow.isEdited`).
 - **`lastBuiltRowIds`** lists the rows built anew in the last update, not taken from the row
   cache. Tests read it through `RowProbe` (in `Tests/MCUITests/StreamingSnapshotTests.swift`)
   to assert spec §8a.2: a notice or a nested call rebuilds exactly one row.
+
+## Streaming performance
+
+Spec §8a.2 and §8a.5. The budgets are constants in `Sources/MCUI/Model/Feel/FeelBudget.swift`.
+`FeelSignpost` (`Model/Feel/FeelSignpost.swift`) wraps budgeted work in `os` signposts
+(subsystem `Octopod`, category `feel`); `timeline.apply` is the interval around one batch
+reaching a store. Signpost names are static strings.
+
+### One update per frame
+
+`AppModel.applyTimeline` (`Model/AppModel+Timeline.swift`) hands the watched store at most one
+batch per frame while `TimelineFlow.isCoalescing` is on. `RootView` turns it on when it appears
+(`AppModel.coalesceTimelineFrames`). A model no window draws applies every batch at once.
+
+- `FrameCoalescer` (`Model/Timeline/FrameCoalescer.swift`) is the gate. It is a pure value;
+  time is an argument. The frame is `FeelBudget.frame` (16.667 ms).
+- A batch that arrives a frame or more after the last hand-out is applied at once
+  (`passes`). So the first token is not delayed.
+- Later batches in the same frame are held. A held item is replaced by a newer item with the
+  same id only when the store would treat both alike (`TimelineFlow.replaces`): two messages,
+  two notices, two plans, two unknown records, or two tool calls with the same `toolUseId`,
+  parent and question-or-not. Any other pair is held in order. The rows end up the same as
+  without the gate.
+- The model asks for one hand-out at the frame's end (`TimelineFlow.schedule`, one
+  `Task.sleep`). It then applies everything held as one `merge`.
+- The model's clock is a wall clock and may be set. The wait is clamped to one frame
+  (`FrameCoalescer.delay`), the timer runs on real time, and a last hand-out that lies in the
+  future is ignored. So a clock that moves back never holds the stream for more than a frame.
+- `commitTimeline` is the one place that calls `dropStaleRewind` for a timeline batch.
+- A reset drops what is held, because it carries the whole conversation, and is applied at
+  once.
+- `syncWatch` applies what is held before it leaves a session. Nothing received is dropped.
+- At `TimelineStore.Limits.items` held items the model applies them without waiting.
+
+### One row per update
+
+- The store builds only the row that changed (`lastBuiltRowIds`); the others are the cached
+  values.
+- `ConversationList` draws each row as `TimelineRowView(…).equatable()`.
+  `TimelineRowView.==` compares `Face`: the row, the agent name, and only what that kind of
+  row uses (a strip's expansion for a tool row, the sent attachments for a user row). The
+  two callbacks are compared by presence. After an update, one row view of the window
+  differs.
+- No row reads its own geometry.
+- `BubbleColumn` (`Views/Session/Bubbles.swift`) keeps a `RowHeightCache` as its layout
+  cache. A bubble is measured once per width and the answer is reused to place it. SwiftUI
+  empties the cache when the bubble's content changes.
+- `SettledMentions` shows a reply's artifact chips for its text once the text has rested for
+  300 ms. While the reply streams, the mentions are not searched on every update.
+- `BubbleText.timestamp` keeps up to 512 formatted tooltip dates, so a bubble drawn again
+  formats its date once.
+
+### Markdown that grows
+
+`StreamingMarkdown` (`Model/Timeline/StreamingMarkdown.swift`) renders a reply that grows.
+Its output is always the output of `MarkdownRenderer.render` for the same text.
+
+- It keeps closed blocks and an open tail. While the text only grows, an update sanitizes and
+  parses the tail alone. Any other change starts over.
+- A block is closed when the parser read nothing at or after the last line to make it.
+  `MarkdownBlockParser.spans` gives the lines of each block. A list is closed when the next
+  block starts before the last line. Any other block is closed when the line that ended it
+  comes before the last line.
+- The tail is sanitized behind a sentinel (`"X\n"`: a visible character and a line break),
+  so the tail starts a line and its indentation is kept as the whole text would keep it.
+- Blocks close only while the text has no C0 or C1 control other than tab and line feed, and
+  no U+2028 or U+2029 (`isPlain`). An escape introducer can still swallow what follows it,
+  and other line breaks would break the mapping from sanitized lines to source bytes. Text
+  with one is still rendered correctly, from its last closed block on every update.
+- A source over `MarkdownRenderer.Limits.sourceBytes` is rendered whole. Once the sanitizer
+  cut it (`isCut`), text added to it is not rendered again: the sanitizer stops reading at the
+  limit, so nothing drawn can change. An escape introducer in the text ends that shortcut.
+- At the block limit, with every block closed, nothing more is parsed.
+
+`MarkdownCache` (`Model/Timeline/MarkdownCache.swift`) has two bounded stores.
+
+- **Finished text**, by SHA-256 of the source: 256 entries and 4 MiB of source at most, least
+  recently used first out.
+- **Rows being drawn**, by row id (`rendering(for:row:)`): one `StreamingMarkdown` for each of
+  the 8 rows used last. A row not held is looked up as finished text first. When a row
+  leaves, its final blocks become a finished entry. The states in between never do.
+
+`MarkdownRendering` carries the blocks as two arrays, `closed` and `open`. Renderings of one
+growing reply share the closed array, so an update copies no closed block.
+
+`MarkdownBlocksView` (`Views/Session/MarkdownBlocksView.swift`) draws each block as
+`MarkdownBlockView(…).equatable()`. A closed block carries a `MarkdownBlockStamp` (the
+rendering's generation and the block's index); two views with the same stamp are equal
+without comparing text. A conversation row's text (`AssistantText` with a row id) sets
+`Transaction.animation` to nil (`MarkdownBlocksView.still`), so text that arrives is never
+animated.
+
+### Scrolling
+
+`ConversationList.sizeChangeAnchor` anchors the list to its bottom only while it follows. While
+the user reads history there is no size-change anchor, and the list's `ScrollPosition` (by row
+id, with `scrollTargetLayout`) keeps the row in view where it is.
+
+### Memory
+
+`AppModel.trimTimelines` runs on every `tick` (once a second).
+
+- A session neither shown nor watched for `FeelBudget.idleTimeline` (10 minutes) keeps its
+  last 200 rows (`TimelineStore.keepLastWindow`). `lastId` stays, so reopening watches with
+  `after`.
+- `TimelineMemory` (`Model/Timeline/TimelineMemory.swift`) estimates what a store holds: the
+  UTF-8 bytes of every string, twice where a sanitized copy is kept, plus 256 bytes per row
+  and 512 per call. A store over `FeelBudget.clientBytesPerSession` (40 MiB) sets its oldest
+  rows aside until it is at 90% of the budget (`shrink(toBytes:)`, `shrinkTarget`), so it is
+  not shrunk again by every row. The rows of the open window, at least 200, always stay.
+- Rows set aside either way are counted in `setAsideCount` and `hiddenCount`. "Show earlier"
+  first pages through the rows held. Then it calls `onReloadEarlier`: the model sends
+  `watchTimeline(after: nil)`, and the reset that answers opens the window 200 rows wider
+  and leaves the scroll position alone.
+- Without a connection (or for a session not watched) `AppModel.reloadTimeline` shows the
+  toast "Earlier messages load when the Studio is connected." and the store expects no answer.
 
 ## Terminal hand-off
 
@@ -298,7 +515,8 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     key signs exactly that request. A declined Touch ID sends nothing.
 - **One at a time.** An open is a `HandoffFlight` from the press (before any Touch ID; a
   declined one ends it, through `sendProven`'s `declined`), a return from its send. It
-  stays in `terminalFlights` until the session's drive shows its target, any `.error` arrives, the link drops, the session
+  stays in `terminalFlights` until the session's drive shows its target, a `failure` answering that session's
+  `openInTerminal` or `returnFromTerminal` arrives (from an older host: any `.error`), the link drops, the session
   goes, or `commandAnswerWindow` (15 s) passes. Meanwhile open and return send nothing, and
   the bar reads "Returning…".
 - **Return.** `returnFromTerminal(sessionId:)` sends `returnFromTerminal` only for a session
@@ -350,9 +568,11 @@ list; the list's scroll position and follow state do not change.
   output: text with `TextSanitizer.multiline` to 64 KiB; tables to 512 rows, 16 columns and
   512 characters a cell; MCP servers once each, at most 128, without an empty name, one over
   128 bytes, or one that sanitizing would change.
-- **No answer.** Errors name no command, so any `.error` ends every awaited refresh with
-  "The host reported an error." (`commandsFailed`; errors carry no id yet, so the text is not
-  shown as the panel's); a refresh older than
+- **No answer.** A `failure` answering a `runCommand` ends the awaited refresh of that
+  session's panel whose command it names (every refresh of that session when it names none)
+  with "The host reported an error." (`commandsFailed(_:)`, `SessionPanels.failing`); the
+  host's text is the toast. From an older host, whose errors name no command, any `.error`
+  ends every awaited refresh the same way (`commandsFailed()`). A refresh older than
   `commandAnswerWindow` ends with "No answer from the agent." on `tick`; a dropped link ends
   them with "The connection dropped before the agent answered." The content stays.
 - `SessionPanelSheet` (`Views/Session/Panels/SessionPanelSheet.swift`) draws every panel:
@@ -365,7 +585,8 @@ list; the list's scroll position and follow state do not change.
   while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable
   ASCII without `\`, at most 2 048 bytes, and `URLComponents` reads `https`, a host of
   `[A-Za-z0-9.-]+`, and no user or password; otherwise `.unreadable`. A page still
-  `.waiting` ends `.failed` on any `.error`, after `commandAnswerWindow`, or on link loss. The panel shows the host on its own line and
+  `.waiting` ends `.failed` on a `failure` answering that session's `runCommand` for
+  `mcpLogin` (or naming no command; from an older host, any `.error`), after `commandAnswerWindow`, or on link loss. The panel shows the host on its own line and
   the address as selectable text; nothing opens it. The sign-in ends with the next
   `mcpList` answer, and is not shown once its server no longer needs one
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
@@ -387,8 +608,9 @@ list; the list's scroll position and follow state do not change.
     session still owes an answer to an earlier dry run (`owedDryRuns`, session id to the
     time sent, kept even when that request was cancelled, failed or timed out), with a
     toast. An owed dry run is settled only by its `rewindPreview` (only for
-    `rewindFiles`), a dropped link, or `owedDryRunWindow` (120 s, on `tick`); an `.error`
-    names no request, so it settles none. The preview is taken only when one was owed and
+    `rewindFiles`), a dropped link, or `owedDryRunWindow` (120 s, on `tick`); no error
+    settles one: an older host's `.error` names no request, and a `failure` ends only the
+    checking dry run. The preview is taken only when one was owed and
     the shown request is that session's files rewind, still checking; it becomes
     `.preview`, with a fresh baseline. So a late answer to an abandoned dry run is never
     taken for another message. `confirmRewind()` sends `dryRun: false` only for a
@@ -400,7 +622,9 @@ list; the list's scroll position and follow state do not change.
     earlier" does not change. `dropStaleRewind()` runs after every host event and every timeline batch: a
     preview or a question whose baseline changed goes, with "The conversation moved on:
     ask again to rewind."
-  - **No answer.** A dry run ends `.failed` on any `.error`, after `commandAnswerWindow`, or
+  - **No answer.** A dry run ends `.failed` on a `failure` answering that session's
+    `runCommand` for a rewind command (or naming no command; from an older host, any
+    `.error`), after `commandAnswerWindow`, or
     when the link drops, as the panels do; a late preview is not taken.
   - `RewindConfirmBar` draws under the message (`ConversationList`'s `rewind`), or above
     the composer while that message is not drawn. Cancel has Escape.

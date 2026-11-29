@@ -48,9 +48,9 @@ extension HostEngine {
         do {
             found = try session(sessionId)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
-        guard let session = found else { return [.error("unknown session")] }
+        guard let session = found else { return [.error(HostErrorText.unknownSession)] }
         guard session.agent == .claude, dialogState.trust[session.id] == .folder else {
             return [.error(Self.noTrustQuestionReason)]
         }

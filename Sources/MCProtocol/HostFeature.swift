@@ -15,11 +15,14 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// fast liveness limits (`Heartbeat.default`): an older host answers a ping in turn,
     /// behind a slow request, and would be declared dead.
     case linkAck
+    /// Sends `ServerMessage.failure` (a `HostError` with its subject and code) instead of
+    /// `ServerMessage.error` to a client that announced `ClientFeature.structuredErrors`.
+    case structuredErrors
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it. `structuredSessions` is not announced yet; the task that
     /// makes `HostEngine` drive sessions through the structured drivers adds it here.
-    public static let current: Set<HostFeature> = [.ping, .linkAck]
+    public static let current: Set<HostFeature> = [.ping, .linkAck, .structuredErrors]
 
     /// The features a snapshot line announces, read without decoding anything else.
     /// Nil when the line is not a snapshot; unknown feature names are skipped.
@@ -59,5 +62,24 @@ extension LineCodec {
             }
             return nil
         }
+    }
+}
+
+/// Optional abilities a client announces in its `hello` (`features`), so a newer host uses
+/// them only with a client that understands them. An older host ignores the field; an older
+/// client omits it, and the host then treats it as knowing none.
+public enum ClientFeature: String, Sendable, CaseIterable {
+    /// Reads `ServerMessage.failure`: the host sends its errors with their subject and code.
+    case structuredErrors
+
+    /// What a client built from this code announces.
+    public static let current: Set<ClientFeature> = [.structuredErrors]
+
+    /// `current` as the `hello` carries it: raw values, sorted.
+    public static var announced: [String] { current.map(\.rawValue).sorted() }
+
+    /// The features a `hello`'s list names; unknown names are skipped.
+    public static func named(in names: [String]?) -> Set<ClientFeature> {
+        Set((names ?? []).compactMap(ClientFeature.init(rawValue:)))
     }
 }

@@ -30,6 +30,8 @@ actor ClientWriter {
     /// Told how many lines wait in the push lane whenever that changes (`ClientOutbox`).
     private let pushBacklog: @Sendable (Int) -> Void
     private var loggedDrift = false
+    /// Whether the client announced `ClientFeature.structuredErrors` in its `hello`.
+    private var structuredErrors = false
     private var scheduler = OutboundScheduler()
     private var closed = false
     private var finishing = false
@@ -54,12 +56,23 @@ actor ClientWriter {
     /// The window in bytes, or nil for a client that has not acknowledged anything.
     var windowBytes: Int? { scheduler.window?.bytes }
 
+    /// From now on, errors go out as `ServerMessage.failure` (the client announced
+    /// `ClientFeature.structuredErrors`); until then, as plain `ServerMessage.error`.
+    func useStructuredErrors() {
+        structuredErrors = true
+    }
+
+    /// `message` as one line, in the form this client reads errors in.
+    private func line(_ message: ServerMessage) -> Data? {
+        ControlServer.encode(message.forClient(structuredErrors: structuredErrors))
+    }
+
     /// Queues `message` in its lane, waiting while that lane is full. False when the
     /// message cannot be encoded within the line cap or the connection is ending. True
     /// means queued, not written: a failed write ends `run()`.
     @discardableResult
     func send(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) async -> Bool {
-        guard let line = ControlServer.encode(message) else { return false }
+        guard let line = line(message) else { return false }
         let lane = lane ?? message.lane
         while !closed, !finishing, !scheduler.hasRoom(in: lane) {
             await withCheckedContinuation { waiting[lane.rawValue].append($0) }
@@ -71,7 +84,7 @@ actor ClientWriter {
     @discardableResult
     func offer(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) -> Bool {
         let lane = lane ?? message.lane
-        guard let line = ControlServer.encode(message), scheduler.hasRoom(in: lane) else { return false }
+        guard let line = line(message), scheduler.hasRoom(in: lane) else { return false }
         return enqueue(line, in: lane)
     }
 
@@ -146,7 +159,7 @@ actor ClientWriter {
     func finish(with final: ServerMessage? = nil) {
         guard !closed, !finishing else { return }
         finishing = true
-        scheduler.finish(with: final.flatMap(ControlServer.encode))
+        scheduler.finish(with: final.flatMap(line))
         releaseEveryone()
     }
 

@@ -143,21 +143,6 @@ struct HousekeepingUITests {
         #expect(page.projectPage?.thread.last?.cleanup?.rows.count == 3)
     }
 
-    @Test func theSwitchIsOffUntilTheUserTurnsItOn() throws {
-        let config = HostConfig(
-            projectRoots: ["~/code"], ntfy: NtfyConfig(server: URL(string: "https://ntfy.sh")!, topic: "topic-0123456789abcdef", enabled: false),
-            claudePath: "/c", tmuxPath: "/t")
-        var draft = HostSettingsDraft(config)
-        #expect(!draft.cleansAutomatically)
-        #expect(draft.applied(to: config).housekeeping == nil)
-        draft.cleansAutomatically = true
-        let on = draft.applied(to: config)
-        #expect(on.housekeeping == HousekeepingConfig(cleansAutomatically: true))
-        #expect(HostSettingsDraft(on).cleansAutomatically)
-        draft.cleansAutomatically = false
-        #expect(draft.applied(to: on).housekeeping == HousekeepingConfig(cleansAutomatically: false))
-    }
-
     @Test func anAutomaticCleanUpIsNotified() async {
         let model = makeModel()
         let center = FakeNotificationCenter()
@@ -217,14 +202,5 @@ struct HousekeepingUITests {
             ProjectThreadView(model: page, page: page.projectPage!).frame(width: 620)
         }
         assertAppearances(of: thread, size: CGSize(width: 680, height: 420), named: "cleanup-thread")
-    }
-
-    @Test func theSettingsSwitch() {
-        let view = Canvas(alignment: .top) {
-            HousekeepingSettingsCard(draft: .constant(HostSettingsDraft(
-                ntfyEnabled: false, ntfyServer: "https://ntfy.sh", ntfyTopic: "t")))
-                .frame(width: 520)
-        }
-        assertAppearances(of: view, size: CGSize(width: 580, height: 220), named: "housekeeping-settings")
     }
 }

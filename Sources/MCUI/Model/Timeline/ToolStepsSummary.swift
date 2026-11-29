@@ -51,7 +51,10 @@ public struct StripExpansion: Hashable, Sendable {
 }
 
 /// A tool strip's quiet line: "Working · 4 steps" while a call runs, else "4 steps",
-/// with failures and the edits' line counts after it.
+/// with failures and the edits' line counts after it. Calls made under a call (a
+/// subagent's work) count as steps, run, fail and edit like the others. Calls the store
+/// forgot still count as steps and as failures; the store forgets running calls last, so
+/// "Working" follows the calls kept.
 public struct ToolStepsSummary: Hashable, Sendable {
     public let steps: Int
     public let isRunning: Bool
@@ -66,10 +69,11 @@ public struct ToolStepsSummary: Hashable, Sendable {
     }
 
     public init(_ calls: [ToolCallRow]) {
-        steps = calls.count
-        isRunning = calls.contains { $0.status == .running }
-        failed = calls.filter { $0.status == .failed }.count
-        let changes = calls.filter(ToolText.isEdit)
+        let all = calls.flatMap { [$0] + $0.children }
+        steps = calls.reduce(0) { $0 + $1.stepCount }
+        isRunning = all.contains { $0.status == .running }
+        failed = all.filter { $0.status == .failed }.count + calls.reduce(0) { $0 + $1.hiddenFailed }
+        let changes = all.filter(ToolText.isEdit)
         edits = changes.isEmpty ? nil : Edits(
             added: changes.reduce(0) { $0 + ($1.linesAdded ?? 0) },
             removed: changes.reduce(0) { $0 + ($1.linesRemoved ?? 0) },
