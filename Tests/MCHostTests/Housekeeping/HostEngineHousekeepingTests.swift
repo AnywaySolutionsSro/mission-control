@@ -15,7 +15,7 @@ import Testing
         let scratchpad: String
 
         init(configured: Bool = true) async throws {
-            h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview())
+            h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview(tools: GitFixture.tools()))
             trashed = h.base.appendingPathComponent("trashed")
             build = h.projectPath + "/.build"
             let scratch = h.base.appendingPathComponent("scratch").path
@@ -125,7 +125,7 @@ import Testing
     }
 
     @Test func theSwitchIsOnUntilTurnedOffAndSurvivesTheConfigFile() throws {
-        let h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview())
+        let h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview(tools: GitFixture.tools()))
         defer { h.cleanup() }
         #expect(h.config.housekeeping == nil && h.config.effectiveHousekeeping.cleansAutomatically)
         #expect(HousekeepingConfig().cleansAutomatically)
@@ -214,7 +214,7 @@ import Testing
         let clock = h.clock
         let service = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, timeline: { _ in [] },
-            app: SupervisorAppAccess(leftovers: { Self.report() }), runner: h.git, http: h.http, clock: { clock.now },
+            app: SupervisorAppAccess(leftovers: { Self.report() }), runner: h.git, git: .fake, http: h.http, clock: { clock.now },
             calendar: TestCalendar.utc, log: { _ in })
         let use: JSONValue = .object([
             "type": .string("tool_use"), "id": .string("toolu_1"), "name": .string("propose_cleanup"),

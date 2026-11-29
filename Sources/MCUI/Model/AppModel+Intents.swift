@@ -14,9 +14,16 @@ extension AppModel {
         case .inbox: return attention.showsApprovals ? selectedCard : nil
         // Home's "Needs you" shows every card, whatever the inbox's filter.
         case .home: return selectedCard
-        case .sessions: return sessionDecisionCard
+        case .sessions: return sessionDecisionCard.flatMap { isPickedElsewhere($0.id) ? nil : $0 }
         case .decided, .dashboard: return nil
         }
+    }
+
+    /// The last pick was another request, on a supervisor's review card: the keys act on
+    /// that one only, never on the session's front card instead.
+    private func isPickedElsewhere(_ id: UUID) -> Bool {
+        guard let picked = selection.onceOnlyDecisionId, selection.decisionId == picked else { return false }
+        return picked != id
     }
 
     /// Approves the card the decision keys act on. A plan or a form is never approved this
@@ -162,7 +169,46 @@ extension AppModel {
     public func beginReply() {
         guard let card = decidableCard, card.question == nil else { return }
         selection.decisionId = card.id
+        selection.reviewReplyId = nil
         isReplying = true
+    }
+
+    /// Reply on a supervisor's review card: on that card's own request, never on the card
+    /// the keys act on. It selects the request once only; `submitReply` denies that one.
+    public func beginReply(onReviewOf id: UUID) {
+        guard canDecide, inFlight[id] == nil, let record = pending.first(where: { $0.id == id }), record.question == nil
+        else { return }
+        select(decision: id, onceOnly: true)
+        selection.reviewReplyId = id
+        isReplying = true
+    }
+
+    /// On every selection change: a reply begun on a review card ends (its draft dropped,
+    /// nothing sent) once another request is selected, by a click, a key or anything else,
+    /// so only one reply field exists, on the card it denies. A pinned request that left
+    /// `pending` is left to `endOrphanedReviewReply`, which says so.
+    func reviewReplyFollowsSelection() {
+        guard isReplying, let pinned = selection.reviewReplyId, selection.decisionId != pinned,
+              pending.contains(where: { $0.id == pinned }) else { return }
+        endReply()
+        replyDraft = ""
+    }
+
+    static let answeredElsewhereMessage = "That request was answered elsewhere"
+
+    /// After a rebuild: a review-card reply whose request left `pending` without this
+    /// window answering it ends, with a notice, rather than dropping its draft unseen.
+    func endOrphanedReviewReply() {
+        guard isReplying, let id = selection.reviewReplyId, !pending.contains(where: { $0.id == id }),
+              inFlight[id] == nil, !queue.decisionIds.contains(id) else { return }
+        endReply()
+        replyDraft = ""
+        showToast(.conflict, Self.answeredElsewhereMessage)
+    }
+
+    /// The reply on a review card's request is in progress (`beginReply(onReviewOf:)`).
+    public func isReplyingOnReview(of id: UUID) -> Bool {
+        isReplying && selection.reviewReplyId == id
     }
 
     public func cancelReply() {
@@ -171,6 +217,7 @@ extension AppModel {
 
     private func endReply() {
         isReplying = false
+        selection.reviewReplyId = nil
         editingFields.remove(.reply)
     }
 
@@ -198,7 +245,18 @@ extension AppModel {
     public func submitReply() {
         guard isReplying else { return }
         let note = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        denySelected(message: note.isEmpty ? nil : note)
+        let message = note.isEmpty ? nil : note
+        // A reply begun on a review card denies the request it began on, whatever the
+        // selection or the keys' card is now. It ends once that request is no longer pending.
+        if let id = selection.reviewReplyId {
+            decide(id: id, verdict: .deny, message: message)
+            if !pending.contains(where: { $0.id == id }) {
+                endReply()
+                replyDraft = ""
+            }
+            return
+        }
+        denySelected(message: message)
     }
 
     // MARK: Navigation
@@ -208,8 +266,11 @@ extension AppModel {
         selection.projectPath = nil
     }
 
-    public func select(decision id: UUID) {
+    /// `onceOnly`: picked on a supervisor's review card, so "for this session" is not
+    /// offered for it while it stays selected (`offersSessionScope(_:)`).
+    public func select(decision id: UUID, onceOnly: Bool = false) {
         selection.decisionId = id
+        selection.onceOnlyDecisionId = onceOnly ? id : nil
         settleUntil = nil
     }
 
@@ -383,8 +444,9 @@ extension AppModel {
             return handled
         }
         switch intent {
-        case .moveNext: return scrollShortcuts(by: 1) || moveRewind(by: 1) || moved(by: 1)
-        case .movePrevious: return scrollShortcuts(by: -1) || moveRewind(by: -1) || moved(by: -1)
+        case .moveNext: return scrollShortcuts(by: 1) || moveAgentSelection(by: 1) || moveRewind(by: 1) || moved(by: 1)
+        case .movePrevious:
+            return scrollShortcuts(by: -1) || moveAgentSelection(by: -1) || moveRewind(by: -1) || moved(by: -1)
         case .newSession: beginNewSession()
         case .focusSearch: requestSearchFocus()
         case .showArea(let area): show(area)
@@ -438,12 +500,12 @@ extension AppModel {
 
     /// What Escape closes, topmost first.
     enum Cancellable: Equatable {
-        case shortcuts, palette, commandArgument, mentionPicker, newSession, rename, composerMenu, bypass, rewind
+        case shortcuts, palette, commandArgument, agents, mentionPicker, newSession, rename, composerMenu, bypass, rewind
         case commandOutput, reply, endConfirmation, turnCursor, query, question, field, card, projectPage
     }
 
     /// The topmost thing Escape closes now: the shortcut overlay, the command palette or its
-    /// sheet, the `@` picker, New session, a rename, a composer menu, "Allow everything?", a
+    /// sheet, the Agents view (its "Stop all?" first), the `@` picker, New session, a rename, a composer menu, "Allow everything?", a
     /// rewind question, a command's answer card (with no field taking text), the reply, "End
     /// this session?", the turn cursor, the search, a question card (skipped), a text field
     /// (left), a focused card of the session (left for the composer), the project page.
@@ -451,6 +513,7 @@ extension AppModel {
         if focusState.showsShortcuts { return .shortcuts }
         if palette != nil { return .palette }
         if commandArgument != nil { return .commandArgument }
+        if agentsView.open != nil { return .agents }
         if mentionPicker != nil { return .mentionPicker }
         if isComposingSession { return .newSession }
         if renamingSessionId != nil { return .rename }
@@ -479,6 +542,7 @@ extension AppModel {
         case .shortcuts: closeShortcuts()
         case .palette: closePalette()
         case .commandArgument: cancelArgument()
+        case .agents: closeAgents()
         // The `@` picker closes; the composer keeps the keyboard.
         case .mentionPicker: _ = dismissMentionPicker()
         case .newSession: cancelNewSession()

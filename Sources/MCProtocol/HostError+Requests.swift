@@ -74,6 +74,7 @@ public enum RequestName {
     public static let watchTimeline = "watchTimeline"
     public static let unwatchTimeline = "unwatchTimeline"
     public static let runCommand = "runCommand"
+    public static let interrupt = "interrupt"
     public static let openInTerminal = "openInTerminal"
     public static let returnFromTerminal = "returnFromTerminal"
     public static let setSessionModel = "setSessionModel"

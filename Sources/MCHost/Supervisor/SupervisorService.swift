@@ -64,13 +64,15 @@ public actor SupervisorService {
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
     /// With `initiativeFolder` the service runs its initiative checks there (the app's own
     /// host); without it, none run and the feed only reads the store. `home` is the user's
-    /// home folder for the run's tools; it has no default that looks one up.
+    /// home folder for the run's tools; it has no default that looks one up. `git` is the
+    /// host's git (`GitTools`), which `runner` runs; it has no default either.
     public init(
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
         timeline: @escaping @Sendable (String) async -> [String] = { _ in [] },
         app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning = SystemProcessRunner(),
+        git: GitTools,
         clock: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
         log: @escaping @Sendable (String) -> Void = { _ in },
@@ -79,7 +81,7 @@ public actor SupervisorService {
     ) {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
-            http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
+            git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
             initiative: initiativeFolder.flatMap { InitiativeSetup.standard(app: app, folder: $0, log: log) })
     }
 
@@ -87,7 +89,7 @@ public actor SupervisorService {
         store: Store, keys: any APIKeyProvider, budget: SupervisorBudgetConfig,
         projects: @escaping @Sendable () async -> [ProjectInfo]?,
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
-        runner: any ProcessRunning,
+        runner: any ProcessRunning, git: GitTools,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
         log: @escaping @Sendable (String) -> Void, home: String = "", initiative setup: InitiativeSetup? = nil,
         brain: (any SupervisorBrain)? = nil
@@ -97,7 +99,7 @@ public actor SupervisorService {
         sessions = store
         self.brain = brain ?? APIBrain(agent: SupervisorAgent(client: AnthropicClient(http: http), keys: keys))
         self.keys = keys
-        gatherer = ProjectContextGatherer(runner: runner)
+        gatherer = ProjectContextGatherer(runner: runner, tools: git)
         self.projects = projects
         self.timeline = timeline
         self.app = app

@@ -1,6 +1,11 @@
 import Foundation
 
-/// The `git` and `gh` executables the host runs, found once at start.
+/// The `git` and `gh` executables the host runs, and where what that git is made of is
+/// learned (`GitInstalls`).
+///
+/// Nothing here is process-wide: the composition root (`Sources/Octopod/OctopodApp.swift`)
+/// locates the tools of this Mac once and hands the same value to every part of the host,
+/// so they all run the same git and learn its install once. Tests build their own.
 public struct GitTools: Sendable, Equatable {
     /// The git every Mac with the developer tools has.
     public static let systemGit = URL(fileURLWithPath: "/usr/bin/git")
@@ -16,23 +21,34 @@ public struct GitTools: Sendable, Equatable {
     /// The programs gh's sandbox lets it start, besides itself and git.
     public let ghPrograms: [String]
 
-    /// The tools of this Mac, found once: every part of the host runs the same git.
-    public static let located = locate()
+    /// Learns, once per executable, what `git` is made of before any git runs.
+    let installs: GitInstalls
 
-    public init(git: URL?, gh: URL?, ghPrograms: [String] = GitTools.ghPrograms) {
+    init(git: URL?, gh: URL?, ghPrograms: [String] = GitTools.ghPrograms, installs: GitInstalls) {
         self.git = git
         self.gh = gh
         self.ghPrograms = ghPrograms
+        self.installs = installs
     }
 
-    /// The first executable candidate of each.
+    /// No git and no gh: every git call fails with `gitMissing`, and nothing is started.
+    public static var none: GitTools { GitTools(git: nil, gh: nil, installs: GitInstalls(known: [])) }
+
+    /// The first executable candidate of each. `lookup` runs the few commands that learn
+    /// what the git found is made of (`GitInstalls.install(of:)`); nothing runs here.
     public static func locate(
+        lookup: any ProcessRunning,
         isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> GitTools {
         func first(_ candidates: [String]) -> URL? {
             candidates.first(where: isExecutable).map { URL(fileURLWithPath: $0) }
         }
-        return GitTools(git: first(gitCandidates), gh: first(ghCandidates))
+        return GitTools(git: first(gitCandidates), gh: first(ghCandidates), installs: GitInstalls(runner: lookup))
+    }
+
+    /// The same executables. Where their installs are learned does not count.
+    public static func == (lhs: GitTools, rhs: GitTools) -> Bool {
+        lhs.git == rhs.git && lhs.gh == rhs.gh && lhs.ghPrograms == rhs.ghPrograms
     }
 }
 
@@ -62,7 +78,7 @@ struct GitRunner: Sendable {
     let runner: any ProcessRunning
     let tools: GitTools
 
-    private var hardened: HardenedGit { HardenedGit(runner: runner, git: tools.git) }
+    private var hardened: HardenedGit { HardenedGit(runner: runner, tools: tools) }
 
     /// See `HardenedGit.run`.
     func git(_ args: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {

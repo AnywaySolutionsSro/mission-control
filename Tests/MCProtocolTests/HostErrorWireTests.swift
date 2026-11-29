@@ -96,7 +96,7 @@ struct HostErrorWireTests {
         #expect(HostFeature.announced(in: line)?.contains(.structuredErrors) == true)
     }
 
-    @Test func aClientAnnouncesStructuredErrorsInItsHello() throws {
+    @Test func aClientAnnouncesItsFeaturesInItsHello() throws {
         #expect(ClientFeature.announced == ["notesCards", "structuredErrors"])
         let hello = ClientMessage.hello(cursor: 2, features: ClientFeature.announced)
         try roundTrip(hello)

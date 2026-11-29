@@ -266,6 +266,7 @@ extension AppModel {
         if !editingFields.subtracting([.palette, .commandArgument]).isEmpty, !isComposingSession {
             open.append(.sheet(FocusSheet.field))
         }
+        if let agents = agentsView.open, agents.sessionId == focusSessionId { open.append(.agents) }
         if palette != nil { open.append(.palette) }
         if commandArgument != nil { open.append(.sheet(FocusSheet.commandArgument)) }
         if mentionPicker != nil { open.append(.completion) }
