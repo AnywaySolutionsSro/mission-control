@@ -38,6 +38,8 @@ extension HostEngine {
         case .renameSession(let sessionId, let title):
             return renameSession(sessionId, title: title)
         case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
+            // A paused session reads its agent no more: the message is refused, saying why.
+            if let refusal = pauseRefusal(sessionId) { return refusal }
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
         case .sendNow(let sessionId, _):

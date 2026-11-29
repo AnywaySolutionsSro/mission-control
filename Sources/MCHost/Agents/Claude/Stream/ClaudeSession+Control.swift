@@ -115,7 +115,7 @@ extension ClaudeSession {
     // MARK: Control requests
 
     /// Sends one control request and waits for its answer, at most `timeout` (the session's
-    /// `requestTimeout` when nil) on the injected clock. Throws `timedOut(<subtype>)`,
+    /// `requestTimeout` when nil) of awake time (`awake`): time the Mac slept does not count. Throws `timedOut(<subtype>)`,
     /// `refused(<the CLI's error code>)`, or what the session ended with. Under a broker the
     /// time counts from when the line was written: the write has the transport's own
     /// deadline, which may be longer than the request's.
@@ -123,7 +123,7 @@ extension ClaudeSession {
         -> JSONValue {
         let id = given ?? correlator.next()
         let wait = Self.seconds(timeout ?? requestTimeout)
-        let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
+        let deadline = durable == nil ? awake.now().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: message.name, deadline: deadline) else { throw .refused("too many requests") }
         do {
             try await write(message, requestId: id)
@@ -131,7 +131,7 @@ extension ClaudeSession {
             correlator.discard(id)
             throw error
         }
-        if durable != nil { correlator.extend(id, to: clock().addingTimeInterval(wait)) }
+        if durable != nil { correlator.extend(id, to: awake.now().addingTimeInterval(wait)) }
         watch()
         let reply = await withCheckedContinuation { correlator.await(id, $0) }
         return try reply.get()
@@ -192,7 +192,7 @@ extension ClaudeSession {
 
     /// Fails the requests past their deadline. False once none is open: the watchdog ends.
     private func expire() -> Bool {
-        let late = correlator.expire(at: clock())
+        let late = correlator.expire(at: awake.now())
         if late > 0 { note("requests timed out: \(late)") }
         guard correlator.isEmpty else { return true }
         watchdog = nil

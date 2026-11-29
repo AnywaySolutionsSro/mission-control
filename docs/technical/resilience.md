@@ -136,12 +136,26 @@ The update prompt on a host tells the user how many decisions are pending (`Upda
 
 ## Keeping the Studio awake
 
-`KeepAwake` (`Sources/MCHost/Resilience/KeepAwake.swift`) holds one power assertion while it is enabled and any session is `working` or `waitingOnMe`.
+`KeepAwake` (`Sources/MCHost/Resilience/KeepAwake.swift`) holds one power assertion while it is enabled and any session has a running turn: it is `working`, or `waitingOnMe` in the middle of a turn. A turn's end releases it. While no host is attached, each broker holds its own (`BrokerPower`, see [session-broker.md](session-broker.md)).
 
 - The assertion is IOKit's `PreventUserIdleSystemSleep`. The Mac does not idle-sleep. The display may still sleep.
 - It follows the engine's event stream (`KeepAwake.follow`).
 - It is released when no session needs it, and by macOS when the process exits.
 - `ResilienceConfig.keepAwake` is the switch. `HostRuntime.setKeepAwake` changes it while running.
+- If the Studio sleeps anyway (keep-awake off, the lid, a forced sleep), request deadlines do not count the sleep: they run on `SleepSafeClock` (see [session-engine-structured.md](session-engine-structured.md#control-requests-and-deadlines)). The laptop reconnects by itself.
+
+## Failures the user can see through
+
+`Sources/MCHost/Engine/HostEngine+Failures.swift` holds what spec §7a rows 5–9 add. Every notice and push is in Octopod's fixed words; text of the agent's is never shown as the host's.
+
+| Failure | What the host does | Where |
+|---|---|---|
+| The agent crashes | `exited(crashed)` makes the session `errored`. The conversation is kept, with one notice: "The agent stopped unexpectedly." and, when there is one, the last line of its stderr, cleaned (`TextSanitizer.plain`), cut to `maxCrashDetail` (120) and quoted after "It last wrote:". Pending decisions expire, the journal is collected and the broker folder removed. The phone gets `AttentionPush.crashedHeadline` (kind `errored`). The session's lifecycle state says `crashed` (`DriveState.crashed`, `markCrashed`) until its next agent completes a handshake (`agentRuns`); the client's crashed banner follows it. Resume starts a new broker on `Conversation.resume`. | `HostEngine+Shutdown.swift` |
+| Three crashes within a minute | `CrashLoop` (`Sources/MCHost/Engine/CrashLoop.swift`) keeps at most three crash times per session; one dated after "now" (a clock that went back) is not counted. The third within `CrashLoop.window` (60 s) stops automatic starts (`refused("crash loop")`); the user's Resume clears it. | `CrashLoop.swift`, `HostEngine+Failures.swift` |
+| The agent is signed out | `notice(.authRequired)` (or a turn that failed with `.auth`) flags every session of that agent (`needsLogin`) and marks the agent signed out in the inventory. The next inventory probe that finds it signed in clears the flag for all of them (`refreshInventory`); a handshake or a completed turn clears it too and marks the agent signed in. A probe that was under way when a newer state was told does not overwrite it (`AgentInventory.setLoggedIn` counts what was told). The agent that runs is not restarted. | `HostEngine+DriveEvents.swift`, `Lifecycle/HostEngine+AgentLifecycle.swift` |
+| The subscription's limit | Claude's `rate_limit_event` with status `rejected` makes the window 100 %; the host-wide `usage` event carries its reset time. The turn's `result` fails it with `.usageLimit`: the session is `idle`, with the notice "The turn failed: the subscription's usage limit was reached." Nothing is sent again by itself. | `HostEngine+Usage.swift`, `HostEngine+DriveEvents.swift` |
+| The disk is full | The broker says `degraded(diskFull)`; the driver tells `notice(.paused(.diskFull))`. The session is paused (`DriveState.paused`): one notice in its conversation, `SessionLifecycleState.paused`, and one push for the whole Studio (`AttentionPush.pausedHeadline`, coalesced under `diskPushKey`). A message to it is refused with "The Studio's disk is full. Sessions are paused." When the broker recovers (`paused(nil)`), a notice says the session continues. A reason the version does not know pauses too (`SessionPause.unknown`). The agent's exit forgets the pause. | `HostEngine+Failures.swift`, `HostEngine+Messages.swift` |
+| The host's own event log cannot be written | `appendEvent` (used by `emit`) tells every client once with `.error(storeWriteFailed)`, logs it, and throws as before: what cannot be recorded is refused (a request is denied). The conversation keeps streaming (`TimelineService`). The next write that succeeds ends the state; a later failure tells again. | `HostEngine+Failures.swift`, `HostEngine+Events.swift` |
 
 ## Starting again after a crash
 
