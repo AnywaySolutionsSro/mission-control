@@ -153,6 +153,9 @@ struct CommandPaletteViewTests {
         CommandBackdropView(backdrop: CommandBackdrop(sessionId: "s", generation: 1)) { taps += 1 }.tap()
         CommandBackdropView(backdrop: CommandBackdrop(sessionId: "s", lingering: true, generation: 1)) { taps += 1 }.tap()
         #expect(taps == 1)
+        // Dimmed while in use, all but clear while it lingers.
+        #expect(CommandBackdropView.opacity(CommandBackdrop(sessionId: "s", generation: 1)) == 0.12)
+        #expect(CommandBackdropView.opacity(CommandBackdrop(sessionId: "s", lingering: true, generation: 1)) < 0.01)
         #expect(CommandMotion.animation(reduceMotion: true) != CommandMotion.animation(reduceMotion: false))
         _ = CommandMotion.transition(reduceMotion: true)
         _ = CommandMotion.transition(reduceMotion: false)
@@ -315,6 +318,37 @@ struct CommandPaletteViewTests {
         let long = height(.text(Array(repeating: "line", count: 400).joined(separator: "\n")))
         #expect(short < 100)
         #expect(long > CommandOutputView.maxHeight && long < CommandOutputView.maxHeight + 100)
+    }
+
+    /// A finished command says so in one short line; rows left out of a table are noted under it.
+    @Test func aDoneAnswerIsShortAndLeftOutRowsAreNoted() {
+        func height(_ view: some View) -> CGFloat {
+            NSHostingView(rootView: view.frame(width: 600)).fittingSize.height
+        }
+        let done = CommandOutputView(
+            output: ShownCommandOutput(command: .status, output: .done), actions: OutputActions(model: model(), sessionId: Self.id))
+        #expect(done.output.content == .done("Done."))
+        #expect(height(done) > 0 && height(done) < 100)
+        let rows = [["System prompt", "3.1k"]]
+        #expect(height(OutputTable(title: "", rows: rows, hidden: 3)) > height(OutputTable(title: "", rows: rows, hidden: 0)))
+    }
+
+    /// Moving the highlight asks the list to scroll to that row (the last row past the end);
+    /// the view asks on every move.
+    @Test func theListScrollsToTheHighlight() {
+        let many = (0..<40).map { CommandPaletteTests.command("cmd\($0)", "Command number \($0)") }
+        let index = CommandPalette.index(catalog: CommandPaletteTests.catalog(many), agent: .claude)
+        var state = PaletteState(sessionId: Self.id, index: index, returnTo: .none).querying("")
+        #expect(CommandPaletteView.scrollTarget(state.rows, selection: 3) == state.rows[3].id)
+        #expect(CommandPaletteView.scrollTarget(state.rows, selection: state.rows.count + 5) == state.rows.last?.id)
+        func palette() -> CommandPaletteView { CommandPaletteView(state: state, actions: PaletteActions(model: model())) }
+        let host = NSHostingView(rootView: palette())
+        host.frame = CGRect(x: 0, y: 0, width: 720, height: 520)
+        host.layoutSubtreeIfNeeded()
+        state.selection = state.rows.count - 1
+        host.rootView = palette()
+        host.layoutSubtreeIfNeeded()
+        #expect(host.rootView.state.selection == state.rows.count - 1)
     }
 
     /// The session view shows the palette, the sheet and the answer of its own session.

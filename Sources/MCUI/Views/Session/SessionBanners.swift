@@ -38,7 +38,7 @@ enum SessionBanner: Equatable {
         if session.status == .interrupted {
             banners.append(.interrupted)
         }
-        if session.agent == .claude, session.status == .errored, AppModel.isAtLimit(usage, now: now) {
+        if session.agent == .claude, session.status == .errored, let usage, AppModel.isAtLimit(usage, now: now) {
             banners.append(.usageLimit(resetsAt: resetTime(usage, now: now)))
         }
         if session.restriction == .untrustedFolder {
@@ -60,9 +60,8 @@ enum SessionBanner: Equatable {
     }
 
     /// The earliest future reset of a window at its limit.
-    @MainActor private static func resetTime(_ usage: SubscriptionUsage?, now: Date) -> Date? {
-        guard let usage else { return nil }
-        return [(usage.fiveHourPercent, usage.fiveHourResetsAt), (usage.sevenDayPercent, usage.sevenDayResetsAt)]
+    @MainActor private static func resetTime(_ usage: SubscriptionUsage, now: Date) -> Date? {
+        [(usage.fiveHourPercent, usage.fiveHourResetsAt), (usage.sevenDayPercent, usage.sevenDayResetsAt)]
             .filter { ($0.0 ?? 0) >= AppModel.limitPercent }
             .compactMap(\.1)
             .filter { $0 > now }

@@ -199,6 +199,16 @@ struct HandoffModelTests {
         #expect(model.terminalFlights.isEmpty)
     }
 
+    /// A host that names no drive drives the session itself: an open still waits for the terminal.
+    @Test func anUpdateWithoutADriveKeepsAnOpenWaiting() throws {
+        let model = makeModel()
+        model.openInTerminal(sessionId: Self.idle)
+        let info = try #require(model.sessions.first { $0.id == Self.idle })
+        model.apply(.sessionUpdated(info.with(drive: nil).with(title: "renamed")))
+        #expect(model.isHandingOff(Self.idle))
+        #expect(!model.isInTerminal(Self.idle))
+    }
+
     /// ⌘T does nothing while a sheet covers the window.
     @Test func commandTWaitsUnderASheet() {
         let model = makeModel()

@@ -91,13 +91,14 @@ public struct PromptHistory: Equatable, Sendable {
         return (next, entries[index])
     }
 
+    /// A recall always has its parked draft: the first ↑ parks it.
     public func next() -> (PromptHistory, text: String)? {
-        guard let cursor else { return nil }
+        guard let cursor, let parked else { return nil }
         var next = self
         guard cursor + 1 < entries.count else {
             next.cursor = nil
             next.parked = nil
-            return (next, parked ?? "")
+            return (next, parked)
         }
         next.cursor = cursor + 1
         return (next, entries[cursor + 1])

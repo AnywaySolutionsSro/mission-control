@@ -110,9 +110,9 @@ extension AppModel {
             } else if store.state != .ended {
                 store.markEnded()
                 endedSessions[id] = allSessionRows.first { $0.id == id }
-                // Its composer left the window without resigning: the keys come back (R2 I-7).
+                // Its composer left the window without resigning: the keys come back (R2 I-7),
+                // and its `@` picker (only ever the shown session's) closes with the keyboard.
                 if id == selection.sessionId { isComposerFocused = false }
-                if mentionPicker?.sessionId == id { closeMentionPicker() }
             }
         }
         reconcileDrafts(live: live)

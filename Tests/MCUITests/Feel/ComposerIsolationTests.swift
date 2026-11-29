@@ -73,6 +73,16 @@ struct ComposerIsolationTests {
         #expect(model.storedSelection(for: Self.working) == 1..<3)
     }
 
+    /// A whole draft set again with only its selection changed notifies nobody either.
+    @Test func aDraftThatChangesOnlyItsSelectionTouchesNothing() {
+        let model = makeModel()
+        model.setDraft(Draft(text: "hello", selection: 0..<0, mentions: []), for: Self.working)
+        let probe = InvalidationProbe(model, sessions: [Self.working])
+        model.setDraft(Draft(text: "hello", selection: 2..<4, mentions: []), for: Self.working)
+        #expect(probe.changed.isEmpty)
+        #expect(model.draft(for: Self.working).selection == 2..<4)
+    }
+
     // MARK: History
 
     @Test func upRecallsAndDownReturnsToTheDraft() throws {

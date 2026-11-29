@@ -101,6 +101,17 @@ struct CommandFocusTests {
         #expect(model.commandBackdrop == nil)
     }
 
+    /// The palette closing over an open sheet leaves the sheet's backdrop as it was.
+    @Test func closingThePaletteOverTheSheetKeepsItsBackdrop() {
+        let model = makeModel()
+        model.perform(.needsArgument(.goal), sessionId: Self.id)
+        model.togglePalette()
+        model.closePalette()
+        #expect(model.palette == nil && model.commandArgument != nil)
+        // Still behind the sheet: it does not linger and fade.
+        #expect(model.commandBackdrop?.lingering == false)
+    }
+
     // MARK: Return
 
     /// ⌘K, Return must never run a command: with no query and the highlight not moved, a

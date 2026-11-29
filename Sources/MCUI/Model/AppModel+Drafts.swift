@@ -21,7 +21,7 @@ extension AppModel {
 
     public func draft(for sessionId: String) -> Draft {
         access(keyPath: \.[observedDraft: sessionId])
-        return draftStore.draft(for: sessionId)
+        return self[observedDraft: sessionId]
     }
 
     /// Keeps `draft` as `sessionId`'s; a session that is gone takes only an empty one.

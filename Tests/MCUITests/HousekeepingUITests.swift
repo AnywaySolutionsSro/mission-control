@@ -78,6 +78,12 @@ struct HousekeepingUITests {
         #expect(HousekeepingRowModel.summary(Array(shown.safeRows.prefix(1))) == "1 item (4.8 GB)")
     }
 
+    /// A clean-up the user asked for that left nothing alone says only what it removed.
+    @Test func aClickedCleanUpWithoutFailuresSaysWhatItRemoved() {
+        let result = HousekeepingResult(at: Fixtures.ago(60), automatic: false, freedBytes: 1_200_000_000, cleaned: ["/a", "/b", "/c"], failed: [])
+        #expect(HousekeepingCardModel.describe(result) == "Freed 1.2 GB (3 removed)")
+    }
+
     @Test func aCleanUpNeedsTheConfirmationThatListsIt() throws {
         let model = makeModel()
         let card = HousekeepingCard(model: model)
