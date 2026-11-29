@@ -111,7 +111,7 @@ extension SupervisorService {
         let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
         let task = withHostReads(
             SupervisorTask(
-                kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
+                kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
                 ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
@@ -162,7 +162,7 @@ extension SupervisorService {
         case .ideas(let value):
             let drafts: [IdeaDraft]
             do {
-                drafts = try IdeaSchema.validate(value)
+                drafts = try IdeaSchema.validate(value, limit: run.origin == .scheduled ? ScheduledIdeasPolicy.maxIdeas : IdeaSchema.maxIdeas)
             } catch {
                 return "the ideas were invalid (\(error.reason))"
             }
@@ -175,6 +175,7 @@ extension SupervisorService {
                 try ledger.insert(idea, runId: run.id)
                 broadcast(.ideaUpdated(idea), to: run.projectPath)
             }
+            recordHead(headSha, of: run)
             return nil
         case .text(let text, let action):
             if case .chat(let message) = work {
@@ -195,6 +196,17 @@ extension SupervisorService {
         }
     }
 
+    /// Records the HEAD an ideas run saw once it stored its ideas, so scheduled ideas wait for
+    /// a new commit (`SupervisorService+Scheduled`). A failure is logged; the run still counts.
+    private func recordHead(_ headSha: String?, of run: SupervisorStore.Run) {
+        guard let headSha else { return }
+        do {
+            try ledger.recordIdeasHead(headSha, projectPath: run.projectPath, at: clock())
+        } catch {
+            log("supervisor: cannot record the HEAD an ideas run saw: \(error)")
+        }
+    }
+
     /// The recent decisions of these sessions only: a project run never reads another
     /// project's requests (the panel reads them all).
     func decisions(of sessions: [SessionInfo]) -> [DecisionRecord] {
@@ -204,7 +216,7 @@ extension SupervisorService {
 
     /// The task with what the host's read tools need: read-only git over the gatherer's
     /// process runner, the listed projects by name, the supervisor's own records and the
-    /// home folder.
+    /// home folder the service was given.
     func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
         var task = task
         task.git = HardenedSupervisorGit(runner: gatherer.runner)
@@ -219,7 +231,7 @@ extension SupervisorService {
             guard let path else { return [] }
             return await self.notes(projectPath: path)
         }
-        task.home = NSHomeDirectory()
+        task.home = home
         return task
     }
 
@@ -247,6 +259,8 @@ extension SupervisorService {
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
+        // Switching scheduled ideas off stops a scheduled run before its next request.
+        if run.origin == .scheduled, !config.scheduledIdeas { return "scheduled ideas were switched off" }
         if let until = backoffUntil, clock() < until { return "the API is rate limited" }
         let inputs = await budgetInputs()
         guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }

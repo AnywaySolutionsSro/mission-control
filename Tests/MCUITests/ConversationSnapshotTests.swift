@@ -74,7 +74,8 @@ struct ConversationSnapshotTests {
         let list = ConversationList(
             rows: TimelineFixtures.rows(TimelineFixtures.short),
             hasEarlier: true,
-            follow: TailFollowInput(isFollowing: false, unseenCount: 3, onUserScroll: { _ in }, onJumpToLatest: {}),
+            follow: TailFollowInput(
+                follower: TailFollowerMotionTests.behind(by: 3), showsKeys: true, onScroll: { _, _ in }, onJumpToLatest: {}),
             agentName: "Codex",
             onShowEarlier: {}
         )

@@ -136,7 +136,7 @@ struct HomeAreaTests {
         #expect(model.decidableCard?.id == first)
         #expect(model.handle(KeyInput(key: "j", modifiers: [])))
         #expect(model.selectedCard?.id == model.cards[1].id)
-        #expect(model.handle(KeyInput(key: "a", modifiers: [])))
+        #expect(model.handle(KeyInput(key: "y", modifiers: [])))
         #expect(sent.all.contains { if case .decide = $0 { true } else { false } })
         #expect(model.handle(KeyInput(key: "p", modifiers: [])))
         #expect(model.isShowingProject)

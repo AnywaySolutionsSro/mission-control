@@ -39,6 +39,7 @@ See [Notifications](notifications.md) and [Approving from the phone](approvals.m
 
 - **Projects**, **Suggestions** and **Project sources**: the projects you added, the repositories your sources suggest, and the folders that suggest them (see [Projects and project sources](projects.md)).
 - On the Studio, **Housekeeping** (see below and [Automatic clean-up](health-and-housekeeping.md#automatic-clean-up)).
+- **Recent cleanups**: what housekeeping removed in the last 30 days (see [Recent cleanups](health-and-housekeeping.md#recent-cleanups)).
 - **New sessions › Separate worktree by default** (see [Separate worktrees](git-and-review.md#separate-worktrees)).
 
 ### Housekeeping
@@ -72,7 +73,7 @@ Projects you already had join the 90-day rule on their next Octopod session, or 
 
 ## Supervisor
 
-On the Studio: **Run the supervisor**, the **Anthropic API key**, **Monthly limits** and **This period**. See [Set it up](project-page-and-supervisor.md#set-it-up-on-the-studio).
+On the Studio: **Run the supervisor**, **Suggest ideas on a schedule** (on by default: at most once a day for each active project that changed, up to $1.50 a day, never past the warning; see [Ideas the supervisor has by itself](project-page-and-supervisor.md#ideas-the-supervisor-has-by-itself)), the **Anthropic API key**, **Monthly limits** and **This period**. See [Set it up](project-page-and-supervisor.md#set-it-up-on-the-studio).
 
 ## Updates
 

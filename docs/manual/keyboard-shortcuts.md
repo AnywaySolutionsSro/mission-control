@@ -1,7 +1,9 @@
 # Keyboard shortcuts
 
+Press ⌘/ anywhere, or `?` on a list, for the **Keyboard shortcuts** overlay. It lists every shortcut that works where the keyboard is at that moment. ↑, ↓, Page Up and Page Down scroll it. Escape, ⌘/ or a click outside closes it.
+
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
-⌘N, ⌘F and ⌘0–⌘4 also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
+⌘N, ⌘F, ⌘0–⌘4 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
 
 ## Anywhere
 
@@ -15,12 +17,16 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘4 | Dashboard |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
-| ⇧⌘J | Turn the supervisor's Doctor mode on or off (opens the panel) |
+| ⇧⌘J | Turn the supervisor's Doctor mode on or off |
+| ⌃Tab / ⌃⇧Tab (or ⌘] / ⌘[) | Next / previous session, in the sidebar's order |
+| ⌥⌘1 … ⌥⌘9 | The first to ninth session in the sidebar's order |
+| ⌘Return | Go to what needs you: the open session's oldest approval, or the next session that waits |
+| ⌘/ | Keyboard shortcuts |
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
 | ⌘Z | Undo, while a toast offers **Undo** (a removed project source or a dismissed idea) and no text field has the keyboard |
-| Escape | Close or cancel the front thing (search, reply, panel, project page) |
+| Escape | Close or cancel the front thing (the overlay, the palette, a sheet, search, reply, a rewind question, the project page) |
 
 ## Cards (Inbox and Home) and lists
 
@@ -28,11 +34,32 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | `j` / ↓ | Next card or session |
 | `k` / ↑ | Previous card or session |
-| `a` | Approve the selected card |
-| `d` | Deny the selected card |
+| `y` | Approve the selected card (its buttons show the keys) |
+| `a` | Approve for this session, only when the card offers it |
+| `n`, then Return | Deny: `n` opens the note field, Return sends, with or without a note |
 | `r` | Reply: deny with a message |
 | `o` or Return | Open the card's session |
 | `p` | Open the project page of the selected card or session |
+| `?` | Keyboard shortcuts |
+
+After `y`, `a` or `n` decides a card and the selection moves to the next one, those keys wait a little over half a second before they act again.
+
+## Approval card in a session
+
+These work while the card has the keyboard (it shows the focus ring and the keys on its buttons). ⌘Return moves the keyboard to it. Opening a session never does: the composer has the keyboard and the card shows **⌘↩ to review**.
+
+| Keys | Does |
+|---|---|
+| `y` | Approve |
+| `a` | Approve for this session, only when offered |
+| `n`, then Return | Deny, with or without a note |
+| `r` | Reply: deny with a message |
+| Escape | Back to the composer |
+| Any other letter | Goes into the composer |
+
+After a decision moves the keyboard to the next waiting card, and when the window comes to the front, `y`, `a` and `n` wait a little over half a second before they act.
+
+`y` alone never approves a plan: it puts the keyboard on the plan's **Approve** button, and Return then approves. `y` and `a` on a form move the keyboard to its first field.
 
 ## Question cards
 
@@ -46,24 +73,33 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 
 | Keys | Does |
 |---|---|
-| ⌘L | Type in the composer |
+| ⌘L | Move the keyboard to the composer |
+| ⌘⇧L | Move the keyboard to the conversation |
 | ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T (after a moment) is the yes. Nothing while a sheet is open |
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
 | ⌘K | Open or close the command palette |
-| ⌘] / ⌘[ | Next / previous session in the project |
-| ⌃Tab | Next session that needs you |
+
+On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
 
 ## The composer
 
 | Keys | Does |
 |---|---|
-| Return | Send |
+| Return | Send, also while the agent works |
 | Shift-Return or Option-Return | New line |
 | Control-Return | New line |
+| Escape | Close what is open (a list, a menu, a question bar). With nothing open, interrupt a working agent. Otherwise nothing: the keyboard stays |
+| Escape, Escape | Within half a second, idle and with an empty composer: ask to rewind to your last message. ↑ ↓ pick a message, Return confirms, Escape cancels. Typing closes the question. Holding Escape down counts once |
+| ↑ / ↓ | With the caret on the first / last line: the previous / next prompt you sent in this session |
+| ⇧Tab | Next permission mode |
+| Tab | Accept the highlighted completion. While **Switch to Allow everything?** asks, Tab moves the keyboard to that bar: Return confirms (only with an empty composer), Escape keeps the mode, Tab or typing goes back. Otherwise Tab does nothing; it never leaves the composer |
+| → | With the caret at the end: accept the highlighted completion |
 | `/` at the start | Show the session's commands; ↑ ↓ move, Tab or Return insert, Escape closes |
 | `@` at the start of a word | Mention a file, agent or skill; ↑ ↓ move, Tab or Return insert, Escape closes |
+| ↑ on the first line | The previous prompt you sent in this session |
+| ↓ on the last line | The next prompt; past the newest, what you were typing |
 | ⌘V | Paste text, or a screenshot as an attachment |
 
 ## Command palette
@@ -72,7 +108,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 |---|---|
 | Typing | Find a command |
 | ↑ ↓ | Move through the list |
-| Return | Run the highlighted command (right after ⌘K, type or move first) |
+| Return | Run the highlighted command. Right after ⌘K no row is highlighted: type or move first |
 | Escape, or a click outside | Close the palette; the keyboard goes back where it was |
 
 In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.

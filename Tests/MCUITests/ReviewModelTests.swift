@@ -250,7 +250,7 @@ struct ReviewModelTests {
     @Test func windowKeysPauseWhileTheReviewIsOpen() {
         let pending = model.pending.count
         model.show(.inbox)
-        #expect(!model.handle(KeyInput(key: "a", modifiers: [])))
+        #expect(!model.handle(KeyInput(key: "y", modifiers: [])))
         #expect(model.pending.count == pending)
         model.closeReview()
         #expect(model.handle(KeyInput(key: "j", modifiers: [])))

@@ -37,6 +37,9 @@ public struct SupervisorAppAccess: Sendable {
     /// Whether other heavy work runs now (a housekeeping scan or clean-up): the initiative
     /// checks wait for it.
     public var heavyWork: @Sendable () async -> Bool = { false }
+    /// The agents' CLIs as the inventory last saw them (version, usable, signed in); none
+    /// before the first check.
+    public var agents: @Sendable () async -> [AgentStatus] = { [] }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },

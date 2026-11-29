@@ -1,0 +1,6 @@
+{"comment":"A compaction asked for by the user, after a start: thread/compact/start, then its turn and thread/compacted. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"thread/compact/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-c1","status":"inProgress","items":[]}}}}
+{"send":{"method":"thread/compacted","params":{"threadId":"${SESSION}","turnId":"turn-c1"}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-c1","status":"completed","error":null,"items":[],"durationMs":400}}}}

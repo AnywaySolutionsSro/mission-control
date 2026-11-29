@@ -52,6 +52,12 @@ final class OfflineTestClock: Sendable {
 
     @Test func eachActionKnowsWhatItSends() {
         #expect(text(1).message == .sendText(sessionId: "s-1", text: "m1", clientId: Fixtures.id(1)))
+        // A message's mentions go with it.
+        let file = Mention(kind: .file, name: "README.md", path: "README.md")
+        let mentioned = QueuedAction(
+            kind: .sendText(sessionId: "s-1", text: "see @README.md", clientId: Fixtures.id(2), mentions: [file]),
+            queuedAt: Fixtures.now, label: "see")
+        #expect(mentioned.message == .sendText(sessionId: "s-1", text: "see @README.md", clientId: Fixtures.id(2), mentions: [file]))
         #expect(text(1).decisionId == nil)
         #expect(verdict(4).message == .decide(id: Fixtures.id(4), verdict: .allow, message: nil))
         #expect(verdict(4).sessionId == "s-1")

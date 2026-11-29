@@ -121,11 +121,17 @@ struct SectionLabel: View {
     }
 }
 
-/// The key legend: `j k move · a approve · d deny · r reply`.
+/// The key legend: `j k move · y approve · a for the session · n deny · r reply`. The keys are the shortcut
+/// catalog's, so the legend names what the router does.
 struct KeyLegend: View {
-    static let entries: [(keys: String, label: String)] = [
-        ("j k", "move"), ("a", "approve"), ("d", "deny"), ("r", "reply"),
+    static let actions: [(intents: [KeyIntent], label: String)] = [
+        ([.moveNext, .movePrevious], "move"), ([.approvalAllow], "approve"),
+        ([.approvalAllowForSession], "for the session"), ([.approvalDeny], "deny"), ([.reply], "reply"),
     ]
+
+    static let entries: [(keys: String, label: String)] = actions.map { action in
+        (action.intents.compactMap(ShortcutCatalog.hint(for:)).joined(separator: " ").lowercased(), action.label)
+    }
 
     var body: some View {
         HStack(spacing: Metrics.md) {

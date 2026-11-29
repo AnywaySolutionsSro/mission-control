@@ -18,8 +18,8 @@ import Testing
         let harness = try await H.started(["codex/turn"])
         let id = UUID()
         #expect(try await harness.session.send(codexInput("go", id: id)) == .startedTurn)
-        #expect(harness.written.last?["method"] == "turn/start")
-        #expect(harness.written.last?["params"] == [
+        #expect(harness.lastAsked?["method"] == "turn/start")
+        #expect(harness.lastAsked?["params"] == [
             "threadId": .string(H.thread), "input": [["type": "text", "text": "go", "text_elements": []]],
             "collaborationMode": ["mode": "default", "settings": ["model": "gpt-6.2-astra", "reasoning_effort": "high"]],
             "approvalPolicy": "on-request", "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": false],
@@ -42,9 +42,9 @@ import Testing
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
         let id = UUID()
         #expect(try await harness.session.send(codexInput("also", id: id)) == .injected)
-        #expect(harness.written.last?["method"] == "turn/steer")
-        #expect(harness.written.last?["params"]?["expectedTurnId"] == "turn-1")
-        #expect(harness.written.last?["params"] == [
+        #expect(harness.lastAsked?["method"] == "turn/steer")
+        #expect(harness.lastAsked?["params"]?["expectedTurnId"] == "turn-1")
+        #expect(harness.lastAsked?["params"] == [
             "threadId": .string(H.thread), "expectedTurnId": "turn-1", "input": [["type": "text", "text": "also", "text_elements": []]],
             "clientUserMessageId": .string(id.uuidString.lowercased()),
         ])
@@ -63,7 +63,7 @@ import Testing
         ])
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
         #expect(try await harness.session.send(codexInput("also")) == .injected)
-        #expect(harness.written.last?["params"]?["expectedTurnId"] == "turn-9")
+        #expect(harness.lastAsked?["params"]?["expectedTurnId"] == "turn-9")
     }
 
     @Test func aTurnThatAlreadyEndedIsNotSteered() async throws {
@@ -83,7 +83,7 @@ import Testing
         #expect(try await harness.session.send(codexInput("also")) == .startedTurn)
         #expect(harness.methods.suffix(3) == ["turn/start", "turn/steer", "turn/start"])
         let steer = try #require(harness.written.dropLast().last)
-        let retried = try #require(harness.written.last)
+        let retried = try #require(harness.lastAsked)
         #expect(retried["params"]?["input"] == steer["params"]?["input"])
         #expect(retried["params"]?["input"] == [["type": "text", "text": "also", "text_elements": []]])
         #expect(retried["params"]?["clientUserMessageId"] == steer["params"]?["clientUserMessageId"])
@@ -137,8 +137,8 @@ import Testing
         #expect(!harness.methods.contains("turn/start"))
         try await harness.session.apply(.model("gpt-6.2-sol"))
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
-        #expect(harness.written.last?["params"]?["model"] == "gpt-6.2-sol")
-        #expect(harness.written.last?["params"]?["effort"] == nil)
+        #expect(harness.lastAsked?["params"]?["model"] == "gpt-6.2-sol")
+        #expect(harness.lastAsked?["params"]?["effort"] == nil)
     }
 
     // MARK: One at a time, each with a deadline
@@ -160,7 +160,7 @@ import Testing
         clock.advance(by: 31)
         #expect(await first.value == .timedOut("turn/start"))
         #expect(try await second.value == .startedTurn)
-        #expect(harness.written.last?["params"]?["input"] == [["type": "text", "text": "two", "text_elements": []]])
+        #expect(harness.lastAsked?["params"]?["input"] == [["type": "text", "text": "two", "text_elements": []]])
         #expect(harness.transport.inner.stopCalls == 0)
         #expect(harness.log.lines.contains("codex session s1: requests timed out: 1"))
     }
@@ -214,7 +214,7 @@ import Testing
         let harness = try await H.started(["codex/interrupt"])
         _ = try await harness.session.send(codexInput("sleep"))
         try await harness.session.interrupt()
-        #expect(harness.written.last == ["id": 10, "method": "turn/interrupt", "params": ["threadId": .string(H.thread), "turnId": "turn-1"]])
+        #expect(harness.lastAsked == ["id": 10, "method": "turn/interrupt", "params": ["threadId": .string(H.thread), "turnId": "turn-1"]])
         await harness.events.wait(turnEnded)
         #expect(harness.events.turnEnds == [TurnEnd(outcome: .interrupted, startedByAgent: false)])
         // The command that never completed is closed.
@@ -244,7 +244,7 @@ import Testing
         try await harness.session.apply(.model("gpt-6.2-sol"))
         try await harness.session.apply(.effort("low"))
         _ = try await harness.session.send(codexInput("plan it"))
-        let plan = try #require(harness.written.last?["params"])
+        let plan = try #require(harness.lastAsked?["params"])
         #expect(plan["collaborationMode"] == ["mode": "plan", "settings": ["model": "gpt-6.2-sol", "reasoning_effort": "low"]])
         #expect(plan["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
         #expect(plan["approvalPolicy"] == "on-request")
@@ -252,7 +252,7 @@ import Testing
         await harness.events.wait(turnEnded)
         try await harness.session.apply(.mode(.bypass))
         _ = try await harness.session.send(codexInput("do it"))
-        let bypass = try #require(harness.written.last?["params"])
+        let bypass = try #require(harness.lastAsked?["params"])
         #expect(bypass["collaborationMode"]?["mode"] == "default")
         #expect(bypass["sandboxPolicy"] == ["type": "workspaceWrite", "networkAccess": false])
         #expect(bypass["approvalPolicy"] == "never")
@@ -266,8 +266,8 @@ import Testing
         }
         await #expect(throws: AgentFailure.unsupported("thinking tokens")) { try await harness.session.apply(.thinkingTokens(1_000)) }
         _ = try await harness.session.send(codexInput("go"))
-        #expect(harness.written.last?["params"]?["model"] == "gpt-6.2-astra")
-        #expect(harness.written.last?["params"]?["effort"] == "high")
+        #expect(harness.lastAsked?["params"]?["model"] == "gpt-6.2-astra")
+        #expect(harness.lastAsked?["params"]?["effort"] == "high")
     }
 
     @Test func anUntrustedFolderNeverSendsAWritableSandbox() async throws {
@@ -277,8 +277,8 @@ import Testing
         #expect(!all.contains("workspace-write")); #expect(!all.contains("workspaceWrite")); #expect(!all.contains("danger"))
         #expect(!all.contains("never"))
         await #expect(throws: AgentFailure.refused("Codex does not trust this folder")) { try await harness.session.apply(.mode(.bypass)) }
-        #expect(harness.written.last?["params"]?["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
-        #expect(harness.written.last?["params"]?["approvalPolicy"] == "on-request")
+        #expect(harness.lastAsked?["params"]?["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
+        #expect(harness.lastAsked?["params"]?["approvalPolicy"] == "on-request")
     }
 
     @Test func noModeWidensAnUntrustedFolder() async throws {
@@ -292,8 +292,8 @@ import Testing
             // A refused mode changes nothing: the mode is still the one applied before.
             #expect(await harness.session.mode == mode)
             _ = try await harness.session.send(codexInput("edit"))
-            #expect(harness.written.last?["params"]?["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
-            #expect(harness.written.last?["params"]?["approvalPolicy"] == "on-request")
+            #expect(harness.lastAsked?["params"]?["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
+            #expect(harness.lastAsked?["params"]?["approvalPolicy"] == "on-request")
             await harness.events.wait { $0.filter { if case .turnEnded = $0 { true } else { false } }.count == index + 1 }
         }
         let all = harness.written.map { String(describing: $0) }.joined()
@@ -310,7 +310,6 @@ import Testing
         await #expect(throws: AgentFailure.refused("message size")) { _ = try await session.send(codexInput(big)) }
         let many = (0...CodexSession.maxMentions).map { Mention(kind: .file, name: "f\($0)", path: "f\($0)") }
         await #expect(throws: AgentFailure.refused("message size")) { _ = try await session.send(codexInput("x", mentions: many)) }
-        await #expect(throws: AgentFailure.unsupported("queue for the next turn")) { _ = try await session.send(codexInput("later", queue: true)) }
         for path in ["/etc/passwd", "../secret.png", "a/../../b.png", "a//b.png", "./a.png", "a/", "a\u{202E}.png", "a\u{1B}[0m.png", ""] {
             let image = Mention(kind: .image, name: "shot", path: path)
             await #expect(throws: AgentFailure.refused("mention path"), "\(path)") { _ = try await session.send(codexInput("look", mentions: [image])) }
@@ -325,23 +324,32 @@ import Testing
         ]
         let text = String(repeating: "a", count: CodexSession.maxInputBytes)
         #expect(try await session.send(codexInput(text, mentions: mentions)) == .startedTurn)
-        #expect(harness.written.last?["params"]?["input"] == [
+        #expect(harness.lastAsked?["params"]?["input"] == [
             ["type": "text", "text": .string(text), "text_elements": []],
             ["type": "localImage", "path": .string(H.cwd + "/shots/-a b🙂.png")],
+            ["type": "mention", "name": "main", "path": .string(H.cwd + "/Sources/main.swift")],
+            ["type": "skill", "name": "example-skill", "path": "/tmp/octopod-scripted/codex-home/skills/example-skill/SKILL.md"],
         ])
     }
 
-    /// A file, skill or app the user named is not structured input here: the session says so, once.
+    /// An agent, an app or a skill Codex did not list is not structured input: the session says so, once.
     @Test func mentionsThatAreSentOnlyAsTextAreSaidOnce() async throws {
-        let harness = try await H.started([], then: CodexStep.turnStarts() + [CodexStep.expect("turn/steer"), CodexStep.reply(["turnId": "turn-1"]), CodexStep.turnEnds()])
+        let harness = try await H.started([], then: CodexStep.turnStarts() + [
+            CodexStep.expect("turn/steer"), CodexStep.reply(["turnId": "turn-1"]), CodexStep.expect("turn/steer"),
+            CodexStep.reply(["turnId": "turn-1"]), CodexStep.turnEnds(),
+        ])
         let image = Mention(kind: .image, name: "shot", path: "shot.png")
         let file = Mention(kind: .file, name: "main", path: "Sources/main.swift")
         _ = try await harness.session.send(codexInput("look at @shot", mentions: [image]))
+        #expect(harness.events.notices.isEmpty)
         _ = try await harness.session.send(codexInput("and @main", mentions: [file, Mention(kind: .skill, name: "review", path: nil)]))
-        await #expect(throws: AgentFailure.refused("empty message")) { _ = try await harness.session.send(codexInput("", mentions: [file])) }
+        _ = try await harness.session.send(codexInput("ask @helper", mentions: [Mention(kind: .agent, name: "helper", path: nil), Mention(kind: .app, name: "drive", path: nil)]))
+        await #expect(throws: AgentFailure.refused("empty message")) {
+            _ = try await harness.session.send(codexInput("", mentions: [Mention(kind: .agent, name: "helper", path: nil)]))
+        }
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(harness.events.notices == [.warning(CodexSession.mentionsAsTextWarning)])
-        #expect(harness.written.last?["params"]?["input"] == [["type": "text", "text": "and @main", "text_elements": []]])
+        #expect(harness.lastAsked?["params"]?["input"] == [["type": "text", "text": "ask @helper", "text_elements": []]])
     }
 
     // MARK: A process that stopped reading
@@ -383,7 +391,8 @@ import Testing
         async let second: Void? = try? session.write(.initialized, name: "two")
         #expect(await first == nil); #expect(await second == nil)
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(log.lines.filter { $0.hasSuffix("stopped: timed out: write") }.count == 1)
         #expect(log.lines.filter { $0.contains("write timed out") }.count == 2)
         #expect(transport.stopCalls == 1)
@@ -408,19 +417,16 @@ import Testing
         let harness = try await H.started([], then: CodexStep.turnStarts())
         let image = Mention(kind: .image, name: "shot", path: "shot.png")
         #expect(try await harness.session.send(codexInput("", mentions: [image])) == .startedTurn)
-        #expect(harness.written.last?["params"]?["input"] == [["type": "localImage", "path": .string(H.cwd + "/shot.png")]])
+        #expect(harness.lastAsked?["params"]?["input"] == [["type": "localImage", "path": .string(H.cwd + "/shot.png")]])
     }
 
-    @Test func whatThisDriverDoesNotDoYetSaysSo() async throws {
+    @Test func whatCodexCannotDoSaysSo() async throws {
         let harness = try await H.started()
         let session = harness.session
+        // Nothing waits in the queue under this id: a message Codex already took cannot be taken back.
         await #expect(throws: AgentFailure.unsupported("cancel input")) { try await session.cancelInput(UUID()) }
-        for command in SessionCommand.allSamples {
-            await #expect(throws: AgentFailure.unsupported("commands")) { _ = try await session.perform(command) }
-        }
-        await #expect(throws: AgentFailure.unsupported("file search")) { _ = try await session.searchFiles("main") }
-        await #expect(throws: AgentFailure.unsupported("history")) { _ = try await session.history() }
-        #expect(harness.methods.count == 9)
+        await #expect(throws: AgentFailure.unsupported("thinking tokens")) { try await session.apply(.thinkingTokens(1)) }
+        #expect(harness.wroteOnlyTheStart)
     }
 
     @Test func aSessionThatIsNotRunningRefusesEveryCall() async throws {
@@ -432,6 +438,9 @@ import Testing
             await #expect(throws: AgentFailure.notRunning) { try await session.interrupt() }
             await #expect(throws: AgentFailure.notRunning) { try await session.apply(.mode(.plan)) }
             await #expect(throws: AgentFailure.notRunning) { try await session.cancelInput(UUID()) }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.perform(.mcpList) }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.searchFiles("main") }
+            await #expect(throws: AgentFailure.notRunning) { _ = try await session.history() }
             await #expect(throws: AgentFailure.notRunning) { try await session.answer(AgentRequestID(raw: "0"), with: .deny(message: nil)) }
         }
         #expect(idle.methods.isEmpty)
@@ -449,7 +458,7 @@ import Testing
         // Nothing stays open for a request that was never written.
         harness.transport.refuse(nil)
         #expect(try await harness.session.send(codexInput("go")) == .startedTurn)
-        #expect(harness.written.last?["id"] == 11)
+        #expect(harness.lastAsked?["id"] == 11)
     }
 
     @Test func aMessageWithoutAJSONFormIsNeverALine() {

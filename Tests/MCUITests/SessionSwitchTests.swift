@@ -66,7 +66,9 @@ struct SessionSwitchTests {
         model.openProject("/Users/me/code/elsewhere")
         #expect(model.currentProjectPath == "/Users/me/code/elsewhere")
         #expect(model.currentProjectSessions.isEmpty)
-        #expect(!model.stepSession(by: 1))
+        // With none of its own to step to, the sidebar's first opens.
+        #expect(model.stepSession(by: 1))
+        #expect(model.selection.sessionId == model.sidebarSessionIds.first)
     }
 
     @Test func noSessionShownMeansNoCurrentProject() {
@@ -135,19 +137,37 @@ struct SessionSwitchTests {
         #expect(!model.isSessionListShown)
     }
 
-    @Test func nextAndPreviousStayInTheProjectAndWrap() {
+    @Test func nextAndPreviousFollowTheSidebarsOrderAndWrap() throws {
         let model = S.model()
         model.openLiveView(sessionId: "s-7f3a")
-        let order = model.currentProjectSessions.map(\.id)
-        #expect(order.count == 3)
+        let order = model.sidebarSessionIds
+        let start = try #require(order.firstIndex(of: "s-7f3a"))
+        #expect(order.count > model.currentProjectSessions.count)
         #expect(model.stepSession(by: 1))
-        #expect(model.selection.sessionId == order[(order.firstIndex(of: "s-7f3a")! + 1) % 3])
-        #expect(model.stepSession(by: 1))
-        #expect(model.stepSession(by: 1))
+        #expect(model.selection.sessionId == order[(start + 1) % order.count])
+        for _ in 1..<order.count {
+            #expect(model.stepSession(by: 1))
+        }
         #expect(model.selection.sessionId == "s-7f3a")
         #expect(model.stepSession(by: -1))
-        #expect(model.selection.sessionId == order[(order.firstIndex(of: "s-7f3a")! + 2) % 3])
-        #expect(model.currentProjectPath == S.atelier)
+        #expect(model.selection.sessionId == order[(start + order.count - 1) % order.count])
+    }
+
+    @Test func theNthSessionIsTheSidebarsNth() {
+        let model = S.model()
+        model.show(.home)
+        let order = model.sidebarSessionIds
+        #expect(model.openSession(at: 1))
+        #expect(model.selection.sessionId == order[1])
+        #expect(model.isShowingSession)
+        #expect(model.perform(.session(0)))
+        #expect(model.selection.sessionId == order[0])
+        #expect(!model.openSession(at: order.count))
+        #expect(!model.openSession(at: -1))
+        #expect(!model.openSession(at: .max))
+        #expect(model.selection.sessionId == order[0])
+        #expect(model.handle(KeyInput(key: "2", modifiers: [.option, .command])))
+        #expect(model.selection.sessionId == order[1])
     }
 
     @Test func fromTheProjectPageNextOpensItsFirstSessionAndPreviousItsLast() {
@@ -162,11 +182,18 @@ struct SessionSwitchTests {
         #expect(model.selection.sessionId == order.last)
     }
 
-    @Test func steppingWithoutACurrentProjectDoesNothing() {
+    @Test func steppingFromAnotherAreaOpensTheSidebarsFirstOrLast() {
         let model = S.model()
         model.show(.home)
-        #expect(!model.stepSession(by: 1))
-        #expect(model.selection.area == .home)
+        #expect(model.stepSession(by: 1))
+        #expect(model.selection.sessionId == model.sidebarSessionIds.first)
+        model.show(.home)
+        #expect(model.stepSession(by: -1))
+        #expect(model.selection.sessionId == model.sidebarSessionIds.last)
+        let empty = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        empty.show(.home)
+        #expect(!empty.stepSession(by: 1))
+        #expect(empty.selection.area == .home)
     }
 
     @Test func nextNeedingYouCyclesEveryProjectsWaitingSessions() {
@@ -198,7 +225,9 @@ struct SessionSwitchTests {
     @Test func theShortcutsMapToTheSwitchIntents() {
         #expect(KeyMap.intent(for: KeyInput(key: "]", modifiers: .command)) == .nextSession)
         #expect(KeyMap.intent(for: KeyInput(key: "[", modifiers: .command)) == .previousSession)
-        #expect(KeyMap.intent(for: KeyInput(key: "\t", modifiers: .control)) == .nextNeedingYou)
+        #expect(KeyMap.intent(for: KeyInput(key: "\t", modifiers: .control)) == .nextSession)
+        #expect(KeyMap.intent(for: KeyInput(key: "\t", modifiers: [.control, .shift])) == .previousSession)
+        #expect(KeyMap.intent(for: KeyInput(key: "\r", modifiers: .command)) == .jumpToApproval)
         #expect(KeyMap.intent(for: KeyInput(key: "x", modifiers: .control)) == nil)
     }
 
@@ -212,7 +241,9 @@ struct SessionSwitchTests {
         #expect(model.handle(KeyInput(key: "[", modifiers: .command)))
         #expect(model.selection.sessionId == "s-7f3a")
         #expect(model.handle(KeyInput(key: "\t", modifiers: .control)))
-        #expect(model.sessionsNeedingYou.map(\.id).contains(model.selection.sessionId ?? ""))
+        #expect(model.selection.sessionId != "s-7f3a")
+        #expect(model.handle(KeyInput(key: "\t", modifiers: [.control, .shift])))
+        #expect(model.selection.sessionId == "s-7f3a")
         // A plain key still belongs to the composer.
         #expect(!model.handle(KeyInput(key: "]", modifiers: [])))
     }
@@ -220,11 +251,15 @@ struct SessionSwitchTests {
     @Test func theIntentsReportWhetherAnythingOpened() {
         let model = S.model()
         model.show(.decided)
-        #expect(!model.perform(.nextSession))
-        #expect(!model.perform(.previousSession))
-        #expect(model.perform(.nextNeedingYou))
+        #expect(model.perform(.jumpToApproval))
+        #expect(model.isShowingSession)
         #expect(model.perform(.nextSession))
         #expect(model.perform(.previousSession))
+        let empty = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        #expect(!empty.perform(.nextSession))
+        #expect(!empty.perform(.previousSession))
+        #expect(!empty.perform(.jumpToApproval))
+        #expect(!empty.perform(.session(0)))
     }
 
     @Test func theNewSessionPanelKeepsTheSwitchKeys() {

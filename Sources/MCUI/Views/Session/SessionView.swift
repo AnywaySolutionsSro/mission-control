@@ -5,9 +5,12 @@ import SwiftUI
 /// conversation list, this session's approvals, the composer) or, while the conversation is
 /// handed to a terminal (`SessionInfo.drive`), that terminal and the bar that returns it.
 ///
-/// The conversation is what the keyboard drives by default: the window keeps its shortcut
-/// keys (`j`/`k` turns, `r`/⌘L the composer). The terminal takes the keyboard while shown;
-/// ⌘T hands the conversation back.
+/// The composer has the keyboard when a session opens (`FocusCoordinator`); ⌘L moves it to
+/// the conversation and back (`j`/`k` turns there). The terminal takes the keyboard while
+/// shown; ⌘T hands the conversation back.
+///
+/// VoiceOver reads the regions in `SessionRegion`'s order: header, banners, conversation,
+/// pending approval, composer.
 struct SessionView: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
@@ -20,6 +23,9 @@ struct SessionView: View {
     /// The session is gone (its conversation is kept while shown, read-only).
     private var isEnded: Bool { model.selectedSession == nil }
 
+    static let signInLabel = "Sign-in pages"
+    static let commandOutputLabel = "Command answer"
+
     /// The vertical rhythm between the header, the Now card, the conversation, the
     /// approvals and the composer.
     static let spacing: CGFloat = Metrics.lg
@@ -28,6 +34,7 @@ struct SessionView: View {
         VStack(spacing: Self.spacing) {
             SessionHeader(model: model, session: session, isEnded: isEnded, isLocal: host == nil)
                 .column()
+                .region(.header)
             // The bar and the composer swap in the same update as the drive.
             if !isEnded, model.isInTerminal(session.id) {
                 terminal.column()
@@ -40,6 +47,8 @@ struct SessionView: View {
         }
         .overlay(alignment: .top) { commandTransients }
         .sheet(isPresented: isPanelShown, content: panelSheet)
+        // Each session has its own view: it cross-fades with the next one, inert as it goes.
+        .crossFadesAsSession()
     }
 
     // MARK: Commands
@@ -116,32 +125,41 @@ struct SessionView: View {
         let store = model.timelines[session.id]
         let banners = isEnded ? [] : model.banners(for: session.id)
         return VStack(spacing: Self.spacing) {
-            if !banners.isEmpty {
-                SessionBanners(
-                    banners: banners, agent: session.agent, now: model.now,
-                    actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp))
-                    .column()
-            }
-            // An ended session has no "now" (its last status would mislead); the header says Ended.
+            // An ended session has no banners and no "now" (its last status would mislead);
+            // the header says Ended. The banners are always there, empty or not, so each one
+            // arrives and leaves with its own motion, once.
             if !isEnded {
-                NowCard(
-                    now: store?.now ?? NowModel(plan: nil),
-                    session: session,
-                    modelName: session.modelName,
-                    contextUsed: session.contextUsed,
-                    canInterrupt: session.canInterrupt,
-                    onInterrupt: model.interruptSelected,
-                    onStopTask: stopTask
-                )
-                .column()
+                VStack(spacing: 0) {
+                    SessionBanners(
+                        banners: banners, agent: session.agent, now: model.now,
+                        actions: SessionBannerActions(openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp),
+                        trailingGap: Self.spacing)
+                        .column()
+                        .region(.banners)
+                    NowCard(
+                        now: store?.now ?? NowModel(plan: nil),
+                        session: session,
+                        modelName: session.modelName,
+                        contextUsed: session.contextUsed,
+                        canInterrupt: session.canInterrupt,
+                        onInterrupt: model.interruptSelected,
+                        onStopTask: stopTask
+                    )
+                    .column()
+                    .region(.banners)
+                }
             }
             ConversationBody(model: model, session: session, store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, -ConversationList.gutter)
                 .artifactMentions(model.artifacts, sessionId: session.id, isLocal: host == nil)
+                .region(.conversation)
             if !isEnded, !model.signIn.cards(for: session.id).isEmpty {
                 SignInCards(model: model.signIn, sessionId: session.id)
                     .column()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: Self.signInLabel))
+                    .region(.approval)
             }
             if !isEnded, model.pendingTerminalOpen == session.id {
                 OpenInTerminalConfirmBar(onConfirm: model.confirmOpenInTerminal, onCancel: model.cancelOpenInTerminal)
@@ -156,14 +174,20 @@ struct SessionView: View {
             if !model.sessionDecisions(for: session.id).isEmpty {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
+                    .region(.approval)
+                    .arrivesAsCard()
             }
             if let output = model.commandOutputs[session.id] {
                 CommandOutputView(
                     output: output, actions: OutputActions(model: model, sessionId: session.id))
                     .column()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: Self.commandOutputLabel))
+                    .region(.approval)
             }
             composer
                 .column()
+                .region(.composer)
         }
     }
 
@@ -197,9 +221,32 @@ struct SessionView: View {
             bypassConfirmation: bypassConfirmation,
             commandIndex: model.paletteIndex(for: session.id),
             caretRequest: model.composerCaretRequest,
-            mentions: MentionActions(model: model, sessionId: session.id),
+            mentions: mentions,
+            onKey: model.composerKey,
+            caretAtEnd: caretAtEnd,
+            draftKeeping: DraftKeeping(model: model, sessionId: session.id),
             onSend: model.sendComposer
         )
+    }
+
+    /// The caret of this session's composer is at the end of its draft.
+    var caretAtEnd: () -> Bool {
+        let (model, id) = (model, session.id)
+        return { model.isComposerCaretAtEnd(in: id) }
+    }
+
+    /// The `@` picker's actions; the caret they report is also what the key router reads
+    /// (↑/↓ at an edge, → at the end).
+    var mentions: MentionActions {
+        let (model, id) = (model, session.id)
+        let base = MentionActions(model: model, sessionId: id)
+        return MentionActions(
+            picker: base.picker, isSearching: base.isSearching, mentions: base.mentions, caret: base.caret,
+            caretMoved: { text, caret in
+                model.noteComposerCaret(sessionId: id, text: text, caret: caret)
+                base.caretMoved(text, caret)
+            },
+            key: base.key, accept: base.accept)
     }
 
     /// ⇧⇥ and the mode chip, while the session's catalog has modes to cycle.
@@ -212,14 +259,15 @@ struct SessionView: View {
     /// "Allow everything?" while this session's switch to it waits for a yes.
     var bypassConfirmation: BypassConfirmation? {
         guard model.pendingBypassConfirmation == session.id else { return nil }
-        return BypassConfirmation(confirm: model.confirmBypass, cancel: model.cancelBypass)
+        return BypassConfirmation(
+            confirm: model.confirmBypass, cancel: model.cancelBypass, isFocused: model.isBypassBarFocused)
     }
 
     /// This session's draft, bound to the session rather than to the selection: a late
     /// report from this editor never writes into another session's draft.
     var draft: Binding<String> {
         let (model, id) = (model, session.id)
-        return Binding(get: { model.composerDraft(for: id) }, set: { model.setComposerDraft($0, for: id) })
+        return Binding(get: { model.composerDraft(for: id) }, set: { model.typed($0, in: id) })
     }
 
     /// A paste, drop or pick on this composer attaches to this session, even when it loads
@@ -280,7 +328,22 @@ struct SessionView: View {
     }
 }
 
+/// The session view's regions in VoiceOver's order (spec §8a.4, rule 7): the earlier a
+/// region, the higher its sort priority.
+enum SessionRegion: Int, CaseIterable {
+    case header, banners, conversation, approval, composer
+
+    var sortPriority: Double {
+        Double(Self.allCases.count - rawValue)
+    }
+}
+
 extension View {
+    /// Places this view in VoiceOver's order through the session.
+    func region(_ region: SessionRegion) -> some View {
+        accessibilitySortPriority(region.sortPriority)
+    }
+
     /// Centres this view on the session view's reading column.
     func column() -> some View {
         frame(maxWidth: SessionView.columnWidth)
@@ -360,14 +423,15 @@ struct ConversationBody: View {
             rows: store.visibleRows,
             hasEarlier: store.hiddenCount > 0,
             follow: TailFollowInput(
-                isFollowing: store.follower.isFollowing,
-                unseenCount: store.follower.unseenCount,
-                onUserScroll: scrolled,
+                follower: store.follower,
+                showsKeys: model.focus.current == .conversation(sessionId: session.id),
+                onScroll: scrolled,
                 onJumpToLatest: jumpedToLatest
             ),
             agentName: AgentBadge.style(for: session.agent).label,
             cursorId: model.activeTurnCursor,
             pending: model.pendingChips(for: session.id),
+            localIds: Set(store.echoIds),
             pendingActions: PendingInputActions(takeBack: takeBack, sendAgain: sendAgain),
             attachments: model.sentAttachments,
             expansion: model.stripExpansion(for: store),
@@ -407,8 +471,8 @@ struct ConversationBody: View {
     }
 
     /// The list reports for its own session (it may still report as it goes away).
-    func scrolled(nearBottom: Bool) {
-        model.conversationScrolled(nearBottom: nearBottom, in: session.id)
+    func scrolled(distanceFromBottom: CGFloat, byUser: Bool) {
+        model.conversationScrolled(distanceFromBottom: distanceFromBottom, byUser: byUser, in: session.id)
     }
 
     func jumpedToLatest() {

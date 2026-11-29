@@ -15,6 +15,11 @@ struct TerminalHandoffBar: View {
 
     static let returningTitle = "Returning…"
 
+    /// The button's title and key: "Returning…" with no key while the return is on its way.
+    static func returnButton(isReturning: Bool) -> (title: String, key: String?) {
+        isReturning ? (returningTitle, nil) : (returnTitle, "⌘T")
+    }
+
     var body: some View {
         HStack(spacing: Metrics.md) {
             Image(systemName: "terminal")
@@ -32,9 +37,8 @@ struct TerminalHandoffBar: View {
             }
             Spacer(minLength: Metrics.md)
             Button(action: onReturn) {
-                PillLabel(
-                    title: isReturning ? Self.returningTitle : Self.returnTitle, symbol: "arrow.uturn.backward",
-                    key: isReturning ? nil : "⌘T")
+                let button = Self.returnButton(isReturning: isReturning)
+                PillLabel(title: button.title, symbol: "arrow.uturn.backward", key: button.key)
             }
             .buttonStyle(PillStyle(kind: .primary))
             .disabled(isReturning)
@@ -47,6 +51,7 @@ struct TerminalHandoffBar: View {
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.title))
+        .arrives(.banner)
     }
 }
 
@@ -93,6 +98,7 @@ struct OpenInTerminalConfirmBar: View {
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: Self.title))
+        .arrives(.banner)
     }
 }
 

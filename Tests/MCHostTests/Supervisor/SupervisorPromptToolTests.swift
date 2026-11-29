@@ -95,7 +95,8 @@ import Testing
             // Git is reached only through the read-only facade, over the host's own runner.
             let git = try #require(task.toolContext.git as? HardenedSupervisorGit)
             #expect(git.runner as? SupervisorFakeGit === h.git)
-            #expect(task.home == NSHomeDirectory())
+            // The home folder is the one the service was given, never the process's own.
+            #expect(task.home == h.home.path && task.home != NSHomeDirectory())
             guard case .found(let info, _) = task.toolContext.project(h.project.info.name.uppercased()) else {
                 Issue.record("the listed project should be found")
                 return
