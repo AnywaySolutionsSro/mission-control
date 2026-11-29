@@ -310,6 +310,10 @@ final class FakeProcesses: Sendable {
         let running = await handoff.processes(of: session())
         // A pid that does not run is not a process of the window.
         #expect(running == [ProcessIdentity(pid: 4_242, pgid: 4_242, startedAt: Self.started)])
+        // A process whose group cannot be read is still followed, and can never be killed.
+        processes.set { $0.groups[4_242] = nil }
+        #expect(await handoff.processes(of: session()) == [ProcessIdentity(pid: 4_242, pgid: 0, startedAt: Self.started)])
+        processes.set { $0.groups[4_242] = 4_242 }
         // The window closes, the agent ignores it: it is killed by the identity it had, and then it is gone.
         try await handoff.close(session(), processes: running)
         #expect(processes.killed == [4_242])

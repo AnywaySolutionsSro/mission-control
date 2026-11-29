@@ -18,8 +18,8 @@ struct HandoffRefusal: Error, Equatable {
 
     static let working = HandoffRefusal(reason: "the session is working")
     static let busy = HandoffRefusal(reason: "another hand-off of this session is under way")
-    static let unknownSession = HandoffRefusal(reason: "unknown session")
-    static let store = HandoffRefusal(reason: "store failure")
+    static let unknownSession = HandoffRefusal(reason: HostErrorText.unknownSession)
+    static let store = HandoffRefusal(reason: HostErrorText.storeFailure)
     static let launch = HandoffRefusal(reason: "the session's launch record could not be read")
     static let notDriven = HandoffRefusal(reason: "this session is not driven by Octopod")
     static let noConversation = HandoffRefusal(reason: "the session has no conversation yet; send a message first")
@@ -68,9 +68,10 @@ extension HostEngine {
     /// Session ids on the wire are bounded before anything is looked up or hashed.
     static let maxSessionIdBytes = 128
 
-    /// An error that names the command it answers, so a client ends only the matching wait.
-    static func handoffError(_ command: String, _ refusal: HandoffRefusal) -> String {
-        command + ": " + refusal.reason
+    /// The refusal as the client reads it. The connection names the request it answers
+    /// (`ServerMessage.answering`), so a client ends only the matching wait.
+    static func handoffError(_ refusal: HandoffRefusal) -> ServerMessage {
+        .error(refusal.reason)
     }
 
     /// The invariant's one place. Built for each use from the engine's current paths; it
@@ -90,7 +91,7 @@ extension HostEngine {
         _ sessionId: String, interrupt: Bool, proof: PresenceProof?, client: ClientOutbox?
     ) async -> [ServerMessage] {
         guard Self.isBoundedSessionId(sessionId) else {
-            return [.error(Self.handoffError(Self.openCommand, .unknownSession))]
+            return [Self.handoffError(.unknownSession)]
         }
         let statement = PresenceStatement.openInTerminal(sessionId: sessionId, interrupt: interrupt)
         if let refusal = presence.check(proof, for: statement, from: client?.presence ?? .local, now: clock()) {
@@ -106,7 +107,7 @@ extension HostEngine {
     /// nothing: it is where the client wants it.
     func returnFromTerminal(_ sessionId: String) async -> [ServerMessage] {
         guard Self.isBoundedSessionId(sessionId) else {
-            return [.error(Self.handoffError(Self.returnCommand, .unknownSession))]
+            return [Self.handoffError(.unknownSession)]
         }
         return await handOff(sessionId, to: .structured, command: Self.returnCommand) { session throws(HandoffRefusal) in
             try await self.comeBack(session)
@@ -129,14 +130,14 @@ extension HostEngine {
         do {
             found = try session(sessionId)
         } catch {
-            return [.error(Self.handoffError(command, .store))]
+            return [Self.handoffError(.store)]
         }
-        guard let session = found else { return [.error(Self.handoffError(command, .unknownSession))] }
+        guard let session = found else { return [Self.handoffError(.unknownSession)] }
         if let flight = handoffs.flights[sessionId] {
-            return flight == target ? [] : [.error(Self.handoffError(command, .busy))]
+            return flight == target ? [] : [Self.handoffError(.busy)]
         }
         guard session.drive != target else { return [] }
-        guard session.drive != nil else { return [.error(Self.handoffError(command, .notDriven))] }
+        guard session.drive != nil else { return [Self.handoffError(.notDriven)] }
         handoffs.flights[sessionId] = target
         defer { handoffs.flights[sessionId] = nil }
         do throws(HandoffRefusal) {
@@ -144,7 +145,7 @@ extension HostEngine {
             return []
         } catch {
             log("host: \(command) failed for session \(sessionId): \(error.reason)")
-            return [.error(Self.handoffError(command, error))]
+            return [Self.handoffError(error)]
         }
     }
 
@@ -180,7 +181,7 @@ extension HostEngine {
         do throws(HandoffFailure) {
             try await handoff.open(
                 session, conversationId: conversation, cwd: spec.workingDirectory,
-                env: spec.environment["PATH"].map { ["PATH": $0] } ?? [:],
+                env: spec.environment.filter { $0.key == "PATH" },
                 isDriven: registry.session(session.id) != nil || drive.starting[session.id] != nil)
         } catch {
             throw HandoffRefusal(error)
@@ -213,13 +214,17 @@ extension HostEngine {
     }
 
     /// Stops the session's agent and returns true only when it is known to be gone: it had
-    /// none, or its `exited` was handled (which is what takes it out of the registry) with
-    /// no broker failure. What `stop()` returns is not proof of an exit.
+    /// none, or its `exited` was handled (which is what takes it out of the registry) and
+    /// neither its transport nor its driver reports a broker failure. The agent is stopped,
+    /// never let go of (`DurableSession.detach` would leave it running under its broker),
+    /// and what `stop()` returns is not proof of an exit.
     ///
     /// An agent whose events ended without `exited`, or whose broker was lost, may still
     /// run: the session is marked unreachable, as when contact is lost, and false returns.
     private func stopForTerminal(_ session: SessionInfo) async -> Bool {
         if let underway = drive.starting[session.id] { _ = await underway.value }
+        // An agent the engine let go of from its own pump is gone once that pump ended.
+        if let draining = drive.draining.removeValue(forKey: session.id) { await draining.value }
         guard let driver = registry.session(session.id), let pump = registry.pump(session.id) else {
             return !drive.unreachable.contains(session.id)
         }
@@ -227,7 +232,8 @@ extension HostEngine {
         await pump.value
         // `lostContact` already said why.
         guard !drive.unreachable.contains(session.id) else { return false }
-        guard registry.session(session.id) != nil else { return true }
+        let brokerFailed = await (driver as? any DurableSession)?.brokerFailure() != nil
+        guard registry.session(session.id) != nil || brokerFailed else { return true }
         registry.remove(session.id)
         drive.unreachable.insert(session.id)
         expireDecisions(of: session, reason: Self.agentGoneReason)
@@ -244,7 +250,7 @@ extension HostEngine {
     /// what was said in the terminal is not in the timeline the engine fed.
     private func comeBack(_ session: SessionInfo) async throws(HandoffRefusal) {
         do throws(HandoffFailure) {
-            try await handoff.close(session, processes: handoffs.processes[session.id] ?? [])
+            try await handoff.close(session, processes: handoffs.processes[session.id, default: []])
         } catch {
             throw HandoffRefusal(error)
         }

@@ -8,14 +8,16 @@ import Testing
 /// (and ends it, unless `staysWorking`). `stop()` returns at once and the agent's `exited`
 /// follows `exitDelay` later, as with a process that takes a moment to go: an engine that
 /// trusted what `stop()` returns would start the terminal before the agent is gone.
-final class HandoffAgent: AgentSession, @unchecked Sendable {
+final class HandoffAgent: DurableSession, @unchecked Sendable {
     static let exit = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "")
 
     let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
     private let order: OrderLog
     private let counts = Mutex((stops: 0, histories: 0))
-    let conversation: String
+    var conversation: String
+    /// What the driver says of its broker once it was stopped.
+    var failure: BrokerFailure?
     var staysWorking = false
     /// `start` waits until `release()`.
     var holdsStart = false
@@ -62,6 +64,12 @@ final class HandoffAgent: AgentSession, @unchecked Sendable {
     func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { throw .unsupported("stub") }
     func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { [] }
 
+    func detach() async {}
+    func checkpoint() async -> Bool { false }
+    func brokerFailure() async -> BrokerFailure? { failure }
+    var openRequests: [AgentRequestID] { get async { [] } }
+    var answeredRequests: [AgentRequestID] { get async { [] } }
+
     func history() async throws(AgentFailure) -> [TimelineItem] {
         counts.withLock { $0.histories += 1 }
         return past
@@ -102,6 +110,7 @@ private struct GoneBroker: DurableTransport {
     func failure() async -> BrokerFailure? { .gone }
     func pin(through seq: Int64) async {}
     func checkpoint(through seq: Int64) async {}
+    func detach() async {}
 }
 
 /// Where a harness's engine logs. A type of its own, so a trailing closure configures the agents.
@@ -177,11 +186,11 @@ struct HandoffHarness {
 }
 
 private func openError(_ refusal: HandoffRefusal) -> [ServerMessage] {
-    [.error(HostEngine.handoffError(HostEngine.openCommand, refusal))]
+    [HostEngine.handoffError(refusal)]
 }
 
 private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
-    [.error(HostEngine.handoffError(HostEngine.returnCommand, refusal))]
+    [HostEngine.handoffError(refusal)]
 }
 
 @Suite(.timeLimit(.minutes(5))) struct HandoffEngineTests {
@@ -223,7 +232,7 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         let t = try await HandoffHarness { $0[0].staysWorking = true }
         defer { t.h.cleanup() }
         let session = try await t.started()
-        #expect(await t.open(session.id) == [.error("open in terminal: the session is working")])
+        #expect(await t.open(session.id) == [.error("the session is working")])
         #expect(t.agents[0].stops == 0)
         #expect(t.steps.isEmpty)
         #expect(t.drive(session.id) == .structured)
@@ -382,6 +391,19 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         #expect(await t.engine.handoffProcesses.isEmpty)
     }
 
+    @Test func aDriveThatCannotBeStoredKeepsNoWindow() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        let session = try await t.started()
+        // The store stops taking writes while tmux starts the window.
+        let h = t.h
+        t.tmux.set { $0.onStart = { try? h.breakTable("sessions"); try? h.breakUpdates("sessions") } }
+        #expect(await t.open(session.id) == openError(.store))
+        #expect(t.tmux.windows.isEmpty)
+        #expect(t.drive(session.id) == .structured)
+        #expect(await t.engine.handoffProcesses.isEmpty)
+    }
+
     @Test func aSessionEndedWhileItsAgentStoppedOpensNoWindow() async throws {
         // The session goes right after its agent's exit was handled, before the open goes on.
         let afterExit = Mutex<(@Sendable () -> Void)?>(nil)
@@ -446,6 +468,34 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         #expect(await t.h.timelineItems(session.id).map(\.kind).filter { $0 == .notice(text: HostEngine.lostContactNotice) }.count == 1)
     }
 
+    @Test func aDriverThatReportsItsBrokerLostOpensNoTerminal() async throws {
+        let t = try await HandoffHarness { $0[0].failure = .gone }
+        defer { t.h.cleanup() }
+        let session = try await t.started()
+        // `exited` was handled, but the driver says its broker was lost: the agent may run on.
+        #expect(await t.open(session.id) == openError(.notStopped))
+        #expect(t.steps == ["driver.stop", "driver.exited"])
+        #expect(t.tmux.windows.isEmpty)
+        #expect(await t.h.status(session.id) == .interrupted)
+        let current = try #require(try t.h.session(session.id))
+        await #expect(throws: AgentFailure.refused(HostEngine.unreachableCode)) { try await t.engine.ensureRunning(current) }
+    }
+
+    @Test func anAgentTheEngineLetGoOfIsGoneBeforeTheWindowStarts() async throws {
+        let second = "00000000-0000-4000-8000-0000000000c2"
+        let t = try await HandoffHarness { $0[1].exitDelay = .milliseconds(200) }
+        defer { t.h.cleanup() }
+        _ = try await t.started()
+        // A second session's agent reports the first one's conversation: the engine lets go
+        // of it from its own pump, and it takes a moment to exit.
+        let id = try await t.h.start()
+        #expect(await eventually { await t.h.status(id) == .errored })
+        try t.h.store.setConversation(second, sessionId: id)
+        #expect(await t.open(id) == [])
+        #expect(t.steps.suffix(2) == ["driver.exited", "tmux.new-session"])
+        #expect(t.tmux.commands.last?.contains(second) == true)
+    }
+
     @Test func anAgentThatIsStillStartingIsWaitedForAndStopped() async throws {
         let t = try await HandoffHarness()
         defer { t.h.cleanup() }
@@ -495,6 +545,20 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         #expect(t.agents[1].histories == 1)
         #expect(await t.h.timelineIds(session.id) == ["h-1"])
         events.cancel()
+    }
+
+    @Test func aTerminalFromBeforeARestartIsClosedByWhatItsWindowRuns() async throws {
+        let t = try await HandoffHarness()
+        defer { t.h.cleanup() }
+        // The host restarted: it kept nothing in memory about the window of this session.
+        let session = try t.h.addSession(id: "before", status: .idle).with(drive: .terminal)
+        try t.h.store.upsert(session)
+        t.tmux.set { $0.windows = [session.name]; $0.panes[session.name] = [4_242] }
+        t.processes.run(4_242, startedAt: TerminalHandoffTests.started)
+        #expect(await t.comeBack(session.id) == [])
+        // The agent in the window ignored its end and was killed by the identity read from it.
+        #expect(t.processes.killed == [4_242])
+        #expect(t.drive(session.id) == .structured)
     }
 
     @Test func aTerminalThatWillNotCloseKeepsTheConversation() async throws {
@@ -650,6 +714,18 @@ private func returnError(_ refusal: HandoffRefusal) -> [ServerMessage] {
         await #expect(throws: AgentFailure.refused(HostEngine.inTerminalCode)) { try await t.engine.ensureRunning(session) }
         #expect(t.h.recorder.specs.count == 1)
         #expect(await t.engine.liveSessionIds.isEmpty)
+    }
+
+    @Test func everyFailureIsToldInFixedWords() {
+        #expect(HandoffRefusal(.stillDriven) == .stillDriven)
+        #expect(HandoffRefusal(.alreadyOpen) == .alreadyOpen)
+        #expect(HandoffRefusal(.noConversation) == .noConversation)
+        #expect(HandoffRefusal(.agentMissing) == .agentMissing)
+        #expect(HandoffRefusal(.tmux(TerminalHandoff.stillRunningCode)) == .stillRunning)
+        // Whatever else tmux did, its own words are never the user's.
+        for code in [TerminalHandoff.listCode, TerminalHandoff.startCode, TerminalHandoff.stillOpenCode, "\u{1B}[31mtmux's own"] {
+            #expect(HandoffRefusal(.tmux(code)) == .terminal)
+        }
     }
 
     @Test func theRegistryHandsOutTheLiveAgentsPump() throws {

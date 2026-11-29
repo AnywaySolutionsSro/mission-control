@@ -42,7 +42,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)` |
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
-| `openInTerminal` (the client signs it; the host's check comes with the hand-off) | `openInTerminal(sessionId:interrupt:)`, signed as `terminal\|interrupt` or `no-interrupt\|<sha256 of the id>` |
+| `openInTerminal` (checked in `HostEngine.openInTerminal`, `HostEngine+Handoff.swift`, not in `presenceStatement(for:)`) | `openInTerminal(sessionId:interrupt:)`, signed as `terminal\|interrupt` or `no-interrupt\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
 | `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 

@@ -224,7 +224,6 @@ struct StructuredMessagesHostTests {
             let messages: [ClientMessage] = [
                 .runCommand(sessionId: "s-1", command: .compact(instructions: nil)),
                 .setSessionMode(sessionId: "s-1", mode: .bypass), .searchFiles(sessionId: "s-1", query: "a", requestId: id),
-                .openInTerminal(sessionId: "s-1", interrupt: true), .returnFromTerminal(sessionId: "s-1"),
                 .cancelInput(sessionId: "s-1", clientId: id),
             ]
             let before = h.runner.calls
