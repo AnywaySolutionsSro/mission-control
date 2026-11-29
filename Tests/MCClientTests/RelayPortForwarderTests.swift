@@ -118,15 +118,16 @@ func readAll(_ fd: Int32) -> String {
 /// A forward opened on the port it prefers, a free one. Any process another test starts
 /// holds a copy of every open socket for a moment, so the port can be taken between the
 /// check and the bind: then the forward gets the next port, and this tries a fresh one.
-func openOnItsOwnPort(_ forwarder: RelayPortForwarder) throws -> Int {
-    for _ in 0..<20 {
+/// `tries` counts the forwards opened (each tried one was also stopped).
+func openOnItsOwnPort(_ forwarder: RelayPortForwarder) throws -> (port: Int, tries: Int) {
+    for tries in 1...20 {
         let preferred = freeLoopbackPort()
         let local = try forwarder.open(sessionPort(preferred), identity: appKey)
-        if local == preferred { return local }
+        if local == preferred { return (local, tries) }
         forwarder.stop(ForwardKey(sessionPort(preferred)))
     }
     Issue.record("no free port was bound as preferred")
-    return 0
+    return (0, 20)
 }
 
 func waitUntil(_ condition: () -> Bool) -> Bool {
@@ -202,14 +203,17 @@ struct RelayPortForwarderTests {
     @Test func eachConnectionRunsItsOwnSshCarryingTheSocket() async throws {
         let launcher = FakeConnectionLauncher()
         let forwarder = RelayPortForwarder(host: studio, launcher: launcher, probe: LoopbackPortProbe())
-        let preferred = try openOnItsOwnPort(forwarder)
-        let local = preferred
         let changes = Mutex(0)
         forwarder.setOnChange { changes.withLock { $0 += 1 } }
+        let (local, tries) = try openOnItsOwnPort(forwarder)
+        let preferred = local
+        // Opening reports a change (as does stopping each port tried before it).
+        let opened = 2 * tries - 1
+        #expect(changes.withLock { $0 } == opened)
         #expect(forwarder.forwards == [ForwardKey(sessionId: "s-1", remotePort: preferred): preferred])
         // Opening it again reuses the forward, and changes nothing.
         #expect(try forwarder.open(sessionPort(preferred), identity: appKey) == preferred)
-        #expect(changes.withLock { $0 } == 0)
+        #expect(changes.withLock { $0 } == opened)
         #expect(launcher.launched.isEmpty)
 
         let first = connectLoopback(local)
@@ -230,7 +234,7 @@ struct RelayPortForwarderTests {
         [first, second].forEach { close($0) }
 
         forwarder.stop(key)
-        #expect(changes.withLock { $0 } == 1)
+        #expect(changes.withLock { $0 } == opened + 1)
         #expect(forwarder.forwards.isEmpty)
         #expect(forwarder.connectionCount(key) == 0)
         #expect(waitUntil { connectLoopback(local) < 0 })
