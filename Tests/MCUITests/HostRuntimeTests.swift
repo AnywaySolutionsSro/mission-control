@@ -43,12 +43,17 @@ struct HostRoot {
         paths = HostPaths(root: base.appendingPathComponent("root"))
         guard writeConfig else { return }
         try paths.prepare()
-        try HostConfig(
+        var config = HostConfig(
             projectRoots: [base.appendingPathComponent("projects").path],
             ntfy: NtfyConfig(topic: "mc-unused-topic", enabled: ntfyEnabled),
             claudePath: "/usr/bin/true",
             tmuxPath: "/usr/bin/false"
-        ).save(to: paths.config)
+        )
+        // `projects/demo`, which tests create when they need it, is a project (P1).
+        config.setProjectSources(config.projectSources + [
+            ProjectSource(path: base.appendingPathComponent("projects/demo").path, kind: .project),
+        ])
+        try config.save(to: paths.config)
     }
 
     func cleanUp() {

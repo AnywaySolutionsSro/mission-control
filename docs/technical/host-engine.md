@@ -83,7 +83,8 @@ Four things call into the engine.
 | `Engine/HostEngine+Interrupt.swift` | The user's interrupt and the turn's end after it |
 | `Engine/HostEngine+Timeline.swift` | `watchTimeline`, `unwatchTimeline`, excerpts for the supervisor |
 | `Engine/HostEngine+Background.swift` | `SessionInfo.backgroundTasks` |
-| `Engine/HostEngine+ProjectSources.swift` | Project sources: list, browse, preview, add, remove |
+| `Engine/HostEngine+ProjectSources.swift` | Project sources and explicit projects: list, browse, preview, add, remove |
+| `Engine/HostEngine+ProjectMigration.swift` | The one-time move to explicit projects (P1) |
 | `Engine/HostEngine+Logos.swift` | Projects and their logos |
 
 Text a client sends is checked in `HostEngine+Text.swift`:
@@ -134,6 +135,26 @@ These files exist because sessions are terminal UIs in tmux. They are being repl
 | `Engine/HostEngine+SupervisorTools.swift` | What the supervisor's read tools may ask | [supervisor.md](supervisor.md) |
 | `Lifecycle/HostEngine+AgentLifecycle.swift`, `+Relaunch`, `+Login`, `+Update` | Agents, restart, sign-in, update | [agents-and-lifecycle.md](agents-and-lifecycle.md) |
 | `Resilience/HostEngine+Recovery.swift` | Interrupted sessions and resume | [resilience.md](resilience.md) |
+
+## Projects: explicit and suggested
+
+Since P1 a project exists only because the user added it. The pieces:
+
+- **Config.** `HostConfig.projectSources` (`Sources/MCHost/Engine/HostConfig+Sources.swift`) holds both kinds of entry: `.folder` sources and `.project` entries, the explicit projects. Limits: 32 folders, 200 projects (`ProjectSourceLimits` in `Sources/MCProtocol/ProjectSources.swift`). `HostConfig.save` refuses a file larger than `load` accepts (64 KiB).
+- **Scanner.** `ProjectScanner` (`Sources/MCHost/Sessions/ProjectScanner.swift`) returns `projects` (the explicit entries that are still real folders and not linked worktrees) and `suggestions` (from the folders). Explicit projects claim their folder first, so a folder never suggests one. Suggestions are capped at 200 in all and travel per folder in `ProjectSourceStatus.suggestions`.
+- **Marker.** `ProjectMarker` (`Sources/MCHost/Sessions/ProjectMarker.swift`) keeps the scanner's old marker, `.git`, and reads it without following links:
+  - a `.git` folder is a repository;
+  - a `.git` file whose `gitdir:` names `<repo>/worktrees/<name>` is a linked worktree;
+  - any other `gitdir:` file (submodule, separate git dir) is a repository;
+  - a `.git` link, FIFO, unreadable or oversized (over 4 KiB) file, or no `.git`, is no marker.
+
+  A folder is suggested only with the repository marker. With depth 2 an unmarked folder is looked inside. A folder whose visible child folders are mostly linked worktrees (`isWorktreeContainer`: the first 64 child *folders*, picked from at most 4,096 names, so files never hide one) is skipped with everything in it. Anything that resolves into `<host folder>/worktrees` (Octopod's session worktrees) is skipped too.
+- **The boundary.** `scanProjects()` (`HostEngine+Logos.swift`) returns only explicit projects, through `scanExplicitProjects()`: the `.project` entries alone, without walking any folder (the full scan is only for listing suggestions). Every gate that lets something *new* into a project goes through it: `startSession` (`HostEngine+Sessions.swift`), listing and resuming a past conversation as a new session (`listConversations`, `resumeConversation` in `Lifecycle/`), the Git panel (`HostEngine+Git.swift`), logos, housekeeping's scope, and the supervisor through `knownProjects()`. A suggestion is refused as "unknown project" at all of them.
+  Sessions that already exist are the user's: they keep running in a project that is no longer listed, and they can still be restarted (`restartSession`, a model change) and resumed after a restart or crash (session recovery). None of those paths checks the project list.
+- **Adding.** `ProjectSourceGuard.checkSource` (`Sources/MCHost/Sessions/ProjectSourceGuard.swift`) accepts a `.project` entry only strictly inside a folder source (both sides resolved through links), never a linked worktree, never the home folder, never a duplicate (`alreadyProject`), and within the limit. Adds and removals go through the existing `addProjectSource` / `removeProjectSource` messages, with a presence proof from a laptop. `removeSource` matches the stored path or its expansion (the `ProjectInfo.path` the client has). Removing never touches files.
+- **Migration.** `HostEngine+ProjectMigration.swift` runs on the first scan (and at the top of every preview, add and remove) of a config whose `explicitProjects` is nil. Paths with sessions (`store.sessions()`), supervisor ideas or thread messages become explicit through the same guard. Existing `.project` entries stay, except linked worktrees. The flag is set by the writers, not by `setProjectSources`: `writeSources` writes it into the file, and `useProjectSources` sets it in memory, so the migration runs once. When the file can't be written, the result still applies for that run. `reconfigure` takes the file's flag, so a reload of the unwritten (still old) file migrates again rather than dropping the migrated projects.
+- **Saving.** `writeSources` reports a file that would exceed 64 KiB (`HostConfigError.tooLarge`) as "The Studio's settings file is full…", and any other failure as "The Studio couldn't save its settings."
+- **Client.** Each connection sends `AppModel.connectRequests` (`listAgents`, `listProjects`, `listProjectSources`). `ProjectSourcesModel+Projects.swift` splits the sources list into explicit projects, folders and deduplicated suggestions. `AppModel+Projects.swift` adds (`addProject`), removes with an undo (`removeProject`, `undoProjectRemoval`) and handles the suggestions list's keys (`handleSuggestionKey`: ↓/j, ↑/k, Return/a). An add or removal is marked in flight only inside `sendProven`'s message builder, so a declined Touch ID leaves nothing pending and the next error is not taken for it. The undo is offered only once the Studio's list no longer holds the project, and only for a project inside a folder source; one outside every source asks for a second press instead. An undo pressed while another add is in flight is queued (`queuedAdd`) and sent once that add is answered. The undo bar's ⌘Z is off while a text field has the keyboard. The views are `Sources/MCUI/Views/SettingsProjectList.swift` and the sidebar's `ProjectSuggestionsButton` (`AddProjectSourceButton.swift`).
 
 ## Session status
 

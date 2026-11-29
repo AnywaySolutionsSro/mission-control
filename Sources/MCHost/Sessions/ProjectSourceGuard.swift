@@ -2,13 +2,14 @@ import Darwin
 import Foundation
 import MCProtocol
 
-/// The host's checks on a path a client wants to add as a project source or browse
-/// (W4-ROOTS). Adding a source widens what sessions and the supervisor can reach, so the
+/// The host's checks on a path a client wants to add as a project source or project, or
+/// browse (W4-ROOTS, P1). Adding a source widens what sessions and the supervisor can reach, so the
 /// path must be an existing, local directory of this user, outside the system folders.
 struct ProjectSourceGuard: Sendable {
     enum Refusal: Error, Equatable, Sendable {
         case notAbsolute, notPlain, hidden, wholeDisk, system, missing, link, notDirectory, notOwned, network
         case homeAsProject, duplicate, tooMany, depth, unconfirmedHome
+        case outsideSources, worktree, alreadyProject, tooManyProjects
 
         var message: String {
             switch self {
@@ -27,6 +28,10 @@ struct ProjectSourceGuard: Sendable {
             case .tooMany: "There are already \(ProjectSourceLimits.maxSources) project sources."
             case .depth: "Look 1 or 2 levels deep."
             case .unconfirmedHome: "Adding your whole home folder needs your confirmation."
+            case .outsideSources: "Projects come from inside a project source: add the folder that holds it first."
+            case .worktree: "That’s a git worktree of another project: add the project itself."
+            case .alreadyProject: "That project is already in Projects."
+            case .tooManyProjects: "There are already \(ProjectSourceLimits.maxProjects) projects."
             }
         }
     }
@@ -82,28 +87,48 @@ struct ProjectSourceGuard: Sendable {
     }
 
     /// The source `raw` would be added as, and whether it needs the user's confirmation
-    /// (the home folder itself); `existing` are the sources configured now.
+    /// (the home folder itself); `existing` are the sources configured now. A project
+    /// (P1: an explicit one) must lie inside a folder source and not be a linked worktree.
     func checkSource(
         _ raw: String, kind: ProjectSourceKind?, depth: Int?, existing: [ProjectSource]
     ) -> Result<(source: ProjectSource, needsConfirmation: Bool), Refusal> {
         let depth = depth ?? ProjectSourceLimits.depths.lowerBound
         guard ProjectSourceLimits.depths.contains(depth) else { return .failure(.depth) }
-        guard existing.count < ProjectSourceLimits.maxSources else { return .failure(.tooMany) }
         let checked: Checked
         switch check(raw) {
         case .success(let value): checked = value
         case .failure(let refusal): return .failure(refusal)
         }
-        guard !existing.contains(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) else {
-            return .failure(.duplicate)
+        if let same = existing.first(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) {
+            return .failure(same.kind == .project ? .alreadyProject : .duplicate)
         }
         // Detected: a repository, or a folder with no folders inside, is one project.
         let isOneProject = FileManager.default.fileExists(atPath: checked.expanded + "/.git")
             || childFolders(of: checked.expanded).isEmpty
         let kind = kind ?? (isOneProject && !checked.isHome ? .project : .folder)
-        guard kind == .folder || !checked.isHome else { return .failure(.homeAsProject) }
+        if let refusal = kind == .project ? projectRefusal(checked, existing: existing) : folderRefusal(existing) {
+            return .failure(refusal)
+        }
         let source = ProjectSource(path: checked.stored, kind: kind, depth: kind == .project ? 1 : depth)
         return .success((source, checked.isHome))
+    }
+
+    private func folderRefusal(_ existing: [ProjectSource]) -> Refusal? {
+        existing.filter { $0.kind != .project }.count < ProjectSourceLimits.maxSources ? nil : .tooMany
+    }
+
+    /// Why `checked` cannot be an explicit project, or nil.
+    private func projectRefusal(_ checked: Checked, existing: [ProjectSource]) -> Refusal? {
+        guard !checked.isHome else { return .homeAsProject }
+        guard existing.filter({ $0.kind == .project }).count < ProjectSourceLimits.maxProjects else {
+            return .tooManyProjects
+        }
+        let real = ProjectScanner.resolved(checked.expanded)
+        let inside = existing.contains { source in
+            source.kind != .project && real.hasPrefix(ProjectScanner.resolved(HostConfig.expand(source.path, home: home)) + "/")
+        }
+        guard inside else { return .outsideSources }
+        return ProjectMarker.of(checked.expanded) == .linkedWorktree ? .worktree : nil
     }
 
     /// The directory names `raw` holds: no hidden ones, no links, none a source could not

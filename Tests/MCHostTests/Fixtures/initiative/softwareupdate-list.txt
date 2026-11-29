@@ -1,0 +1,8 @@
+Software Update Tool
+
+Finding available software
+Software Update found the following new or updated software:
+* Label: macOS Sequoia 15.7.2-24G325
+	Title: macOS Sequoia 15.7.2, Version: 15.7.2, Size: 6543210KiB, Recommended: YES, Action: restart, 
+* Label: Safari18.6SequoiaAuto-18.6
+	Title: Safari, Version: 18.6, Size: 197123KiB, Recommended: YES, 
