@@ -390,15 +390,31 @@ import Testing
         #expect(await eventually {
             events.messages.contains(.sessionLifecycle(SessionLifecycleState(sessionId: b, needsLogin: true, model: nil, effort: nil, restartAvailable: false, busy: false)))
         })
+        let failed = [TimelineItem.Kind.notice(text: "The turn failed: the agent is not signed in.")]
         first.emit(.turnStarted(id: "t1"))
         first.emit(.turnEnded(TurnEnd(outcome: .failed(.auth, "login"), startedByAgent: false)))
+        // Two agents' reports reach the engine in no set order, and the later one decides
+        // (FLK10). The failure is handled (its notice is stored after the flag) before the
+        // other session's turn completes.
+        #expect(await eventually { await h.timelineItems(a).map(\.kind) == failed })
         second.emit(.turnStarted(id: "t1"))
         second.emit(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
-        #expect(await eventually {
-            events.messages.last { if case .sessionLifecycle(let state) = $0 { state.sessionId == a } else { false } }
-                == .sessionLifecycle(SessionLifecycleState(sessionId: a, needsLogin: false, model: nil, effort: nil, restartAvailable: false, busy: false))
-        })
-        #expect(await h.timelineItems(a).map(\.kind) == [.notice(text: "The turn failed: the agent is not signed in.")])
+        #expect(await eventually { lastLifecycle(of: a, in: events)?.needsLogin == false })
+        #expect(lastLifecycle(of: a, in: events)
+            == SessionLifecycleState(sessionId: a, needsLogin: false, model: nil, effort: nil, restartAvailable: false, busy: false))
+        // A sign-in failure reported after the success flags the agent again.
+        second.emit(.turnStarted(id: "t2"))
+        second.emit(.turnEnded(TurnEnd(outcome: .failed(.auth, "login"), startedByAgent: false)))
+        #expect(await eventually { lastLifecycle(of: a, in: events)?.needsLogin == true })
+        #expect(await h.timelineItems(a).map(\.kind) == failed)
         events.cancel()
+    }
+
+    /// The last lifecycle state clients heard for `sessionId`.
+    private func lastLifecycle(of sessionId: String, in events: StreamRecorder) -> SessionLifecycleState? {
+        for message in events.messages.reversed() {
+            if case .sessionLifecycle(let state) = message, state.sessionId == sessionId { return state }
+        }
+        return nil
     }
 }
