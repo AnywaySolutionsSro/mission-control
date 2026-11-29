@@ -44,7 +44,7 @@ AI work leaves things behind on the Studio: spare git worktrees, build folders, 
 1. Press **Clean up safe items…**. It shows exactly what would be removed.
 2. Press **Remove N items (SIZE)**, or **Cancel**.
 
-Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
+Worktrees are removed through git, which refuses one with unsaved work. Build folders and scratchpads go to the Trash. The Studio checks every item again at the moment it removes it: an item that changed since the scan, or that a session started using, is left alone. A short message then says what was freed, for example "Freed 1.2 GB: 2 build folders, 1 worktree (1 left alone)." The card keeps the last result, for example "Freed 1.2 GB (3 removed, 1 left alone)".
 
 The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It runs only when you confirm it.
 
@@ -71,7 +71,24 @@ The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It 
 
 **What waits for your click:** worktrees you made yourself, worktrees whose commits are not pushed, build folders in a checkout you used this week, and scratchpads of `claude` runs you started in a terminal.
 
-Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed. You get one notification per run that removed something ("Automatically freed …"); a run that removed nothing says nothing.
+Every removal is written to a log that the Studio keeps for 30 days (at most 200 entries). If the log can't be written, nothing is removed.
+
+**The summary.** A run that removed something says so once, in one quiet line: a message in the window and a silent notification, never a dialog. For example: "Freed 3.2 GB: 4 build folders, 2 scratchpads." When some of it went to the Trash, the line ends with how much, for example "1.1 GB is in the Trash until you empty it." A run that removed nothing says nothing.
+
+### Recent cleanups
+
+The **Housekeeping** card lists **Recent cleanups**, newest first: the last 8, then "and N more in the last 30 days". Each line shows:
+
+- the folder, with your home folder on the Studio shown as `~`;
+- what it was (**Build folder**, **Scratchpad**, **Worktree**, **Cache folder**, …) and whether it was **removed automatically** or **removed by you**, and how long ago;
+- its size;
+- where it went:
+  - **In the Trash**: restore it from the Trash in Finder;
+  - **Deleted (can be rebuilt)**: a build folder Octopod made; a build makes it again;
+  - **Worktree removed · its commits are in main**: git removed the worktree, and its commits are in the branch named;
+  - **Put back from the Trash**.
+
+**Worth a look** sits at the top of the list when the latest scan found things that are safe to remove but that housekeeping leaves for you (worktrees you made, build folders you used this week, …). It shows their total size. It is one entry, updated by each scan. Remove them with **Clean up safe items…**, or ask the supervisor.
 
 ## Keep the Studio available
 

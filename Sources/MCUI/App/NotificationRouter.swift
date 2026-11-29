@@ -141,13 +141,17 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     static let devicesThread = "devices"
     static let housekeepingThread = "housekeeping"
 
-    /// A clean-up the daily scan did by itself is always told; one the user clicked is not.
+    /// A scheduled run that removed something is told, quietly: its one-line summary as a
+    /// passive notification, with no sound and nothing to answer. A run that removed
+    /// nothing, and a clean-up the user clicked, are not.
     func postAutomaticCleanup(_ result: HousekeepingResult) async {
-        guard let center, result.automatic, isEnabled() else { return }
+        let records = model.housekeeping.card?.records ?? []
+        guard let center, result.automatic, isEnabled(), HousekeepingSummary.summary(result, records: records) != nil else { return }
         let content = UNMutableNotificationContent()
         content.title = Self.title
-        content.body = HousekeepingCardModel.describe(result) + "."
+        content.body = HousekeepingSummary.toast(result, records: records)
         content.threadIdentifier = Self.housekeepingThread
+        content.interruptionLevel = .passive
         do {
             try await center.add(UNNotificationRequest(identifier: "housekeeping", content: content, trigger: nil))
         } catch {

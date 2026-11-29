@@ -98,7 +98,7 @@ struct HousekeepingUITests {
         #expect(model.housekeeping.isWorking && !model.housekeeping.isConfirming)
 
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 5_600_000_000, cleaned: ["/a"], failed: [])))
-        #expect(model.toast?.message == "Freed 5.6 GB (1 removed)." && model.toast?.kind == .info)
+        #expect(model.toast?.message == "Freed 5.6 GB: 1 item." && model.toast?.kind == .info)
         model.apply(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 0, cleaned: [], failed: ["/a: busy"])))
         #expect(model.toast?.message == "Freed 0 KB (0 removed, 1 left alone)." && model.toast?.kind == .error)
 
@@ -165,7 +165,7 @@ struct HousekeepingUITests {
         await router.handle(.housekeepingResult(HousekeepingResult(at: Fixtures.now, automatic: false, freedBytes: 1, cleaned: ["/a"], failed: [])))
         #expect(center.added.isEmpty)
         await router.handle(.housekeepingResult(H.result))
-        #expect(center.added.map(\.content.body) == ["Automatically freed 9.4 GB (2 removed, 1 left alone)."])
+        #expect(center.added.map(\.content.body) == ["Freed 9.4 GB: 2 items (1 left alone)."])
         #expect(center.added.first?.content.threadIdentifier == "housekeeping")
         center.failAdd = true
         await router.handle(.housekeepingResult(H.result))

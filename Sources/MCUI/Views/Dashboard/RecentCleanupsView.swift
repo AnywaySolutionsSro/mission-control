@@ -1,0 +1,93 @@
+import SwiftUI
+
+/// "Recent cleanups" on the Housekeeping card: what is worth a look, then the newest
+/// removals of the host's log, each with where it went and whether it can come back.
+/// Read-only: a removal in the Trash is put back from Finder.
+struct RecentCleanupsView: View {
+    let recent: RecentCleanupsModel
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            Text("Recent cleanups")
+                .font(Typography.small.weight(.semibold))
+                .foregroundStyle(Palette.textSecondary)
+            if let worth = recent.worthALook {
+                WorthALookRow(worth: worth)
+            }
+            ForEach(recent.rows) { row in
+                CleanupRow(row: row, now: now)
+            }
+            if recent.more > 0 {
+                Text(verbatim: "and \(recent.more) more in the last 30 days")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+        }
+    }
+}
+
+/// One removal: the path, what it was and who removed it, when, and where it went.
+struct CleanupRow: View {
+    let row: CleanupRowModel
+    let now: Date
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+            Image(systemName: Self.symbol(row))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.textTertiary)
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                Text(verbatim: row.title)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Text(verbatim: ([row.detail, Age.format(from: row.at, to: now) + " ago"] + [row.hint].compactMap { $0 }).joined(separator: " · "))
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: Metrics.sm)
+            VStack(alignment: .trailing, spacing: Metrics.xxs) {
+                Text(verbatim: row.size)
+                    .font(Typography.numeric)
+                    .foregroundStyle(Palette.textSecondary)
+                Text(verbatim: row.outcomeLabel)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    static func symbol(_ row: CleanupRowModel) -> String {
+        row.canRestore ? "trash" : "checkmark.circle"
+    }
+}
+
+/// What the latest scan found safe but left for the user: one entry, with its size.
+struct WorthALookRow: View {
+    let worth: WorthALookModel
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+            Image(systemName: "eye")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.accent)
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                Text(verbatim: worth.title)
+                    .font(Typography.small.weight(.semibold))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(verbatim: worth.detail)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Metrics.sm)
+            Text(verbatim: worth.size)
+                .font(Typography.numeric)
+                .foregroundStyle(Palette.textSecondary)
+        }
+    }
+}

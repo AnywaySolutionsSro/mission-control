@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The Dashboard's Housekeeping card: what AI work left on the Studio's disk, what of it
-/// the host calls safe to remove and why, and a clean-up that happens only after the user
-/// confirms the exact list.
+/// the host calls safe to remove and why, a clean-up that happens only after the user
+/// confirms the exact list, and the recent cleanups of the host's log.
 struct HousekeepingCard: View {
     let model: AppModel
 
@@ -45,6 +45,9 @@ struct HousekeepingCard: View {
                         .disabled(!model.canKeepHouse || card.safeRows.isEmpty)
                         .help("Shows exactly what would be removed, then asks")
                     }
+                }
+                if !card.recent.isEmpty {
+                    RecentCleanupsView(recent: card.recent, now: model.now)
                 }
             } else {
                 Text("Looks for what AI work left behind on the Studio: spare git worktrees, build folders and old scratchpads. The scan runs on the Studio and costs nothing.")
