@@ -84,6 +84,9 @@ public enum LayoutVerdict: Equatable, Sendable {
 /// Layout verdicts by text, measured off the main thread so no text can freeze the window,
 /// and kept (by the SHA-256 of the UTF-8 and the width, 512 at most) for the card's next
 /// body and the action's re-check. Observed: a card redraws when its verdict arrives.
+///
+/// `.fits` and `.overflows` say what the text is and are kept. `.tooSlow` says how busy the
+/// machine was: it is kept for `slowRetry` only, then the text is measured again.
 @MainActor
 @Observable
 public final class CardLayoutStore {
@@ -99,8 +102,13 @@ public final class CardLayoutStore {
 
     public static let shared = CardLayoutStore()
     static let capacity = 512
+    /// How long a `.tooSlow` verdict stands before the text is measured again.
+    static let slowRetry: Duration = .seconds(30)
 
     private(set) var verdicts: [Key: LayoutVerdict] = [:]
+    /// When each text measured too slow may be measured again.
+    private(set) var slowUntil: [Key: ContinuousClock.Instant] = [:]
+    @ObservationIgnored let now: @Sendable () -> ContinuousClock.Instant
     @ObservationIgnored private var inFlight: [Key: Task<Void, Never>] = [:]
     @ObservationIgnored let width: CGFloat
     /// Tests that check what a text is, not how fast it lays out, give the shared store a
@@ -110,9 +118,11 @@ public final class CardLayoutStore {
     @ObservationIgnored var measuresInline = false
 
     init(width: CGFloat = CardTextLayout.minTextWidth,
-         measure: @escaping @Sendable (String, CGFloat) -> LayoutVerdict = { CardTextLayout.verdict($0, width: $1) }) {
+         measure: @escaping @Sendable (String, CGFloat) -> LayoutVerdict = { CardTextLayout.verdict($0, width: $1) },
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.width = width
         self.measure = measure
+        self.now = now
     }
 
     /// The known verdict on `text`, else `.pending` with a measurement started.
@@ -120,6 +130,10 @@ public final class CardLayoutStore {
         let key = Key(text, width: width)
         if let known = verdicts[key] {
             return known
+        }
+        if let until = slowUntil[key] {
+            if now() < until { return .tooSlow }
+            slowUntil[key] = nil
         }
         if measuresInline {
             return measureNow(text)
@@ -151,10 +165,15 @@ public final class CardLayoutStore {
     }
 
     private func store(_ verdict: LayoutVerdict, for key: Key) {
+        inFlight[key] = nil
+        guard verdict != .tooSlow else {
+            if slowUntil.count >= Self.capacity { slowUntil.removeAll(keepingCapacity: true) }
+            slowUntil[key] = now() + Self.slowRetry
+            return
+        }
         if verdicts.count >= Self.capacity {
             verdicts.removeAll(keepingCapacity: true)
         }
         verdicts[key] = verdict
-        inFlight[key] = nil
     }
 }
