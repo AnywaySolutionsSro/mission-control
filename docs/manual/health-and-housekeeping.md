@@ -1,0 +1,81 @@
+# Health and housekeeping
+
+## The Dashboard
+
+The Dashboard (⌘4) shows how the Studio and your subscriptions are doing.
+
+![The Dashboard](../../Tests/MCUITests/__Snapshots__/DashboardSnapshotTests/dashboardNormal.dashboard-normal-light.png)
+
+### Usage
+
+Meters for **Claude weekly**, **Claude 5-hour** (when reported), **Fable weekly**, **Codex** (weekly and 5-hour, or "not available"), and the **Supervisor**'s spend against its cap. Each caption says when it resets ("resets in 2d 4h"), or "seen 5m ago", "stale" or "not reported". A meter turns amber at 70 % and red at 90 %.
+
+The sidebar has a small usage meter too. Hover it for the numbers.
+
+### Studio health
+
+**CPU**, **Memory** (used, total and pressure), **Disk** (free space; amber at 85 % used, red at 95 %) and **Thermal**. The line below says how long the Studio has been up, how many sessions run, and when it was sampled, for example "Up 13d 21h · 4 tmux sessions · sampled 5 s ago". The card says "stale" when the last sample is over a minute old.
+
+### Sessions
+
+Each running session with how long it has run and how full its context is. A session running for over 24 hours is flagged. Costs are list prices ("≈ list price, not a bill").
+
+## Housekeeping
+
+AI work leaves things behind on the Studio: spare git worktrees, build folders, old scratchpads. The **Housekeeping** card on the Dashboard and on Home finds them. The scan runs on the Studio and costs nothing.
+
+- **Scan now** scans straight away. The Studio also scans once a day, and about 10 minutes after the host starts.
+- The headline says how much can be freed safely, and how much disk is free.
+- Each item has a kind (**Worktree**, **Build folder**, **Scratchpad** or **Other**), its size, and, if it isn't safe to remove, why ("a session is using it", "changed in the last day", "git does not ignore it: it may hold source", …).
+- **Reported only** lists what Octopod measures but never removes: Claude transcripts, Codex sessions, and Octopod's own data.
+
+![The Housekeeping card](../../Tests/MCUITests/__Snapshots__/DashboardSnapshotTests/dashboardWarning.dashboard-warning-light.png)
+
+### What counts as safe
+
+| Kind | Safe to remove when |
+|---|---|
+| Worktree | no session uses it, it isn't locked, it hasn't changed in 24 hours, it has no uncommitted work, and its commits are on another branch |
+| Build folder | it is a known build folder (`.build`, `build`, `DerivedData`, `node_modules`, `dist`, `.next`, `target`, `.venv`), git ignores it, and no session works in that checkout |
+| Scratchpad | an agent's temporary folder, a week old, with no session in its project |
+
+### Clean up
+
+1. Press **Clean up safe items…**. It shows exactly what would be removed.
+2. Press **Remove N items (SIZE)**, or **Cancel**.
+
+Worktrees are removed through git, which refuses one with unsaved work. Folders go to the Trash. The Studio checks every item again first. The result reads, for example, "Freed 1.2 GB (3 removed, 1 left alone)".
+
+The supervisor can also propose a clean-up, as a **Proposed clean-up** card. It runs only when you confirm it.
+
+### Automatic clean-up
+
+**Settings › Projects › Housekeeping › Clean up safe leftovers automatically** (on the Studio, off by default) lets the daily scan remove two kinds of item by itself: worktrees that are clean and merged, and build folders of projects idle for a week. Everything else waits for your click. Scratchpads are never removed automatically. You get a notification when it freed something ("Automatically freed …").
+
+## Keep the Studio available
+
+**Settings › General › Studio** on the Studio:
+
+- **Keep the Studio awake while sessions run**: "Holds off idle sleep while any session works or waits on you. The display may still sleep."
+- **Resume interrupted sessions automatically**: after a crash or a restart, each conversation continues as soon as the host starts. Nothing is sent again; approvals are asked again.
+- **Restart Octopod if it quits unexpectedly**: adds a LaunchAgent for your account (no admin rights) that opens the app at login, in place of the login item, and again after a crash. It applies from your next login, and only to the installed app.
+
+The card also shows whether Octopod opens at login.
+
+### Remote access readiness
+
+**Settings › General › Remote access readiness** checks what lets you reach the Studio from away: **Opens at login**, **System sleep**, **Wake for network access**, **Restart after a power failure**, **Remote Login (ssh)**, **Tailscale**, **Automatic login** and **FileVault**. Press **Check Now** (then **Check Again**).
+
+Each item shows OK, WARNING or UNKNOWN. An item that isn't OK has a command to fix it, with **Copy**; **All power settings at once** combines the power settings. The check changes nothing.
+
+FileVault reads OK only when it is off, because with FileVault on the Studio waits at an unlock screen after a restart and the host can't start until someone unlocks it. Decide for yourself: FileVault protects the Studio's disk if the Mac is stolen.
+
+![Readiness checklist](../../Tests/MCUITests/__Snapshots__/RecoveryUITests/readinessChecklist.readiness-checklist-light.png)
+
+## After the Studio restarts
+
+Sessions that were running when the Studio restarted or crashed are offered back in a banner: **Recover 1 session** or **Recover N sessions**. "The Studio restarted while they ran. Resuming continues each conversation; nothing is sent again and approvals are asked again."
+
+Press **Resume** on a row, or **Resume All**. This needs a live connection. With **Resume interrupted sessions automatically** on, this happens by itself.
+
+![The recovery banner](../../Tests/MCUITests/__Snapshots__/RecoveryUITests/windowWithTheBanner.recovery-window-light.png)
