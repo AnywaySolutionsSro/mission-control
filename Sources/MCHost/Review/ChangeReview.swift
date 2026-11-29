@@ -66,8 +66,8 @@ public struct ChangeReview: Sendable {
         "--src-prefix=a/", "--dst-prefix=b/",
     ]
 
-    /// Why a file's diff is not shown when git's patch for it holds other files.
-    static let otherFiles = "the diff holds other files"
+    /// What a file's diff says when git's patch for it also held other files, which are left out.
+    public static let otherFilesNote = "Changes to other files under this path are not shown."
 
     /// stdout of a successful call. A call that fails to run or exits non-zero throws.
     func run(root: URL, _ command: [String]) async throws -> Data {
@@ -138,8 +138,9 @@ public struct ChangeReview: Sendable {
     // MARK: - One file
 
     /// One listed file's hunks. Untracked files are read whole as one added hunk; binary,
-    /// sensitive and oversized files come back without hunks and say why. So does a file
-    /// whose patch holds any other file (a file that became a folder): nothing of it is shown.
+    /// sensitive and oversized files come back without hunks and say why. When git's
+    /// patch for the file also holds other files (the file became a folder), only the file's
+    /// own sections are shown, and the diff's `note` says that the rest is not.
     public func fileDiff(
         sessionId: String, root: URL, path: String, base: ReviewBase, startCommit: String?, reader: ReviewFileReader
     ) async throws(ReviewError) -> FileDiff {
@@ -162,8 +163,10 @@ public struct ChangeReview: Sendable {
             throw .gitFailed
         }
         guard patch.count <= ReviewLimits.maxDiffBytes else { return answer(tooLarge: true) }
-        guard let parsed = GitChangeParser.patch(patch, of: names) else { return answer(refusal: Self.otherFiles) }
-        return answer(parsed.hunks, binary: parsed.binary)
+        let parsed = GitChangeParser.patch(patch, of: names)
+        return FileDiff(
+            sessionId: sessionId, path: path, base: base, hunks: parsed.hunks, binary: parsed.binary,
+            note: parsed.others ? Self.otherFilesNote : nil)
     }
 
     private func untrackedDiff(

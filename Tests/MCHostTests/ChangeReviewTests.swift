@@ -306,10 +306,13 @@ import Testing
             #expect(try repo.git("diff", "HEAD", "--", "conf").contains(Self.secret))
             let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
             #expect(Set(listing.files.map(\.path)) == ["conf", "conf/.env", "conf/app.txt"])
-            let leaked = try await diff(repo, "conf")
-            #expect(leaked.refusal == ChangeReview.otherFiles && leaked.hunks.isEmpty && !leaked.binary)
-            // The files under it are still shown one by one, the secret never.
-            #expect(text(try await diff(repo, "conf/app.txt")) == "app")
+            // The file's own deletion is shown; nothing of the files under it; the note says so.
+            let own = try await diff(repo, "conf")
+            #expect(own.refusal == nil && !own.binary && own.note == "Changes to other files under this path are not shown.")
+            #expect(own.hunks.flatMap(\.lines) == [DiffHunkLine(kind: .removed, text: "one"), DiffHunkLine(kind: .removed, text: "two")])
+            // The files under it are still shown one by one, without a note, the secret never.
+            let app = try await diff(repo, "conf/app.txt")
+            #expect(text(app) == "app" && app.note == nil)
             #expect(try await diff(repo, "conf/.env").refusal == ReviewFileReader.sensitive)
         }
     }
@@ -325,20 +328,23 @@ import Testing
         }
         try await withRepo { repo in
             try renamed(repo)
+            try repo.write("conf/app.txt", body + "more\n")
             try repo.write("conf/.env", Self.secret + "\n")
             try repo.git("add", "-A")
             #expect(try repo.git("diff", "HEAD", "--find-renames", "--", "conf", "conf/app.txt").contains(Self.secret))
             let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
             #expect(listing.files.first { $0.path == "conf/app.txt" }?.oldPath == "conf")
-            let leaked = try await diff(repo, "conf/app.txt")
-            #expect(leaked.refusal == ChangeReview.otherFiles && leaked.hunks.isEmpty)
+            let own = try await diff(repo, "conf/app.txt")
+            #expect(own.refusal == nil && own.note == ChangeReview.otherFilesNote)
+            #expect(own.hunks.flatMap(\.lines).filter { $0.kind != .context } == [DiffHunkLine(kind: .added, text: "more")])
+            #expect(!text(own).contains("TOKEN"))
         }
-        // The rename alone is of one file: it is shown.
+        // The rename alone is of one file: it is shown, with no note.
         try await withRepo { repo in
             try renamed(repo)
             try repo.write("conf/app.txt", body + "more\n")
             let alone = try await diff(repo, "conf/app.txt")
-            #expect(alone.refusal == nil && text(alone).hasSuffix("line 20\nmore"))
+            #expect(alone.refusal == nil && alone.note == nil && text(alone).hasSuffix("line 20\nmore"))
         }
     }
 
@@ -361,7 +367,7 @@ import Testing
             let listing = try await review.changes(root: repo.url, base: .head, startCommit: nil)
             #expect(listing.files.map(\.path) == ["sub"])
             let bump = try await diff(repo, "sub")
-            #expect(bump.refusal == nil)
+            #expect(bump.refusal == nil && bump.note == nil)
             #expect(bump.hunks.flatMap(\.lines).map(\.kind) == [.removed, .added])
             #expect(bump.hunks.flatMap(\.lines).allSatisfy { $0.text.hasPrefix("Subproject commit ") })
         }
@@ -378,13 +384,13 @@ import Testing
             try repo.git("config", "diff.noprefix", "true")
             for name in names {
                 let changed = try await diff(repo, name)
-                #expect(changed.refusal == nil, "\(name)")
+                #expect(changed.refusal == nil && changed.note == nil, "\(name)")
                 #expect(changed.hunks.first?.lines.map(\.kind) == [.removed, .added], "\(name)")
             }
         }
     }
 
-    @Test func aPatchWithNoHeaderOfItsFileIsRefused() async throws {
+    @Test func aPatchWithNoHeaderOfItsFileShowsNothing() async throws {
         try await withRepo { repo in
             try repo.write("a.txt", "one\n")
             try repo.commitAll()
@@ -395,9 +401,9 @@ import Testing
                 guard command.contains("-U3") else { return try Self.passThrough(real, args) }
                 return ProcessResult(status: 0, stdout: Data("@@ -1 +1 @@\n-one\n+\(Self.secret)\n".utf8), stderr: Data())
             })
-            let refused = try await headless.fileDiff(
+            let empty = try await headless.fileDiff(
                 sessionId: "s", root: repo.url, path: "a.txt", base: .head, startCommit: nil, reader: reader)
-            #expect(refused.refusal == ChangeReview.otherFiles && refused.hunks.isEmpty)
+            #expect(empty.hunks.isEmpty && empty.note == ChangeReview.otherFilesNote && empty.refusal == nil)
         }
     }
 

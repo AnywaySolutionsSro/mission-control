@@ -163,16 +163,17 @@ enum ReviewReadTools {
 
     // MARK: - One file's diff
 
-    /// The hunks as unified text, at most `maxDiffBytes` bytes. What the review refuses (a
-    /// sensitive, unknown, binary or oversized file) stays refused.
+    /// The hunks as unified text, at most `maxDiffBytes` bytes, after the review's note in
+    /// brackets when it left something out. What the review refuses (a sensitive, unknown,
+    /// binary or oversized file) stays refused.
     static func describe(_ diff: FileDiff) -> Result<String, ToolRefusal> {
         if let refusal = diff.refusal {
             return .failure(ToolRefusal("refused: " + SupervisorText.line(refusal, maxBytes: maxNameBytes)))
         }
         if diff.binary { return .failure(binaryDiff) }
         if diff.tooLarge { return .failure(diffTooLarge) }
-        guard !diff.hunks.isEmpty else { return .success("(no differences)") }
-        var lines: [String] = []
+        var lines = diff.note.map { ["(" + SupervisorText.line($0, maxBytes: maxNameBytes) + ")"] } ?? []
+        guard !diff.hunks.isEmpty else { return .success((lines + ["(no differences)"]).joined(separator: "\n")) }
         var bytes = 0
         // Stops once there is more than the limit: the rest would be cut anyway.
         hunks: for hunk in diff.hunks {

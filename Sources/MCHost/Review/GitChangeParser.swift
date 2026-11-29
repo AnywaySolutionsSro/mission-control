@@ -72,22 +72,42 @@ enum GitChangeParser {
 
     private static let headerMarker = Array("diff --".utf8)
 
-    /// The hunks of a patch of the one file called `names` (its path, and before it the old
-    /// path of a rename), or nil when the patch is of anything else. Git printed the patch
-    /// for pathspecs, and a pathspec that names a folder matches every file under it: when a
-    /// file became a folder, or was renamed into a folder of its own name, the output holds
-    /// the files under that folder too. So every line that starts with `diff --` must be,
-    /// byte for byte, a header git writes for these names (`headers(for:)`), and a patch
-    /// that is not empty must have one. No line of a patch that fails is parsed.
-    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool)? {
+    /// The hunks of the one file called `names` (its path, and before it the old path of a
+    /// rename) in a patch git printed for those names as pathspecs, and whether the patch
+    /// held anything else. A pathspec that names a folder matches every file under it: when
+    /// a file became a folder, or was renamed into a folder of its own name, the output holds
+    /// the files under that folder too.
+    ///
+    /// The patch is cut into sections at the lines that start with `diff --`. A section is
+    /// the file's own only when that line is, byte for byte, a header git writes for these
+    /// names (`headers(for:)`). Only those sections are parsed. Every other section, and
+    /// anything before the first header, is dropped unread. `others` says that another
+    /// file's section was dropped, or that the patch had content and no header at all.
+    static func patch(_ output: Data, of names: [String]) -> (hunks: [DiffHunk], binary: Bool, others: Bool) {
         let expected = Set(headers(for: names).map { Array($0.utf8) })
-        var found = false
-        for line in output.split(separator: UInt8(ascii: "\n")) where line.starts(with: headerMarker) {
-            guard expected.contains(Array(line)) else { return nil }
-            found = true
+        let newline = UInt8(ascii: "\n")
+        var own = Data()
+        var keeping = false
+        var headed = false
+        var foreign = false
+        var loose = false
+        for line in output.split(separator: newline, omittingEmptySubsequences: false) {
+            if line.starts(with: headerMarker) {
+                keeping = expected.contains(Array(line))
+                headed = true
+                foreign = foreign || !keeping
+            }
+            if keeping {
+                own.append(contentsOf: line)
+                own.append(newline)
+            } else if !headed, !line.isEmpty {
+                loose = true
+            }
         }
-        guard found || output.isEmpty else { return nil }
-        return patch(output)
+        // Lines git prints before a file's header (an unmerged path) are no other file's.
+        let others = foreign || (loose && !headed)
+        let parsed = patch(own)
+        return (parsed.hunks, parsed.binary, others)
     }
 
     /// Every `diff --git` line git writes for a patch between two of `names`, given the
@@ -119,7 +139,7 @@ enum GitChangeParser {
     }
 
     /// The hunks of a one-file patch, and whether git called the file binary. It does not
-    /// look at which file the patch is of: see `patch(_:of:)`.
+    /// look at which file the patch is of: `patch(_:of:)` does, and hands it one file's sections.
     static func patch(_ output: Data) -> (hunks: [DiffHunk], binary: Bool) {
         let lines = output.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
         var hunks: [DiffHunk] = []

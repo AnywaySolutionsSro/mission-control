@@ -395,7 +395,7 @@ Input rules, checked before the engine is asked:
 `session_diff` (`ReviewReadTools.describe(_: FileDiff)`):
 
 - `HostEngine.supervisorFileDiff` sends `fileDiff` to `handleReview`. The review only serves a file its change list holds, and refuses an invalid path, a sensitive name (`SensitiveNames`, either name of a rename) and a path outside the session's directory.
-- Git's patch for a path can hold other files: a pathspec that names a folder matches every file under it, so a file that became a folder, or was renamed into a folder of its own name, comes with the files under that folder. `GitChangeParser.patch(_:of:)` refuses such a patch whole ("the diff holds other files"). See [Git and review](git-and-review.md#computing-changes).
+- Git's patch for a path can hold other files: a pathspec that names a folder matches every file under it, so a file that became a folder, or was renamed into a folder of its own name, comes with the files under that folder. `GitChangeParser.patch(_:of:)` keeps only the file's own sections and drops the rest unread; the diff then carries a note. See [Git and review](git-and-review.md#computing-changes). The tool prints that note first, in brackets and cleaned to one line: `(Changes to other files under this path are not shown.)`.
 - The review's refusal passes through as "refused: …". A binary file is "binary file, not shown"; an oversized diff is "the diff is too large to show". No hunks reads as "(no differences)".
 - Otherwise the hunks are unified text: the `@@` header, then each line with a space, `+`, `-` or `\` in front. A line break inside one line becomes a space, so a line cannot start another line. The text is cleaned with `SupervisorText.clean` and cut at 24 KiB (`maxDiffBytes`).
 

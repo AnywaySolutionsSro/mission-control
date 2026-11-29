@@ -96,32 +96,54 @@ import Testing
         #expect(second.header == "@@ -10,1 +10,2 @@")
     }
 
-    @Test func aPatchIsOfItsFileAndOfNothingElse() throws {
-        let own = "diff --git a/conf b/conf\ndeleted file mode 100644\n--- a/conf\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n"
-        let other = "diff --git a/conf/.env b/conf/.env\nnew file mode 100644\n--- /dev/null\n+++ b/conf/.env\n@@ -0,0 +1 @@\n+TOKEN=x\n"
-        #expect(try #require(GitChangeParser.patch(Data(own.utf8), of: ["conf"])).hunks.map(\.lines.count) == [1])
-        #expect(GitChangeParser.patch(Data((own + other).utf8), of: ["conf"]) == nil)
-        #expect(GitChangeParser.patch(Data((other + own).utf8), of: ["conf"]) == nil)
-        #expect(GitChangeParser.patch(Data(other.utf8), of: ["conf"]) == nil)
-        // A header is compared whole: a longer, shorter or differently prefixed one is another file's.
+    static let own = "diff --git a/conf b/conf\ndeleted file mode 100644\n--- a/conf\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n"
+    static let other = "diff --git a/conf/.env b/conf/.env\nnew file mode 100644\n--- /dev/null\n+++ b/conf/.env\n@@ -0,0 +1 @@\n+TOKEN=x\n"
+
+    func texts(_ patch: String, of names: [String]) -> (lines: [String], others: Bool) {
+        let parsed = GitChangeParser.patch(Data(patch.utf8), of: names)
+        return (parsed.hunks.flatMap(\.lines).map(\.text), parsed.others)
+    }
+
+    @Test func onlyTheFilesOwnSectionsAreParsed() {
+        #expect(texts(Self.own, of: ["conf"]) == (["one"], false))
+        // Another file's section is dropped wherever it stands, and said to be.
+        #expect(texts(Self.own + Self.other, of: ["conf"]) == (["one"], true))
+        #expect(texts(Self.other + Self.own, of: ["conf"]) == (["one"], true))
+        #expect(texts(Self.other + Self.own + Self.other + Self.own, of: ["conf"]) == (["one", "one"], true))
+        #expect(texts(Self.other, of: ["conf"]) == ([], true))
+        // A binary marker in another file's section says nothing about this file.
+        let binary = "diff --git a/conf/logo.png b/conf/logo.png\nBinary files /dev/null and b/conf/logo.png differ\n"
+        #expect(!GitChangeParser.patch(Data((Self.own + binary).utf8), of: ["conf"]).binary)
+        #expect(GitChangeParser.patch(Data("diff --git a/b b/b\nBinary files a/b and b/b differ\n".utf8), of: ["b"]).binary)
+        // A change of type prints the header twice; a rename names both paths.
+        #expect(texts(Self.own + Self.own, of: ["conf"]) == (["one", "one"], false))
+        let rename = "diff --git a/old.txt b/new.txt\nsimilarity index 90%\n@@ -1 +1 @@\n-a\n+b\n"
+        #expect(texts(rename, of: ["old.txt", "new.txt"]) == (["a", "b"], false))
+        #expect(texts(rename, of: ["new.txt"]) == ([], true))
+        // A line of a hunk never counts as a header: the existing fixture is one file's.
+        #expect(GitChangeParser.patch(Data(("diff --git a/x.txt b/x.txt\n" + Self.patch).utf8), of: ["x.txt"]).hunks.count == 2)
+        #expect(!GitChangeParser.patch(Data(("diff --git a/x.txt b/x.txt\n" + Self.patch).utf8), of: ["x.txt"]).others)
+    }
+
+    @Test func aHeaderIsComparedWhole() {
+        // A longer, shorter, differently prefixed or differently quoted header is another file's.
         for header in [
             "diff --git a/conf b/conf ", "diff --git a/conf b/conf/x", "diff --git a/con b/con", "diff --git conf conf",
-            "diff --git c/conf w/conf", "diff --cc conf", "diff --combined conf", "diff --git a/conf b/conf\r", "diff --", "diff --git \"a/conf\" \"b/conf\"",
+            "diff --git c/conf w/conf", "diff --cc conf", "diff --combined conf", "diff --git a/conf b/conf\r", "diff --",
+            "diff --git \"a/conf\" \"b/conf\"",
         ] {
-            #expect(GitChangeParser.patch(Data((header + "\n@@ -1 +1 @@\n-a\n+b\n").utf8), of: ["conf"]) == nil, "\(header)")
+            #expect(texts(header + "\n@@ -1 +1 @@\n-a\n+SECRET\n", of: ["conf"]) == ([], true), "\(header)")
         }
-        // Hunks with no header at all are of no known file; an empty patch is no change.
-        #expect(GitChangeParser.patch(Data("@@ -1 +1 @@\n-a\n+b\n".utf8), of: ["conf"]) == nil)
-        #expect(GitChangeParser.patch(Data("Submodule sub 1a2b3c4..5d6e7f8:\n".utf8), of: ["sub"]) == nil)
-        #expect(try #require(GitChangeParser.patch(Data(), of: ["conf"])).hunks.isEmpty)
-        // A change of type prints the header twice; a rename names both paths.
-        #expect(try #require(GitChangeParser.patch(Data((own + own).utf8), of: ["conf"])).hunks.count == 2)
-        let rename = "diff --git a/old.txt b/new.txt\nsimilarity index 90%\n@@ -1 +1 @@\n-a\n+b\n"
-        #expect(try #require(GitChangeParser.patch(Data(rename.utf8), of: ["old.txt", "new.txt"])).hunks.count == 1)
-        #expect(GitChangeParser.patch(Data(rename.utf8), of: ["new.txt"]) == nil)
-        // A line of a hunk never counts as a header, and the existing fixture is one file's.
-        #expect(try #require(GitChangeParser.patch(Data(("diff --git a/x.txt b/x.txt\n" + Self.patch).utf8), of: ["x.txt"])).hunks.count == 2)
-        #expect(try #require(GitChangeParser.patch(Data("diff --git a/b b/b\nBinary files a/b and b/b differ\n".utf8), of: ["b"])).binary)
+    }
+
+    @Test func contentWithNoHeaderIsOfNoKnownFile() {
+        #expect(texts("@@ -1 +1 @@\n-a\n+b\n", of: ["conf"]) == ([], true))
+        #expect(texts("Submodule sub 1a2b3c4..5d6e7f8:\n", of: ["sub"]) == ([], true))
+        // An empty patch is no change, and what git prints before a file's own header is not another file.
+        #expect(texts("", of: ["conf"]) == ([], false))
+        #expect(texts("\n\n", of: ["conf"]) == ([], false))
+        #expect(texts("* Unmerged path conf\n" + Self.own, of: ["conf"]) == (["one"], false))
+        #expect(texts("* Unmerged path conf\n" + Self.other + Self.own, of: ["conf"]) == (["one"], true))
     }
 
     @Test func namesAreQuotedTheWayGitQuotesThem() {

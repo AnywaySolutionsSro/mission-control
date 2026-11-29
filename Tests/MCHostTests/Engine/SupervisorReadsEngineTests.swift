@@ -68,7 +68,7 @@ import Testing
         }
     }
 
-    @Test func aDiffThatHoldsOtherFilesIsRefusedToTheSupervisorToo() async throws {
+    @Test func theSupervisorSeesAFilesOwnPatchAndTheNoteNeverTheOthers() async throws {
         try await withHarness { h in
             let repo = try HostEngineReviewTests.repository(h)
             let session = try h.addSession()
@@ -82,7 +82,7 @@ import Testing
             var allowance = RunAllowance(kind: .chat)
             let input = JSONValue.object(["sessionId": .string("s-1"), "path": .string("conf"), "base": .string("head")])
             #expect(await SupervisorTools.registry.call("session_diff", input: input, context: context, allowance: &allowance)
-                == .refused("refused: the diff holds other files"))
+                == .text("(Changes to other files under this path are not shown.)\n@@ -1,1 +0,0 @@\n-one"))
         }
     }
 

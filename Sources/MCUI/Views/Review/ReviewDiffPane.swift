@@ -14,6 +14,10 @@ struct ReviewDiffPane: View {
                 ReviewDiffHeader(review: review, row: row)
                 Rectangle().fill(Palette.stroke).frame(height: 1)
             }
+            if let notice = Self.notice(review) {
+                ReviewNotice(text: notice)
+                Rectangle().fill(Palette.stroke).frame(height: 1)
+            }
             if let note = Self.note(review) {
                 ReviewNote(text: note)
             } else {
@@ -36,6 +40,32 @@ struct ReviewDiffPane: View {
         guard review.selectedPath != nil else { return review.rows.isEmpty ? "" : "Select a file." }
         guard let diff = review.diff else { return "Loading diff…" }
         return ReviewDiffNote.text(diff, status: review.selectedRow?.status)
+    }
+}
+
+extension ReviewDiffPane {
+    /// What the host says it left out of the selected file's diff, if anything.
+    static func notice(_ review: ReviewModel) -> String? {
+        review.diff?.note.map { CardText.plain($0, maxLength: 200) }
+    }
+}
+
+/// One quiet line above a diff: what the diff does not show.
+struct ReviewNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(Palette.textSecondary)
+                .accessibilityHidden(true)
+            Text(verbatim: text)
+                .font(Typography.secondary)
+                .foregroundStyle(Palette.textSecondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.md)
+        .padding(.vertical, Metrics.sm)
     }
 }
 

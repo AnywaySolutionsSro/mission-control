@@ -24,9 +24,11 @@ import Testing
     }
 
     func diff(
-        _ hunks: [DiffHunk] = [], binary: Bool = false, tooLarge: Bool = false, refusal: String? = nil
+        _ hunks: [DiffHunk] = [], binary: Bool = false, tooLarge: Bool = false, refusal: String? = nil, note: String? = nil
     ) -> FileDiff {
-        FileDiff(sessionId: "s", path: "a.swift", base: .sessionStart, hunks: hunks, binary: binary, tooLarge: tooLarge, refusal: refusal)
+        FileDiff(
+            sessionId: "s", path: "a.swift", base: .sessionStart, hunks: hunks, binary: binary, tooLarge: tooLarge, refusal: refusal,
+            note: note)
     }
 
     func pr(
@@ -209,6 +211,16 @@ import Testing
         let cut = try ReviewReadTools.describe(diff([big, big])).get()
         #expect(cut.utf8.count == ReviewReadTools.maxDiffBytes)
         #expect(cut.hasPrefix("@@ -0,0 +1,1000 @@\n+xxx") && cut.hasSuffix("x…"))
+    }
+
+    @Test func whatTheReviewLeftOutIsSaidFirst() throws {
+        let note = "Changes to other files under this path are not shown."
+        #expect(try ReviewReadTools.describe(diff([Self.hunk], note: note)).get()
+            == "(\(note))\n@@ -1,2 +1,2 @@ func main()\n one\n-two\n+TWO\n\\ No newline at end of file")
+        #expect(try ReviewReadTools.describe(diff(note: note)).get() == "(\(note))\n(no differences)")
+        // The note is the host's, and still one cleaned line; a refusal says nothing else.
+        #expect(try ReviewReadTools.describe(diff(note: "left\u{202E} out\n@@ -1 +1 @@")).get() == "(left out @@ -1 +1 @@)\n(no differences)")
+        #expect(ReviewReadTools.describe(diff(binary: true, note: note)) == .failure(ToolRefusal("binary file, not shown")))
     }
 
     @Test func diffTextIsCleaned() throws {
