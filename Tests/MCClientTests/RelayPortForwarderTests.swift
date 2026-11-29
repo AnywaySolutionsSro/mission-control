@@ -115,13 +115,31 @@ func readAll(_ fd: Int32) -> String {
     return String(decoding: bytes, as: UTF8.self)
 }
 
+/// A forward opened on the port it prefers, a free one. Any process another test starts
+/// holds a copy of every open socket for a moment, so the port can be taken between the
+/// check and the bind: then the forward gets the next port, and this tries a fresh one.
+func openOnItsOwnPort(_ forwarder: RelayPortForwarder) throws -> Int {
+    for _ in 0..<20 {
+        let preferred = freeLoopbackPort()
+        let local = try forwarder.open(sessionPort(preferred), identity: appKey)
+        if local == preferred { return local }
+        forwarder.stop(ForwardKey(sessionPort(preferred)))
+    }
+    Issue.record("no free port was bound as preferred")
+    return 0
+}
+
 func waitUntil(_ condition: () -> Bool) -> Bool {
     // Up to 15 s: the suite shares the machine, and a starved accept thread is not a failure.
-    for _ in 0..<1_500 where !condition() { Thread.sleep(forTimeInterval: 0.01) }
+    // Stops at the first yes: the condition may have side effects, such as a bind.
+    for _ in 0..<1_500 {
+        if condition() { return true }
+        Thread.sleep(forTimeInterval: 0.01)
+    }
     return condition()
 }
 
-private func sessionPort(_ number: Int, session: String = "s-1") -> SessionPort {
+func sessionPort(_ number: Int, session: String = "s-1") -> SessionPort {
     SessionPort(sessionId: session, port: number, processName: "node", address: .loopbackV4)
 }
 
@@ -152,10 +170,15 @@ struct LoopbackListenerTests {
         #expect(LoopbackListener.bind(port: port) == nil)
         first.stop()
         first.stop()
-        // A stopped listener never starts, and its port is free again.
+        // A stopped listener never starts, and its port is free again (once a process
+        // another test starts lets go of its copy).
         first.start { _ in Issue.record("accepted after stop") }
-        let again = try #require(LoopbackListener.bind(port: port))
-        again.stop()
+        var again: LoopbackListener?
+        #expect(waitUntil {
+            again = LoopbackListener.bind(port: port)
+            return again != nil
+        })
+        again?.stop()
     }
 
     @Test func acceptsUntilStoppedAndStartsOnce() throws {
@@ -178,16 +201,15 @@ struct LoopbackListenerTests {
 struct RelayPortForwarderTests {
     @Test func eachConnectionRunsItsOwnSshCarryingTheSocket() async throws {
         let launcher = FakeConnectionLauncher()
-        let preferred = freeLoopbackPort()
         let forwarder = RelayPortForwarder(host: studio, launcher: launcher, probe: LoopbackPortProbe())
+        let preferred = try openOnItsOwnPort(forwarder)
+        let local = preferred
         let changes = Mutex(0)
         forwarder.setOnChange { changes.withLock { $0 += 1 } }
-        let local = try forwarder.open(sessionPort(preferred), identity: appKey)
-        #expect(local == preferred)
         #expect(forwarder.forwards == [ForwardKey(sessionId: "s-1", remotePort: preferred): preferred])
-        #expect(changes.withLock { $0 } == 1)
-        // Opening it again reuses the forward.
+        // Opening it again reuses the forward, and changes nothing.
         #expect(try forwarder.open(sessionPort(preferred), identity: appKey) == preferred)
+        #expect(changes.withLock { $0 } == 0)
         #expect(launcher.launched.isEmpty)
 
         let first = connectLoopback(local)
@@ -208,19 +230,37 @@ struct RelayPortForwarderTests {
         [first, second].forEach { close($0) }
 
         forwarder.stop(key)
+        #expect(changes.withLock { $0 } == 1)
         #expect(forwarder.forwards.isEmpty)
         #expect(forwarder.connectionCount(key) == 0)
         #expect(waitUntil { connectLoopback(local) < 0 })
     }
 
+    /// The bind decides, not the probe: a port taken after the probe found it free is
+    /// passed over, and a forward that must keep it is refused.
+    @Test func aPortTakenAfterTheProbeIsPassedOver() throws {
+        let (held, holder) = try #require(boundLoopbackListener())
+        defer { holder.stop() }
+        let forwarder = RelayPortForwarder(host: studio, launcher: FakeConnectionLauncher(), probe: FakeProbe())
+        #expect(throws: PortForwardError.noFreePort) {
+            try forwarder.open(sessionPort(held), identity: appKey, exactLocalPort: true)
+        }
+        let local = try forwarder.open(sessionPort(held), identity: appKey)
+        #expect(local != held)
+        #expect(forwarder.forwards == [ForwardKey(sessionPort(held)): local])
+        forwarder.stopAll()
+    }
+
     @Test func stoppingEndsEveryConnectionsSsh() async throws {
         let launcher = FakeConnectionLauncher()
         let forwarder = RelayPortForwarder(host: studio, launcher: launcher, probe: LoopbackPortProbe())
-        let local = try forwarder.open(sessionPort(freeLoopbackPort()), identity: appKey)
+        // Keyed by the Studio's port: the local one can be another, if that one was taken.
+        let remote = freeLoopbackPort()
+        let local = try forwarder.open(sessionPort(remote), identity: appKey)
         let client = connectLoopback(local)
         defer { close(client) }
         #expect(waitUntil { launcher.launched.count == 1 })
-        #expect(waitUntil { forwarder.connectionCount(ForwardKey(sessionPort(local))) == 1 })
+        #expect(waitUntil { forwarder.connectionCount(ForwardKey(sessionPort(remote))) == 1 })
         forwarder.stopAll()
         #expect(launcher.launched[0].terminations == 1)
         // A late exit report from a stopped forward changes nothing.
@@ -247,11 +287,13 @@ struct RelayPortForwarderTests {
         for mode in [FakeConnectionLauncher.Mode.fail, .exitAtOnce] {
             let launcher = FakeConnectionLauncher(mode: mode)
             let forwarder = RelayPortForwarder(host: studio, launcher: launcher, probe: LoopbackPortProbe())
-            let local = try forwarder.open(sessionPort(freeLoopbackPort()), identity: appKey)
+            let remote = freeLoopbackPort()
+            let local = try forwarder.open(sessionPort(remote), identity: appKey)
             let client = connectLoopback(local)
             #expect(readAll(client) == "")
             close(client)
-            #expect(forwarder.connectionCount(ForwardKey(sessionPort(local))) == 0)
+            #expect(waitUntil { forwarder.connectionCount(ForwardKey(sessionPort(remote))) == 0 })
+            #expect(launcher.launched.count == (mode == .fail ? 0 : 1))
             forwarder.stopAll()
         }
     }
@@ -275,7 +317,7 @@ struct RelayPortForwarderTests {
             host: studio, launcher: FakeConnectionLauncher(), probe: FakeProbe(taken: Set(SessionPort.range)))
         #expect(throws: PortForwardError.noFreePort) { try full.open(sessionPort(4321), identity: appKey) }
         // Free by the probe, but held on 127.0.0.1 after all.
-        let held = try #require(LoopbackListener.bind(port: freeLoopbackPort()))
+        let (_, held) = try #require(boundLoopbackListener())
         defer { held.stop() }
         let lying = RelayPortForwarder(
             host: studio, launcher: FakeConnectionLauncher(),
