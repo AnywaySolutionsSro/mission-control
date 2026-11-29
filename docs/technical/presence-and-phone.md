@@ -43,7 +43,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
-| `removeProjectSource` | `removeSource(path:)` |
+| `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast for at most `AppModel.defaultUndoLifetime` (8 s, paused while hovered), well inside the proof's two minutes |
 
 These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
 

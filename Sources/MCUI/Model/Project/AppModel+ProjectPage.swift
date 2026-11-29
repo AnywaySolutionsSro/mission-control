@@ -166,11 +166,11 @@ extension AppModel {
     /// it back and sends nothing.
     public func dismissIdea(_ id: UUID) {
         guard connection == .connected, let page = projectPage, let card = page.idea(id) else { return }
-        page.removeIdea(id)
+        let wasDiscussed = page.removeIdea(id)
         showUndoToast(
             Self.ideaDismissedMessage,
             commit: { [weak self] in self?.onSend(.dismissIdea(id: id, reason: nil)) },
-            undo: { page.restoreIdea(card) })
+            undo: { page.restoreIdea(card, discussing: wasDiscussed) })
     }
 
     static let ideaDismissedMessage = "Idea dismissed"

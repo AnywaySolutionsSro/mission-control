@@ -189,6 +189,9 @@ struct ToastView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.accent)
+                    // In Settings too, where the main window's key handler does not reach.
+                    .keyboardShortcut("z", modifiers: .command)
+                    .help("Undo (⌘Z)")
                 }
                 Button(action: model.dismissToast) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
@@ -202,7 +205,10 @@ struct ToastView: View {
             .flatLayer(Capsule(), fill: tone.background, stroke: tone.foreground.opacity(0.35), floating: true)
             .padding(.bottom, Metrics.xxl)
             .transition(Motion.toastTransition)
-            .task(id: toast.id) { await model.autoDismissToast() }
+            .task(id: toast.id) { await model.autoDismissToast(id: toast.id) }
+            .onHover(perform: model.undoToastHovered)
+            // Closing the window sends what the toast held back.
+            .onDisappear(perform: model.flushHeldAction)
         }
     }
 

@@ -96,8 +96,10 @@ public final class AppModel {
     public internal(set) var toast: Toast? {
         didSet { commitHeldActionIfGone() }
     }
-    /// The action an Undo toast holds back (`AppModel+Undo`).
+    /// The action an Undo toast holds back, and when it is sent (`AppModel+Undo`).
     @ObservationIgnored var heldAction: HeldAction?
+    @ObservationIgnored var undoDeadline: Task<Void, Never>?
+    @ObservationIgnored var undoLifetime = AppModel.defaultUndoLifetime
     /// The open Review sheet, if any (`AppModel+Review`).
     public internal(set) var review: ReviewModel?
     /// Changed files per session against HEAD, from the latest change list.
@@ -527,7 +529,7 @@ public final class AppModel {
         dropQueuedVerdict(for: record)
         decided.removeAll { $0.id == record.id }
         decided.insert(record, at: 0)
-        decided = Array(decided.prefix(Self.decidedLimit))
+        decided = Self.capped(decided)
         if let sent, !Self.matches(record.status, sent.verdict) {
             showToast(.conflict, Self.conflictMessage(record))
         }
@@ -542,7 +544,21 @@ public final class AppModel {
                 let (dateA, dateB) = (a.element.decidedAt ?? a.element.createdAt, b.element.decidedAt ?? b.element.createdAt)
                 return dateA != dateB ? dateA > dateB : a.offset < b.offset
             }
-        decided = Array(merged.map(\.element).prefix(Self.decidedLimit))
+        decided = Self.capped(merged.map(\.element))
+    }
+
+    /// At most `decidedLimit` of each kind, in order: what rules decided or expired (the
+    /// feed) and what the user decided are capped apart, so neither crowds out the other.
+    static func capped(_ records: [DecisionRecord]) -> [DecisionRecord] {
+        var counts = (automatic: 0, user: 0)
+        return records.filter { record in
+            if DecidedRowModel.isAutomatic(record.decidedBy) {
+                counts.automatic += 1
+                return counts.automatic <= decidedLimit
+            }
+            counts.user += 1
+            return counts.user <= decidedLimit
+        }
     }
 
     /// A snapshot that still lists a decision whose verdict is in flight means the verdict
@@ -590,10 +606,10 @@ public final class AppModel {
         toast = nil
     }
 
-    /// Clears the toast after `delay` unless the task is cancelled first (a newer
-    /// toast replaced this one, or the view went away).
-    public func autoDismissToast(after delay: Duration = .seconds(4)) async {
-        guard (try? await Task.sleep(for: delay)) != nil else { return }
+    /// Clears toast `id` after `delay` unless the task is cancelled first (the view went
+    /// away) or a newer toast replaced it. An Undo toast keeps its own deadline instead.
+    public func autoDismissToast(id: UUID, after delay: Duration = .seconds(4)) async {
+        guard (try? await Task.sleep(for: delay)) != nil, let shown = toast, shown.id == id, !shown.canUndo else { return }
         toast = nil
     }
 

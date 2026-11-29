@@ -81,7 +81,7 @@ Its buttons:
 
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
-- **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** puts the idea back. The dismissal goes to the Studio when the toast closes.
+- **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes.
 
 ## Thread
 

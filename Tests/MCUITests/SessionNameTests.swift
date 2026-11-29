@@ -398,6 +398,31 @@ struct SessionNameStartTests {
         #expect(!model.isTextInputFocused)
     }
 
+    @Test func returnInTheNameStepChecksTheNameFirst() {
+        let model = makeModel()
+        model.beginNewSession()
+        model.goToNewSessionStep(.name)
+        model.newSessionName = "two\nlines"
+        model.confirmNewSessionStep()
+        #expect(model.newSessionStep == .name)
+        #expect(model.newSessionNameError == SessionTitle.control.message)
+        model.newSessionName = "Billing"
+        model.confirmNewSessionStep()
+        #expect(model.newSessionStep == .prompt)
+    }
+
+    @Test(arguments: [NewSessionStep.name, .prompt])
+    func commandReturnStartsFromTheNameAndThePrompt(step: NewSessionStep) {
+        let model = makeModel()
+        model.beginNewSession()
+        model.goToNewSessionStep(step)
+        model.newSessionName = "Billing"
+        #expect(model.handle(KeyInput(key: KeyEquivalent.return.character, modifiers: .command)))
+        #expect(starts.last == .startSession(
+            projectPath: "/Users/me/code/atelier", prompt: nil, permissionMode: .rules, title: "Billing"))
+        #expect(!model.isComposingSession)
+    }
+
     @Test func theNameFieldsActions() {
         let model = makeModel()
         model.beginNewSession()

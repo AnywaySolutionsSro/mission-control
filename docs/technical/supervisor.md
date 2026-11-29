@@ -34,7 +34,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `refreshProjectSummary(projectPath:)` | Starts a summary run |
 | `requestIdeas(projectPath:)` | Starts an ideas run |
 | `acceptIdea(id:startsSession:)` | Marks the idea accepted. Answers with `newSessionDraft` unless `startsSession` is true |
-| `dismissIdea(id:reason:)` | Marks the idea dismissed |
+| `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until then `ProjectPageStore` keeps the id in `dismissedIds`, so a `projectState` or `ideaUpdated` push cannot bring it back; Undo restores it and its discussion |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
@@ -78,7 +78,7 @@ The budget is the user's, set in Settings and stored as `SupervisorConfig` in `c
 |---|---|
 | `notConfigured` | Switched off, no key stored, the key was rejected, no usable cap, or no billing day. Nothing runs |
 | `active` | Runs are admitted |
-| `limited` | Past the warning. Only on-demand runs are admitted |
+| `limited` | Past the warning. Only on-demand runs are admitted. Nothing schedules a run (`SupervisorService.digest` has no caller), so in practice it runs like `active`; the client shows it in amber as a warning (`BudgetPillModel.Tone.warning`) |
 | `stopped` | Past the hard stop, or the API refused for billing this period. Nothing runs |
 
 ### How spending is counted

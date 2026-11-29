@@ -412,6 +412,8 @@ public final class AppShell {
     /// Quitting: the host's sockets are removed before the app exits (synchronously, as
     /// nothing asynchronous runs after `willTerminate`), then the rest is shut down.
     func prepareForTermination() {
+        // First, while the connection is up: what an Undo toast holds back is sent, not lost.
+        model.flushHeldAction()
         coordinator?.stopHost()
         // Forwards first: they ride the shared master closed next.
         model.ports.stopAll()

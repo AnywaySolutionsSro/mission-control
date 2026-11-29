@@ -284,14 +284,28 @@ struct AppModelTests {
         model.dismissToast()
         #expect(model.toast == nil)
         model.apply(.error("y"))
-        await model.autoDismissToast(after: .milliseconds(1))
+        let first = model.toast?.id ?? UUID()
+        await model.autoDismissToast(id: first, after: .milliseconds(1))
         #expect(model.toast == nil)
+    }
+
+    @Test func autoDismissNeverClearsANewerOrAnUndoToast() async {
+        let model = makeModel()
+        model.apply(.error("old"))
+        let old = model.toast?.id ?? UUID()
+        model.apply(.error("new"))
+        await model.autoDismissToast(id: old, after: .milliseconds(1))
+        #expect(model.toast?.message == "new")
+        model.showUndoToast("held", commit: {}, undo: {})
+        await model.autoDismissToast(id: model.toast?.id ?? UUID(), after: .milliseconds(1))
+        #expect(model.toast?.canUndo == true)
     }
 
     @Test func autoDismissStopsWhenCancelled() async {
         let model = makeModel()
         model.apply(.error("y"))
-        let task = Task { await model.autoDismissToast(after: .seconds(60)) }
+        let id = model.toast?.id ?? UUID()
+        let task = Task { await model.autoDismissToast(id: id, after: .seconds(60)) }
         task.cancel()
         await task.value
         #expect(model.toast != nil)

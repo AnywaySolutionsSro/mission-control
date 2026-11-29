@@ -146,6 +146,8 @@ Projects come from the configured sources (`HostConfig.projectRoots`, `projectSo
 - `ProjectSourceGuard` (`Sources/MCHost/Sessions/ProjectSourceGuard.swift`) checks every change to the sources.
 - `HostEngine+ProjectSources.swift` serves `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` and `removeProjectSource`. A change is written into `config.json`, read fresh so nothing else in it is lost, and announced to every client as `projectSources` and `projects`.
 - From a laptop, adding or removing a source needs a presence proof.
+- The client removes a source with Undo (`Sources/MCUI/Model/Project/AppModel+ProjectSources.swift`, `AppModel+Undo.swift`). After Touch ID, the source is hidden (`ProjectSourcesModel.hiddenPaths`) and the message is held by an Undo toast. It is sent when the toast goes: its model-owned deadline, closing it, another toast, closing the window, or quitting (`AppShell.prepareForTermination` calls `flushHeldAction` first). Undo or ⌘Z sends nothing. If the connection is gone after Touch ID or when the toast goes, the source comes back with the offline message. A host `error` while a removal is in flight (`removalsInFlight`) puts the source back with the error; the next `projectSources` list clears both sets.
+- Settings › Housekeeping says what each removal does: build folders and scratchpads go to the Trash (`LeftoverCleaner.moveToTrash`), worktrees are removed through git.
 
 ### Project logos
 

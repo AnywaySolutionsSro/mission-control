@@ -111,6 +111,11 @@ extension AppModel {
         if newSessionStep == .project, newSessionProjectPath == nil {
             return
         }
+        // A name the host would refuse is explained here, before moving on.
+        if newSessionStep == .name, case .failure(let refusal) = SessionTitle.check(newSessionName) {
+            newSessionNameError = refusal.message
+            return
+        }
         guard let next = stepAfter(newSessionStep) else {
             submitNewSession()
             return

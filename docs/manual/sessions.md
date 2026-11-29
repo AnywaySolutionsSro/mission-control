@@ -15,7 +15,7 @@ Work through the steps in order. Return moves to the next step, every step inclu
 1. **Project**: pick it with the arrow keys (or `j` and `k`), or type the start of its name to jump to it. With no projects yet, the panel offers **Add project source…**.
 2. **Agent**: Claude or Codex, with ← → or `1`–`2`. This step appears only when both are installed.
 3. **Permissions**: **Rules engine**, **Accept edits** or **Allow everything**, with ← → or `1`–`3`. A digit picks the mode and moves on. See [Permission modes](approvals.md#permission-modes).
-4. **Name** (optional): type a name, or leave it empty. Return moves on to the prompt.
+4. **Name** (optional): type a name, or leave it empty. Return moves on to the prompt; a name Octopod can't use is explained under the field first.
 5. **First prompt** (optional): "What should Claude work on? (optional)". Return starts; Shift-Return adds a line.
 
 Press **Start session** (⌘Return), or **Cancel** (Escape). Clicking outside the panel also cancels.

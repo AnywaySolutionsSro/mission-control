@@ -38,13 +38,29 @@ extension AppModel {
         }
     }
 
-    private func holdSourceRemoval(_ path: String, proof: PresenceProof?) {
+    /// After Touch ID: hidden, held behind the Undo toast. The connection may have gone meanwhile.
+    func holdSourceRemoval(_ path: String, proof: PresenceProof?) {
+        guard connection == .connected else {
+            projectSources.submitFailed(Self.sourcesOfflineMessage)
+            return
+        }
         let sources = projectSources
         sources.hide(path)
         showUndoToast(
             Self.sourceRemovedMessage(path),
-            commit: { [weak self] in self?.onSend(.removeProjectSource(path: path, proof: proof)) },
+            commit: { [weak self] in self?.sendSourceRemoval(path, proof: proof) },
             undo: { sources.unhide(path) })
+    }
+
+    /// The toast went: sent now, or put back with the reason when the Studio is out of reach.
+    func sendSourceRemoval(_ path: String, proof: PresenceProof?) {
+        guard connection == .connected else {
+            projectSources.unhide(path)
+            projectSources.submitFailed(Self.sourcesOfflineMessage)
+            return
+        }
+        projectSources.removalSent(path)
+        onSend(.removeProjectSource(path: path, proof: proof))
     }
 
     static func sourceRemovedMessage(_ path: String) -> String {

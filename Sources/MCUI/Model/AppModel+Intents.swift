@@ -263,6 +263,10 @@ extension AppModel {
     public func handle(_ input: KeyInput) -> Bool {
         // The Review pane handles its own keys; none may reach the decisions under it.
         guard review == nil else { return false }
+        if Self.isUndo(input), toast?.canUndo == true {
+            undoToast()
+            return true
+        }
         if isComposingSession {
             return handleNewSessionKey(input)
         }
@@ -280,6 +284,11 @@ extension AppModel {
         if handleQuestionKey(input) { return true }
         guard let intent = KeyMap.intent(for: input) else { return false }
         return perform(intent)
+    }
+
+    /// ⌘Z: while an Undo toast shows, it is that toast's Undo.
+    static func isUndo(_ input: KeyInput) -> Bool {
+        input.modifiers == .command && input.key == "z"
     }
 
     public func perform(_ intent: KeyIntent) -> Bool {

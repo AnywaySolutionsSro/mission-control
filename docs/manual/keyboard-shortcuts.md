@@ -17,6 +17,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
+| ⌘Z | Undo, while a toast offers **Undo** (a removed project source or a dismissed idea) |
 | Escape | Close or cancel the front thing (search, reply, panel, project page) |
 
 ## Cards (Inbox and Home) and lists
