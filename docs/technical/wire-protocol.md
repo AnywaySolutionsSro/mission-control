@@ -48,6 +48,8 @@ A record whose detail changed is marked `detailTruncated`. The UI never offers A
 {"event":{"_1":{"sessionRemoved":{"id":"…"}},"seq":41}}
 ```
 
+A ping's nonce is echoed in the `pong`. A current client also packs into it the bytes it has received, which the host uses for flow control (`LinkAck`, see [remote-link.md](remote-link.md#flow-control)).
+
 `HostEvent` has hand-written coding with the same shape (`Sources/MCProtocol/Messages.swift`). It differs in two ways:
 
 - An event case this side does not know decodes as `HostEvent.unknown`. The stream goes on. `.unknown` is never encoded.

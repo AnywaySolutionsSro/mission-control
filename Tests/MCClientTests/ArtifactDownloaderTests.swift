@@ -151,6 +151,24 @@ struct ScriptedExtractor: ArchiveExtracting {
         #expect(leftovers == ["report.bin"])
     }
 
+    /// With the default timing chunks are timed on the real clock: whatever sizes that
+    /// gives, the file arrives whole and no chunk is asked for above the protocol's limit.
+    @Test func onTheRealClockTheFileStillArrivesWholeInChunksWithinTheLimit() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let host = FakeArtifactHost { message, _ in serveFile(Self.bytes, message) }
+        let downloader = ArtifactDownloader(root: box.root, extractor: DittoExtractor(), send: host.send)
+        host.attach(downloader)
+        let url = try await downloader.download(Self.file("real.bin", size: Self.bytes.count), sessionId: "s")
+        #expect(try Data(contentsOf: url) == Self.bytes)
+        let lengths = host.sent.compactMap { message -> Int? in
+            guard case .readArtifactChunk(_, _, _, let length) = message else { return nil }
+            return length
+        }
+        #expect(lengths.first == 64 * 1024)
+        #expect(lengths.allSatisfy { (16 * 1024...ArtifactLimits.maxChunkBytes).contains($0) })
+    }
+
     @Test func neverOverwritesAnExistingFile() async throws {
         let box = try Box()
         defer { box.remove() }

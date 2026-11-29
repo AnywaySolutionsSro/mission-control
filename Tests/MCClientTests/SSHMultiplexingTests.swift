@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCClient
 
@@ -280,11 +281,52 @@ struct ScratchDirectory {
     }
 }
 
+/// A launcher for `ssh -O …` runs: every launch gets pipes of its own (closing both masters
+/// launches two at once), and the pretend ssh lingers until it is terminated.
+final class MasterLauncher: ProcessLauncher, Sendable {
+    private struct State {
+        var launches: [[String]] = []
+        var terminations = 0
+    }
+
+    private let state = Mutex(State())
+    private let fails: Bool
+
+    init(fails: Bool = false) {
+        self.fails = fails
+    }
+
+    struct Launch: Equatable {
+        let arguments: [String]
+    }
+
+    var launches: [Launch] { state.withLock { $0.launches.map(Launch.init) } }
+    var terminations: Int { state.withLock { $0.terminations } }
+
+    func launch(executable: URL, arguments: [String]) throws -> LaunchedProcess {
+        state.withLock { $0.launches.append(arguments) }
+        if fails { throw FakeError() }
+        var (input, output, errors): ([Int32], [Int32], [Int32]) = ([-1, -1], [-1, -1], [-1, -1])
+        _ = pipe(&input)
+        _ = pipe(&output)
+        _ = pipe(&errors)
+        // The far ends close once, when the process is terminated.
+        let farEnds = Mutex<[Int32]>([input[0], output[1], errors[1]])
+        return LaunchedProcess(readFD: output[0], writeFD: input[1], errorFD: errors[0], terminate: { [self] in
+            state.withLock { $0.terminations += 1 }
+            farEnds.withLock { ends in
+                ends.forEach { _ = close($0) }
+                ends = []
+            }
+        })
+    }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct SSHMasterTests {
     private let host = HostAddress("studio")!
 
     @Test func withoutMultiplexingThereIsNoMasterToClose() async {
-        let launcher = FakeLauncher()
+        let launcher = MasterLauncher()
         await SSHMaster(host: host, options: .standalone, launcher: launcher).exit()
         #expect(launcher.launches.isEmpty)
     }
@@ -293,7 +335,7 @@ struct ScratchDirectory {
         let scratch = ScratchDirectory()
         defer { scratch.cleanUp() }
         let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
-        let launcher = FakeLauncher()
+        let launcher = MasterLauncher()
         let master = SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50))
         #expect(master.host == host)
         #expect(master.options == options)
@@ -305,7 +347,7 @@ struct ScratchDirectory {
         #expect(launcher.launches.count == 2)
         #expect(launcher.terminations == 2)
         // Asked from the control channel's own options, it is the same two.
-        let again = FakeLauncher()
+        let again = MasterLauncher()
         await SSHMaster(host: host, options: options.forControlChannel, launcher: again, timeout: .milliseconds(50)).exit()
         #expect(again.launches.map(\.arguments) == [options.forControlChannel.control(.exit, host: host)!])
     }
@@ -314,7 +356,7 @@ struct ScratchDirectory {
         let scratch = ScratchDirectory()
         defer { scratch.cleanUp() }
         let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
-        let launcher = FakeLauncher(fails: true)
+        let launcher = MasterLauncher(fails: true)
         await SSHMaster(host: host, options: options, launcher: launcher).exit()
         #expect(launcher.launches.count == 2)
     }
@@ -323,7 +365,7 @@ struct ScratchDirectory {
         let scratch = ScratchDirectory()
         defer { scratch.cleanUp() }
         let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
-        let launcher = FakeLauncher()
+        let launcher = MasterLauncher()
         let start = ContinuousClock.now
         SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50)).exitBlocking()
         #expect(ContinuousClock.now - start < .seconds(2))

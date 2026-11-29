@@ -104,6 +104,26 @@ final class FakeUploadHost: Sendable {
         #expect(shares.withLock { $0 }.last == 1)
     }
 
+    /// With the default timing chunks are timed on the real clock: whatever sizes that
+    /// gives, every byte arrives in order and no chunk exceeds the protocol's limit.
+    @Test func onTheRealClockEveryByteStillArrivesInOrder() async throws {
+        let host = FakeUploadHost.accepting()
+        let uploader = AttachmentUploader(send: host.send)
+        host.attach(uploader)
+        let data = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        _ = try await uploader.upload(data, name: "shot.png", sessionId: "s-1")
+        var joined = Data()
+        var indices: [Int] = []
+        for message in host.sent {
+            guard case .attachmentChunk(_, let index, let chunk) = message else { continue }
+            indices.append(index)
+            joined.append(chunk)
+            #expect(chunk.count <= AttachmentLimits.chunkBytes)
+        }
+        #expect(joined == data)
+        #expect(indices == Array(0..<indices.count))
+    }
+
     @Test func refusalsAndOddRepliesThrow() async throws {
         func failing(_ reply: @escaping @Sendable (ClientMessage) -> ServerMessage?) async -> (any Error)? {
             let host = FakeUploadHost { message in reply(message).map { [$0] } }

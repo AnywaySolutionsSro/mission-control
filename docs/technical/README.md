@@ -33,6 +33,7 @@ Start with [architecture.md](architecture.md).
 | [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: the driver contracts and the subprocess transport so far, and pointers to the spec |
 | [session-broker.md](session-broker.md) | The durable per-session broker. **Being built**: the journal, the host–broker wire, paths, `meta.json` and the replay contract |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
+| [remote-link.md](remote-link.md) | The laptop's link under the messages: flow control, priority lanes, liveness and reconnects, ssh options and masters, chunk sizes, measured thresholds |
 | [resilience.md](resilience.md) | Start order, restart causes, interrupted sessions, keep-awake, relaunch after a crash, readiness, logging |
 
 ### Features
