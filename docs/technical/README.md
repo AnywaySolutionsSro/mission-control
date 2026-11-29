@@ -30,7 +30,7 @@ Start with [architecture.md](architecture.md).
 | [store.md](store.md) | The host folder, the SQLite store, tables, audit triggers, retention, migrations, configuration files |
 | [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions, the client's plan, form and scoped approval cards |
 | [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
-| [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: driver contracts, transport, live timeline, fixtures, the approval broker, the Claude driver, the Codex wire layer so far, and pointers to the spec |
+| [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: driver contracts, transport, live timeline, fixtures, the approval broker, the Claude driver with its commands, catalog and history, the Codex wire layer so far, and pointers to the spec |
 | [session-broker.md](session-broker.md) | The durable per-session broker. **Being built**: the journal, the host–broker wire, paths, `meta.json` and the replay contract |
 | [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, notices and nested tool calls |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |

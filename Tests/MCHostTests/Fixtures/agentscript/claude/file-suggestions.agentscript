@@ -1,0 +1,5 @@
+{"comment":"Claude file_suggestions for the mention picker; hand-written after the control schema of claude 2.1.332; no live answer was recorded"}
+{"expect":{"type":"control_request","request":{"subtype":"initialize"}},"capture":{"rid":"request_id"}}
+{"send":{"type":"control_response","response":{"subtype":"success","request_id":"${rid}","response":{"commands":[],"agents":[],"models":[],"account":{"subscriptionType":"Claude Ultra","apiProvider":"firstParty"},"claude_code_version":"2.1.332","current_permission_mode":"default"}}}}
+{"expect":{"type":"control_request","request":{"subtype":"file_suggestions","query":"Host"}},"capture":{"rq":"request_id"}}
+{"send":{"type":"control_response","response":{"subtype":"success","request_id":"${rq}","response":{"suggestions":[{"path":"Sources/MCHost/"},{"path":"Sources/MCHost/Engine/HostEngine.swift","score":0.9}],"cwd":"${CWD}"}}}}
