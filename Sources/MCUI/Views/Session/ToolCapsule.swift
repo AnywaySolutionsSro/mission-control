@@ -87,8 +87,11 @@ enum ToolStripRun: Identifiable, Equatable {
 /// A run of consecutive tool calls: capsules that wrap onto more lines as needed, and a
 /// subagent's calls nested under the call that started it.
 struct ToolStrip: View {
-    /// A subagent shows this many of its newest calls; the rest are counted.
+    /// A subagent shows this many of its newest calls; the rest are counted, and a click
+    /// on the count shows all the store still keeps.
     static let childLimit = 24
+    static let showAllHelp = "Show all steps"
+    static let showFewerTitle = "Show fewer"
 
     let calls: [ToolCallRow]
     /// Ring the failed capsules, so the one that failed stands out once the strip opens.
@@ -110,30 +113,13 @@ struct ToolStrip: View {
                 ForEach(calls, content: capsule)
             }
         case .nested(let parent):
-            nested(parent)
+            NestedToolSteps(parent: parent, highlightsFailures: highlightsFailures)
         }
     }
 
-    /// The call, then its children indented behind a hairline.
-    func nested(_ parent: ToolCallRow) -> some View {
-        let hidden = max(0, parent.children.count - Self.childLimit)
-        return VStack(alignment: .leading, spacing: Metrics.xs + 2) {
-            capsule(parent)
-            HStack(alignment: .top, spacing: Metrics.md) {
-                Capsule().fill(Palette.stroke).frame(width: 2).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    if hidden > 0 {
-                        Text(verbatim: Self.hiddenText(hidden))
-                            .font(Typography.small)
-                            .foregroundStyle(Palette.textTertiary)
-                    }
-                    FlowLayout(spacing: Metrics.sm) {
-                        ForEach(parent.children.suffix(Self.childLimit), content: capsule)
-                    }
-                }
-            }
-            .padding(.leading, Metrics.md)
-        }
+    /// The children drawn: the newest `childLimit`, or all of them.
+    static func shownChildren(_ parent: ToolCallRow, showsAll: Bool) -> ArraySlice<ToolCallRow> {
+        showsAll ? parent.children[...] : parent.children.suffix(childLimit)
     }
 
     static func hiddenText(_ count: Int) -> String {
@@ -141,7 +127,74 @@ struct ToolStrip: View {
     }
 
     func capsule(_ call: ToolCallRow) -> ToolCapsule {
+        Self.capsule(call, highlightsFailures: highlightsFailures)
+    }
+
+    static func capsule(_ call: ToolCallRow, highlightsFailures: Bool) -> ToolCapsule {
         ToolCapsule(call: call, isHighlighted: highlightsFailures && call.status == .failed)
+    }
+}
+
+/// A call and the calls made under it (a subagent's work), indented behind a hairline: the
+/// newest `ToolStrip.childLimit`, or every one the store keeps. The steps not shown are
+/// counted on a line above; a click on it shows all, and "Show fewer" goes back.
+struct NestedToolSteps: View {
+    let parent: ToolCallRow
+    let highlightsFailures: Bool
+    @State private var showsAll = false
+
+    var body: some View {
+        content(showsAll: showsAll)
+    }
+
+    func content(showsAll: Bool) -> some View {
+        let shown = ToolStrip.shownChildren(parent, showsAll: showsAll)
+        let hidden = parent.stepCount - 1 - shown.count
+        return VStack(alignment: .leading, spacing: Metrics.xs + 2) {
+            capsule(parent)
+            HStack(alignment: .top, spacing: Metrics.md) {
+                Capsule().fill(Palette.stroke).frame(width: 2).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    if showsAll {
+                        Button(ToolStrip.showFewerTitle, action: toggle)
+                            .buttonStyle(.plain)
+                            .font(Typography.small)
+                            .foregroundStyle(Palette.textTertiary)
+                    }
+                    if hidden > 0 {
+                        hiddenLine(hidden, showsAll: showsAll)
+                    }
+                    FlowLayout(spacing: Metrics.sm) {
+                        ForEach(shown, content: capsule)
+                    }
+                }
+            }
+            .padding(.leading, Metrics.md)
+        }
+    }
+
+    /// "12 earlier steps": a button that shows them, or plain text when every kept step
+    /// is shown already (the store keeps no more).
+    @ViewBuilder func hiddenLine(_ count: Int, showsAll: Bool) -> some View {
+        let text = Text(verbatim: ToolStrip.hiddenText(count))
+            .font(Typography.small)
+            .foregroundStyle(Palette.textTertiary)
+        if showsAll {
+            text
+        } else {
+            Button(action: toggle) { text }
+                .buttonStyle(.plain)
+                .help(ToolStrip.showAllHelp)
+        }
+    }
+
+    /// Shows every kept step, or only the newest again.
+    func toggle() {
+        showsAll.toggle()
+    }
+
+    func capsule(_ call: ToolCallRow) -> ToolCapsule {
+        ToolStrip.capsule(call, highlightsFailures: highlightsFailures)
     }
 }
 

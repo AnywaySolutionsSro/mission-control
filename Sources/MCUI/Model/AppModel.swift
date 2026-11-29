@@ -199,6 +199,8 @@ public final class AppModel {
     @ObservationIgnored var watchedSessionId: String?
     /// `timelines` keys, least recently watched first.
     @ObservationIgnored var timelineOrder: [String] = []
+    /// The per-frame gate for timeline items and the idle sessions' clocks (`AppModel+Timeline`).
+    @ObservationIgnored let timelineFlow = TimelineFlow()
 
     // MARK: Drafts and modes
 
@@ -435,7 +437,6 @@ public final class AppModel {
             applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
-            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -713,6 +714,7 @@ public final class AppModel {
         expireCommands()
         pruneQueue()
         rebuildAttention()
+        trimTimelines()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.

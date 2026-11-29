@@ -63,7 +63,10 @@ extension AppModel {
         dropLeftEndedTimelines()
         let target = watchTarget
         guard target != watchedSessionId else { return }
+        // What the frame still holds belongs to the session being left.
+        flushTimeline()
         if let old = watchedSessionId {
+            timelineFlow.idleSince[old] = clock()
             if connection == .connected {
                 onSend(.unwatchTimeline(sessionId: old))
             }
@@ -89,6 +92,7 @@ extension AppModel {
             return store
         }
         let store = TimelineStore(sessionId: id)
+        store.onReloadEarlier = { [weak self] in self?.reloadTimeline(id) ?? false }
         timelines[id] = store
         while timelineOrder.count > Self.timelineCacheSize {
             let evicted = timelineOrder.removeFirst()
@@ -144,16 +148,117 @@ extension AppModel {
 
     /// Items for the watched session; anything else (a late answer for a session no longer
     /// watched) is dropped, it is fetched again with `after` on the next watch.
+    ///
+    /// The window turns the gate on (`coalesceTimelineFrames`). While it is on, the store sees at most one batch
+    /// per frame (spec §8a.2). A batch arriving a frame or more after the last one is applied
+    /// at once. Later ones in the same frame are held, a newer item replacing a held one with
+    /// its id, and applied together when the frame ends. A reset drops what is held (it
+    /// carries everything) and is applied at once. Nothing held is lost: leaving the session
+    /// applies it first (`syncWatch`).
     func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
-        guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        guard sessionId == watchedSessionId, timelines[sessionId] != nil else { return }
+        let flow = timelineFlow
+        let now = clock()
         if reset {
-            store.replaceAll(items)
-            _ = store.follower.jumpToBottom()
-        } else {
-            store.merge(items)
-            _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
+            _ = flow.coalescer.flush(at: now)
+            return commitTimeline(items, reset: true)
         }
-        noteShown(items, in: sessionId, reset: reset)
+        guard flow.isCoalescing, !flow.coalescer.passes(at: now) else {
+            return commitTimeline(items, reset: false)
+        }
+        for item in items {
+            flow.coalescer.push(item, at: now)
+        }
+        guard flow.coalescer.count < TimelineStore.Limits.items else { return flushTimeline() }
+        scheduleTimelineFlush(at: now)
+    }
+
+    /// A window draws this model: from now on the watched conversation gets at most one
+    /// batch per frame. Without it (tests, a headless host) every batch is applied at once.
+    public func coalesceTimelineFrames() {
+        timelineFlow.isCoalescing = true
+    }
+
+    /// Asks for one hand-out when the open frame ends, unless one is already asked for. The
+    /// wait is never over one frame, whatever the model's clock does: the timer that ends
+    /// the frame runs on real time.
+    private func scheduleTimelineFlush(at now: Date) {
+        let flow = timelineFlow
+        guard !flow.isScheduled, let delay = flow.coalescer.delay(at: now) else { return }
+        flow.isScheduled = true
+        flow.schedule(delay) { [weak self] in
+            flow.isScheduled = false
+            self?.flushTimeline()
+        }
+    }
+
+    /// Applies what the frame holds, now.
+    func flushTimeline() {
+        let items = timelineFlow.coalescer.flush(at: clock())
+        guard !items.isEmpty else { return }
+        commitTimeline(items, reset: false)
+    }
+
+    /// Hands one batch to the watched session's store, and drops a rewind question the
+    /// conversation has moved past.
+    private func commitTimeline(_ items: [TimelineItem], reset: Bool) {
+        guard let sessionId = watchedSessionId, let store = timelines[sessionId] else { return }
+        timelineFlow.noteApplied()
+        FeelSignpost.interval("timeline.apply") {
+            if reset {
+                let keepsPlace = store.isReloadingEarlier
+                store.replaceAll(items)
+                // Rows the user asked for above the window: the reading position stays.
+                if !keepsPlace {
+                    _ = store.follower.jumpToBottom()
+                }
+            } else {
+                store.merge(items)
+                _ = store.follower.received(newCount: store.lastBatchCount, isNearBottom: false, userInteracting: false)
+            }
+            noteShown(items, in: sessionId, reset: reset)
+        }
+        // Here and nowhere else: a batch applied at the frame's end moves the conversation on
+        // like one applied at once.
+        dropStaleRewind()
+    }
+
+    // MARK: Memory
+
+    /// Once per tick (spec §8a.2). A session neither shown nor watched for
+    /// `FeelBudget.idleTimeline` keeps only its last window; any conversation over
+    /// `FeelBudget.clientBytesPerSession` has its oldest rows set aside.
+    func trimTimelines() {
+        let flow = timelineFlow
+        let now = clock()
+        let shown = selection.area == .sessions ? selection.sessionId : nil
+        flow.idleSince = flow.idleSince.filter { timelines[$0.key] != nil }
+        for (id, store) in timelines {
+            if id == watchedSessionId || id == shown {
+                flow.idleSince[id] = nil
+            } else if let since = flow.idleSince[id] {
+                if now.timeIntervalSince(since) >= FeelBudget.idleTimeline.timeInterval {
+                    store.keepLastWindow()
+                }
+            } else {
+                flow.idleSince[id] = now
+            }
+            store.shrink(toBytes: FeelBudget.clientBytesPerSession)
+        }
+    }
+
+    static let reloadNeedsLinkMessage = "Earlier messages load when the Studio is connected."
+
+    /// "Show earlier" on rows set aside: the host sends the whole conversation again. Only
+    /// for the watched session, while connected; otherwise it says why nothing loads, and
+    /// returns false.
+    func reloadTimeline(_ sessionId: String) -> Bool {
+        guard sessionId == watchedSessionId, connection == .connected else {
+            showToast(.info, Self.reloadNeedsLinkMessage)
+            return false
+        }
+        onSend(.watchTimeline(sessionId: sessionId, after: nil))
+        return true
     }
 
     /// A conversation kept from the last time the host was reachable, shown while it is away

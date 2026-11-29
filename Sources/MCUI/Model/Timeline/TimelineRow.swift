@@ -51,8 +51,18 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
     public let isEdited: Bool
     /// The calls made under this one (a subagent's work), oldest first, one level deep.
     public let children: [ToolCallRow]
+    /// Older calls made under this one that the store counts and no longer keeps
+    /// (`TimelineStore.Limits.childrenPerCall`).
+    public let hiddenChildren: Int
+    /// How many of those had failed when the store forgot them.
+    public let hiddenFailed: Int
 
-    public init(_ call: ToolCall, children: [ToolCallRow] = []) {
+    /// This call and every call made under it, kept or only counted.
+    public var stepCount: Int {
+        1 + children.count + hiddenChildren
+    }
+
+    public init(_ call: ToolCall, children: [ToolCallRow] = [], hiddenChildren: Int = 0, hiddenFailed: Int = 0) {
         id = call.toolUseId
         name = CardText.plain(call.name, maxLength: Limits.name)
         summary = CardText.plain(call.summary, maxLength: Limits.summary)
@@ -66,6 +76,8 @@ public struct ToolCallRow: Hashable, Sendable, Identifiable {
         question = call.question.map(QuestionCardModel.init)
         isEdited = call.userModified == true
         self.children = children
+        self.hiddenChildren = max(0, hiddenChildren)
+        self.hiddenFailed = min(max(0, hiddenFailed), self.hiddenChildren)
     }
 
     static let fallbackSymbol = "wrench.and.screwdriver"

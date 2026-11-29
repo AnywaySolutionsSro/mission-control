@@ -70,6 +70,7 @@ public struct RootView: View {
         .onChange(of: model.rootTakesKeyboard, focusKeyboard)
         .onChange(of: model.isComposingSession, composerChanged)
         .task { await model.runClock() }
+        .onAppear(perform: model.coalesceTimelineFrames)
         .frame(minWidth: 960, minHeight: 620)
     }
 
