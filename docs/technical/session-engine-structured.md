@@ -247,6 +247,14 @@ builds the `TransportSpec` does.
 - `Tests/MCHostTests/Drive/BoundedLineReaderTests.swift` covers the line reader and `LineQueue`.
 - `Tests/MCHostTests/Drive/AgentEnvironmentTests.swift` covers the scrubbing.
 
+## Codex wire layer
+
+This part is in `Sources/MCHost/Agents/Codex/AppServer/`. It covers JSON-RPC, the subset of the
+app-server schema Octopod uses, the closed list of requests it can send, and the launch line
+with its per-mode policy. An untrusted folder is always read-only. The user's hooks are on by
+default. The part also holds the `0.172` version gate. No driver uses it yet. The details are
+in [codex-app-server.md](codex-app-server.md).
+
 ## Updating this page
 
 Each change that lands a part of the new engine documents that part here, in the same commit. Describe only what the code does. The design stays in the spec.

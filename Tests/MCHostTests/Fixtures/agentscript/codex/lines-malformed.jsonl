@@ -1,0 +1,23 @@
+not json
+{"id":1,"result":
+[1,2,3]
+42
+"text"
+null
+{}
+{"method":5}
+{"id":true,"method":"turn/started"}
+{"id":1.5,"result":{}}
+{"id":null,"method":"turn/started"}
+{"result":{}}
+{"id":1,"result":{},"error":{"code":1,"message":"m"}}
+{"id":1,"error":{"code":"x","message":"m"}}
+{"id":1,"error":{"code":1}}
+{"id":1,"error":"boom"}
+{"id":1e300,"result":{}}
+{"id":[1],"result":{}}
+{"id":1,"method":"turn/start","result":{}}
+{"method":"turn/started","error":{"code":1,"message":"m"}}
+{"id":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","result":{}}
+{"id":"","result":{}}
+{"id":9007199254740992,"result":{}}
