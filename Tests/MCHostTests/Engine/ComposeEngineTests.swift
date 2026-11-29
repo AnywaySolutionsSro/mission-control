@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The composer over the drivers: messages, taking one back, and interrupting a turn.
-@Suite struct ComposeEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct ComposeEngineTests {
     private func send(
         _ h: EngineHarness, _ id: String, _ text: String, clientId: UUID? = UUID(), mentions: [Mention]? = nil,
         client: ClientOutbox? = nil

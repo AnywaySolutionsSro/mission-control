@@ -136,6 +136,8 @@ public final class AppModel {
     /// The dry run each session was sent and has not answered, and when (`AppModel+Rewind`):
     /// settled only by its preview, a dropped link, or `owedDryRunWindow`.
     var owedDryRuns: [String: Date] = [:]
+    /// The request id each owed dry run went with: a host that echoes it is matched by it.
+    var dryRunRequests: [String: UUID] = [:]
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
     public internal(set) var isSessionListShown = true
@@ -506,8 +508,8 @@ public final class AppModel {
             refreshMentionIndex(for: catalog.sessionId)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .commandOutput(let sessionId, let command, let output):
-            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .commandOutput(let sessionId, let command, let output, let requestId):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output, requestId: requestId)
         case .fileMatches(let sessionId, let requestId, let items):
             applyFileMatches(sessionId: sessionId, requestId: requestId, items: items)
         }

@@ -424,7 +424,7 @@ struct MentionModelTests {
 
 
 /// Codex's apps and connectors are listed after its skills (task I3).
-@Suite struct MentionAppsTests {
+@Suite(.timeLimit(.minutes(1))) struct MentionAppsTests {
     @Test func codexListsItsAppsAfterItsSkills() {
         let skill = AgentCommandInfo(name: "lint", summary: "", argumentHint: nil, aliases: [], source: .skill, route: .passthrough, changesUserConfig: false)
         let catalog = SessionCatalog(

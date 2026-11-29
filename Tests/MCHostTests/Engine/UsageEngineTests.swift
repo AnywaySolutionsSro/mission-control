@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The subscriptions' windows as the drivers report them, and the sign-in they need.
-@Suite struct UsageEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct UsageEngineTests {
     private func window(_ percent: Double, minutes: Int, resets: Date? = nil, at now: Date) throws -> UsageWindow {
         try #require(UsageWindow(usedPercent: percent, resetsAt: resets, windowMinutes: minutes, observedAt: now))
     }

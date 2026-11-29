@@ -32,7 +32,9 @@ extension HostEngine {
     /// The system's own folders: neither they nor anything in them.
     static let systemFolders = ["/System", "/Library", "/Applications", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/dev", "/cores"]
 
-    func runCommand(_ command: SessionCommand, in sessionId: String, client: ClientOutbox?) async -> [ServerMessage] {
+    func runCommand(
+        _ command: SessionCommand, in sessionId: String, requestId: UUID? = nil, client: ClientOutbox?
+    ) async -> [ServerMessage] {
         let found: SessionInfo?
         do {
             found = try session(sessionId)
@@ -43,7 +45,7 @@ extension HostEngine {
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         do throws(CommandFailure) {
             let output = try await perform(command, for: session)
-            return [.commandOutput(sessionId: session.id, command: command.name, output: output)]
+            return [.commandOutput(sessionId: session.id, command: command.name, output: output, requestId: requestId)]
         } catch {
             switch error {
             case .agent(let failure):

@@ -30,7 +30,7 @@ extension HostEngine {
             return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
         case .removeProjectSource(let path, let proof):
             return (.removeSource(path: path), proof)
-        case .runCommand(let sessionId, let command, let proof):
+        case .runCommand(let sessionId, let command, let proof, _):
             // A store that cannot say which agent it is asks for a proof all the same.
             let agent: AgentKind
             do {

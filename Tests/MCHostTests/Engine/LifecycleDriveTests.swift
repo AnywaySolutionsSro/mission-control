@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// Model, effort, restart and update over the drivers, and the Codex version gate.
-@Suite struct LifecycleDriveTests {
+@Suite(.timeLimit(.minutes(1))) struct LifecycleDriveTests {
     private func start(_ h: LifecycleHarness, agent: AgentKind = .claude, prompt: String? = nil) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
         #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt, agent: agent)).isEmpty)

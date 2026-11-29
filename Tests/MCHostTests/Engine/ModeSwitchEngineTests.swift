@@ -5,7 +5,7 @@ import Testing
 @testable import MCHost
 
 /// Switching a session's permission mode over the drivers (spec §4.4, R3 as amended in §13).
-@Suite struct ModeSwitchEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct ModeSwitchEngineTests {
     private func remote(_ key: LaptopKey) -> ClientOutbox {
         let outbox = ClientOutbox()
         outbox.setPresence(.remote(key: key.raw))

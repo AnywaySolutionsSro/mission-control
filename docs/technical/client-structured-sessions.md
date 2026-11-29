@@ -949,6 +949,10 @@ list; the list's scroll position and follow state do not change.
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
 - Panels and their content go with their session.
 
+## Command answers and their requests
+
+`sendCommand(_:sessionId:requestId:)` sends `runCommand` with an optional `requestId`. The rewind's dry run sends one and keeps it in `AppModel.dryRunRequests`; `applyRewindPreview` takes a `rewindPreview` only when it names that id, or names none (an older host).
+
 ## Background work, rewind and fork
 
 `Model/AppModel+Rewind.swift`; the request is `RewindRequest` (immutable, in

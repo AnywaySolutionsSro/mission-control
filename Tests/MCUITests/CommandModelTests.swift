@@ -32,7 +32,7 @@ struct CommandModelTests {
     }
 
     var commands: [SessionCommand] {
-        sent.all.compactMap { if case .runCommand(_, let command, _) = $0 { command } else { nil } }
+        sent.all.compactMap { if case .runCommand(_, let command, _, _) = $0 { command } else { nil } }
     }
 
     var texts: [String] {

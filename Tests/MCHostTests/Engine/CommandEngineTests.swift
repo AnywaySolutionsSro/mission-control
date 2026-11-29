@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The palette's native commands and the `@` picker's file search, over the drivers.
-@Suite struct CommandEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct CommandEngineTests {
     private func remote(_ key: LaptopKey?) -> ClientOutbox {
         let outbox = ClientOutbox()
         outbox.setPresence(.remote(key: key?.raw))
@@ -282,5 +282,20 @@ import Testing
         h.clock.advance(by: 2)
         _ = await h.engine.handle(.searchFiles(sessionId: id, query: "q", requestId: UUID()), client: fast)
         #expect(await h.engine.searchClientCount == 1)
+    }
+}
+
+/// Task I3 fix round: a command's output names the request it answers.
+@Suite(.timeLimit(.minutes(1))) struct CommandRequestIdTests {
+    @Test func theOutputEchoesTheRequestId() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        drivers.last?.outputs[.context] = .text("12%")
+        let requestId = UUID()
+        #expect(await h.engine.handle(.runCommand(sessionId: id, command: .context, requestId: requestId))
+            == [.commandOutput(sessionId: id, command: .context, output: .text("12%"), requestId: requestId)])
+        let line = try LineCodec.encode(ServerMessage.commandOutput(sessionId: id, command: .context, output: .done))
+        #expect(try LineCodec.decode(ServerMessage.self, from: line) == .commandOutput(sessionId: id, command: .context, output: .done))
     }
 }

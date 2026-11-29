@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// Each session's catalog as the host lets it reach clients.
-@Suite struct CatalogEngineTests {
+@Suite(.timeLimit(.minutes(1))) struct CatalogEngineTests {
     private func row(
         _ name: String, _ source: AgentCommandInfo.Source, _ route: AgentCommandInfo.Route = .passthrough, aliases: [String] = []
     ) -> AgentCommandInfo {

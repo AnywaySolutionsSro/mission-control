@@ -32,7 +32,9 @@ extension AppModel {
         rewind = RewindRequest(
             kind: .files, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
             phase: .checking(since: clock()), baseline: base)
-        sendCommand(.rewindFiles(itemId: itemId, dryRun: true), sessionId: sessionId)
+        let requestId = UUID()
+        dryRunRequests[sessionId] = requestId
+        sendCommand(.rewindFiles(itemId: itemId, dryRun: true), sessionId: sessionId, requestId: requestId)
     }
 
     /// "Rewind conversation to here": asks first ("Everything after it is forgotten").
@@ -110,8 +112,12 @@ extension AppModel {
 
     /// A dry run's answer for `sessionId` settles the one it owes (one at most). It is taken
     /// only when one was owed and the shown request is that session's files rewind, still
-    /// checking; the question is then about the conversation as it is at this moment.
-    func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview) {
+    /// checking; the question is then about the conversation as it is at this moment. An
+    /// answer that names another request (`requestId`) settles nothing; one that names none
+    /// (an older host) is taken as before.
+    func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview, requestId: UUID? = nil) {
+        guard requestId == nil || requestId == dryRunRequests[sessionId] else { return }
+        dryRunRequests[sessionId] = nil
         guard owedDryRuns.removeValue(forKey: sessionId) != nil, let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
               let session = liveSession(sessionId) else { return }
         rewind = request.with(phase: .preview(preview), baseline: rewindBaseline(of: session))

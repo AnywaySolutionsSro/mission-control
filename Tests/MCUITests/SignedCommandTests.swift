@@ -7,7 +7,7 @@ import Testing
 /// From a laptop with an approval key, a command that needs presence and a mode switch that
 /// lets the agent do more are signed (task I3); the rest go as they are.
 @MainActor
-struct SignedCommandTests {
+@Suite(.timeLimit(.minutes(1))) struct SignedCommandTests {
     let sent = SentMessages()
 
     private func model(signer: FakePresenceSigner?, mode: PermissionMode = .rules) -> AppModel {
@@ -29,7 +29,7 @@ struct SignedCommandTests {
         model.runSessionCommand(.context, sessionId: id)
         #expect(sent.all.last == .runCommand(sessionId: id, command: .context, proof: nil))
         model.runSessionCommand(.reloadPlugins, sessionId: id)
-        #expect(await until { sent.all.contains { if case .runCommand(_, .reloadPlugins, .some) = $0 { true } else { false } } })
+        #expect(await until { sent.all.contains { if case .runCommand(_, .reloadPlugins, .some, _) = $0 { true } else { false } } })
         #expect(signer.signed == [.command(sessionId: id, command: .reloadPlugins)])
         // Declined: nothing is sent.
         signer.declines = true
@@ -66,7 +66,7 @@ struct SignedCommandTests {
 /// A mode narrowed while a turn runs applies from the next turn: the chip says so until the
 /// turn ends (task I3, from the X4 re-review).
 @MainActor
-struct NextTurnModeTests {
+@Suite(.timeLimit(.minutes(1))) struct NextTurnModeTests {
     let sent = SentMessages()
 
     private func session(_ mode: PermissionMode, _ status: SessionStatus) -> SessionInfo {
