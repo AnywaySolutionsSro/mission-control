@@ -48,8 +48,7 @@ extension SupervisorService {
         let shown = Set(thread.filter { Self.isRecorded($0.action) }.map(\.id))
         guard !shown.isEmpty else { return [] }
         do {
-            return try proposals.latest(thread: key, limit: ProposalStore.maxRead)
-                .filter { shown.contains($0.proposal.messageId) }.map { .proposalUpdated($0.proposal) }
+            return try proposals.records(messages: Array(shown)).filter { $0.thread == key }.map { .proposalUpdated($0.proposal) }
         } catch {
             log("supervisor: cannot read the proposals: \(error)")
             return []
@@ -99,6 +98,11 @@ extension SupervisorService {
         do {
             guard let record = try proposals.record(id) else { return .failure(ToolRefusal(Self.unknownProposal)) }
             if let refusal = Self.refusal(of: record.proposal.state) { return .failure(ToolRefusal(refusal)) }
+            // A record whose message the thread no longer holds is past: it turns stale.
+            guard try ledger.message(id: record.proposal.messageId, projectPath: record.thread) != nil else {
+                settle(record, to: .stale)
+                return .failure(ToolRefusal(Self.proposalStale))
+            }
             return .success(record)
         } catch {
             log("supervisor: cannot read a proposal: \(error)")

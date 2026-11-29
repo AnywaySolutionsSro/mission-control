@@ -8,7 +8,7 @@ import MCProtocol
 /// the same derived board (`SupervisorSelfReads.board`).
 extension SupervisorService {
     /// The subscribers' key of the board's clients (no project path looks like it).
-    static let boardKey = "mc:board"
+    static let boardKey = "\u{0}board"
     static let badGoal = "a goal's title is 1 to \(BoardLimits.titleBytes) bytes"
 
     var boardStore: BoardStore { BoardStore(store: sessions) }
@@ -17,13 +17,7 @@ extension SupervisorService {
         switch message {
         case .openBoard:
             guard let client else { return [.error("no client channel")] }
-            subscribers[Self.boardKey, default: [:]][client.id] = client
-            do {
-                return BoardWire.messages(try await derivedBoard())
-            } catch {
-                log("supervisor: cannot read the board: \(error)")
-                return [.error(HostErrorText.storeFailure)]
-            }
+            return await openBoard(client)
         case .saveGoal(let goal):
             return await saveGoal(goal)
         case .setStep(let id, let status):
@@ -49,66 +43,43 @@ extension SupervisorService {
         }
     }
 
-    /// The board with each step's derived status: from its session as the store lists it, the
-    /// files it changed that the user has not reviewed (`unreviewedFiles`), and `proposed` while
-    /// an open brief record names it.
-    func derivedBoard() async throws -> [GoalWithSteps] {
-        let plans = try boardStore.board()
-        let listed = Dictionary(try sessions.sessions().map { ($0.id, $0) }) { first, _ in first }
-        let proposed = Set(((try? proposals.open()) ?? []).flatMap { Self.briefs(of: $0.proposal.action) ?? [] }.compactMap(\.stepId))
-        var derived: [GoalWithSteps] = []
-        for plan in plans {
-            var steps: [GoalStep] = []
-            for step in plan.steps {
-                let session = step.sessionId.flatMap { listed[$0] }
-                let unreviewed = if let session { await unreviewedFiles(session) } else { 0 }
-                steps.append(GoalStep(
-                    id: step.id, goalId: step.goalId, order: step.order, title: step.title, note: step.note,
-                    workflow: step.workflow, dependsOn: step.dependsOn, manual: step.manual, sessionId: step.sessionId,
-                    derived: StepStatus.derived(
-                        step: step, session: session, unreviewedChanges: unreviewed, proposalOpen: proposed.contains(step.id))))
-            }
-            derived.append(GoalWithSteps(goal: plan.goal, steps: steps))
-        }
-        return derived
-    }
-
-    /// Kept counts of `unreviewedFiles`, per session.
-    static let maxReviewCounts = 512
-
-    /// The files a finished (`done` or `errored`) session changed since it started that the
-    /// user has not reviewed: none once the review was opened after the session's last
-    /// activity; else the count of its change list against the session's start (none when the
-    /// list has an error, such as a folder that is not a git repository). A session the host
-    /// lists no changes for counts as one, so its step needs the user. A session that still
-    /// works counts none (its status decides). Counts are kept per session and last activity,
-    /// so a board push runs no git again for a session that has not moved.
-    func unreviewedFiles(_ session: SessionInfo) async -> Int {
-        guard session.status == .done || session.status == .errored else { return 0 }
-        if let opened = await app.reviewOpenedAt(session.id), opened >= session.lastActivity { return 0 }
-        if let kept = reviewCounts[session.id], kept.at == session.lastActivity { return kept.files }
-        guard let list = await app.changes(session.id, .sessionStart) else { return 1 }
-        let files = list.error == nil ? list.totalFiles : 0
-        if reviewCounts.count >= Self.maxReviewCounts { reviewCounts = [:] }
-        reviewCounts[session.id] = (session.lastActivity, files)
-        return files
-    }
-
     /// The derived board for a run's tools: a project's goals, or (nil) every goal. None
     /// (logged) when it cannot be read.
     func boardGoals(projectPath: String?) async -> [GoalWithSteps] {
         do {
-            return try await derivedBoard().filter { projectPath == nil || $0.goal.projectPath == projectPath }
+            return try await derivedBoard { projectPath == nil || $0.projectPath == projectPath }
         } catch {
             log("supervisor: a tool cannot read the board: \(error)")
             return []
         }
     }
 
-    /// Sends the goal to the board's clients, and turns its open plan drafts stale.
+    /// The board, sent through the client's own channel: its `boardState` and the goals that
+    /// did not fit it are sent before any `goalUpdated` the client can get, because it is
+    /// subscribed with no wait between the last read, the subscription and the sends.
+    private func openBoard(_ client: ClientOutbox) async -> [ServerMessage] {
+        do {
+            let review = await reviewState(for: try boardStore.board())
+            let board = try derive(try boardStore.board(), review: review)
+            subscribers[Self.boardKey, default: [:]][client.id] = client
+            for message in BoardWire.messages(board) where !client.send(message) {
+                subscribers[Self.boardKey]?[client.id] = nil
+                break
+            }
+            return []
+        } catch {
+            log("supervisor: cannot read the board: \(error)")
+            return [.error(HostErrorText.storeFailure)]
+        }
+    }
+
+    /// Sends the goal to the board's clients, and turns its open plan drafts made against
+    /// another revision stale. Only this goal is derived, and nothing waits between its last
+    /// read and the staling and the push, so pushes go out in the order of the changes.
     func goalChanged(_ id: UUID) async {
         do {
-            guard let plan = try await derivedBoard().first(where: { $0.goal.id == id }) else { return }
+            let review = await reviewState(for: try boardStore.board().filter { $0.goal.id == id })
+            guard let plan = try derive(try boardStore.board().filter { $0.goal.id == id }, review: review).first else { return }
             staleOpenPlans(goal: id, revision: plan.goal.revision)
             broadcast(.goalUpdated(plan), to: Self.boardKey)
         } catch {

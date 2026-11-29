@@ -537,8 +537,15 @@ extension ServerMessage {
             let grant = try await r.propose(.giveGrant(draft))
             #expect(await r.act(grant.id) == [.error(SupervisorService.grantsUnavailable)])
             // A record of an action that is never carried out by id (stored by hand).
-            let reply = SupervisorProposal(id: UUID(), messageId: UUID(), action: .replyToSession(sessionId: "s", text: "hi"), state: .open)
+            let message = ThreadMessage(id: UUID(), projectPath: r.path, role: .supervisor, body: "x", at: r.clock.now, ideaId: nil)
+            try SupervisorStore(store: r.store).insert(message, runId: nil)
+            let reply = SupervisorProposal(id: UUID(), messageId: message.id, action: .replyToSession(sessionId: "s", text: "hi"), state: .open)
             try r.proposals.insert(reply, thread: r.path, at: r.clock.now)
+            // A record whose message the thread no longer holds is stale.
+            let orphan = SupervisorProposal(id: UUID(), messageId: UUID(), action: .saveNote(projectPath: r.path, text: "x"), state: .open)
+            try r.proposals.insert(orphan, thread: r.path, at: r.clock.now)
+            #expect(await r.act(orphan.id) == [.error(SupervisorService.proposalStale)])
+            #expect(try r.proposals.record(orphan.id)?.proposal.state == .stale)
             #expect(await r.act(reply.id) == [.error(SupervisorService.unknownProposal)])
             try r.store.rawDatabase.execute(
                 "CREATE TRIGGER proposals_broken BEFORE UPDATE ON supervisor_proposals BEGIN SELECT RAISE(ABORT, 'broken'); END")
@@ -603,32 +610,89 @@ extension ServerMessage {
                 ChangeList(sessionId: id, base: .sessionStart, baseCommit: "abc1234", files: [], totalFiles: files, error: error)
             }
             r.changes.withLock { $0 = ["s-files": list("s-files", 2, nil), "s-none": list("s-none", 0, nil)] }
-            var steps = try await r.service.derivedBoard()[0].steps
-            // Changes nobody reviewed, or a list the host cannot give: the step needs the user.
-            #expect(steps.map(\.derived) == [.needsYou, .finished, .needsYou, .running])
+            let board = OutboxRecorder()
+            defer { board.stop() }
+            #expect(await r.service.handle(.openBoard, client: board.outbox) == [])
+            // Not counted yet: every finished step needs the user; git runs in the background.
+            #expect(await board.waitFor { $0.first.map { if case .boardState(let goals) = $0 { goals.first?.steps.map(\.derived) == [.needsYou, .needsYou, .needsYou, .running] } else { false } } ?? false })
+            await r.service.waitForReviewCounts()
+            // Only the session with nothing to review changed: its goal is pushed with the step finished.
+            #expect(await board.waitFor { $0.compactMap(\.goalValue).last?.steps.map(\.derived) == [.needsYou, .finished, .needsYou, .running] })
             #expect(r.changeReads.withLock { $0 } == 3)
             // Counted once per session and activity: no second git read.
-            _ = try await r.service.derivedBoard()
-            #expect(r.changeReads.withLock { $0 } == 4)
-            // The review opened after the session's last activity: reviewed.
+            _ = await r.service.boardGoals(projectPath: r.path)
+            await r.service.waitForReviewCounts()
+            #expect(r.changeReads.withLock { $0 } == 3)
+            // The review opened after the session's last activity: reviewed. A list with an error
+            // (not a git repository) has nothing to review; one the host does not give counts one.
             r.reviewOpened.withLock { $0 = ["s-files": at.addingTimeInterval(1), "s-gone": at.addingTimeInterval(-1)] }
-            // A folder without a change list (not a git repository) has nothing to review.
+            #expect(await r.service.boardGoals(projectPath: r.path)[0].steps.map(\.derived) == [.finished, .finished, .needsYou, .running])
+            // A session that worked again is counted again.
+            try r.store.upsert(SessionInfo(id: "s-gone", name: "s-gone", projectPath: r.path, status: .done,
+                                           lastActivity: at.addingTimeInterval(5), task: nil))
             r.changes.withLock { $0["s-gone"] = list("s-gone", 0, "not a git repository") }
-            steps = try await r.service.derivedBoard()[0].steps
-            #expect(steps.map(\.derived) == [.finished, .finished, .finished, .running])
-            // The kept counts are bounded.
-            for index in 0..<SupervisorService.maxReviewCounts + 1 {
-                let id = "s-\(index)"
-                r.changes.withLock { $0[id] = list(id, 1, nil) }
-                _ = await r.service.unreviewedFiles(SessionInfo(id: id, name: id, projectPath: r.path, status: .errored,
-                                                              lastActivity: at, task: nil))
-            }
-            #expect(await r.service.reviewCounts.count <= SupervisorService.maxReviewCounts)
+            _ = await r.service.boardGoals(projectPath: r.path)
+            await r.service.waitForReviewCounts()
+            #expect(await r.service.boardGoals(projectPath: r.path)[0].steps[2].derived == .finished)
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aHeldGitCountNeitherReordersPushesNorStalesWrongly() async throws {
+        try await withProposalRig { r in
+            let plan = try r.goal(steps: 2)
+            try r.board.link(step: plan.steps[0].id, sessionId: "s-1")
+            try r.store.upsert(SessionInfo(id: "s-1", name: "s", projectPath: r.path, status: .done, lastActivity: r.clock.now, task: nil))
+            let held = SupervisorLogs.Box<Bool>(true)
+            var app = SupervisorAppAccess()
+            app.changes = { id, _ in
+                while held.withLock({ $0 }) { await Task.yield() }
+                return ChangeList(sessionId: id, base: .sessionStart, baseCommit: "a", files: [], totalFiles: 0, error: nil)
+            }
+            let service = SupervisorService(
+                store: r.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { [r.project.info] },
+                timeline: { _ in [] }, app: app, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { r.clock.now },
+                calendar: TestCalendar.utc, log: { _ in })
+            let board = OutboxRecorder()
+            defer { board.stop() }
+            _ = await service.handle(.openBoard, client: board.outbox)
+            // Two edits while the count is held: pushed in order, each at once.
+            #expect(await service.handle(.setStep(id: plan.steps[1].id, status: .done), client: nil) == [])
+            #expect(await service.handle(.setStep(id: plan.steps[1].id, status: .skipped), client: nil) == [])
+            let current = try #require(try r.board.board().first)
+            let message = ThreadMessage(id: UUID(), projectPath: r.path, role: .supervisor, body: "x", at: r.clock.now, ideaId: nil,
+                                        action: .savePlan(PlanDraft(goalId: plan.goal.id, goalTitle: "Ship", projectPath: r.path,
+                                                                    steps: [DraftStep(title: "One", workflow: .plan)],
+                                                                    baseRevision: current.goal.revision)))
+            try SupervisorStore(store: r.store).insert(message, runId: nil)
+            await service.recordProposal(of: message, thread: r.path)
+            held.withLock { $0 = false }
+            await service.waitForReviewCounts()
+            let pushed = board.messages.compactMap(\.goalValue)
+            #expect(pushed.map(\.goal.revision) == pushed.map(\.goal.revision).sorted())
+            #expect(pushed.last?.goal.revision == current.goal.revision)
+            #expect(pushed.last?.steps[0].derived == .finished)
+            // The draft made against the current revision is still open.
+            #expect(try r.proposals.latest(thread: r.path, limit: 1).first?.proposal.state == .open)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func reviewCountsDropTheLeastRecentlyUsedOne() {
+        var counts = ReviewCounts()
+        let at = Date(timeIntervalSince1970: 0)
+        for index in 0..<ReviewCounts.capacity { counts.set("s-\(index)", at: at, files: index) }
+        #expect(counts.files(of: "s-0", at: at) == 0)
+        #expect(counts.files(of: "s-0", at: at.addingTimeInterval(1)) == nil)
+        counts.set("s-new", at: at, files: 9)
+        #expect(counts.count == ReviewCounts.capacity)
+        #expect(counts.contains("s-0") && !counts.contains("s-1") && counts.contains("s-new"))
+        counts.set("s-new", at: at, files: 3)
+        #expect(counts.count == ReviewCounts.capacity && counts.files(of: "s-new", at: at) == 3)
+    }
+
     /// An engine whose supervisor holds a brief for one step of this project.
-    static func engineWithBrief(_ harness: EngineHarness) async throws -> (HostEngine, SupervisorService, StartOrigin) {
+    static func engineWithBrief(
+        _ harness: EngineHarness, drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers
+    ) async throws -> (HostEngine, SupervisorService, StartOrigin) {
         let project = ProjectInfo(name: "demo", path: harness.projectPath)
         let supervisor = SupervisorService(
             store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
@@ -640,7 +704,7 @@ extension ServerMessage {
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
             clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(),
             git: .none(hostRoot: harness.paths.root), review: .none,
-            runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
+            runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers).0,
             agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)
         let plan = try BoardStore(store: harness.store).save(
             PlanDraft(goalId: nil, goalTitle: "Ship", projectPath: harness.projectPath,
@@ -688,5 +752,21 @@ extension ServerMessage {
         #expect(try harness.store.sessions().isEmpty)
         #expect(await engine.handle(start) == [])
         #expect(try harness.store.sessions().count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStartThatFailsAfterItsAgentKeepsItsClaimAndStalesTheProposal() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        // No driver: the agent cannot be made once its launch began.
+        let (engine, supervisor, origin) = try await Self.engineWithBrief(harness, drivers: [:])
+        let start = ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin)
+        #expect(await engine.handle(start).first?.errorText?.hasPrefix(HostEngine.startFailed) == true)
+        let proposals = ProposalStore(store: harness.store)
+        #expect(try proposals.starts(try #require(origin.proposalId)) == [0])
+        #expect(try proposals.record(try #require(origin.proposalId))?.proposal.state == .stale)
+        #expect(await supervisor.startRefusal(origin, projectPath: harness.projectPath) == SupervisorService.proposalStale)
+        // An unknown or a v1 origin changes nothing.
+        await supervisor.abandonStart(StartOrigin(proposal: UUID()))
+        await supervisor.abandonStart(StartOrigin(messageId: UUID(), ideaId: nil))
     }
 }

@@ -164,7 +164,7 @@ extension SupervisorService {
     /// The subscribers' key of the whole feed (`openSuggestions`): no project path holds NUL.
     static let suggestionsKey = "\u{0}suggestions"
     /// Keys of `subscribers` that are not projects.
-    static let feedKeys: Set<String> = [globalKey, suggestionsKey]
+    static let feedKeys: Set<String> = [globalKey, suggestionsKey, boardKey]
     static let snoozeRefusal = "snooze is 1 day or 1 week"
     static let unknownSuggestion = "unknown suggestion"
     /// A longer id names no suggestion: an id is a kind and a subject of at most 256 bytes.

@@ -40,7 +40,9 @@ extension ServerMessage {
             try h.store.upsert(SessionInfo(id: "s-1", name: "w", projectPath: h.path, status: .working, lastActivity: h.clock.now, task: nil))
             let (recorder, replies) = await h.openBoard()
             defer { recorder.stop() }
-            guard case .boardState(let goals)? = replies.first, replies.count == 1 else { Issue.record("\(replies)"); return }
+            #expect(replies.isEmpty)
+            #expect(await recorder.waitFor { !$0.isEmpty })
+            guard case .boardState(let goals)? = recorder.messages.first else { Issue.record("\(recorder.messages)"); return }
             #expect(goals.map(\.goal.id) == [plan.goal.id])
             #expect(goals[0].steps.map(\.derived) == [.running, nil])
             #expect(await h.service.boardGoals(projectPath: h.path).map(\.goal.id) == [plan.goal.id])
@@ -150,6 +152,39 @@ extension ServerMessage {
             await h.service.waitForRuns()
             #expect(h.http.requests.count == 2)
             #expect(h.http.requests.last?.text.contains("Readable goal") == true)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBoardOnlyClientGetsNoProjectStateOrBudget() async throws {
+        try await withService { h in
+            let (board, _) = await h.openBoard()
+            defer { board.stop() }
+            await h.service.pushChangedFeeds()
+            try h.prefill(5)
+            await h.service.broadcastBudget()
+            let plan = try h.goal()
+            #expect(await h.service.handle(.followGoal(id: plan.goal.id, on: true), client: nil) == [])
+            #expect(await board.waitFor { $0.contains { $0.goalValue != nil } })
+            #expect(!board.messages.contains { $0.projectStateValue != nil || $0.budgetValue != nil })
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingOrReopeningAGoalRaisesItsRevision() async throws {
+        try await withService { h in
+            let plan = try h.goal()
+            try h.board.setGoal(plan.goal.id, status: .done, follows: nil)
+            #expect(try h.board.board()[0].goal.revision == plan.goal.revision + 1)
+            try h.board.setGoal(plan.goal.id, status: .done, follows: true)
+            #expect(try h.board.board()[0].goal.revision == plan.goal.revision + 1)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBoardClientWhoseChannelIsFullIsDropped() async throws {
+        try await withService { h in
+            _ = try h.goal()
+            let full = ClientOutbox(buffer: 0)
+            #expect(await h.service.handle(.openBoard, client: full) == [])
+            #expect(await h.service.subscribers[SupervisorService.boardKey]?[full.id] == nil)
         }
     }
 }

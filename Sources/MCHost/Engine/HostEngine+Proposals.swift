@@ -16,6 +16,12 @@ extension HostEngine {
         await supervisor.releaseStart(origin)
     }
 
+    /// The start from `origin` failed after its agent may have started: its claim stays.
+    func abandonProposalStart(_ origin: StartOrigin?) async {
+        guard let origin, let supervisor else { return }
+        await supervisor.abandonStart(origin)
+    }
+
     func recordProposalStart(_ origin: StartOrigin?, sessionId: String, projectPath: String) async {
         guard let origin, let supervisor else { return }
         await supervisor.recordStart(origin, sessionId: sessionId, projectPath: projectPath)

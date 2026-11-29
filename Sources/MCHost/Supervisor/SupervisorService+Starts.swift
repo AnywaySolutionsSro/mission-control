@@ -18,6 +18,13 @@ extension SupervisorService {
         return claimBriefStart(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath)
     }
 
+    /// The start failed after its agent may have started: a brief's claim stays and its
+    /// proposal turns stale.
+    public func abandonStart(_ origin: StartOrigin) {
+        guard let proposal = origin.proposalId else { return }
+        abandonBriefStart(proposal)
+    }
+
     /// The start failed before any agent started: a brief's claim is given back.
     public func releaseStart(_ origin: StartOrigin) {
         guard let proposal = origin.proposalId else { return }

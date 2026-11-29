@@ -56,8 +56,10 @@ public actor SupervisorService {
     var busy: Set<String> = []
     var runs: [UUID: Task<Void, Never>] = [:]
     var lastBudget: SupervisorBudget?
-    /// `unreviewedFiles` per session, with the last activity they were counted at.
-    var reviewCounts: [String: (at: Date, files: Int)] = [:]
+    /// What each finished session left to review, as last counted (`SupervisorService+Review`).
+    var reviewCounts = ReviewCounts()
+    /// The review counts in flight, per session.
+    var reviewTasks: [String: Task<Void, Never>] = [:]
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
@@ -394,7 +396,8 @@ public actor SupervisorService {
         guard budget != lastBudget else { return }
         lastBudget = budget
         var sent: Set<UUID> = []
-        for (path, clients) in subscribers {
+        // A client that opened only the board is not shown the budget.
+        for (path, clients) in subscribers where path != Self.boardKey {
             for (id, client) in clients where !sent.contains(id) {
                 sent.insert(id)
                 if !client.send(.supervisorBudget(budget)) { subscribers[path]?[id] = nil }

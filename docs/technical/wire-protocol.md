@@ -335,7 +335,7 @@ Sent only to a host that announces `HostFeature.supervisorAssistant`; a host wit
 
 | Client message | Answer |
 |---|---|
-| `openBoard`, `closeBoard` | Subscribes to or leaves the board. `openBoard` is answered with `boardState`, then a `goalUpdated` for each goal that did not fit it |
+| `openBoard`, `closeBoard` | Subscribes to or leaves the board. The answer is empty; the client's channel then gets `boardState`, then a `goalUpdated` for each goal that did not fit it |
 | `saveGoal(Goal)` | A new goal with no steps, or a new title, status or Follow for an existing one. Nothing on success |
 | `setStep(id:status:)` | The user's mark (`ManualStatus`) on a step |
 | `removeGoal(id:)` | Removes a goal and its plan; board clients get `goalRemoved` |
@@ -348,7 +348,7 @@ Errors are plain text: "unknown proposal", "that proposal was already carried ou
 
 | Server message | When |
 |---|---|
-| `boardState([GoalWithSteps])` | The answer to `openBoard`: open goals first, each step with its host-derived status. One line of at most `BoardWire.maxStateBytes` (64 KiB): the goals that do not fit, from the first one that does not, follow as `goalUpdated` (`BoardWire.messages`) |
+| `boardState([GoalWithSteps])` | After `openBoard`, before any `goalUpdated` to that client: open goals first, each step with its host-derived status. One line of at most `BoardWire.maxStateBytes` (64 KiB): the goals that do not fit, from the first one that does not, follow as `goalUpdated` (`BoardWire.messages`) |
 | `goalUpdated(GoalWithSteps)`, `goalRemoved(UUID)` | To every board client after each change |
 | `proposalUpdated(SupervisorProposal)` | To the thread's clients after the message that proposes it, after `projectState` or `supervisorThread` for the shown messages that have a record, and whenever its state changes |
 | `globalNotes([SupervisorNote])` | To the panel's clients: on `openSupervisor` when there are global notes, and after each change of them |

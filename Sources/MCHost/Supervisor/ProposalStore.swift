@@ -24,6 +24,7 @@ struct ProposalStore: Sendable {
         """,
         "CREATE INDEX IF NOT EXISTS supervisor_proposals_thread ON supervisor_proposals (project_path, created_at)",
         "CREATE INDEX IF NOT EXISTS supervisor_proposals_state ON supervisor_proposals (state)",
+        "CREATE INDEX IF NOT EXISTS supervisor_proposals_message ON supervisor_proposals (message_id)",
         """
         CREATE TABLE IF NOT EXISTS supervisor_brief_starts (
             proposal_id TEXT NOT NULL,
@@ -75,6 +76,15 @@ struct ProposalStore: Sendable {
     /// The newest records of a thread (at most `limit`, up to `maxRead`), oldest first.
     func latest(thread: String, limit: Int) throws -> [Record] {
         try read("project_path = ?", [.text(thread)], limit: limit).reversed()
+    }
+
+    /// The records of these messages (at most `maxRead` messages are looked up), newest first.
+    /// Only the rows asked for are read and decoded.
+    func records(messages: [UUID]) throws -> [Record] {
+        let ids = Array(messages.prefix(Self.maxRead))
+        guard !ids.isEmpty else { return [] }
+        return try read(
+            "message_id IN (\(BoardStore.placeholders(ids.count)))", ids.map { .text($0.uuidString) }, limit: Self.maxRead)
     }
 
     /// The open records of every thread, newest first (at most `maxRead`).

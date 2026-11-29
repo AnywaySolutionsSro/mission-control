@@ -70,7 +70,11 @@ extension HostEngine {
             try await begin(session, request, prompt: prompt, choice: choice, projectName: project.name, agentStarting: &agentStarting)
             return []
         } catch {
-            if !agentStarting { await releaseProposalStart(request.origin) }
+            if agentStarting {
+                await abandonProposalStart(request.origin)
+            } else {
+                await releaseProposalStart(request.origin)
+            }
             await rollBack(session)
             log("host: starting session \(id) failed: \(Self.startFailureCode(error))")
             return [.error(Self.startFailed + Self.startFailureDetail(error))]

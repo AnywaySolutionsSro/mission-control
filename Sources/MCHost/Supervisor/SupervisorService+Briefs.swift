@@ -20,15 +20,21 @@ extension SupervisorService {
     /// The drafts for the chosen rows (nil: every row) that have not started a session, after
     /// checking each brief again. One that no longer holds turns the proposal stale; one whose
     /// agent's catalog the host does not hold now is only refused.
-    func draftBriefs(_ briefs: [SessionBrief], selection: [Int]?, _ record: ProposalStore.Record) async -> [ServerMessage] {
+    func draftBriefs(_ briefs: [SessionBrief], selection: [Int]?, _ asked: ProposalStore.Record) async -> [ServerMessage] {
         let chosen = selection ?? Array(briefs.indices)
         guard !chosen.isEmpty, chosen.count <= briefs.count, Set(chosen).count == chosen.count,
               chosen.allSatisfy(briefs.indices.contains)
         else {
             return [.error(Self.badSelection)]
         }
-        guard await project(record.thread) != nil else { return [.error(HostErrorText.unknownProject)] }
+        guard await project(asked.thread) != nil else { return [.error(HostErrorText.unknownProject)] }
         let catalogs = await agentCatalogs()
+        // Read again after the waits: another act may have settled it meanwhile.
+        let record: ProposalStore.Record
+        switch openRecord(asked.proposal.id) {
+        case .failure(let refusal): return [.error(refusal.reason)]
+        case .success(let found): record = found
+        }
         do {
             let started = try proposals.starts(record.proposal.id)
             let rows = chosen.filter { !started.contains($0) }
@@ -83,6 +89,18 @@ extension SupervisorService {
         } catch {
             log("supervisor: reading a brief's proposal failed: \(error)")
             return HostErrorText.storeFailure
+        }
+    }
+
+    /// The start's launch failed after its agent may have started: the claim stays (the brief
+    /// counts as started), and the record turns stale, so the user asks again for a new brief.
+    func abandonBriefStart(_ id: UUID) {
+        do {
+            guard let record = try proposals.record(id) else { return }
+            log("supervisor: a brief's session failed after its agent may have started; its proposal is now stale")
+            settle(record, to: .stale)
+        } catch {
+            log("supervisor: cannot read a failed brief's proposal: \(error)")
         }
     }
 
