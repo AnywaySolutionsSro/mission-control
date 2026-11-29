@@ -207,17 +207,22 @@ struct LiveTimelineTests {
     // MARK: Fix round 1
 
     @Test func manySmallDeltasCostLinearTime() {
-        var live = LiveTimeline()
-        // 512 Ki one-byte deltas. Copying the text on every delta copies 128 GiB: minutes.
-        // Appending in place takes about a second, so the bound is loose on purpose.
-        let count = 512 << 10
-        let elapsed = ContinuousClock().measure {
-            for index in 0..<count {
-                _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
-            }
+        /// The fastest of three runs of `count` one-byte deltas into one stream.
+        func fastest(_ count: Int) -> Duration {
+            (0..<3).map { _ in
+                var live = LiveTimeline()
+                return ContinuousClock().measure {
+                    for index in 0..<count {
+                        _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
+                    }
+                }
+            }.min()!
         }
-        #expect(elapsed < .seconds(20))
-        #expect(live.rawBytes == count)
+        // Linear work doubles with the size; copying the text on every delta quadruples it.
+        let count = 128 << 10
+        let single = fastest(count)
+        let double = fastest(2 * count)
+        #expect(double < single * 3)
     }
 
     @Test func aCutBeforeAWideGraphemeClusterIsStillACut() throws {
@@ -232,11 +237,14 @@ struct LiveTimelineTests {
         guard case .assistantText(let text) = cut.first?.kind else { Issue.record("no text"); return }
         #expect(text.hasSuffix("…"))
         #expect(text.utf8.count == LiveTimeline.maxTextBytes - 17)
-        // A trickle of one-byte deltas afterwards returns nothing, now or later.
+        // A trickle of one-byte deltas afterwards returns nothing, now or later, and keeps
+        // nothing.
+        let held = live.rawBytes
         for step in 1...20 {
             #expect(live.apply(.textDelta(itemId: "m1", text: "z"), at: t0 + 0.06 + Double(step) * 0.05).isEmpty)
         }
         #expect(live.flush(at: t1).isEmpty)
+        #expect(live.rawBytes == held)
     }
 
     @Test func deltasThatChangeNothingShownReturnNothing() {

@@ -179,8 +179,9 @@ struct StreamState {
     private(set) var rawBytes = 0
     /// It takes no more text: the raw bound was reached, or the shown text was cut.
     private(set) var cut = false
-    /// The hash of the text last returned: an unchanged text is not returned again.
-    private var shownHash: Int?
+    /// The hash and byte count of the text last returned: an unchanged text is not
+    /// returned again.
+    private var shown: (hash: Int, bytes: Int)?
     private(set) var pushedAt: Date
     /// Grown since it was last returned.
     private(set) var dirty = false
@@ -224,9 +225,10 @@ struct StreamState {
     private mutating func render(_ id: String) -> (item: TimelineItem, changed: Bool) {
         let shown = LiveTimeline.shown(cut ? raw + "…" : raw)
         if shown.truncated { cut = true }
-        let hash = shown.text.hashValue
-        defer { shownHash = hash }
-        return (TimelineItem(id: id, at: at, kind: .assistantText(text: shown.text)), hash != shownHash)
+        let mark = (hash: shown.text.hashValue, bytes: shown.text.utf8.count)
+        let changed = self.shown.map { $0.hash != mark.hash || $0.bytes != mark.bytes } ?? true
+        self.shown = mark
+        return (TimelineItem(id: id, at: at, kind: .assistantText(text: shown.text)), changed)
     }
 
     /// Keeps what fits under `maxRawBytes` (whole scalars); past it the stream is cut.
