@@ -12,7 +12,7 @@ import MCProtocol
 /// 5. `thread/start` or `thread/resume`, with the policy of the mode and of that trust. Its
 ///    reply is checked, and `ready` emitted, when the line is read (`threadLoaded`);
 /// 6. the optional reads: `account/rateLimits/read`, `model/list`,
-///    `collaborationMode/list`, `skills/list`.
+///    `collaborationMode/list`, `skills/list`, from which `CodexCatalog` builds the catalog.
 ///
 /// Steps 1 to 5 must succeed. A read of step 6 that is refused or times out leaves its part
 /// of the catalog empty, and the session starts all the same.
@@ -23,8 +23,6 @@ extension CodexSession {
     static let untrustedFolderWarning = "codex-folder-untrusted"
     static let unknownVersion = "unknown"
     static let readOnlySandbox = "readOnly"
-    static let maxSkillFolders = 16
-    static let maxEfforts = 16
 
     func handshake() async throws(AgentFailure) {
         try await greet()
@@ -38,9 +36,14 @@ extension CodexSession {
         try requireStarting()
         phase = .running
         let limits = reads[0].map { mapper.limitsReported($0["rateLimits"], at: clock()) } ?? []
-        let catalog = Self.catalog(sessionId: spec.sessionId, models: reads[1], modes: reads[2], skills: reads[3], trusted: trusted)
+        skills = Self.table(of: CodexCatalog.skills(reads[3] ?? .null))
+        let catalog = CodexCatalog.make(
+            sessionId: spec.sessionId, models: reads[1] ?? .null, modes: reads[2] ?? .null, skills: reads[3] ?? .null,
+            mcp: mapper.servers, folderTrusted: trusted)
+        self.catalog = catalog
         publish([.catalog(catalog)] + limits + warnings())
         note("ready: \(trusted ? "trusted" : "untrusted") folder")
+        followWhatChanged()
     }
 
     /// What the session does differently from what its spec asked, as warning codes.
@@ -109,12 +112,17 @@ extension CodexSession {
     /// Loads the thread with the policy of the mode and the folder's trust. Its reply is
     /// judged by `threadLoaded` when the line is read; what that found is thrown here.
     private func openThread() async throws(AgentFailure) {
-        let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
-        let params = CodexThreadParams(
-            cwd: cwd, sandbox: policy.threadSandbox, approvalPolicy: policy.approval, model: model, effort: effort,
-            hooksEnabled: hooksEnabled)
+        let params = threadParams
         _ = try await request(resumedThread.map { .threadResume(id: $0, params) } ?? .threadStart(params))
         if let threadFailure { throw threadFailure }
+    }
+
+    /// What a thread is loaded with now: the policy of the mode and of the folder's trust.
+    var threadParams: CodexThreadParams {
+        let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
+        return CodexThreadParams(
+            cwd: cwd, sandbox: policy.threadSandbox, approvalPolicy: policy.approval, model: model, effort: effort,
+            hooksEnabled: hooksEnabled)
     }
 
     /// The reply to `thread/start` or `thread/resume`, read in line order: `ready` and
@@ -133,6 +141,7 @@ extension CodexSession {
         thread = loaded
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")
+        instructionSources = CodexReplies.paths(opened["instructionSources"])
         publish(ready)
     }
 
@@ -161,46 +170,8 @@ extension CodexSession {
         guard phase == .starting else { throw .notRunning }
     }
 
-    // MARK: Catalog
-
-    /// What the session offers, from the three lists as app-server sent them: cleaned,
-    /// bounded, and without anything that would have to be changed to be shown or sent.
-    /// - Models: visible ones with a plain id, each once.
-    /// - Modes: writable modes and bypass only in a trusted folder; plan only when Codex lists it.
-    /// - Commands: the enabled skills, by name.
-    static func catalog(sessionId: String, models: JSONValue?, modes: JSONValue?, skills: JSONValue?, trusted: Bool) -> SessionCatalog {
-        var modelIds: Set<String> = []
-        let options = (WireField.array(models, "data") ?? []).compactMap { entry -> AgentModelOption? in
-            guard WireField.bool(entry, "hidden") != true, let id = option(entry, "id"), modelIds.insert(id).inserted else { return nil }
-            let label = CodexShown.line(WireField.string(entry, "displayName") ?? "", maxLength: CodexShown.nameLength)
-            let efforts = (WireField.array(entry, "supportedReasoningEfforts") ?? []).prefix(maxEfforts)
-                .compactMap { option($0, "reasoningEffort") }
-            return AgentModelOption(
-                id: id, label: label.isEmpty ? id : label, efforts: efforts, defaultEffort: option(entry, "defaultReasoningEffort"))
-        }
-        let offersPlan = (WireField.array(modes, "data") ?? []).contains { WireField.string($0, "mode") == CodexCollaboration.plan.mode }
-        let offered: [PermissionMode] = (trusted ? [.rules, .acceptEdits] : [.rules]) + (offersPlan ? [.plan] : []) + (trusted ? [.bypass] : [])
-        var names: Set<String> = []
-        let listed = (WireField.array(skills, "data") ?? []).prefix(maxSkillFolders).flatMap { WireField.array($0, "skills") ?? [] }
-        let commands = listed.prefix(WireField.maxListCount).compactMap { skill -> AgentCommandInfo? in
-            guard WireField.bool(skill, "enabled") != false, let name = WireField.string(skill, "name"), isName(name),
-                  names.insert(name).inserted
-            else { return nil }
-            let summary = WireField.string(skill, "shortDescription") ?? WireField.string(skill, "description") ?? ""
-            return AgentCommandInfo(
-                name: name, summary: CodexShown.line(summary), argumentHint: nil, aliases: [], source: .skill, route: .passthrough,
-                changesUserConfig: false)
-        }
-        return SessionCatalog(sessionId: sessionId, commands: commands, agents: [], models: options, modes: offered, mcp: [])
-    }
-
     /// A model or effort name that is safe to send back as an option, else `nil`.
     private static func option(_ value: JSONValue, _ key: String) -> String? {
         WireField.string(value, key).flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
-    }
-
-    /// A name shown and sent exactly as it came: not empty, one word, nothing hidden.
-    private static func isName(_ name: String) -> Bool {
-        CodexShown.isClean(name, maxLength: CodexShown.nameLength) && !name.contains(where: \.isWhitespace)
     }
 }

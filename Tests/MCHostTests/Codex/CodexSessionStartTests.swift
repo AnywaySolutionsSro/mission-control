@@ -63,9 +63,10 @@ import Testing
             AgentModelOption(id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: ["medium"], defaultEffort: "medium"),
         ])
         #expect(catalog.modes == [.rules, .acceptEdits, .plan, .bypass])
-        #expect(catalog.commands.map(\.name) == ["example-skill"])
-        #expect(catalog.commands.first?.source == .skill)
-        #expect(catalog.commands.first?.summary == "An example skill")
+        let skills = catalog.commands.filter { $0.source == .skill }
+        #expect(skills.map(\.name) == ["example-skill"])
+        #expect(skills.first?.summary == "An example skill")
+        #expect(catalog.commands.filter { $0.source == .builtin } == CodexParity.commands)
         #expect(limits.windows.map(\.usedPercent) == [12, 40])
         #expect(limits.rejected == false)
         // Nothing of the account but its kind leaves the session.
@@ -465,70 +466,6 @@ import Testing
         #expect(harness.written.last?["params"]?["collaborationMode"]?["settings"] == ["model": "gpt-6.2-astra"])
     }
 
-    // MARK: The catalog
-
-    @Test func theCatalogKeepsOnlyWhatCanBeShownAndSentAsItCame() {
-        let models: JSONValue = ["data": [
-            ["id": "gpt-6.2-astra", "displayName": "GPT \u{1B}[31mAstra\u{202E}", "supportedReasoningEfforts": [
-                ["reasoningEffort": "low"], ["reasoningEffort": "x; rm"], ["description": "no name"], "high", ["reasoningEffort": "high"],
-            ], "defaultReasoningEffort": "-bad"],
-            ["id": "gpt-6.2-astra", "displayName": "A second one under the same id"],
-            ["id": "bare"], ["id": "blank", "displayName": "\u{202E}"],
-            ["id": "rm -rf /", "displayName": "Unsafe id"], ["id": ""], ["id": 7], ["displayName": "No id"], "text", .null,
-            ["id": "hidden-one", "hidden": true],
-        ]]
-        let skills: JSONValue = ["data": [
-            ["cwd": "/ws", "skills": [
-                ["name": "review", "description": "Long form", "shortDescription": "Short\u{1B}[0m form"],
-                ["name": "review", "description": "Again"], ["name": "plain"], ["name": "off", "enabled": false],
-                ["name": "two words"], ["name": "rtl\u{202E}"], ["name": ""], ["name": 3], ["description": "nameless"],
-                ["name": .string(String(repeating: "n", count: 200))], ["name": "🙂"],
-            ]],
-            ["cwd": "/other"], "text",
-        ]]
-        let modes: JSONValue = ["data": [["name": "Default", "mode": "default"], ["name": "Plan", "mode": "plan"], ["mode": 3], "x"]]
-        let catalog = CodexSession.catalog(sessionId: "s1", models: models, modes: modes, skills: skills, trusted: true)
-        #expect(catalog.models == [
-            AgentModelOption(id: "gpt-6.2-astra", label: "GPT Astra", efforts: ["low", "high"], defaultEffort: nil),
-            AgentModelOption(id: "bare", label: "bare", efforts: [], defaultEffort: nil),
-            AgentModelOption(id: "blank", label: "blank", efforts: [], defaultEffort: nil),
-        ])
-        #expect(catalog.commands.map(\.name) == ["review", "plain", "🙂"])
-        #expect(catalog.commands.map(\.summary) == ["Short form", "", ""])
-        #expect(catalog.commands.allSatisfy { $0.source == .skill && $0.route == .passthrough && !$0.changesUserConfig && $0.aliases.isEmpty })
-        #expect(catalog.modes == [.rules, .acceptEdits, .plan, .bypass])
-        #expect(catalog.agents.isEmpty); #expect(catalog.mcp.isEmpty)
-    }
-
-    @Test func theCatalogOffersWritableModesOnlyInATrustedFolderAndPlanOnlyWhenCodexListsIt() {
-        let plan: JSONValue = ["data": [["mode": "plan"]]]
-        let none: JSONValue = ["data": [["mode": "default"]]]
-        func modes(_ list: JSONValue?, trusted: Bool) -> [PermissionMode] {
-            CodexSession.catalog(sessionId: "s1", models: nil, modes: list, skills: nil, trusted: trusted).modes
-        }
-        #expect(modes(plan, trusted: true) == [.rules, .acceptEdits, .plan, .bypass])
-        #expect(modes(plan, trusted: false) == [.rules, .plan])
-        #expect(modes(none, trusted: true) == [.rules, .acceptEdits, .bypass])
-        #expect(modes(none, trusted: false) == [.rules])
-        for unreadable: JSONValue? in [nil, .null, [:], ["data": "plan"], ["data": [["mode": "Plan"]]]] {
-            #expect(modes(unreadable, trusted: false) == [.rules])
-        }
-    }
-
-    @Test func theCatalogIsBounded() {
-        let many = (0..<2_000).map { JSONValue.object(["id": .string("m\($0)"), "name": .string("s\($0)")]) }
-        let efforts = (0..<100).map { JSONValue.object(["reasoningEffort": .string("e\($0)")]) }
-        let folders = (0..<40).map { _ in JSONValue.object(["skills": .array(many)]) }
-        let catalog = CodexSession.catalog(
-            sessionId: "s1", models: ["data": .array(many + [["id": "big", "supportedReasoningEfforts": .array(efforts)]])], modes: nil,
-            skills: ["data": .array(folders)], trusted: false)
-        #expect(catalog.models.count == WireField.maxListCount)
-        #expect(catalog.commands.count == WireField.maxListCount)
-        let one = CodexSession.catalog(
-            sessionId: "s1", models: ["data": [["id": "big", "supportedReasoningEfforts": .array(efforts)]]], modes: nil, skills: nil, trusted: false)
-        #expect(one.models.first?.efforts.count == CodexSession.maxEfforts)
-    }
-
     @Test func aRefusedHandshakeRequestFailsTheStart() async {
         let (initialize, _) = await failure(keeping: 2, then: [CodexStep.error(-32_600, "Invalid request")])
         #expect(initialize == .refused("rpc error -32600"))
@@ -570,7 +507,10 @@ import Testing
         _ = await harness.session.stop()
         await harness.events.waitForEnd()
         let catalog = harness.events.all.compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }.first
-        #expect(catalog == SessionCatalog(sessionId: "s1", commands: [], agents: [], models: [], modes: [.rules], mcp: []))
+        // The catalog holds Octopod's own rows and the servers the start already named.
+        #expect(catalog?.commands == CodexParity.commands)
+        #expect(catalog?.models == []); #expect(catalog?.modes == [.rules]); #expect(catalog?.agents == [])
+        #expect(catalog?.mcp.allSatisfy { $0.state == .pending } == true)
         #expect(!harness.events.all.contains { if case .limits = $0 { true } else { false } })
     }
 

@@ -45,7 +45,8 @@ public actor CodexSession: AgentSession {
     static let lostExit = AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "")
     /// `account.type` and `authMode` of the ChatGPT subscription: the only account a session runs on.
     static let subscriptionAccount = "chatgpt"
-    static let turnStartMethod = "turn/start"
+    /// The requests that are answered with the turn they started.
+    static let turnStartMethods: Set = ["turn/start", "review/start"]
 
     public nonisolated let events: AsyncStream<AgentEvent>
 
@@ -98,8 +99,24 @@ public actor CodexSession: AgentSession {
     var resumedThread: String?
     var threadFailure: AgentFailure?
     var warnedAboutMentions = false
+    /// The enabled skills Codex listed, by name: what a typed `/name` or a skill mention is.
+    var skills: [String: CodexCatalog.Skill] = [:]
+    /// The catalog as last published.
+    var catalog: SessionCatalog?
+    /// The instruction files Codex loaded for the thread (AGENTS.md), as it named them.
+    var instructionSources: [String] = []
+    /// The turn each row belongs to: what a fork or a rewind "at this row" names to Codex.
+    var turnOf = CodexRecentTable<String>(limit: CodexEventMapper.maxTrackedItems)
+    /// Messages waiting in the thread's queue: the client's id → Codex's id for the entry.
+    var queued: [String: String] = [:]
+    var background: [BackgroundTaskInfo] = []
+    /// A command ran in the turn: it may have left a background terminal behind.
+    var turnRanCommand = false
+    /// The re-reads that run now, and those asked for again meanwhile (`follow`).
+    var following: Set<FollowUp> = []
+    var stale: Set<FollowUp> = []
     /// `stop()` began: the consumer no longer holds the reading back (`publish`).
-    private var isDraining = false
+    private(set) var isDraining = false
     /// One message or interrupt is sent at a time; the others wait here, in order.
     var sending = false
     var waitingSenders: [CheckedContinuation<Void, Never>] = []
@@ -223,6 +240,7 @@ public actor CodexSession: AgentSession {
         case .notification(let method, let params):
             guard admit(method, params) else { return }
             if method == Self.resolvedMethod { closedByCodex(params) }
+            if let reread = Self.followUps[method] { follow(reread) }
             mapped(message)
         case .request: mapped(message)
         }
@@ -240,11 +258,11 @@ public actor CodexSession: AgentSession {
         guard case .number(let number) = id, let method = correlator.resolve(number, reply) else {
             return count("unexpected-response")
         }
-        if method == Self.turnStartMethod { turnStartAnswered(reply) }
+        if Self.turnStartMethods.contains(method) { turnStartAnswered(reply) }
         if Self.threadLoadMethods.contains(method), case .result(let opened) = reply { threadLoaded(opened) }
     }
 
-    /// What a `turn/start` was answered with is noted here, in line order, and not when the
+    /// What a `turn/start` or `review/start` was answered with is noted here, in line order, and not when the
     /// caller wakes up: the lines after it are read first. Its turn is the one a message
     /// sent right after steers, unless that turn was already seen to start. A refused
     /// `turn/start` starts nothing, so a turn that follows it is not Octopod's.
@@ -322,7 +340,7 @@ public actor CodexSession: AgentSession {
     }
 
     /// Stops the session for good: `reason` is what every waiting and later call throws.
-    private func fail(_ reason: AgentFailure) {
+    func fail(_ reason: AgentFailure) {
         failure = reason
         note("stopped: \(Self.code(of: reason))")
         correlator.failAll(reason)
@@ -357,6 +375,8 @@ public actor CodexSession: AgentSession {
         switch event {
         case .approval(let request): shown[request.id.raw] = request
         case .approvalCancelled(let id): shown[id.raw] = nil
+        case .item(let item): noted(item)
+        case .inputState(let id, .delivered): queued[id.uuidString.lowercased()] = nil
         case .turnStarted(let id):
             lastStartedTurn = id
             startingTurnId = nil
@@ -366,6 +386,7 @@ public actor CodexSession: AgentSession {
             // The mapper cannot tell who started a turn; the session wrote the `turn/start` or did not.
             let ours = turnIsOurs
             turnIsOurs = false
+            turnFinished()
             return .turnEnded(TurnEnd(outcome: end.outcome, startedByAgent: !ours))
         default: break
         }

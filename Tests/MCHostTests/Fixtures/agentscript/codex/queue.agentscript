@@ -1,0 +1,11 @@
+{"comment":"A message queued for the next turn while one runs, after a start: thread/queue/add, list and delete. Hand-written from the 0.172.0 shapes. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"expect":{"method":"thread/queue/add","params":{"threadId":"${SESSION}","input":[{"type":"text","text":"later"}]}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"queuedSubmission":{"id":"queued-1","input":[{"type":"text","text":"later","text_elements":[]}],"clientUserMessageId":"${cid}","responsesapiClientMetadata":null}}}}
+{"send":{"method":"thread/queue/changed","params":{"threadId":"${SESSION}"}}}
+{"expect":{"method":"thread/queue/list","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[{"id":"queued-1","input":[{"type":"text","text":"later","text_elements":[]}],"clientUserMessageId":"${cid}","responsesapiClientMetadata":null}],"nextCursor":null}}}
+{"expect":{"method":"thread/queue/delete","params":{"threadId":"${SESSION}","queuedSubmissionId":"queued-1"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"deleted":true}}}

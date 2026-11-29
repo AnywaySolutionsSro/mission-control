@@ -61,7 +61,8 @@ struct CodexEventMapper: Sendable {
     private var limits: AgentLimits?
     /// The last window of each slot: `account/rateLimits/updated` may name only one.
     private var rateWindows: [String: JSONValue] = [:]
-    private var servers: [McpServerInfo] = []
+    /// The MCP servers as last published, for the catalog and `mcpList`.
+    private(set) var servers: [McpServerInfo] = []
     /// True while `history` runs: rows are returned even when unchanged, and nothing is said.
     var readingHistory = false
     var seen = CodexRecentTable<ItemMark>(limit: maxTrackedItems)
