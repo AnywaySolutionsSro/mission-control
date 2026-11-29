@@ -113,11 +113,16 @@ public final class AppModel {
 
     /// Conversations of recently watched sessions, at most `timelineCacheSize`.
     public internal(set) var timelines: [String: TimelineStore] = [:]
-    /// The session whose "Interrupt and open in a terminal?" waits for an answer (`AppModel+Handoff`).
-    public internal(set) var pendingTerminalOpen: String?
+    /// "Interrupt and open in a terminal?" waiting for its yes (`AppModel+Handoff`).
+    public internal(set) var terminalAsk: TerminalAsk?
+    /// Opens and returns sent and not yet seen in the session's drive, by session id.
+    public internal(set) var terminalFlights: [String: HandoffFlight] = [:]
+    /// The sessions in a terminal at the last host event: a session leaving it is noticed.
+    @ObservationIgnored var terminalSessions: Set<String> = []
     /// The open panel and each panel's last content (`AppModel+Handoff`).
     public internal(set) var panels = SessionPanels()
-    /// "Rewind files to here" while its dry run or its yes is awaited (`AppModel+Handoff`).
+    /// A rewind of files or of the conversation while its dry run or its yes is awaited
+    /// (`AppModel+Rewind`).
     public internal(set) var rewind: RewindRequest?
     /// The sessions list beside the open session: shown by default, hidden only by its
     /// button, and shown again whenever the user leaves the area (`selectionChanged`).
@@ -377,6 +382,7 @@ public final class AppModel {
             }
         case .error(let text):
             agents.requestFailed()
+            commandsFailed(text)
             revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
@@ -384,6 +390,7 @@ public final class AppModel {
             showToast(.error, CardText.plain(text, maxLength: Limits.toast))
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
+            dropStaleRewind()
         case .projectState(let state):
             projectPage?.apply(state)
         case .ideaUpdated(let idea):
@@ -637,6 +644,7 @@ public final class AppModel {
     public func tick() {
         now = clock()
         expireModeChanges()
+        expireCommands()
         pruneQueue()
         rebuildAttention()
     }

@@ -1,0 +1,139 @@
+import Foundation
+import MCProtocol
+
+/// The session's panels (spec §8): each opens on what it last showed and asks the agent
+/// again; the answers (`commandOutput`) land here, sanitized and bounded. Also the MCP
+/// sign-in and the feedback for the one-shot commands.
+extension AppModel {
+    static let noAnswerMessage = "No answer from the agent."
+    static let offlineMessage = "The connection dropped before the agent answered."
+    static let forkedMessage = "Forked: the new conversation is in the Resume list."
+    static let stoppedMessage = "Stopped the background task."
+    static let filesRewoundMessage = "Files rewound to that message."
+    static let conversationRewoundMessage = "Conversation rewound to that message."
+
+    /// "Couldn't update: <the host's error>", sanitized.
+    static func failure(_ text: String) -> String {
+        "Couldn't update: " + CardText.plain(text, maxLength: Limits.summary)
+    }
+
+    // MARK: Panels
+
+    /// Opens `panel` with what it last showed (never an empty panel waiting on the host) and
+    /// asks the agent again. Offline, it shows the last content and asks nothing.
+    public func open(_ panel: SessionPanel, sessionId: String) {
+        guard liveSession(sessionId) != nil else { return }
+        let asks = connection == .connected
+        var known = panels
+        // The MCP panel's first content is the catalog's list, which the host already sent.
+        if panel == .mcp, known.state(.mcp, sessionId: sessionId).content == nil,
+           let servers = catalog(for: sessionId)?.mcp {
+            known = known.receiving(.servers(PanelServer.rows(servers)), for: .mcp, sessionId: sessionId, at: nil)
+        }
+        panels = known.opening(panel, sessionId: sessionId, requestedAt: asks ? clock() : nil)
+        if asks {
+            onSend(.runCommand(sessionId: sessionId, command: panel.runCommand))
+        }
+    }
+
+    public func closePanel() {
+        panels = panels.closing()
+    }
+
+    // MARK: MCP sign-in
+
+    /// The MCP panel's "Sign in": Codex signs in through its protocol and shows the page;
+    /// Claude can only sign in in a terminal, so that opens one.
+    public func signInMcp(server: String, sessionId: String) {
+        guard let session = liveSession(sessionId), needsSignIn(server, sessionId: sessionId) else { return }
+        switch session.agent {
+        case .codex:
+            guard connection == .connected else { return }
+            panels = panels.with(signIn: McpSignIn(server: server, page: .waiting), sessionId: sessionId)
+            onSend(.runCommand(sessionId: sessionId, command: .mcpLogin(server: server)))
+        case .claude:
+            closePanel()
+            openInTerminal(sessionId: sessionId)
+        case .unknown:
+            return
+        }
+    }
+
+    /// The sign-in this client asked for in `sessionId`, while its server still needs one.
+    public func mcpSignIn(sessionId: String) -> McpSignIn? {
+        guard let signIn = panels.signIn(sessionId: sessionId), needsSignIn(signIn.server, sessionId: sessionId)
+        else { return nil }
+        return signIn
+    }
+
+    /// Only a server the MCP panel lists in `needsAuth`, by its exact name.
+    private func needsSignIn(_ server: String, sessionId: String) -> Bool {
+        guard case .servers(let servers) = panels.state(.mcp, sessionId: sessionId).content else { return false }
+        return servers.contains { $0.name == server && $0.state == .needsAuth }
+    }
+
+    // MARK: Host answers
+
+    /// A `commandOutput` for a live session: into its panel, its rewind, or a toast.
+    func applyCommandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
+        guard liveSession(sessionId) != nil else { return }
+        switch output {
+        case .rewindPreview(let files, let added, let removed):
+            guard command == .rewindFiles else { return }
+            applyRewindPreview(sessionId: sessionId, RewindRequest.preview(files: files, added: added, removed: removed))
+        case .openURL(let url):
+            guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting
+            else { return }
+            panels = panels.with(signIn: McpSignIn(server: pending.server, page: McpSignIn.page(from: url)), sessionId: sessionId)
+        case .forked:
+            guard command == .fork else { return }
+            showToast(.info, Self.forkedMessage)
+        case .done:
+            if let message = Self.doneMessage(command) {
+                showToast(.info, message)
+            } else {
+                applyPanelOutput(sessionId: sessionId, command: command, output: output)
+            }
+        case .text, .table, .mcp, .unknown:
+            applyPanelOutput(sessionId: sessionId, command: command, output: output)
+        }
+    }
+
+    private func applyPanelOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) {
+        guard let panel = SessionPanel(command: command), let content = PanelContent.of(output) else { return }
+        var next = panels.receiving(content, for: panel, sessionId: sessionId, at: clock())
+        // A fresh server list ends the sign-in it was asked for: the panel shows the state now.
+        if panel == .mcp {
+            next = next.with(signIn: nil, sessionId: sessionId)
+        }
+        panels = next
+    }
+
+    /// What a one-shot command's `done` says.
+    static func doneMessage(_ command: SessionCommand.Name) -> String? {
+        switch command {
+        case .stopTask: stoppedMessage
+        case .rewindFiles: filesRewoundMessage
+        case .rewindConversation: conversationRewoundMessage
+        default: nil
+        }
+    }
+
+    /// The host's error: errors name no command, so whatever waits for an answer stops
+    /// waiting and says why. An open or return on its way may be pressed again.
+    func commandsFailed(_ text: String) {
+        if !terminalFlights.isEmpty {
+            terminalFlights = [:]
+        }
+        failCommands(askedBefore: nil, Self.failure(text))
+    }
+
+    /// Every panel refresh and dry run asked before `cutoff` (all, when nil) ends with `message`.
+    func failCommands(askedBefore cutoff: Date?, _ message: String) {
+        let next = panels.failingRefreshes(before: cutoff, message)
+        if next != panels {
+            panels = next
+        }
+        failRewind(askedBefore: cutoff, message)
+    }
+}

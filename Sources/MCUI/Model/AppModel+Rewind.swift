@@ -1,0 +1,112 @@
+import Foundation
+import MCProtocol
+
+/// Rewinding files or the conversation to one of the user's messages, forking from it, and
+/// stopping a background task (spec §8 panels). A rewind is tied to its message: one at a
+/// time, its yes only after the dry run's preview (files) or the question (conversation),
+/// and dropped once the conversation moves on from the state it was asked against.
+extension AppModel {
+    static let staleRewindMessage = "The conversation moved on: ask again to rewind."
+    static let busyRewindMessage = "Rewinding waits until the agent finishes its step."
+
+    // MARK: Asking
+
+    /// "Rewind files to here": a dry run first; its preview asks for the real one. Refused
+    /// while another dry run waits for its preview.
+    public func rewindFiles(to itemId: String, sessionId: String) {
+        guard connection == .connected, rewind?.isChecking != true, let base = rewindBaseline(sessionId) else { return }
+        rewind = RewindRequest(
+            kind: .files, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
+            phase: .checking(since: clock()), baseline: base)
+        onSend(.runCommand(sessionId: sessionId, command: .rewindFiles(itemId: itemId, dryRun: true)))
+    }
+
+    /// "Rewind conversation to here": asks first ("Everything after it is forgotten").
+    /// Refused while a turn runs or a dry run waits.
+    public func rewindConversation(to itemId: String, sessionId: String) {
+        guard connection == .connected, rewind?.isChecking != true, let session = liveSession(sessionId),
+              let base = rewindBaseline(sessionId) else { return }
+        guard !Self.isWorking(session) else {
+            showToast(.info, Self.busyRewindMessage)
+            return
+        }
+        rewind = RewindRequest(
+            kind: .conversation, sessionId: sessionId, itemId: itemId, excerpt: excerpt(of: itemId, in: sessionId),
+            phase: .confirming, baseline: base)
+    }
+
+    /// The yes: only to a preview or a question still about the conversation as it is now,
+    /// on a live link; a conversation rewind never while a turn runs.
+    public func confirmRewind() {
+        guard let request = rewind, request.canConfirm else { return }
+        rewind = nil
+        guard connection == .connected, let session = liveSession(request.sessionId),
+              rewindBaseline(request.sessionId) == request.baseline else { return }
+        switch request.kind {
+        case .files:
+            onSend(.runCommand(sessionId: request.sessionId, command: .rewindFiles(itemId: request.itemId, dryRun: false)))
+        case .conversation:
+            guard !Self.isWorking(session) else { return }
+            onSend(.runCommand(sessionId: request.sessionId, command: .rewindConversation(itemId: request.itemId)))
+        }
+    }
+
+    public func cancelRewind() {
+        rewind = nil
+    }
+
+    /// "Fork from here": a new conversation that starts as this one did up to that message.
+    public func fork(from itemId: String, sessionId: String) {
+        guard connection == .connected, liveSession(sessionId) != nil else { return }
+        onSend(.runCommand(sessionId: sessionId, command: .fork(itemId: itemId)))
+    }
+
+    /// Background work's Stop on one task the session reports.
+    public func stopBackgroundTask(_ taskId: String, sessionId: String) {
+        guard connection == .connected,
+              liveSession(sessionId)?.backgroundTasks?.contains(where: { $0.id == taskId }) == true else { return }
+        onSend(.runCommand(sessionId: sessionId, command: .stopTask(id: taskId)))
+    }
+
+    // MARK: State
+
+    /// The live session's status and its conversation's newest row and row count.
+    func rewindBaseline(_ sessionId: String) -> RewindRequest.Baseline? {
+        guard let session = liveSession(sessionId) else { return nil }
+        let store = timelines[sessionId]
+        return RewindRequest.Baseline(status: session.status, lastItemId: store?.lastId, rowCount: store?.rows.count ?? 0)
+    }
+
+    /// The start of the user message `itemId`, sanitized; empty when it is not held.
+    func excerpt(of itemId: String, in sessionId: String) -> String {
+        for row in timelines[sessionId]?.rows ?? [] {
+            if case .user(itemId, _, let text) = row {
+                return CardText.plain(text, maxLength: RewindRequest.excerptLength)
+            }
+        }
+        return ""
+    }
+
+    /// The dry run's answer for the waiting files rewind of `sessionId`; the question is now
+    /// about the conversation as it is at this moment.
+    func applyRewindPreview(sessionId: String, _ preview: RewindRequest.Preview) {
+        guard let request = rewind, request.kind == .files, request.sessionId == sessionId, request.isChecking,
+              let base = rewindBaseline(sessionId) else { return }
+        rewind = request.with(phase: .preview(preview), baseline: base)
+    }
+
+    /// A preview or a question the conversation has moved past (its status, its newest row
+    /// or its row count changed) is dropped, and says so.
+    func dropStaleRewind() {
+        guard let request = rewind, request.canConfirm, rewindBaseline(request.sessionId) != request.baseline else { return }
+        rewind = nil
+        showToast(.info, Self.staleRewindMessage)
+    }
+
+    /// A dry run asked before `cutoff` (any, when nil) ends without a preview.
+    func failRewind(askedBefore cutoff: Date?, _ message: String) {
+        guard let request = rewind, case .checking(let since) = request.phase, cutoff.map({ since <= $0 }) ?? true
+        else { return }
+        rewind = request.with(phase: .failed(message))
+    }
+}

@@ -147,6 +147,7 @@ struct AppViewTests {
         #expect(running.model.selection.area == .inbox)
         // The session commands need an open session; in the inbox they change nothing.
         actions.toggleTerminal()
+        actions.toggleTerminal(after: Self.keyEvent(repeat: true))
         actions.focusComposer()
         actions.interrupt()
         actions.endSession()
@@ -160,5 +161,23 @@ struct AppViewTests {
         #expect(running.model.isComposingSession)
         actions.changeRole()
         #expect(running.phase == .choosingRole)
+    }
+
+    static func keyEvent(repeat isRepeat: Bool, type: NSEvent.EventType = .keyDown) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+            characters: "t", charactersIgnoringModifiers: "t", isARepeat: isRepeat, keyCode: 17)
+    }
+
+    /// ⌘T held down opens or returns once: the menu's repeats are ignored.
+    @Test func aHeldCommandTActsOnce() {
+        #expect(CommandActions.isKeyRepeat(Self.keyEvent(repeat: true)))
+        #expect(!CommandActions.isKeyRepeat(Self.keyEvent(repeat: false)))
+        #expect(!CommandActions.isKeyRepeat(Self.keyEvent(repeat: false, type: .keyUp)))
+        #expect(!CommandActions.isKeyRepeat(nil))
+        let click = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)
+        #expect(!CommandActions.isKeyRepeat(click))
     }
 }

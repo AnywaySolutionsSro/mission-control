@@ -31,6 +31,8 @@ struct ConversationList: View {
     var onToggleStrip: ((String) -> Void)?
     /// A user message's menu (rewind, fork); nil leaves it out (read-only).
     var userRowActions: UserRowActions?
+    /// A rewind's question, drawn under the message it goes back to.
+    var rewind: RewindBar?
     let onShowEarlier: () -> Void
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -80,17 +82,22 @@ struct ConversationList: View {
 
     /// The row, with the turn cursor's accent hairline on its leading edge.
     func markedRow(_ row: TimelineRow) -> some View {
-        self.row(row)
-            .transition(Interaction.rowTransition(reduceMotion: reduceMotion))
-            .overlay(alignment: .leading) {
-                if row.id == cursorId {
-                    Capsule()
-                        .fill(Palette.accent)
-                        .frame(width: 2)
-                        .offset(x: -Self.gutter + 1)
-                        .accessibilityHidden(true)
-                }
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            self.row(row)
+            if let rewind, rewind.request.itemId == row.id {
+                RewindConfirmBar(request: rewind.request, onConfirm: rewind.confirm, onCancel: rewind.cancel)
             }
+        }
+        .transition(Interaction.rowTransition(reduceMotion: reduceMotion))
+        .overlay(alignment: .leading) {
+            if row.id == cursorId {
+                Capsule()
+                    .fill(Palette.accent)
+                    .frame(width: 2)
+                    .offset(x: -Self.gutter + 1)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     /// The cursor moved: centre its row, or back to the newest row when it was cleared.
@@ -230,4 +237,11 @@ struct UserRowMenu: View {
     func rewindConversation() {
         actions.rewindConversation(itemId)
     }
+}
+
+/// A rewind's question and its answers, for the list to draw under its message.
+struct RewindBar {
+    let request: RewindRequest
+    let confirm: () -> Void
+    let cancel: () -> Void
 }

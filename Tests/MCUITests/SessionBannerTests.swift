@@ -58,8 +58,8 @@ struct SessionBannerTests {
             McpServerInfo(name: "github", state: .connected, toolCount: 3),
         ])
         #expect(banners(Self.session(), catalog: catalog) == [.mcpNeedsAuth(["cloudflare"])])
-        #expect(SessionBanner.mcpNeedsAuth(["cloudflare"]).title(agentName: "Codex") == "cloudflare needs you to sign in")
-        // Names are sanitized, capped, and unsendable ones left out.
+        #expect(SessionBanner.mcpNeedsAuth(["cloudflare"]).title(agentName: "Codex") == "MCP server cloudflare needs you to sign in")
+        // Names are capped, and ones sanitizing would change or that cannot be sent back are left out.
         let many = Self.catalog(
             [McpServerInfo(name: "evil\u{1B}[2J\u{202E}", state: .needsAuth, toolCount: nil), McpServerInfo(name: "", state: .needsAuth, toolCount: nil)]
                 + (0..<20).map { McpServerInfo(name: "m\($0)", state: .needsAuth, toolCount: nil) })
@@ -68,7 +68,7 @@ struct SessionBannerTests {
             return
         }
         #expect(names.count == SessionBanner.maxServers)
-        #expect(names.first == "evil")
+        #expect(names.first == "m0")
         #expect(SessionBanner.mcpNeedsAuth(names).title(agentName: "Codex") == "MCP servers need you to sign in")
     }
 

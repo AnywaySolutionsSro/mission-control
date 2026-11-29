@@ -19,10 +19,11 @@ struct HandoffModelTests {
     static let idle = "s-e5d2"
     static let working = "s-9b10"
     let sent = SentMessages()
+    let clock = TestClock()
 
     func makeModel(open id: String? = HandoffModelTests.idle, signer: FakePresenceSigner? = nil) -> AppModel {
-        let sent = sent
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let (sent, clock) = (sent, clock)
+        let model = AppModel(now: clock.date, clock: { clock.date })
         model.onSend = { sent.record($0) }
         model.presenceSigner = signer
         model.apply(.connected)
@@ -43,6 +44,11 @@ struct HandoffModelTests {
         }
     }
 
+    /// Past the shortest wait between the question and its yes.
+    func waitForTheYes() {
+        clock.advance(AppModel.terminalConfirmDelay + 0.05)
+    }
+
     // MARK: Open
 
     /// Spec §8a.6: open in a terminal (idle) is one chord, with no confirmation step.
@@ -51,6 +57,7 @@ struct HandoffModelTests {
         #expect(model.handle(KeyInput(key: "t", modifiers: .command)))
         #expect(handoffs == [.openInTerminal(sessionId: Self.idle, interrupt: false, proof: nil)])
         #expect(model.pendingTerminalOpen == nil)
+        #expect(model.isHandingOff(Self.idle))
     }
 
     @Test func aWorkingSessionAsksFirstAndOpensOnlyOnTheYes() {
@@ -58,6 +65,11 @@ struct HandoffModelTests {
         model.openInTerminal(sessionId: Self.working)
         #expect(handoffs.isEmpty)
         #expect(model.pendingTerminalOpen == Self.working)
+        // A yes at once is not taken: the question stays.
+        model.confirmOpenInTerminal()
+        #expect(handoffs.isEmpty)
+        #expect(model.pendingTerminalOpen == Self.working)
+        waitForTheYes()
         model.confirmOpenInTerminal()
         #expect(handoffs == [.openInTerminal(sessionId: Self.working, interrupt: true, proof: nil)])
         #expect(model.pendingTerminalOpen == nil)
@@ -66,24 +78,65 @@ struct HandoffModelTests {
         #expect(handoffs.count == 1)
     }
 
-    @Test func commandTAgainIsTheYesAndCancelKeepsTheSessionHere() {
+    /// Two quick presses (or a held key) never interrupt: the second comes before the
+    /// question could be read. A later ⌘T is the yes; Cancel keeps the session here.
+    @Test func twoPressesAtOnceAreNotAYes() {
         let model = makeModel(open: Self.working)
         #expect(model.perform(.toggleTerminal))
+        #expect(model.perform(.toggleTerminal))
+        #expect(handoffs.isEmpty)
+        #expect(model.pendingTerminalOpen == Self.working)
         model.cancelOpenInTerminal()
         #expect(model.pendingTerminalOpen == nil)
-        #expect(handoffs.isEmpty)
         #expect(model.perform(.toggleTerminal))
+        clock.advance(0.5)
         #expect(model.perform(.toggleTerminal))
         #expect(handoffs == [.openInTerminal(sessionId: Self.working, interrupt: true, proof: nil)])
     }
 
+    /// The question lasts as long as "End this session?": then the clock closes it, and a
+    /// ⌘T on a stale one only asks again.
+    @Test func theQuestionExpiresLikeEndSession() throws {
+        let model = makeModel(open: Self.working)
+        model.openInTerminal(sessionId: Self.working)
+        clock.advance(AppModel.endConfirmWindow)
+        #expect(model.perform(.toggleTerminal))
+        #expect(handoffs.isEmpty)
+        let asked = try #require(model.terminalAsk)
+        #expect(asked.askedAt == clock.date)
+        clock.advance(AppModel.endConfirmWindow - 0.1)
+        model.tick()
+        #expect(model.pendingTerminalOpen == Self.working)
+        clock.advance(0.1)
+        model.tick()
+        #expect(model.pendingTerminalOpen == nil)
+        // A yes to a question past its window sends nothing.
+        model.openInTerminal(sessionId: Self.working)
+        clock.advance(AppModel.endConfirmWindow)
+        model.confirmOpenInTerminal()
+        #expect(handoffs.isEmpty)
+        #expect(model.pendingTerminalOpen == nil)
+    }
+
+    @Test func anotherSessionOrAreaClosesTheQuestion() {
+        let model = makeModel(open: Self.working)
+        model.openInTerminal(sessionId: Self.working)
+        model.select(session: Self.idle)
+        #expect(model.pendingTerminalOpen == nil)
+        model.select(session: Self.working)
+        model.openInTerminal(sessionId: Self.working)
+        model.show(.inbox)
+        #expect(model.pendingTerminalOpen == nil)
+    }
+
     /// The yes is checked again when given: a turn that ended meanwhile is not interrupted,
-    /// and a session that went, or a dropped link, sends nothing.
+    /// and a session that went, an agent no longer known, or a dropped link sends nothing.
     @Test func theYesIsCheckedAgainWhenGiven() throws {
         let model = makeModel(open: Self.working)
         model.openInTerminal(sessionId: Self.working)
         let info = try #require(model.sessions.first { $0.id == Self.working })
         model.apply(.sessionUpdated(info.with(status: .idle, lastActivity: Fixtures.now)))
+        waitForTheYes()
         model.confirmOpenInTerminal()
         #expect(handoffs == [.openInTerminal(sessionId: Self.working, interrupt: false, proof: nil)])
 
@@ -96,8 +149,65 @@ struct HandoffModelTests {
         let offline = makeModel(open: Self.working)
         offline.openInTerminal(sessionId: Self.working)
         offline.apply(.reconnecting(attempt: 1))
+        waitForTheYes()
         offline.confirmOpenInTerminal()
+
+        let strange = makeModel(open: Self.working)
+        strange.openInTerminal(sessionId: Self.working)
+        let base = try #require(strange.sessions.first { $0.id == Self.working })
+        strange.apply(.sessionUpdated(SessionInfo(
+            id: base.id, name: base.name, projectPath: base.projectPath, status: .working, lastActivity: Fixtures.now,
+            task: nil, agent: .unknown)))
+        waitForTheYes()
+        strange.confirmOpenInTerminal()
         #expect(handoffs.count == 1)
+    }
+
+    /// An open or a return is on its way until the drive shows it, an error comes, the link
+    /// drops or its window passes: meanwhile nothing more is sent.
+    @Test func oneHandOffAtATimeUntilTheDriveChanges() {
+        let model = makeModel()
+        model.openInTerminal(sessionId: Self.idle)
+        model.openInTerminal(sessionId: Self.idle)
+        #expect(handoffs.count == 1)
+        // A session update that does not change the drive keeps it waiting.
+        model.handToTerminal(.structured)
+        #expect(model.isHandingOff(Self.idle))
+        model.apply(.error("not available"))
+        #expect(!model.isHandingOff(Self.idle))
+        model.openInTerminal(sessionId: Self.idle)
+        #expect(handoffs.count == 2)
+        model.handToTerminal()
+        #expect(!model.isHandingOff(Self.idle))
+        model.returnFromTerminal(sessionId: Self.idle)
+        model.returnFromTerminal(sessionId: Self.idle)
+        #expect(handoffs.count == 3)
+        #expect(model.isHandingOff(Self.idle))
+        model.apply(.reconnecting(attempt: 1))
+        #expect(!model.isHandingOff(Self.idle))
+        model.apply(.connected)
+        model.returnFromTerminal(sessionId: Self.idle)
+        clock.advance(AppModel.commandAnswerWindow - 1)
+        model.tick()
+        #expect(model.isHandingOff(Self.idle))
+        clock.advance(1)
+        model.tick()
+        #expect(!model.isHandingOff(Self.idle))
+        // A session that went takes its flight with it.
+        model.returnFromTerminal(sessionId: Self.idle)
+        model.apply(.sessionRemoved(id: Self.idle))
+        #expect(model.terminalFlights.isEmpty)
+    }
+
+    /// ⌘T does nothing while a sheet covers the window.
+    @Test func commandTWaitsUnderASheet() {
+        let model = makeModel()
+        model.open(.context, sessionId: Self.idle)
+        #expect(!model.perform(.toggleTerminal))
+        model.closePanel()
+        model.beginNewSession()
+        #expect(!model.perform(.toggleTerminal))
+        #expect(handoffs.isEmpty)
     }
 
     /// A hand-off is never queued: offline, for an unknown agent or a session already in a
@@ -122,28 +232,31 @@ struct HandoffModelTests {
         #expect(handoffs.isEmpty)
     }
 
-    /// From a laptop the request is signed over exactly this session; a declined Touch ID
-    /// sends nothing and says why.
+    /// From a laptop the request is signed over exactly this session and this interrupt; a
+    /// declined Touch ID sends nothing, says why, and leaves nothing on its way.
     @Test func fromALaptopTheRequestCarriesAPresenceProof() async {
         let signer = FakePresenceSigner()
         let model = makeModel(signer: signer)
         model.openInTerminal(sessionId: Self.idle)
         #expect(await until { !handoffs.isEmpty })
-        #expect(signer.signed == [.openInTerminal(sessionId: Self.idle)])
+        #expect(signer.signed == [.openInTerminal(sessionId: Self.idle, interrupt: false)])
         guard case .openInTerminal(Self.idle, false, let proof?) = handoffs.first else {
             Issue.record("no proof")
             return
         }
-        let message = PresenceStatement.openInTerminal(sessionId: Self.idle).message(signedAt: proof.signedAt)
+        let message = PresenceStatement.openInTerminal(sessionId: Self.idle, interrupt: false).message(signedAt: proof.signedAt)
         let signature = try? P256.Signing.ECDSASignature(derRepresentation: proof.signature)
         #expect(signature.map { signer.key.publicKey.isValidSignature($0, for: message) } == true)
 
         signer.declines = true
         let declined = makeModel(open: Self.working, signer: signer)
         declined.openInTerminal(sessionId: Self.working)
+        waitForTheYes()
         declined.confirmOpenInTerminal()
         #expect(await until { declined.toast != nil })
         #expect(declined.toast?.message == AppModel.presenceRefusedMessage)
+        #expect(signer.signed.last == .openInTerminal(sessionId: Self.working, interrupt: true))
+        #expect(!declined.isHandingOff(Self.working))
         #expect(handoffs.count == 1)
     }
 
@@ -181,7 +294,21 @@ struct HandoffModelTests {
         model.handToTerminal(.structured)
         #expect(!model.showsLiveTerminal)
         #expect(model.watchTarget == Self.idle)
-        #expect(model.focusComposer())
+        // Back from the terminal, the composer has the keyboard again.
+        #expect(model.isComposerFocused)
+    }
+
+    /// Only the shown session coming back takes the keyboard to its composer.
+    @Test func anotherSessionComingBackLeavesTheKeyboardAlone() {
+        let model = makeModel()
+        model.handToTerminal(of: Self.working)
+        model.handToTerminal(.structured, of: Self.working)
+        #expect(!model.isComposerFocused)
+        // Offline for good, the composer takes no text, so it takes no focus either.
+        model.handToTerminal()
+        model.apply(.failed("no route"))
+        model.handToTerminal(.structured)
+        #expect(!model.isComposerFocused)
     }
 
     /// The terminal attaches by the session's tmux name through an argument array; a name a

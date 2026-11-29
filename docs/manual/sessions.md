@@ -1,6 +1,6 @@
 # Sessions
 
-> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio, and the session view has a **Terminal** pane that shows it live. This page describes today's behaviour, and this part will change.
+> **Being rebuilt.** How sessions run is being rebuilt; see the [structured sessions design](../superpowers/specs/2026-11-29-structured-sessions-design.md). Today each session is the Claude Code or Codex terminal app running in tmux on the Studio. The app already has the new controls this page describes under **Open in terminal**, **Panels**, **Rewind and fork** and **Stop**, but the Studio does not carry them out yet (that is the host's part of the hand-off and commands, task I4 of the plan): until it does, they answer "Couldn't update: not available", and a session doesn't move into a terminal.
 
 A **session** is one Claude Code or Codex conversation working in one project on the Studio. Sessions keep running when you close the window, and when the laptop sleeps or goes offline.
 
@@ -71,7 +71,7 @@ Above the conversation, banners say what you should know before you type. A bann
 | **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
 | **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself. | none |
 | **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
-| **SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
+| **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
 ![Banners above the conversation](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/bannersAboveTheConversation.session-banners-light.png)
 
@@ -80,12 +80,14 @@ Above the conversation, banners say what you should know before you type. A bann
 **Open in terminal** (⌘T, or **…** › **Open in terminal**) hands the conversation to the agent's own terminal app, resumed where it is. Use it for anything only the agent's terminal can do: Codex's folder trust question, a Claude MCP sign-in, or a screen Octopod doesn't offer.
 
 - An idle session opens at once.
-- While the agent works, a bar asks **Interrupt and open in a terminal?** first: "The agent is working. Opening the terminal stops its current step; the conversation is kept." Press **Interrupt and open** (or ⌘T again), or **Cancel**.
-- From the laptop it asks for Touch ID.
+- While the agent works, a bar asks **Interrupt and open in a terminal?** first: "The agent is working. Opening the terminal stops its current step; the conversation is kept." Press **Interrupt and open** (or ⌘T again, after a moment: a second press straight away, or a held key, does nothing), or **Cancel** (Escape). The question closes after 5 seconds, or when you switch session.
+- From the laptop it asks for Touch ID, for exactly this session and whether it interrupts.
+- Until the Studio has done it, the session stays as it is and ⌘T does nothing more. If the Studio refuses, or doesn't answer in 15 seconds, you can press it again.
+- ⌘T does nothing while a sheet (a panel, New session, Review, a sign-in) is open.
 
 While the conversation is in the terminal, the session shows the terminal live, and the composer's place says **This conversation is open in a terminal**. What you type goes straight to the agent. The mouse wheel scrolls the history, and dragging selects text. The font is set in **Settings › Terminal** (see [Settings](settings.md#terminal)).
 
-**Return to Octopod** (⌘T, or the button) closes the terminal and carries on here. Quitting the agent in the terminal returns too.
+**Return to Octopod** (⌘T, or the button) closes the terminal and carries on here. The button says **Returning…** until the Studio has done it. Quitting the agent in the terminal returns too. Back from the terminal, the composer has the keyboard.
 
 ![A session open in a terminal](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/terminalStateShowsTheTerminalAndTheReturnBar.handoff-terminal-light.png)
 
@@ -93,9 +95,9 @@ If the terminal can't open, it says **Can’t open this session** and why: tmux 
 
 ## Panels
 
-**…** lists the session's panels. Each shows what the agent reports, read-only, and opens at once with what it showed last; "Updating…" shows while the agent is asked again. **Done** or Esc closes it.
+**…** lists the session's panels. Each shows what the agent reports, read-only, and opens at once with what it showed last; "Updating…" shows while the agent is asked again. If the agent refuses or doesn't answer within 15 seconds, the panel says so ("Couldn't update: …", "No answer from the agent.") and keeps what it had. While the Studio is unreachable it says "Last updated 3m ago · offline". **Done** or Esc closes it.
 
-- **MCP servers**: each server and its state (**Connected**, **Connecting…**, **Failed**, **Needs sign-in**, **Off**). A server that needs a sign-in has a button. For Codex it is **Sign in**: Codex opens a sign-in page, which the panel shows, and the session's sign-in card opens it. For Claude it is **Sign in in terminal**, which opens the session in a terminal.
+- **MCP servers**: each server and its state (**Connected**, **Connecting…**, **Failed**, **Needs sign-in**, **Off**). A server that needs a sign-in has a button. For Codex it is **Sign in**: the panel then shows "Waiting for Codex's sign-in page…", and then the page's host on a line of its own and its address, to copy into a browser. Octopod shows only a plain `https` address; anything else reads "Codex sent a sign-in page Octopod can't show." The page goes away with the next server list, or once the server is signed in. For Claude it is **Sign in in terminal**, which opens the session in a terminal.
 - **Context**, **Usage and limits**, **Permission rules**, **Hooks**, **Memory files** and **Session info**.
 
 ![The MCP servers panel](../../Tests/MCUITests/__Snapshots__/PanelSnapshotTests/mcpServersForCodexWithASignInPage.panel-mcp-codex-light.png)
@@ -104,13 +106,13 @@ If the terminal can't open, it says **Can’t open this session** and why: tmux 
 
 Right-click one of your messages in the conversation:
 
-- **Rewind files to here** first asks the agent what would change. A bar then says how many files go back and lists them; **Rewind files** does it, **Cancel** keeps everything. The conversation stays.
+- **Rewind files to here** first asks the agent what would change. A bar under the message ("Rewind files to “…”?") then says how many files go back and lists them; **Rewind files** does it, **Cancel** (Escape) keeps everything. The conversation stays. One rewind is asked at a time. If the conversation moves on before you answer (a new message, or the agent starts or stops), the question goes: "The conversation moved on: ask again to rewind." Done, it says "Files rewound to that message."
 - **Fork from here** starts a new conversation that begins as this one did up to that message. It appears in the Resume list.
-- **Rewind conversation to here** makes the agent forget everything after that message.
+- **Rewind conversation to here** asks first, under the message: "Everything after it is forgotten. The files stay as they are." **Rewind conversation** does it. It isn't offered while the agent works ("Rewinding waits until the agent finishes its step.").
 
 ## Background work
 
-When an idle session still runs something in the background, the Now card says so. **Show** lists each task, with **Stop** to end that task. The session stays.
+When an idle session still runs something in the background, the Now card says so. **Show** lists each task, with **Stop** to end that task ("Stopped the background task."). The session stays.
 
 ## End a session
 

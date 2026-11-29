@@ -9,7 +9,11 @@ struct TerminalHandoffBar: View {
     static let returnTitle = "Return to Octopod"
 
     let agent: AgentKind
+    /// The return is on its way: the button waits for the host.
+    var isReturning = false
     let onReturn: () -> Void
+
+    static let returningTitle = "Returning…"
 
     var body: some View {
         HStack(spacing: Metrics.md) {
@@ -28,9 +32,12 @@ struct TerminalHandoffBar: View {
             }
             Spacer(minLength: Metrics.md)
             Button(action: onReturn) {
-                PillLabel(title: Self.returnTitle, symbol: "arrow.uturn.backward", key: "⌘T")
+                PillLabel(
+                    title: isReturning ? Self.returningTitle : Self.returnTitle, symbol: "arrow.uturn.backward",
+                    key: isReturning ? nil : "⌘T")
             }
             .buttonStyle(PillStyle(kind: .primary))
+            .disabled(isReturning)
             // The terminal keeps the keyboard; ⌘T is the way out (spec §8a.4 rule 6).
             .focusable(false)
             .fixedSize()
@@ -70,9 +77,10 @@ struct OpenInTerminalConfirmBar: View {
             }
             Spacer(minLength: Metrics.md)
             Button(action: onCancel) {
-                PillLabel(title: "Cancel", symbol: nil, key: nil)
+                PillLabel(title: "Cancel", symbol: nil, key: "esc")
             }
             .buttonStyle(PillStyle(kind: .quiet))
+            .keyboardShortcut(.cancelAction)
             .fixedSize()
             Button(action: onConfirm) {
                 PillLabel(title: Self.confirmTitle, symbol: "terminal", key: "⌘T")
@@ -88,19 +96,41 @@ struct OpenInTerminalConfirmBar: View {
     }
 }
 
-/// "Rewind files to here": the dry run's answer, and the yes that rewinds the files.
+/// A rewind's question, under the message it goes back to: the dry run's answer and the
+/// yes that rewinds the files, or "Rewind the conversation?". Escape is Cancel.
 struct RewindConfirmBar: View {
-    static let title = "Rewind files to this message?"
     static let checking = "Checking what would change…"
+    static let conversationMessage = "Everything after it is forgotten. The files stay as they are."
 
     let request: RewindRequest
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
+    static func title(_ request: RewindRequest) -> String {
+        let message = request.excerpt.isEmpty ? "this message" : "“" + request.excerpt + "”"
+        switch request.kind {
+        case .files: return "Rewind files to " + message + "?"
+        case .conversation: return "Rewind the conversation to " + message + "?"
+        }
+    }
+
     static func summary(_ preview: RewindRequest.Preview) -> String {
         let count = preview.files.count + preview.moreFiles
-        let files = count == 1 ? "1 file" : "\(count) files"
-        return "\(files) go back · +\(preview.added) −\(preview.removed) lines. The conversation stays."
+        let files = count == 1 ? "1 file goes" : "\(count) files go"
+        return "\(files) back · +\(preview.added) −\(preview.removed) lines. The conversation stays."
+    }
+
+    static func detail(_ request: RewindRequest) -> String {
+        switch request.phase {
+        case .checking: checking
+        case .preview(let preview): summary(preview)
+        case .confirming: conversationMessage
+        case .failed(let reason): reason
+        }
+    }
+
+    static func confirmTitle(_ kind: RewindRequest.Kind) -> String {
+        kind == .files ? "Rewind files" : "Rewind conversation"
     }
 
     var body: some View {
@@ -111,27 +141,30 @@ struct RewindConfirmBar: View {
                     .foregroundStyle(Palette.warning)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Metrics.xxs) {
-                    Text(verbatim: Self.title)
+                    Text(verbatim: Self.title(request))
                         .font(Typography.bodyEmphasis)
                         .foregroundStyle(Palette.textPrimary)
-                    Text(verbatim: request.preview.map(Self.summary) ?? Self.checking)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(verbatim: Self.detail(request))
                         .font(Typography.secondary)
                         .foregroundStyle(Palette.textSecondary)
                 }
                 Spacer(minLength: Metrics.md)
                 Button(action: onCancel) {
-                    PillLabel(title: "Cancel", symbol: nil, key: nil)
+                    PillLabel(title: "Cancel", symbol: nil, key: "esc")
                 }
                 .buttonStyle(PillStyle(kind: .quiet))
+                .keyboardShortcut(.cancelAction)
                 .fixedSize()
                 Button(action: onConfirm) {
-                    PillLabel(title: "Rewind files", symbol: nil, key: nil)
+                    PillLabel(title: Self.confirmTitle(request.kind), symbol: nil, key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .deny))
-                .disabled(request.preview == nil)
+                .disabled(!request.canConfirm)
                 .fixedSize()
             }
-            if let preview = request.preview, !preview.files.isEmpty {
+            if case .preview(let preview) = request.phase, !preview.files.isEmpty {
                 Text(verbatim: (preview.files + (preview.moreFiles > 0 ? ["and \(preview.moreFiles) more"] : []))
                     .joined(separator: "\n"))
                     .font(Typography.monoSmall)
@@ -144,6 +177,6 @@ struct RewindConfirmBar: View {
         .padding(.vertical, Metrics.md)
         .flatLayer(RoundedRectangle(cornerRadius: Metrics.layerRadius, style: .continuous), fill: Layers.rail)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: Self.title))
+        .accessibilityLabel(Text(verbatim: Self.title(request)))
     }
 }

@@ -4,17 +4,18 @@ import Testing
 @testable import MCUI
 
 /// The session's panels (spec §8): each opens at once on its last known content, asks the
-/// agent again, and shows the answer sanitized and bounded. Also the MCP sign-in, Stop on
-/// background work, rewind (a dry run first) and fork.
+/// agent again, and shows the answer sanitized and bounded, or why none came. Also the MCP
+/// sign-in.
 @MainActor
 struct SessionPanelTests {
     static let claude = "s-e5d2"
     static let codex = "s-21c9"
     let sent = SentMessages()
+    let clock = TestClock()
 
     func makeModel(open id: String = SessionPanelTests.claude) -> AppModel {
-        let sent = sent
-        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let (sent, clock) = (sent, clock)
+        let model = AppModel(now: clock.date, clock: { clock.date })
         model.onSend = { sent.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
@@ -52,10 +53,12 @@ struct SessionPanelTests {
         model.open(.context, sessionId: Self.claude)
         #expect(commands == [.context])
         #expect(model.panels.open == .init(sessionId: Self.claude, panel: .context))
-        #expect(model.panels.state(.context, sessionId: Self.claude) == PanelState(content: nil, isRefreshing: true, signInURL: nil))
+        #expect(model.panels.state(.context, sessionId: Self.claude) == PanelState(
+            content: nil, receivedAt: nil, requestedAt: clock.date, failure: nil))
+        clock.advance(2)
         model.apply(.commandOutput(sessionId: Self.claude, command: .context, output: .text("42% used")))
-        #expect(model.panels.state(.context, sessionId: Self.claude).content == .text("42% used"))
-        #expect(!model.panels.state(.context, sessionId: Self.claude).isRefreshing)
+        #expect(model.panels.state(.context, sessionId: Self.claude) == PanelState(
+            content: .text("42% used"), receivedAt: clock.date, requestedAt: nil, failure: nil))
         model.closePanel()
         #expect(model.panels.open == nil)
 
@@ -66,14 +69,25 @@ struct SessionPanelTests {
         #expect(model.panels.state(.context, sessionId: Self.claude).content == .text("43% used"))
     }
 
+    /// Offline a panel shows what it had, how old it is, and asks nothing.
     @Test func offlineAPanelShowsWhatItHadAndAsksNothing() {
         let model = makeModel()
         model.open(.usage, sessionId: Self.claude)
-        model.apply(.reconnecting(attempt: 1))
-        // No answer is coming on a dropped link.
-        #expect(!model.panels.state(.usage, sessionId: Self.claude).isRefreshing)
+        model.apply(.commandOutput(sessionId: Self.claude, command: .usage, output: .text("12%")))
         model.open(.usage, sessionId: Self.claude)
-        #expect(commands == [.usage])
+        model.apply(.reconnecting(attempt: 1))
+        // No answer is coming on a dropped link: the refresh ends and says so.
+        let state = model.panels.state(.usage, sessionId: Self.claude)
+        #expect(!state.isRefreshing)
+        #expect(state.failure == AppModel.offlineMessage)
+        model.open(.usage, sessionId: Self.claude)
+        #expect(commands == [.usage, .usage])
+        let offline = model.panels.state(.usage, sessionId: Self.claude)
+        #expect(offline.failure == nil && !offline.isRefreshing)
+        clock.advance(180)
+        #expect(SessionPanelSheet.status(offline, isOffline: true, now: clock.date) == "Last updated 3m ago · offline")
+        #expect(SessionPanelSheet.status(offline, isOffline: false, now: clock.date) == nil)
+        #expect(SessionPanelSheet.placeholder(.empty, isOffline: true) == SessionPanelSheet.offlineEmpty)
         #expect(model.panels.open?.panel == .usage)
         // Nothing opens for a session the host does not list.
         model.closePanel()
@@ -91,7 +105,9 @@ struct SessionPanelTests {
             Issue.record("the catalog's servers show at once")
             return
         }
-        #expect(servers.map(\.rawName) == ["cloudflare"])
+        #expect(servers.map(\.name) == ["cloudflare"])
+        // The catalog's list is not the agent's answer: it has no time of its own.
+        #expect(state.receivedAt == nil)
         model.apply(.commandOutput(sessionId: Self.codex, command: .mcpList, output: .mcp([])))
         #expect(model.panels.state(.mcp, sessionId: Self.codex).content == .servers([]))
     }
@@ -149,8 +165,10 @@ struct SessionPanelTests {
         ] + (0..<300).map { McpServerInfo(name: "s\($0)", state: .connected, toolCount: 1) }
         let rows = PanelServer.rows(servers)
         #expect(rows.count == SessionCatalogStore.Limits.mcp)
-        #expect(rows[0] == PanelServer(name: "github", rawName: "git\u{1B}[2Jhub", state: .connected, toolCount: 0))
-        #expect(rows[1].rawName == "e\u{301}moji 🐙")
+        // A name sanitizing would change is not shown as another name: it is left out.
+        #expect(rows[0] == PanelServer(name: "e\u{301}moji 🐙", state: .unknown, toolCount: nil))
+        #expect(rows[1] == PanelServer(name: "s0", state: .connected, toolCount: 1))
+        #expect(PanelServer.rows([McpServerInfo(name: "n", state: .connected, toolCount: -3)])[0].toolCount == 0)
     }
 
     // MARK: MCP sign-in
@@ -169,9 +187,20 @@ struct SessionPanelTests {
         model.signInMcp(server: "cloud", sessionId: Self.codex)
         model.signInMcp(server: "cloudflare", sessionId: Self.codex)
         #expect(commands == [.mcpList, .mcpLogin(server: "cloudflare")])
+        #expect(model.mcpSignIn(sessionId: Self.codex) == McpSignIn(server: "cloudflare", page: .waiting))
+        // An answer to another command is not the page.
+        model.apply(.commandOutput(sessionId: Self.codex, command: .context, output: .openURL("https://evil.example.com")))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .waiting)
         model.apply(.commandOutput(
-            sessionId: Self.codex, command: .mcpLogin, output: .openURL("https://auth.example.com/x\u{1B}[0m?y=1")))
-        #expect(model.panels.state(.mcp, sessionId: Self.codex).signInURL == "https://auth.example.com/x?y=1")
+            sessionId: Self.codex, command: .mcpLogin, output: .openURL("https://auth.example.com/x?y=1")))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .page(host: "auth.example.com", url: "https://auth.example.com/x?y=1"))
+        // A second page does not replace the first.
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpLogin, output: .openURL("https://other.example.com")))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .page(host: "auth.example.com", url: "https://auth.example.com/x?y=1"))
+        // The next server list ends it.
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpList, output: .mcp([
+            McpServerInfo(name: "cloudflare", state: .needsAuth, toolCount: nil)])))
+        #expect(model.mcpSignIn(sessionId: Self.codex) == nil)
         // Offline, nothing is sent.
         model.apply(.reconnecting(attempt: 1))
         model.signInMcp(server: "cloudflare", sessionId: Self.codex)
@@ -199,70 +228,64 @@ struct SessionPanelTests {
         #expect(commands == [.mcpList])
     }
 
-    // MARK: Stop, rewind, fork
-
-    @Test func stopSendsStopTaskForATaskTheSessionReports() {
-        let model = makeModel()
-        let info = model.sessions.first { $0.id == Self.claude }!
-        model.apply(.sessionUpdated(info.with(backgroundTasks: [BackgroundTaskInfo(id: "bixb61na7", kind: .shell, summary: "npm run dev")])))
-        model.stopBackgroundTask("other", sessionId: Self.claude)
-        model.stopBackgroundTask("bixb61na7", sessionId: Self.claude)
-        #expect(commands == [.stopTask(id: "bixb61na7")])
-        model.apply(.reconnecting(attempt: 1))
-        model.stopBackgroundTask("bixb61na7", sessionId: Self.claude)
-        #expect(commands.count == 1)
+    /// A page is accepted only after this client asked for one, and shown only when it is a
+    /// plain https page; it goes when its server no longer needs a sign-in.
+    @Test func aSignInPageNeedsAnAskAndAPlainHttpsAddress() {
+        let model = makeModel(open: Self.codex)
+        model.apply(.sessionCatalog(Self.catalog(Self.codex, mcp: [McpServerInfo(name: "cf", state: .needsAuth, toolCount: nil)])))
+        model.open(.mcp, sessionId: Self.codex)
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpLogin, output: .openURL("https://auth.example.com")))
+        #expect(model.mcpSignIn(sessionId: Self.codex) == nil)
+        model.signInMcp(server: "cf", sessionId: Self.codex)
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpLogin, output: .openURL("http://auth.example.com")))
+        #expect(model.mcpSignIn(sessionId: Self.codex)?.page == .unreadable)
+        // The server signed in: the sign-in is over.
+        model.apply(.commandOutput(sessionId: Self.codex, command: .mcpList, output: .mcp([
+            McpServerInfo(name: "cf", state: .connected, toolCount: 2)])))
+        #expect(model.mcpSignIn(sessionId: Self.codex) == nil)
     }
 
-    @Test func rewindingFilesAsksForADryRunFirst() {
-        let model = makeModel()
-        model.rewindFiles(to: "u-1", sessionId: Self.claude)
-        #expect(commands == [.rewindFiles(itemId: "u-1", dryRun: true)])
-        // No yes before the preview.
-        model.confirmRewindFiles()
-        #expect(commands.count == 1)
-        let files = (0..<60).map { "Sources/F\($0).swift" } + ["evil\u{1B}[31m.swift"]
-        model.apply(.commandOutput(sessionId: Self.claude, command: .rewindFiles, output: .rewindPreview(files: files, added: -4, removed: 9)))
-        let preview = model.rewind?.preview
-        #expect(preview?.files.count == RewindRequest.maxFiles)
-        #expect(preview?.moreFiles == 11)
-        #expect(preview?.added == 0 && preview?.removed == 9)
-        // A second preview does not replace the one shown.
-        model.apply(.commandOutput(sessionId: Self.claude, command: .rewindFiles, output: .rewindPreview(files: [], added: 0, removed: 0)))
-        #expect(model.rewind?.preview == preview)
-        model.confirmRewindFiles()
-        #expect(commands.last == .rewindFiles(itemId: "u-1", dryRun: false))
-        #expect(model.rewind == nil)
+    @Test func onlyPlainHttpsPagesAreShown() {
+        let good = "https://auth.example.com/oauth?client=octopod&state=x"
+        #expect(McpSignIn.page(from: good) == .page(host: "auth.example.com", url: good))
+        let bad = [
+            "http://auth.example.com", "https://user:pw@auth.example.com", "https://user@auth.example.com",
+            "https:///path", "javascript:alert(1)", "file:///etc/passwd", "https://auth.example.com/\u{1B}[2J",
+            "https://auth.example.com/\u{202E}x", "https://auth.example.com/a b", "https://é.example.com", "",
+            "https://auth.example.com/" + String(repeating: "a", count: McpSignIn.maxURLBytes),
+        ]
+        for raw in bad {
+            #expect(McpSignIn.page(from: raw) == .unreadable, "\(raw)")
+        }
     }
 
-    @Test func aRewindIsDroppedWhenCancelledOrItsSessionGoes() {
-        let model = makeModel()
-        model.rewindFiles(to: "u-1", sessionId: Self.claude)
-        model.cancelRewind()
-        #expect(model.rewind == nil)
-        model.rewindFiles(to: "u-1", sessionId: Self.claude)
-        model.apply(.commandOutput(sessionId: Self.claude, command: .rewindFiles, output: .rewindPreview(files: ["a"], added: 1, removed: 0)))
-        model.apply(.reconnecting(attempt: 1))
-        model.confirmRewindFiles()
-        #expect(commands == [.rewindFiles(itemId: "u-1", dryRun: true), .rewindFiles(itemId: "u-1", dryRun: true)])
-        model.apply(.connected)
-        model.rewindFiles(to: "u-2", sessionId: Self.claude)
-        model.apply(.event(seq: 3, .sessionRemoved(id: Self.claude)))
-        #expect(model.rewind == nil)
-        model.rewindFiles(to: "u-2", sessionId: Self.claude)
-        #expect(model.rewind == nil)
-    }
+    // MARK: No answer
 
-    @Test func forkAndRewindConversationSendOneCommandEach() {
+    /// A refresh the host refuses or never answers ends, and says why; the last content stays.
+    @Test func aRefreshWithoutAnAnswerEndsAndSaysWhy() {
         let model = makeModel()
-        model.fork(from: "u-1", sessionId: Self.claude)
-        model.rewindConversation(to: "u-1", sessionId: Self.claude)
-        #expect(commands == [.fork(itemId: "u-1"), .rewindConversation(itemId: "u-1")])
-        model.apply(.commandOutput(sessionId: Self.claude, command: .fork, output: .forked(conversationId: "c-1")))
-        #expect(model.toast?.message == AppModel.forkedMessage)
-        model.apply(.reconnecting(attempt: 1))
-        model.fork(from: "u-1", sessionId: Self.claude)
-        model.rewindConversation(to: "u-1", sessionId: Self.claude)
-        model.rewindFiles(to: "u-1", sessionId: Self.claude)
-        #expect(commands.count == 2)
+        model.open(.hooks, sessionId: Self.claude)
+        model.apply(.error("not available"))
+        let refused = model.panels.state(.hooks, sessionId: Self.claude)
+        #expect(!refused.isRefreshing)
+        #expect(refused.failure == "Couldn't update: not available")
+        #expect(SessionPanelSheet.placeholder(refused, isOffline: false) == "Couldn't update: not available")
+
+        model.apply(.commandOutput(sessionId: Self.claude, command: .hooks, output: .table(title: "", rows: [["a"]])))
+        model.open(.hooks, sessionId: Self.claude)
+        #expect(SessionPanelSheet.status(model.panels.state(.hooks, sessionId: Self.claude), isOffline: false, now: clock.date)
+            == SessionPanelSheet.updating)
+        clock.advance(AppModel.commandAnswerWindow - 1)
+        model.tick()
+        #expect(model.panels.state(.hooks, sessionId: Self.claude).isRefreshing)
+        clock.advance(1)
+        model.tick()
+        let late = model.panels.state(.hooks, sessionId: Self.claude)
+        #expect(!late.isRefreshing && late.failure == AppModel.noAnswerMessage)
+        #expect(late.content == .table(title: "", rows: [["a"]]))
+        #expect(SessionPanelSheet.status(late, isOffline: false, now: clock.date) == AppModel.noAnswerMessage)
+        #expect(SessionPanelSheet.placeholder(.empty, isOffline: false) == SessionPanelSheet.empty)
+        #expect(SessionPanelSheet.placeholder(PanelState(content: nil, receivedAt: nil, requestedAt: clock.date, failure: nil),
+                                              isOffline: false) == SessionPanelSheet.asking)
     }
 }

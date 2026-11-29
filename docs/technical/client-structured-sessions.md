@@ -134,7 +134,8 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 
 ## Terminal hand-off
 
-`Sources/MCUI/Model/AppModel+Handoff.swift` is the client's side of spec §6.9.
+`Sources/MCUI/Model/AppModel+Handoff.swift` is the client's side of spec §6.9. The state is in
+`Model/Session/RewindRequest.swift` (`TerminalAsk`, `HandoffFlight`).
 
 - **Drive.** The session view shows the terminal while `SessionInfo.drive == .terminal`, and
   the conversation otherwise. There is no local pane state: `AppModel.isInTerminal(_:)` reads
@@ -143,21 +144,35 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
   - `showsLiveTerminal` is true while the shown session is in a terminal; the window's
     shortcut focus then steps aside.
   - `watchTarget` is nil for a session in a terminal, so its timeline is unwatched.
-  - `reconcileHandoff()` (after every host event) drops the composer's focus when the shown
-    session is in a terminal. `focusComposer()` refuses then.
+  - `reconcileHandoff()` (after every host event) keeps `terminalSessions`, the sessions in a
+    terminal at the last event. The shown session going into one drops the composer's focus
+    (`focusComposer()` refuses then); the shown session coming back from one focuses the
+    composer, when the link takes text.
 - **Open.** `openInTerminal(sessionId:)` (⌘T, the More menu, a banner):
-  - needs `connection == .connected`, a live session not already in a terminal, and a
-    known agent; nothing is queued offline;
+  - needs `connection == .connected`, a live session not already in a terminal, a known
+    agent, and no hand-off of it on its way; nothing is queued offline;
   - an idle session sends `openInTerminal(sessionId:interrupt: false, proof:)` at once;
-  - a working session (`working` or `waitingOnMe`) sets `pendingTerminalOpen`, and the
-    composer shows `OpenInTerminalConfirmBar`. `confirmOpenInTerminal()` (the button, or ⌘T
-    again) checks again: the session must still be live, not in a terminal, and the link
-    up. It sends `interrupt: true` only if a turn still runs.
-  - The message goes through `sendProven` with `PresenceStatement.openInTerminal(sessionId:)`
-    (`Sources/MCProtocol/Presence.swift`), so a laptop with an approval key signs it. A
-    declined Touch ID sends nothing.
+  - a working session (`working` or `waitingOnMe`) sets `terminalAsk` (session and time), and
+    the composer shows `OpenInTerminalConfirmBar`. `confirmOpenInTerminal()` (the button, or
+    ⌘T again) is ignored within `terminalConfirmDelay` (0.3 s) of the question, and the
+    question ends after `endConfirmWindow` (5 s, as ⌘E; `expireCommands()` on `tick`). A ⌘T
+    on a stale question asks again. The yes checks again: live session, not in a terminal,
+    known agent, live link, nothing on its way. It sends `interrupt: true` only if a turn
+    still runs. A selection change closes the question (`selectionChanged`).
+  - The message goes through `sendProven` with `PresenceStatement.openInTerminal(sessionId:
+    interrupt:)` (`Sources/MCProtocol/Presence.swift`, signed as
+    `terminal|interrupt or no-interrupt|<sha256 of the id>`), so a laptop with an approval
+    key signs exactly that request. A declined Touch ID sends nothing.
+- **One at a time.** A sent open or return is a `HandoffFlight` in `terminalFlights` until
+  the session's drive shows its target, any `.error` arrives, the link drops, the session
+  goes, or `commandAnswerWindow` (15 s) passes. Meanwhile open and return send nothing, and
+  the bar reads "Returning…".
 - **Return.** `returnFromTerminal(sessionId:)` sends `returnFromTerminal` only for a session
-  in a terminal, on a live link. ⌘T in a terminal returns.
+  in a terminal, on a live link, with nothing on its way. ⌘T in a terminal returns.
+- **⌘T** (`toggleTerminal`) does nothing while a sheet is open (`hasOpenSheet`: a panel, the
+  review, New session, a sign-in). The menu item ignores a held key's repeats
+  (`CommandActions.isKeyRepeat`, `Sources/MCUI/App/AppScenes.swift`); the window's key
+  handler only takes key-down presses.
 - **No agent text in a command.** The messages carry the session id only. `TerminalPane`
   attaches with `TerminalCommand.attach`: an argument array, the tmux target `=<name>`, and
   a name that must be 1–64 characters of `[a-z0-9-]` (anything else is refused, never
@@ -178,7 +193,7 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 | `interrupted` | `status == .interrupted` |
 | `usageLimit(resetsAt:)` | a Claude session that `errored` while `AppModel.isAtLimit(usage)`; the earliest future reset of a window at the limit |
 | `untrustedFolder` | `SessionInfo.restriction == .untrustedFolder` |
-| `mcpNeedsAuth(names)` | catalog MCP servers in `needsAuth`, at most 8 names, through `PanelServer.rows` (sanitized) |
+| `mcpNeedsAuth(names)` | catalog MCP servers in `needsAuth`, at most 8 names, through `PanelServer.rows` |
 
 `AppModel.banners(for:)` feeds them to `SessionBanners`, above the Now card. Their buttons
 are `focusable(false)`, so a banner never takes the keyboard. A banner is a row above the
@@ -188,36 +203,70 @@ list; the list's scroll position and follow state do not change.
 
 `SessionPanel` (`Model/Session/SessionPanel.swift`): `mcp`, `context`, `usage`, `rules`,
 `hooks`, `memory`, `info`. Each runs one `SessionCommand` (`runCommand`): `mcpList`,
-`context`, `usage`, `permissionRules`, `hooks`, `memoryFiles`, `status`.
+`context`, `usage`, `permissionRules`, `hooks`, `memoryFiles`, `status`. The model is in
+`Model/AppModel+SessionPanels.swift`.
 
-- `AppModel.panels` is a `SessionPanels` value: the open panel, and each panel's last
-  `PanelState` (content, `isRefreshing`, the MCP sign-in URL) per session.
+- `AppModel.panels` is a `SessionPanels` value: the open panel, each panel's `PanelState`
+  per session (content, `receivedAt`, `requestedAt` while an answer is awaited, `failure`),
+  and each session's `McpSignIn`.
 - `open(_:sessionId:)` opens the panel at once on its last content and sends the command
   (offline it sends nothing). The MCP panel's first content is the catalog's server list.
 - `commandOutput` goes through `applyCommandOutput`: only for a live session; into the
-  panel of its command. `PanelContent.of` sanitizes and bounds the output: text with
-  `TextSanitizer.multiline` to 64 KiB; tables to 512 rows, 16 columns and 512 characters a
-  cell; MCP servers once each, at most 128, without an empty name or one over 128 bytes.
-- `SessionPanelSheet` (`Views/Session/Panels/SessionPanelSheet.swift`) draws every panel;
-  `McpPanel.swift` draws the servers. The other six panels share the sheet's text and
-  table views.
-- MCP sign-in, `signInMcp(server:sessionId:)`: only for a server the open panel lists in
-  `needsAuth`, by its exact name. Codex sends `runCommand(.mcpLogin(server:))`; the
-  `openURL` answer is shown as sanitized text (the session's sign-in card opens the page).
-  Claude closes the panel and calls `openInTerminal`.
-- Panels and their content go with their session; a dropped link stops every refresh.
+  panel of its command, stamped `receivedAt`. `PanelContent.of` sanitizes and bounds the
+  output: text with `TextSanitizer.multiline` to 64 KiB; tables to 512 rows, 16 columns and
+  512 characters a cell; MCP servers once each, at most 128, without an empty name, one over
+  128 bytes, or one that sanitizing would change.
+- **No answer.** Errors name no command, so any `.error` ends every awaited refresh with
+  "Couldn't update: <error>" (`commandsFailed`); a refresh older than
+  `commandAnswerWindow` ends with "No answer from the agent." on `tick`; a dropped link ends
+  them with "The connection dropped before the agent answered." The content stays.
+- `SessionPanelSheet` (`Views/Session/Panels/SessionPanelSheet.swift`) draws every panel:
+  `status(_:isOffline:now:)` is the line under the title ("Updating…", the failure, or
+  "Last updated <age> ago · offline" on a dead link), `placeholder(_:isOffline:)` an empty
+  panel's text. `McpPanel.swift` draws the servers and the sign-in.
+- **MCP sign-in**, `signInMcp(server:sessionId:)`: only for a server the MCP panel lists in
+  `needsAuth`, by its exact name. Codex records `McpSignIn(server:page: .waiting)` and sends
+  `runCommand(.mcpLogin(server:))`. An `openURL` answer is taken only for `mcpLogin`, only
+  while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable
+  ASCII, at most 2 048 bytes, and `URLComponents` reads `https`, a non-empty host, and no
+  user or password; otherwise `.unreadable`. The panel shows the host on its own line and
+  the address as selectable text; nothing opens it. The sign-in ends with the next
+  `mcpList` answer, and is not shown once its server no longer needs one
+  (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
+- Panels and their content go with their session.
 
 ## Background work, rewind and fork
 
+`Model/AppModel+Rewind.swift`; the request is `RewindRequest` (immutable, in
+`Model/Session/RewindRequest.swift`).
+
 - `BackgroundStopButton` on each background task sends `runCommand(.stopTask(id:))`, only
-  for a task id the session reports.
+  for a task id the session reports. Its `done` says "Stopped the background task."
 - A user message's context menu (`UserRowMenu` in `ConversationList.swift`), only for a live
   session:
-  - **Rewind files to here** sets `rewind` and sends `rewindFiles(itemId:dryRun: true)`. The
-    `rewindPreview` answer fills `RewindRequest.preview` (sanitized, 50 files listed). Only
-    then does `confirmRewindFiles()` send `dryRun: false`. `RewindConfirmBar` shows it.
-  - **Fork from here** sends `fork(itemId:)`; a `forked` answer shows a toast.
-  - **Rewind conversation to here** sends `rewindConversation(itemId:)`.
+  - **Rewind files to here** (`rewindFiles(to:sessionId:)`) records a `.files` request in
+    phase `.checking` with the message's excerpt (60 characters, sanitized) and a
+    `Baseline` (the session's status, the timeline's `lastId` and row count), and sends
+    `rewindFiles(itemId:dryRun: true)`. A second rewind is refused while one is checking.
+    The `rewindPreview` answer (only for `rewindFiles`, only while checking) becomes
+    `.preview`, with a fresh baseline. `confirmRewind()` sends `dryRun: false` only for a
+    preview whose baseline still matches, on a live link.
+  - **Rewind conversation to here** records a `.conversation` request in `.confirming`;
+    refused while a turn runs ("Rewinding waits until the agent finishes its step."). Its
+    yes checks the baseline and the turn again, then sends `rewindConversation(itemId:)`.
+  - **Stale.** `dropStaleRewind()` runs after every host event and every timeline batch: a
+    preview or a question whose baseline changed goes, with "The conversation moved on:
+    ask again to rewind."
+  - **No answer.** A dry run ends `.failed` on any `.error`, after `commandAnswerWindow`, or
+    when the link drops, as the panels do; a late preview is not taken.
+  - `RewindConfirmBar` draws under the message (`ConversationList`'s `rewind`), or above
+    the composer while that message is not drawn. Cancel has Escape.
+  - `done` answers say "Files rewound to that message." and "Conversation rewound to that
+    message."
+  - **Fork from here** sends `fork(itemId:)`; only a `forked` answer to `fork` shows the toast.
+- **For the host (F1, I4):** the client ties a preview to its request by the one dry run it
+  allows at a time. The host is to echo the `itemId` in the preview and refuse a real
+  rewind without a matching fresh dry run.
 
 ## Plan mode at start
 

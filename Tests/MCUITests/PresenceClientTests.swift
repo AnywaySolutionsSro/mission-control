@@ -139,10 +139,10 @@ struct PresenceClientTests {
     @Test func openingInATerminalIsSigned() async throws {
         let signer = FakePresenceSigner()
         let model = model(signer: signer)
-        model.sendProven(.openInTerminal(sessionId: "s-1"), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-1", interrupt: false, proof: $0) }
+        model.sendProven(.openInTerminal(sessionId: "s-1", interrupt: false), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-1", interrupt: false, proof: $0) }
         #expect(await until { sent.all.contains { if case .openInTerminal("s-1", false, .some) = $0 { true } else { false } } })
         model.presenceSigner = nil
-        model.sendProven(.openInTerminal(sessionId: "s-2"), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0) }
+        model.sendProven(.openInTerminal(sessionId: "s-2", interrupt: false), reason: AppModel.openInTerminalReason) { .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0) }
         #expect(sent.all.contains { if case .openInTerminal("s-2", false, nil) = $0 { true } else { false } })
     }
 }

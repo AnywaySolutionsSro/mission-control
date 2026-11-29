@@ -8,12 +8,17 @@ import SwiftUI
 struct McpPanel: View {
     let servers: [PanelServer]
     let agent: AgentKind
-    /// The sign-in page Codex opened, sanitized (the session's sign-in card opens it).
-    let signInURL: String?
+    /// The sign-in this client asked Codex for, and the page it opened.
+    let signIn: McpSignIn?
     let onSignIn: (String) -> Void
 
     static let empty = "This session has no MCP servers."
-    static let urlNote = "Codex opened a sign-in page. Open it from the sign-in card in the session:"
+    static let waiting = "Waiting for Codex's sign-in page…"
+    static let unreadable = "Codex sent a sign-in page Octopod can't show."
+
+    static func pageNote(server: String) -> String {
+        "Codex's sign-in page for " + server + ". Copy it into a browser:"
+    }
 
     /// What "Sign in" says for the agent.
     static func signInTitle(for agent: AgentKind) -> String {
@@ -51,16 +56,39 @@ struct McpPanel: View {
                     }
                 }
             }
-            if let signInURL {
-                VStack(alignment: .leading, spacing: Metrics.xxs) {
-                    Text(verbatim: Self.urlNote).font(Typography.small).foregroundStyle(Palette.textSecondary)
-                    Text(verbatim: signInURL)
-                        .font(Typography.monoSmall)
-                        .foregroundStyle(Palette.textPrimary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
+            if let signIn {
+                McpSignInView(signIn: signIn)
+            }
+        }
+    }
+}
+
+/// The page Codex opened for a sign-in: its host on a line of its own, then the address.
+struct McpSignInView: View {
+    let signIn: McpSignIn
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xxs) {
+            switch signIn.page {
+            case .waiting:
+                Text(verbatim: McpPanel.waiting).font(Typography.small).foregroundStyle(Palette.textSecondary)
+            case .unreadable:
+                Text(verbatim: McpPanel.unreadable).font(Typography.small).foregroundStyle(Palette.warning)
+            case .page(let host, let url):
+                Text(verbatim: McpPanel.pageNote(server: signIn.server))
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textSecondary)
+                Text(verbatim: host)
+                    .font(Typography.bodyEmphasis)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(verbatim: url)
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -102,6 +130,6 @@ struct McpServerRow: View {
 
     /// Sends back the name exactly as the agent reported it.
     func signIn() {
-        onSignIn(server.rawName)
+        onSignIn(server.name)
     }
 }

@@ -52,23 +52,44 @@ struct HandoffSnapshotTests {
         assertAppearances(of: window(model), size: SnapshotSize.window, named: "session-banners")
     }
 
+    static func request(_ phase: RewindRequest.Phase, kind: RewindRequest.Kind = .files, excerpt: String = "Produce the report") -> RewindRequest {
+        RewindRequest(
+            kind: kind, sessionId: "s", itemId: "u-1", excerpt: excerpt, phase: phase,
+            baseline: RewindRequest.Baseline(status: .idle, lastItemId: nil, rowCount: 0))
+    }
+
     @Test func theRewindQuestionBeforeAndAfterItsDryRun() {
-        let asking = RewindRequest(sessionId: "s", itemId: "u-1", preview: nil)
-        let answered = RewindRequest(
-            sessionId: "s", itemId: "u-1",
-            preview: RewindRequest.preview(files: ["Sources/App.swift", "README.md"], added: 12, removed: 3))
+        let preview = RewindRequest.preview(files: ["Sources/App.swift", "README.md"], added: 12, removed: 3)
         let gallery = Canvas(alignment: .top) {
             VStack(spacing: Metrics.md) {
-                RewindConfirmBar(request: asking, onConfirm: {}, onCancel: {})
-                RewindConfirmBar(request: answered, onConfirm: {}, onCancel: {})
+                RewindConfirmBar(request: Self.request(.checking(since: Fixtures.now)), onConfirm: {}, onCancel: {})
+                RewindConfirmBar(request: Self.request(.preview(preview)), onConfirm: {}, onCancel: {})
+                RewindConfirmBar(request: Self.request(.confirming, kind: .conversation), onConfirm: {}, onCancel: {})
             }
         }
-        assertAppearances(of: gallery, size: SnapshotSize.card, named: "rewind-bars")
-        #expect(RewindConfirmBar.summary(answered.preview!) == "2 files go back · +12 −3 lines. The conversation stays.")
-        let one = RewindRequest.preview(files: ["a"], added: 1, removed: 0)
-        #expect(RewindConfirmBar.summary(one).hasPrefix("1 file go back"))
-        let many = RewindRequest(sessionId: "s", itemId: "u", preview: RewindRequest.preview(files: (0..<60).map { "f\($0)" }, added: 0, removed: 0))
-        #expect(renderPNG(NSHostingController(rootView: RewindConfirmBar(request: many, onConfirm: {}, onCancel: {})), size: SnapshotSize.card) != nil)
+        assertAppearances(of: gallery, size: CGSize(width: 860, height: 420), named: "rewind-bars")
+        #expect(RewindConfirmBar.summary(preview) == "2 files go back · +12 −3 lines. The conversation stays.")
+        #expect(RewindConfirmBar.summary(RewindRequest.preview(files: ["a"], added: 1, removed: 0)).hasPrefix("1 file goes back"))
+        #expect(RewindConfirmBar.title(Self.request(.confirming, excerpt: "")) == "Rewind files to this message?")
+        #expect(RewindConfirmBar.title(Self.request(.confirming, kind: .conversation)) == "Rewind the conversation to “Produce the report”?")
+        let many = Self.request(.preview(RewindRequest.preview(files: (0..<60).map { "f\($0)" }, added: 0, removed: 0)))
+        let failed = Self.request(.failed(AppModel.noAnswerMessage))
+        for request in [many, failed] {
+            #expect(renderPNG(NSHostingController(rootView: RewindConfirmBar(request: request, onConfirm: {}, onCancel: {})), size: SnapshotSize.card) != nil)
+        }
+    }
+
+    /// The question sits under the message it goes back to.
+    @Test func theRewindQuestionSitsAtItsMessage() {
+        let model = open("s-e5d2", items: TimelineFixtures.withPlan)
+        model.rewindFiles(to: "u-1", sessionId: "s-e5d2")
+        model.apply(.commandOutput(
+            sessionId: "s-e5d2", command: .rewindFiles, output: .rewindPreview(files: ["Sources/App.swift"], added: 4, removed: 1)))
+        assertAppearances(of: window(model), size: SnapshotSize.window, named: "rewind-at-row")
+        // A message not drawn (not held): the question shows above the composer instead.
+        model.cancelRewind()
+        model.rewindConversation(to: "u-old", sessionId: "s-e5d2")
+        #expect(renderPNG(NSHostingController(rootView: window(model)), size: SnapshotSize.window) != nil)
     }
 
     // MARK: Buttons
@@ -84,7 +105,9 @@ struct HandoffSnapshotTests {
         let body = ConversationBody(model: model, session: try #require(model.selectedSession), store: model.selectedTimeline)
         body.rewindFiles("u-1")
         body.fork("u-1")
+        // Refused while the dry run waits for its preview.
         body.rewindConversation("u-1")
+        #expect(body.rewindBar?.request.itemId == "u-1")
         view.openMcp()
         view.signInMcp("nothing")
         #expect(sent.all.filter { if case .watchTimeline = $0 { false } else if case .unwatchTimeline = $0 { false } else { true } } == [
@@ -92,7 +115,6 @@ struct HandoffSnapshotTests {
             .returnFromTerminal(sessionId: "s-e5d2"),
             .runCommand(sessionId: "s-e5d2", command: .rewindFiles(itemId: "u-1", dryRun: true)),
             .runCommand(sessionId: "s-e5d2", command: .fork(itemId: "u-1")),
-            .runCommand(sessionId: "s-e5d2", command: .rewindConversation(itemId: "u-1")),
             .runCommand(sessionId: "s-e5d2", command: .mcpList),
         ])
         #expect(view.isPanelShown.wrappedValue)

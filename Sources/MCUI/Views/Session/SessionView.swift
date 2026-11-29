@@ -30,7 +30,8 @@ struct SessionView: View {
             // The bar and the composer swap in the same update as the drive.
             if !isEnded, model.isInTerminal(session.id) {
                 terminal.column()
-                TerminalHandoffBar(agent: session.agent, onReturn: returnFromTerminal)
+                TerminalHandoffBar(
+                    agent: session.agent, isReturning: model.isHandingOff(session.id), onReturn: returnFromTerminal)
                     .column()
             } else {
                 conversation.attachmentDropArea(actions: dropActions, isEnabled: acceptsDrops)
@@ -51,6 +52,7 @@ struct SessionView: View {
         if let open = model.panels.open, open.sessionId == session.id {
             SessionPanelSheet(
                 panel: open.panel, state: model.panels.state(open.panel, sessionId: session.id), agent: session.agent,
+                signIn: model.mcpSignIn(sessionId: session.id), isOffline: model.connection != .connected, now: model.now,
                 onSignIn: signInMcp, onClose: model.closePanel)
         }
     }
@@ -120,8 +122,10 @@ struct SessionView: View {
                 OpenInTerminalConfirmBar(onConfirm: model.confirmOpenInTerminal, onCancel: model.cancelOpenInTerminal)
                     .column()
             }
-            if !isEnded, let request = model.rewind, request.sessionId == session.id {
-                RewindConfirmBar(request: request, onConfirm: model.confirmRewindFiles, onCancel: model.cancelRewind)
+            // The rewind's bar sits under its message; here only while that message is not drawn.
+            if !isEnded, let request = model.rewind, request.sessionId == session.id,
+               store?.visibleRows.contains(where: { $0.id == request.itemId }) != true {
+                RewindConfirmBar(request: request, onConfirm: model.confirmRewind, onCancel: model.cancelRewind)
                     .column()
             }
             if !model.sessionDecisions(for: session.id).isEmpty {
@@ -336,6 +340,7 @@ struct ConversationBody: View {
             expansion: model.stripExpansion(for: store),
             onToggleStrip: toggleStrip,
             userRowActions: userRowActions,
+            rewind: rewindBar,
             onShowEarlier: store.showEarlier
         )
     }
@@ -344,6 +349,12 @@ struct ConversationBody: View {
     var userRowActions: UserRowActions? {
         guard model.selectedSession?.id == session.id else { return nil }
         return UserRowActions(rewindFiles: rewindFiles, fork: fork, rewindConversation: rewindConversation)
+    }
+
+    /// This session's rewind question, drawn under its message.
+    var rewindBar: RewindBar? {
+        guard let request = model.rewind, request.sessionId == session.id else { return nil }
+        return RewindBar(request: request, confirm: model.confirmRewind, cancel: model.cancelRewind)
     }
 
     func rewindFiles(_ itemId: String) {

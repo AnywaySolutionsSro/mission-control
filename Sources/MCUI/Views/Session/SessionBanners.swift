@@ -74,7 +74,7 @@ enum SessionBanner: Equatable {
     func title(agentName: String) -> String {
         switch self {
         case .untrustedFolder: "Codex doesn't trust this folder yet"
-        case .mcpNeedsAuth(let names): names.count == 1 ? "\(names[0]) needs you to sign in" : "MCP servers need you to sign in"
+        case .mcpNeedsAuth(let names): names.count == 1 ? "MCP server \(names[0]) needs you to sign in" : "MCP servers need you to sign in"
         case .loginRequired: agentName + " needs you to sign in"
         case .interrupted: "This session was interrupted"
         case .unsupportedVersion(let version):

@@ -46,7 +46,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | Keys | Does |
 |---|---|
 | ⌘L | Type in the composer |
-| ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T is the yes |
+| ⌘T | Open the session in a terminal; again, return to Octopod. While "Interrupt and open in a terminal?" asks, ⌘T (after a moment) is the yes. Nothing while a sheet is open |
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |

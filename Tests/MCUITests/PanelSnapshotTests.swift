@@ -19,15 +19,24 @@ struct PanelSnapshotTests {
         McpServerInfo(name: "next", state: .unknown, toolCount: nil),
     ])
 
-    func sheet(_ panel: SessionPanel, _ content: PanelContent?, refreshing: Bool = false, url: String? = nil, agent: AgentKind = .codex) -> SessionPanelSheet {
-        SessionPanelSheet(
-            panel: panel, state: PanelState(content: content, isRefreshing: refreshing, signInURL: url), agent: agent,
+    static let now = Fixtures.now
+
+    func sheet(
+        _ panel: SessionPanel, _ content: PanelContent?, refreshing: Bool = false, signIn: McpSignIn? = nil,
+        agent: AgentKind = .codex, failure: String? = nil, offline: Bool = false
+    ) -> SessionPanelSheet {
+        let state = PanelState(
+            content: content, receivedAt: Self.now.addingTimeInterval(-120), requestedAt: refreshing ? Self.now : nil,
+            failure: failure)
+        return SessionPanelSheet(
+            panel: panel, state: state, agent: agent, signIn: signIn, isOffline: offline, now: Self.now,
             onSignIn: { _ in }, onClose: {})
     }
 
     @Test func mcpServersForCodexWithASignInPage() {
         assertAppearances(
-            of: sheet(.mcp, .servers(Self.servers), refreshing: true, url: "https://auth.example.com/oauth?client=octopod"),
+            of: sheet(.mcp, .servers(Self.servers), refreshing: true, signIn: McpSignIn(
+                server: "cloudflare", page: .page(host: "auth.example.com", url: "https://auth.example.com/oauth?client=octopod"))),
             size: SessionPanelSheet.size, named: "panel-mcp-codex")
     }
 
@@ -46,18 +55,25 @@ struct PanelSnapshotTests {
 
     @Test func beforeAndWithoutAnAnswerThePanelSaysSo() {
         assertAppearances(of: sheet(.hooks, nil, refreshing: true), size: SessionPanelSheet.size, named: "panel-asking")
+        assertAppearances(
+            of: sheet(.context, .text("Context: 42%"), failure: AppModel.noAnswerMessage), size: SessionPanelSheet.size,
+            named: "panel-no-answer")
+        assertAppearances(of: sheet(.context, .text("Context: 42%"), offline: true), size: SessionPanelSheet.size, named: "panel-offline")
+        let waiting = McpSignIn(server: "cf", page: .waiting)
+        let unreadable = McpSignIn(server: "cf", page: .unreadable)
         for state in [sheet(.hooks, nil), sheet(.memory, .done), sheet(.info, .unsupported), sheet(.usage, .text("")),
-                      sheet(.rules, .table(title: "", rows: [])), sheet(.mcp, .servers([]))] {
+                      sheet(.rules, .table(title: "", rows: [])), sheet(.mcp, .servers([])),
+                      sheet(.mcp, .servers(Self.servers), signIn: waiting), sheet(.mcp, .servers(Self.servers), signIn: unreadable),
+                      sheet(.hooks, nil, failure: "Couldn't update: x")] {
             #expect(renderPNG(NSHostingController(rootView: state), size: SessionPanelSheet.size) != nil)
         }
     }
 
     @Test func aServerRowSignsInByItsExactName() {
         var names: [String] = []
-        let server = PanelServer.rows([McpServerInfo(name: "cloud\u{1B}[0mflare", state: .needsAuth, toolCount: 1)])[0]
+        let server = PanelServer.rows([McpServerInfo(name: "cloudflare", state: .needsAuth, toolCount: 1)])[0]
         McpServerRow(server: server, agent: .codex, onSignIn: { names.append($0) }).signIn()
-        #expect(names == ["cloud\u{1B}[0mflare"])
-        #expect(server.name == "cloudflare")
+        #expect(names == ["cloudflare"])
         #expect(McpPanel.stateText(.needsAuth) == "Needs sign-in")
         #expect(Set([McpServerInfo.State.connected, .pending, .failed, .needsAuth, .disabled, .unknown].map(McpPanel.stateText)).count == 6)
     }

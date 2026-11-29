@@ -36,8 +36,9 @@ public enum PresenceStatement: Equatable, Sendable {
     case addSource(path: String, kind: ProjectSourceKind?, depth: Int)
     /// Removing a project source.
     case removeSource(path: String)
-    /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal").
-    case openInTerminal(sessionId: String)
+    /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
+    /// interrupting its running turn or not: a proof for one never fits the other.
+    case openInTerminal(sessionId: String, interrupt: Bool)
 
     static let version = "mc-presence-1"
 
@@ -56,7 +57,8 @@ public enum PresenceStatement: Equatable, Sendable {
         case .addSource(let path, let kind, let depth):
             ["source-add", kind?.rawValue ?? "auto", String(depth), Self.hash(path)]
         case .removeSource(let path): ["source-remove", Self.hash(path)]
-        case .openInTerminal(let sessionId): ["terminal", Self.hash(sessionId)]
+        case .openInTerminal(let sessionId, let interrupt):
+            ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

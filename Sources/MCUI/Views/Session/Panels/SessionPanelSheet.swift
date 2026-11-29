@@ -10,11 +10,27 @@ struct SessionPanelSheet: View {
     static let empty = "Nothing to show."
     static let unsupported = "The agent answered with something this version of Octopod can't show."
 
+    static let offlineEmpty = "Offline: nothing to show until the host is back."
+
     let panel: SessionPanel
     let state: PanelState
     let agent: AgentKind
+    /// The MCP sign-in this client asked for, while its server still needs one.
+    var signIn: McpSignIn?
+    /// The link to the host is down: what shows is as of `state.receivedAt`.
+    var isOffline = false
+    var now = Date()
     let onSignIn: (String) -> Void
     let onClose: () -> Void
+
+    /// The line under the title: updating, why the last update failed, or how old the
+    /// content is while offline; nil when there is nothing to say.
+    static func status(_ state: PanelState, isOffline: Bool, now: Date) -> String? {
+        if state.isRefreshing, state.content != nil { return updating }
+        if let failure = state.failure, state.content != nil { return failure }
+        guard isOffline, let at = state.receivedAt else { return nil }
+        return "Last updated " + Age.format(from: at, to: now) + " ago · offline"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
@@ -31,9 +47,14 @@ struct SessionPanelSheet: View {
         HStack(spacing: Metrics.sm) {
             Image(systemName: panel.symbol).foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
             Text(verbatim: panel.title).font(Typography.title).foregroundStyle(Palette.textPrimary)
-            if state.isRefreshing, state.content != nil {
-                ProgressView().controlSize(.mini)
-                Text(verbatim: Self.updating).font(Typography.small).foregroundStyle(Palette.textTertiary)
+            if let status = Self.status(state, isOffline: isOffline, now: now) {
+                if state.isRefreshing {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(verbatim: status)
+                    .font(Typography.small)
+                    .foregroundStyle(state.failure == nil ? Palette.textTertiary : Palette.warning)
+                    .lineLimit(1)
             }
             Spacer()
             Button(action: onClose) {
@@ -47,9 +68,9 @@ struct SessionPanelSheet: View {
     @ViewBuilder private var content: some View {
         switch state.content {
         case nil:
-            placeholder(state.isRefreshing ? Self.asking : Self.empty, busy: state.isRefreshing)
+            placeholder(Self.placeholder(state, isOffline: isOffline), busy: state.isRefreshing)
         case .servers(let servers):
-            McpPanel(servers: servers, agent: agent, signInURL: state.signInURL, onSignIn: onSignIn)
+            McpPanel(servers: servers, agent: agent, signIn: signIn, onSignIn: onSignIn)
         case .text(let text):
             ScrollView {
                 Text(verbatim: text.isEmpty ? Self.empty : text)
@@ -65,6 +86,13 @@ struct SessionPanelSheet: View {
         case .unsupported:
             placeholder(Self.unsupported, busy: false)
         }
+    }
+
+    /// What an empty panel says: asking, why the asking failed, offline, or nothing.
+    static func placeholder(_ state: PanelState, isOffline: Bool) -> String {
+        if state.isRefreshing { return asking }
+        if let failure = state.failure { return failure }
+        return isOffline ? offlineEmpty : empty
     }
 
     private func placeholder(_ text: String, busy: Bool) -> some View {

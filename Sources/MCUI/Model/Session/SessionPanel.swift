@@ -99,43 +99,50 @@ public enum PanelContent: Equatable, Sendable {
     }
 }
 
-/// One MCP server as a panel draws it: its name sanitized for display, and the name exactly
-/// as the agent reported it, which is what "Sign in" sends back.
+/// One MCP server as a panel draws it. Only a server whose name sanitizing leaves as it is
+/// is kept, so the name shown is exactly the name "Sign in" sends back.
 public struct PanelServer: Equatable, Sendable, Identifiable {
     public let name: String
-    public let rawName: String
     public let state: McpServerInfo.State
     public let toolCount: Int?
 
-    public var id: String { rawName }
+    public var id: String { name }
 
     /// Names longer than this are not servers Octopod sends back (`SessionCatalogStore.Text.name`).
     static let maxNameBytes = 128
 
     /// The servers, bounded (`SessionCatalogStore.Limits.mcp`), once each, without a name
-    /// too long or empty to send back.
+    /// that is empty, too long to send back, or changed by sanitizing.
     static func rows(_ servers: [McpServerInfo]) -> [PanelServer] {
         var seen: Set<String> = []
         return servers
-            .filter { !$0.name.isEmpty && $0.name.utf8.count <= maxNameBytes && seen.insert($0.name).inserted }
-            .prefix(SessionCatalogStore.Limits.mcp)
-            .map { server in
-                PanelServer(
-                    name: CardText.plain(server.name, maxLength: AppModel.Limits.name), rawName: server.name,
-                    state: server.state, toolCount: server.toolCount.map { max(0, $0) })
+            .filter { server in
+                !server.name.isEmpty && server.name.utf8.count <= maxNameBytes
+                    && CardText.plain(server.name, maxLength: AppModel.Limits.name) == server.name
+                    && seen.insert(server.name).inserted
             }
+            .prefix(SessionCatalogStore.Limits.mcp)
+            .map { PanelServer(name: $0.name, state: $0.state, toolCount: $0.toolCount.map { max(0, $0) }) }
     }
 }
 
-/// A panel's last known content and whether a fresher one was asked for.
+/// A panel's last known content, when it came, and whether a fresher one is on its way.
 public struct PanelState: Equatable, Sendable {
     public var content: PanelContent?
-    public var isRefreshing: Bool
-    /// The sign-in page the agent opened for an MCP server (Codex), sanitized; shown as text.
-    public var signInURL: String?
+    /// When `content` arrived from the agent; nil for none, or for the catalog's list.
+    public var receivedAt: Date?
+    /// When the agent was last asked, while its answer is awaited.
+    public var requestedAt: Date?
+    /// Why the last refresh ended without an answer (sanitized).
+    public var failure: String?
+
+    public var isRefreshing: Bool { requestedAt != nil }
+
+    static let empty = PanelState(content: nil, receivedAt: nil, requestedAt: nil, failure: nil)
 }
 
-/// The open panel and every panel's last content, per session, as one value.
+/// The open panel, every panel's last content per session, and each session's MCP sign-in,
+/// as one value.
 public struct SessionPanels: Equatable, Sendable {
     public struct Target: Equatable, Sendable {
         public let sessionId: String
@@ -145,18 +152,27 @@ public struct SessionPanels: Equatable, Sendable {
     /// The panel on screen, if any.
     public private(set) var open: Target?
     private var states: [String: [SessionPanel: PanelState]] = [:]
+    private var signIns: [String: McpSignIn] = [:]
 
     public init() {}
 
     public func state(_ panel: SessionPanel, sessionId: String) -> PanelState {
-        states[sessionId]?[panel] ?? PanelState(content: nil, isRefreshing: false, signInURL: nil)
+        states[sessionId]?[panel] ?? .empty
     }
 
-    /// Opened on `panel`, showing what it last showed, and marked refreshing when asked again.
-    func opening(_ panel: SessionPanel, sessionId: String, refreshing: Bool) -> SessionPanels {
+    /// The MCP sign-in this client asked for in `sessionId`, if any.
+    public func signIn(sessionId: String) -> McpSignIn? {
+        signIns[sessionId]
+    }
+
+    /// Opened on `panel`, showing what it last showed; asked again at `requestedAt` (nil: offline).
+    func opening(_ panel: SessionPanel, sessionId: String, requestedAt: Date?) -> SessionPanels {
         var next = self
         next.open = Target(sessionId: sessionId, panel: panel)
-        next.update(panel, sessionId) { $0.isRefreshing = refreshing }
+        next.update(panel, sessionId) {
+            $0.requestedAt = requestedAt
+            $0.failure = nil
+        }
         return next
     }
 
@@ -166,26 +182,33 @@ public struct SessionPanels: Equatable, Sendable {
         return next
     }
 
-    /// With `content` as the panel's latest; it is no longer refreshing.
-    func receiving(_ content: PanelContent, for panel: SessionPanel, sessionId: String) -> SessionPanels {
+    /// With `content` as the panel's latest, received at `at` (nil: not from the agent).
+    func receiving(_ content: PanelContent, for panel: SessionPanel, sessionId: String, at: Date?) -> SessionPanels {
         var next = self
         next.update(panel, sessionId) {
             $0.content = content
-            $0.isRefreshing = false
+            $0.receivedAt = at ?? $0.receivedAt
+            $0.requestedAt = nil
+            $0.failure = nil
         }
         return next
     }
 
-    func withSignInURL(_ url: String?, sessionId: String) -> SessionPanels {
+    func with(signIn: McpSignIn?, sessionId: String) -> SessionPanels {
         var next = self
-        next.update(.mcp, sessionId) { $0.signInURL = url }
+        next.signIns[sessionId] = signIn
         return next
     }
 
-    /// Every refresh stopped (the link dropped: no answer is coming).
-    func notRefreshing() -> SessionPanels {
+    /// Every refresh asked before `cutoff` (all, when nil) ends with `failure`.
+    func failingRefreshes(before cutoff: Date?, _ failure: String) -> SessionPanels {
         var next = self
-        next.states = states.mapValues { $0.mapValues { PanelState(content: $0.content, isRefreshing: false, signInURL: $0.signInURL) } }
+        next.states = states.mapValues { panels in
+            panels.mapValues { state in
+                guard let asked = state.requestedAt, cutoff.map({ asked <= $0 }) ?? true else { return state }
+                return PanelState(content: state.content, receivedAt: state.receivedAt, requestedAt: nil, failure: failure)
+            }
+        }
         return next
     }
 
@@ -193,6 +216,7 @@ public struct SessionPanels: Equatable, Sendable {
     func keeping(_ keep: (String) -> Bool) -> SessionPanels {
         var next = self
         next.states = states.filter { keep($0.key) }
+        next.signIns = signIns.filter { keep($0.key) }
         if let open, !keep(open.sessionId) {
             next.open = nil
         }
