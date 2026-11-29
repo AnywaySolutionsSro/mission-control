@@ -51,7 +51,7 @@ Builds `build/Octopod.app` from the SwiftPM release products.
 5. Writes the version into `Info.plist`.
 6. Copies the icon.
 7. Embeds `Sparkle.framework` in `Contents/Frameworks` and adds the rpath, so the app finds Sparkle only in its own bundle.
-8. Signs every embedded piece inside-out with one identity. `mc-hook` and `mc-relay` get no entitlements.
+8. Signs every embedded piece inside-out with one identity. `mc-hook`, `mc-relay` and `octopod-agentd` get no entitlements. `scripts/sign-app.sh` signs every helper it finds in `Contents/MacOS`, so it needs no list.
 9. Verifies the signature (`codesign --verify --strict --deep`).
 10. Runs a launch check: the headless host must load and keep running, with a private temporary root and tmux server.
 
@@ -111,6 +111,7 @@ Octopod.app/Contents/
   MacOS/Octopod          the app
   MacOS/mc-hook          the hook relay
   MacOS/mc-relay         the forced command for the app's SSH key
+  MacOS/octopod-agentd   the per-session broker (see session-broker.md)
   Frameworks/Sparkle.framework
   Resources/AppIcon.icns
 ```

@@ -28,11 +28,12 @@ Other checks:
 
 ### What is excluded
 
-`IGNORE_REGEX` excludes three things from the gate:
+`IGNORE_REGEX` excludes four things from the gate:
 
 - build products (`/.build/`);
 - tests (`/Tests/`);
-- the `@main` wiring file, `Sources/Octopod/OctopodApp.swift`.
+- the `@main` wiring file, `Sources/Octopod/OctopodApp.swift`;
+- the broker executable's `main`, `Sources/octopod-agentd/main.swift`: two statements that call `BrokerMain.run`, which is measured.
 
 Everything else in `Sources/` is measured. That is why each executable's logic lives in a library target.
 
@@ -160,6 +161,10 @@ Text and blur rasterise differently between macOS releases and between machines.
 To change a view on purpose, delete its reference images, run the tests to record new ones, and review the images in the diff.
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
+
+## Broker smoke test: scripts/broker-smoke.sh
+
+`OCTOPOD_BROKER_SMOKE=1 scripts/broker-smoke.sh` builds the debug `octopod-agentd`, starts it with `--detach` from a throwaway shell, kills that shell, and checks that the broker survived as a child of launchd. Then it sends `SIGTERM` and checks the final journal. It uses a private temporary data folder and `/bin/sh` as the agent. Without the variable it does nothing, and `scripts/check.sh` never runs it. See [session-broker.md](session-broker.md).
 
 ## End to end: scripts/e2e.sh
 
