@@ -31,8 +31,15 @@ extension HostEngine {
         broadcast(.lingeringCheckFailed(stuck))
     }
 
-    /// `ClientMessage.retryLingeringCheck`: lists now. The requester gets the state and the list.
+    /// A Retry this soon after the last listing lists nothing.
+    static let lingeringRetryPause: TimeInterval = 1
+
+    /// `ClientMessage.retryLingeringCheck`: lists now. The requester gets the state and the
+    /// list. A retry while the check is not stuck, or within `lingeringRetryPause` of the last
+    /// listing, lists nothing and gets the state alone.
     func retryLingeringCheck() async -> [ServerMessage] {
+        let recent = lingering.listedAt.map { clock().timeIntervalSince($0) < Self.lingeringRetryPause } ?? false
+        guard lingering.stuck, !recent else { return [.lingeringCheckFailed(lingering.stuck)] }
         await listLingeringTerminals()
         return [.lingeringCheckFailed(lingering.stuck), .lingeringSessions(lingeringList())]
     }

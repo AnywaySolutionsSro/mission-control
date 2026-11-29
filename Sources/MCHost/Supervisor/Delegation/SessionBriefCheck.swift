@@ -11,9 +11,9 @@ extension SessionBriefCheck {
         let path: String
         let board: [GoalWithSteps]
 
-        /// The step with that id in one of this project's plans.
-        func step(_ id: UUID) -> GoalStep? {
-            board.lazy.filter { $0.goal.projectPath == path }.flatMap(\.steps).first { $0.id == id }
+        /// The plan of this project that holds the step.
+        func plan(of step: UUID) -> GoalWithSteps? {
+            board.first { $0.goal.projectPath == path && $0.steps.contains { $0.id == step } }
         }
     }
 
@@ -118,9 +118,24 @@ extension SessionBriefCheck {
 
     private static func step(_ raw: String?, in project: ProjectFacts) throws(ToolRefusal) -> GoalStep? {
         guard let raw else { return nil }
-        guard raw.utf8.count <= BoardLimits.idBytes, let id = UUID(uuidString: raw), let step = project.step(id) else {
-            throw ToolRefusal("unknown step")
+        guard raw.utf8.count <= BoardLimits.idBytes, let id = UUID(uuidString: raw) else { throw ToolRefusal(unknownStep) }
+        return try freeStep(id, in: project)
+    }
+
+    static let unknownStep = "unknown step"
+    static let closedGoal = "that step's goal is done or dropped"
+    static let linkedStep = "that step already has a session"
+    static let settledStep = "that step is marked done or skipped"
+
+    /// The step, when a session may still be started for it: a step of one of this project's
+    /// plans whose goal is open, that has no session yet and is still to do.
+    static func freeStep(_ id: UUID, in project: ProjectFacts) throws(ToolRefusal) -> GoalStep {
+        guard let plan = project.plan(of: id), let step = plan.steps.first(where: { $0.id == id }) else {
+            throw ToolRefusal(unknownStep)
         }
+        guard !BoardStore.closed.contains(plan.goal.status) else { throw ToolRefusal(closedGoal) }
+        guard step.sessionId == nil else { throw ToolRefusal(linkedStep) }
+        guard step.manual == .todo else { throw ToolRefusal(settledStep) }
         return step
     }
 

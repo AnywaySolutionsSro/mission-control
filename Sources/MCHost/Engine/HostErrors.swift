@@ -96,6 +96,7 @@ extension HostErrorCode {
         HandoffRefusal.stillRunning.reason: .failed,
         HandoffRefusal.launch.reason: .storeFailure,
         "update already running": .busy,
+        "Software Update could not be opened": .failed,
         "the supervisor is still answering": .busy,
         ControlServer.unsupportedMessage: .unsupported,
         HostEngine.unsupportedCommand: .unsupported,

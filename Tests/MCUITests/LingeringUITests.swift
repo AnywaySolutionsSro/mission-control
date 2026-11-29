@@ -94,6 +94,20 @@ enum LingeringFixtures {
         #expect(!model.lingering.checkFailed)
     }
 
+    @Test func aRefusedRetryOrSkipFreesTheButtons() {
+        let model = LingeringFixtures.model([])
+        model.apply(.lingeringCheckFailed(true))
+        model.retryLingeringCheck()
+        #expect(!model.canDecideLingeringCheck)
+        let subject = HostErrorSubject(request: RequestName.retryLingeringCheck, sessionId: nil, path: nil, itemId: nil)
+        model.apply(.failure(HostError(.busy, message: "too many requests", subject: subject)))
+        #expect(model.canDecideLingeringCheck)
+        model.skipLingeringCheck()
+        #expect(!model.canDecideLingeringCheck)
+        model.apply(.error("session is busy"))
+        #expect(model.canDecideLingeringCheck)
+    }
+
     @Test func aLaptopProvesItContinuesWithoutChecking() async {
         let model = LingeringFixtures.model([])
         model.apply(.lingeringCheckFailed(true))

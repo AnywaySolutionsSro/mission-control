@@ -966,7 +966,8 @@ At most four rows, then "and N more".
 - `lingeringCheckFailed(true)` sets `LingeringStore.checkFailed`: the banner shows
   `LingeringCheckRow` ("Octopod can't check for terminal sessions from before the update (tmux
   failed)") with **Retry** (`retryLingeringCheck`) and **Continue without checking**
-  (`skipLingeringCheck`, through `sendProven`). Both wait (`deciding`) for the host's answer.
+  (`skipLingeringCheck`, through `sendProven`). Both wait (`deciding`) for the host's answer; an error
+  answering either (or an older host's plain error) frees the buttons.
 
 ## Panels
 

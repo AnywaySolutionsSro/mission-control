@@ -189,7 +189,11 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
     var transportFailure: BrokerFailure?
     /// The replay ends the events without `exited`: a journal read from disk with no exit.
     var endsAfterReplay = false
-    /// `answer` never returns: the host dies before the answer is written.
+    /// `answer` never returns while the call lives: the host dies before the answer is
+    /// written. A test lets the dead host go by cancelling the call; it then returns as if
+    /// written, so that host does nothing more (a failure would make the still-running
+    /// engine ask the request again, which a crashed host never does). The agent records
+    /// nothing.
     var holdsAnswers = false
     /// `answer` fails with this.
     var answerRefusal: AgentFailure?
@@ -257,7 +261,7 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
     func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
         if holdsAnswers {
             try? await Task.sleep(for: .seconds(3_600))
-            throw .notRunning
+            return
         }
         if let answerRefusal { throw answerRefusal }
         let taken = lock.withLock { () -> Bool in

@@ -62,8 +62,8 @@ enum ProjectReadTools {
         },
         tool(
             findLogos,
-            "Search the project for images that could be its logo (app icons, logo*, icon*, favicon*, apple-touch-icon, "
-                + "images the README shows). Returns their paths, best match first. Sets nothing.",
+            "Images in the project that could be its logo (app icons, logo*, icon*, favicon*, apple-touch-icon, images "
+                + "the README shows): their paths, best first.",
             SupervisorTool.schema(), kinds: [.chat]
         ) { _, files, _ in
             let paths = LogoFinder(files: files).find(limit: maxListedLogos).map(\.relativePath)

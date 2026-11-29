@@ -27,6 +27,10 @@ extension AppModel {
             // Nothing was interrupted: the toast that said it was sent is replaced by why.
             return showToast(.error, interruptRefused(sessionId, CardText.plain(error.message, maxLength: Limits.toast)))
         }
+        if subject.answers(RequestName.retryLingeringCheck, RequestName.skipLingeringCheck) {
+            // Refused: the banner's buttons are free again.
+            lingering.deciding = false
+        }
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
             revertModeChange(of: sessionId)
         }
@@ -38,6 +42,10 @@ extension AppModel {
         }
         if subject.answers(RequestName.runHookTest), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
             supervisorPanel.noteHookTestFailed(id)
+        }
+        if subject.answers(RequestName.recordProposalControl), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            // Claimed by another client, or refused: the card follows the host's record again.
+            controlClaimFailed(id, CardText.plain(error.message, maxLength: Limits.toast))
         }
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
@@ -75,6 +83,7 @@ extension AppModel {
         supervisorPanel.noteError()
         supervisorPanel.noteHookTestsFailed()
         housekeepingRequestFailed()
+        lingering.deciding = false
         projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.

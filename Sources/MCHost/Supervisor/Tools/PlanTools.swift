@@ -44,23 +44,21 @@ enum PlanTools {
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: readBoard,
-            description: "Read the user's goals and their plans: each goal's id, project, status, revision and next step, and "
-                + "each step's id, workflow, status, session and dependencies. Without project: this thread's project, or "
-                + "every goal in the panel.",
-            inputSchema: SupervisorTool.schema(["project": SupervisorTool.string("A project name from list_projects")]),
+            description: "The user's goals and plans: per goal its id, project, status, revision and next step; per step "
+                + "its id, workflow, status, session and dependencies. Without project: this thread's, or all in the panel.",
+            inputSchema: SupervisorTool.schema(["project": SupervisorTool.string("From list_projects")]),
             kinds: [.chat], needsProject: false, handler: .read(read(_:_:))),
         SupervisorTool(
             name: proposePlan,
-            description: "Propose a whole plan for a goal, only when the user asks: a new goal, or with goalId a new version "
-                + "of a goal's plan. At most \(BoardLimits.steps) steps; dependsOn holds positions in steps. The user sees it "
-                + "as a card and saves it; nothing is saved until then.",
+            description: "Propose a whole plan for a goal: a new goal, or with goalId a new version of its plan. At most "
+                + "\(BoardLimits.steps) steps; dependsOn holds positions in steps. The user saves it from the card.",
             inputSchema: proposeSchema, kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:))),
     ]
 
     private static let proposeSchema: JSONValue = SupervisorTool.schema([
-        "goalId": SupervisorTool.string("A goal id from read_board, to redraft its plan"),
+        "goalId": SupervisorTool.string("From read_board, to redraft its plan"),
         "goalTitle": SupervisorTool.string,
-        "project": SupervisorTool.string("A project name from list_projects; default: this thread's"),
+        "project": SupervisorTool.string("From list_projects; default: this thread's"),
         "steps": .object([
             "type": .string("array"), "maxItems": .number(Double(BoardLimits.steps)),
             "items": SupervisorTool.schema([

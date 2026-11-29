@@ -32,9 +32,9 @@ enum ProposalTools {
         },
         tool(
             proposeLogo,
-            "Propose images of this project as its logo, only when the user asks for a logo. Give paths (relative to the "
-                + "project root) of 1 to \(ProjectLogoLimits.maxProposed) images, best first; find them with "
-                + "\(ProjectReadTools.findLogos). The user sees them as a grid and picks one; nothing is set until then.",
+            "Propose 1 to \(ProjectLogoLimits.maxProposed) images of this project as its logo, when the user asks for one: "
+                + "paths from the project root, best first, found with \(ProjectReadTools.findLogos). The user picks one "
+                + "from a grid.",
             ["paths": .object([
                 "type": .string("array"), "items": SupervisorTool.string, "minItems": .number(1),
                 "maxItems": .number(Double(ProjectLogoLimits.maxProposed)),
@@ -44,9 +44,9 @@ enum ProposalTools {
         ),
         tool(
             proposeReply,
-            "Propose a message to send to one of this project's sessions, only when the user asks you to tell a session "
-                + "something. The user sees the text and confirms; nothing is sent until then.",
-            ["sessionId": SupervisorTool.string("A session id from list_sessions"),
+            "Propose a message to one of this project's sessions, when the user asks you to tell it something. The user "
+                + "confirms the text.",
+            ["sessionId": SupervisorTool.sessionIdField,
              "text": .object(["type": .string("string"), "maxLength": .number(Double(maxReplyBytes))])],
             required: ["sessionId", "text"],
             proposeReply(_:_:)

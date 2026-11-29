@@ -338,10 +338,21 @@ struct LingeringEngineTests {
         let late = StreamRecorder(await t.engine.subscribe(from: nil))
         defer { late.cancel() }
         #expect(await eventually { late.messages.contains(.lingeringCheckFailed(true)) })
+        // A Retry within a second of the last listing lists nothing.
+        let listings = t.tmux.state.withLock { $0.paneListings }
+        #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(true)])
+        #expect(t.tmux.state.withLock { $0.paneListings } == listings)
         // Retry while tmux still fails: still stuck. Once it answers: free.
+        t.h.clock.advance(by: 2)
         #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(true), .lingeringSessions([])])
         t.tmux.set { $0.failing = [] }
+        t.h.clock.advance(by: 2)
         #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(false), .lingeringSessions([])])
+        // Not stuck any more: a Retry lists nothing.
+        t.h.clock.advance(by: 2)
+        let after = t.tmux.state.withLock { $0.paneListings }
+        #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(false)])
+        #expect(t.tmux.state.withLock { $0.paneListings } == after)
         #expect(await eventually { events.messages.last == .lingeringCheckFailed(false) })
         await t.engine.stopAgent(of: session.id)
         _ = try await t.engine.ensureRunning(session)

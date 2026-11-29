@@ -72,7 +72,11 @@ struct ReattachApprovalTests {
             try #require(rig.agents.all.last).holdsAnswers = true
             let deciding = Task { await first.engine.handle(.decide(id: pending.id, verdict: .deny, message: "no")) }
             #expect(await eventually { (try? rig.store.decision(id: pending.id))?.status == .denied })
+            // The host dies: its call ends, and nothing of it runs on beside the next host.
             deciding.cancel()
+            _ = await deciding.value
+            // A dead host asks nothing again: the restore alone decides what is pending.
+            #expect(rig.pendingDecisions().isEmpty)
         }
         let two = try #require(rig.agents.last(of: id))
         #expect(await eventually { two.answers.count == 1 })
@@ -92,7 +96,9 @@ struct ReattachApprovalTests {
                 await first.engine.handle(.decide(id: pending.id, verdict: .allow, message: nil, scope: .session))
             }
             #expect(await eventually { (try? rig.store.decision(id: pending.id))?.status == .allowed })
+            // The host dies: its call ends, and nothing of it runs on beside the next host.
             deciding.cancel()
+            _ = await deciding.value
         }
         let two = try #require(rig.agents.last(of: id))
         #expect(await eventually { two.answers.count == 1 })

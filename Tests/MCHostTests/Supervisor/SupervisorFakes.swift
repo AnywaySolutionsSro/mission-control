@@ -387,7 +387,7 @@ extension JSONValue {
     /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
     /// its own records, the live session reads, the decision review proposal, the Studio reads and the board.
     static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
-        + selfReads.dropLast() + liveSessionReads + ["propose_decision_review"] + studioReads + ["list_suggestions"] + planTools + followTools
+        + selfReads.dropLast() + liveSessionReads + ["propose_session_control", "propose_decision_review"] + studioReads + ["list_suggestions"] + planTools + followTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
     /// What a session's checks say, whether a checkout is ready to ship and what needs the user.

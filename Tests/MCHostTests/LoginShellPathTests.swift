@@ -133,7 +133,7 @@ private let end = LoginShellPath.endMarker
         let lines = Lines()
         let probe = LoginShellPath(runner: runner, shell: "/bin/zsh", currentPath: "/usr/bin")
         #expect(await probe.resolve(log: lines.append) == "/opt/homebrew/bin:/usr/bin")
-        #expect(lines.all.isEmpty)
+        #expect(lines.all.isEmpty, "\(lines.all)")
         let call = try #require(runner.calls.first)
         #expect(call.0.path == "/bin/zsh")
         #expect(call.1 == ["-l", "-i", "-c", "echo \(begin); /usr/bin/printenv PATH; echo \(end)"])
@@ -178,8 +178,11 @@ private let end = LoginShellPath.endMarker
         #expect(lines.all.first?.contains("timedOut") == true)
     }
 
-    /// The real runner and a stand-in shell that runs the probe's script with /bin/sh.
-    @Test func theScriptPrintsThePathThroughARealShell() async throws {
+    /// The real runner and a stand-in shell that runs the probe's script with /bin/sh. The test
+    /// opens the real-process tripwire itself: without it the runner refuses, and the probe
+    /// falls back, whenever no other real-process suite happens to run beside it. The stand-in
+    /// reads no profile, so nothing of the real home is used.
+    @Test(.realProcesses) func theScriptPrintsThePathThroughARealShell() async throws {
         let dir = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-shell-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -194,6 +197,8 @@ private let end = LoginShellPath.endMarker
             runner: SystemProcessRunner(timeout: .seconds(120), outputLimit: LoginShellPath.outputLimit),
             shell: shell.path, currentPath: nil
         )
-        #expect(await probe.resolve(log: { _ in }) == "/opt/tools/bin:/usr/bin:/bin")
+        let lines = Lines()
+        #expect(await probe.resolve(log: lines.append) == "/opt/tools/bin:/usr/bin:/bin")
+        #expect(lines.all.isEmpty, "\(lines.all)")
     }
 }

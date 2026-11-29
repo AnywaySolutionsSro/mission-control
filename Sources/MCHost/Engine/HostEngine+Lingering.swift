@@ -18,6 +18,8 @@ struct LingeringState {
     var failures = 0
     /// Clients were told the check is stuck (`lingeringCheckFailed`).
     var stuck = false
+    /// When tmux was last asked for its panes.
+    var listedAt: Date?
     /// Sessions whose conversation a listed TUI may run too, with that TUI's name: they are
     /// held (`conflictRefusal`) until it leaves the list.
     var conflicts: [String: String] = [:]
@@ -104,6 +106,7 @@ extension HostEngine {
     func listLingeringTerminals() async {
         let panes: [TmuxPane]
         let handedOff: Set<String>
+        lingering.listedAt = clock()
         do {
             handedOff = Set(try store.sessions().filter { $0.drive == .terminal }.map(\.name))
             panes = try await listedPanes()

@@ -31,15 +31,15 @@ enum StudioReadTools {
             + "\(sessionPorts) to see what a session serves.")
 
     static let all: [SupervisorTool] = [
-        tool(studioHealth, "The Studio now: CPU, memory and its pressure, free disk, thermal state, and the busiest sessions.") {
+        tool(studioHealth, "The Studio now: CPU, memory pressure, free disk, thermal state, busiest sessions.") {
             _, context in
             let sessions = context.readableSessions
             guard let health = await context.app.health(sessions.map(\.id)) else { return .failure(healthUnavailable) }
             return .success(describe(health, sessions: sessions))
         },
         tool(
-            sessionPorts, "TCP ports a session's processes listen on: port, process name, address. Without sessionId, every session's.",
-            ["sessionId": SupervisorTool.string("A session id from list_sessions")]
+            sessionPorts, "TCP ports a session's processes listen on (port, process, address); without sessionId, every session's.",
+            ["sessionId": SupervisorTool.sessionIdField]
         ) { input, context in
             var sessions = context.readableSessions
             if input["sessionId"] != nil {
