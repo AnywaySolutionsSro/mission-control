@@ -32,7 +32,9 @@ their subscriptions, and can still take any conversation into a real terminal.
 1. The tmux engine is replaced outright. No side-by-side mode and no data migration.
 2. Claude launch line and handshake as in §4.2. Codex launch and per-turn settings as in §4.3.
 3. Octopod never writes folder trust into `~/.codex/config.toml` without the user (§7.3).
-4. Sessions die with the app. On relaunch they resume; an in-flight turn shows as interrupted.
+4. **Sessions outlive the app** (this reverses the earlier "sessions die with the app"). A
+   per-session broker keeps the agent running through an app quit, crash or update; the host
+   re-attaches and replays (§6a). Only a reboot ends an agent, as it ends a terminal.
 5. The live terminal pane becomes "Open in terminal" (§6.9). One driver per conversation, ever.
 6. Approvals map onto the existing pending-decision, rules, phone, question and plan UI (§5).
 7. Messages while working are injected (Claude) or steered (Codex). Model, effort and mode go
@@ -42,6 +44,11 @@ their subscriptions, and can still take any conversation into a real terminal.
 10. **Full CLI parity:** every user-facing function of the Claude Code TUI and the Codex TUI is
     reachable from Octopod, natively, by passthrough, or (only where the function is truly
     TUI-only) through "Open in terminal". §9 is the matrix.
+11. **Feel:** the app is as effortless, fast and keyboard-driven as the terminal CLI, with smooth
+    motion and deliberate focus management. §8a sets the budgets.
+
+12. **A reliable replacement for terminal sessions, used from the MacBook.** Reliability is a
+    goal of its own (§7a), and every budget is set for the MacBook-over-SSH path (§8a).
 
 ## 3. Architecture
 
@@ -57,8 +64,10 @@ their subscriptions, and can still take any conversation into a real terminal.
                                  │                                                      │
                                  │ ClaudeSession ─┐                 ┌─ CodexSession     │
                                  │ (stream-json)  ├─ AgentTransport ┤  (JSON-RPC)       │
-                                 │                │  SubprocessTransport                │
+                                 │                │  BrokerTransport (unix socket)      │
                                  └────────────────┼─────────────────┼───────────────────┘
+                                   octopod-agentd (one per session, outlives the app)
+                                    journal on disk · SubprocessTransport
                                       claude -p … (own process group)   codex app-server (own group)
 ```
 
@@ -68,6 +77,7 @@ their subscriptions, and can still take any conversation into a real terminal.
 |---|---|---|
 | Contracts | `Sources/MCHost/Drive/` | `AgentSession`, `AgentTransport`, `AgentEvent`, `ApprovalRequest`, `ApprovalAnswer`, `AgentCommand`, `AgentLaunchSpec`, `AgentFailure`, `AgentRuntime` |
 | Transport | `Sources/MCHost/Drive/Transport/` | `SubprocessTransport` (`posix_spawn`, own process group), `BoundedLineReader`, `AgentEnvironment` |
+| Broker | `Sources/MCHost/Broker/`, `Sources/octopod-agentd/` | `AgentBroker`, `Journal`, `BrokerServer`, `BrokerWire`; host side `BrokerTransport`, `BrokerLauncher`, `BrokerScanner` (§6a) |
 | Shared mapping | `Sources/MCHost/Drive/` | `LiveTimeline`, `SessionReducer`, `ApprovalBroker`, `PendingApprovals` |
 | Claude driver | `Sources/MCHost/Agents/Claude/Stream/` | `ClaudeLaunch`, `ClaudeWire`, `ClaudeOutbound`, `ClaudeEventMapper`, `ClaudeSession`, `ClaudeCommands`, `ClaudeHistory` |
 | Codex driver | `Sources/MCHost/Agents/Codex/AppServer/` | `JSONRPC`, `CodexWire`, `CodexLaunch`, `CodexVersionGate`, `CodexEventMapper`, `CodexSession`, `CodexCommands`, `CodexTrust`, `CodexHistory` |
@@ -129,7 +139,8 @@ public protocol AgentTransport: Sendable {
 }
 ```
 
-`SubprocessTransport` is the only real one:
+`SubprocessTransport` is what the broker uses to run the agent (§6a); the host's drivers talk
+to the broker through `BrokerTransport`, which has the same interface. `SubprocessTransport`:
 
 - `posix_spawn` with an argument array, `POSIX_SPAWN_SETPGROUP` (the child leads its own
   group) and `POSIX_SPAWN_CLOEXEC_DEFAULT`, so no descriptor of the app leaks into an agent.
@@ -155,7 +166,8 @@ and `MC_*`, with `PATH` from the login shell (`LoginShellPath`, as today).
   (summary ≤ 200 characters, detail ≤ 4 KiB).
 - Outbound messages come from closed Swift enums (`ClaudeOutbound`, `CodexMethod`). A method
   that is not a case cannot be sent. §7.2 lists what is deliberately not a case.
-- Every request Octopod sends has a timeout (30 s; none for the turn itself). A timeout fails
+- Every request Octopod sends has a timeout (30 s on a clock that does not count system
+  sleep; none for the turn itself). A timeout fails
   that call with `AgentFailure.timedOut`; it never ends the session.
 - The process ending is authoritative. On `exited` the mapper closes every running item as
   failed ("interrupted"), cancels every open approval and ends the turn.
@@ -283,9 +295,13 @@ An untrusted Codex folder caps the sandbox at `readOnly` in every mode (§7.3).
 
 The live timeline is the event stream. `LiveTimeline` (one per session, owned by
 `TimelineService`) applies `item` and `textDelta` to the existing bounded `TimelineStore`,
-coalesces deltas (a growing item is pushed to watchers at most every 100 ms) and closes running
+coalesces deltas (the first delta of an item is pushed at once, later ones at most every 50 ms; §8a) and closes running
 items when a turn or the process ends. `watchTimeline` / `timeline(items, reset)` are unchanged
 on the wire.
+
+Item ids are a function of the stream alone (message ids, tool ids, a per-session counter for
+notices), so a replay after a host restart rebuilds the same rows and a reconnecting client's
+`after` still matches.
 
 `TimelineItem.Kind` gains `notice(text:)` (interrupted, compacted, resumed, handed to the
 terminal). `ToolCall` gains `parentToolUseId: String?` and `userModified: Bool?`. Older clients
@@ -347,11 +363,11 @@ Rules for the path:
 | # | Moment | What happens |
 |---|---|---|
 | 6.1 | **Start** | Validate as today (scanned project, model, effort, title, isolation, presence). Store the session and its launch record, spawn the transport, `start()`. `ready` binds the conversation id. A prompt, if any, is the first `send`. A start failure rolls the session back. |
-| 6.2 | **Idle sessions and the app** | An idle session keeps its process until the app quits. Quitting runs `HostEngine.shutdownSessions()`: interrupt, close stdin, then the transport's escalation, all in parallel, bounded at 10 s. |
-| 6.3 | **Relaunch** | `recoverSessions` first kills surviving process groups of the last run (stored pid, pgid and start time must all match a live process whose executable is the agent's). A session that was `working` or `waitingOnMe` becomes `interrupted`, with a timeline notice; its pending decisions expire. Idle sessions stay idle with no process. A process is spawned on the first `send`, `resumeSession`, or (when `ResilienceConfig.autoResume` is on) at start for interrupted ones. History is seeded per §4.5. |
+| 6.2 | **Quitting the app** | The host detaches. Every broker and agent keeps running (§6a). |
+| 6.3 | **Relaunch** | Scan, re-attach, replay and restore (§6a.2). A session is shown in the state it is really in. Only a session whose agent is gone (reboot, broker death) shows `interrupted`, with a notice; its pending decisions expire; it resumes on the first input or, with `ResilienceConfig.autoResume`, at start. |
 | 6.4 | **Interrupt** | `interrupt()`. The turn ends `interrupted`; open approvals are cancelled; running items close. Claude answers `still_queued`; unsent messages show `dropped`. |
 | 6.5 | **End** | `retire`: `stop()`, expire decisions, remove the session (worktree, attachments, timeline) as today. |
-| 6.6 | **Crash** | `exited` with `crashed`: status `errored`, notice with the stderr tail's last line (sanitized), pending decisions expired. "Resume" starts a new process on the same conversation. Three crashes within a minute stop automatic resuming. |
+| 6.6 | **Agent crash** | `exited` with `crashed`: status `errored`, notice with the stderr tail's last line (sanitized), pending decisions expired. "Resume" starts a new process on the same conversation. Three crashes within a minute stop automatic resuming. |
 | 6.7 | **Auth expiry** | `notice(.authRequired)` flags `needsLogin` for the agent (existing `SessionLifecycleState`). Codex signs in through `account/login/start` (the URL goes to the existing sign-in sheet; `account/login/completed` clears the flag). Claude signs in with `claude auth login` in a terminal window (§9.3); the inventory's `claude auth status` poll clears the flag. |
 | 6.8 | **MCP needs auth** | `mcp` events carry each server's state. A `needs-auth` / `notLoggedIn` server shows in the MCP panel and as a header chip. Codex: "Sign in" runs `mcpServer/oauth/login` and shows the URL. Claude: "Sign in in terminal" (§9.3). |
 | 6.9 | **Hand-off to a terminal** | See below. |
@@ -383,6 +399,120 @@ through `mc-relay`, which allows exactly `tmux attach` to one named session, and
 already renders it. `TmuxLockdown` therefore stays: with the restricted key, tmux's own key
 bindings are what stops a terminal from becoming a shell.
 
+## 6a. Durable sessions: the broker
+
+User requirement (binding): Octopod must be a suitable, functional and reliable replacement
+for direct terminal sessions, reachable from the MacBook. A TUI in tmux survives the app. So
+must a structured session: **quitting the app, a crash or a Sparkle update never ends a session,
+a turn or an open approval.**
+
+### 6a.1 `octopod-agentd`
+
+One small process per session, with no UI. Its code lives in `Sources/MCHost/Broker/` (so the
+100% gate covers it); the executable target `octopod-agentd` is a few lines of `main` (R20).
+
+- **Lifetime.** The host runs the installed copy (`<data>/bin/octopod-agentd-<build>`) in
+  launcher mode: it re-spawns itself with `POSIX_SPAWN_SETSID` (its own session and process
+  group, no controlling terminal, stdio on `/dev/null`) and exits, so the broker is a child of
+  launchd, not of the app. Nothing the app's exit does reaches it. A broker keeps running the
+  build that started it; an update installs a new copy beside it and old copies are removed
+  when no broker's `meta.json` names them.
+- **Agent.** The broker starts the agent with `SubprocessTransport` (§3.3): it owns the agent's
+  stdio and its process group.
+- **Journal.** Every line from the agent (`in`) and every line written to it (`out`) is
+  appended, with a sequence number that only grows, to `<data>/agents/<sessionId>/` (directory
+  0700, files 0600): 4 MiB segments of JSON Lines, `{seq, dir, at, id?, line}`.
+  **Journal before deliver:** a record is appended before it is sent to the host (`in`) or
+  written to the agent (`out`). The reader tolerates a torn last line.
+- **Socket.** `<data>/agents/<first 12 hex of the session id>.sock`, mode 0600 in the 0700
+  data folder; the path length is checked against `sun_path` before spawning. Peers are checked
+  with `PeerCredentials` (same uid, or the connection is closed). **One host at a time:** a
+  second connection is refused with `busy` unless the first peer's process is gone.
+- **No host attached.** The agent keeps running. Its output is journaled. An approval request
+  simply waits, as a prompt in a terminal would, until a host attaches and the user answers.
+- **Power.** While no host is attached and the agent produced output in the last two minutes,
+  the broker holds the same power assertion `KeepAwake` uses (when the user has it on), so a
+  running turn does not let the Studio idle-sleep after the app quit.
+- **Exit.** When the agent exits, the broker journals the exit, writes `final` into
+  `meta.json`, tells an attached host, removes its socket and exits. The folder stays for the
+  host to collect and delete. `SIGTERM` makes it stop the agent gracefully first.
+- **Never:** a network socket, a shell string, or trust in what it reads. Socket lines are
+  bounded (8 MiB + envelope) and strictly decoded; an invalid line closes that connection.
+
+### 6a.2 The host's side
+
+`BrokerTransport` conforms to `AgentTransport`, so the drivers' protocol code is unchanged. It
+also conforms to `ReplayingTransport` (a new protocol beside it):
+
+```swift
+public protocol ReplayingTransport: AgentTransport {
+    /// Non-nil when this transport attached to an agent that was already running: every retained
+    /// record, oldest first. The live stream then continues after the last one.
+    func replay() async -> TransportReplay?
+}
+public struct TransportReplay: Sendable, Equatable { public let records: [JournalRecord]; public let gaps: [ClosedRange<Int64>] }
+public struct JournalRecord: Sendable, Equatable, Codable {
+    public enum Direction: String, Sendable, Codable { case agentToHost = "in", hostToAgent = "out" }
+    public let seq: Int64; public let direction: Direction; public let at: Date; public let id: UUID?; public let line: Data
+}
+```
+
+Wire between host and broker (JSON Lines, protocol version 1):
+
+| Host → broker | Broker → host |
+|---|---|
+| `hello {protocols: [1], build, afterSeq}` | `welcome {protocol, build, sessionId, agent: ProcessIdentity, firstSeq, lastSeq, state}` or `busy` / `unsupported` |
+| `write {id, line}` (the id makes a retry harmless) | `written {id, seq}` or `refused {id, reason}` |
+| `checkpoint {seq}` (nothing at or before `seq` is needed to restore) | `record {seq, dir, at, id?, line}` |
+| `pin {seq}` (keep the handshake) | `gap {from, to}` (records dropped by compaction) |
+| `closeInput`, `stop {graceMs}`, `ping` | `degraded {reason}` / `recovered`, `exited {exit, seq}`, `pong` |
+
+**Restore.** A driver whose transport has a replay does not handshake. It folds the records in
+order: an `out` record is "this was already sent" (its request id is registered, an approval
+answer closes that approval); an `in` record goes through the normal mapper with the record's
+own time. The result is the driver's exact state: conversation, catalog, running turn, open
+approvals, streamed items. Events produced while restoring are marked by the engine as replay:
+they rebuild the timeline and re-bind approvals to their stored `DecisionRecord`s (matched by
+request id), but they send no push, no notification and no second answer. A stored decision
+that was resolved but whose answer never reached the agent is sent once after the restore.
+
+**Exactly once.** Every write carries an id (the message's `clientId`, or one derived from the
+decision id). The broker journals the id and ignores a repeat. So a host that crashed between
+"decided" and "written", or a laptop that resends after a reconnect, never doubles an answer or
+a message.
+
+**Compaction.** Bounded and host-driven, because the broker treats lines as opaque:
+
+- The host sends `pin` after `ready` (the handshake is never dropped) and `checkpoint` when a
+  turn has ended with no approval open. The broker deletes whole segments at or before the
+  checkpoint, except the pinned ones. Older conversation is recoverable from history (§4.5).
+- The host gives the broker a short list of **ephemeral prefixes** at spawn (Claude
+  `{"type":"stream_event"`; Codex the delta notifications). Matching records are redundant with
+  the complete message that follows. They live in their own 8 MiB ring and are the first thing
+  dropped; a `gap` tells the reader.
+- Cap: 64 MiB of essential records per session. At the cap, or when an append fails (disk
+  full), the broker **stops reading the agent** (the pipe pushes back; nothing is lost), reports
+  `degraded`, and retries. It never delivers what it could not journal.
+
+**Start-up** (`HostEngine.start`, replacing the old recover step):
+
+1. Scan `<data>/agents/*/meta.json` (bounded, strictly decoded, the session id must match the
+   folder and be a UUID).
+2. **Live broker:** connect, check the peer, `hello`. Attach, replay, restore. The session
+   continues in the state it is really in: working, waiting on an approval, or idle.
+3. **Incompatible broker** (`unsupported`): drain it. `SIGTERM` by verified identity, wait for
+   its `final` journal, then treat as dead. The session resumes under a new broker; a turn that
+   was running shows as interrupted.
+4. **Dead broker, folder present:** read the journal from disk through the same restore path
+   to learn how it ended, add the notice, delete the folder. If the agent's process group is
+   still alive (the broker was killed), reap it by verified identity (R7).
+5. **Broker without a session in the store:** `stop` it and delete its folder.
+6. **Session without a broker:** cold. Its agent starts, with `--resume` / `thread/resume`, on
+   the first input (R6).
+
+**Quit** detaches: the host closes its sockets and leaves every broker running. Only "End
+session", a terminal hand-off, the drain in step 3 and a reboot stop an agent.
+
 ## 7. Security model
 
 ### 7.1 Principles
@@ -397,6 +527,12 @@ bindings are what stops a terminal from becoming a shell.
   and refuses to run turns otherwise. The supervisor's own key path is separate and unchanged.
 - **Process hygiene.** Argument arrays only; own process group; no inherited descriptors;
   orphans are killed by verified identity, never by name or bare pid.
+- **The broker is not a privilege boundary and not a network service.** It runs as the user,
+  listens only on a 0600 unix socket in the 0700 data folder, accepts only same-uid peers and
+  one host, and holds the journal at 0600. The journal contains what a terminal scrollback
+  would (tool input and output, possibly secrets the agent printed): it is deleted with the
+  session, capped in size, never logged and never sent anywhere but the attached host. What the
+  host reads back from a journal or a broker is as untrusted as the agent's own output.
 - **Presence.** From a laptop, `openInTerminal`, switching a session to `bypass` and
   `startSession` need a presence proof (`HostEngine+Presence`).
 - **Privacy.** Account email and organisation never leave the decoder. Logs carry ids and
@@ -457,6 +593,31 @@ scripted `AgentRuntime`. A guard test fails if any test's launch spec names the 
 Live smoke tests need `OCTOPOD_LIVE=1`, are not part of `scripts/check.sh`, and never run a
 `workspace-write` thread.
 
+## 7a. Reliability
+
+Reliability is a goal of its own. Each row has an owner task with tests, and the acceptance
+script (`scripts/terminal-parity.sh`) runs the user-visible ones end to end.
+
+| # | What happens | What the user gets | How | Task |
+|---|---|---|---|---|
+| 1 | The app quits, crashes or is updated mid-turn | the turn runs on; on return the conversation shows everything, in order, once | broker, journal, re-attach and restore (§6a) | B1–B3, C5, X5, I6 |
+| 2 | The same, with an approval open | the same card, still pending; answering works exactly once | request re-bound to its stored decision; write ids | I6 |
+| 3 | The MacBook's link drops, the lid closes, Wi-Fi changes | a quiet "Reconnecting…" chip after 1 s; typing keeps working; on return no row is missing or doubled | snapshot + `watchTimeline(after:)`; sends held with their `clientId` and flushed in order; host ignores a repeated `clientId` | N1 |
+| 4 | A slow or lossy link (150 ms RTT, 1% loss) | the composer and focus never wait; streaming stays readable | per-client squashing and adaptive coalescing, appended deltas, SSH compression, bounded outbox (§8a.7) | N2 |
+| 5 | The Studio sleeps and wakes | sessions continue; no spurious timeouts or errors | `KeepAwake` while a turn runs (host or broker); request timeouts on a clock that does not count sleep; the client reconnects | N3, B2 |
+| 6 | The agent crashes | the session says so, keeps its conversation, and "Resume" continues it | `exited(crashed)` → `errored`, journal collected, resume under a new broker | N3 |
+| 7 | The agent is logged out | "Login required" on every session of that agent; after signing in, the session continues without a restart where the CLI allows | `notice(.authRequired)` (§6.7) | N3 |
+| 8 | The subscription limit is hit | a banner with the reset time; nothing retries by itself; the next message works after the reset | `limits` (§6.10) | N3 |
+| 9 | The disk fills while journaling | sessions pause instead of losing data; a banner and a push say why; they continue when space returns | journal before deliver; back-pressure; `degraded` / `recovered` | B1, B2, N3 |
+| 10 | A session runs for hours with thousands of rows | no slowdown, no growth without bound | caps on the journal, timeline stores and queues; soak test with thresholds | N4 |
+| 11 | The broker itself dies | the session shows interrupted, with everything up to that point; Resume continues | journal read from disk; agent group reaped | I6 |
+| 12 | The Studio reboots | as a terminal: agents are gone; sessions show interrupted and resume | start-up step 6 | I6 |
+
+**Zero data loss** means: every line the agent wrote before it exited is either in the
+conversation the user sees or covered by a `gap` whose content the complete message that
+followed contains; every message the user sent and every decision the user made reaches the
+agent exactly once or is visibly marked as not delivered.
+
 ## 8. UI changes
 
 Builds on the layered-glass session view; nothing about the look changes.
@@ -466,12 +627,13 @@ Builds on the layered-glass session view; nothing about the look changes.
   when relevant "MCP needs sign-in", "Untrusted folder", "Login required".
 - **Conversation:** assistant text streams. Tool capsules nest subagent work, show "edited",
   and close as "interrupted" when a turn dies. Notices are thin centred rows.
+- **Feel:** every surface below meets the budgets, keys, focus rules and motion rules of §8a.
 - **Composer:** Return sends whether or not the agent is working. A message sent mid-turn shows
   a small "delivered into the current step" state from `inputState`, or "dropped" after an
   interrupt (with "Send again"). `QueuedMessages`, the queued bubble and "Send now" go.
   Shift-Tab cycles the mode. The model and effort menus list what the catalog reports and apply
   at once (no restart, except Claude bypass, R3).
-- **Command palette** (`/`, ⌘K): fed by `sessionCatalog`. Sections: Octopod actions (native
+- **Command palette** (⌘K) and inline completion (`/`): fed by `sessionCatalog`. Sections: Octopod actions (native
   rows of §9), the agent's commands, skills, agents. Each row says what it does; rows that need
   a terminal say so. Unknown `/text` is sent as typed.
 - **@-mention picker** (`@`): files from the agent's own search, then agents (Claude) and
@@ -499,6 +661,155 @@ Wire additions (`MCProtocol`, protocol version 3, feature `structuredSessions`):
   `commandOutput(sessionId:CommandOutput)`, `inputState(sessionId:clientId:state:)`.
 - Removed: `ClientMessage.sendNow`, `.answerTrustPrompt`, `.submitLoginCode`; `HookKind`,
   `HookEnvelope`, `HookReply`.
+
+## 8a. Feel
+
+User requirement (binding): working in Octopod must be as effortless as the terminal CLI: swift,
+intuitive, comfortable, with smooth animation and deliberate focus management. This section
+turns that into budgets that tests and the final walk check. Where the session-view spec says
+"Escape cancels, never interrupts" and gives `a`/`d` for approvals, this section replaces it
+(R17, R18).
+
+### 8a.1 Latency
+
+Three columns. **Local**: on the Mac showing the window; the host is not involved, so the
+number is the same at the Studio and on the MacBook. **Studio**: the Studio's own window.
+**MacBook**: over the existing path (`SSHChannel` → `mc-relay` → control socket), as median on a
+good link (RTT ≤ 30 ms) and as 95th percentile on a degraded one (150 ms RTT, 1% loss). The
+MacBook is the main seat: no interaction may feel slower there than the link itself.
+
+| Interaction | Local | Studio | MacBook, good link (median) | MacBook, degraded (p95) |
+|---|---|---|---|---|
+| Keypress to glyph in the composer; nothing is sent, only the composer is invalidated | ≤ 16 ms (≤ 8 ms at 120 Hz) | — | same as local | same as local |
+| Return to the user's bubble (optimistic echo keyed by `clientId`; the host's item replaces it in place; "sending…" after 2 s unconfirmed) | ≤ 16 ms | — | same as local | same as local |
+| Host confirms the sent message | — | ≤ 50 ms | ≤ 80 ms | ≤ 600 ms |
+| First streamed token on screen after the host reads it | — | ≤ 50 ms | ≤ 65 ms | ≤ 450 ms |
+| Streaming cadence once started | — | every frame | ≥ 20 updates/s | ≥ 4 updates/s, each complete to that moment; never a growing backlog |
+| Session switch, seen before (warm): conversation at its scroll position, composer focused with draft and caret | ≤ 100 ms | — | same as local | same as local |
+| Session switch, first open (cold): skeleton and a focused, typing composer at once; then the conversation | skeleton ≤ 50 ms | ≤ 300 ms | ≤ 350 ms | ≤ 1 s |
+| Palette (⌘K) or inline completion open; keys typed during the animation are kept | ≤ 50 ms | — | same as local | same as local |
+| Completion filtering per keystroke over 500 commands | ≤ 8 ms | — | same as local | same as local |
+| `@` file results after the last keystroke (60 ms debounce included); agents and skills are local | — | ≤ 150 ms | ≤ 180 ms | ≤ 700 ms |
+| Approval card on screen after the host reads the request | — | ≤ 100 ms | ≤ 115 ms | ≤ 500 ms |
+| Approving with one key: the card resolves at once; the host writes the answer ≤ 20 ms after it receives `decide` | ≤ 16 ms | ≤ 20 ms | ≤ 50 ms | ≤ 600 ms |
+| Interrupt: "Stopping…" at once; the host sends the interrupt ≤ 20 ms after receiving it | ≤ 16 ms | ≤ 20 ms | ≤ 50 ms | ≤ 600 ms |
+| Reconnect after a drop: chip after 1 s; on return the conversation is current | — | — | ≤ 1 s after the link is back | ≤ 3 s after the link is back |
+
+### 8a.2 Throughput and memory
+
+- **60 fps while streaming.** With 2 000 characters per second arriving in a conversation at
+  its 5 000-item cap, no frame takes longer than 16.7 ms on average and none longer than 33 ms.
+- **How.** Rows are lazy and windowed (the existing 200-row window). One delta invalidates
+  exactly one row. Only the open tail block of a streaming message is parsed again; finished
+  blocks come from `MarkdownCache`. Row heights of finished rows are never measured again. The
+  host coalesces deltas: the first delta of an item goes out at once, later ones at most every
+  50 ms (§4.5); the client applies at most one update per frame.
+- **Main-thread cost per applied update:** ≤ 4 ms median, ≤ 8 ms worst, at the cap.
+- **Memory:** ≤ 40 MB in the client per session at the cap; ≤ 32 MB in the host per session's
+  timeline; sessions not opened for 10 minutes keep only their last window in the client.
+
+### 8a.3 Keyboard
+
+Everything is reachable without the mouse, with the TUIs' own keys where they have one.
+
+| Key | Does | TUI equivalent |
+|---|---|---|
+| Return / ⇧Return | send / newline. Sends whether or not the agent is working. | same |
+| Esc | closes the topmost transient thing (completion, palette, sheet, panel); with none open and a turn running, **interrupts**; otherwise nothing | Esc |
+| Esc Esc (within 500 ms, idle, empty composer) | opens Rewind at the last user message; ↑/↓ pick, Return confirms | Esc Esc |
+| ⇧⇥ | next permission mode | ⇧⇥ |
+| ↑ / ↓ (caret on the first / last line) | previous / next prompt of this session's history; the unsent draft is kept at the bottom | ↑ / ↓ |
+| `/` at the start | inline slash completion | `/` |
+| `@` at a word start | inline file, agent and skill mentions | `@` |
+| Tab or → (caret at the end) | accept the highlighted completion | Tab |
+| ⌘K | global palette (commands, sessions, projects) | — |
+| ⌃⇥ / ⌃⇧⇥, ⌥⌘1…9 | next / previous session in sidebar order; the nth session | tmux window keys |
+| ⌘1…3 | areas, as today | — |
+| y / n / a (approval card focused) | allow / deny (focuses the note field; Return sends) / allow for this session (only when offered; otherwise the key does nothing) | 1 / 3 / 2 |
+| ⌘↩ (anywhere in the session) | jump to this session's oldest pending approval | — |
+| ⌘. | interrupt, from anywhere | Esc |
+| ⌘T | open in terminal / return to Octopod | — |
+| ⌘N | new session in the current project | `claude` in a shell |
+| `?` (list focused) or ⌘/ | shortcut overlay: every shortcut that works right now, from one table | `?` |
+
+Every key hint shown in the UI (on cards, buttons, the overlay) is drawn from the same
+`ShortcutCatalog` the key router uses, so a hint cannot name a key that does nothing.
+
+### 8a.4 Focus
+
+One `FocusCoordinator` owns where focus is; views bind to it and never move focus themselves.
+
+1. Focus is always on one of: a session's composer, its conversation list, an approval card, a
+   transient (completion, palette, sheet, panel), the sidebar, or the terminal pane.
+2. Opening a transient remembers the target it took focus from. Closing it, by any route,
+   returns focus there. If that target no longer exists, focus goes to the session's composer.
+3. Switching sessions focuses the new session's composer and restores its draft, caret and
+   selection, and the conversation's scroll position.
+4. **An approval never steals focus from typing.** If the composer changed within the last
+   1.5 s or has unsent text, the card appears with a hint ("⌘↩ to review") and focus stays.
+   Otherwise the card takes focus. A focused card that resolves returns focus per rule 2.
+5. Typing a printable character while the conversation list has focus moves focus to the
+   composer and keeps the character.
+6. In terminal state the terminal pane has focus; ⌘T is the way out.
+7. VoiceOver follows the same order: header, banners, conversation (oldest to newest), pending
+   approval, composer. A new approval is announced politely, not assertively, while typing.
+
+### 8a.5 Motion
+
+- Springs from `Theme/Motion.swift`, 0.16–0.3 s, all interruptible: a new target redirects the
+  running animation, and input is accepted from the first frame.
+- Animated: a bubble or card arriving or resolving, the palette and completion list, session
+  switches (a cross-fade ≤ 0.16 s; no slide), banners.
+- **Never animated:** streamed text; anything that would move the line the user is reading or
+  the caret. Content arriving above the viewport adjusts the scroll offset without motion.
+- **Follow-tail:** the view follows new output only while the user is within 40 pt of the
+  bottom. Scrolling up stops following at once and shows a "Jump to latest" pill (End or ⌘↓).
+  Nothing ever scrolls a reading user back down.
+- **Reduce Motion:** springs become ≤ 0.1 s opacity fades or nothing; no scale or offset.
+
+### 8a.6 Efficiency
+
+Steps beyond the text itself, counted in key chords. The target is the TUI's count or fewer; a
+test per loop fixes the number.
+
+| Loop | Octopod | TUI |
+|---|---|---|
+| Reply in the open session | 1 (Return) | 1 |
+| Reply while the agent works | 1 | 1 |
+| Approve | 1 (y) | 1 |
+| Approve for the session | 1 (a) | 2 |
+| Deny with a note | 2 (n, Return) | 2 |
+| Answer a one-question prompt | 2 (digit, Return) | 2 |
+| Interrupt | 1 | 1 |
+| Cycle the mode | 1 | 1 |
+| Run a slash command by prefix | 3 (`/`, Tab, Return) | 3 |
+| Mention a file by prefix | 2 (`@`, Tab) | 2 |
+| Recall the last prompt and resend | 2 (↑, Return) | 2 |
+| Switch to the next session | 1 (⌃⇥) | 2 (tmux prefix, key) |
+| Jump to the session that needs me, and approve | 2 (⌘↩ from the inbox or ⌃⇥, y) | 3+ |
+| Start a session in the current project | 2 (⌘N, Return after the prompt) | 2+ (`claude`, Return, Return after the prompt) |
+| Open in a terminal (idle) / return | 1 / 1 (⌘T) | — |
+| Rewind to the previous user message | 3 (Esc, Esc, Return) | 3 |
+
+### 8a.7 Remote first
+
+What keeps the MacBook responsive on any link:
+
+- **Nothing local waits for the host.** Typing, echo, focus, switching to a cached session,
+  the palette, drafts and history are local. The link only delays confirmation.
+- **Appended deltas.** A growing message travels as `timelineAppend(itemId, offset, text)`,
+  not as the whole text again; the complete item is sent when it finishes. A client that
+  misses an append (an offset that does not match) asks for the item again.
+- **Squashing.** In each client's outbox a newer update to an item replaces an older one that
+  has not left yet. A slow link gets fewer, larger updates, never a queue of stale ones.
+- **Adaptive coalescing.** The host widens a client's delta interval from 50 ms up to 250 ms
+  while that client's outbox is behind, and narrows it again when it drains.
+- **Compression.** The control channel's SSH runs with compression on the MacBook path; the
+  JSON stream shrinks several times. Artifact and port-forward channels are left as they are.
+- **Back-pressure, bounded.** A client that stays behind past the existing buffer limit is
+  dropped and resynced from a snapshot (as today), never allowed to grow the host's memory.
+- **Approvals and inputs jump the queue.** Decisions, questions and input states are never
+  squashed and are sent before pending timeline updates.
 
 ## 9. Parity matrix
 
@@ -654,7 +965,7 @@ Listed file by file in the plan (tasks D1–D3). In summary:
 
 **Kept on purpose:** `TmuxController` (start, kill, list, pane pids, lockdown), `TmuxLockdown`
 and `mc-relay`'s tmux mode (the hand-off terminal); `ClaudeTranscriptParser` with its helpers
-and `TranscriptTailer` (Claude history); `ConversationIndex` (the Resume list); `ReadinessProbe`
+and `TranscriptTailer` (Claude history); `ConversationIndex` (the Resume list); `OrphanReaper` (agents of dead brokers); `ReadinessProbe`
 (it checks the Studio, not an agent).
 
 ## 11. Rulings
@@ -668,8 +979,8 @@ Decisions made while designing. Each: what, why, cost if wrong.
 | R3 | `--allow-dangerously-skip-permissions` is passed **only** when a session starts in `bypass`. Switching an existing session into `bypass` restarts its process with the flag and `--resume`. | A session the user did not make bypass cannot be switched into it by anything in the stream. | A one-second restart on that switch. If the flag is not needed, the restart is merely unnecessary. |
 | R4 | Claude history from the **transcript parser** (one-shot); Codex history from **`thread/turns/list`**, rollout parser deleted. | Claude has no history call; Codex returns typed items the live mapper already handles. | Claude: the parser stays a maintenance cost. Codex: if history proves incomplete, restore `CodexRolloutParser` from git (about 550 lines, self-contained). |
 | R5 | Codex in an **untrusted folder runs read-only + on-request** until P0 proves a cheaper way; trust is only ever granted by the user in a terminal. | The only behaviour observed not to write the global config. | Untrusted folders feel slow (every write asks). If even read-only writes trust, such sessions are refused. |
-| R6 | After a relaunch, processes are spawned **lazily** (first input or Resume), not for every session at start. | Twenty agents starting at login cost memory and subscription context for sessions the user may not touch. | First message after a relaunch waits a second or two for the handshake. |
-| R7 | Orphans of a crashed host are **killed at the next start**, by pid + pgid + start time + executable. | Claude finishes its turn after stdin closes **[S]**, with nobody to answer approvals; two drivers must never share a conversation. | A matching-identity mistake would kill an unrelated process; four fields must agree to make that negligible. |
+| R6 | A session whose agent is **alive is re-attached at start**; only a session whose agent is gone is cold, and its process is spawned **lazily** (first input or Resume). | Re-attach costs nothing and keeps turns and approvals. Starting twenty agents after a reboot would cost memory and subscription context for sessions the user may not touch. | First message after a reboot waits a second or two for the handshake. |
+| R7 | An agent is killed by the host at start only when **its broker is dead and its process group still lives**, or its broker has no session; always by pid + pgid + start time + executable from `meta.json`. | A live broker is the owner and is re-attached, never killed. A leaderless agent would finish its turn with nobody to answer, and could collide with a resume. | A matching-identity mistake would kill an unrelated process; four fields must agree to make that negligible. |
 | R8 | `--include-hook-events` is **not** passed. | Hook output is large, untrusted and not something the UI shows; `/hooks` is served by `get_hooks_listing`. | One flag and one mapper case to add. |
 | R9 | Codex types are **hand-written** for the subset, not generated. | The schema has 438 v2 files; a generator is more code to trust than 40 small structs, and tolerant decoding needs hand-written `init(from:)` anyway. | Upgrading Codex means reading a schema diff by hand (`scripts/codex-schema.sh` prints it). |
 | R10 | **One Codex minor** is supported (`0.172.x`); Claude has a minimum (2.1.332) and no maximum. | app-server is marked experimental and churns; stream-json is the SDK's stable surface with versioned capabilities. | A Codex update disables Codex sessions until Octopod is updated. The UI says so and offers the terminal. |
@@ -678,6 +989,17 @@ Decisions made while designing. Each: what, why, cost if wrong.
 | R13 | A user-typed passthrough command that changes the user's own configuration (`/config key=value`) **is sent**; Octopod never composes one itself. | It is the user's command, run by the CLI exactly as in their terminal. The palette marks such rows. | If the user disagrees, the row moves to "terminal" (one table entry). |
 | R14 | Claude sign-in becomes `claude auth login` in a terminal window; **`submitLoginCode` and screen reading go**. | It removes the last place a screen is scraped and typed into. | The user pastes the code into a terminal instead of a text field. |
 | R15 | `SessionInfo.needsTerminal` and `trustPrompt` leave the host's logic; "untrusted folder" is a new `SessionInfo.restriction`. | Both described TUI screens that no longer exist. | None on the wire: both were optional fields. |
+| R16 | Sessions switch with **⌃⇥ / ⌃⇧⇥ and ⌥⌘1…9**; ⌘1…3 stay the areas. | ⌘1…3 already switch areas and are learned; the session keys must not collide. | One table in `ShortcutCatalog` to change. |
+| R17 | Approval keys become **y / n / a** on a focused card. The old list keys `a` (approve) and `d` go. `a` means "for this session" and does nothing when that is not offered. | TUI parity, and `a` must never silently fall back to a plain allow under its new meaning. | Users of the old `a` press it and nothing happens once; the hint on the card shows `y`. |
+| R18 | **Esc interrupts** when nothing transient is open and a turn runs. | TUI parity (binding). The earlier rule protected against an accidental interrupt; the order "close transients first" keeps most of that. | An interrupt by a stray Esc: the turn stops, the conversation is intact, and ↑ Return resends. |
+| R19 | Budgets are enforced by **deterministic counts** in the gate (rows invalidated, blocks parsed, messages sent, chords per loop) and by **wall-clock** limits with 5× headroom; the real limits run with `OCTOPOD_PERF_STRICT=1` in a release build during the final walk. | Wall-clock thresholds flake under coverage instrumentation and parallel tests; counts do not. | A real slowdown smaller than 5× passes the gate and is caught only at the walk. |
+| R20 | The broker's code lives **in the `MCHost` target**; `octopod-agentd` is a thin executable over it. | The transport, socket and journal code are shared with the host and covered by the same gate; no contract type has to move. | The daemon binary carries code it does not use (a few MB). Splitting a target later is mechanical. |
+| R21 | **Journal before deliver**, no `fsync`. | Exactly-once and gap-free replay need the journal to lead. A power loss ends the agents anyway, so syncing buys nothing. | A kernel panic can lose the tail of a journal of an agent that is also gone. |
+| R22 | Drivers **restore by folding the journal** (`ReplayingTransport`), not by snapshotting their state. | One code path (the mapper) defines state; a snapshot format would be a second protocol to keep compatible across app updates. | Restore time grows with the retained journal: bounded by the checkpoint at every turn end (a long single turn replays a few MiB). |
+| R23 | Compaction is **driven by the host** (`pin`, `checkpoint`, ephemeral prefixes); the broker never parses agent lines. | An old broker must keep working with a newer host and a newer CLI; it can only do that if it knows nothing about the protocol it carries. | With no host attached for a very long turn, the journal reaches its cap and the agent is paused until a host attaches. |
+| R24 | The host supports broker wire **protocol 1 for as long as brokers of it can exist**; anything else is drained by `SIGTERM` and resumed. | An update must not strand running sessions. | A drained session loses its in-flight turn (shown as interrupted), once, on such an update. |
+| R25 | Streaming text crosses the wire as **appended deltas** (`ServerMessage.timelineAppend`), added by task N2. | Re-sending a growing message is quadratic: megabytes for one long answer, which a degraded link cannot carry. | One more message kind and an offset check in the client. |
+| R26 | While disconnected the **composer stays enabled** and holds sends (the existing offline queue); the earlier "disconnected: composer disabled" state goes. | A terminal over SSH lets you keep typing; a blocked field is the opposite of effortless. | A held message is sent late; it is visibly "waiting for the Studio" and can be cancelled. |
 
 ## 12. Risks
 
@@ -686,8 +1008,12 @@ Decisions made while designing. Each: what, why, cost if wrong.
 2. **`-p` and the subscription.** The session-view spec called headless `-p` a grey zone under
    Anthropic's terms for apps. The user has decided to use it (decision 2). The spike shows it
    runs on the subscription; policy can change. Exposure is one launcher (`ClaudeLaunch`).
-3. **No broker.** A host crash ends every turn in flight. Accepted for v1 (decision 4); the
-   interrupted state and Resume make it visible and recoverable.
+3. **The broker is new, long-lived code.** A bug in it can strand or stall a session, and it
+   outlives app updates. Mitigation: it is small and protocol-agnostic (R23), fully covered,
+   soaked (N4), and every failure of it degrades to "interrupted, Resume" (§7a row 11).
+   **Detached survival is unproven [V]:** P0 checks that the broker outlives a quit, a
+   `kill -9`, a replaced app bundle and the relaunch LaunchAgent's job teardown. Fallback: start
+   it through `launchctl bootstrap gui/<uid>` with a transient plist in the data folder.
 4. **Codex trust.** §7.3: until P0 runs, untrusted folders are read-only. If Codex changes when
    it persists trust, the unit test still passes while the behaviour differs: P0 is re-run on
    every Codex upgrade (it is part of the upgrade checklist in the plan).
@@ -700,8 +1026,15 @@ Decisions made while designing. Each: what, why, cost if wrong.
    `--effort`), fork at a message for Claude (fallback: terminal), `config/read` exposing
    project trust (fallback: file scan), Codex history completeness (fallback: R4).
 8. **Output volume.** Partial messages and command output can be megabytes per minute. Bounded
-   queues and 100 ms coalescing keep the host and the SSH link level; a session that outruns
+   queues and 50 ms coalescing keep the host and the SSH link level; a session that outruns
    them is slowed by pipe back-pressure, not dropped.
 9. **Large deletion.** About sixty source files and as many test files go while coverage must
    stay at 100%. The plan deletes only after integration is green, in three tasks that each
    end with the full check.
+10. **Feel regressions are easy to add.** One synchronous call on the main actor breaks a
+   budget. Mitigation: signposts on every budgeted interval, the counting tests of R19, and
+   the strict run in the final walk.
+11. **Idle agents hold memory.** Every open session keeps its agent process, as a TUI in tmux
+    did. Twenty sessions are twenty processes. A follow-up may park long-idle agents.
+12. **The journal holds sensitive text on disk** (§7.1). It is private to the user, capped and
+    deleted with the session, but it exists where the old engine kept nothing but tmux memory.
