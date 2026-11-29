@@ -180,7 +180,7 @@ See [updates.md](updates.md).
 | `App/` | `AppShell`, `AppCoordinator`, `HostRuntime`, `HeadlessHost`, `LaunchOptions`, `RoleStore`, `AppLock`, `AccessSetup`, `NotificationRouter`, `StudioResilience`, `HostSettings`, `AppPreferences`, `OfflineCacheKeeper`, `PresenceSigner`, `AppLog` |
 | `Model/` | `AppModel` and its extensions, `TimelineStore`, `AttentionQueue`, `DashboardModel`, `ReviewModel`, `GitPanelModel`, `ProjectPageStore`, `SupervisorPanelStore`, `AgentStore`, `OfflineQueue`, `KeyMap`, the Markdown renderer |
 | `Views/` | The window: sidebar, inbox, session view, composer, review, Git panel, artifacts, ports, dashboard, project page, supervisor panel, settings, `TerminalPane` |
-| `Theme/` | `Palette`, `Typography`, `Metrics`, `Motion`, `Layers`, `BrandMark` |
+| `Theme/` | `Palette`, `Typography`, `Metrics`, `Motion`, `Layers`, `BrandMark` (and its menu bar template image) |
 
 `MCUI` holds `HostRuntime`, so the host runs inside the app's process. See [architecture.md](architecture.md).
 
