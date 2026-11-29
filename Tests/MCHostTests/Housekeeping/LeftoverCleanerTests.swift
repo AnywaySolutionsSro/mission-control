@@ -138,7 +138,7 @@ import Testing
         // Without the facts nothing is removed; a git that fails removes nothing either.
         let blind = LeftoverCleaner(git: f.runner, trash: trash.take) { nil }
         #expect(await blind.remove(try leftover(mine)) == .left("the sessions could not be read: nothing is removed"))
-        let noGit = LeftoverCleaner(git: GitRunner(runner: NoGit(), tools: GitTools(git: GitFixture.git, gh: nil)), trash: trash.take) { scanner }
+        let noGit = LeftoverCleaner(git: GitRunner(runner: NoGit(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs)), trash: trash.take) { scanner }
         #expect(await noGit.remove(try leftover(merged)) == .left("git refused to remove the worktree"))
         #expect(FileManager.default.fileExists(atPath: merged))
 
@@ -253,7 +253,7 @@ import Testing
         #expect(asked.status != 0 && FileManager.default.fileExists(atPath: untracked + "/notes.txt"))
         // And that is how the cleaner asks.
         let recorder = RecordingGit()
-        let cleaner = LeftoverCleaner(git: GitRunner(runner: recorder, tools: GitTools(git: GitFixture.git, gh: nil)), trash: { _ in nil }) { scanner }
+        let cleaner = LeftoverCleaner(git: GitRunner(runner: recorder, tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs)), trash: { _ in nil }) { scanner }
         #expect(await cleaner.remove(try #require(found.first { $0.item.path == clean })) == .removed(.removedByGit, trashPath: nil))
         let removal = try #require(recorder.calls.withLock { $0 }.first { $0.contains("remove") })
         // GH1: the overrides are those of every git the host runs, in the sandbox.

@@ -25,7 +25,7 @@ extension OldJournals {
     /// A scanner whose app data folder is the fixture's base, for the sessions in `live`.
     func scanner(live: Set<String> = [], known: Bool = true) -> LeftoverScanner {
         var scanner = LeftoverScanner(
-            git: GitRunner(runner: SystemProcessRunner(), tools: GitTools(git: GitFixture.git, gh: nil)),
+            git: GitRunner(runner: SystemProcessRunner(), tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs)),
             scope: DiskScope(home: base, projects: [], appSupport: base, scratchRoot: base + "/scratch"), liveDirectories: [],
             now: Self.now, deadline: .distantFuture, liveSessionIds: live, sessionsKnown: known)
         scanner.storeCreatedAt = Self.storeMade

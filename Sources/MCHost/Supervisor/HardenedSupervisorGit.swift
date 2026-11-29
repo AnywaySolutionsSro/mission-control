@@ -23,6 +23,8 @@ struct HardenedSupervisorGit: SupervisorGitReading {
     static let emptyTreeSHA256 = GitHardening.emptyTreeSHA256
 
     let runner: any ProcessRunning
+    /// The host's git (`GitTools`), which `runner` runs.
+    let tools: GitTools
 
     static let notOwn = ToolRefusal("refused: the project is not a git repository of its own")
     /// The most one read returns. The runner's own output limit bounds what is held while
@@ -72,7 +74,7 @@ struct HardenedSupervisorGit: SupervisorGitReading {
 
     /// One git in `repo`, as a read of history alone that looks no higher than the repository.
     func run(_ repo: URL, _ command: [String]) async throws -> ProcessResult {
-        try await HardenedGit(runner: runner, git: GitTools.located.git)
+        try await HardenedGit(runner: runner, tools: tools)
             .run(command, in: repo.path, history: GitHardening.History(ceiling: Self.ceiling(repo)))
     }
 

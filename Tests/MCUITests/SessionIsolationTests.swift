@@ -181,23 +181,25 @@ struct SessionIsolationTests {
             defer: true)
         window.contentView = NSHostingView(rootView: SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760))
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
+        // Waits for the event, not for a time: the composer's text view is made.
+        #expect(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let first = try #require(find(ComposerTextView.self, in: window.contentView))
         #expect(first.string == "draft of the first")
         model.select(session: Self.live.id)
         window.contentView?.layoutSubtreeIfNeeded()
-        // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while findAll(ComposerTextView.self, in: window.contentView).contains(where: { $0 === first }),
-              ContinuousClock.now < deadline {
-            #expect(window.firstResponder !== first)
-            try await Task.sleep(for: .milliseconds(10))
+        // The two cross-fade (`SessionLeaving`): the old one never takes the keyboard back,
+        // on any turn until it is gone and the new one is the only one.
+        var tookItBack = false
+        let replaced = await eventually {
+            tookItBack = tookItBack || window.firstResponder === first
+            let views = findAll(ComposerTextView.self, in: window.contentView)
+            return views.count == 1 && views[0] !== first
         }
-        let views = findAll(ComposerTextView.self, in: window.contentView)
-        #expect(views.count == 1)
-        let second = try #require(views.first)
+        #expect(replaced && !tookItBack)
+        let second = try #require(findAll(ComposerTextView.self, in: window.contentView).first)
         #expect(second !== first)
-        #expect(window.firstResponder === second)
+        // The new one takes the keyboard (focus is handed over on a later turn).
+        #expect(await eventually { window.firstResponder === second })
         #expect(second.string.isEmpty)
         #expect(model.composerDraft(for: Self.ended.id) == "draft of the first")
     }
@@ -213,7 +215,4 @@ struct SessionIsolationTests {
         return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
     }
 
-    func settle() async throws {
-        try await Task.sleep(for: .milliseconds(80))
-    }
 }

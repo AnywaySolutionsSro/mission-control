@@ -120,6 +120,10 @@ On the laptop, **Settings › Security › App lock › Ask again before approvi
 
 With the approval key set up (see [Connecting the laptop](connecting-the-laptop.md#touch-id-confirmations)), a dangerous approval is always confirmed with Touch ID, and the Studio checks that confirmation. The confirmation is for exactly what you approved: this time or for this session, the mode a plan continues in, and the values you typed into a form.
 
+## Asking the supervisor about a request
+
+The supervisor never approves or denies anything. Ask it about a waiting request and it can show you that request as a **Review request** card, with its suggestion and reason. The card holds this page's own approval card, so everything here applies to it, Touch ID included, and you click **Approve** or **Deny** yourself. Approving there is always for this time only. It is never allowed to suggest approving a request the rules always send to you, one that touches secrets, one too long to show, or a question, plan or form. See [Reviewing a request](project-page-and-supervisor.md#reviewing-a-request).
+
 ## Trusting a folder
 
 Trusting a folder lets its own hooks and MCP servers run outside Octopod's approvals, so Octopod never answers a trust question for you. Trust questions are answered in a terminal only.

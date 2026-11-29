@@ -28,6 +28,7 @@ public final class HostRuntime {
     private let home: String
     private let runner: any ProcessRunning
     private let updateRunner: any ProcessRunning
+    private let git: GitTools
     /// Runs the port scanner's `ps` and `lsof` (`PortScanner.timeout`, `outputLimit`).
     private let portRunner: any ProcessRunning
     private let http: any HTTPPosting
@@ -46,7 +47,7 @@ public final class HostRuntime {
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
     private var sessionShutdown: Task<Void, Never>?
     /// The supervisor made at the last `start()`, whose initiative checks `stop()` ends.
-    private var supervisor: SupervisorService?
+    private(set) var supervisor: SupervisorService?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
     private var maintenance: Task<Void, Never>?
     /// Keeps the Studio awake while sessions run (`KeepAwake`), following the engine.
@@ -65,7 +66,8 @@ public final class HostRuntime {
     /// unless asked, so no test or e2e run starts them.
     ///
     /// Nothing here has a default that reaches the real system: the tmux server, the home,
-    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the process runners, git (`GitTools`, which the engine, its reviews and artifacts,
+    /// and the supervisor all run), the network, the Keychain, the login shell, power assertions,
     /// the agent runtime and the process probe are all named by the caller. The app's own
     /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
@@ -75,6 +77,7 @@ public final class HostRuntime {
         home: String,
         runner: any ProcessRunning,
         updateRunner: any ProcessRunning,
+        git: GitTools,
         portRunner: any ProcessRunning,
         http: any HTTPPosting,
         replies: any NtfyStreaming,
@@ -102,6 +105,7 @@ public final class HostRuntime {
         self.home = home
         self.runner = runner
         self.updateRunner = updateRunner
+        self.git = git
         self.portRunner = portRunner
         self.http = http
         self.replies = replies
@@ -110,6 +114,9 @@ public final class HostRuntime {
         // By default the unified log and the host's own rotating file under its folder.
         self.log = log ?? AppLog.host(writingTo: paths.logsDir)
     }
+
+    /// The running engine; nil while the host is stopped.
+    var runningEngine: HostEngine? { servers?.engine }
 
     public var controlSocketPath: String { paths.controlSocket.path }
 
@@ -271,6 +278,7 @@ public final class HostRuntime {
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
             app: .reading { link.engine },
             runner: runner,
+            git: git,
             log: log,
             initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
             // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
@@ -294,6 +302,7 @@ public final class HostRuntime {
             sessionPath: searchPath,
             timeline: .agents(home: home, log: log),
             supervisor: supervisor,
+            gitTools: git,
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
