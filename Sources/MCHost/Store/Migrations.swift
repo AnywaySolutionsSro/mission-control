@@ -186,5 +186,17 @@ enum Migrations {
                 try database.execute("PRAGMA user_version = \(offset + 1)")
             }
         }
+        try checkSchema(of: database)
+    }
+
+    /// The version number alone is not proof. Two builds once gave version 18 to different
+    /// steps (the session reset, and a supervisor table): a database of the other one says
+    /// "18" and still has the sessions of the terminal engine. The store refuses it rather
+    /// than run on a schema it does not have.
+    static func checkSchema(of database: SQLiteDatabase) throws {
+        let columns = try database.query("SELECT name FROM pragma_table_info('sessions')") { try $0.text(0) }
+        guard columns.contains("drive") else {
+            throw StoreError.invalid("the database says schema version \(all.count), but its sessions were never reset for structured sessions")
+        }
     }
 }

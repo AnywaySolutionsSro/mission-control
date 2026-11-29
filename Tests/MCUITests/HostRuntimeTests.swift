@@ -174,7 +174,6 @@ struct HostRuntimeTests {
         #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
         #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
         #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
-        #expect(HostRuntimeError.hookMissing.message == "mc-hook is missing next to the app.")
         runtime.stop()
         await runtime.sessionsStopped()
         #expect(box.lines.withLock { $0 }.contains("host: stopped 0 agents for the quit"))

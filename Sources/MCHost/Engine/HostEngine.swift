@@ -126,6 +126,9 @@ public actor HostEngine {
     var housekeeping = HousekeepingState()
     /// The home folder `~` in project sources means (tests point it elsewhere).
     var projectHome = FileManager.default.homeDirectoryForCurrentUser.path
+    /// The home folder the agents keep their conversations under (`~/.claude`, `~/.codex`),
+    /// as the host was given it. `nil`: none is read (an engine built without one).
+    let agentHome: String?
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
@@ -147,12 +150,14 @@ public actor HostEngine {
         supervisor: SupervisorService? = nil,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
+        home: String? = nil,
         runtime: AgentRuntime = .unavailable,
         agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
         orphanProbe: OrphanReaper.Probe = .none,
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
+        self.agentHome = home
         self.runtime = runtime
         self.agentEnvironment = agentEnvironment
         self.orphanProbe = orphanProbe

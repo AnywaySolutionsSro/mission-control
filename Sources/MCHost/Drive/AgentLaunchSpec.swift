@@ -24,12 +24,17 @@ public struct AgentLaunchSpec: Sendable, Equatable {
     public let folderTrusted: Bool
     /// Already scrubbed of API keys and of the app's own variables.
     public let environment: [String: String]
+    /// The root of the Git repository the session works in (its project, also when it runs
+    /// in a worktree of it); `nil` outside a repository. For a driver that looks trust up by
+    /// repository. No driver reads it yet.
+    public let gitRoot: URL?
 
     public init(
         sessionId: String, agent: AgentKind, executable: URL, workingDirectory: URL, conversation: Conversation,
         mode: PermissionMode, model: String?, effort: String?, extraDirectories: [String], folderTrusted: Bool,
-        environment: [String: String]
+        environment: [String: String], gitRoot: URL? = nil
     ) {
+        self.gitRoot = gitRoot
         self.sessionId = sessionId
         self.agent = agent
         self.executable = executable

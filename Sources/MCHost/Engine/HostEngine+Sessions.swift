@@ -89,6 +89,8 @@ extension HostEngine {
         let driver = try await ensureRunning(session)
         if let prompt {
             _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))
+            // The agent took a message: its conversation exists from here on.
+            keepConversation(of: session.id)
         } else if registry.session(session.id) != nil {
             // Nothing was asked: the agent waits for its first message. An agent that its
             // own first event already stopped has set the status itself.
@@ -102,7 +104,7 @@ extension HostEngine {
 
     /// Undoes a session that could not be started: never an agent left running, never a
     /// row or a worktree left behind.
-    private func rollBack(_ session: SessionInfo) async {
+    func rollBack(_ session: SessionInfo) async {
         await stopAgent(of: session.id)
         await git.discardWorktree(of: session.id)
         forgetDrive(of: session.id)
@@ -131,6 +133,9 @@ extension HostEngine {
 
     func retire(_ sessionId: String) async -> [ServerMessage] {
         await withSession(sessionId) { session in
+            // From here on nothing starts an agent for it, whatever arrives meanwhile.
+            self.drive.ending.insert(session.id)
+            defer { self.drive.ending.remove(session.id) }
             await self.stopAgent(of: session.id)
             if session.drive != .structured {
                 // A conversation open in a terminal: its window goes with the session.

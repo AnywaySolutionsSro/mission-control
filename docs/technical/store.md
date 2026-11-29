@@ -145,6 +145,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 1. It reads `user_version`.
 2. It throws if the database is newer than the code (`database schema version N is newer than M`).
 3. It applies each later group in its own transaction and sets `user_version` at the end of that transaction.
+4. `Migrations.checkSchema` checks that `sessions` has the `drive` column, and throws `StoreError.invalid` otherwise. Two builds once numbered different steps 18 (the session reset here, a supervisor table there), so a database can say "18" without ever having had its sessions reset. The store refuses it instead of running on the terminal engine's schema.
 
 | Version | Adds |
 |---|---|
@@ -170,7 +171,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 
 ### What version 18 does
 
-Version 18 is not additive. Sessions of the tmux engine have no process a driver could attach to, so they are dropped, not converted. Their conversations stay on disk and can be resumed from the Resume list.
+Version 18 is not additive. Sessions of the tmux engine have no process a driver could attach to, so they are dropped, not converted. Their conversations stay on disk and can be resumed from the Resume list, which starts a driven session on the chosen conversation (`HostEngine.resumeConversation`).
 
 - `sessions` is dropped and created again with the columns above. `transcript_path` and `hooks_seen` are gone.
 - `session_launch` is dropped. Its columns moved into `sessions`.

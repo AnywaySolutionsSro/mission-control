@@ -4,8 +4,6 @@ import MCHost
 import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
-    /// No longer thrown: sessions are driven without `mc-hook`. Kept until the hook relay goes.
-    case hookMissing
     /// Another Octopod already hosts from this folder; nothing was touched.
     case alreadyRunning
     /// Starting failed; the message is safe to show.
@@ -13,7 +11,6 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .hookMissing: "mc-hook is missing next to the app."
         case .alreadyRunning: "Octopod is already hosting on this Mac."
         case .failed(let message): message
         }
@@ -125,6 +122,10 @@ public final class HostRuntime {
     /// Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
+        // A stop that is still ending the last run's agents finishes first: two hosts never
+        // drive one session.
+        await sessionShutdown?.value
+        sessionShutdown = nil
         let resilience: ResilienceConfig
         do {
             try paths.prepare()
@@ -280,6 +281,7 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
+            home: home,
             runtime: .live(log: log),
             orphanProbe: .live
         )
@@ -322,6 +324,18 @@ public final class HostRuntime {
         await sessionShutdown?.value
     }
 
+    /// Stops every session's agent and waits for it (at most the engine's limit). The app
+    /// calls it before it quits, while it can still wait; `stop()` then finds it done.
+    public func stopSessions() async {
+        beginSessionShutdown()
+        await sessionShutdown?.value
+    }
+
+    private func beginSessionShutdown() {
+        guard sessionShutdown == nil, let engine = servers?.engine else { return }
+        sessionShutdown = Task { await engine.shutdownSessions() }
+    }
+
     /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
     /// the run as cleanly ended, and begins stopping every session's agent
     /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
@@ -342,9 +356,9 @@ public final class HostRuntime {
         let keepAwake = keepAwake
         Task { await keepAwake?.setBusy(false) }
         servers?.control.stop()
+        beginSessionShutdown()
         if let engine = servers?.engine {
             Task { await engine.setPhone(nil) }
-            sessionShutdown = Task { await engine.shutdownSessions() }
         }
         servers = nil
     }

@@ -162,8 +162,9 @@ struct EngineHarness {
         legacyProjects: [String]? = nil,
         scripts: [String: AgentScript] = DriveScripts.idle,
         drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
-        orphanProbe: OrphanReaper.Probe = .none,
-        runtime given: AgentRuntime? = nil
+        orphanProbe: OrphanReaper.Probe = DriveScripts.probe,
+        runtime given: AgentRuntime? = nil,
+        home agentHome: String? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -222,6 +223,7 @@ struct EngineHarness {
             dialogTiming: dialogTiming,
             timeline: timeline,
             git: git?(paths.root),
+            home: agentHome,
             runtime: given ?? runtime,
             agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "never-passed-on"] },
             orphanProbe: orphanProbe,
@@ -237,7 +239,7 @@ struct EngineHarness {
     /// A started engine whose agents replay `scripts`, with a timeline to read back.
     init(
         scripts: [String: AgentScript], drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
-        orphanProbe: OrphanReaper.Probe = .none, log: @escaping @Sendable (String) -> Void = { _ in }
+        orphanProbe: OrphanReaper.Probe = DriveScripts.probe, log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws {
         try self.init(
             log: log, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts,
@@ -248,12 +250,12 @@ struct EngineHarness {
     /// An engine started after `cause` over a store that already holds `sessions`.
     init(
         restoring sessions: [SessionInfo], cause: RestartCause, scripts: [String: AgentScript] = DriveScripts.idle,
-        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers, orphanProbe: OrphanReaper.Probe = .none,
-        prepare: (EngineHarness) throws -> Void = { _ in }
+        drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers, orphanProbe: OrphanReaper.Probe = DriveScripts.probe,
+        home: String? = nil, prepare: (EngineHarness) throws -> Void = { _ in }
     ) async throws {
         try self.init(
             timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts, drivers: drivers,
-            orphanProbe: orphanProbe)
+            orphanProbe: orphanProbe, home: home)
         for session in sessions {
             try store.upsert(session.inProject(projectPath))
         }

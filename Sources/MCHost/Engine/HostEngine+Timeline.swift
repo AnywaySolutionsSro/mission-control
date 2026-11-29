@@ -13,6 +13,8 @@ extension HostEngine {
         guard let timeline, let client else { return [.error(Self.timelineUnavailable)] }
         do {
             guard let found = try session(sessionId) else { return [.error(Self.timelineUnknownSession)] }
+            // A session without an agent shows what its agent left on disk.
+            await seedColdHistory(of: found)
             await timeline.watch(found, after: after, client: client)
             return []
         } catch {

@@ -429,6 +429,8 @@ public final class AppShell {
     public func prepareToQuit(within limit: Duration = AppShell.quitFlushLimit) async {
         model.flushHeldAction()
         _ = await coordinator?.settle(within: limit)
+        // Then the host's agents (`HostEngine.shutdownSessions`, with its own limit).
+        await coordinator?.stopHostSessions()
     }
 
     public static let quitFlushLimit: Duration = .seconds(2)

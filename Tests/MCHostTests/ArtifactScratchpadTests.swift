@@ -190,7 +190,7 @@ import Testing
         let timeline = TimelineService(
             roots: [.claude: dir.root], locate: { _ in dir.transcript }, makeParser: { _ in AssistantLines() },
             sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, log: { _ in })
-        let h = try EngineHarness(timeline: timeline)
+        let h = try EngineHarness(timeline: timeline, home: "/h")
         defer {
             h.cleanup()
             dir.cleanup()
@@ -217,11 +217,17 @@ import Testing
     }
 
     @Test func aClaudeSessionWithAUUIDFindsItsDefaultTranscript() async throws {
-        try await withHarness { h in
-            let session = try h.addSession(id: ArtifactScratchpadTests.sessionId)
-            let roots = await h.engine.artifactRoots(of: session)
-            #expect(roots.transcript?.hasSuffix("/" + ArtifactScratchpadTests.sessionId + ".jsonl") == true)
-            #expect(await roots.mentions().isEmpty)
+        let h = try EngineHarness(home: "/h")
+        defer { h.cleanup() }
+        let session = try h.addSession(id: ArtifactScratchpadTests.sessionId)
+        let roots = await h.engine.artifactRoots(of: session)
+        #expect(roots.transcript?.hasPrefix("/h/.claude/projects/") == true)
+        #expect(roots.transcript?.hasSuffix("/" + ArtifactScratchpadTests.sessionId + ".jsonl") == true)
+        #expect(await roots.mentions().isEmpty)
+        // An engine that was given no home reads no transcript at all.
+        try await withHarness { bare in
+            let same = try bare.addSession(id: ArtifactScratchpadTests.sessionId)
+            #expect(await bare.engine.artifactRoots(of: same).transcript == nil)
         }
     }
 }

@@ -74,9 +74,9 @@ extension HostEngine {
     /// Where Claude Code writes the session's conversation: named after the conversation
     /// the session is bound to (its own id until then), under the folder it runs in.
     private func claudeTranscript(of session: SessionInfo) -> String? {
+        guard let agentHome else { return nil }
         let conversation = storedLaunch(session.id).conversationId ?? session.id
-        return ClaudeTranscriptPath.resolve(
-            cwd: checkoutRoot(of: session).path, sessionId: conversation, home: NSHomeDirectory())?.path
+        return ClaudeTranscriptPath.resolve(cwd: checkoutRoot(of: session).path, sessionId: conversation, home: agentHome)?.path
     }
 
     // MARK: - Test hooks
