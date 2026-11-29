@@ -12,6 +12,8 @@ public enum TextInput: Hashable, Sendable {
     /// The open session's name in its header (W4-NAME), New session's Name step, and the
     /// name a supervisor proposal starts its session with.
     case sessionName, newSessionName, startName
+    /// The command palette's field (⌘K) and a command's argument sheet.
+    case palette, commandArgument
 }
 
 /// The client's state. Every derived list is computed here when data changes,
@@ -138,6 +140,16 @@ public final class AppModel {
     /// The host has answered a sent message with `inputState` on this link: it confirms
     /// messages and takes a repeated `clientId` once, so "Send again" may reuse an id.
     public internal(set) var hostConfirmsInputs = false
+    /// The command palette, while open (`AppModel+Commands`).
+    public internal(set) var palette: PaletteState?
+    /// A palette row's argument sheet, while open.
+    public internal(set) var commandArgument: CommandArgumentRequest?
+    /// The latest command answer per session, until dismissed (`CommandOutputView`).
+    public internal(set) var commandOutputs: [String: ShownCommandOutput] = [:]
+    /// Raised when the model fills the composer: its caret goes to the end.
+    public internal(set) var composerCaretRequest = 0
+    /// The item of each session's last rewind dry run: what its preview's confirm rewinds.
+    @ObservationIgnored var rewindPreviews: [String: String] = [:]
     /// The row of a removed session whose ended conversation is still shown.
     public internal(set) var endedSessions: [String: SessionRowModel] = [:]
     /// The session whose timeline the host is streaming to us, if any.
@@ -429,8 +441,10 @@ public final class AppModel {
             applyCatalog(catalog)
         case .inputState(let sessionId, let clientId, let state):
             applyInputState(sessionId: sessionId, clientId: clientId, state: state)
-        case .fileMatches, .commandOutput:
-            // The `@` picker and the command output view read these (later tasks).
+        case .commandOutput(let sessionId, let command, let output):
+            applyCommandOutput(sessionId: sessionId, command: command, output: output)
+        case .fileMatches:
+            // The `@` picker reads these (a later task).
             return
         }
     }

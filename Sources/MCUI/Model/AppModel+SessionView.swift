@@ -40,6 +40,7 @@ extension AppModel {
         isComposerFocused = false
         turnCursorId = nil
         composerMenu = nil
+        closeCommandTransients()
         endingSessionId = nil
         if renamingSessionId != nil, renamingSessionId != selection.sessionId {
             cancelRename()
@@ -191,8 +192,8 @@ extension AppModel {
 
     // MARK: Commands
 
-    /// `⌘L`, `⌘T`, `⌘.` and `⌘E`, which work whatever has the keyboard (they are menu commands
-    /// too); nil for every other intent.
+    /// `⌘L`, `⌘T`, `⌘.`, `⌘E` and `⌘K`, which work whatever has the keyboard (they are menu
+    /// commands too); nil for every other intent.
     func performSessionCommand(_ intent: KeyIntent) -> Bool? {
         switch intent {
         case .focusComposer: focusComposer()
@@ -200,6 +201,7 @@ extension AppModel {
         case .interrupt: interruptShown()
         case .endSession: endSessionKey()
         case .renameSession: renameShown()
+        case .openPalette: togglePalette()
         default: nil
         }
     }

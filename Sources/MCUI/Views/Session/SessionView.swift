@@ -31,6 +31,20 @@ struct SessionView: View {
             case .terminal: terminal.column()
             }
         }
+        .overlay(alignment: .top) { commandTransients }
+    }
+
+    // MARK: Commands
+
+    /// The palette (⌘K) or a row's argument sheet, over this session only.
+    @ViewBuilder private var commandTransients: some View {
+        if let request = model.commandArgument, request.sessionId == session.id {
+            CommandArgumentSheet(request: request, actions: ArgumentActions(model: model))
+                .padding(.top, 72)
+        } else if let palette = model.palette, palette.sessionId == session.id {
+            CommandPaletteView(state: palette, actions: PaletteActions(model: model))
+                .padding(.top, 72)
+        }
     }
 
     // MARK: Conversation
@@ -82,6 +96,12 @@ struct SessionView: View {
                 InlineApprovals(model: model, sessionId: session.id)
                     .column()
             }
+            if let output = model.commandOutputs[session.id] {
+                CommandOutputView(
+                    output: output, canConfirmRewind: model.canConfirmRewind(sessionId: session.id),
+                    actions: OutputActions(model: model, sessionId: session.id))
+                    .column()
+            }
             composer
                 .column()
         }
@@ -115,6 +135,8 @@ struct SessionView: View {
             attachmentActions: AttachmentActions(add: addAttachments, remove: removeAttachment),
             onCycleMode: cycleMode,
             bypassConfirmation: bypassConfirmation,
+            catalog: model.catalog(for: session.id),
+            caretRequest: model.composerCaretRequest,
             onSend: model.sendComposer
         )
     }

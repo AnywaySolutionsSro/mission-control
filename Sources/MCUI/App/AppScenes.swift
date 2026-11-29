@@ -70,7 +70,7 @@ struct WindowOpenerRegistration: ViewModifier {
     }
 }
 
-/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘., ⌘E, ⌘] / ⌘[, ⌃Tab and ⌃⌘S work even while the terminal has focus.
+/// App menu commands, so ⌘N, ⌘1–⌘3, ⌘T, ⌘L, ⌘., ⌘E, ⌘K, ⌘] / ⌘[, ⌃Tab and ⌃⌘S work even while the terminal has focus.
 public struct AppCommands: Commands {
     let actions: CommandActions
 
@@ -112,6 +112,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut(".")
             Button("Rename Session…", action: actions.renameSession)
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Command Palette…", action: actions.openPalette)
+                .keyboardShortcut("k")
             Divider()
             Button("Next Session in Project", action: actions.nextSession)
                 .keyboardShortcut("]")
@@ -162,6 +164,7 @@ struct CommandActions {
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
     func renameSession() { perform(.renameSession) }
+    func openPalette() { perform(.openPalette) }
     func showDashboard() { perform(.showArea(.dashboard)) }
     func nextSession() { perform(.nextSession) }
     func previousSession() { perform(.previousSession) }

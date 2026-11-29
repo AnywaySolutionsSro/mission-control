@@ -241,10 +241,14 @@ extension EditorCommandHandling {
 /// the keyboard back (`isFocused` turns false); Tab and Shift-Tab move to the next and
 /// previous key view. `onCommand` sees every command first (↑/↓/Tab/Return/Escape for a
 /// suggestion list) and returns true when it used it.
+///
+/// A new `caretRequest` shows `text` with the caret at its end (a completion replaced the
+/// word being typed); otherwise text the model adds keeps the caret where it is.
 struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     var isEnabled = true
+    var caretRequest = 0
     let onSubmit: () -> Void
     let onCommand: (EditorCommand) -> Bool
     /// Paste and drop hand the pasteboard here first (attachments); nil keeps plain text.
@@ -264,7 +268,12 @@ struct ComposerEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
-        coordinator.show(text)
+        if coordinator.caretRequest != caretRequest {
+            coordinator.caretRequest = caretRequest
+            coordinator.place(text)
+        } else {
+            coordinator.show(text)
+        }
         coordinator.textView.isEditable = isEnabled
         coordinator.textView.onPasteboard = onPasteboard
         coordinator.applyFocusRequest(isFocused && isEnabled)
@@ -283,6 +292,10 @@ struct ComposerEditor: NSViewRepresentable {
 final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorCommandHandling {
     var parent: ComposerEditor
     let textView: ComposerTextView
+    /// The last `ComposerEditor.caretRequest` acted on.
+    var caretRequest: Int
+    /// True while `place` changes the text: the change is the model's, not the user's.
+    private var isPlacing = false
 
     /// The focus the model last asked for. Focus moves only when the model's request changes:
     /// the view's own report of a click reaches the model a moment later, and an update in
@@ -300,6 +313,7 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     init(parent: ComposerEditor) {
         self.parent = parent
         textView = ComposerTextView.make(font: ComposerEditor.font, width: 480, height: 20)
+        caretRequest = parent.caretRequest
         super.init()
         textView.string = parent.text
         textView.delegate = self
@@ -322,7 +336,22 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
     }
 
     func textDidChange(_ notification: Notification) {
+        guard !isPlacing else { return }
         parent.text = textView.string
+    }
+
+    /// Shows `text` with the caret at its end. An input method's composition still open is
+    /// ended first, so no marked text is left over the word the completion replaced.
+    func place(_ text: String) {
+        isPlacing = true
+        defer { isPlacing = false }
+        if textView.hasMarkedText() {
+            textView.unmarkText()
+        }
+        if textView.string != text {
+            textView.string = text
+        }
+        textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {

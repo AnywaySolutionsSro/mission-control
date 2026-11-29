@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// The session view's composer: a flat floating layer with a multi-line editor, a row of
 /// chips (agent, model, permission mode, context used) and the Send pill. Typing `/` lists
-/// the agent's slash commands above it (↑/↓ move, Tab or Return accept, Escape closes).
+/// the session's commands above it, from its catalog (↑/↓ move, Tab or Return accept,
+/// Escape closes); accepting one only fills the editor with `/name `, caret at the end.
 /// Return sends whether or not the agent works; ⇧⇥ moves to the next permission mode.
 ///
 /// The view owns no session state: the draft, focus and sending come in as bindings and
@@ -35,8 +36,14 @@ struct Composer: View {
     var onCycleMode: (() -> Void)?
     /// "Allow everything?" waiting for the user's yes, above the chips.
     var bypassConfirmation: BypassConfirmation?
+    /// The session's catalog: the `/` list's commands (nil: the agent's fallback list).
+    var catalog: SessionCatalog?
+    /// Raised by the model when it fills the draft (a palette pick): caret to the end.
+    var caretRequest = 0
     let onSend: () -> Void
     @State var suggestions = SlashSuggestions()
+    /// Raised by an accepted completion: caret to the end.
+    @State var acceptedCount = 0
     @State var isPickingFiles = false
 
     static let placeholder = "Ask, steer, or type / for a command"
@@ -52,8 +59,8 @@ struct Composer: View {
         return isEnabled && canSend && !isSending && (hasText || !attachments.isEmpty) && attachmentsReady
     }
 
-    var visibleSuggestions: [SlashCommand] {
-        isEnabled ? suggestions.items(for: text, agent: agent) : []
+    var visibleSuggestions: [PaletteRow] {
+        isEnabled ? suggestions.items(for: text, agent: agent, catalog: catalog) : []
     }
 
     var body: some View {
@@ -116,8 +123,8 @@ struct Composer: View {
         ComposerEditor(
             // No "send now": Return already sends into the running turn, and Control-Return
             // falls back to a line break.
-            text: $text, isFocused: $isFocused, isEnabled: isEnabled, onSubmit: send, onCommand: handleKey,
-            onPasteboard: pasteboardHandler)
+            text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
+            onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -155,9 +162,25 @@ struct Composer: View {
         }
         suggestions = outcome.state
         if let replacement = outcome.text {
-            text = replacement
+            fill(replacement)
         }
         return true
+    }
+
+    /// Tab or → at the end of the line (the key router's `acceptCompletion`): the
+    /// highlighted row fills the editor. False when no list is open.
+    @discardableResult
+    func acceptHighlighted() -> Bool {
+        guard let outcome = suggestions.acceptHighlighted(in: visibleSuggestions, text: text) else { return false }
+        suggestions = outcome.state
+        fill(outcome.text)
+        return true
+    }
+
+    /// The editor shows `replacement` with the caret after it.
+    private func fill(_ replacement: String) {
+        text = replacement
+        acceptedCount &+= 1
     }
 
     /// ⇧⇥ (the editor's `previous`) is always the mode key in the session composer, as in
@@ -172,8 +195,8 @@ struct Composer: View {
     }
 
     /// A clicked suggestion: its command goes into the editor, which keeps the keyboard.
-    func accept(_ command: SlashCommand) {
-        text = command.insertion
+    func accept(_ row: PaletteRow) {
+        fill(row.insertion)
         suggestions = SlashSuggestions()
         isFocused = true
     }
@@ -272,9 +295,9 @@ struct SendPill: View {
 
 /// The slash command list above the composer; the highlighted row is accent-tinted.
 struct SlashSuggestionList: View {
-    let items: [SlashCommand]
+    let items: [PaletteRow]
     let highlighted: Int
-    let onAccept: (SlashCommand) -> Void
+    let onAccept: (PaletteRow) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -293,14 +316,14 @@ struct SlashSuggestionList: View {
 }
 
 struct SlashSuggestionRow: View {
-    let command: SlashCommand
+    let command: PaletteRow
     let isHighlighted: Bool
-    let onAccept: (SlashCommand) -> Void
+    let onAccept: (PaletteRow) -> Void
 
     var body: some View {
         Button(action: pick) {
             HStack(spacing: Metrics.md) {
-                Text(verbatim: command.text)
+                Text(verbatim: command.title)
                     .font(Typography.mono.weight(.semibold))
                     .foregroundStyle(isHighlighted ? Palette.accent : Palette.textPrimary)
                 Text(verbatim: command.summary)
@@ -315,7 +338,7 @@ struct SlashSuggestionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(command.text + ", " + command.summary)
+        .accessibilityLabel(command.title + ", " + command.summary)
         .accessibilityAddTraits(isHighlighted ? .isSelected : [])
     }
 

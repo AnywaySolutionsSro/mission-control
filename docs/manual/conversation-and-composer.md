@@ -81,12 +81,38 @@ The files are copied to the Studio, into a private folder of the session. Images
 
 Attachments need the connection. Offline: "Not connected. Send again when the Studio is back". If an upload fails, the chip says "Upload failed. Send to try again".
 
-## Slash commands
+## Commands: `/` and the command palette
 
-Type `/` at the start of the composer to see the agent's commands. Up to six matches show as you type; ↑ and ↓ move, Tab or Return inserts the command, Escape closes the list. Then press Return to send it.
+The commands come from the session itself: the agent's built-in commands, your own commands and skills, its agents, and what Octopod does natively. A session the Studio drives through its terminal shows a fixed list instead.
 
-**Claude Code:** `/clear`, `/compact`, `/model`, `/review`, `/context`, `/cost`, `/usage`, `/init`, `/memory`, `/permissions`, `/agents`, `/mcp`, `/hooks`, `/todos`, `/rewind`, `/resume`, `/export`, `/add-dir`, `/security-review`, `/pr-comments`, `/status`, `/config`, `/doctor`, `/help`.
+**Type `/` at the start of the composer** to see matching commands. Up to six show as you type; ↑ and ↓ move, Tab or Return puts the command into the composer with the cursor after it, and Escape closes the list. Choosing a command never runs it by itself: press Return to send it.
 
-**Codex:** `/new`, `/compact`, `/model`, `/approvals`, `/review`, `/diff`, `/status`, `/init`, `/mention`, `/undo`, `/mcp`, `/quit`.
+**Press ⌘K for the command palette.** It opens over the session with the cursor in its search field. Type to filter, use ↑ and ↓, and press Return to run the highlighted command, or click one. Escape closes it.
 
-A command is sent to the agent as text. Some commands open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't switch to the terminal for you: press ⌘T to answer it there. If the session stays on such a screen, the conversation shows **This session is waiting in its terminal**.
+The palette lists:
+
+- **Octopod:** commands Octopod does itself, such as `/context`, `/mcp`, `/usage`, `/model` or `/rename`. They open a panel, a menu or a field. Their answers show in a card above the composer; close it with ×.
+- **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal, and the palette says why.
+- **Skills** and **Agents:** choosing an agent puts `@name` into the composer.
+
+A command marked **Changes your Claude settings** (or Codex settings) writes your agent's configuration. A command marked **Asks for details** opens a small sheet first:
+
+- **Review:** **Uncommitted**, **Branch**, **Commit** or **Instructions**.
+- **Add a folder:** an absolute path.
+- **Set the goal:** one line.
+
+Return runs it; if the text can't be used, the sheet says why and stays open.
+
+When you type a command and press Return:
+
+- A command Octopod does itself runs in Octopod and is never sent to the agent as text. For example, `/context` opens the context answer and `/model opus` switches the model.
+- A command Octopod can't run from the composer (for example `/rewind`) stays in the composer with a message.
+- Anything else, including your own commands and skills, is sent to the agent as you typed it.
+
+Commands need the connection. Offline, Octopod shows "Not connected: the command was not sent."
+
+A link in an answer (for example a sign-in page) is shown as text with **Copy** and **Open**. Octopod never opens it by itself, and offers **Open** only for web links.
+
+**Rewind files** shows which files go back and how many lines change. Nothing changes until you press **Rewind files**.
+
+In a session the Studio drives through its terminal, every command is sent to the agent as text. Some open a screen in the agent's terminal (for example `/config` or `/permissions`). Octopod doesn't switch to the terminal for you: press ⌘T to answer it there. If the session stays on such a screen, the conversation shows **This session is waiting in its terminal**.

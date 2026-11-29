@@ -32,7 +32,7 @@ Start with [architecture.md](architecture.md).
 | [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
 | [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: driver contracts, transport, live timeline, fixtures, the Claude and Codex wire layers so far, and pointers to the spec |
 | [session-broker.md](session-broker.md) | The durable per-session broker. **Being built**: the journal, the host–broker wire, paths, `meta.json` and the replay contract |
-| [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, notices and nested tool calls |
+| [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, the command palette and `/` completion, notices and nested tool calls |
 | [agents-and-lifecycle.md](agents-and-lifecycle.md) | Agent inventory, models and efforts, restart, resume, sign-in, agent updates |
 | [resilience.md](resilience.md) | Start order, restart causes, interrupted sessions, keep-awake, relaunch after a crash, readiness, logging |
 

@@ -35,7 +35,7 @@ struct SlashCommandsTests {
 
     @Test func suggestionsRankExactThenPrefixThenContainsThenSummary() {
         let names = { (text: String, agent: AgentKind) in
-            SlashCommands.suggestions(for: text, agent: agent, limit: 50).map(\.name)
+            SlashSuggestions().items(for: text, agent: agent).map(\.title).map { String($0.dropFirst()) }
         }
         // Exact first, even though "clear" comes first in the list.
         #expect(names("/compact", .claude) == ["compact"])
@@ -50,22 +50,22 @@ struct SlashCommandsTests {
         #expect(names("/app", .codex) == ["approvals"])
         #expect(names("/app", .unknown).isEmpty)
         // A bare slash lists the most used, up to the limit.
-        #expect(SlashCommands.suggestions(for: "/", agent: .claude).map(\.name)
-            == Array(SlashCommands.claude.prefix(SlashCommands.limit)).map(\.name))
+        #expect(SlashSuggestions().items(for: "/", agent: .claude).map(\.title)
+            == Array(SlashCommands.claude.prefix(SlashCommands.limit)).map(\.text))
     }
 
     @Test func rankingIsNilForNoMatch() {
-        let command = SlashCommand("model", "Choose the model")
-        #expect(SlashCommands.rank(command, query: "model") == 0)
-        #expect(SlashCommands.rank(command, query: "mo") == 1)
-        #expect(SlashCommands.rank(command, query: "de") == 2)
-        #expect(SlashCommands.rank(command, query: "choose") == 3)
-        #expect(SlashCommands.rank(command, query: "zz") == nil)
+        let rank = { SlashCommands.rank(name: "Model", summary: "Choose the model", query: $0) }
+        #expect(rank("model") == 0)
+        #expect(rank("mo") == 1)
+        #expect(rank("de") == 2)
+        #expect(rank("choose") == 3)
+        #expect(rank("zz") == nil)
     }
 }
 
 struct SlashSuggestionsTests {
-    let items = SlashCommands.suggestions(for: "/co", agent: .claude)
+    let items = SlashSuggestions().items(for: "/co", agent: .claude)
 
     @Test func arrowsMoveAndWrap() throws {
         let start = SlashSuggestions()
@@ -97,7 +97,7 @@ struct SlashSuggestionsTests {
     }
 
     @Test func returnOnAFullyTypedCommandIsLeftToSend() {
-        let exact = SlashCommands.suggestions(for: "/clear", agent: .claude)
+        let exact = SlashSuggestions().items(for: "/clear", agent: .claude)
         #expect(SlashSuggestions().handle(.submit, text: "/clear", items: exact) == nil)
     }
 
@@ -105,9 +105,28 @@ struct SlashSuggestionsTests {
         let closed = try #require(SlashSuggestions().handle(.cancel, text: "/co", items: items))
         #expect(closed.text == nil)
         #expect(closed.state.items(for: "/co", agent: .claude).isEmpty)
-        #expect(closed.state.items(for: "/com", agent: .claude).map(\.name) == ["compact", "pr-comments"])
+        #expect(closed.state.items(for: "/com", agent: .claude).map(\.title) == ["/compact", "/pr-comments"])
         let moved = try #require(closed.state.handle(.down, text: "/com", items: items))
         #expect(moved.state.dismissed == "/co")
+    }
+
+    /// Tab and → (routed by the key router) accept through `acceptHighlighted`, which only
+    /// fills the composer.
+    @Test func acceptingTheHighlightedRowOnlyFillsTheText() throws {
+        let moved = SlashSuggestions(selection: 1, anchor: "/co")
+        let accepted = try #require(moved.acceptHighlighted(in: items, text: "/co"))
+        #expect(accepted.text == "/context ")
+        #expect(accepted.state == SlashSuggestions())
+        #expect(SlashSuggestions().acceptHighlighted(in: [], text: "/co") == nil)
+    }
+
+    /// The list comes from the session's catalog when there is one.
+    @Test func theListComesFromTheCatalog() {
+        let catalog = CommandPaletteTests.claude
+        let titles = SlashSuggestions().items(for: "/co", agent: .claude, catalog: catalog).map(\.title)
+        #expect(titles == ["/context", "/compact", "/config"])
+        #expect(SlashSuggestions().items(for: "/code", agent: .claude, catalog: catalog).isEmpty)
+        #expect(SlashSuggestions().items(for: "plain", agent: .claude, catalog: catalog).isEmpty)
     }
 
     @Test func otherKeysAndAClosedListAreNotHandled() {
