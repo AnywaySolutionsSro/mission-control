@@ -9,7 +9,8 @@ extension HostEngine {
     /// resuming a session that accepts edits or runs everything without asking, trusting
     /// a folder, adding or removing a project source, a session command the agent's own table
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), and
-    /// a mode switch that is not to a narrower mode (`modeStatement`).
+    /// a mode switch that is not to a narrower mode (`modeStatement`), running a suggested
+    /// update and opening Software Update on the Studio (spec §17.4).
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
         case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
@@ -43,6 +44,10 @@ extension HostEngine {
             return (.command(sessionId: sessionId, command: command), proof)
         case .setSessionMode(let sessionId, let mode, let proof):
             return modeStatement(sessionId, mode).map { ($0, proof) }
+        case .runSuggestedUpdate(let id, let proof):
+            return (.runUpdate(suggestionId: id), proof)
+        case .openSoftwareUpdate(let proof):
+            return (.openSoftwareUpdate, proof)
         default:
             return nil
         }

@@ -473,7 +473,7 @@ public final class AppModel {
             applyDraft(projectPath: path, prompt: prompt)
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
-        case .pong, .ports, .forwardAuthorized, .signInLinks:
+        case .pong, .ports, .forwardAuthorized, .signInLinks, .suggestions, .updateProgress:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return

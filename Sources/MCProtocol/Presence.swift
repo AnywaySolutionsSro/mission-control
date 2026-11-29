@@ -53,6 +53,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Running the update of suggestion `suggestionId` (`ClientMessage.runSuggestedUpdate`).
+    case runUpdate(suggestionId: String)
+    /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
+    case openSoftwareUpdate
 
     static let version = "mc-presence-1"
 
@@ -109,6 +113,8 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .runUpdate(let suggestionId): ["update", Self.hash(suggestionId)]
+        case .openSoftwareUpdate: ["software-update"]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

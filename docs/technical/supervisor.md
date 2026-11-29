@@ -46,6 +46,7 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
 | `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
+| `openSuggestions`, `closeSuggestions`, `dismissSuggestion(id:)`, `snoozeSuggestion(id:days:)`, `muteSuggestions(kind:subject:muted:)`, `runSuggestedUpdate(id:proof:)`, `openSoftwareUpdate(proof:)` | The suggestions feed: see [Acting on a suggestion](#acting-on-a-suggestion) |
 
 Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
 
@@ -1126,7 +1127,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The messages that open the whole feed or act on an item (G6), the UI (G7) and the environment and agent-CLI checks (G8) come in later tasks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state, the `list_suggestions` tool and the messages that open the whole feed and act on an item ([Acting on a suggestion](#acting-on-a-suggestion)). The app does not show the feed yet (task G7); the environment and agent-CLI checks come in task G8.
 
 ### Model
 
@@ -1217,7 +1218,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
   - a pinned formula (`brew upgrade` would not touch it);
   - the agent CLIs: any name whose last `/` part, with any `@…` suffix removed, is `codex` or `claude-code` (`PackageEntry.isAgentCLI`), so `@openai/codex`, `openai/tap/codex` and `codex@0.172` too. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
 - **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
-- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
+- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first ([Acting on a suggestion](#acting-on-a-suggestion)).
 - **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.
 
 ### Checks: macOS, disk and clean-up
@@ -1275,11 +1276,12 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 
 `SupervisorService.suggestions(projectPath:)` is the feed: a project's items when a path is given, everything otherwise.
 
-- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or every project's. At most the 50 newest are read; the rest are counted. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (by UUID) or all of them.
+- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or every project's. At most the 50 newest are read; the rest are counted. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (its UUID as subject), a project's ideas (the project's exact path as subject) or all of them; a snoozed idea is hidden until its snooze ends.
 - Every title and detail is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters) and cut to 200 and 1000 bytes. The order is urgent, then soon, then the oldest, ties by id; at most 50 (`SuggestionStore.maxShown`), with the count of the rest.
 - An unreadable store, mutes included, gives an empty feed and logs `supervisor: cannot read the suggestions: …`.
 - `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
 - After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
+- The same call sends the whole feed (`homeFeed()`: `suggestions` with the mutes) to the clients that opened it (`openSuggestions`), when it differs from what they were last sent (`sentHome`).
 - Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
 
 ### Scheduled ideas
@@ -1293,7 +1295,7 @@ The supervisor proposes ideas for active projects by itself (spec §17.2, ruling
   2. No scheduled run in flight (`SupervisorStore.scheduledRunsInFlight`, `running` ledger rows with origin `scheduled`): one scheduled run at a time.
   3. The day's scheduled spending (`SupervisorStore.scheduledSpend(since:)`, reserved plus charged of `scheduled` runs started since the start of the day in the service's calendar) plus one run's cap ($0.30) fits under `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50; `hasRoom`). A spending that is not a finite, non-negative number leaves no room.
   4. Per listed project (at most 512), skipping one the supervisor is busy with and one whose next look (`InitiativeState.nextLook`) has not come: no ideas run of any origin started in the last 24 hours (`SupervisorStore.lastIdeasRun`). On-demand ideas count, so an **Ask for ideas** defers the scheduled one by a day. A failed run counts too: the 24 hours are its backoff.
-  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. **The project-level mute and snooze have no writer yet** (G7 adds them); today only the kind-wide mute can be set.
+  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. The wire can set both: `muteSuggestions(kind: idea, subject: <path>)`, and `snoozeSuggestion` of one of the project's ideas, which pauses the whole project while it lasts. The app's buttons for them come with the feed's UI (G7).
 - **Facts.** Only projects past gate 5 are read with git: one `log -n 1 --no-color --format=%H %ct` through `HardenedGit` (`scheduledProbe`) on the service's runner. In the app that is `SystemProcessRunner`, with its 10-second timeout and output cap. The output (first 256 bytes) must be exactly a full object id and a commit time from 0 to 2^40 seconds; anything else, or a failed git, gives no HEAD and no commit time. The last activity is the later of that commit time and the latest `lastActivity` of the project's sessions, matched by the exact `projectPath` string (sessions that cannot be read count as none); a time after now is left out.
 - **Next look.** A project read and found not due (no HEAD, unchanged, inactive) is not read again for `ScheduledIdeasPolicy.lookAgainAfter` (1 hour). The times live in memory and are dropped for projects no longer listed.
 - **Policy.** `ScheduledIdeasPolicy.due` keeps a project whose HEAD is known and differs from `SupervisorStore.lastIdeasHead`, that had no ideas run for `minInterval` (24 hours; a run in the future counts as recent) and whose last activity is at most `activeWithin` (7 days) old and not after now. Unknown values are never due. The order is least recently run first (never run first), ties by path.
@@ -1304,6 +1306,35 @@ The supervisor proposes ideas for active projects by itself (spec §17.2, ruling
 - **A stuck run.** A `running` scheduled row that no task of this host runs (its end could not be written) blocks gate 2. While scheduled ideas are on and the state is `active`, the budget's reason says so (`SupervisorService.stuckScheduledReason`), shown under **This period** in Settings. The next start settles it (`abandonInFlight`).
 - **Worst case.** One run at a time, each at most $0.30, admitted only while the day's total plus $0.30 is at most $1.50: at most $1.50 a day of scheduled work, about $45 a month.
 - An unreadable ledger or feed is logged (`supervisor: scheduled ideas cannot read their records: …`) and starts nothing.
+
+### Acting on a suggestion
+
+Every action is one message the user's click sends; the host never acts on an item by itself (`Sources/MCHost/Supervisor/SupervisorService+Initiative.swift`, `Sources/MCHost/Initiative/UpdateRunner.swift`). `HostEngine.handle` passes these messages to `SupervisorService.handleSuggestions`.
+
+| Message | Effect | Refusals |
+|---|---|---|
+| `openSuggestions` | Subscribes the client (key `SupervisorService.suggestionsKey`). Answered with `suggestions(items:more:mutes:)`: the whole feed and the mutes (at most 200, `maxMutesSent`) | none |
+| `closeSuggestions` | Unsubscribes | none |
+| `dismissSuggestion(id:)` | `SuggestionStore.dismiss`. An idea (`idea:<UUID>`) is dismissed in the ledger, as `dismissIdea` | `unknown suggestion`: no reported item has the id, or it is over 512 bytes |
+| `snoozeSuggestion(id:days:)` | `SuggestionStore.snooze` until now plus `days`. An idea gets a row of its own in `supervisor_suggestions` (kind `idea`, `reported` 0, `snoozed_until`), which the feed and `ideasPaused` read; it is never an item by itself, and the store forgets it 7 days after | `snooze is 1 day or 1 week` for any `days` but 1 or 7; `unknown suggestion` |
+| `muteSuggestions(kind:subject:muted:)` | `mute` or `unmute`; a nil subject is the whole kind | `unknown kind` for `unknown`; `invalid subject` for an empty one, one over 512 bytes (`maxMuteSubjectBytes`), or one with a line break or a hidden character |
+| `runSuggestedUpdate(id:proof:)` | Starts the update; answered with `updateProgress(running)` | see below |
+| `openSoftwareUpdate(proof:)` | Runs `/usr/bin/open` with exactly `x-apple.systempreferences:com.apple.Software-Update-Settings.extension` (`UpdateRunner.softwareUpdateURL`) on the Studio, through the checks' runner. Nothing is installed | `Software Update could not be opened` when `open` fails |
+
+After a dismissal, snooze or mute, `pushChangedFeeds()` sends every feed that changed: `suggestions` to the clients that opened the whole feed, `projectState` to each open project's. A store that cannot be read or written is answered with the store failure and logged. A host that runs no checks (no `initiativeFolder`) answers both update messages with `updates are not available on this host`.
+
+**An update** (spec §17.4, ruling R38). From a laptop, `runSuggestedUpdate` and `openSoftwareUpdate` need a presence proof (`HostEngine+Presence.swift`; `PresenceStatement.runUpdate(suggestionId:)` and `.openSoftwareUpdate`).
+
+1. `startUpdate` refuses, with `updateProgress(refused(…))` and nothing run: another update in flight (`another update is running`), an id that names no item a check reports (`no such suggestion`), a cask (`a cask is updated by hand: copy its command`), a macOS update (`macOS updates are installed from Software Update`), any other kind, or a kind none of the service's checks covers (`this suggestion has no update to run`). From the store it takes only the kind, subject, facts and the action the card showed.
+2. `UpdateRunner.run` takes the gate (`UpdateGate`: one update at a time) and runs the kind's check again (`RecordingCheck` over the check, on the checks' runner). It refuses when the check cannot run (`the package manager is no longer installed; …`, `the versions could not be checked again: <reason>`), or when the fresh result no longer reports the package with the same facts (`the versions changed; the list was refreshed`).
+3. The command comes from the host's own table, `UpdatePlan`, never from the store or the wire: the kind's tool from `ToolLocator`, then `BrewCheck.upgrade`, `NpmCheck.install`, `PnpmCheck.add` or `PipCheck.upgrade` with the name and the target version of the fresh facts (`<installed>-><target>`). It refuses (`Octopod does not update this package`):
+   - a name that fails `PackageName.parse` for its manager again, an agent CLI (`codex`, `claude-code`), a name ending `.tgz`, `.tar.gz`, `.tar`, `.zip`, `.whl` or `.rb`, and a Homebrew name with a slash other than the full `owner/tap/name` form, so no tool reads it as a file;
+   - for npm, pnpm and pip, whose command pins the version, a target that is not exact: one that does not start with a digit (`latest`, `next`) or has a wildcard part (`x`, `X`, `*`, as in `1.x`).
+4. The command must equal the card's `runUpdate(command:)` exactly; otherwise nothing runs (`the command changed; the list was refreshed`). So what runs is what the user saw.
+5. It runs through the update runner (`UpdateRunner.standard`): a `CheckProcessRunner` with the checks' folder, fixed environment and process groups, a 15-minute timeout (`UpdateRunner.timeout`) and a 16 MiB output cap. No shell, no `sudo`, no chained command; a timeout or a quit kills the whole process group.
+6. The log: `onLog` gets `$ <tool> <arguments>` first, then the same line followed by the output (stdout, then stderr). Each line is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters; a carriage return ends a line; at most 2 000 characters), and only the last whole lines within 64 KiB (`maxLogBytes`) are kept. Each goes to the requesting client and to every client that opened the feed as `updateProgress(running, logTail:)`. The log is sent when the command ends, not while it runs.
+7. The end: `succeeded` (status 0), `failed(status:)` with the exit status, 124 after the timeout, 126 when it printed too much or could not run to its end. The last message carries the whole log. pip `--user` under a Homebrew Python can fail with "externally-managed-environment" (PEP 668): that is shown as the failure it is; `--break-system-packages` is never added.
+8. The feed takes what the re-check found: the check's kinds are replaced with its facts, without the package just updated when it succeeded. A re-check that found the tool gone empties them; one that failed changes nothing. The feeds that changed go out.
 
 ### Suggestion tools
 
