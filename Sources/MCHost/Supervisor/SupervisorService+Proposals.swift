@@ -125,7 +125,10 @@ extension SupervisorService {
     func settle(_ record: ProposalStore.Record, to state: SupervisorProposal.State) -> Bool {
         do {
             let settled = try proposals.settle(record.proposal.id, to: state, doneBy: state == .done ? .user : nil, at: clock())
-            if let settled { broadcast(.proposalUpdated(settled.proposal), to: settled.thread) }
+            if let settled {
+                broadcast(.proposalUpdated(settled.proposal), to: settled.thread)
+                noteSettled(settled)
+            }
             return true
         } catch {
             log("supervisor: cannot settle a proposal: \(error)")

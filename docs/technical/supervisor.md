@@ -71,13 +71,14 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
 | `doctor` | `claude-sonnet-5-5` | 4 096 | $1.50 |
 | `briefing` | `claude-sonnet-5-5` | 2 048 | $0.50 |
+| `chat`, origin `event` (a wake) | `claude-sonnet-5-5` | 2 048 | $0.30 |
 
 - `SupervisorRunKind.allowedModels` holds exactly these two models.
 - A run makes at most `SupervisorRunKind.maxRequests` requests, tool rounds included: 16 for `doctor`, 8 for every other kind. The last request may call no tool. A request is also sent as the last one when no further request as costly would fit the run's cap (`SupervisorAgent.isLast`, see [The last request](#the-last-request)).
 - No request starts that could take the run past its cap.
 - One run per project at a time. One global run at a time.
-- `SupervisorRunOrigin` is `onDemand`, `scheduled` or `event`. Everything the UI starts is on demand. The only scheduled runs are scheduled ideas (see [Scheduled ideas](#scheduled-ideas)). A hook point for a scheduled daily summary exists in `SupervisorService.digest`; nothing calls it. Nothing starts an `event` run. Past the warning threshold only an on-demand run is admitted (`SupervisorRunOrigin.isAttended`, `BudgetPolicy.admit`).
-- `SupervisorRunKind.model(_:)` and `runCapUSD(_:)` give a run's model and cap by its origin: a scheduled `ideas` run uses Haiku and $0.30, every other run the kind's own `model` and `runCapUSD`. `SupervisorTask.origin` carries the origin to `SupervisorAgent`, and the ledger row records the model the run used.
+- `SupervisorRunOrigin` is `onDemand`, `scheduled` or `event`. Everything the UI starts is on demand. The only scheduled runs are scheduled ideas (see [Scheduled ideas](#scheduled-ideas)). A hook point for a scheduled daily summary exists in `SupervisorService.digest`; nothing calls it. The only `event` runs are wakes, `chat` runs the host starts for a goal the user follows (see [Events and wakes](#events-and-wakes)). Past the warning threshold only an on-demand run is admitted (`SupervisorRunOrigin.isAttended`, `BudgetPolicy.admit`).
+- `SupervisorRunKind.model(_:)` and `runCapUSD(_:)` give a run's model and cap by its origin: a scheduled `ideas` run uses Haiku and $0.30, a wake (origin `event`) the kind's model and $0.30, every other run the kind's own `model` and `runCapUSD`. `SupervisorTask.origin` carries the origin to `SupervisorAgent`, and the ledger row records the model the run used.
 - Nothing starts a `briefing` run. It is offered no tool, its tool output is bounded at 128 KiB and its definitions at 8 KiB.
 
 A `doctor` run is the supervisor panel's Doctor mode (see [Doctor mode](#doctor-mode)).
@@ -1440,7 +1441,47 @@ No check runs: the tools only read what sessions ran. Nothing here pushes, merge
 - Possibly stuck: working, its span started 30 minutes ago or more, and nothing new for 10 minutes or more.
 - A project's thread lists its own sessions, decisions and goals only; the panel lists every project.
 - Rows read `decision · "…" · "Login fix" in "demo" · waiting 12m`, `waiting on you · …`, `errored · …`, `ready for review · step "…" of "…" · …`, `possibly stuck · … · working 42m, nothing new for 12m`. At most 30 lines: over 30 rows, the first 29 and `… N more`. At most 6 KiB. Empty: `Nothing needs you.`
-- `SupervisorRunKind.briefing` exists with its limits ([Run kinds](#run-kinds)), and `SupervisorRunOrigin.event`. Nothing starts either.
+- `SupervisorRunKind.briefing` exists with its limits ([Run kinds](#run-kinds)); nothing starts it. `SupervisorRunOrigin.event` is a wake's ([Events and wakes](#events-and-wakes)).
+
+## Events and wakes
+
+`Sources/MCHost/Supervisor/Events/EventInbox.swift`, `WakePolicy.swift`, `SupervisorService+Events.swift`, `SupervisorPrompts+Events.swift` (assistant spec §6.3, §8.5, AR18).
+
+**Events.** `SupervisorEvent` is a host fact, never text from a session, an agent or a model:
+
+- `proposal(id, outcome)`: a proposal record settled `accepted` (done), `dismissed` or `stale` (`SupervisorService.settle` calls `noteSettled`). Only records ([Proposal records](#proposal-records)); v1 and v2 cards have none.
+- `session(id, step, change)`: a session linked to a step of a followed goal now `finishedTurn` (idle), `ended` (done), `errored` or `waitingOnYou` (waiting on me). Working, interrupted and unknown are no change.
+- `step(id, status)`: a step of a followed goal derives a new status (`proposed`, `running`, `needsYou`, `finished` or `failed`).
+
+**The inbox.** `EventInbox` keeps each thread's events in memory, keyed by `ThreadKey`: a goal's project thread, or the panel's (`.global`) for a goal of no project and a record of the global thread. At most 50 a thread (the oldest dropped) and 64 threads (the thread whose newest event is oldest dropped). An event with the same key (`SupervisorEvent.key`: a proposal by id, a session by id and change, a step by id) replaces the pending one. A restart forgets the inbox; the board still holds the state.
+
+**Looking.** `initiativeTick()` calls `followTick()` after the checks and scheduled ideas. Nothing is looked at while `SupervisorAppAccess.heavyWork` is true (deriving may queue a finished session's review count, which runs git). Otherwise it reads the derived board of the goals that are `active` and followed (`derivedBoard`) and the sessions the store lists. `FollowWatch.observe` compares them with the last look. The first look at a goal (after a start, or once it is followed and active again) only records it. A goal that is not followed and active is forgotten.
+
+**The next turn takes them.** A project chat (`SupervisorService+Runs.swift`, `prompt`) and a panel chat (`performGlobal`; not a doctor run) take their thread's events (`takeEvents`) and put them first in the prompt as one fenced block, labelled "what happened since your last turn (host facts: ids, states and times)". One line each, for example `2026-11-29T12:01:00Z step <uuid> is now needsYou`. A session id is cleaned to one line and cut at 128 bytes. The events are gone after that turn, whether it answers or fails.
+
+**Wakes.** A wake is a `chat` run with origin `event`, which the host starts for followed goals with news:
+
+- News that may wake (`SupervisorEvent.wakes`): every session event, and a step event to `needsYou`, `finished` or `failed`. It marks the goal in `FollowWatch.wanted`. A typed turn of the thread clears every goal's mark (`told`); a wake clears only the marks of the goals it is for.
+- Only for a goal of a project the host lists (a goal of no project is never woken; its events wait for the next panel chat).
+- `WakePolicy.decide(goal:lastWake:wakesToday:budget:now:)` is true only for a goal that `follows`, is `active`, while the budget is `active` (`BudgetView`; `limited`, `stopped` and not configured refuse), with fewer than 24 wakes today and its last wake 5 minutes ago or more (a last wake after now is too recent). `wakesToday` is `SupervisorStore.eventRuns(since:)`: ledger rows with origin `event` since the start of the day in the service's calendar.
+- Before a wake spends anything, one read (`SuggestionStore.isPutAway`) asks whether the user put the goal's item away: an item of either wake kind about the goal dismissed for the same step states, or snoozed past now, or the kind muted (whole, or for the goal). Then the goal is not woken and its news is dropped. A feed that cannot be read counts as put away. Because the dismissal is checked for both kinds, an item that would flip between "the next step is ready" and "ready for review" with no step changing is not raised again.
+- At most one wake per project per tick. The goals of one project that are due share it. `refusal(path:origin: .event)` is asked last: a busy project or the warning line refuses, and the news waits for a later tick. The ticks are 5 minutes apart in the app.
+- The run is the ordinary `launch` with `SupervisorWork.wake`. Its cap is $0.30 (`SupervisorRunKind.runCapUSD(.event)`, `unattendedCapUSD`), so the worst case is 24 × $0.30 = $7.20 a day; past the warning line nothing wakes and each request is refused (`BudgetPolicy.admit`: not attended). The user prompt is the event block, the project's context and the thread. The system prompt ends with `SupervisorPrompts.wakeTask` (one or two plain sentences, no Markdown).
+- **What a wake may propose.** Its `ToolContext` has `isWake` (from origin `event`): `SupervisorTool.isOffered` then offers the read tools and only `SupervisorTool.wakeProposal`, the delegation tools' `propose_session` (the next step, as a brief), and only while `DelegationTools.isOffered`. That is off today, so a wake is offered no proposing tool and proposes nothing. When one is offered, the proposals paragraph is `SupervisorPrompts.wakeProposals` (only the plan's next step, at most once, when the events and the board show it is ready).
+- **No loop.** A wake's own card makes its step `proposed`, and its outcome is a `proposal` event: neither wakes. `stateFacts` reads `proposed` as no status, so a card never undoes a dismissal.
+
+**A typed message always runs.** `send` calls `yieldWake(path)` before its refusal check: a wake running for the project (`wakeRuns`) gives way. Its id goes into `yieldedWakes`, the project is no longer busy, and its turn is cancelled (`brain.cancel`). A wake that gave way before its turn began asks the brain nothing and ends with the error "the wake gave way to the user's message". One whose answer still arrives stores nothing: no reply, no card, no feed item. Its ledger row stays. Its end does not free the project, which the typed message's run now holds.
+
+**A wake's answer.** `storeWake` keeps the reply in the project's thread (with its action, recorded as a card when it is one: [Proposal records](#proposal-records)) and pushes no `threadMessage`. The run's end pushes `projectState` to clients that have the project open. `postWake` posts one feed item per goal through `SuggestionStore.post`:
+
+- kind `reviewReady` when a step still to do derives `needsYou` and its session is done, idle, errored or gone; otherwise `stepReady`;
+- subject the goal's id, the goal's project, urgency `info`, action `none`;
+- title "<goal>: the next step is ready" or "<goal>: ready for review"; detail the reply as one line (at most 1000 bytes; the label when empty);
+- facts `stateFacts`: SHA-256 of each step's id, mark and derived status (`proposed` read as none) in order. A dismissal holds while they are the same.
+
+Every tick, `SuggestionStore.retire` stops reporting the `stepReady` and `reviewReady` items of goals that are not followed and active, and the other kind's item of a followed goal. Then `pushChangedFeeds()` sends the feeds that changed. A wake never moves focus and never opens a panel. The app shows the items on Home's **Suggestions** (`SuggestionRowModel`: "Next step" with `arrow.forward.circle`, "Review" with `checklist`; no button).
+
+Store failures are logged and start nothing: the board (`the event inbox cannot read the board`), the day's count (`cannot count today's wakes`), the feed (`cannot tidy the feed of followed goals`, `cannot read the feed of a followed goal`, `cannot post a wake's answer to the feed`).
 
 ## Grants
 
@@ -1555,7 +1596,7 @@ Each state change is pushed to the record's thread as `proposalUpdated`. Every c
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks (the environment and agent-CLI checks among them; an `agentUpdate` item acts through `updateAgent`, which `runSuggestedUpdate` refuses), the service's loop, the feed in a project's state, the `list_suggestions` tool, the messages that open the whole feed and act on an item ([Acting on a suggestion](#acting-on-a-suggestion)), and the feed in the app ([The feed in the app](#the-feed-in-the-app)).
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review, ideas, and what a wake found for a followed goal (`stepReady`, `reviewReady`: [Events and wakes](#events-and-wakes)). Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks (the environment and agent-CLI checks among them; an `agentUpdate` item acts through `updateAgent`, which `runSuggestedUpdate` refuses), the service's loop, the feed in a project's state, the `list_suggestions` tool, the messages that open the whole feed and act on an item ([Acting on a suggestion](#acting-on-a-suggestion)), and the feed in the app ([The feed in the app](#the-feed-in-the-app)).
 
 ### Model
 
@@ -1577,7 +1618,7 @@ A check hands its findings to `SuggestionStore` as `SuggestionFact`s (`Sources/M
 - `supervisor_suggestions`: the items, each with its first-seen date, the facts the user dismissed, a snooze time and, for an item no check reports any more, `unreported_since`.
 - `supervisor_suggestion_mutes`: the mutes. The kind is stored as its raw text, so a newer host's mute can still be listed (`rawMutes()`) and removed (`unmute(rawKind:subject:)`). An empty subject mutes the whole kind.
 
-`replace(kind:with:now:)` takes a check's whole result for one kind.
+`replace(kind:with:now:)` takes a check's whole result for one kind. A wake's items are posted one at a time instead: `post(_:now:)` upserts one item with the same bounds and keeps the others of its kind; `retire(kinds:keeping:now:)` stops reporting the items of those kinds not in `keeping` (kept, hidden, only while dismissed or snoozed); `isPutAway(_:subject:facts:kinds:now:)` says, in one read, whether the user dismissed an item of those kinds about the subject for exactly those facts, snoozed one past now, or muted the kind (whole or for the subject).
 
 - **Bounds.** It drops:
   - facts of another kind;

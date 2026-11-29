@@ -475,6 +475,18 @@ Checking never installs, upgrades or changes anything, and nothing runs with an 
 
 The list is on Home and, for a project's own items, on its page: see [Suggestions](suggestions.md). You can also ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas and environment problems); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
+### Following a goal
+
+A goal on the board has a **Follow** switch. While a goal is followed and active, the supervisor keeps up with its steps by itself. The board and its switch are not drawn in the app yet; the host already does the following, and its items show on Home's **Suggestions** ([Suggestions](suggestions.md)).
+
+- **What it watches.** The sessions started for the goal's steps and each step's status. It looks about every 5 minutes, and not while the Studio is busy with heavy work. It sees what the Studio knows: a session finished its turn, ended, failed or waits on you; a step needs you, finished or failed. It never reads what the session wrote for this.
+- **When it speaks up.** When something changed, it may think it over by itself: at most once every 5 minutes for a goal, at most 24 times a day in all, and only while its budget is **Active** (not past the warning, not stopped). Each time costs at most $0.30 of the API key, so at most $7.20 a day.
+- **What you see.** One row in **Suggestions** for the goal, **Next step** ("Ship the login: the next step is ready") or **Review** ("Ship the login: ready for review"), with its answer in a sentence or two, for example "Step 2 finished; step 3 is ready." The row has no button. Nothing takes focus, no panel opens and no sound plays. Its answer is also in the project's Thread the next time you open it. It does not propose anything by itself yet; you ask in the Thread.
+- **Dismiss, snooze, mute.** Dismiss the row and it stays hidden while the goal's steps stand where they stood, even when its work moves from "next step" to "ready for review"; it comes back only when a step changes. Snoozing the row or choosing **Don't suggest this again** also stops the supervisor from thinking about that goal by itself while it lasts, so it spends nothing.
+- **You always come first.** If you send a message in the project's Thread while it is thinking by itself, it stops that and answers you. What it was about to say is dropped.
+- **What it is told next.** Whatever happened to a followed goal since its last answer (including cards you accepted or dismissed) is told to it with your next message in the Thread, once. For a goal of no project, that is the supervisor panel; such a goal never speaks up by itself.
+- **Turn it off.** Switch **Follow** off, or mark the goal paused, done or dropped. Its row leaves Suggestions and the supervisor stops watching it.
+
 ## The project logo
 
 The **Logo** card sets the image shown wherever the project appears:
