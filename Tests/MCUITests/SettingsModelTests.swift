@@ -416,7 +416,7 @@ struct HostReloadTests {
         let model = AppModel()
         let coordinator = AppCoordinator(
             role: .client, model: model,
-            makeConnection: { _ in HostConnection(makeChannel: { ScriptedChannel() }) },
+            makeConnection: { _ in HostConnection(makeChannel: { ScriptedChannel() }, heartbeat: .calm) },
             host: nil,
             notifications: NotificationRouter(center: nil, model: model, isAppActive: { false }, onOpen: {})
         )

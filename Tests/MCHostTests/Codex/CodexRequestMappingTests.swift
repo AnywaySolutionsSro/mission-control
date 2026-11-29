@@ -421,6 +421,13 @@ struct CodexRequestMappingTests {
         #expect(elicitation(["mode": "openai/userVerification"])?.kind == .elicitation(server: "zoo", message: "Which animal?", form: nil, url: nil))
         #expect(elicitation(["serverName": "\u{202E}"])?.kind
             == .elicitation(server: "MCP server", message: "Which animal?", form: FormPrompt(message: "Which animal?", fields: [], url: nil), url: nil))
+        // The server's name is on the card: cleaned, cut or missing, the form is deny-only.
+        #expect(elicitation([:])?.readable == true)
+        let fits = String(repeating: "z", count: FormSchema.maxKey)
+        #expect(elicitation(["serverName": .string(fits)])?.readable == true)
+        for name in ["\u{202E}", "zo\u{202E}o", "zoo\u{1B}[31m", fits + "z", ""] {
+            #expect(elicitation(["serverName": .string(name)])?.readable == false, "\(name.count)")
+        }
     }
 
     @Test func theFormIsFormSchemasAndTheMessageIsPassedAsSent() {

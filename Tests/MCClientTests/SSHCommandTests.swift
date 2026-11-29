@@ -9,8 +9,8 @@ import Testing
     @Test func buildsExactArgumentsWithQuotedSocketPath() throws {
         let path = "/Users/me/Library/Application Support/MissionControl/control.sock"
         #expect(try SSHCommand.arguments(host: host, socketPath: path) == [
-            "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-            "-o", "ConnectTimeout=10", "--", "me@studio.local",
+            "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3",
+            "-o", "ConnectTimeout=10", "-o", "Compression=yes", "--", "me@studio.local",
             "nc -U '/Users/me/Library/Application Support/MissionControl/control.sock'",
         ])
     }

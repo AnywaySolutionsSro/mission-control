@@ -19,7 +19,8 @@ extension HostEngine {
         switch message {
         case .fetchProjectLogo(let path):
             guard isKnownProject(path) else { return [.error("unknown project")] }
-            guard let png = logos.png(of: path) else { return [.error("the project has no logo")] }
+            // The path rides along so the client knows which of its fetches this answers.
+            guard let png = logos.png(of: path) else { return [.error("the project has no logo: \(path)")] }
             return [.projectLogo(ProjectLogo(projectPath: path, hash: LogoRasterizer.hash(of: png), png: png))]
         case .findProjectLogos(let path):
             guard let finder = logoFinder(path) else { return [.error("unknown project")] }

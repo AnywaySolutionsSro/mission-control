@@ -148,7 +148,7 @@ The same file-identity rules guard other features:
 1. **Re-attach.** If a decision with this `requestId` exists, the request re-attaches to it. The session and the tool name must match. A resolved decision is answered at once. A pending one waits again.
 2. **Question.** If the tool is `AskUserQuestion`, the request becomes a question. See below.
 3. **Evaluate.** `rules.evaluate` runs with the session's checkout root and the `cwd` from the payload.
-4. **Record.** A `DecisionRecord` is built. `Headline.make` writes the one-line headline (at most 120 characters). `Headline.detail` writes the detail, cut to 16 384 bytes (`Headline.maxDetailBytes`). A cut detail sets `detailTruncated`.
+4. **Record.** A `DecisionRecord` is built. `Headline.make` writes the one-line headline (at most 120 characters). `Headline.detail` writes the detail, cut to 16 384 bytes (`Headline.maxDetailBytes`). For Bash it is the command. What changes how the command runs is in `Headline.Detail.notes`, apart from the text (see [session-engine-structured.md](session-engine-structured.md#approval-broker)); the hook engine does not put notes on its records. A Bash call that asks to run outside the sandbox (`Headline.disablesSandbox`) is escalated before the rules are asked, with the reason "asks to run outside the sandbox". A cut detail sets `detailTruncated`.
 5. **Allowed by rule.** The record is stored as `allowed` with `decidedBy: .rule(name)`. `decisionResolved` is emitted. The agent gets an allow.
 6. **Needs the user.** The record is stored as `pending` with `ruleReason`: the escalate reason, or `not covered by rules` (`HostEngine.undecidedReason`). `decisionCreated` is emitted, the session becomes `waitingOnMe`, and the phone is told. The request then waits.
 
@@ -214,3 +214,183 @@ An agent asks before it works in a folder it has not seen. Accepting lets that f
 - `DecisionRecord.ruleReason` is the reason on the card. A question's is `HostEngine.questionReason(agent)`, "Claude asks you" or "Codex asks you", and its headline names the session's agent too (`Headline.question`). The phone push for a question names no agent: "PROJECT · a question for you · answer in the app".
 
 The manual describes the cards: [../manual/README.md](../manual/README.md).
+
+## Approval cards: plans, forms and scope (client)
+
+> Structured sessions (spec §5, §8, §8a). This page covers the client side that exists
+> today. The host does not send plans, forms or scoped requests yet; task I2 wires them.
+
+### Where a pending decision is drawn
+
+`InlineApprovals` (`Sources/MCUI/Views/Session/InlineApprovalCard.swift`) draws the shown
+session's oldest pending decision as one of four cards, by what the record carries:
+
+| Record | Card |
+|---|---|
+| `question` | `QuestionCardView` (`Views/Questions/QuestionCardView.swift`) |
+| `plan` | `PlanApprovalCard` (`Views/Session/PlanApprovalCard.swift`) |
+| `form` | `FormCard` (`Views/Session/FormCard.swift`) |
+| anything else | `InlineApprovalCard` |
+
+Plan and form cards are keyed by the decision id, so state typed into one never carries over
+to the next. In the Inbox, `DecisionCard` (`Views/DecisionCard.swift`) shows a plan or a form
+with **Review in session** instead of Approve.
+
+### Plans
+
+`PlanCardModel` (`Sources/MCUI/Model/Questions/PlanCardModel.swift`) renders the plan through
+`MarkdownRenderer` and then strips every `.link` (and its underline): nothing in a plan can be
+clicked. The URL text stays visible.
+
+Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`):
+
+- `rendersInFull` (`PlanCardModel`) asks the real renderer. Cheap filters come first: at most
+  16 KiB, 200 lines and 2 000 characters per line; no whitespace but ASCII spaces and line
+  breaks; no hidden character (`CardText.revealLines`); no Character that fuses an ASCII scalar
+  with others except as a leading letter or digit (`fusesASCII`: a prepended letter or a
+  combining mark joined to `[`, `` ` ``, `\` or `&`); no scalar that canonically stands for
+  ASCII syntax (`decomposesToASCII`: U+1FEF, U+037E, U+212A, U+226E, U+226F, U+2260, which
+  Swift's `Character ==` equates with ASCII and Foundation does not); and every line in the
+  allow-listed grammar
+  of `PlanGrammar` (`Sources/MCUI/Model/Questions/PlanGrammar.swift`). The grammar admits blank
+  lines, ASCII indentation, `> ` quotes, headings whose text `MarkdownLine.heading` reads back
+  unchanged (no empty heading, no closing `#`s), list items as `MarkdownLine.listItem` classifies
+  them (bullets; `N. text` only, never `N)` or a bare `N.`, numbered 1 then one more at the same
+  indentation, at most three levels), code fences whose parsed info string
+  (`MarkdownLine.Fence.info`) is empty or one language word, code spans, plain `**…**`/`_…_`,
+  and otherwise only letters, digits, ASCII space and `PlanGrammar.plainPunctuation`, with no
+  word over 120 characters.
+- Then the plan is rendered (`MarkdownRenderer.cache`) and `PlanFidelity.showsAll`
+  (`Sources/MCUI/Model/Questions/PlanFidelity.swift`) is the authority. The drawn text
+  (numbered items' labels, the inline characters of runs the renderer did not mute, and code
+  language and text; a link's muted address, `[image: …]` and the truncation notice are the
+  renderer's own and left out) must equal, scalar for scalar with whitespace aside, the
+  source's non-whitespace scalars without block and inline markup: an exact alignment, where
+  any extra drawn scalar is a miss. The drawn `N.` labels, from lists of either kind, must equal
+  the source's, in order. The grammar and this check compare backticks and emphasis marks by
+  scalars, never by `Character ==`. Answers are remembered by the SHA-256 of the plan's UTF-8
+  (`PlanFidelityCache`, 32 plans), never by `String`, whose `==` merges canonically equivalent
+  texts; a plan is rendered and checked once, and a 190-item, 13 KiB plan takes about 45 ms in a
+  debug build.
+- Everything else (links, references, images, tables, HTML, entities, escapes, other emphasis,
+  anything the renderer reshapes) needs **Open full plan**.
+- The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window
+  (`controlActiveState == .key`, checked on appear, on every change of it, and whenever the
+  mark is dropped). Mounting the card in a background window marks nothing. A record that
+  changes drops the mark (`rebuild` keeps `openedDetails` only for unchanged records), and a
+  card still on screen in the key window sets it again, even when the plan text is the same.
+- Otherwise the card offers **Open full plan** (the source, revealed line by line), and opening
+  it marks it seen.
+- A plan the host cut (`detailTruncated`), or whose source is cut even in the opened well
+  (`sourceFits`), is deny-only.
+
+The menu bar never approves a plan or a form: `DecisionCardModel.decidedOnItsCard` makes
+`canApproveInline` false, so it offers Open instead. The actions are
+`approvePlan(id:acceptingEdits:)` (`switchMode` `nil` or `.acceptEdits`) and Keep planning,
+which opens `ReplyField` and sends `decide(.deny, message: note)`.
+
+### Forms
+
+`FormCardModel` (`Sources/MCUI/Model/Questions/FormCardModel.swift`) is a value. Labels and
+choices are sanitized for display, but keys and choice values are kept exactly as the server
+sent them. A form is complete (`isComplete`, `FormCardModel.fits`) only when the card shows all
+of it uncut:
+
+- at most 24 fields, with distinct keys of 1–128 UTF-8 bytes;
+- between 1 and 24 choices per choice field, each value at most 1 KiB;
+- no text the card would cut where it draws it (message 600, URL 240, each label, the key
+  standing in for an empty label, and each choice 120): decided by the sanitizer's own result
+  (`CardText.plainFits`), so its byte cap (four bytes per Character) and its bounded read of
+  five scalars per Character count as cuts, not just the Character count.
+
+Otherwise it can only be declined.
+
+A field of a kind this version does not know (`FormField.Kind.unknown`) is shown as
+unsupported and never filled in or sent. If it is required (`FormPrompt.canBeAccepted` is
+false), the form is decline-only: there is no Submit, `canApprove` is false, `validates` refuses
+any values, and the card's chip explains why (`FormCard.declineOnlyReason`). An optional one is
+left out of the answers.
+
+`answers` is `nil` while a required field is empty or a number is not a plain decimal
+(`FormCardModel.number`: digits, an optional leading `-` and fraction, within ±2^53; no hex,
+exponent, `inf` or `+`). A switch always has a value, and an empty optional field is left out.
+Choices whose labels clean up to the same text are numbered ("main · 2"), with numbers chosen so
+that no two labels on the card are ever the same.
+
+What the user enters is kept in the model per decision (`AppModel.formDrafts`, through
+`updateForm(id:_:)`), so a rebuilt card keeps it. A draft remembers the `FormPrompt` it was made
+for and is used only while the record carries that same prompt; `rebuild` keeps a draft only
+for such a form, or while its verdict is in flight (`keptFormDrafts`). `submitForm(id:)` sends `decide(.allow, form: answers)`. Form fields report editing
+as `TextInput.formField`. Fields are laid out by position, so a decline-only form that repeats
+a key still draws.
+
+### What `decide` admits
+
+`AppModel.decide(id:verdict:message:scope:form:switchMode:)` (`Model/AppModel+Intents.swift`)
+checks the extras against the record (`AppModel.admitted`, `Model/Questions/AppModel+Approvals.swift`)
+and refuses the verdict on any mismatch:
+
+- A deny carries no extras; any extras passed are dropped.
+- `scope: .session` is sent only when `offersSessionScope` is set.
+- An allow on a form must carry values that `FormCardModel.validates`: only the form's keys,
+  each of its field's kind, and every required field. Values on a record without a form are
+  refused.
+- `switchMode` is accepted only on a plan, and only `.acceptEdits` or `.rules` (never `bypass`).
+
+While the link is coming back, a verdict that carries extras, or an allow on a plan or a
+form, is not queued. A toast asks the user to wait for the reconnect. The offline queue keeps
+only plain verdicts. The cards' offline chip (`ApprovalOfflineChip`) says which action needs a
+connection instead of promising to send it later.
+
+### Resolving
+
+`decide` sets `inFlight` and removes the card in the same call that sends the message.
+`isResolving(_:)` reads it. A `decisionResolved` that still says pending brings the card back.
+A verdict refused there (one that cannot wait for the link) leaves the reply draft and the
+selection as they were.
+
+A question's draft and a form's draft are kept while their verdict is in flight.
+
+`InFlightVerdict` keeps the record the verdict was given on and whether it is `resendable`: a
+plain verdict with no scope, form values, mode switch or presence proof, on a record that is
+not a plan or a form, and not a question's answers. When a snapshot after a lost link still
+lists the decision, `retryLostVerdicts` re-sends it once only if it is resendable, the record
+is unchanged and `admitted` still accepts it. Otherwise it is never sent again: the card comes
+back with its form or question draft, a note it carried (Keep planning, a reply) is the reply
+draft again unless another reply is open, and the toast "couldn't send — try again" asks the
+user to decide again. The offline queue applies the same check when a snapshot arrives
+(`dropChangedVerdicts`): a queued verdict whose record the host now lists changed is dropped
+and its card comes back. A verdict that leaves the queue on a plan or a form is not resendable.
+
+### Keys
+
+`ApprovalIntent` (`.allow` `y`, `.deny` `n`, `.allowForSession` `a`) names what each card action
+does. Cards expose their intents (`PlanApprovalCard.approveIntent`, `ScopeControl.sessionIntent`,
+and so on), so the key hints can come from one table. `performApproval(_:)` acts on the card the
+decision keys target:
+
+- `n` opens the note field.
+- `a` allows for the session only where that is offered. Elsewhere it does nothing, and it never
+  falls back to a plain allow.
+- On a plan or a form, `a` only focuses the card. On a form, `y` does too.
+- `y` approves a plan only in the Sessions area, on the card that shows it, once it was seen.
+- Today's `a` key (`KeyIntent.approve`) also only focuses a plan or a form.
+
+The key router (task U6) binds `y`, `n` and `a` to `performApproval`.
+
+`focusCard(id:)` selects the decision and, only when no text input has the keyboard
+(`isTextInputFocused`: the composer, any field, the supervisor panel), sets the one-shot
+`cardFocusRequest`. Changing area, session or project, a text input gaining focus, or the
+composer taking the keyboard withdraws it. The form card consumes it (`takeCardFocus(id:)`, which refuses again if the
+user started typing since) and moves the keyboard to its first typed field (`firstTypedKey`). A
+card never takes the keyboard because the selection moved onto it. The Submit pill shows "↩" only
+while a form field has the keyboard, which is when Return submits.
+
+### Secrets
+
+`QuestionItem.secret` becomes `QuestionCardModel.Section.secret`:
+
+- **While answering:** the answer is typed into a `SecureField` (`QuestionOtherField`).
+- **In the conversation:** the answer reads "Answered (hidden)".
+- **In logs and debugging:** `QuestionDraft`'s `description`, `debugDescription` and
+  `customMirror` show whether each section has text, never the text itself.

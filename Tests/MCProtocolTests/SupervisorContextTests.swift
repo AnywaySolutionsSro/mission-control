@@ -70,6 +70,35 @@ struct SupervisorContextTests {
         #expect(!SupervisorContext.isSecretRelated(Self.record("swift test", rule: "not covered by rules")))
     }
 
+    @Test func writtenOutCredentialsAreSecretRelated() {
+        let secrets = [
+            "git clone https://bot:hunter2@example.com/r.git", "curl ftp://u:@example.com", "export AKIAABCDEFGHIJKLMNOP",
+            "echo sk_live_abc", "echo sk_test_abc", "echo github_pat_abc", "echo xoxb-1", "echo xoxp-1", "echo ghp_abc",
+            "STRIPE_KEY=abc make", "export GH_TOKEN = abc", "DB_SECRET=x", "ADMIN_PASSWORD=x", "PASSWD=x", "api_key=x",
+            "Api_Key=x", "config 'KEY'=x",
+        ]
+        for detail in secrets {
+            #expect(SupervisorContext.isSecretRelated(Self.record(detail)), "\(detail)")
+        }
+        // Hidden characters cannot split a marker or a pattern.
+        #expect(SupervisorContext.isSecretRelated(Self.record("cat ~/.s\u{200B}sh/config")))
+        #expect(SupervisorContext.isSecretRelated(Self.record("AWS_KEY\u{202E}=x")))
+        #expect(SupervisorContext.isSecretRelated(Self.record("AKIA\u{0007}ABCDEFGHIJKLMNOP")))
+        let plain = ["git clone https://example.com/r.git", "ls -la", "make test KEYS", "echo akia123", "swift build -c release"]
+        for detail in plain {
+            #expect(!SupervisorContext.isSecretRelated(Self.record(detail)), "\(detail)")
+        }
+    }
+
+    @Test func aSecretRelatedHeadlineCarriesNoToolInput() {
+        let session = SessionInfo(id: "s", name: "s", projectPath: "/p/demo", status: .idle, lastActivity: Self.at, task: nil)
+        let secret = Self.record("cat ~/.ssh/id_rsa", headline: "demo · Bash: cat ~/.ssh/id_rsa")
+        #expect(SupervisorContext.shownHeadline(secret, sessions: [session]) == "demo · Bash")
+        #expect(SupervisorContext.shownHeadline(secret, sessions: []) == "Bash")
+        let plain = Self.record("swift test", headline: "demo · Bash: swift test")
+        #expect(SupervisorContext.shownHeadline(plain, sessions: [session]) == "demo · Bash: swift test")
+    }
+
     @Test func globalThreadMessages() throws {
         let global = ThreadMessage(
             id: Self.id, projectPath: ThreadMessage.globalThread, role: .user, body: "hi", at: Self.at, ideaId: nil,

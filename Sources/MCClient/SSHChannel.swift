@@ -118,8 +118,10 @@ public final class SSHChannel: ByteChannel {
         core.lines()
     }
 
+    public var bytesReceived: Int64 { core.bytesReceived }
+
     public func write(_ data: Data) async throws {
-        try core.write(data)
+        try await core.write(data)
     }
 
     public func close() async {

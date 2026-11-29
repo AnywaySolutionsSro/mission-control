@@ -13,6 +13,7 @@ public enum AttachmentUploadError: Error, Equatable, Sendable {
 
 /// Uploads one attachment to the host over the control connection: `beginAttachment`, then
 /// each chunk in order, then `endAttachment`, waiting for the host's answer to each step.
+/// Chunks are at most `AttachmentLimits.chunkBytes` and sized to the link (`ChunkPacer`).
 /// The host checks the SHA-256 sent first against what it received. Cancelling the calling
 /// task cancels the upload on the host.
 public actor AttachmentUploader {
@@ -22,10 +23,16 @@ public actor AttachmentUploader {
         public var replyTimeout: Duration
         /// Re-encoding a large image takes a moment.
         public var storeTimeout: Duration
+        /// Times each chunk, to size the next one (`ChunkPacer`).
+        public var now: @Sendable () -> ContinuousClock.Instant
 
-        public init(replyTimeout: Duration = .seconds(30), storeTimeout: Duration = .seconds(120)) {
+        public init(
+            replyTimeout: Duration = .seconds(30), storeTimeout: Duration = .seconds(120),
+            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        ) {
             self.replyTimeout = replyTimeout
             self.storeTimeout = storeTimeout
+            self.now = now
         }
     }
 
@@ -76,11 +83,17 @@ public actor AttachmentUploader {
             try Self.expect(
                 await request(.beginAttachment(uploadId: id, sessionId: sessionId, name: name, sizeBytes: total, sha256: digest), id: id),
                 received: 0)
-            for (index, start) in stride(from: 0, to: data.count, by: AttachmentLimits.chunkBytes).enumerated() {
-                let end = min(start + AttachmentLimits.chunkBytes, data.count)
+            // Each chunk is as large as the link has been taking in good time (`ChunkPacer`).
+            var pacer = ChunkPacer(maximumBytes: AttachmentLimits.chunkBytes)
+            var (index, start) = (0, 0)
+            while start < data.count {
+                let end = min(start + pacer.bytes, data.count)
+                let sent = timing.now()
                 let reply = try await request(.attachmentChunk(uploadId: id, index: index, data: data.subdata(in: start..<end)), id: id)
                 try Self.expect(reply, received: Int64(end))
+                pacer.record(bytes: end - start, took: timing.now() - sent)
                 progress(Double(end) / Double(max(total, 1)))
+                (index, start) = (index + 1, end)
             }
             return try Self.checked(Self.stored(await request(.endAttachment(uploadId: id), id: id, timeout: timing.storeTimeout)))
         } catch {

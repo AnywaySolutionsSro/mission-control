@@ -28,10 +28,10 @@ extension AppModel {
         isSessionListShown.toggle()
     }
 
-    /// A different area, session or project page drops the composer's focus, the turn
-    /// cursor, an open composer menu, any pending "End this session?" and "Interrupt and
-    /// open in a terminal?". Leaving the area (another area or a project page) brings a
-    /// hidden sessions list back to its default.
+    /// A different area, session or project page drops the composer's focus, a card's request
+    /// for the keyboard, the turn cursor, an open composer menu, any pending "End this
+    /// session?" and "Interrupt and open in a terminal?". Leaving the area (another area or a
+    /// project page) brings a hidden sessions list back to its default.
     func selectionChanged(from old: InboxSelection) {
         if old.area != selection.area || old.projectPath != selection.projectPath {
             isSessionListShown = true
@@ -39,6 +39,7 @@ extension AppModel {
         guard old.area != selection.area || old.sessionId != selection.sessionId
             || old.projectPath != selection.projectPath else { return }
         isComposerFocused = false
+        cardFocusRequest = nil
         turnCursorId = nil
         composerMenu = nil
         endingSessionId = nil
