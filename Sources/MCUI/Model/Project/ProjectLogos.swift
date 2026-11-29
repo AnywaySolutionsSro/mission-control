@@ -64,6 +64,9 @@ public final class ProjectLogos {
     /// The host's answer to a fetch for a project that has no logo (any more). A current
     /// host adds ": " and the project's path.
     static let noLogoError = "the project has no logo"
+    /// Answers that may belong to a fetch but name nothing: the project is gone, or the
+    /// host's lane was full. They free the oldest fetch's place and are still shown.
+    static let unnamedErrors: Set<String> = ["unknown project", "too many requests"]
     @ObservationIgnored private var order: [String] = []
 
     init() {}
@@ -121,6 +124,14 @@ public final class ProjectLogos {
     /// fetch's place is freed. An older host does not; fetches are answered in the order
     /// sent, so it is taken for the oldest one out. True when it was one of ours.
     func noteError(_ text: String) -> Bool {
+        if Self.unnamedErrors.contains(text), let oldest = inFlight.first {
+            // It may not be about a logo at all, so it is not swallowed: only the place is
+            // freed, and the logo is asked for again after the next list.
+            inFlight.removeFirst()
+            fail(oldest)
+            fetchMissing()
+            return false
+        }
         guard text.hasPrefix(Self.noLogoError) else { return false }
         let named = text.dropFirst(Self.noLogoError.count + 2)
         guard let path = text == Self.noLogoError ? inFlight.first : inFlight.first(where: { $0 == named }) else { return false }

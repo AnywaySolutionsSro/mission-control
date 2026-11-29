@@ -179,6 +179,26 @@ struct ProjectLogoModelTests {
         #expect(model.logos.failed.isEmpty)
     }
 
+    /// "unknown project" and "too many requests" name nothing and may answer a fetch: the
+    /// oldest fetch's place is freed so the batch never stalls, and the error is still shown.
+    @Test(arguments: ["unknown project", "too many requests"])
+    func anUnnamedRefusalFreesTheOldestPlaceAndIsStillShown(_ text: String) {
+        let model = makeModel(page: false)
+        let logos = (0..<6).map { LogoFixtures.logo(String(format: "/p/%02d", $0), seed: $0 + 1) }
+        model.apply(.projects(logos.map { ProjectInfo(name: "p", path: $0.projectPath, logoHash: $0.hash) }))
+        #expect(model.logos.inFlight == logos.prefix(4).map(\.projectPath))
+        model.apply(.error(text))
+        #expect(model.toast != nil)
+        #expect(model.logos.inFlight == logos[1...4].map(\.projectPath))
+        #expect(model.logos.failed == [logos[0].hash])
+        #expect(sent.all.count == 5)
+        // With no fetch out it is only an error.
+        for logo in logos[1...] { model.apply(.projectLogo(logo)) }
+        model.apply(.error(text))
+        #expect(model.logos.inFlight.isEmpty)
+        #expect(model.logos.failed == [logos[0].hash])
+    }
+
     @Test func aLogoThatDoesNotCheckOutIsNotShown() {
         let model = makeModel(page: false)
         let logo = LogoFixtures.logo(F.path)
