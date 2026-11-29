@@ -212,7 +212,7 @@ struct ClientControlServerTests {
         let date = Date(timeIntervalSince1970: 1)
         let device = ClientDevice(address: "100.64.0.9", keyFingerprint: nil, firstSeen: date, lastSeen: date, connections: 1)
         let message = ServerMessage.event(seq: 1, .clientConnected(device))
-        #expect(message.mappingDetails { _ in "changed" } == message)
+        #expect(message.mappingDecisions { $0.bare(detail: "changed") } == message)
     }
 }
 

@@ -27,7 +27,7 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 
 ## A request didn't show up, or the agent asks in its terminal
 
-When anything goes wrong on the way to you (an error, a timeout), Octopod decides nothing and the agent shows its own prompt in the terminal. Open the session in a terminal (⌘T) and answer there.
+When anything goes wrong on the way to you (an error, a timeout), Octopod allows nothing. The agent waits, and the session keeps showing that it works. Interrupt the turn (Esc) and send your message again, or open the session in a terminal (⌘T) and continue there.
 
 ## A card has no Approve button
 
@@ -40,6 +40,7 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 - "Not done: this laptop has no approval key on the Studio." Make the key again in Settings › Security and authorize it on the Studio.
 - "Not done: the confirmation expired. Try again." Confirmations last two minutes.
 - "Not approved: wait for the Studio to reconnect, then approve." Signed approvals aren't queued offline.
+- "Not approved: this version of Octopod cannot show the whole request. Update it, or deny." The laptop's copy of Octopod is older than the Studio's. Update it.
 
 ## The session is stuck
 

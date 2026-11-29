@@ -72,9 +72,13 @@ extension LineCodec {
 public enum ClientFeature: String, Sendable, CaseIterable {
     /// Reads `ServerMessage.failure`: the host sends its errors with their subject and code.
     case structuredErrors
+    /// Draws `DecisionRecord.notes` on every card that offers Approve: what changes how a
+    /// command runs, and what "for this session" would add. The host refuses an approval
+    /// of a record with notes from a client that does not announce it.
+    case notesCards
 
     /// What a client built from this code announces.
-    public static let current: Set<ClientFeature> = [.structuredErrors]
+    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards]
 
     /// `current` as the `hello` carries it: raw values, sorted.
     public static var announced: [String] { current.map(\.rawValue).sorted() }

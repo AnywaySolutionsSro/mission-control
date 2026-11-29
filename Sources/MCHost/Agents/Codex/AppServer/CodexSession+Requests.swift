@@ -21,6 +21,8 @@ extension CodexSession {
     static let doesNotFit = "answer does not fit the request"
     static let denyOnly = "the request can only be denied"
     static let sessionNotOffered = "session scope was not offered"
+    /// The id is open, but for another request than the one the answer was made for.
+    static let requestChanged = "request changed"
     private static let acceptAction = "accept"
     private static let declineAction = "decline"
     /// A granted permission lasts for the turn. Octopod never grants one for the session.
@@ -60,11 +62,16 @@ extension CodexSession {
     /// `serverRequest/resolved` for it withdraws nothing. If the write then fails, the
     /// request is open again and is shown again (`approval`), or is withdrawn
     /// (`approvalCancelled`) when it can no longer be answered: it is never lost unseen.
-    public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
+    ///
+    /// With a `digest`, the open request must be the one shown with it: Codex may have
+    /// closed that one and sent another under the same id, which is then refused
+    /// (`refused("request changed")`) and stays open.
+    public func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
         try requireRunning()
         guard let open = mapper.open.first(where: { $0.key == id.raw }), let asked = shown[id.raw] else {
             throw .refused(closed.contains(id.raw) ? Self.alreadyAnswered : Self.unknownRequest)
         }
+        if let digest, digest != asked.digest { throw .refused(Self.requestChanged) }
         let live = (thread: mapper.threadId, turn: mapper.activeTurnId)
         let result = try Self.reply(to: open.request, shown: asked, with: answer, live: live)
         if let pending = pendingAnswers[id.raw], pending != result { throw .refused(Self.answerPending) }

@@ -1258,8 +1258,8 @@ agent then waits until its turn ends).
 | A tool the rules allow (`RuleEngine.evaluate`) | `.answer(.allow(scope: .once, switchMode: nil), rule:)` with the engine's own rule name, for example `read-only-tool` |
 | A tool the rules escalate | `.ask`, `ruleReason` is the escalate rule (`git push`) |
 | A tool no rule covers | `.ask`, `ruleReason` is `HostEngine.undecidedReason` |
-| A tool named `mcp__…` in a Codex session in `bypass` | `.answer(.allow(.once), rule: "bypass-mode")` |
-| A request with `alwaysEscalate` (Codex asking for more permissions) | `.ask`, `ruleReason` is `ApprovalBroker.escalationReason`. Neither the rules nor bypass are consulted |
+| A request with `alwaysEscalate` (Codex asking for more permissions, every Codex MCP tool call) | `.ask`, `ruleReason` is `ApprovalBroker.escalationReason`. The rules are not consulted, in any mode |
+| A request the user already decided, asked again because the answer was lost (`mustAsk`) | `.ask` even where a rule would now allow it, `ruleReason` is `ApprovalBroker.reaskedReason` |
 | A question | `.ask` with `question` set, in every mode |
 | A plan | `.ask` with `plan` set, in every mode |
 | A form (`elicitation` with a `FormPrompt`) | `.ask` with `form` set, in every mode |
@@ -1268,12 +1268,12 @@ agent then waits until its turn ends).
 
 Details that matter:
 
-- **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
-  the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
-  and only for a tool whose name starts with `mcp__`.
+- **The mode never widens the rules.** `acceptEdits`, `plan` and `bypass` change what the
+  agent asks, not what Octopod allows. The broker reads no mode. A Codex session in `bypass`
+  still asks about each MCP tool call, and that call reaches the user.
 - **Order of the tool checks:** unreadable, then a Bash call that asks to run outside the
   sandbox (`Headline.disablesSandbox`, reason "asks to run outside the sandbox"), then
-  `alwaysEscalate`, then Codex bypass, then the rules. The sandbox comes first so its card
+  `alwaysEscalate`, then the rules. The sandbox comes first so its card
   says so even when the driver also marked the request always-escalate. Each of the first three is asked even when a
   rule would allow it.
 - **What a Bash card shows.** `Headline.detail` gives the command as its text and, apart
@@ -1294,10 +1294,28 @@ Details that matter:
     and the card in the session). The menu bar does not draw them, so it offers no Approve
     for such a card. Notes the client cannot show exactly as sent (more than 8, longer than
     64 characters, changed by cleaning) make the card unapprovable.
-  - **Not stored yet.** `Store` has no column for `notes` (nor for `plan`, `form` and
-    `offersSessionScope`). A record read back from the store has none, and the broker then
-    allows nothing for a request that has notes. Whoever stores structured decisions must
-    add the column.
+  - They are stored with the record (`decision_cards`, [store.md](store.md)).
+- **"For this session".** The drivers say what an allow for the session would add
+  (`ApprovalRequest.sessionRule`): Claude's session-scoped `addRules` suggestions as
+  `Tool(content)` (`ClaudeOutbound.sessionRule`), Codex's `acceptForSession` as "this exact
+  command, without asking again". `ApprovalBroker.sessionNote` turns it into one more note,
+  `for the session: <rule>`, so the card shows the exact rule text and the record, the
+  phone's hash and the presence statement cover it.
+  - It is offered only for a request no rule of Octopod's covers (`undecided`). A request the
+    rules escalate, one that asks for more permissions and one that is deny-only never offer it.
+  - It is not offered when the rule text is missing, hides something (`hidesText`), is
+    changed by cleaning, or is longer than a card draws (`maxSessionRule`, 47 characters).
+    Claude's is also not offered when a suggestion that would go back cannot be said
+    exactly: it does not allow, has no rules or more than 8, or has a member besides
+    `type`, `destination`, `behavior` and `rules` (`toolName`, `ruleContent`).
+  - `ApprovalBroker.matches` holds a record to it: a record that offered the session must
+    carry exactly the note the live request reads as.
+  - From a laptop it needs a presence proof ([presence-and-phone.md](presence-and-phone.md)).
+- **Hidden text.** `ApprovalBroker.hidesText` is true for a text with a control character
+  other than a line break or a tab. Cleaning drops a complete escape sequence together with
+  the text inside it and does not report a cut. A plan, a question (any string of its raw
+  input) and an MCP server's name or message with one are deny-only: both drivers mark them
+  unreadable, and `shown` checks again.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only
@@ -1612,7 +1630,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 | `ready` | Keeps the agent's mode apart, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |
-| `approval` | Declined (`approvalArrived`): approvals are not wired yet. Never allowed, never left to a rule |
+| `approval` | `approvalArrived` (`HostEngine+Approvals.swift`): a rule answers it at once, with a record, or it becomes a pending decision held in `PendingApprovals`. See [rules-and-decisions.md](rules-and-decisions.md#the-decision-flow) |
 | `approvalCancelled` | The held decision is removed from `PendingApprovals` and expired, before the reducer runs, so the session goes back to `working` |
 | `metrics`, `background` | Stored in the session (`model`, `contextUsedPercent`, `costUSD`) or kept in memory (`backgroundTasks`), and announced |
 | `limits` | Kept per agent in `HostEngine.limits` |

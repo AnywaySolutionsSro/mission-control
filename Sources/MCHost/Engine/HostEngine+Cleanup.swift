@@ -47,15 +47,12 @@ extension HostEngine {
         log("host: session \(session.id) ended (tmux has no \(session.name)); cleaned up")
     }
 
-    /// Expires the session's pending decisions and lets their hooks go without a verdict.
+    /// Expires the session's pending decisions. Nothing is written to its agent: whoever
+    /// calls this knows the agent no longer waits (`expireDecisions`).
     func expirePending(of session: SessionInfo, reason: String) throws {
         for decision in try store.pendingDecisions() where decision.sessionId == session.id {
             try store.expire(id: decision.id, at: clock(), reason: reason)
-            let reply = HookReply(verdict: nil, message: nil, requestId: UUID(uuidString: decision.requestId))
-            for waiter in waiters.removeAll(for: decision.id) {
-                waiter.resume(returning: reply)
-            }
-            if let expired = try store.decision(requestId: decision.requestId) {
+            if let expired = try store.decision(id: decision.id) {
                 try emit(.decisionResolved(expired))
             }
         }

@@ -101,7 +101,7 @@ extension SupervisorService {
             // A chat may propose a session for one of these (`propose_session`).
             ideas = run.kind == .chat ? try ledger.openIdeas(projectPath: project.path) : []
             let asked = try self.prompt(work, project: project, context: context, fence: fence, ideas: ideas)
-            prompt = SupervisorPrompts.withNotes(asked, try storedNotes(projectPath: project.path), fence: fence)
+            prompt = Self.withMemory(asked, try await memoryPart(thread: project.path, fence: fence))
         } catch {
             return HostErrorText.storeFailure
         }
@@ -226,13 +226,35 @@ extension SupervisorService {
             summary: { path in await self.recordedSummary(projectPath: path) },
             budget: { await self.budget() },
             suggestions: { await self.suggestions(projectPath: $0) })
-        // Global notes do not exist yet: a nil project has none.
-        task.reads.notes = { path in
-            guard let path else { return [] }
-            return await self.notes(projectPath: path)
-        }
+        task.reads.notes = { path in await self.memoryNotes(projectPath: path ?? SupervisorNotesStore.globalScope) }
         task.home = home
         return task
+    }
+
+    /// A project's notes, or (`SupervisorNotesStore.globalScope`) the global ones, with their
+    /// kinds and dates, for a run's tools; none (logged) when the store cannot be read.
+    func memoryNotes(projectPath: String) -> [SupervisorNote] {
+        do {
+            return try SupervisorNotesStore(store: sessions).memory(projectPath: projectPath)
+        } catch {
+            log("supervisor: a tool cannot read the notes: \(error)")
+            return []
+        }
+    }
+
+    /// The notes part of a run's prompt (`MemoryPrompt.part`) for a thread about `projectPath`
+    /// (nil: the global thread): the global notes, then the project's. Throws when the store
+    /// cannot be read, so a run fails rather than going ahead without the user's notes.
+    func memoryPart(thread projectPath: String?, fence: UntrustedFence) async throws -> String? {
+        let notes = SupervisorNotesStore(store: sessions)
+        let global = try notes.memory(projectPath: SupervisorNotesStore.globalScope)
+        let own = try projectPath.map { try notes.memory(projectPath: $0) } ?? []
+        return await MemoryPrompt.part(thread: projectPath, notes: { $0 == nil ? global : own }, now: clock(), fence: fence)
+    }
+
+    /// `prompt` with the notes part before it, when there is one.
+    static func withMemory(_ prompt: String, _ part: String?) -> String {
+        part.map { $0 + "\n\n" + prompt } ?? prompt
     }
 
     /// A project's ideas as the ledger has them; none (logged) when it cannot be read.

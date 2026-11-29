@@ -109,7 +109,7 @@ struct PhoneRig {
         stream: any NtfyStreaming = ScriptedStream([]),
         sleep: PhoneApprovals.Sleep? = nil
     ) throws {
-        let harness = try EngineHarness()
+        let harness = try EngineHarness(agents: StubPool())
         try harness.addSession()
         let (poster, gate, log) = (PushRecorder(), SleepGate(), PhoneLog())
         (h, self.poster, self.gate, self.log) = (harness, poster, gate, log)
@@ -152,23 +152,23 @@ struct PhoneRig {
         h.cleanup()
     }
 
-    /// A Bash request whose hook ran in the project (`cwd`), as Claude's do.
-    func bash(_ command: String, cwd: String? = nil) -> HookEnvelope {
-        let envelope = h.permission(input: .object(["command": .string(command)]))
-        guard case .object(var payload) = envelope.payload else { return envelope }
-        payload["cwd"] = .string(cwd ?? h.projectPath)
-        return HookEnvelope(kind: envelope.kind, sessionId: envelope.sessionId, requestId: envelope.requestId, payload: .object(payload))
+    /// A Bash request that runs in the project (`cwd`), as an agent names it.
+    func bash(_ command: String, cwd: String? = nil) -> ApprovalRequest {
+        Asked.bash(command, id: UUID().uuidString, cwd: cwd ?? h.projectPath)
     }
 
-    /// Starts a permission request and waits until its decision is pending, without
-    /// subscribing (a subscriber counts as a connected client).
-    func pending(_ envelope: HookEnvelope) async throws -> (Task<HookReply, Never>, DecisionRecord) {
-        let engine = h.engine
-        let store = h.store
-        let task = Task { await engine.handleHook(envelope) }
-        let id = envelope.requestId.uuidString
-        #expect(await eventually { (try? store.decision(requestId: id)) != nil })
-        return (task, try #require(try store.decision(requestId: id)))
+    /// Has a stub agent ask `request` and waits until its decision is pending, without
+    /// subscribing (a subscriber counts as a connected client). Every request of a rig
+    /// comes from one session.
+    func pending(_ request: ApprovalRequest) async throws -> (Task<AgentVerdict, Never>, DecisionRecord) {
+        let started = try h.store.sessions().first { h.agents.agent(of: $0.id) != nil }?.id
+        let session: String
+        if let started {
+            session = started
+        } else {
+            session = try await h.start()
+        }
+        return try await pendingRequest(h, request: request, session: session)
     }
 
     func stored(_ record: DecisionRecord) throws -> DecisionRecord {
@@ -312,7 +312,7 @@ struct PhoneRig {
     @Test func aNonBashToolOffersOnlyDeny() async throws {
         let rig = try PhoneRig()
         await rig.install()
-        let envelope = rig.h.permission(tool: "WebFetch", input: .object(["url": .string("https://example.com")]))
+        let envelope = Asked.tool("WebFetch", .object(["url": .string("https://example.com")]))
         let (task, _) = try await rig.pending(envelope)
         let push = try await rig.push()
         #expect(push.buttons.map(\.label) == ["Deny"])
@@ -492,7 +492,7 @@ struct PhoneRig {
         let rig = try PhoneRig()
         await rig.install()
         let studio = await rig.h.subscribe()
-        let (task, _) = try await pendingRequest(rig.h, studio, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, studio, request: rig.bash("npm test unit"))
         let push = try await rig.push()
         #expect(rig.gate.requested.isEmpty)
         #expect(await rig.service.receive(try #require(push.token("Approve"))) == .decided(.allow))
@@ -519,7 +519,7 @@ struct PhoneRig {
         let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
-        let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         #expect(await eventually { rig.gate.requested == [.seconds(120)] })
         await rig.settle()
         #expect(rig.poster.pushes.isEmpty)
@@ -539,7 +539,7 @@ struct PhoneRig {
         let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
-        let (task, record) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, record) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         #expect(await eventually { rig.gate.requested.count == 1 })
         _ = await rig.h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
         _ = await task.value
@@ -554,7 +554,7 @@ struct PhoneRig {
         let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
-        let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         #expect(await eventually { rig.gate.requested.count == 1 })
         rig.gate.finish(cancelled: true)
         await rig.settle()
@@ -569,7 +569,7 @@ struct PhoneRig {
         let rig = try PhoneRig()
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
-        let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         #expect(await eventually { rig.gate.requested.count == 1 })
         await rig.h.engine.setPhone(nil)
         rig.gate.finish()
@@ -585,7 +585,7 @@ struct PhoneRig {
         let rig = try PhoneRig(delay: 0)
         await rig.install()
         let client = await rig.h.subscribe(remote: true)
-        let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         let push = try await rig.push()
         #expect(rig.gate.requested.isEmpty)
         #expect(await rig.service.receive(try #require(push.token("Deny"))) == .decided(.deny))
@@ -597,7 +597,7 @@ struct PhoneRig {
     @Test func withPhoneApprovalsOffThePushIsTheHeadlineAloneAtOnce() async throws {
         let rig = try PhoneRig()
         let client = await rig.h.subscribe(remote: true)
-        let (task, _) = try await pendingRequest(rig.h, client, envelope: rig.bash("npm test unit"))
+        let (task, _) = try await pendingRequest(rig.h, client, request: rig.bash("npm test unit"))
         #expect(await eventually { rig.h.poster.posted == ["demo · Bash needs you"] })
         #expect(rig.poster.pushes.isEmpty)
         #expect(await rig.h.engine.testPhone() == .unavailable)

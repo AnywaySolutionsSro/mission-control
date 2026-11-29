@@ -77,9 +77,9 @@ import Testing
             // ...so the engine still takes a permission request and the user's decision.
             let recorder = StreamRecorder(await h.engine.subscribe(from: nil))
             defer { recorder.cancel() }
-            let (hook, record) = try await pendingRequest(h, recorder)
+            let (agent, record) = try await pendingRequest(h, recorder)
             #expect(await h.engine.handle(.decide(id: record.id, verdict: .deny, message: nil)) == [])
-            #expect(await hook.value.verdict == .deny)
+            #expect(await agent.value.verdict == .deny)
             #expect(await h.engine.handle(.ping(nonce: 7)) == [.pong(nonce: 7)])
             // The viewer is told, within the deadline, instead of waiting for the volume.
             #expect(await waiting.value == [.fileChunk(FileChunk(

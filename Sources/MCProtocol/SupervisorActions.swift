@@ -30,10 +30,13 @@ public struct SupervisorNote: Codable, Sendable, Hashable, Identifiable {
     public let reason: String?
     /// Whose runs are shown it. Absent (an older host, an older note) means its project's.
     public let scope: MemoryScope?
+    /// When the user last confirmed it (or replaced its text). Absent: never since it was saved,
+    /// or an older host.
+    public let confirmedAt: Date?
 
     public init(
         id: UUID, projectPath: String, text: String, createdAt: Date, kind: MemoryKind? = nil, reason: String? = nil,
-        scope: MemoryScope? = nil
+        scope: MemoryScope? = nil, confirmedAt: Date? = nil
     ) {
         self.id = id
         self.projectPath = projectPath
@@ -42,7 +45,11 @@ public struct SupervisorNote: Codable, Sendable, Hashable, Identifiable {
         self.kind = kind
         self.reason = reason
         self.scope = scope
+        self.confirmedAt = confirmedAt
     }
+
+    /// The date the user last vouched for it: `confirmedAt`, else `createdAt`.
+    public var vouchedAt: Date { confirmedAt ?? createdAt }
 }
 
 /// The bounds of a project's notes.

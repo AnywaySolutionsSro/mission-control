@@ -60,6 +60,8 @@ With the approval key in place, the Studio accepts some requests from the laptop
 
 - approving a request the rules always send to you (a "dangerous" request);
 - starting or resuming a session in **Accept edits**, **Plan** or **Allow everything** mode;
+- switching a running session to **Allow everything**;
+- **Approve for this session** on any request;
 - opening a session in a terminal (**Open in terminal**);
 - adding or removing a project source.
 

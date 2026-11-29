@@ -328,7 +328,7 @@ hand-off, a resumed conversation):
 | Request | Disposition |
 |---|---|
 | Tool (Claude `can_use_tool`; Codex command, file change, MCP tool) | the rules engine, exactly as today: `allow(rule)` answers at once and is recorded in "Decided for you"; `escalate` and `undecided` become a pending `DecisionRecord` |
-| Codex MCP tool in a `bypass` session | answered `accept`, recorded as rule `bypass-mode` (today's `bypassAllows`) |
+| Codex MCP tool, in any mode including `bypass` | always pending, never rule-allowed: Codex marks every MCP tool call as the user's alone to allow, and no mode answers for the user (amended in I2's review; the earlier `bypass-mode` allow is gone) |
 | `AskUserQuestion`, Codex `requestUserInput` | always a pending question (`DecisionRecord.question`), never the rules' or a mode's to answer |
 | `ExitPlanMode` | a pending decision with `DecisionRecord.plan` (the plan as Markdown source); Approve allows, optionally switching the mode; Deny sends the user's note |
 | Elicitation (form or URL) | a pending decision with `DecisionRecord.form`; flat schemas (text, number, boolean, choice) only; anything else is declined with a notice |

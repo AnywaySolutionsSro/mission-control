@@ -49,6 +49,32 @@ struct ClaudeSessionApprovalTests {
         #expect(transport.unmetExpectations.isEmpty)
     }
 
+    /// An answer names the request it was made for. The CLI may withdraw a request and send
+    /// another under the same id while the answer is on its way: that one is never answered
+    /// by it.
+    @Test func anAnswerMadeForARequestNeverAnswersAnotherUnderTheSameId() async throws {
+        let cancel = H.send(#"{"type":"control_cancel_request","request_id":"f1"}"#)
+        let (session, transport, first) = try await asking([
+            H.canUseTool("f1", input: #"{"command":"make"}"#), cancel, H.canUseTool("f1", input: #"{"command":"rm -rf build"}"#),
+        ])
+        let later = await H.events(session, until: H.isApproval)
+        let second = try #require(H.approvals(later).first)
+        #expect(later.contains(.approvalCancelled(f1)))
+        let (old, new) = (try #require(first.digest), try #require(second.digest))
+        #expect(old != new)
+        let written = transport.written.count
+        await #expect(throws: AgentFailure.refused(ClaudeSession.requestChanged)) {
+            try await session.answer(f1, digest: old, with: .allow(scope: .once, switchMode: nil))
+        }
+        await #expect(throws: AgentFailure.refused(ClaudeSession.requestChanged)) {
+            try await session.answer(f1, digest: "", with: .deny(message: nil))
+        }
+        // Nothing was written, and the request that is open still is.
+        #expect(transport.written.count == written)
+        try await session.answer(f1, digest: new, with: .allow(scope: .once, switchMode: nil))
+        #expect(transport.written.last?["response"]?["response"]?["updatedInput"] == ["command": "rm -rf build"])
+    }
+
     @Test func whatChangesHowACommandRunsGoesBackExactlyAsShown() async throws {
         let input = #"{"command":"make","timeout":600000,"run_in_background":true,"dangerouslyDisableSandbox":true}"#
         let (session, transport, request) = try await asking([H.canUseTool("f1", input: input)])

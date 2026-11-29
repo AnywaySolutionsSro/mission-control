@@ -64,14 +64,17 @@ extension AppModel {
         else { return }
         // A dangerous approval is signed with the approval key (W4-SEC2): the Enclave's
         // Touch ID prompt is the authentication, and the host checks the proof.
-        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record) {
+        if verdict == .allow, !authorized, let signer = presenceSigner, signsApproval(of: record, scope: extras.scope) {
             guard !isQueueing else {
                 showToast(.error, Self.reconnectToApproveMessage)
                 return
             }
             guard authorizing.insert(id).inserted else { return }
             Task {
-                let proof = await signer.sign(.approve(record), reason: AppLock.approveReason)
+                // Signed as it is sent: the proof binds the scope, the mode and the form's values.
+                let statement = PresenceStatement.approve(
+                    record, scope: extras.scope, form: extras.form, switchMode: extras.switchMode)
+                let proof = await signer.sign(statement, reason: AppLock.approveReason)
                 authorizing.remove(id)
                 guard let proof else { return showToast(.error, Self.authenticationRequiredMessage) }
                 decide(id: id, verdict: verdict, message: message, extras: extras, authorized: true, proof: proof)

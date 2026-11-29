@@ -25,18 +25,21 @@ struct ApprovalAnswerTests {
     ) -> ApprovalRequest {
         ApprovalRequest(
             id: AgentRequestID(raw: "f1"), kind: kind, toolUseId: nil, cwd: nil, offersSessionScope: offers,
-            alwaysEscalate: escalate, readable: readable)
+            alwaysEscalate: escalate, readable: readable, sessionRule: offers ? "Bash(make deploy)" : nil)
     }
 
-    /// `record` as the engine would have stored it for `request`: with the tool name and
-    /// detail the user was shown.
+    /// `record` as the engine would have stored it for `request` when no rule covered it:
+    /// with the tool name and detail the user was shown, and, where the session is the
+    /// request's to offer, the offer and its note.
     static func bound(_ record: DecisionRecord, to request: ApprovalRequest) -> DecisionRecord {
         let shown = ApprovalBroker.shown(request)
         return DecisionRecord(
             id: record.id, sessionId: record.sessionId, requestId: record.requestId, toolName: shown.toolName,
             headline: record.headline, detail: shown.detail, status: record.status, decidedBy: record.decidedBy,
             reason: record.reason, createdAt: record.createdAt, decidedAt: record.decidedAt, ruleReason: nil,
-            detailTruncated: record.detailTruncated, question: record.question, notes: shown.notes)
+            detailTruncated: record.detailTruncated, question: record.question,
+            offersSessionScope: ApprovalBroker.sessionNote(request) != nil,
+            notes: shown.notes + [ApprovalBroker.sessionNote(request)].compactMap { $0 })
     }
 
     /// The broker's answer; unless `asStored`, the record is first bound to `request`.
@@ -139,7 +142,7 @@ struct ApprovalAnswerTests {
     /// A rule's allow is the answer `dispose` gave and is sent as that. A record that claims
     /// a rule allowed it gets nothing here, whatever the request.
     @Test func aRuleNeverAllowsThroughARecord() {
-        for rule in ["read-only-tool", ApprovalBroker.bypassRule, ""] {
+        for rule in ["read-only-tool", "bypass-mode", ""] {
             for request in Self.everyKind + [Self.request(offers: true), Self.request(escalate: true)] {
                 #expect(Self.answer(Self.record(by: .rule(rule)), request: request, scope: .session, form: ["name": .string("a")]) == nil)
             }
