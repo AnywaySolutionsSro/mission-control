@@ -15,7 +15,8 @@ struct CheckSchedule: Equatable, Sendable {
     static let failureRetry: TimeInterval = 6 * 3600
 
     private let intervals: [String: TimeInterval]
-    private let startedAt: Date
+    /// When the schedule started (the app's launch).
+    let startedAt: Date
     /// The last run of each check, by id: only checks with an interval.
     private(set) var lastRuns: [String: Run]
 

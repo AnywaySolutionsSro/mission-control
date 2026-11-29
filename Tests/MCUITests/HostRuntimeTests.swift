@@ -396,7 +396,7 @@ struct HeadlessHostTests {
         let release = AsyncStream<Void>.makeStream()
         // The test executable's directory has no mc-hook, so the host refuses to start.
         let launched = HeadlessHost.launch(
-            options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root)),
+            options: .success(LaunchOptions(hostOnly: true, hostRoot: root.paths.root, runsInitiative: false)),
             executable: URL(fileURLWithPath: "/nonexistent-mc/MissionControl"),
             until: { for await _ in release.stream {} },
             report: { _ in },
