@@ -6,7 +6,7 @@ import MCProtocol
 /// is the user's key or click; an update and Software Update are signed with Touch ID on a
 /// laptop that has an approval key.
 extension AppModel {
-    static let updateReason = "update a package on the Studio"
+    static let suggestionUpdateReason = "update a package on the Studio"
     static let softwareUpdateReason = "open Software Update on the Studio"
 
     /// Gives the feed what it opens (the Doctor, an idea, the clean-up), the pasteboard, the
@@ -143,7 +143,7 @@ extension AppModel {
     private func send(suggestion message: ClientMessage, from store: SuggestionsStore) {
         switch message {
         case .runSuggestedUpdate(let id, let facts, _):
-            prove(.runUpdate(suggestionId: id, facts: facts), reason: Self.updateReason,
+            prove(.runUpdate(suggestionId: id, facts: facts), reason: Self.suggestionUpdateReason,
                   declined: { [weak store] in store?.cancelStart(id) }) { [weak self, weak store] proof in
                 store?.noteSent(id)
                 self?.onSend(.runSuggestedUpdate(id: id, facts: facts, proof: proof))
@@ -151,10 +151,13 @@ extension AppModel {
         case .openSoftwareUpdate:
             sendProven(.openSoftwareUpdate, reason: Self.softwareUpdateReason,
                        declined: { [weak store] in store?.cancelSoftwareUpdate() }) { .openSoftwareUpdate(proof: $0) }
-        case .updateAgent(let agent, _):
+        case .updateAgent(let agent, let facts, _):
             guard agents.updates[agent]?.phase != .started else { return }
             agents.markUpdating(agent)
-            onSend(message)
+            // Signed like Settings' Update (ZF1), bound to the card's facts.
+            sendProven(.updateAgent(agent: agent, facts: facts), reason: Self.updateReason, declined: { [self] in
+                agents.cancelUpdating(agent)
+            }) { .updateAgent(agent: agent, facts: facts, proof: $0) }
         default:
             onSend(message)
         }
