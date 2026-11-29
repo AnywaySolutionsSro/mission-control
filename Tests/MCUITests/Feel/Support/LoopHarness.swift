@@ -53,7 +53,11 @@ final class LoopHarness {
     ///   - waiting: whether `c` waits on an approval (`approvalId`).
     ///   - pending: whether the shown session has the approval instead.
     ///   - showing: the session on screen.
-    init(status: SessionStatus = .idle, waiting: Bool = false, pending: Bool = false, showing: String = shown) {
+    ///   - tasks: the shown session's background tasks.
+    init(
+        status: SessionStatus = .idle, waiting: Bool = false, pending: Bool = false, showing: String = shown,
+        tasks: [BackgroundTaskInfo]? = nil
+    ) {
         let clock = clock
         model = AppModel(now: Self.start, clock: { clock.date })
         model.onSend = { [weak self] message in self?.outbox.append(message) }
@@ -62,7 +66,7 @@ final class LoopHarness {
         model.apply(hostFeatures: [.ping, .structuredSessions, .confirmsInput])
         let decisions = (waiting ? [Self.approval(in: Self.waiting)] : []) + (pending ? [Self.approval(in: Self.shown)] : [])
         let sessions = [
-            Self.session(Self.shown, status: status),
+            Self.session(Self.shown, status: status, tasks: tasks),
             Self.session(Self.next, status: .idle),
             Self.session(Self.waiting, status: waiting ? .waitingOnMe : .idle),
         ]
@@ -74,10 +78,10 @@ final class LoopHarness {
         model.apply(.timeline(sessionId: Self.shown, items: Self.conversation, reset: true))
     }
 
-    static func session(_ id: String, status: SessionStatus) -> SessionInfo {
+    static func session(_ id: String, status: SessionStatus, tasks: [BackgroundTaskInfo]? = nil) -> SessionInfo {
         SessionInfo(
             id: id, name: "loops-\(id)", projectPath: project, status: status, lastActivity: start, task: "Task \(id)",
-            agent: .claude, permissionMode: .rules, drive: .structured)
+            agent: .claude, permissionMode: .rules, backgroundTasks: tasks, drive: .structured)
     }
 
     static func approval(in sessionId: String) -> DecisionRecord {

@@ -25,14 +25,18 @@ struct LatencyRig {
 
     /// `pushInterval` is the timeline service's pacing per watcher; `.zero` leaves only the
     /// engine's own coalescing between the agent and the watcher.
-    static func make(pushInterval: Duration = TimelineService.Settings().pushInterval) async throws -> LatencyRig {
+    /// `agedWatch`: the watch's answer is a second old when the test begins, as for a client
+    /// that watched long before the first token; false leaves it at the test's start.
+    static func make(
+        pushInterval: Duration = TimelineService.Settings().pushInterval, agedWatch: Bool = true
+    ) async throws -> LatencyRig {
         let time = VirtualTime()
         var settings = TimelineService.Settings()
         settings.pushInterval = pushInterval
         let timeline = TimelineService(
             roots: [:], locate: { _ in nil }, makeParser: { _ in FakeParser() }, settings: settings,
             sleep: { duration in
-                await time.sleep(duration, tag: "tick")
+                await time.sleep(duration, tag: "service")
                 try Task.checkCancellation()
             },
             now: { time.instant }, log: { _ in })
@@ -60,8 +64,9 @@ struct LatencyRig {
         let rig = LatencyRig(h: h, time: time, timeline: timeline, transport: transport, id: id, events: events)
         let session = try #require(await h.sessions().first { $0.id == id })
         await timeline.watch(session, after: nil, client: rig.client.client)
-        // The client has watched for a while: its first message is older than the pace.
-        time.advance(.seconds(1))
+        if agedWatch {
+            time.advance(.seconds(1))
+        }
         return rig
     }
 
@@ -173,6 +178,25 @@ struct LatencyRig {
         rig.openTextBlock()
         let delay = await rig.virtualDelay({ rig.transport.feed(rig.delta("h")) }, until: { rig.texts.last == "h" })
         #expect(delay == .zero)
+    }
+
+    /// The worst case for a first token: it arrives 1 ms after the watcher's last message,
+    /// so the 50 ms pace holds it back. It leaves the moment the pace runs out (50 ms after
+    /// that message), not on the service's next 100 ms tick.
+    @Test func aFirstDeltaHeldByThePaceLeavesWhenThePaceRunsOut() async throws {
+        let rig = try await LatencyRig.make(agedWatch: false)
+        defer { rig.finish() }
+        rig.openTextBlock()
+        rig.time.advance(.milliseconds(1))
+        rig.transport.feed(rig.delta("h"))
+        #expect(await eventually { await rig.timeline.itemCount(rig.id) == 1 })
+        // Held back: the pace has 49 ms to run; 48 of them pass.
+        rig.time.advance(.milliseconds(48))
+        #expect(await eventually { rig.time.sleeping("service") >= 1 })
+        #expect(rig.texts.isEmpty)
+        rig.time.advance(.milliseconds(1))
+        #expect(await eventually { rig.texts == ["h"] })
+        #expect(rig.time.elapsed == .milliseconds(50))
     }
 
     /// 200 deltas a second for a second: at most one message every 50 ms of the engine's
