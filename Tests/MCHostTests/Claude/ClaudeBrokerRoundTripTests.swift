@@ -7,7 +7,7 @@ import Testing
 /// C5: `ClaudeSession` over the real `BrokerTransport`, the real broker (B2's `BrokerMain`,
 /// in this process), its socket and its journal, on a temporary data root. The agent is a
 /// `/bin/sh` script that speaks just enough of the protocol; it never is a real `claude`.
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.realProcesses, .timeLimit(.minutes(2)))
 struct ClaudeBrokerRoundTripTests {
     private typealias H = SessionHarness
     private typealias R = RestoreHarness

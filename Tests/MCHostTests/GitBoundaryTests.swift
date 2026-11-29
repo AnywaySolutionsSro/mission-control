@@ -16,7 +16,7 @@ import Testing
 
         var ran: String? { try? String(contentsOfFile: marker, encoding: .utf8) }
         func forget() { try? FileManager.default.removeItem(atPath: marker) }
-        var git: HardenedGit { HardenedGit(runner: SystemProcessRunner(timeout: .seconds(30)), git: GitFixture.git) }
+        var git: HardenedGit { HardenedGit(runner: SystemProcessRunner(timeout: .seconds(30)), git: GitFixture.git, installs: GitFixture.installs) }
         var scratch: URL { f.base.appendingPathComponent("push-scratch") }
 
         /// A file whose change only reading it shows: committed, then rewritten at the same size.
@@ -79,7 +79,7 @@ import Testing
                 _ = try? f.git(["config", "filter.late.clean", rig.program])
                 _ = try? f.git(["config", "filter.late.required", "true"])
             }
-            let result = try await HardenedGit(runner: racing, git: GitFixture.git).run(["diff", head], in: f.repo)
+            let result = try await HardenedGit(runner: racing, git: GitFixture.git, installs: GitFixture.installs).run(["diff", head], in: f.repo)
             #expect(rig.ran == nil)
             #expect(result.stderrText.contains("Operation not permitted"), "\(result.stderrText)")
             // The listing had not seen the filter: nothing emptied it.
@@ -102,7 +102,7 @@ import Testing
                 "core.fsmonitor": rig.program, "diff.external": rig.program, "filter.ev.clean": rig.program,
                 "diff.ev.textconv": rig.program, "core.pager": rig.program,
             ] { try f.git(["config", key, value]) }
-            let install = try await GitInstalls.shared.install(of: GitFixture.git)
+            let install = try await GitFixture.installs.install(of: GitFixture.git)
             let runner = SystemProcessRunner(timeout: .seconds(30))
             for command in [["status", "--porcelain"], ["diff"], ["log", "-p", "-1"]] {
                 // Live, then in the sandbox with not one override.
@@ -307,7 +307,7 @@ import Testing
             for command in [["diff", ChangeReview.emptyTree, head], ["log", "-p", "-n", "1"], ["show", head], ["status", "--porcelain"]] {
                 _ = try await rig.git.run(command, in: f.repo)
             }
-            _ = try? await ChangeReview(git: GitFixture.git).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
+            _ = try? await ChangeReview(tools: GitFixture.tools()).changes(root: URL(fileURLWithPath: f.repo), base: .head, startCommit: nil)
             #expect(rig.ran == nil)
         }
     }
@@ -331,7 +331,7 @@ import Testing
             #expect(try f.git(["diff", "HEAD", "--", "f.txt"]).contains("Binary files"))
             #expect(!(try f.git(["-c", "core.attributesFile=/dev/null", "diff", "HEAD", "--", "f.txt"]).contains("--- a/f.txt")))
 
-            let diff = try await ChangeReview(git: GitFixture.git).fileDiff(
+            let diff = try await ChangeReview(tools: GitFixture.tools()).fileDiff(
                 sessionId: "s", root: URL(fileURLWithPath: f.repo), path: "f.txt", base: .head, startCommit: nil,
                 reader: ReviewFileReader(home: f.base.path))
             #expect(!diff.binary && diff.refusal == nil)
@@ -362,7 +362,7 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.gh.path)
             let runner = GitRunner(
                 runner: SystemProcessRunner(timeout: .seconds(30)),
-                tools: GitTools(git: GitFixture.git, gh: f.gh, ghPrograms: GitFixture.ghPrograms))
+                tools: GitTools(git: GitFixture.git, gh: f.gh, ghPrograms: GitFixture.ghPrograms, installs: GitFixture.installs))
             #expect(try await runner.gh(["pr", "view"], in: f.repo).status == 0)
             #expect(rig.ran == nil)
             #expect(try String(contentsOfFile: errors, encoding: .utf8).contains("Operation not permitted"))
@@ -382,11 +382,11 @@ import Testing
             let f = rig.f
             let head = try f.startWork()
             let seen = Interposer { _ in }
-            let git = HardenedGit(runner: seen, git: GitTools.systemGit)
+            let git = HardenedGit(runner: seen, git: GitTools.systemGit, installs: GitFixture.installs)
             #expect(try await git.run(["status", "--porcelain"], in: f.repo).status == 0)
             #expect(try await git.push(commit: head, branch: "t1", to: f.origin, from: f.repo, scratch: rig.scratch).status == 0)
             #expect(try await git.tool(GitHardening.env, ["true"], environment: [], programs: ["/usr/bin/true"], in: f.repo).status == 0)
-            let install = try await GitInstalls.shared.install(of: GitTools.systemGit)
+            let install = try await GitFixture.installs.install(of: GitTools.systemGit)
             #expect(install.binary != GitTools.systemGit && FileManager.default.isExecutableFile(atPath: install.binary.path))
             #expect(seen.calls.count >= 9)
             for call in seen.calls {
@@ -503,7 +503,7 @@ import Testing
             #expect(plain.stdoutText == notFound + "\n", "\(plain.stdoutText) \(plain.stderrText)")
 
             // In each profile the host uses (git's, gh's, a local push's) it is refused before that.
-            let install = try await GitInstalls.shared.install(of: GitFixture.git)
+            let install = try await GitFixture.installs.install(of: GitFixture.git)
             let profiles = [
                 install.profile(also: [opener]),
                 install.profile(also: [opener] + GitTools.ghPrograms),

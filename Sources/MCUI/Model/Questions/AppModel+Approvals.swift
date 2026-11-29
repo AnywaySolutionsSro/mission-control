@@ -82,9 +82,11 @@ extension AppModel {
         formDrafts[id] = change(form)
     }
 
-    /// Whether the agent offered "for this session" on this decision.
+    /// Whether the agent offered "for this session" on this decision, and the user did not
+    /// pick it on a supervisor's review card, which approves once only.
     public func offersSessionScope(_ id: UUID) -> Bool {
-        sanitized[id]?.record.offersSessionScope == true
+        guard selection.onceOnlyDecisionId != id || selection.decisionId != id else { return false }
+        return sanitized[id]?.record.offersSessionScope == true
     }
 
     /// A plan or a form: decided on its own card only, never by a bare key.

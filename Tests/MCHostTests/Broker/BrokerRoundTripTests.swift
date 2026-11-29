@@ -102,7 +102,7 @@ struct RoundTrip {
 
     private func line(_ text: String) -> Data { Data(text.utf8) }
 
-    @Test func aRealBrokerRoundTrips() async throws {
+    @Test(.realProcesses) func aRealBrokerRoundTrips() async throws {
         let h = try RoundTrip()
         defer { h.cleanUp() }
         let first = h.transport(.launch(h.arguments()))
@@ -174,7 +174,7 @@ struct RoundTrip {
         #expect(await none.rest() == [])
     }
 
-    @Test func aSocketThatBreaksIsRepairedWithNothingLostOrDoubled() async throws {
+    @Test(.realProcesses) func aSocketThatBreaksIsRepairedWithNothingLostOrDoubled() async throws {
         let h = try RoundTrip()
         defer { h.cleanUp() }
         let links = Mutex<[BrokerLink]>([])
@@ -205,7 +205,7 @@ struct RoundTrip {
         #expect(await transport.stop(grace: .zero) == exit)
     }
 
-    @Test func anApiKeyNeverReachesAnAgentStartedThroughTheLauncher() async throws {
+    @Test(.realProcesses) func anApiKeyNeverReachesAnAgentStartedThroughTheLauncher() async throws {
         let h = try RoundTrip()
         defer { h.cleanUp() }
         let base = h.arguments("env; read l")

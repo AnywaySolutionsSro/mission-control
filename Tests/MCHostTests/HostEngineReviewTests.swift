@@ -131,7 +131,7 @@ import Testing
 
     @Test func aStartCommitThatCannotBeStoredIsLogged() async throws {
         let logged = Mutex<[String]>([])
-        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } }, git: { EngineHarness.realGit($0) }, review: ChangeReview())
+        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } }, git: { EngineHarness.realGit($0) }, review: ChangeReview(tools: GitFixture.tools()))
         defer { h.cleanup() }
         _ = try Self.repository(h)
         try Data("in the way".utf8).write(to: h.paths.root.appendingPathComponent("review"))

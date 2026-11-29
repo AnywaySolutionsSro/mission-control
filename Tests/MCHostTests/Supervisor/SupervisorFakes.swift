@@ -259,7 +259,7 @@ struct ServiceHarness {
         let logs = logs
         try FileManager.default.createDirectory(at: project.base.appendingPathComponent("home"), withIntermediateDirectories: true)
         service = SupervisorService(
-            store: self.store, keys: keys, budget: budget, projects: { listed }, timeline: timeline, runner: git,
+            store: self.store, keys: keys, budget: budget, projects: { listed }, timeline: timeline, runner: git, git: .fake,
             http: http, clock: { clock.now }, calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } },
             home: project.base.appendingPathComponent("home").path)
     }
@@ -375,10 +375,10 @@ extension JSONValue {
     static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget", "list_suggestions"]
     /// The memory proposals, offered to a project thread.
     static let memoryProposals = ["propose_note", "propose_note_retire"]
-    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
-    /// its own records.
-    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfReads
-        + planTools
+    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files,
+    /// its own records, the decision review proposal and the board.
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads
+        + selfReads.dropLast() + ["propose_decision_review", "list_suggestions"] + planTools
     /// The board's read and the plan proposal.
     static let planTools = ["read_board", "propose_plan"]
 }
