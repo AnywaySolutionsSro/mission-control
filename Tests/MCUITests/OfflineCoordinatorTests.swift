@@ -272,7 +272,7 @@ struct SSHConnectionFactoryTests {
         await connection.start()
         #expect(await eventually { launcher.launches.withLock { $0.count } == 1 })
         await connection.stop()
-        #expect(launcher.launches.withLock { $0[0].suffix(2) } == ["studio", "nc -U '/s/control.sock'"])
+        #expect(launcher.launches.withLock { $0.first?.suffix(2) } == ["studio", "nc -U '/s/control.sock'"])
     }
 }
 

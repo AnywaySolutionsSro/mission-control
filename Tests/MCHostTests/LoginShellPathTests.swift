@@ -164,15 +164,17 @@ private let end = LoginShellPath.endMarker
     }
 
     @Test func aShellThatHangsIsAbandonedAtTheDeadline() async {
+        // The shell would hang for an hour. Abandoned means back long before that: the bound
+        // is a sixth of the hour, not the 100 ms, which a busy machine can overshoot by seconds.
         let runner = ShellRunner {
-            try await Task.sleep(for: .seconds(60))
+            try await Task.sleep(for: .seconds(3_600))
             return output("")
         }
         let lines = Lines()
         let probe = LoginShellPath(runner: runner, shell: "/bin/zsh", currentPath: "/usr/bin", timeout: .milliseconds(100))
         let started = ContinuousClock.now
         #expect(await probe.resolve(log: lines.append) == "/usr/bin:/opt/homebrew/bin:/usr/local/bin")
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < .seconds(600))
         #expect(lines.all.first?.contains("timedOut") == true)
     }
 

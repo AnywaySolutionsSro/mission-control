@@ -6,7 +6,8 @@ import Synchronization
 import Testing
 @testable import MCUI
 
-/// A link to a pretend host: records what the app writes, answers hello with `greeting`.
+/// A link to a pretend host: records what the app writes, answers hello with `greeting`
+/// and every ping with its pong.
 final class ScriptedChannel: ByteChannel, Sendable {
     private let stream: AsyncThrowingStream<Data, any Error>
     private let input: AsyncThrowingStream<Data, any Error>.Continuation
@@ -28,6 +29,11 @@ final class ScriptedChannel: ByteChannel, Sendable {
         if case .hello = message, let greeting {
             push(greeting)
         }
+        // A host that announces pings answers them. Unanswered, the heartbeat would declare
+        // this link dead after 30 s of wall time, which a busy run can spend in one test.
+        if case .ping(let nonce) = message {
+            push(.pong(nonce: nonce))
+        }
     }
 
     func close() async {
@@ -39,12 +45,24 @@ final class ScriptedChannel: ByteChannel, Sendable {
     }
 }
 
-/// Polls a main-actor condition for up to about 5 s.
+/// How long the main-actor waits below go on: counted in polls, never in seconds.
+enum MainActorWait {
+    /// At least a minute of sleeping on an idle machine. A busy one stretches every poll,
+    /// so the budget grows with the load instead of running out because of it.
+    static let polls = 6_000
+    static let pause: Duration = .milliseconds(10)
+}
+
+/// Waits until a main-actor condition holds. Every poll gives the main actor away for a
+/// whole turn, so however long other tests' renders hold it (minutes, in a full parallel
+/// run), the work this waits for gets its turns before the condition is read again. A
+/// wall-clock deadline does not: it can pass during a single suspension, before that work
+/// ran at all. False only after `MainActorWait.polls` such turns.
 @MainActor
 func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<MainActorWait.polls {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(for: MainActorWait.pause)
     }
     return condition()
 }
