@@ -29,15 +29,18 @@ import Testing
     @Test func hostileEntriesCostLinearTime() {
         // Names that pass the length check and fail only at their last byte: the worst case.
         let hostile: (Int) -> String = { String(repeating: "a", count: 127 - String($0).count) + "\($0)!" }
-        func fastest(_ count: Int) -> Duration {
-            let json = formulae(count, name: hostile)
-            return (0..<7).map { _ in
-                ContinuousClock().measure { #expect(BrewCheck.parse(json, brew: Self.brew) == .facts([], skipped: count)) }
-            }.min()!
+        func once(_ json: [String: Any], _ count: Int) -> Duration {
+            ContinuousClock().measure { #expect(BrewCheck.parse(json, brew: Self.brew) == .facts([], skipped: count)) }
         }
-        let single = fastest(1_000)
-        let double = fastest(2_000)
-        #expect(double < single * 3, "1 000 entries took \(single), 2 000 took \(double)")
+        // 500 against 2 000 entries, interleaved and the fastest of five each: linear work takes
+        // about 4 times as long, quadratic about 16. The bound of 8 leaves room for a busy machine.
+        let small = formulae(500, name: hostile), large = formulae(2_000, name: hostile)
+        var single = Duration.seconds(3_600), quadruple = Duration.seconds(3_600)
+        for _ in 0..<5 {
+            single = min(single, once(small, 500))
+            quadruple = min(quadruple, once(large, 2_000))
+        }
+        #expect(quadruple < single * 8, "500 entries took \(single), 2 000 took \(quadruple)")
     }
 
     @Test func npmAndPnpmExitingOneWithNoOutputFail() async {

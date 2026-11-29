@@ -169,7 +169,7 @@ struct TimelineRowView: View {
             }
         case .tools(let id, let calls):
             if let call = calls.first, let question = call.question {
-                QuestionExchangeView(call: call, question: question)
+                QuestionExchangeView(call: call, question: question, agentName: agentName)
             } else {
                 ToolStepsView(
                     calls: calls, isExpanded: expansion.isExpanded(id),

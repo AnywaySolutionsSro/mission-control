@@ -183,6 +183,15 @@ struct ToastView: View {
                     .font(Typography.bodyEmphasis)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(2)
+                if toast.canUndo {
+                    Button(action: model.undoToast) {
+                        Text("Undo").font(Typography.bodyEmphasis)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.accent)
+                    // ⌘Z is decided when pressed, by `UndoKeyMonitor`, never by a shortcut here.
+                    .help("Undo (⌘Z)")
+                }
                 Button(action: model.dismissToast) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                 }
@@ -195,7 +204,10 @@ struct ToastView: View {
             .flatLayer(Capsule(), fill: tone.background, stroke: tone.foreground.opacity(0.35), floating: true)
             .padding(.bottom, Metrics.xxl)
             .transition(Motion.toastTransition)
-            .task(id: toast.id) { await model.autoDismissToast() }
+            .task(id: toast.id) { await model.autoDismissToast(id: toast.id) }
+            .onHover(perform: model.undoToastHovered)
+            // Closing the window sends what the toast held back.
+            .onDisappear { model.flushHeldAction(toastId: toast.id) }
         }
     }
 

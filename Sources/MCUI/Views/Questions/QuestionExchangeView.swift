@@ -1,12 +1,14 @@
 import MCProtocol
 import SwiftUI
 
-/// An `AskUserQuestion` call in the conversation: each question Claude asked and what the
+/// An `AskUserQuestion` call in the conversation: each question the agent asked and what the
 /// user answered ("Skipped" when they skipped, "Waiting for your answer" until then),
 /// never the tool's JSON. Leading, on a panel layer like the agent's replies.
 struct QuestionExchangeView: View {
     let call: ToolCallRow
     let question: QuestionCardModel
+    /// The session's agent, as the conversation names it ("Claude", "Codex").
+    let agentName: String
 
     var body: some View {
         BubbleColumn(fraction: BubbleText.assistantWidthFraction, alignment: .leading) {
@@ -20,7 +22,7 @@ struct QuestionExchangeView: View {
             .flatLayer(BubbleShape.assistant())
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(question, status: call.status)))
+        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(question, status: call.status, agentName: agentName)))
     }
 
     private func sectionView(_ section: QuestionCardModel.Section) -> some View {
@@ -29,7 +31,7 @@ struct QuestionExchangeView: View {
                 Image(systemName: "questionmark.bubble")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.accent)
-                Text(verbatim: Self.caption(section))
+                Text(verbatim: Self.caption(section, agentName: agentName))
                     .font(Typography.small.weight(.semibold))
                     .foregroundStyle(Palette.textTertiary)
             }
@@ -47,8 +49,8 @@ struct QuestionExchangeView: View {
     }
 
     /// "Claude asked · RESTORE", or without a header "Claude asked".
-    static func caption(_ section: QuestionCardModel.Section) -> String {
-        section.header.isEmpty ? "Claude asked" : "Claude asked · " + section.header.uppercased()
+    static func caption(_ section: QuestionCardModel.Section, agentName: String) -> String {
+        section.header.isEmpty ? agentName + " asked" : agentName + " asked · " + section.header.uppercased()
     }
 
     /// "→ the answer", or where the question stands without one.
@@ -61,9 +63,9 @@ struct QuestionExchangeView: View {
         }
     }
 
-    static func accessibilityLabel(_ question: QuestionCardModel, status: ToolCall.Status) -> String {
+    static func accessibilityLabel(_ question: QuestionCardModel, status: ToolCall.Status, agentName: String) -> String {
         question.sections
-            .map { "Claude asked: " + $0.question + ". " + answerLine($0, status: status) }
+            .map { agentName + " asked: " + $0.question + ". " + answerLine($0, status: status) }
             .joined(separator: " ")
     }
 }
