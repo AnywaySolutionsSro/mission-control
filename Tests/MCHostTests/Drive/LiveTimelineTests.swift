@@ -207,22 +207,17 @@ struct LiveTimelineTests {
     // MARK: Fix round 1
 
     @Test func manySmallDeltasCostLinearTime() {
-        /// The fastest of three runs of `count` one-byte deltas into one stream.
-        func fastest(_ count: Int) -> Duration {
-            (0..<3).map { _ in
-                var live = LiveTimeline()
-                return ContinuousClock().measure {
-                    for index in 0..<count {
-                        _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
-                    }
-                }
-            }.min()!
-        }
-        // Linear work doubles with the size; copying the text on every delta quadruples it.
+        // 128 Ki one-byte deltas into one stream. Text grown in place is moved only when its
+        // storage fills, each time to a larger one: about as many bytes as it holds in all.
+        // A copy of the text on every delta would move some 8 billion.
         let count = 128 << 10
-        let single = fastest(count)
-        let double = fastest(2 * count)
-        #expect(double < single * 3)
+        var live = LiveTimeline()
+        for index in 0..<count {
+            _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
+        }
+        #expect(live.rawBytes == count)
+        #expect(live.rawBytesCopied > 0)  // (The storage did fill: moves are seen.)
+        #expect(live.rawBytesCopied <= 4 * count, "\(count) deltas moved \(live.rawBytesCopied) bytes")
     }
 
     @Test func aCutBeforeAWideGraphemeClusterIsStillACut() throws {

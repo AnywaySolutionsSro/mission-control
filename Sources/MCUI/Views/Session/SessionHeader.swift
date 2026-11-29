@@ -1,16 +1,14 @@
 import MCProtocol
 import SwiftUI
 
-/// The open session's header: name, status, agent, permission mode and Git, the Conversation /
-/// Terminal switch (⌘T), the secondary tools behind "…" (Review changes, Ports, Artifacts),
-/// and End session with its inline confirmation. Interrupt sits here
-/// only beside the terminal; in the conversation the Now card carries it.
+/// The open session's header: name, status, agent, permission mode and Git, the secondary
+/// tools behind "…" (Rename, Open in terminal, the panels, Review changes, Ports, Artifacts),
+/// and End session with its inline confirmation. The Now card carries Interrupt.
 struct SessionHeader: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
     /// The session is gone: its conversation is read-only and nothing can be sent to it.
     let isEnded: Bool
-    let pane: SessionPane
     /// The host runs on this Mac (artifacts are revealed, not downloaded).
     var isLocal = true
 
@@ -20,11 +18,6 @@ struct SessionHeader: View {
             identity
             Spacer(minLength: Metrics.md)
             if !isEnded {
-                // While "End this session?" waits, the question has the room.
-                if model.endingSessionId != session.id {
-                    PaneSwitch(selection: pane, onSelect: model.selectSessionPane)
-                        .fixedSize()
-                }
                 actions
             }
         }
@@ -110,14 +103,6 @@ struct SessionHeader: View {
             }
             .buttonStyle(PillStyle(kind: .deny))
         } else {
-            if pane == .terminal {
-                Button(action: model.interruptSelected) {
-                    PillLabel(title: "Interrupt", symbol: "stop.fill", key: nil)
-                }
-                .buttonStyle(PillStyle(kind: .outline))
-                .disabled(!session.canInterrupt)
-                .help("Stop the agent's current task (⌘.); the session stays")
-            }
             RestartAction(lifecycle: model.lifecycle(for: session), onRestart: restart)
             // Review changes, Ports and Artifacts; a new one per session, so its watches follow.
             SessionMoreButton(model: model, session: session, isLocal: isLocal)
@@ -178,66 +163,5 @@ struct EndedChip: View {
             .padding(.vertical, Metrics.xxs)
             .background(ChipTone.neutral.background, in: Capsule())
             .fixedSize()
-    }
-}
-
-/// The flat two-segment switch: Conversation / Terminal (⌘T).
-struct PaneSwitch: View {
-    let selection: SessionPane
-    let onSelect: (SessionPane) -> Void
-
-    var body: some View {
-        HStack(spacing: Metrics.xxs) {
-            ForEach(SessionPane.allCases, id: \.self) { pane in
-                PaneSegment(pane: pane, isSelected: pane == selection, onSelect: onSelect)
-            }
-        }
-        .padding(Metrics.xxs + 1)
-        .flatLayer(Capsule(), fill: Layers.rail)
-        .help("Conversation or terminal (⌘T)")
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: "View"))
-    }
-}
-
-struct PaneSegment: View {
-    let pane: SessionPane
-    let isSelected: Bool
-    let onSelect: (SessionPane) -> Void
-
-    var body: some View {
-        Button(action: select) {
-            HStack(spacing: Metrics.xs + 2) {
-                Image(systemName: Self.symbol(for: pane)).font(.system(size: 11, weight: .semibold))
-                Text(verbatim: Self.title(for: pane))
-            }
-            .font(Typography.secondary.weight(.medium))
-            .foregroundStyle(isSelected ? Palette.textPrimary : Palette.textSecondary)
-            .padding(.horizontal, Metrics.md)
-            .frame(height: Metrics.controlHeight - 4)
-            .background(isSelected ? Palette.neutralSoft : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(isSelected ? Palette.stroke : .clear, lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    func select() {
-        onSelect(pane)
-    }
-
-    static func title(for pane: SessionPane) -> String {
-        switch pane {
-        case .conversation: "Conversation"
-        case .terminal: "Terminal"
-        }
-    }
-
-    static func symbol(for pane: SessionPane) -> String {
-        switch pane {
-        case .conversation: "bubble.left.and.bubble.right"
-        case .terminal: "terminal"
-        }
     }
 }

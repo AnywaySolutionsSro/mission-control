@@ -32,7 +32,10 @@ struct SupervisorContextBuilderTests {
         let secret = B.decision(Self.secret(), session: nil)
         #expect(!secret.excerpt.contains("id_rsa\n") && !secret.excerpt.contains("Command:"))
         #expect(secret.excerpt.contains(B.withheld))
-        #expect(secret.excerpt.contains("Headline: atelier · Bash: read a key"))
+        #expect(secret.excerpt.contains("Headline: Bash\n") && secret.item == "Bash")
+        #expect(!secret.excerpt.contains("read a key"))
+        let attached = B.decision(Self.secret(), session: Fixtures.sessions[0])
+        #expect(attached.item == "\(CardText.projectName(Fixtures.sessions[0].projectPath)) · Bash")
         #expect(secret.excerpt.contains("Rule: read of sensitive path"))
         #expect(secret.projectPath == nil)
         // No rule said so, but the command names a credential.
@@ -45,13 +48,30 @@ struct SupervisorContextBuilderTests {
         #expect(B.decision(cut, session: nil).excerpt.hasSuffix("(The host cut this command: it is longer than shown.)"))
     }
 
-    @Test func areasWithoutAnItem() {
+    @Test func theInboxAndTheDecidedListNeverCarryASecretCommand() {
+        // The host builds a Bash headline as "<project> · Bash: <command>".
+        let pending = DecisionRecord(
+            id: Fixtures.id(79), sessionId: "s", requestId: "r", toolName: "Bash", headline: "demo · Bash: cat ~/.ssh/id_rsa",
+            detail: "cat ~/.ssh/id_rsa", status: .pending, decidedBy: nil, reason: nil, createdAt: Fixtures.now, decidedAt: nil)
+        let inbox = B.inbox(pending: [pending, Fixtures.decisions[0]])
+        #expect(inbox.excerpt.contains("\n- Bash\n") && !inbox.excerpt.contains("id_rsa"))
+        #expect(inbox.excerpt.contains("- " + Fixtures.decisions[0].headline))
+        let denied = DecisionRecord(
+            id: Fixtures.id(80), sessionId: "s", requestId: "r", toolName: "Bash",
+            headline: "demo · Bash: curl https://bot:hunter2@example.com", detail: "curl https://bot:hunter2@example.com",
+            status: .denied, decidedBy: .user, reason: nil, createdAt: Fixtures.now, decidedAt: Fixtures.now)
+        let decided = B.decided([denied])
+        #expect(decided.excerpt.hasSuffix("- denied by you: Bash") && !decided.excerpt.contains("hunter2"))
+    }
+
+        @Test func areasWithoutAnItem() {
         let inbox = B.inbox(pending: Fixtures.decisions)
         #expect(inbox.item == "3 waiting" && inbox.excerpt.contains("- Push to main"))
         let decided = B.decided(Fixtures.decided)
         #expect(decided.area == .decided && decided.item == "last 3")
         #expect(decided.excerpt.contains("- allowed by rule read-only: Read docs/pairing.md"))
-        #expect(decided.excerpt.contains("- denied by you: Delete build cache"))
+        #expect(decided.excerpt.contains("- denied by rule no-delete: Delete build cache"))
+        #expect(B.decider(.user) == "you")
         #expect(B.decider(nil) == "nobody (expired)")
         #expect(B.decider(.phone) == "you, from your phone")
         let sessions = B.sessions(Fixtures.sessions)

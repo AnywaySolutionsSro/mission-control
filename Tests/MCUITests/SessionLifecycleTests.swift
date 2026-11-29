@@ -168,7 +168,7 @@ struct SessionLifecycleTests {
     @Test func theHeaderAndMenuRestartTheSession() throws {
         let model = openClaude(AgentFixtures.lifecycle("s-e5d2", restart: true))
         let session = try row(model, "s-e5d2")
-        SessionHeader(model: model, session: session, isEnded: false, pane: .conversation).restart()
+        SessionHeader(model: model, session: session, isEnded: false).restart()
         #expect(sent.all.last == .restartSession(sessionId: "s-e5d2"))
         let other = openClaude(AgentFixtures.lifecycle("s-e5d2", restart: true))
         other.toggleComposerMenu(.agent)
@@ -184,6 +184,8 @@ struct SessionLifecycleTests {
         let session = try row(model, "s-e5d2")
         model.apply(.event(seq: 9, .sessionRemoved(id: "s-e5d2")))
         #expect(model.lifecycles.isEmpty)
+        // It resumes in its own mode, not the one New session used last.
+        model.newSessionPermissionMode = .bypass
         SessionView(model: model, session: session, host: nil).resume()
         #expect(sent.all.last == .resumeConversation(
             projectPath: "/Users/me/code/search-svc", agent: .claude, conversationId: "s-e5d2", permissionMode: .rules))

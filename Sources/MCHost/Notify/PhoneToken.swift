@@ -31,9 +31,12 @@ public struct PhoneToken: Equatable, Sendable {
         self.command = command
     }
 
-    /// SHA-256 of the exact bytes of `detail`, base64url (43 characters).
-    public static func commandHash(of detail: String) -> String {
-        Base64URL.encode(Data(SHA256.hash(data: Data(detail.utf8))))
+    /// SHA-256 of the exact bytes of `detail`, base64url (43 characters). Notes, when there
+    /// are any, are hashed with it, each after a NUL (a byte no detail or note is shown
+    /// with), so a detail with notes never hashes like a detail without.
+    public static func commandHash(of detail: String, notes: [String] = []) -> String {
+        let whole = notes.reduce(detail) { $0 + "\u{0}" + $1 }
+        return Base64URL.encode(Data(SHA256.hash(data: Data(whole.utf8))))
     }
 
     /// A fresh 16 byte nonce from the system's secure generator.

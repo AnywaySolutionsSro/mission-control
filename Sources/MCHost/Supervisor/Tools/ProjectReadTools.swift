@@ -10,6 +10,11 @@ enum ProjectReadTools {
     static let maxListedLogos = 12
     static let missingArguments = ToolRefusal("unknown tool or missing arguments")
 
+    static let group = SupervisorToolGroup(
+        name: "project", tools: all,
+        guidance: "Paths are relative to the project root. Files that look like secrets, and git's own data, are "
+            + "refused by name: say so instead of guessing what they hold.")
+
     static let all: [SupervisorTool] = [
         tool(
             SupervisorTools.readFile, "Read lines of a text file in the project. Paths are relative to the project root.",
@@ -37,7 +42,7 @@ enum ProjectReadTools {
         },
         tool(
             gitStatus, "The project's git state: branch, head, upstream, changed files and recent commits.",
-            SupervisorTool.schema(), kinds: [.chat]
+            SupervisorTool.schema(), kinds: [.chat], cost: .external
         ) { _, _, context in
             guard let info = await context.app.git(context.projectPath) else {
                 return .failure(ToolRefusal("git state is not available"))
@@ -58,10 +63,10 @@ enum ProjectReadTools {
     /// A tool that needs the run's project; without one it refuses (and is never offered).
     private static func tool(
         _ name: String, _ description: String, _ schema: JSONValue, kinds: Set<SupervisorRunKind> = Set(SupervisorRunKind.allCases),
-        _ run: @escaping @Sendable (JSONValue, ProjectFiles, ToolContext) async -> Result<String, ToolRefusal>
+        cost: SupervisorTool.Cost = .none, _ run: @escaping @Sendable (JSONValue, ProjectFiles, ToolContext) async -> Result<String, ToolRefusal>
     ) -> SupervisorTool {
         SupervisorTool(
-            name: name, description: description, inputSchema: schema, kinds: kinds, needsProject: true,
+            name: name, description: description, inputSchema: schema, kinds: kinds, needsProject: true, cost: cost,
             handler: .read { input, context in
                 guard let files = context.files else {
                     return .failure(ToolRefusal("refused: no project is attached, so nothing can be read"))

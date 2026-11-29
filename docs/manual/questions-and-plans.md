@@ -6,7 +6,7 @@
 
 Claude Code sometimes stops to ask you something, with a few options to pick from. Octopod shows that as a **question card**: in the Inbox, on Home under **Needs you**, in the menu bar (**Answer**) and inline in the conversation.
 
-The card is headed **Claude asks · 40s** (how long it has waited), then each question:
+The card is headed with the session's agent and how long it has waited, for example **Claude asks · 40s** or **Codex asks · 40s**, then each question:
 
 - an optional header chip, then the question;
 - up to four options, each with an optional description; the one Claude suggests is tagged **Recommended**;
@@ -25,7 +25,7 @@ Typing in **Other…** replaces the pick of a single-choice question.
 
 Questions are answered live only. While the link is down the card shows **offline · answer when connected**, and nothing is queued.
 
-In the conversation the question stays as an exchange: **Claude asked**, the question and your answer, or **Skipped** or **No answer**.
+In the conversation the question stays as an exchange: **Claude asked** (or the session's other agent), the question and your answer, or **Skipped** or **No answer**.
 
 ## Plans
 
@@ -42,5 +42,7 @@ The Now card also has **Interrupt**, which stops the agent's current turn (⌘.)
 ![The Now card with a plan](../../Tests/MCUITests/__Snapshots__/NowCardTests/planMidway.midway-light.png)
 
 ### Plan mode
+
+A session can start in **Plan** mode: pick **Plan** (`3`) in New session, or in the start picker of a supervisor proposal. The agent plans first and asks before it changes anything. Shift-Tab in the composer moves a running session in and out of it.
 
 Octopod has no separate card for approving a plan. When Claude asks to leave plan mode and start work, the request arrives as an ordinary [approval card](approvals.md), and its detail shows the request as plain text. Approve lets Claude go ahead; Reply sends it your changes.

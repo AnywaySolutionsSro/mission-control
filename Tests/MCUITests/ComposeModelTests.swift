@@ -274,6 +274,15 @@ struct ComposeModelTests {
         #expect(model.composerDraft == "something new\nnever mind")
     }
 
+    @Test func aTakenBackMessageFillsAnEmptyComposerAsItWas() throws {
+        let model = makeModel()
+        let id = try send("never mind", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .queued))
+        model.cancelSent(id, sessionId: Self.working)
+        model.apply(.inputState(sessionId: Self.working, clientId: id, state: .dropped))
+        #expect(model.composerDraft == "never mind")
+    }
+
     @Test func aTakeBackTheAgentBeatKeepsTheChipAsDelivered() throws {
         let model = makeModel()
         let id = try send("never mind", on: model)

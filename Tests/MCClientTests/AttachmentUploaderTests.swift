@@ -62,7 +62,9 @@ final class FakeUploadHost: Sendable {
 
 @Suite struct AttachmentUploaderTests {
     func uploader(_ host: FakeUploadHost, timeout: Duration = .seconds(10)) -> AttachmentUploader {
-        let uploader = AttachmentUploader(timing: .init(replyTimeout: timeout, storeTimeout: timeout), send: host.send)
+        // A clock that stands still: every chunk counts as fast, so sizes double predictably.
+        let start = ContinuousClock.now
+        let uploader = AttachmentUploader(timing: .init(replyTimeout: timeout, storeTimeout: timeout, now: { start }), send: host.send)
         host.attach(uploader)
         return uploader
     }
@@ -76,24 +78,50 @@ final class FakeUploadHost: Sendable {
         }
         #expect(stored.path == "/host/shot.png")
         let sent = host.sent
-        #expect(sent.count == 5)
+        // 16, 32, 64, 128, 256 and 512 KiB, then the rest: chunks grow while the link is fast.
+        #expect(sent.count == 9)
         guard case .beginAttachment(let id, "s-1", "shot.png", let size, let hash) = sent[0] else {
             Issue.record("expected the begin first")
             return
         }
         #expect(size == Int64(data.count))
         #expect(hash == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
-        for (offset, message) in sent[1...3].enumerated() {
+        var sizes: [Int] = []
+        var joined = Data()
+        for (offset, message) in sent[1...7].enumerated() {
             guard case .attachmentChunk(id, let index, let chunk) = message else {
                 Issue.record("expected chunk \(offset)")
                 continue
             }
             #expect(index == offset)
-            #expect(chunk.count <= AttachmentLimits.chunkBytes)
+            sizes.append(chunk.count)
+            joined.append(chunk)
             #expect(try LineCodec.encode(message).count < LineCodec.maxLineBytes)
         }
-        #expect(sent[4] == .endAttachment(uploadId: id))
+        #expect(sizes == [16, 32, 64, 128, 256, 512].map { $0 * 1024 } + [data.count - 1_008 * 1024])
+        #expect(joined == data)
+        #expect(sent[8] == .endAttachment(uploadId: id))
         #expect(shares.withLock { $0 }.last == 1)
+    }
+
+    /// With the default timing chunks are timed on the real clock: whatever sizes that
+    /// gives, every byte arrives in order and no chunk exceeds the protocol's limit.
+    @Test func onTheRealClockEveryByteStillArrivesInOrder() async throws {
+        let host = FakeUploadHost.accepting()
+        let uploader = AttachmentUploader(send: host.send)
+        host.attach(uploader)
+        let data = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        _ = try await uploader.upload(data, name: "shot.png", sessionId: "s-1")
+        var joined = Data()
+        var indices: [Int] = []
+        for message in host.sent {
+            guard case .attachmentChunk(_, let index, let chunk) = message else { continue }
+            indices.append(index)
+            joined.append(chunk)
+            #expect(chunk.count <= AttachmentLimits.chunkBytes)
+        }
+        #expect(joined == data)
+        #expect(indices == Array(0..<indices.count))
     }
 
     @Test func refusalsAndOddRepliesThrow() async throws {

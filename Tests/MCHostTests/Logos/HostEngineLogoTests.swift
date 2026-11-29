@@ -24,7 +24,7 @@ import Testing
         try write(LogoFixtures.svg(), "favicon.svg", in: h)
         let path = h.projectPath
         #expect(await h.engine.handle(.listProjects) == [.projects([ProjectInfo(name: "demo", path: path)])])
-        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo")])
+        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo: \(path)")])
 
         // Find: candidates only, nothing is set.
         guard case .projectLogoCandidates(path, let items)? = await h.engine.handle(.findProjectLogos(projectPath: path)).first
@@ -55,7 +55,7 @@ import Testing
 
         // Neither source: cleared.
         #expect(await h.engine.handle(.setProjectLogo(projectPath: path)) == [.projects([ProjectInfo(name: "demo", path: path)])])
-        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo")])
+        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo: \(path)")])
     }
 
     @Test func whatIsNotASafeImageInsideAKnownProjectIsRefused() async throws {
@@ -82,7 +82,7 @@ import Testing
             == [.error("logo: not a PNG, JPEG, ICNS or SVG image")])
         #expect(await h.engine.handle(.setProjectLogo(projectPath: path, image: LogoFixtures.oversized()))
             == [.error("logo: the image is too large (1 MB at most)")])
-        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo")])
+        #expect(await h.engine.handle(.fetchProjectLogo(projectPath: path)) == [.error("the project has no logo: \(path)")])
 
         // Only projects the scan lists.
         let stranger = h.base.path
@@ -140,12 +140,14 @@ import Testing
         #expect(await gone.git(h.projectPath) == nil)
         #expect(await gone.artifacts(session.id) == nil)
         #expect(await gone.sessionTimeline(session.id).isEmpty)
+        #expect(await gone.sessionDirectory(session.id) == nil)
         // The default reads nothing either.
         let none = SupervisorAppAccess()
         #expect(await none.usage() == nil)
         #expect(await none.git(h.projectPath) == nil)
         #expect(await none.artifacts(session.id) == nil)
         #expect(await none.sessionTimeline(session.id).isEmpty)
+        #expect(await none.sessionDirectory(session.id) == nil)
     }
 
     @Test func withoutATimelineServiceASessionHasNoMessages() async throws {

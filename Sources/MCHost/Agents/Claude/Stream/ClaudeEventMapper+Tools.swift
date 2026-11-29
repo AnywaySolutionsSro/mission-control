@@ -79,10 +79,12 @@ extension ClaudeEventMapper {
     /// A streamed piece of assistant text. Only `text_delta` is text: a tool's input (a plan
     /// among them) streams as `input_json_delta` and is never shown as the assistant's words.
     /// The piece is bounded and otherwise passed on as sent (see the type's note). A delta
-    /// that names no message belongs to the main thread's last `message_start`.
+    /// that names no message belongs to the main thread's message that is streaming now: the
+    /// one its last `message_start` named, until its `message_stop`. With none, it is dropped.
     mutating func streamed(_ event: ClaudeStreamEvent) -> [AgentEvent] {
         guard event.parentToolUseId == nil else { return [] }
-        if event.type == "message_start" { streamingMessage = event.messageId ?? streamingMessage }
+        if event.type == "message_start" { streamingMessage = event.messageId }
+        if event.type == "message_stop" { streamingMessage = nil }
         guard event.type == "content_block_delta", case .text(let raw)? = event.delta, !raw.isEmpty,
               let key = event.messageId ?? streamingMessage, let index = event.index
         else { return [] }

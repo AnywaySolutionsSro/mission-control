@@ -41,8 +41,8 @@ enum ReviewFixtures {
     ]
 
     static func diff(_ path: String = files[0].path, base: ReviewBase = .head, hunks: [DiffHunk] = hunks,
-                     binary: Bool = false, tooLarge: Bool = false, refusal: String? = nil) -> FileDiff {
-        FileDiff(sessionId: session, path: path, base: base, hunks: hunks, binary: binary, tooLarge: tooLarge, refusal: refusal)
+                     binary: Bool = false, tooLarge: Bool = false, refusal: String? = nil, note: String? = nil) -> FileDiff {
+        FileDiff(sessionId: session, path: path, base: base, hunks: hunks, binary: binary, tooLarge: tooLarge, refusal: refusal, note: note)
     }
 
     static func chunk(_ path: String, start: Int = 1, lines: [String], total: Int? = nil, size: Int = 100, refusal: String? = nil) -> FileChunk {

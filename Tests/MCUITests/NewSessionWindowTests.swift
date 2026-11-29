@@ -84,29 +84,38 @@ struct NewSessionWindowTests {
         let prompt = try #require(find(PromptTextView.self, in: window.contentView))
         #expect(await firstResponder(of: window, becomes: keys))
 
-        // ↓ moves the highlight; Return goes to permissions, then to the prompt (last).
+        // ↓ moves the highlight; Return goes to permissions, a pick to the optional Name.
         window.sendEvent(try key(Self.down, code: 125, in: window))
         #expect(model.newSessionProjectPath == "/Users/me/code/billing-api")
         window.sendEvent(try key(Self.enter, code: 36, in: window))
         #expect(model.newSessionStep == .permissions)
         try await settle()
         #expect(await firstResponder(of: window, becomes: keys))
-        window.sendEvent(try key("3", code: 20, in: window))
+        window.sendEvent(try key("4", code: 21, in: window))
         #expect(model.newSessionPermissionMode == .bypass)
-        #expect(model.newSessionStep == .prompt)
-        try await settle()
-        #expect(await firstResponder(of: window, becomes: prompt))
-
-        // Shift-Tab in the prompt goes back to the optional Name, and the keyboard with it:
-        // typed letters are the name's.
-        window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .name)
+
+        // The keyboard goes with it: typed letters are the name's.
         try await settle()
         let name = try #require(await appears(NSTextField.self, in: window))
         #expect(await editing(name))
         window.sendEvent(try key("x", code: 7, in: window))
         #expect(model.newSessionName == "x")
         #expect(model.isTextInputFocused)
+
+        // Return in the Name step moves on to the prompt (last), and the keyboard with it.
+        window.sendEvent(try key(Self.enter, code: 36, in: window))
+        #expect(model.newSessionStep == .prompt)
+        #expect(model.isComposingSession)
+        try await settle()
+        #expect(await firstResponder(of: window, becomes: prompt))
+
+        // Shift-Tab in the prompt goes back to the Name, and the keyboard with it.
+        window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
+        #expect(model.newSessionStep == .name)
+        try await settle()
+        let nameAgain = try #require(await appears(NSTextField.self, in: window))
+        #expect(await editing(nameAgain))
 
         // Shift-Tab again goes back to permissions, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
@@ -128,7 +137,7 @@ struct NewSessionWindowTests {
     @Test func closingThePanelOverALiveTerminalGivesItTheKeyboardBack() async throws {
         let model = makeModel()
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
-        model.sessionPane = .terminal
+        model.handToTerminal()
         model.beginNewSession()
         let window = makeWindow()
         let holder = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))

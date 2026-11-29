@@ -151,12 +151,10 @@ import Testing
         let row = try #require(model.selectedSession)
         model.apply(.gitInfo(GitFixtures.info(.session(id: row.id))))
         model.apply(.changes(ReviewFixtures.list()))
-        for pane in SessionPane.allCases {
-            let header = SessionHeader(model: model, session: row, isEnded: false, pane: pane, isLocal: false)
-            assertAppearances(
-                of: Canvas(alignment: .top) { header.frame(width: SessionView.columnWidth) },
-                size: CGSize(width: 960, height: 110), named: "session-header-\(pane.rawValue)")
-        }
+        let header = SessionHeader(model: model, session: row, isEnded: false, isLocal: false)
+        assertAppearances(
+            of: Canvas(alignment: .top) { header.frame(width: SessionView.columnWidth) },
+            size: CGSize(width: 960, height: 110), named: "session-header")
     }
 
     @Test func theComposerSaysWhenTheHostIsUnreachableForGood() throws {

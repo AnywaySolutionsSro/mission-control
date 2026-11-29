@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The main window's content for the shell's phase.
@@ -105,7 +106,7 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("4")
         }
         CommandMenu("Session") {
-            Button("Conversation or Terminal", action: actions.toggleTerminal)
+            Button("Open in Terminal or Return", action: actions.toggleTerminal)
                 .keyboardShortcut("t")
             Button("Message Session", action: actions.focusComposer)
                 .keyboardShortcut("l")
@@ -159,7 +160,21 @@ struct CommandActions {
     func showInbox() { perform(.showArea(.inbox)) }
     func showSessions() { perform(.showArea(.sessions)) }
     func showDecided() { perform(.showArea(.decided)) }
-    func toggleTerminal() { perform(.toggleTerminal) }
+    /// ⌘T from the menu. A held key repeats a menu's key equivalent; only the first press
+    /// opens or returns.
+    func toggleTerminal() { toggleTerminal(after: NSApplication.shared.currentEvent) }
+
+    func toggleTerminal(after event: NSEvent?) {
+        guard !Self.isKeyRepeat(event) else { return }
+        perform(.toggleTerminal)
+    }
+
+    /// A held key's repeat. `isARepeat` is only defined for key events (a menu click is not one).
+    static func isKeyRepeat(_ event: NSEvent?) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        return event.isARepeat
+    }
+
     func focusComposer() { perform(.focusComposer) }
     func interrupt() { perform(.interrupt) }
     func renameSession() { perform(.renameSession) }

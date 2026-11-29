@@ -57,7 +57,7 @@ import Testing
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(first.isClosed)
         #expect(try second.sent == [.hello(cursor: 6)])
-        #expect(sleeper.recorded == [.seconds(1)])
+        #expect(sleeper.recorded == [.milliseconds(250)])
         await connection.stop()
     }
 
@@ -136,7 +136,54 @@ import Testing
         ])
         first.drop()
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
-        #expect(sleeper.recorded == [.seconds(1), .seconds(2), .seconds(4), .seconds(1)])
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1), .milliseconds(250)])
+        await connection.stop()
+    }
+
+    /// Review round 2, N2: a link the host ended with an error is a failed attempt. If it
+    /// counted as a success the client would reconnect a quarter second later, for ever.
+    @Test func aLinkTheHostEndedWithAnErrorKeepsTheBackoffGrowing() async throws {
+        let sleeper = SleepRecorder()
+        let refused = (0..<3).map { _ in FakeChannel() }
+        let fine = FakeChannel()
+        let connection = connection(ChannelScript(refused.map { .channel($0) } + [.channel(fine)]), sleeper: sleeper)
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        for (attempt, channel) in refused.enumerated() {
+            #expect(await states.next() == .connected)
+            try channel.serve(.error("too many requests"))
+            channel.drop()
+            #expect(await states.next() == .reconnecting(attempt: attempt + 1))
+        }
+        #expect(await states.next() == .connected)
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1)])
+        // A link that ends after anything else starts the backoff over.
+        try fine.serve(.error("only a reply"))
+        try fine.serve(.projects([]))
+        fine.drop()
+        #expect(await states.next() == .reconnecting(attempt: 1))
+        await connection.stop()
+    }
+
+    /// Review round 3, M4: a pong after an error shows the host did not end the link with
+    /// that error. The drop that follows is an ordinary one and the backoff starts over.
+    @Test func aPongAfterAnErrorMeansTheHostDidNotEndTheLink() async throws {
+        let sleeper = SleepRecorder()
+        let channels = (0..<3).map { _ in FakeChannel() }
+        let connection = connection(ChannelScript(channels.map { .channel($0) }), sleeper: sleeper)
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        for channel in channels.prefix(2) {
+            #expect(await states.next() == .connected)
+            try channel.serve(.error("only a reply"))
+            try channel.serve(.pong(nonce: 7))
+            channel.drop()
+            #expect(await states.next() == .reconnecting(attempt: 1))
+        }
+        #expect(await states.next() == .connected)
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(250)])
         await connection.stop()
     }
 
@@ -152,7 +199,7 @@ import Testing
         ])
         // Each backoff sleep starts just after its state is announced.
         await waitUntil { sleeper.recorded.count == 3 }
-        #expect(sleeper.recorded == [.seconds(1), .seconds(2), .seconds(4)])
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1)])
         await connection.stop()
     }
 
@@ -170,7 +217,8 @@ import Testing
         try channel.serve(.projects([]))
         #expect(await states.next() == .connected)
         try await connection.send(.listProjects)
-        #expect(try channel.sent == [.hello(cursor: nil), .listProjects])
+        // Sent means queued: the writer task delivers it.
+        try await waitUntil { try channel.sent == [.hello(cursor: nil), .listProjects] }
 
         await connection.stop()
         await #expect(throws: ConnectionError.notConnected) { try await connection.send(.listProjects) }
@@ -368,9 +416,9 @@ import Testing
         var states = connection.states.makeAsyncIterator()
         let start = ContinuousClock.now
         await connection.start()
-        // The second attempt comes only after the default first delay of one second.
+        // The second attempt comes only after the default first delay of a quarter second.
         #expect(await states.next(3) == [.connecting, .reconnecting(attempt: 1), .reconnecting(attempt: 2)])
-        #expect(ContinuousClock.now - start >= .seconds(1))
+        #expect(ContinuousClock.now - start >= .milliseconds(250))
         await connection.stop()
     }
 }

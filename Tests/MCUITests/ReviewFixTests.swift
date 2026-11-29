@@ -108,7 +108,7 @@ struct ReviewFixTests {
         model.apply(.event(seq: 2, .sessionUpdated(raw)))
         model.show(.sessions)
         model.select(session: "s-z")
-        model.sessionPane = .terminal
+        model.handToTerminal()
         let detail = SessionView(model: model, session: SessionRowModel(raw), host: HostAddress("studio"))
             .environment(\.terminalLauncher, recorder.launcher)
             .environment(\.terminalSystem, .fake())
@@ -319,8 +319,8 @@ struct ReviewFixTests {
 
     @Test func aRepeatedResolutionReplacesTheDecidedRow() {
         let model = makeModel()
-        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed))))
-        model.apply(.event(seq: 3, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .expired))))
+        model.apply(.event(seq: 2, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .allowed, by: .rule("r")))))
+        model.apply(.event(seq: 3, .decisionResolved(Fixtures.resolved(Fixtures.decisions[0], .expired, by: .rule("r")))))
         #expect(model.decided.count == 1)
         #expect(model.decidedRows.map(\.status) == [.expired])
     }

@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// A question Claude asks (`AskUserQuestion`), wherever decisions show: "Claude asks · 40s",
+/// A question the agent asks (`AskUserQuestion`), wherever decisions show: "Claude asks · 40s",
 /// then each question with its header chip and its options as flat buttons, an "Other…"
 /// field, and Submit / Skip. One single-choice question is answered by a click; otherwise
 /// Submit sends every answer at once. `1`–`4` pick in the active section, Escape skips.
@@ -38,15 +38,20 @@ struct QuestionCardView: View {
         .contentShape(shape)
         .onTapGesture(perform: select)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: question)))
+        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: question, agent: agent)))
     }
 
-    static func accessibilityLabel(for question: QuestionCardModel) -> String {
-        "Claude asks: " + question.title
+    /// The session's agent, named in the header ("Codex asks · 40s").
+    private var agent: AgentKind {
+        model.agent(ofSession: card.sessionId)
     }
 
-    static func waitingText(since: Date, now: Date) -> String {
-        "Claude asks · " + Age.format(from: since, to: now)
+    static func accessibilityLabel(for question: QuestionCardModel, agent: AgentKind) -> String {
+        AgentBadge.subject(for: agent) + " asks: " + question.title
+    }
+
+    static func waitingText(since: Date, now: Date, agent: AgentKind) -> String {
+        AgentBadge.subject(for: agent) + " asks · " + Age.format(from: since, to: now)
     }
 
     private var header: some View {
@@ -54,7 +59,7 @@ struct QuestionCardView: View {
             Image(systemName: "questionmark.bubble")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.accent)
-            Text(verbatim: Self.waitingText(since: card.createdAt, now: model.now))
+            Text(verbatim: Self.waitingText(since: card.createdAt, now: model.now, agent: agent))
                 .font(Typography.small.weight(.semibold))
                 .foregroundStyle(Palette.textSecondary)
             if showsSource {
@@ -141,7 +146,7 @@ struct QuestionSectionView: View {
                     multiSelect: section.multiSelect, isPicked: draft.picks[draftIndex: index]?.contains(option) == true,
                     showsKey: showsKeys)
             }
-            QuestionOtherField(model: model, cardId: cardId, section: index)
+            QuestionOtherField(model: model, cardId: cardId, section: index, secret: section.secret)
         }
     }
 }
@@ -220,18 +225,22 @@ struct QuestionOptionButton: View {
 
 /// "Other…": the user's own answer. Joins `isTextInputFocused` while it has the keyboard,
 /// so number keys and shortcuts type into it; Return submits when the card can be sent.
+/// A secret's answer is typed into a secure field: never drawn, never copied out.
 struct QuestionOtherField: View {
     @Bindable var model: AppModel
     let cardId: UUID
     let section: Int
+    var secret = false
     @FocusState private var focused: Bool
+
+    static let secretPlaceholder = "Secret answer…"
 
     var text: Binding<String> {
         Binding(get: read, set: write)
     }
 
     var body: some View {
-        TextField("Other…", text: text)
+        field
             .textFieldStyle(.plain)
             .font(Typography.body)
             .focused($focused)
@@ -246,6 +255,14 @@ struct QuestionOtherField: View {
                     .strokeBorder(Palette.stroke, lineWidth: 1)
             )
             .disabled(!model.canAnswer)
+    }
+
+    @ViewBuilder private var field: some View {
+        if secret {
+            SecureField(Self.secretPlaceholder, text: text)
+        } else {
+            TextField("Other…", text: text)
+        }
     }
 
     func read() -> String {

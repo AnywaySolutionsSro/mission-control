@@ -22,17 +22,23 @@ public struct DecisionCardModel: Identifiable, Equatable, Sendable {
     public let hostTruncated: Bool
     /// True for shell commands, which get a `$` prompt in the well.
     public let showsPrompt: Bool
+    /// What the request asks beyond its detail, drawn as chips under the well.
+    public let notes: [String]
     public let projectName: String
     public let sessionName: String
     public let createdAt: Date
     /// Claude's `AskUserQuestion`: drawn as a question card, answered, never approved.
     public var question: QuestionCardModel?
+    /// A plan or a form: approved on its own card only, where it is shown in full.
+    public let decidedOnItsCard: Bool
     let searchKey: String
 
     /// One-click approval outside the inbox is only offered when the whole command
-    /// fits in the menu bar and nothing in it was hidden.
+    /// fits in the menu bar and nothing in it was hidden, and never for a plan or a form.
     public var canApproveInline: Bool {
-        !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated && !fullDetail.truncated
+        // The menu bar has no room for notes, and nothing is approved that is not shown.
+        !decidedOnItsCard && !inlineDetail.truncated && !inlineDetail.hadHiddenCharacters && !hostTruncated
+            && !fullDetail.truncated && notes.isEmpty
     }
 }
 
@@ -46,9 +52,19 @@ struct SanitizedDecision: Equatable {
     let inlineDetail: RevealedText
     let fullDetail: RevealedText
     let question: QuestionCardModel?
+    /// The record's notes when every one of them can be shown as sent; else none, and the
+    /// card is then never approved.
+    let notes: [String]
+    let notesShown: Bool
+
+    static let maxNotes = 8
+    static let maxNoteLength = 64
 
     init(_ record: DecisionRecord) {
         self.record = record
+        let shown = record.notes.prefix(Self.maxNotes).map { CardText.plain($0, maxLength: Self.maxNoteLength) }
+        notesShown = shown == record.notes && !shown.contains("")
+        notes = notesShown ? shown : []
         question = record.question.map(QuestionCardModel.init)
         let tool = CardText.plain(record.toolName, maxLength: AppModel.Limits.tool)
         headline = CardText.plain(record.headline, maxLength: AppModel.Limits.headline)
@@ -69,7 +85,7 @@ struct SanitizedDecision: Equatable {
     /// Never approvable here: the host cut the detail, or even the full view is cut. A
     /// question is answered, never approved.
     var unapprovable: Bool {
-        record.detailTruncated || fullDetail.truncated || record.toolName == QuestionLimits.toolName
+        record.detailTruncated || fullDetail.truncated || record.toolName == QuestionLimits.toolName || !notesShown
     }
 }
 
@@ -180,7 +196,7 @@ public struct SessionGroup: Identifiable, Equatable, Sendable {
     public let sessions: [SessionRowModel]
 }
 
-/// One entry of the "Decided for you" feed.
+/// One entry of the "Decided for you" feed: a decision a rule or the host made, never the user.
 public struct DecidedRowModel: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let headline: String
@@ -197,6 +213,14 @@ public struct DecidedRowModel: Identifiable, Equatable, Sendable {
         status = record.status
         decidedBy = Self.label(record.decidedBy)
         decidedAt = record.decidedAt ?? record.createdAt
+    }
+
+    /// Decided without the user: by a rule, or by the host (a request that expired).
+    static func isAutomatic(_ decidedBy: DecidedBy?) -> Bool {
+        switch decidedBy {
+        case .rule, nil: true
+        case .user, .phone: false
+        }
     }
 
     private static func label(_ decidedBy: DecidedBy?) -> String {
@@ -239,4 +263,6 @@ public struct Toast: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let kind: Kind
     public let message: String
+    /// The toast offers Undo for the action it holds back (`AppModel.showUndoToast`).
+    public var canUndo = false
 }

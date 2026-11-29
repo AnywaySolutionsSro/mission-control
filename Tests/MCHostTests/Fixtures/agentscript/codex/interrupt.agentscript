@@ -1,0 +1,8 @@
+{"comment":"turn/interrupt: the running command gets no item/completed, and the turn ends interrupted. Not a recording"}
+{"expect":{"method":"turn/start","params":{"threadId":"${SESSION}"}},"capture":{"id":"id","cid":"params.clientUserMessageId"}}
+{"send":{"id":"${id}","result":{"turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1800000000,"completedAt":null,"durationMs":null}}}}
+{"send":{"method":"turn/started","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"inProgress","items":[]}}}}
+{"send":{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'sleep 60'","cwd":"${CWD}","status":"inProgress","commandActions":[{"type":"unknown","command":"sleep 60"}]},"threadId":"${SESSION}","turnId":"turn-1"}}}
+{"expect":{"method":"turn/interrupt","params":{"threadId":"${SESSION}","turnId":"turn-1"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{}}}
+{"send":{"method":"turn/completed","params":{"threadId":"${SESSION}","turn":{"id":"turn-1","status":"interrupted","error":null,"items":[],"durationMs":310}}}}

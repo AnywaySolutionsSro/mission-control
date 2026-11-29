@@ -22,7 +22,7 @@ struct SessionNameSnapshotTests {
 
     func header(_ model: AppModel, _ id: String) throws -> some View {
         let row = try #require(model.sessionRows.first { $0.id == id })
-        return SessionHeader(model: model, session: row, isEnded: false, pane: .conversation)
+        return SessionHeader(model: model, session: row, isEnded: false)
             .padding(Metrics.lg)
             .background(Palette.canvas)
     }

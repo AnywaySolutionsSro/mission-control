@@ -350,8 +350,15 @@ extension JSONValue {
         "list_projects", "list_sessions", "list_decisions", "get_usage", "list_artifacts", "read_session_timeline",
     ]
     static let housekeepingReads = ["disk_overview", "disk_usage", "ai_leftovers"]
-    /// The supervisor panel without a project: the app, the disk, and the clean-up proposal.
-    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"]
+    /// A session's changes, diff and artifacts (the pull request needs a project).
+    static let sessionWorkReads = ["session_changes", "session_diff", "read_artifact"]
+    static let crossProjectReads = ["search_projects", "read_project_file"]
+    /// The supervisor's reads of its own records; `list_ideas` only when the run has a project.
+    static let selfReads = ["read_decision", "read_summary", "supervisor_budget"]
+    static let selfReadsWithProject = ["read_decision", "list_ideas", "read_summary", "supervisor_budget"]
+    /// The supervisor panel without a project: the app, the disk, the clean-up proposal, listed projects' files and
+    /// its own records.
+    static let panelToolNames = appToolNames + housekeepingReads + ["propose_cleanup"] + crossProjectReads + sessionWorkReads + selfReads
 }
 
 /// The registry as the older tests call it: the tools of a run that has a project, and one
@@ -366,7 +373,9 @@ extension SupervisorTools {
         -> (text: String, isError: Bool)
     {
         let context = ToolContext(kind: .chat, files: files, allowsProposals: true)
-        switch await registry.call(name, input: input, context: context, remaining: &remaining) {
+        var allowance = RunAllowance(bytes: remaining)
+        defer { remaining = allowance.bytes }
+        switch await registry.call(name, input: input, context: context, allowance: &allowance) {
         case .text(let text): return (text, false)
         case .refused(let reason): return (reason, true)
         case .proposal: return ("proposal", false)

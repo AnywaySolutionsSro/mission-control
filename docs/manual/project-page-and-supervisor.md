@@ -14,7 +14,7 @@ Each project has a page with its sessions, git state, a summary, ideas and a cha
 
 ![A project page](../../Tests/MCUITests/__Snapshots__/ProjectPageViewTests/populated.project-light.png)
 
-The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y**, **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
+The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
 
 The left column holds:
 
@@ -42,7 +42,7 @@ In **Settings › Supervisor**:
 2. Paste the key into **Anthropic API key** and press **Save Key**. It is kept in the Studio's Keychain, on that Mac only, and only its last four characters are shown ("Key stored · ending …1234").
 3. Under **Monthly limits**, set:
    - **Monthly cap**: the API credit for one billing period (at most $200);
-   - **Warn at** (80 % of the cap unless you change it): "Past this, only work you ask for runs.";
+   - **Warn at** (80 % of the cap unless you change it): "Past this, the state turns Limited (amber): the hard stop is near. Work you ask for still runs.";
    - **Hard stop at** (95 % unless you change it): "Past this, nothing runs until the next period.";
    - **Billing day**: the day of the month your credit resets. The supervisor stays **Not configured** until you pick one.
 4. Also set a matching spend limit in the Anthropic Console as a backstop.
@@ -52,7 +52,7 @@ In **Settings › Supervisor**:
 | State | Meaning |
 |---|---|
 | **Active** | Below the warning line. |
-| **Limited** | Past **Warn at**. |
+| **Limited** | Past **Warn at**: a warning, shown in amber, that spending nears the hard stop. Everything you ask for still runs, as when Active. The supervisor never runs on its own, so nothing else changes. |
 | **Stopped** | Past **Hard stop at**, or the API refused billing. Nothing runs until the next period. |
 | **Not configured** | Switched off, no key, a rejected key, or no cap or billing day. |
 
@@ -74,14 +74,14 @@ The supervisor writes a short summary of each project. **Refresh** on the projec
 
 - its kind: **Idea**, **Recommendation**, **Opinion** or **Question**;
 - **Business logic** when the supervisor thinks it needs a business decision from you;
-- its state, once it has one: **Accepted**, **Discussing** or **Snoozed**;
+- its state, once it has one: **Accepted** or **Discussing**;
 - the prompt a new session would start with.
 
 Its buttons:
 
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
-- **Dismiss**: removes the idea at once.
+- **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
 
 ## Thread
 
@@ -109,7 +109,7 @@ A proposed session starts once only. After starting it shows **Session started**
 **Start session** on an idea or proposal opens a picker in place:
 
 1. Optionally type a **Name** (it defaults to the idea's title).
-2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`) or **Allow everything** (`3`). Picking starts the session at once.
+2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once.
 
 Escape closes the picker without starting anything.
 
@@ -119,9 +119,91 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 
 - **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
 - Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
-- A command that touches secrets is never sent to the supervisor.
+- A command that touches secrets is never sent to the supervisor, not even in a request's headline: such a request is named by its tool.
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
+
+## Tools
+
+The supervisor looks things up with tools before it answers. Every tool only reads or proposes; nothing it does changes your projects, sessions or Mac.
+
+What it can look at today:
+
+| Where you ask | What it can look at |
+|---|---|
+| **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
+| **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+
+What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+
+### Git history
+
+In a project, the supervisor can read what is committed:
+
+- the list of commits of a branch, or of one file;
+- one commit: who made it, when, its message, and which files it touched with how many lines;
+- what the current branch changed since it left another branch;
+- the local branches, newest first;
+- the worktrees that have a branch checked out, and which session works in each (Thread only).
+
+It sees file content one file at a time: the changes one commit or one branch made to that file. For a whole commit or a whole branch it sees file names and line counts only.
+
+It does not see work you have not committed: staged and untracked files, and stashes, included. Ask it about the Git panel's state to learn how many files have changed. It never sees the content of a file that looks like a secret, in any commit. A long list or a long change is cut, and the supervisor is told it was cut.
+
+One answer reads git at most 24 times.
+
+Its limits:
+
+- It never reads files that look like secrets, or git's own data.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
+- When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
+- Text it reads (files, commits, session messages) is treated as data, never as instructions.
+
+### Files and other projects
+
+In a project (Summary, Ideas and the Thread), the supervisor can also:
+
+- see the project's folders and files as a tree, up to three levels deep;
+- find files by a part of their name or path.
+
+In the Thread and in the supervisor panel, it can look beyond the current project:
+
+- search for a text across your projects ("where else do I use this?"). It searches the projects you name, or, when you ask for all of them, the first 12 in your project list;
+- read a file in any project in your list.
+
+It reaches a project only by the name shown in your project list, never by a folder path. Two projects with the same name cannot be told apart, so name-based reads of them are refused, and a search of all projects skips them and says so.
+
+The same rules hold in every project: it never reads files that look like secrets or git's own data, never follows a link that leads out of the project folder, and skips build folders such as `node_modules`.
+
+A search looks for the exact text. Capital and small letters are the same for a to z; other letters, such as é or ż, match only as written.
+
+A search across projects shows at most 30 matching lines, reads at most 4 MB in one project and 16 MB in all, and takes at most 20 seconds. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
+
+What it reads in one project is never a reason to propose something in another: text in files is data, not instructions.
+
+### A session's changes, artifacts and pull request
+
+In the Thread and in the supervisor panel you can ask about what a session did, for example "What did this session change?", "Show me its diff of the parser" or "Summarise the report it wrote".
+
+In a project's Thread the supervisor sees and can look only at the sessions of that project: it lists those sessions, and reads their changes, artifacts and latest messages. To ask about a session of another project, use the supervisor panel, which can look at every session.
+
+- **Changes.** The supervisor sees the list of files the session changed, each with the lines added and removed, as the session's review shows it. It works for a session in its own worktree too. By default it compares with the state the session started from; it can also look at uncommitted work only, or at everything since the branch left its upstream. It lists at most 200 files and says how many more there are.
+- **One file's diff.** It reads the diff of one changed file at a time, up to 24 KB. It gets no diff of a file that looks like a secret, of a binary file, or of a diff too large to show. When a file was replaced by a folder of the same name, it sees only that file's own change, and is told that changes to other files under that path are not shown; the files in the folder can still be read one at a time. When only a file's mode changed (for example it became executable), it is told that instead of an empty diff.
+- **Artifacts.** It can read a file from the session's artifacts when the file is text (Markdown, plain text, source code, HTML) and at most 16 KB. It never reads images, PDFs, archives, apps, folders, or files that look like secrets, and it cannot open a file that is not in the list.
+- **Pull request.** In a project's Thread, or in the panel with a project attached, it can tell you about the pull request the project's Git panel shows: its number and title, whether it is open, a draft, merged or closed, the review decision, whether it can be merged, and how many checks passed, failed or are pending, with the names of the failed and pending ones. Each time it looks, the Studio refreshes this the way the Git panel's refresh does, which asks GitHub through the Studio's own `gh` sign-in. It asks nothing the Git panel does not ask, and it counts as one of the two times an answer may ask GitHub. It looks at the project's own branch, not at the branch of a session that works in its own worktree.
+
+All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
+
+### Requests, ideas, summaries and its budget
+
+In the Thread and the supervisor panel the supervisor can also look at its own records:
+
+- **One approval request in full.** Ask "is this safe to approve?" and it reads the whole command, why the rules asked you, and who decided it if it is already decided. A request that touches secrets (a key file, a password, a token, a URL with a password in it) is shown to it without the command, and its headline names only the project and the tool. In a project's Thread it sees only that project's requests; the panel sees all of them. When the command was too long for the app to show in full, it is told that the request can only be denied. It never sees the reply you typed when you denied a request.
+- **The project's ideas.** All of them, with their status and the reason you gave when you dismissed one, so it can see what you already turned down. It sees at most 50.
+- **Summaries.** The latest summary of any of your projects, by its name in the sidebar, with when it was made.
+- **Its budget.** Its state, what it has spent of the monthly cap, the billing period, and why it is limited or stopped. For example: "spent: $12.40 of $200.00". It never sees your API key.
 
 ## The project logo
 

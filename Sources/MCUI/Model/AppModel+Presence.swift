@@ -2,13 +2,12 @@ import Foundation
 import MCProtocol
 
 /// Requests the host applies from a laptop only with a presence proof (W4-SEC2): approving
-/// a dangerous request, starting or resuming a session that does not ask, and trusting a
-/// folder. With an approval key on this Mac each is signed first (Touch ID); without one it
-/// goes as it is, and a host that wants a proof refuses it with a message.
+/// a dangerous request, starting or resuming a session that does not ask, and handing a
+/// session to a terminal. With an approval key on this Mac each is signed first (Touch ID);
+/// without one it goes as it is, and a host that wants a proof refuses it with a message.
 extension AppModel {
     static let presenceRefusedMessage = "Not sent: confirming it with Touch ID is required."
     static let startReason = "start a session that does not ask before acting"
-    static let trustReason = "trust this folder"
 
     /// Whether an approval of `record` is signed (and so replaces the app lock's prompt).
     func signsApproval(of record: DecisionRecord) -> Bool {
@@ -16,20 +15,34 @@ extension AppModel {
         return record.question == nil && AppLock.isDangerous(record)
     }
 
-    /// Sends `make(proof)`, signed when this Mac has a key; nothing when the person declined.
+    /// Sends `make(proof)`, signed when this Mac has a key; nothing when the person declined,
+    /// and then `declined` runs.
     func sendProven(
-        _ statement: PresenceStatement, reason: String, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
+        _ statement: PresenceStatement, reason: String, declined: (@MainActor () -> Void)? = nil,
+        _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
+    ) {
+        prove(statement, reason: reason, declined: declined) { [weak self] proof in
+            self?.onSend(make(proof))
+        }
+    }
+
+    /// Runs `body` with a proof of `statement`: signed when this Mac has a key, nil without
+    /// one. When the person declined, `body` does not run and `declined` does.
+    func prove(
+        _ statement: PresenceStatement, reason: String, declined: (@MainActor () -> Void)? = nil,
+        _ body: @escaping @MainActor (PresenceProof?) -> Void
     ) {
         guard let signer = presenceSigner, signer.hasKey else {
-            onSend(make(nil))
+            body(nil)
             return
         }
         Task {
             guard let proof = await signer.sign(statement, reason: reason) else {
                 showToast(.error, Self.presenceRefusedMessage)
+                declined?()
                 return
             }
-            onSend(make(proof))
+            body(proof)
         }
     }
 

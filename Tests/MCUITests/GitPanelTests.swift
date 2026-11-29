@@ -344,7 +344,7 @@ struct GitPanelTests {
         let session = model.sessionRows[0]
         model.apply(.gitInfo(GitFixtures.info(.session(id: session.id))))
         let view = Canvas(alignment: .top) {
-            SessionHeader(model: model, session: session, isEnded: false, pane: .conversation).frame(height: 120)
+            SessionHeader(model: model, session: session, isEnded: false).frame(height: 120)
         }
         assertAppearances(of: view, size: CGSize(width: 980, height: 180), named: "git-session-header")
     }

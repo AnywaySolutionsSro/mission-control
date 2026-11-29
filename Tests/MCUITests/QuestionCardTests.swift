@@ -84,7 +84,8 @@ struct QuestionCardModelTests {
         model.pick(option: 1, section: 0, in: Fixtures.id(1))
         #expect(sent.all == [.answerQuestion(id: Fixtures.id(1), answers: [QuestionAnswer(selected: [1])])])
         #expect(model.pending.isEmpty)
-        #expect(model.questionDrafts.isEmpty)
+        // The draft waits with the answer in flight (a lost answer brings the card back as it was).
+        #expect(model.questionDrafts.keys.sorted() == [Fixtures.id(1)])
         // Once sent, nothing more goes out for it.
         model.pick(option: 0, section: 0, in: Fixtures.id(1))
         model.skipQuestion(id: Fixtures.id(1))
@@ -243,9 +244,12 @@ struct QuestionCardModelTests {
     }
 
     @Test func labelsForAssistiveTechnology() {
-        #expect(QuestionCardView.accessibilityLabel(for: QuestionCardModel(QuestionUIFixtures.restore))
+        #expect(QuestionCardView.accessibilityLabel(for: QuestionCardModel(QuestionUIFixtures.restore), agent: .claude)
             == "Claude asks: The gateway is off. Turn it back on?")
-        #expect(QuestionCardView.waitingText(since: Fixtures.ago(40), now: Fixtures.now) == "Claude asks · 40s")
+        #expect(QuestionCardView.waitingText(since: Fixtures.ago(40), now: Fixtures.now, agent: .claude) == "Claude asks · 40s")
+        #expect(QuestionCardView.waitingText(since: Fixtures.ago(40), now: Fixtures.now, agent: .codex) == "Codex asks · 40s")
+        #expect(QuestionCardView.accessibilityLabel(for: QuestionCardModel(QuestionUIFixtures.restore), agent: .unknown)
+            == "The agent asks: The gateway is off. Turn it back on?")
         let option = QuestionCardModel(QuestionUIFixtures.restore).sections[0].options[0]
         #expect(QuestionOptionButton.accessibilityLabel(option, picked: true)
             == "Turn gateway back on now, recommended, selected")
@@ -276,10 +280,10 @@ struct QuestionExchangeTests {
         #expect(QuestionExchangeView.answerLine(open, status: .running) == "Waiting for your answer")
         #expect(QuestionExchangeView.answerLine(open, status: .failed) == "Skipped")
         #expect(QuestionExchangeView.answerLine(open, status: .succeeded) == "No answer")
-        #expect(QuestionExchangeView.caption(open) == "Claude asked · DATABASE")
+        #expect(QuestionExchangeView.caption(open, agentName: "Claude") == "Claude asked · DATABASE")
         let bare = QuestionCardModel(QuestionPrompt(items: [QuestionItem(question: "Q", header: "", options: [], multiSelect: false)]))
-        #expect(QuestionExchangeView.caption(bare.sections[0]) == "Claude asked")
-        #expect(QuestionExchangeView.accessibilityLabel(bare, status: .failed) == "Claude asked: Q. Skipped")
+        #expect(QuestionExchangeView.caption(bare.sections[0], agentName: "Codex") == "Codex asked")
+        #expect(QuestionExchangeView.accessibilityLabel(bare, status: .failed, agentName: "Codex") == "Codex asked: Q. Skipped")
     }
 
     @Test func aQuestionStandsAloneInTheConversation() {

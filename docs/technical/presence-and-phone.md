@@ -42,8 +42,9 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `decide` with `allow`, for a pending request the rules escalated | `approve(id:detailHash:)` |
 | `startSession` or `resumeConversation` in `acceptEdits` or `bypass` | `start(projectPath:mode:)` |
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
+| `openInTerminal` (the client signs it; the host's check comes with the hand-off) | `openInTerminal(sessionId:interrupt:)`, signed as `terminal\|interrupt` or `no-interrupt\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
-| `removeProjectSource` | `removeSource(path:)` |
+| `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 
 These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
 
@@ -55,7 +56,7 @@ These need no proof: a deny, an approval of a request that is only `not covered 
 mc-presence-1|<statement fields>|<signedAt, whole seconds>
 ```
 
-Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail`. A proof for one request never fits another.
+Free text is hashed with SHA-256 before it is signed. An approve statement is bound to the decision's id and to the hash of its whole `detail` followed by each of its `notes` after a NUL byte. A proof for one request never fits another.
 
 `PresenceProof` carries `signedAt` and the DER-encoded ECDSA signature.
 
@@ -123,7 +124,7 @@ mc2.<decision uuid>.<a|d|t>.<expiry>.<nonce>.<command hash>.<mac>
 ```
 
 - The verdict is inside the signed bytes. A deny token cannot be turned into an approve.
-- The command hash is the SHA-256 of the exact detail the push showed.
+- The command hash is the SHA-256 of the exact detail the push showed, followed by each of the record's notes after a NUL byte. A record with notes is never offered Approve.
 - The secret lives in the user's login Keychain (`KeychainSecretStore`). It is never written to the config file, a log or the network.
 
 ### The checks

@@ -85,14 +85,16 @@ struct PermissionModeUITests {
         #expect(PermissionMode.allCases.filter { PermissionModeStyle.of($0).warning != nil } == [.bypass])
     }
 
-    /// Plan mode needs a structured session to keep it, so the pickers do not offer it yet.
-    @Test func aNewSessionStartsInOneOfThreeModes() {
-        #expect(PermissionModeStyle.startModes == [.rules, .acceptEdits, .bypass])
+    /// A new session can start in Plan mode, between Accept edits and Allow everything.
+    @Test func aNewSessionStartsInOneOfFourModes() {
+        #expect(PermissionModeStyle.startModes == [.rules, .acceptEdits, .plan, .bypass])
         let model = AppModel(now: Fixtures.now)
         model.newSessionPermissionMode = .acceptEdits
         model.movePermissionMode(by: 1)
+        #expect(model.newSessionPermissionMode == .plan)
+        model.movePermissionMode(by: 1)
         #expect(model.newSessionPermissionMode == .bypass)
-        model.movePermissionMode(by: -2)
+        model.movePermissionMode(by: -3)
         #expect(model.newSessionPermissionMode == .rules)
     }
 

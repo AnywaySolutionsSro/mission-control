@@ -80,7 +80,7 @@ struct ProjectPageModelTests {
         let model = makeModel()
         model.show(.sessions)
         model.select(session: "s-c04e")
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(model.showsLiveTerminal)
         model.openProject(F.path)
         #expect(!model.showsLiveTerminal)
@@ -115,7 +115,7 @@ struct ProjectPageModelTests {
         #expect(!model.perform(.focusComposer))
         #expect(!model.perform(.toggleTerminal))
         #expect(!model.perform(.interrupt))
-        #expect(model.sessionPane == .conversation)
+        #expect(!model.showsLiveTerminal)
         // Nor is any card: the deciding keys do nothing.
         #expect(model.decidableCard == nil)
         #expect(!model.handle(key("a")))
@@ -234,11 +234,39 @@ struct ProjectPageModelTests {
         #expect(sent.all.count == 1)
     }
 
-    @Test func dismissHidesTheCardAtOnce() {
+    @Test func dismissHidesTheCardAtOnceAndSendsWhenItsUndoToastGoes() {
         let model = opened()
         model.dismissIdea(Fixtures.id(102))
-        #expect(sent.all.last == .dismissIdea(id: Fixtures.id(102), reason: nil))
         #expect(model.projectPage?.ideas.map(\.id) == [Fixtures.id(101), Fixtures.id(103)])
+        #expect(model.toast?.message == AppModel.ideaDismissedMessage)
+        #expect(model.toast?.canUndo == true)
+        #expect(!sent.all.contains(.dismissIdea(id: Fixtures.id(102), reason: nil)))
+        model.dismissToast()
+        #expect(sent.all.last == .dismissIdea(id: Fixtures.id(102), reason: nil))
+        // Sent once: a later toast change sends nothing more.
+        model.dismissToast()
+        #expect(sent.all.filter { $0 == .dismissIdea(id: Fixtures.id(102), reason: nil) }.count == 1)
+    }
+
+    @Test func undoPutsADismissedIdeaBackAndSendsNothing() {
+        let model = opened()
+        model.dismissIdea(Fixtures.id(102))
+        model.undoToast()
+        #expect(model.toast == nil)
+        #expect(model.projectPage?.ideas.map(\.id) == [Fixtures.id(101), Fixtures.id(102), Fixtures.id(103)])
+        #expect(!sent.all.contains { if case .dismissIdea = $0 { true } else { false } })
+        model.undoToast() // nothing held: nothing happens
+        #expect(model.projectPage?.ideas.count == 3)
+    }
+
+    @Test func aNewToastSendsWhatTheUndoToastHeldBack() {
+        let model = opened()
+        model.dismissIdea(Fixtures.id(101))
+        model.dismissIdea(Fixtures.id(102))
+        #expect(sent.all.last == .dismissIdea(id: Fixtures.id(101), reason: nil))
+        model.undoToast()
+        #expect(model.projectPage?.ideas.map(\.id) == [Fixtures.id(102), Fixtures.id(103)])
+        #expect(!sent.all.contains(.dismissIdea(id: Fixtures.id(102), reason: nil)))
     }
 
     // MARK: Refresh, ideas, thread
@@ -323,7 +351,7 @@ struct ProjectPageModelTests {
         #expect(model.selection.projectPath == F.other)
         // Its live terminal takes them; the intent still works.
         model.closeProjectPage()
-        model.selectSessionPane(.terminal)
+        model.handToTerminal()
         #expect(!model.handle(key("p")))
         #expect(model.perform(.openProject))
         #expect(model.selection.projectPath == F.other)

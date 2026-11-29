@@ -56,15 +56,19 @@ public actor ArtifactDownloader {
         public var retryDelay: Duration
         /// Consecutive failed attempts before giving up.
         public var maxRetries: Int
+        /// Times each chunk, to size the next one (`ChunkPacer`).
+        public var now: @Sendable () -> ContinuousClock.Instant
 
         public init(
             replyTimeout: Duration = .seconds(30), prepareTimeout: Duration = .seconds(900),
-            retryDelay: Duration = .seconds(2), maxRetries: Int = 30
+            retryDelay: Duration = .seconds(2), maxRetries: Int = 30,
+            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
         ) {
             self.replyTimeout = replyTimeout
             self.prepareTimeout = prepareTimeout
             self.retryDelay = retryDelay
             self.maxRetries = maxRetries
+            self.now = now
         }
     }
 
@@ -185,7 +189,7 @@ public actor ArtifactDownloader {
         guard artifact.isDirectory else {
             try Self.createEmpty(part)
             _ = try await fetch(into: part, key: artifact.id, limit: ArtifactLimits.maxDownloadBytes, total: artifact.sizeBytes, progress: progress) {
-                .readArtifactChunk(sessionId: sessionId, artifactId: artifact.id, offset: $0, length: ArtifactLimits.maxChunkBytes)
+                .readArtifactChunk(sessionId: sessionId, artifactId: artifact.id, offset: $0, length: $1)
             }
             return try Self.place(part, named: name, in: folder)
         }
@@ -205,7 +209,7 @@ public actor ArtifactDownloader {
             do {
                 let downloadId = prepared.downloadId
                 _ = try await fetch(into: zip, key: downloadId.uuidString, limit: prepared.sizeBytes, total: prepared.sizeBytes, progress: progress) {
-                    .readDownloadChunk(downloadId: downloadId, offset: $0, length: ArtifactLimits.maxChunkBytes)
+                    .readDownloadChunk(downloadId: downloadId, offset: $0, length: $1)
                 }
                 break
             } catch ArtifactTransferError.host(.unknownDownload, _) {
@@ -240,19 +244,24 @@ public actor ArtifactDownloader {
     }
 
     /// Appends chunks to `file` from its current size until the host says EOF. Returns the size.
+    /// Each chunk is asked for at the size the link has been taking in good time (`ChunkPacer`).
     private func fetch(
         into file: URL, key: String, limit: Int64, total: Int64, progress: @escaping @Sendable (ArtifactProgress) -> Void,
-        request makeRequest: (Int64) -> ClientMessage
+        request makeRequest: (Int64, Int) -> ClientMessage
     ) async throws -> Int64 {
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
         var offset = Int64(try handle.seekToEnd())
         var eof = false
+        var pacer = ChunkPacer(maximumBytes: ArtifactLimits.maxChunkBytes)
         while !eof {
+            let length = pacer.bytes
+            let asked = timing.now()
             let (data, end) = try await retrying {
-                try Self.chunk(await request(makeRequest(offset), key: key, offset: offset, timeout: timing.replyTimeout))
+                try Self.chunk(await request(makeRequest(offset, length), key: key, offset: offset, timeout: timing.replyTimeout))
             }
-            guard data.count <= ArtifactLimits.maxChunkBytes, !data.isEmpty || end,
+            pacer.record(bytes: data.count, took: timing.now() - asked)
+            guard data.count <= length, !data.isEmpty || end,
                   offset + Int64(data.count) <= limit
             else { throw ArtifactTransferError.protocolViolation }
             try handle.write(contentsOf: data)

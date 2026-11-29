@@ -45,6 +45,21 @@ final class ScriptedChannel: ByteChannel, Sendable {
     }
 }
 
+extension AsyncStream<ConnectionState>.Iterator {
+    /// Whether the next state is a reconnect. The attempt is not compared: retries are
+    /// fast now, and on a slow run several may have passed before the test looks.
+    mutating func nextIsReconnecting() async -> Bool {
+        if case .reconnecting = await next() { true } else { false }
+    }
+}
+
+extension Heartbeat {
+    /// For links to pretend hosts that never answer a ping: no beat and no deadline ever
+    /// comes due, so a slow test run is not mistaken for a dead link.
+    static let calm = Heartbeat(
+        interval: .seconds(3600), silenceLimit: .seconds(7200), probeTimeout: .seconds(3600), helloTimeout: .seconds(3600))
+}
+
 /// How long the main-actor waits below go on: counted in polls, never in seconds.
 enum MainActorWait {
     /// At least a minute of sleeping on an idle machine. A busy one stretches every poll,
@@ -77,7 +92,8 @@ struct AppCoordinatorTests {
     }
 
     func connection(to channel: ScriptedChannel) -> HostConnection {
-        HostConnection(makeChannel: { channel }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        HostConnection(
+            makeChannel: { channel }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) }, heartbeat: .calm)
     }
 
     @Test func messagesFlowBothWays() async throws {
@@ -126,6 +142,50 @@ struct AppCoordinatorTests {
         await coordinator.stop()
         await running.value
         #expect(center.delegate != nil)
+    }
+
+    @Test func quittingWritesAHeldRemovalBeforeTeardown() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let channel = ScriptedChannel()
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: channel) },
+            host: nil, notifications: router(model)
+        )
+        let running = Task { await coordinator.start() }
+        #expect(await eventually { model.connection == .connected })
+        model.removeProjectSource("~/old")
+        #expect(model.toast?.canUndo == true)
+        #expect(!channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)))
+        // Committed and written; until the host answers, settling waits (here, to its limit).
+        model.flushHeldAction()
+        #expect(await !coordinator.settle(within: .milliseconds(100)))
+        #expect(await eventually { channel.writes.contains(.removeProjectSource(path: "~/old", proof: nil)) })
+        #expect(await !coordinator.settle(within: .milliseconds(50)))
+        #expect(model.awaitsHostAnswer)
+        // The host's new list answers it.
+        channel.push(.projectSources([]))
+        #expect(await coordinator.settle(within: .seconds(2)))
+        coordinator.stopHost()
+        await coordinator.stop()
+        await running.value
+    }
+
+    @Test func drainingGivesUpAtItsLimit() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let coordinator = AppCoordinator(
+            role: .client, model: model, makeConnection: { _ in connection(to: ScriptedChannel()) },
+            host: nil, notifications: router(model)
+        )
+        // Not connected: nothing can be written or answered, so nothing is waited for.
+        coordinator.enqueue(.listAgents)
+        #expect(await coordinator.settle(within: .seconds(2)))
+        model.apply(.connected) // never started: never written
+        #expect(await !coordinator.settle(within: .milliseconds(20)))
+        #expect(coordinator.unsent == 1)
+        // Stopped: nothing will be written, so nothing is waited for.
+        await coordinator.stop()
+        #expect(coordinator.unsent == 0)
+        #expect(await coordinator.settle(within: .seconds(2)))
     }
 
     @Test func sendingWhileOfflineShowsAToast() async throws {
@@ -253,7 +313,7 @@ struct ConnectionFactoryTests {
         await connection.start()
         var states = connection.states.makeAsyncIterator()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await connection.stop()
         let first = try #require(launcher.launches.withLock { $0.first })
         #expect(first.first == "/usr/bin/ssh")

@@ -84,7 +84,7 @@ struct OfflineCoordinatorTests {
             makeConnection: { _ in
                 HostConnection(
                     makeChannel: { try await queue.next() },
-                    heartbeat: Heartbeat(interval: .seconds(3600), missedLimit: 2, probeTimeout: .milliseconds(20))
+                    heartbeat: Heartbeat(interval: .seconds(3600), silenceLimit: .seconds(7200), probeTimeout: .milliseconds(20))
                 )
             },
             host: nil, notifications: router(model), triggers: triggers.stream
@@ -93,7 +93,7 @@ struct OfflineCoordinatorTests {
         #expect(await eventually { model.connection == .connected })
         triggers.continuation.yield(.wake)
         #expect(await eventually { second.writes.first == .hello(cursor: 1) })
-        #expect(first.writes.contains(.ping(nonce: 1)))
+        #expect(first.writes.contains { if case .ping = $0 { true } else { false } })
         #expect(await eventually { model.connection == .connected })
         await coordinator.stop()
         await running.value
@@ -107,7 +107,7 @@ struct OfflineCoordinatorTests {
             makeConnection: { _ in
                 HostConnection(
                     makeChannel: { channel },
-                    heartbeat: Heartbeat(interval: .milliseconds(10), missedLimit: 2, probeTimeout: .seconds(1))
+                    heartbeat: Heartbeat(interval: .milliseconds(10), silenceLimit: .seconds(60), probeTimeout: .seconds(1))
                 )
             },
             host: nil, notifications: router(model)
@@ -138,7 +138,7 @@ struct OfflineCoordinatorTests {
 
         let coordinator = AppCoordinator(
             role: .client, model: model,
-            makeConnection: { _ in HostConnection(makeChannel: { try await queue.next() }) },
+            makeConnection: { _ in HostConnection(makeChannel: { try await queue.next() }, heartbeat: .calm) },
             host: nil, notifications: router(model), cache: keeper
         )
         let running = Task { await coordinator.start() }
@@ -176,13 +176,13 @@ struct OfflineCoordinatorTests {
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await connection.checkNow()
         #expect(await eventually { launcher.launches.withLock { $0.contains { $0.contains("-O") } } })
         await connection.stop()
         let first = try #require(launcher.launches.withLock { $0.first })
         #expect(first.contains("ControlMaster=auto"))
-        #expect(first.contains("ControlPath=" + directory + "/%C"))
+        #expect(first.contains("ControlPath=" + directory + "/c-%C"))
     }
 }
 
@@ -203,16 +203,22 @@ struct SSHIdentityFactoryTests {
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await connection.checkNow()
         #expect(await eventually { launcher.launches.withLock { $0.contains { $0.contains("-O") } } })
         await connection.stop()
         let launches = launcher.launches.withLock { $0 }
         let first = try #require(launches.first)
         #expect(Array(first.dropFirst().prefix(2)) == ["-i", "/k/id"])
-        #expect(first.contains("ControlPath=" + directory + "/k-%C"))
-        let reset = try #require(launches.first { $0.contains("-O") })
-        #expect(reset.contains("ControlPath=" + directory + "/k-%C"))
+        // The control channel rides the key's own compressed master.
+        #expect(first.contains("ControlPath=" + directory + "/k-c-%C"))
+        #expect(first.contains("Compression=yes"))
+        // A dead link resets both of the key's masters, and never the user's.
+        #expect(await eventually { launcher.launches.withLock { $0.filter { $0.contains("-O") }.count >= 2 } })
+        let resets = launcher.launches.withLock { $0.filter { $0.contains("-O") } }
+        #expect(resets.contains { $0.contains("ControlPath=" + directory + "/k-%C") })
+        #expect(resets.contains { $0.contains("ControlPath=" + directory + "/k-c-%C") })
+        #expect(resets.allSatisfy { $0.contains("/k/id") })
     }
 
     @Test func withoutItsKeyNothingConnectsAndNoMasterIsTouched() async throws {
@@ -231,7 +237,7 @@ struct SSHIdentityFactoryTests {
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         _ = await states.next()
-        #expect(await states.next() == .reconnecting(attempt: 1))
+        #expect(await states.nextIsReconnecting())
         await connection.checkNow()
         // The first attempt, the reset, and the attempt after it each asked for the key.
         #expect(await eventually { asked.withLock { $0 } >= 3 })
@@ -270,7 +276,8 @@ struct SSHConnectionFactoryTests {
         let config = try #require(ClientConfig(host: "studio", socketPath: "/s/control.sock"))
         let connection = ConnectionFactory.connection(to: .ssh(config), launcher: launcher)
         await connection.start()
-        #expect(await eventually { launcher.launches.withLock { $0.count } == 1 })
+        // At least one: a channel that stays silent is replaced after the hello deadline.
+        #expect(await eventually { launcher.launches.withLock { $0.count } >= 1 })
         await connection.stop()
         #expect(launcher.launches.withLock { $0.first?.suffix(2) } == ["studio", "nc -U '/s/control.sock'"])
     }
@@ -301,6 +308,11 @@ struct RemotePartsTests {
         #expect(shell.sshMaster?.host == config.host)
         #expect(await eventually { shell.model.offlineSince == Fixtures.now })
 
+        var committed = false
+        shell.model.showUndoToast("held", commit: { committed = true }, undo: {})
+        // Quitting waits for what an Undo toast held back (offline here: up to the limit).
+        await shell.prepareToQuit(within: .milliseconds(50))
+        #expect(committed)
         shell.prepareForTermination()
         #expect(rig.launcher.launches.withLock { $0.contains { $0.contains("-O") && $0.contains("exit") } })
         // The laptop starts locked, and a locked app keeps its role.

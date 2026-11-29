@@ -25,7 +25,8 @@ extension AppModel {
         openedDetails = openedDetails.filter { id in
             pending.contains { $0.id == id && previousRecords[id] == $0 }
         }
-        questionDrafts = questionDrafts.filter { sanitized[$0.key] != nil }
+        questionDrafts = questionDrafts.filter { sanitized[$0.key] != nil || inFlight[$0.key] != nil }
+        formDrafts = keptFormDrafts()
         rebuildDecided()
         // A removed session stays selected while its ended conversation is shown.
         if let id = selection.sessionId, rowsById[id] == nil, endedSessions[id] == nil {
@@ -55,14 +56,16 @@ extension AppModel {
         rebuildAttention()
     }
 
-    /// Reuses each decided row while its record is unchanged.
+    /// Reuses each decided row while its record is unchanged. The feed lists only what was
+    /// decided without the user (a rule, or the host on expiry); `decided` keeps every record.
     private func rebuildDecided() {
-        decidedRowCache = decided.reduce(into: [:]) { cache, record in
+        let automatic = decided.filter { DecidedRowModel.isAutomatic($0.decidedBy) }
+        decidedRowCache = automatic.reduce(into: [:]) { cache, record in
             let row = decidedRowCache[record.id].flatMap { $0.record == record ? $0.row : nil }
                 ?? DecidedRowModel(record)
             cache[record.id] = (record, row)
         }
-        decidedRows = decided.compactMap { decidedRowCache[$0.id]?.row }
+        decidedRows = automatic.compactMap { decidedRowCache[$0.id]?.row }
     }
 
     func rebuildProjects() {
@@ -116,10 +119,12 @@ extension AppModel {
             needsFullView: s.needsFullView,
             hostTruncated: s.unapprovable,
             showsPrompt: s.record.toolName == "Bash",
+            notes: s.notes,
             projectName: project,
             sessionName: name,
             createdAt: s.record.createdAt,
             question: s.question,
+            decidedOnItsCard: s.record.plan != nil || s.record.form != nil,
             searchKey: [s.headline, s.summary, s.detail.text, project, name].joined(separator: " ").lowercased()
         )
     }
