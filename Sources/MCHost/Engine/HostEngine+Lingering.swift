@@ -101,8 +101,8 @@ extension HostEngine {
         let panes: [TmuxPane]
         let handedOff: Set<String>
         do {
-            panes = try await tmux.panes()
             handedOff = Set(try store.sessions().filter { $0.drive == .terminal }.map(\.name))
+            panes = try await listedPanes()
         } catch {
             lingering.unlisted = true
             log("host: listing the terminal sessions failed: \(error)")
@@ -114,6 +114,18 @@ extension HostEngine {
         lingering.terminals = LingeringTerminals.find(in: panes, excluding: handedOff.union(signIns), probe: orphanProbe)
         await markConflicts()
         publishLingering()
+    }
+
+    /// tmux's panes. A listing that fails while no tmux can run this server (its program is
+    /// missing, or its socket is not there) is a good, empty one: nothing runs there. Any
+    /// other failure throws.
+    private func listedPanes() async throws -> [TmuxPane] {
+        do {
+            return try await tmux.panes()
+        } catch {
+            guard tmux.serverIsAbsent() else { throw error }
+            return []
+        }
     }
 
     /// The reconcile tick: while something is listed, or the last listing failed, lists
@@ -151,9 +163,15 @@ extension HostEngine {
         }
     }
 
-    /// The refusal for a session a listed TUI may hold, or nil.
+    /// The refusal for a session a listed TUI may hold, or nil. Before the first good
+    /// listing, a session whose live agent runs a conversation this run did not start new
+    /// (one re-attached at start) is refused too: no TUI was looked for yet.
     func conflictRefusal(_ sessionId: String) -> [ServerMessage]? {
-        lingering.conflicts[sessionId].map { [.error(Self.lingeringText($0))] }
+        if let name = lingering.conflicts[sessionId] { return [.error(Self.lingeringText(name))] }
+        guard !lingering.checked, let conversation = registry.conversation(of: sessionId),
+              !lingering.fresh.contains(conversation.lowercased())
+        else { return nil }
+        return [.error(Self.lingeringChecking)]
     }
 
     // MARK: The list

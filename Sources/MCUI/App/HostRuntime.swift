@@ -296,7 +296,7 @@ public final class HostRuntime {
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
-                lockedConfig: installTmuxConfig()),
+                lockedConfig: installTmuxConfig(), files: .system),
             notifier: makeNotifier(config),
             paths: paths,
             config: config,

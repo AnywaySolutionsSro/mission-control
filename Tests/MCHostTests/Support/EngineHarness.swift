@@ -188,7 +188,8 @@ struct EngineHarness {
         runtime given: AgentRuntime? = nil,
         home agentHome: String? = nil,
         agents: StubPool? = nil,
-        rules: RuleEngine = RuleEngine(home: HostEngine.noHome)
+        rules: RuleEngine = RuleEngine(home: HostEngine.noHome),
+        tmuxFiles: TmuxFiles = .assumePresent
     ) throws {
         self.agents = agents ?? StubPool()
         // Resolved (/private/var/…) because the scanner reports resolved paths.
@@ -236,7 +237,8 @@ struct EngineHarness {
             store: store,
             rules: rules,
             tmux: TmuxController(
-                runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
+                runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in },
+                files: tmuxFiles),
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
             paths: paths,
             config: config,

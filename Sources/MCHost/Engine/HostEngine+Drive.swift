@@ -199,7 +199,8 @@ extension HostEngine {
             try admit(session)
             try register(driver, transport: box.transport, greeting: greeting, for: session.id)
             forgetLingering(session.id)
-            if conversation.isNew { noteFreshConversation(greeting.conversation) }
+            // An attached agent's conversation was started by an earlier run: never fresh.
+            if use == .launch, conversation.isNew { noteFreshConversation(greeting.conversation) }
             if use == .attach { await markConflicts() }
             if drive.gate.expect(session.id, events: replayed) { await settleRestore(of: session.id) }
         } catch {

@@ -124,6 +124,24 @@ struct LingeringAgentTests {
         #expect(rig.brokers.transports.allSatisfy { $0.stops == 0 })
     }
 
+    @Test func beforeTheFirstListingARestoredSessionTakesNoMessage() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        await first.engine.detachSessions()
+        rig.agents.prepare = { $0.replay = [.ready(DurableRig.ready)] }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let second = try await rig.host()
+        // As in the moment between the re-attach and the listing of old terminals.
+        await second.engine.uncheckLingering()
+        let checking = [ServerMessage.error(HostEngine.lingeringChecking)]
+        #expect(await second.engine.handle(.sendText(sessionId: id, text: "hi")) == checking)
+        // A session this run started new is not held by it.
+        let fresh = try await rig.startSession(on: second)
+        #expect(await second.engine.conflictRefusal(fresh) == nil)
+    }
+
     @Test func anAgentWhoseSessionTheStoreCannotReadStaysListed() async throws {
         let (rig, second, id) = try await refusedAttach(.handshakeFailed(CodexSession.unexpectedSandbox))
         defer { rig.cleanup() }
@@ -139,5 +157,10 @@ extension HostEngine {
     /// Lists `terminal` as if tmux had shown it.
     func plantLingering(_ terminal: LingeringTerminal) {
         lingering.terminals.append(terminal)
+    }
+
+    /// As before the first good listing of old terminals.
+    func uncheckLingering() {
+        lingering.checked = false
     }
 }

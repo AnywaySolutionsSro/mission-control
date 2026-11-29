@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -279,4 +280,39 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
         await #expect(throws: TmuxError.invalidSessionName(bad)) { try await controller.kill(sessionId: bad) }
     }
     #expect(runner.calls.count == 2)
+}
+
+@Test func theServersSocketIsWhereTmuxPutsIt() {
+    let plain = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake")
+    #expect(plain.socketPath == "/tmp/tmux-\(getuid())/mc-fake")
+    let moved = TmuxController(
+        runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": "/var/x"])
+    #expect(moved.socketPath == "/var/x/tmux-\(getuid())/mc-fake")
+    let empty = TmuxController(
+        runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": ""])
+    #expect(empty.socketPath == plain.socketPath)
+    // Nothing is looked at by default: the server counts as there.
+    #expect(!plain.serverIsAbsent())
+    let asked = Mutex<[String]>([])
+    let files = TmuxFiles(isExecutable: { path in asked.withLock { $0.append(path) }; return true }, exists: { path in
+        asked.withLock { $0.append(path) }
+        return false
+    })
+    let looked = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", files: files)
+    #expect(looked.serverIsAbsent())
+    #expect(asked.withLock { $0 } == ["/opt/t/tmux", plain.socketPath])
+}
+
+/// The real disk's answer, asked only about files of a test's own temporary folder.
+@Test func theSystemLooksAtTheDisk() throws {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mc-tmuxfiles-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let program = folder.appendingPathComponent("tmux")
+    try Data("#!/bin/sh\n".utf8).write(to: program)
+    #expect(!TmuxFiles.system.isExecutable(program.path))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+    #expect(TmuxFiles.system.isExecutable(program.path))
+    #expect(TmuxFiles.system.exists(program.path))
+    #expect(!TmuxFiles.system.exists(folder.appendingPathComponent("mc-fake").path))
 }

@@ -282,6 +282,7 @@ struct LingeringEngineTests {
         await #expect(throws: HostEngine.lingeringRefusal("demo-nofold")) { _ = try await t.engine.ensureRunning(session) }
     }
 
+    // tmux is there and its server answers with a failure (exit 1, another message).
     @Test func nothingIsResumedBeforeTheFirstGoodListing() async throws {
         let t = try await HandoffHarness(before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
         let session = try await t.started()
@@ -292,6 +293,31 @@ struct LingeringEngineTests {
         t.tmux.set { $0.failing = [] }
         try await t.engine.reconcileSessions()
         _ = try await t.engine.ensureRunning(session)
+    }
+
+    @Test(arguments: [
+        TmuxFiles(isExecutable: { _ in false }, exists: { _ in true }),
+        TmuxFiles(isExecutable: { _ in true }, exists: { _ in false }),
+    ])
+    func aMissingTmuxOrAnAbsentServerIsAnEmptyListing(files: TmuxFiles) async throws {
+        // tmux cannot answer at all (no program, or no server socket): nothing can run there.
+        let t = try await HandoffHarness(tmuxFiles: files, before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        _ = try await t.engine.ensureRunning(session)
+        #expect(await OldTerminal.ids(t.engine).isEmpty)
+    }
+
+    @Test func retiringAHeldSessionClearsItsMark() async throws {
+        let t = try await HandoffHarness()
+        let session = try await t.started()
+        OldTerminal.add("demo-old333", pid: 5_041, command: "claude --resume \(HandoffHarness.conversation)", to: t.tmux, t.processes)
+        await t.engine.listLingeringTerminals()
+        #expect(await t.engine.conflictRefusal(session.id) != nil)
+        _ = await t.engine.handle(.retire(sessionId: session.id))
+        #expect(await t.engine.conflictRefusal(session.id) == nil)
+        #expect(await OldTerminal.ids(t.engine) == ["terminal:demo-old333"])
     }
 
     @Test func aHeldSessionIsNotForkedNorHandedToATerminal() async throws {
