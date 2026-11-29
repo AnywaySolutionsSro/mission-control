@@ -27,6 +27,8 @@ public struct PendingApprovals: Sendable {
     /// The most requests one session may have pending. An agent that asks more is not
     /// answered for the excess: nothing is kept, so nothing can allow it.
     public static let maxPerSession = 64
+    /// The longest request id held, in UTF-8 bytes.
+    public static let maxIdBytes = 128
 
     /// What `add` did with a request.
     public enum Added: Equatable, Sendable {
@@ -38,6 +40,8 @@ public struct PendingApprovals: Sendable {
         case alreadyHeld
         /// Not held: the session already has `maxPerSession` pending.
         case full
+        /// Not held: the request id is empty or longer than `maxIdBytes`, or no session is named.
+        case invalid
     }
 
     public init() {}
@@ -60,6 +64,7 @@ public struct PendingApprovals: Sendable {
     /// held names its request for good (`.alreadyHeld`).
     @discardableResult
     public mutating func add(_ request: ApprovalRequest, decision: UUID, sessionId: String) -> Added {
+        guard !sessionId.isEmpty, (1...Self.maxIdBytes).contains(request.id.raw.utf8.count) else { return .invalid }
         guard entries[decision] == nil else { return .alreadyHeld }
         let key = Key(sessionId: sessionId, id: request.id)
         let displaced = decisions[key]

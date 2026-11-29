@@ -122,6 +122,20 @@ struct PendingApprovalsTests {
         #expect(pending.add(Self.request("extra"), decision: extra, sessionId: "s") == .kept)
     }
 
+    @Test func aRequestWithoutAUsableIdIsNotHeld() {
+        var pending = PendingApprovals()
+        let long = String(repeating: "é", count: PendingApprovals.maxIdBytes / 2 + 1)
+        for (index, id) in ["", long].enumerated() {
+            #expect(pending.add(Self.request(id), decision: Self.uuid(index), sessionId: "s") == .invalid)
+            #expect(!pending.holds(AgentRequestID(raw: id), sessionId: "s"))
+            #expect(pending.take(decision: Self.uuid(index)) == nil)
+        }
+        #expect(pending.add(Self.request("f1"), decision: Self.uuid(3), sessionId: "") == .invalid)
+        #expect(pending.isEmpty)
+        let longest = String(repeating: "i", count: PendingApprovals.maxIdBytes)
+        #expect(pending.add(Self.request(longest), decision: Self.uuid(4), sessionId: "s") == .kept)
+    }
+
     // MARK: The phone's scope
 
     @Test func theWorkingDirectoryMustBeInsideTheCheckout() throws {
