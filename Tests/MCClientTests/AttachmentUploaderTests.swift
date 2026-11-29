@@ -62,7 +62,9 @@ final class FakeUploadHost: Sendable {
 
 @Suite struct AttachmentUploaderTests {
     func uploader(_ host: FakeUploadHost, timeout: Duration = .seconds(10)) -> AttachmentUploader {
-        let uploader = AttachmentUploader(timing: .init(replyTimeout: timeout, storeTimeout: timeout), send: host.send)
+        // A clock that stands still: every chunk counts as fast, so sizes double predictably.
+        let start = ContinuousClock.now
+        let uploader = AttachmentUploader(timing: .init(replyTimeout: timeout, storeTimeout: timeout, now: { start }), send: host.send)
         host.attach(uploader)
         return uploader
     }
@@ -76,23 +78,29 @@ final class FakeUploadHost: Sendable {
         }
         #expect(stored.path == "/host/shot.png")
         let sent = host.sent
-        #expect(sent.count == 5)
+        // 64, 128, 256 and 512 KiB, then the rest: chunks grow while the link is fast.
+        #expect(sent.count == 7)
         guard case .beginAttachment(let id, "s-1", "shot.png", let size, let hash) = sent[0] else {
             Issue.record("expected the begin first")
             return
         }
         #expect(size == Int64(data.count))
         #expect(hash == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
-        for (offset, message) in sent[1...3].enumerated() {
+        var sizes: [Int] = []
+        var joined = Data()
+        for (offset, message) in sent[1...5].enumerated() {
             guard case .attachmentChunk(id, let index, let chunk) = message else {
                 Issue.record("expected chunk \(offset)")
                 continue
             }
             #expect(index == offset)
-            #expect(chunk.count <= AttachmentLimits.chunkBytes)
+            sizes.append(chunk.count)
+            joined.append(chunk)
             #expect(try LineCodec.encode(message).count < LineCodec.maxLineBytes)
         }
-        #expect(sent[4] == .endAttachment(uploadId: id))
+        #expect(sizes == [64, 128, 256, 512].map { $0 * 1024 } + [data.count - 960 * 1024])
+        #expect(joined == data)
+        #expect(sent[6] == .endAttachment(uploadId: id))
         #expect(shares.withLock { $0 }.last == 1)
     }
 

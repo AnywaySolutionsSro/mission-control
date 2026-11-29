@@ -86,6 +86,13 @@ public actor LineConnection {
         try await handle.writeAll(data)
     }
 
+    /// From the next read on, a read that gets nothing for `duration` fails with
+    /// `SocketError.timedOut` and closes the connection. A socket that refuses the option
+    /// (its peer already closed) fails its next read anyway.
+    public func setReceiveTimeout(_ duration: Duration) {
+        try? handle.setTimeout(SO_RCVTIMEO, duration, toleratesClosedPeer: true)
+    }
+
     /// Half-closes the socket: the peer reads end of stream after what was written, and
     /// this side can still read until the peer closes.
     public func finishWriting() {
@@ -187,7 +194,7 @@ final class SocketHandle: Sendable {
         try Posix.check(fcntl(fd, F_SETFL, enabled ? flags | O_NONBLOCK : flags & ~O_NONBLOCK), "fcntl")
     }
 
-    private func setTimeout(_ option: Int32, _ duration: Duration, toleratesClosedPeer: Bool) throws(SocketError) {
+    func setTimeout(_ option: Int32, _ duration: Duration, toleratesClosedPeer: Bool) throws(SocketError) {
         var value = SocketIO.timeval(duration)
         try checkOption(
             setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size)),

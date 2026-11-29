@@ -155,7 +155,7 @@ struct SecurityShellTests {
         }
         #expect(await eventually { !rig.shellRig.launcher.launches.withLock { $0.isEmpty } })
         let first = try #require(rig.shellRig.launcher.launches.withLock { $0.first })
-        #expect(first.contains("ControlPath=" + directory + "/k-%C"))
+        #expect(first.contains("ControlPath=" + directory + "/k-c-%C"))
 
         shell.prepareForTermination()
         let exits = rig.shellRig.launcher.launches.withLock { $0.filter { $0.contains("-O") && $0.contains("exit") } }

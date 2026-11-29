@@ -36,15 +36,15 @@ extension HostEngine {
 extension PortWatcher {
     /// Handles `watchPorts`, `unwatchPorts` and `authorizeForward` from one control connection, pushing `ports`
     /// replies to it. False for any other message.
-    func intercept(_ message: ClientMessage, client: UUID, connection: LineConnection) async -> Bool {
+    func intercept(_ message: ClientMessage, client: UUID, writer: ClientWriter) async -> Bool {
         switch message {
         case .watchPorts(let sessionId):
-            await watch(sessionId, client: client) { await ControlServer.send($0, on: connection) }
+            await watch(sessionId, client: client) { await writer.send($0) }
         case .unwatchPorts(let sessionId):
             unwatch(sessionId, client: client)
         case .authorizeForward(let port):
             let address = await authorize(port: port, client: client)
-            await ControlServer.send(.forwardAuthorized(port: port, address: address), on: connection)
+            await writer.send(.forwardAuthorized(port: port, address: address))
         default:
             return false
         }

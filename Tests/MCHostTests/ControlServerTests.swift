@@ -8,10 +8,12 @@ import Testing
 private func withServers(
     gracePeriod: Duration = .seconds(30),
     firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout,
+    silentClientTimeout: Duration = ControlServer.silentClientTimeout,
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
     let harness = try EngineHarness(gracePeriod: gracePeriod)
-    let control = try ControlServer(engine: harness.engine, path: harness.paths.controlSocket.path)
+    let control = try ControlServer(
+        engine: harness.engine, path: harness.paths.controlSocket.path, silentClientTimeout: silentClientTimeout)
     let hooks = try HookIntake(
         engine: harness.engine, path: harness.paths.hookSocket.path, firstLineTimeout: firstLineTimeout)
     try control.start()
@@ -103,14 +105,69 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         }
     }
 
-    @Test func sendReportsEncodingAndWriteFailures() async throws {
+    /// Audit finding 2: the read loop used to wait for each reply to be written, so a ping
+    /// sent behind large replies was not even read until the client had taken them all.
+    /// Now it is read at once and its pong overtakes the replies still queued.
+    @Test func aPingIsAnsweredAheadOfLargeRepliesTheClientHasNotRead() async throws {
+        try await withServers { h in
+            // Enough projects that one reply is far larger than the socket's buffers.
+            let projects = URL(fileURLWithPath: h.projectPath).deletingLastPathComponent()
+            for index in 0..<1_500 {
+                let git = projects.appendingPathComponent("project-with-a-long-name-\(index)/.git")
+                try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+            }
+            let client = try await connectControl(h, hello: false)
+            for _ in 1...3 { try await send(ClientMessage.listProjects, on: client) }
+            try await Task.sleep(for: .milliseconds(300))
+            try await send(ClientMessage.ping(nonce: 42), on: client)
+            try await Task.sleep(for: .milliseconds(100))
+
+            var order: [String] = []
+            while order.count < 4 {
+                switch try await readMessage(ServerMessage.self, from: client) {
+                case .projects?: order.append("projects")
+                case .pong(42)?: order.append("pong")
+                default: Issue.record("unexpected message")
+                }
+            }
+            // Only the reply already on its way may come before the pong.
+            #expect(order.firstIndex(of: "pong").map { $0 <= 1 } == true, "\(order)")
+            await client.close()
+        }
+    }
+
+    /// Audit finding 10: a laptop that slept without closing left its connection on the
+    /// host for good. A client that pings and then goes silent is dropped.
+    @Test func aPingingClientThatGoesSilentIsDropped() async throws {
+        try await withServers(silentClientTimeout: .milliseconds(200)) { h in
+            let client = try await connectControl(h)
+            #expect(await eventually { await h.engine.subscriberCount == 1 })
+            try await send(ClientMessage.ping(nonce: 1), on: client)
+            try await send(ClientMessage.ping(nonce: 2), on: client)
+            _ = try await readUntil(client) { $0 == .pong(nonce: 2) }
+            #expect(try await readMessage(ServerMessage.self, from: client) == nil)
+            #expect(await eventually { await h.engine.subscriberCount == 0 })
+        }
+    }
+
+    /// A client that never pinged (an older one) is never timed out.
+    @Test func aClientThatNeverPingedMayStaySilent() async throws {
+        try await withServers(silentClientTimeout: .milliseconds(50)) { h in
+            let client = try await connectControl(h)
+            try await Task.sleep(for: .milliseconds(250))
+            try await send(ClientMessage.interrupt(sessionId: "nope"), on: client)
+            #expect(try await readMessage(ServerMessage.self, from: client) == .error("unknown session"))
+            await client.close()
+        }
+    }
+
+    @Test func aRefusedOfferDoesNotStopTheConnection() async throws {
         try await withServers { h in
             let client = try await connectControl(h, hello: false)
-            let huge = ServerMessage.error(String(repeating: "x", count: LineCodec.maxLineBytes))
-            #expect(await ControlServer.send(huge, on: client) == false)
-            #expect(await ControlServer.send(.error("ok"), on: client))
+            try await send(ClientMessage.unwatchHealth, on: client)
+            try await send(ClientMessage.watchHealth, on: client)
+            #expect(try await readMessage(ServerMessage.self, from: client) == .error(HealthWatch.unavailable))
             await client.close()
-            #expect(await ControlServer.send(.error("late"), on: client) == false)
         }
     }
 

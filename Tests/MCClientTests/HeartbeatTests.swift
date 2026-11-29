@@ -24,27 +24,34 @@ actor LinkScript {
     }
 }
 
+/// Liveness on a virtual clock: how fast a dead link is found, what counts as proof of
+/// life, and what a check after wake or a network change does.
 @Suite(.timeLimit(.minutes(1))) struct HeartbeatTests {
-    let ticker = ManualTicker()
+    let clock = VirtualClock()
     let sleeper = SleepRecorder()
     let resets = CallCounter()
+    /// The defaults, with a probe timeout the tests can tell from the interval.
+    let timing: Heartbeat = Heartbeat(
+        interval: Heartbeat.default.interval, silenceLimit: Heartbeat.default.silenceLimit,
+        probeTimeout: .milliseconds(1_900), helloTimeout: Heartbeat.default.helloTimeout)
+    var beat: Duration { timing.interval }
 
-    private func connection(
-        _ script: LinkScript,
-        sleep: HostConnection.Sleep? = nil
-    ) -> HostConnection {
-        let (ticker, sleeper, resets) = (ticker, sleeper, resets)
+    private func connection(_ script: LinkScript, sleep: HostConnection.Sleep? = nil) -> HostConnection {
+        let (clock, sleeper, resets) = (clock, sleeper, resets)
         return HostConnection(
             makeChannel: { try await script.make() },
             sleep: sleep ?? { try await sleeper.sleep($0) },
-            tick: { try await ticker.sleep($0) },
+            heartbeat: timing,
+            tick: { try await clock.sleep($0) },
+            now: { clock.now },
             resetTransport: { resets.call() }
         )
     }
 
+    /// Polls until `condition` holds; gives up when the test is cancelled (its time limit).
     private func waitUntil(_ condition: () async -> Bool) async {
-        while await !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
+        while await !condition(), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(2))
         }
     }
 
@@ -53,74 +60,120 @@ actor LinkScript {
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         #expect(await states.next(2) == [.connecting, .connected])
+        await waitUntil { clock.waiting(for: beat) == 1 }
         return states
     }
 
-    @Test func answeredPingsReportTheRoundTripAndStayOffTheMessages() async throws {
+    /// Lets one heartbeat interval pass and waits until the heartbeat sleeps again (or ended).
+    private func passOneBeat(until done: () async -> Bool = { false }) async {
+        clock.advance(beat)
+        await waitUntil { await done() || clock.waiting(for: beat) == 1 }
+    }
+
+    @Test func theFirstPingGoesOutAtOnceAndAcknowledgesTheSnapshot() async throws {
         let channel = PingChannel()
         let connection = connection(LinkScript([channel]))
         var latencies = connection.latencies.makeAsyncIterator()
         var messages = connection.messages.makeAsyncIterator()
         _ = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
 
-        ticker.fire()
         let latency = try #require(await latencies.next())
-        #expect(try #require(latency) >= .zero)
-        #expect(channel.pings == [1])
+        #expect(latency == .zero)
+        #expect(channel.acknowledged == [channel.greetingBytes])
         channel.serve(.projects([]))
         #expect(await messages.next(2) == [PingChannel.snapshot, .projects([])])
         await connection.stop()
         #expect(await latencies.next() == .some(nil))
     }
 
-    @Test func twoMissedPongsDeclareTheLinkDeadAndReconnectAtOnce() async throws {
-        let first = PingChannel(pongs: .ignore)
-        let second = PingChannel()
-        let connection = connection(LinkScript([first, second]))
+    @Test func aPingEveryIntervalReportsTheRoundTrip() async throws {
+        let channel = PingChannel()
+        let connection = connection(LinkScript([channel]))
         var latencies = connection.latencies.makeAsyncIterator()
-        var states = await connected(connection)
-
-        for count in 1...2 {
-            await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
-            ticker.fire()
-            await waitUntil { first.pings.count == count }
+        _ = await connected(connection)
+        _ = await latencies.next()
+        for count in 2...4 {
+            await passOneBeat()
+            #expect(try #require(await latencies.next()) == .zero)
+            #expect(channel.pings.count == count)
         }
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
-        ticker.fire()
-
-        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
-        #expect(first.isClosed)
-        #expect(first.pings == [1, 2])
-        #expect(resets.value == 1)
-        #expect(sleeper.recorded.isEmpty)
-        #expect(second.sent.first == .hello(cursor: 1))
-        #expect(await latencies.next() == .some(nil))
+        // Every pong is itself received, so each ping acknowledges more.
+        #expect(channel.acknowledged == channel.acknowledged.sorted())
+        #expect(Set(channel.pings).count == 4)
         await connection.stop()
     }
 
-    @Test func aLatePongProvesLifeButMeasuresNothing() async throws {
+    /// The budget: a dead link is found in under 10 s, and the next attempt starts at once.
+    @Test func aSilentLinkIsDeclaredDeadWithinEightSecondsAndReconnectsAtOnce() async throws {
+        let first = PingChannel(pongs: .ignore)
+        let second = PingChannel()
+        let connection = connection(LinkScript([first, second]))
+        var states = await connected(connection)
+
+        while !first.isClosed {
+            await passOneBeat { first.isClosed }
+        }
+        #expect(clock.elapsed <= .seconds(8))
+        #expect(clock.elapsed == Heartbeat.default.silenceLimit)
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(resets.value == 1)
+        #expect(sleeper.recorded.isEmpty)
+        #expect(second.sent.first == .hello(cursor: 1))
+        await connection.stop()
+    }
+
+    /// Audit finding 1: only a pong used to count, so a slow link full of history was
+    /// declared dead. Now a link that delivers anything is alive.
+    @Test func anyLineProvesTheLinkAliveForAMinuteWithoutPongs() async throws {
+        let channel = PingChannel(pongs: .ignore)
+        let script = LinkScript([channel])
+        let connection = connection(script)
+        _ = await connected(connection)
+        for step in 1...30 {
+            channel.serve(.timeline(sessionId: "s", items: [], reset: false))
+            await waitUntil { await connection.pinger.linesHeard == step + 1 }
+            await passOneBeat()
+        }
+        #expect(clock.elapsed == .seconds(60))
+        #expect(!channel.isClosed)
+        #expect(await script.calls == 1)
+        await waitUntil { channel.pings.count == 31 }
+        await connection.stop()
+    }
+
+    @Test func aLatePongMeasuresNothing() async throws {
         let channel = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([channel]))
         var latencies = connection.latencies.makeAsyncIterator()
         _ = await connected(connection)
-        for count in 1...2 {
-            await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
-            ticker.fire()
-            await waitUntil { channel.pings.count == count }
-        }
-        // The answer to ping 1 arrives after ping 2 went out: alive, but no round trip.
-        channel.serve(.pong(nonce: 1))
-        // The next beat must find it counted, or it would be the second miss and end the link.
-        await waitUntil { await connection.pinger.missed == 0 }
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
-        ticker.fire()
-        await waitUntil { channel.pings.count == 3 }
-        #expect(!channel.isClosed)
+        await passOneBeat()
+        await waitUntil { channel.pings.count == 2 }
+        // The answer to the first ping arrives after the second went out: no round trip.
+        channel.serve(.pong(nonce: channel.pings[0]))
+        await waitUntil { await connection.pinger.linesHeard == 2 }
+        clock.advance(.milliseconds(40))
+        channel.serve(.pong(nonce: channel.pings[1]))
+        #expect(try #require(await latencies.next()) == .milliseconds(40))
+        await connection.stop()
+    }
 
-        channel.serve(.pong(nonce: 3))
-        let latency = try #require(await latencies.next())
-        #expect(latency != nil)
+    @Test func aPingAcknowledgesEverySixteenKilobytesReceived() async throws {
+        let channel = PingChannel(pongs: .ignore)
+        let connection = connection(LinkScript([channel]))
+        _ = await connected(connection)
+        await waitUntil { channel.pings.count == 1 }
+        let text = String(repeating: "x", count: 6_000)
+        var served = channel.greetingBytes
+        for _ in 1...3 {
+            #expect(channel.pings.count == 1)
+            let line = try LineCodec.encode(ServerMessage.error(text))
+            channel.serve(.error(text))
+            served += Int64(line.count)
+        }
+        // Three lines of 6 KB pass 16 KiB: one acknowledgement, without waiting for a beat.
+        await waitUntil { channel.pings.count == 2 }
+        #expect(channel.acknowledged.last == served)
+        #expect(clock.elapsed == .zero)
         await connection.stop()
     }
 
@@ -129,9 +182,13 @@ actor LinkScript {
         let second = PingChannel(olderHost: true)
         let script = LinkScript([first, second])
         let connection = connection(script)
-        var states = await connected(connection)
-        try await Task.sleep(for: .milliseconds(20))
-        #expect(ticker.waiting == 0)
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+        // Enough lines to owe an acknowledgement: still no ping.
+        first.serve(.error(String(repeating: "x", count: 2 * LinkAck.ackEveryBytes)))
+        await waitUntil { await connection.pinger.linesHeard == 2 }
+        #expect(clock.waiting == 0)
 
         await connection.checkNow()
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
@@ -146,14 +203,13 @@ actor LinkScript {
         let channel = PingChannel()
         let script = LinkScript([channel])
         let connection = connection(script)
-        var latencies = connection.latencies.makeAsyncIterator()
         _ = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
 
         await connection.checkNow()
-        #expect(try #require(await latencies.next()) != nil)
-        await waitUntil { ticker.waiting(for: .seconds(3)) == 1 }
-        ticker.fire(.seconds(3))
+        await waitUntil { await connection.pinger.linesHeard == 3 }
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
+        clock.advance(timing.probeTimeout)
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 0 }
         try await Task.sleep(for: .milliseconds(20))
         #expect(!channel.isClosed)
         #expect(await script.calls == 1)
@@ -161,25 +217,45 @@ actor LinkScript {
         await connection.stop()
     }
 
+    @Test func anyLineAnswersAProbe() async throws {
+        let channel = PingChannel()
+        let connection = connection(LinkScript([channel]))
+        _ = await connected(connection)
+        channel.set(pongs: .ignore)
+        await connection.checkNow()
+        channel.serve(.projects([]))
+        await waitUntil { await connection.pinger.linesHeard == 3 }
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
+        clock.advance(timing.probeTimeout)
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 0 }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!channel.isClosed)
+        await connection.stop()
+    }
+
+    /// After wake or a network change: a dead link is replaced one probe timeout after the
+    /// check (2 s by default), not after the heartbeat's 8.
     @Test func anUnansweredProbeDeclaresTheLinkDead() async throws {
-        let first = PingChannel(pongs: .ignore)
+        let first = PingChannel()
         let second = PingChannel()
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
+        first.set(pongs: .ignore)
 
         await connection.checkNow()
-        #expect(first.pings == [1])
         // A second check replaces the first probe: only its timeout counts.
         await connection.checkNow()
-        #expect(first.pings == [1, 2])
-        await waitUntil { ticker.waiting(for: .seconds(3)) == 1 }
-        ticker.fire(.seconds(3))
+        try await Task.sleep(for: .milliseconds(20))
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
+        // Pings not yet written are replaced by the newest, so two or three went out.
+        #expect((2...3).contains(first.pings.count))
+        clock.advance(timing.probeTimeout)
 
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(first.isClosed)
         #expect(resets.value == 1)
         #expect(sleeper.recorded.isEmpty)
+        #expect(clock.elapsed == timing.probeTimeout)
         await connection.stop()
     }
 
@@ -188,14 +264,13 @@ actor LinkScript {
         let second = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
         await connection.checkNow()
-        await waitUntil { ticker.waiting(for: .seconds(3)) == 1 }
+        await waitUntil { clock.waiting(for: timing.probeTimeout) == 1 }
 
         // The link drops on its own before the probe times out; the new one is not judged by it.
         await first.close()
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
-        ticker.fire(.seconds(3))
+        clock.advance(timing.probeTimeout)
         try await Task.sleep(for: .milliseconds(20))
         #expect(!second.isClosed)
         await connection.stop()
@@ -206,26 +281,13 @@ actor LinkScript {
         let second = PingChannel()
         let connection = connection(LinkScript([first, second]))
         var states = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
 
         first.failWrites()
-        ticker.fire()
+        clock.advance(beat)
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(first.isClosed)
         #expect(resets.value == 1)
-        await connection.stop()
-    }
-
-    @Test func aProbeThatCannotBeSentClosesTheLink() async throws {
-        let first = PingChannel()
-        let second = PingChannel()
-        let connection = connection(LinkScript([first, second]))
-        var states = await connected(connection)
-        await waitUntil { ticker.waiting(for: .seconds(15)) == 1 }
-
-        first.failWrites()
-        await connection.checkNow()
-        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
-        #expect(ticker.waiting(for: .seconds(3)) == 0)
+        #expect(sleeper.recorded.isEmpty)
         await connection.stop()
     }
 
@@ -259,6 +321,46 @@ actor LinkScript {
         await connection.stop()
     }
 
+    /// Audit finding 4: an attempt stuck behind a hung master used to wait for as long as
+    /// ssh lived. Now a channel that delivers nothing within the deadline is replaced.
+    @Test func aChannelThatNeverSpeaksIsReplacedAfterTheHelloDeadline() async throws {
+        let silent = FakeChannel(afterHello: .silent)
+        let channel = PingChannel()
+        let connection = connection(LinkScript([silent, channel]))
+        var states = connection.states.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next() == .connecting)
+        await waitUntil { clock.waiting(for: timing.helloTimeout) == 1 }
+
+        clock.advance(timing.helloTimeout - .milliseconds(1))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!silent.isClosed)
+        clock.advance(.milliseconds(1))
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        #expect(silent.isClosed)
+        #expect(resets.value == 1)
+        #expect(sleeper.recorded.isEmpty)
+        // The live link's deadline is gone: it never closes a host that has spoken.
+        #expect(clock.waiting(for: timing.helloTimeout) == 0)
+        await connection.stop()
+    }
+
+    /// The deadline is cancelled when the host speaks; one that fires anyway (it was already
+    /// past its sleep) must not close a link that is up, nor a later one.
+    @Test func aHelloDeadlineThatFiresLateClosesNothing() async throws {
+        let channel = PingChannel()
+        let script = LinkScript([channel])
+        let connection = connection(script)
+        _ = await connected(connection)
+        let generation = await connection.generation
+        await connection.expireHello(generation: generation)
+        await connection.expireHello(generation: generation - 1)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!channel.isClosed)
+        #expect(await script.calls == 1)
+        await connection.stop()
+    }
+
     @Test func checkNowBeforeStartOrAfterStopDoesNothing() async throws {
         let script = LinkScript([PingChannel()])
         let connection = connection(script)
@@ -283,31 +385,35 @@ actor LinkScript {
         await connection.stop()
     }
 
-    @Test func theDefaultsAndLimits() {
-        #expect(Heartbeat.default == Heartbeat(interval: .seconds(15), missedLimit: 2, probeTimeout: .seconds(3)))
-        #expect(Heartbeat(interval: .seconds(1), missedLimit: 0, probeTimeout: .seconds(1)).missedLimit == 1)
+    @Test func theDefaultsFindADeadLinkInUnderTenSeconds() {
+        let heartbeat = Heartbeat.default
+        #expect(heartbeat == Heartbeat(interval: .seconds(2), silenceLimit: .seconds(6), probeTimeout: .seconds(2)))
+        #expect(timing.helloTimeout == .seconds(12))
+        #expect(heartbeat.silenceLimit + heartbeat.interval < .seconds(10))
     }
 
-    @Test func thePingerCountsMissesAndMeasuresTheNewestPing() {
+    @Test func thePingerTracksSilenceAndMeasuresTheNewestPing() {
         var pinger = Pinger()
         let start = ContinuousClock.now
-        let quietBeat = pinger.beat(limit: 2)
-        #expect(quietBeat)
-        let first = pinger.send(at: start)
-        #expect(pinger.isOutstanding(first))
-        let missedOnce = pinger.beat(limit: 2)
-        #expect(missedOnce)
-        #expect(pinger.missed == 1)
-        let second = pinger.send(at: start)
-        #expect(!pinger.isOutstanding(first))
-        let late = pinger.answer(first, at: start + .seconds(1))
+        #expect(!pinger.isSilent(for: .seconds(6), at: start + .seconds(100)))
+        let due = pinger.heard(lineBytes: 10, at: start)
+        #expect(!due)
+        #expect(pinger.linesHeard == 1)
+        #expect(pinger.lastHeard == start)
+        #expect(!pinger.isSilent(for: .seconds(6), at: start + .milliseconds(5_999)))
+        #expect(pinger.isSilent(for: .seconds(6), at: start + .seconds(6)))
+
+        let first = pinger.ping(at: start)
+        #expect(LinkAck.received(in: first) == 11)
+        let second = pinger.ping(at: start + .seconds(1))
+        let late = pinger.answer(first, at: start + .seconds(2))
         #expect(late == nil)
-        #expect(pinger.missed == 0)
-        let roundTrip = pinger.answer(second, at: start + .milliseconds(40))
+        let roundTrip = pinger.answer(second, at: start + .milliseconds(1_040))
         #expect(roundTrip == .milliseconds(40))
         #expect(pinger.outstanding == nil)
-        _ = pinger.send(at: start)
-        let alive = pinger.beat(limit: 1)
-        #expect(!alive)
+        let again = pinger.answer(second, at: start + .seconds(3))
+        #expect(again == nil)
+        let owed = pinger.heard(lineBytes: LinkAck.ackEveryBytes, at: start)
+        #expect(owed)
     }
 }

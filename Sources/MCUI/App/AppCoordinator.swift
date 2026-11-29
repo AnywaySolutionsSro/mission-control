@@ -18,8 +18,9 @@ public enum ConnectionFactory {
     }
 
     /// A connection that (re)opens a channel to `endpoint` with backoff. Over ssh it uses
-    /// `sshOptions` (with multiplexing, one shared master per Studio and key), and a link
-    /// found dead also closes that master, so the next attempt starts a fresh TCP connection.
+    /// `sshOptions` (with multiplexing, the control channel has its own compressed master
+    /// per Studio and key), and a link found dead also closes the key's masters, so the next
+    /// attempt starts a fresh TCP connection.
     /// `identity` is asked before every ssh connection: the app's own key (G5), nil for
     /// the user's ssh setup, or an error that refuses the connection.
     public static func connection(

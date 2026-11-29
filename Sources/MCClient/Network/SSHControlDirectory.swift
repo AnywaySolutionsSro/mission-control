@@ -21,8 +21,11 @@ public struct SSHControlDirectory: Sendable, Equatable {
     static let socketPathLimit = 103
     /// What the app key's sockets are named with, in front of `%C`.
     static let appKeyPrefix = "k-"
+    /// What the control channel's sockets are named with: after the key's prefix, if any.
+    static let controlChannelPrefix = "c-"
     /// `%C` expands to 40 hex characters; while binding, ssh appends a 17-character suffix.
-    static let expandedNameLength = 1 + appKeyPrefix.utf8.count + 40 + 17
+    /// The longest name has both prefixes.
+    static let expandedNameLength = 1 + appKeyPrefix.utf8.count + controlChannelPrefix.utf8.count + 40 + 17
     /// ssh's config parser splits on spaces and expands `%`, so only these characters pass.
     private static let pathScalars = Set(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-".unicodeScalars)
@@ -34,7 +37,13 @@ public struct SSHControlDirectory: Sendable, Equatable {
     public var controlPath: String { path + "/%C" }
 
     /// The `ControlPath` of connections made with the app's own key (`SSHOptions.controlPath`).
-    public var appKeyControlPath: String { path + "/" + Self.appKeyPrefix + "%C" }
+    public var appKeyControlPath: String { controlPath(appKey: true, controlChannel: false) }
+
+    /// The `ControlPath` of one master: each key has its own, and for each key the control
+    /// channel has its own (`SSHOptions.Channel`). The four names never collide.
+    public func controlPath(appKey: Bool, controlChannel: Bool) -> String {
+        path + "/" + (appKey ? Self.appKeyPrefix : "") + (controlChannel ? Self.controlChannelPrefix : "") + "%C"
+    }
 
     private init(validated path: String) {
         self.path = path

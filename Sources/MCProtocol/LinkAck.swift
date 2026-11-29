@@ -1,0 +1,58 @@
+import Foundation
+
+/// End-to-end flow control on the control channel, carried by the heartbeat.
+///
+/// Between the host and a laptop sit `mc-relay`, sshd and the network, and sshd alone buffers
+/// megabytes. A host that only sees its socket drain cannot know how much is still on the
+/// way, so the client says how many bytes it has received: the count rides in the nonce of
+/// its `ClientMessage.ping`. A host that does not know this echoes the nonce as before, and
+/// a host that does never keeps more than a window of unacknowledged bytes on the way.
+///
+/// The nonce: bit 62 marks it, the next 50 bits are the bytes received on this connection
+/// (every line plus its newline), and the low 12 bits tell two pings apart. An older
+/// client's nonces are small counters, so they never carry the mark.
+public enum LinkAck {
+    /// A client acknowledges whenever this many bytes arrived since its last ping. The
+    /// host's smallest window is a multiple of it, so a host that waits for an
+    /// acknowledgement is always owed one.
+    public static let ackEveryBytes = 16 * 1024
+
+    static let mark: Int64 = 1 << 62
+    static let sequenceBits: Int64 = 12
+    static let sequenceMask: Int64 = (1 << sequenceBits) - 1
+    static let receivedMask: Int64 = (1 << 50) - 1
+
+    /// The nonce of a ping that acknowledges `received` bytes.
+    public static func nonce(received: Int64, sequence: Int64) -> Int64 {
+        mark | ((max(received, 0) & receivedMask) << sequenceBits) | (sequence & sequenceMask)
+    }
+
+    /// The bytes a ping's nonce acknowledges, or nil for an older client's plain counter.
+    public static func received(in nonce: Int64) -> Int64? {
+        guard nonce > 0, nonce & mark != 0 else { return nil }
+        return (nonce & ~mark) >> sequenceBits
+    }
+}
+
+/// The client's half: counts what arrived and says when an acknowledgement is due.
+public struct ReceiveCounter: Sendable, Equatable {
+    /// Bytes received on this connection, newlines included.
+    public private(set) var received: Int64 = 0
+    private var acknowledged: Int64 = 0
+    private var sequence: Int64 = 0
+
+    public init() {}
+
+    /// Counts one line (given without its newline). True when an acknowledgement is due.
+    public mutating func receive(lineBytes: Int) -> Bool {
+        received += Int64(lineBytes) + 1
+        return received - acknowledged >= Int64(LinkAck.ackEveryBytes)
+    }
+
+    /// The nonce of the next ping, which acknowledges everything received so far.
+    public mutating func acknowledge() -> Int64 {
+        acknowledged = received
+        sequence += 1
+        return LinkAck.nonce(received: received, sequence: sequence)
+    }
+}

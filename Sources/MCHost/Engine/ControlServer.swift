@@ -2,7 +2,7 @@ import Foundation
 import MCProtocol
 import MCSocket
 
-/// The control socket the app connects to (directly on the Studio, through `ssh … nc -U`
+/// The control socket the app connects to (directly on the Studio, through ssh and `mc-relay`
 /// from the laptop). Each line is a `ClientMessage`; `hello` starts the event stream, a
 /// snapshot first. Replies to other messages go to the requesting connection only.
 public final class ControlServer: Sendable {
@@ -22,11 +22,13 @@ public final class ControlServer: Sendable {
     /// connections may announce a device (`RelayPeerCheck`): by default none.
     public init(
         engine: HostEngine, path: String, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
-        relay: RelayPeerCheck = .nobody
+        relay: RelayPeerCheck = .nobody, silentClientTimeout: Duration = ControlServer.silentClientTimeout
     ) throws {
         let watcher = ports ?? engine.makePortWatcher()
         server = try UnixSocketServer(path: path, idleTimeout: nil) { connection in
-            await Self.serve(connection, engine: engine, health: health, ports: watcher, relay: relay)
+            await Self.serve(
+                connection, engine: engine, health: health, ports: watcher, relay: relay,
+                silentClientTimeout: silentClientTimeout)
         }
     }
 
@@ -38,91 +40,149 @@ public final class ControlServer: Sendable {
         server.stop()
     }
 
+    /// How long a client that pings may stay silent before its connection is dropped. A
+    /// client pings every few seconds (`Heartbeat`), so this much silence means it is gone
+    /// without closing: a laptop that slept or lost its network.
+    public static let silentClientTimeout: Duration = .seconds(30)
+
     /// Serves one connection; its timeline, supervisor, health and port watches end with it.
+    ///
+    /// The loop only reads: a ping is answered at once, every other request is handed to
+    /// `RequestLanes`, and everything written goes through one `ClientWriter`. So a ping, a
+    /// decision or an interrupt is read and handled while a large reply is still going out.
     static func serve(
         _ connection: LineConnection, engine: HostEngine, health: HealthMonitor? = nil, ports: PortWatcher? = nil,
-        relay: RelayPeerCheck = .nobody
+        relay: RelayPeerCheck = .nobody, silentClientTimeout: Duration = ControlServer.silentClientTimeout
     ) async {
-        // The one channel for what this client is sent later than a reply: timeline pushes
-        // and supervisor updates. A client that falls behind it, or whose write fails, is
-        // disconnected. Its id names this connection everywhere else too: port watches,
-        // artifact downloads and rate limits.
-        let outbox = ClientOutbox()
-        let writer = Task {
-            var messages = outbox.messages.makeAsyncIterator()
-            while let message = await messages.next(), await send(message, on: connection) {}
+        let writer = ClientWriter(connection: connection)
+        let writing = Task {
+            await writer.run()
+            // A failed write, or the end: the client reconnects and starts from a snapshot.
             await connection.close()
         }
-        let watch = HealthWatch(monitor: health, connection: connection)
-        var subscription: Task<Void, Never>?
-        // Only a connection's first line may say who is connecting: `mc-relay` writes it
-        // before any byte from the client, so the client behind it cannot. And only
-        // `mc-relay` itself may write it: any other local process claiming to be a device
-        // (to hide a later intrusion, or to flood alerts) is cut off.
+        // What this client is sent later than a reply: timeline pushes and supervisor
+        // updates. A client that falls behind it is disconnected. Its id names this
+        // connection everywhere else too: port watches, artifact downloads and rate limits.
+        let outbox = ClientOutbox()
+        let pushing = Task { await forward(outbox.messages, to: writer) }
+        let lanes = RequestLanes { message in
+            if let ports, await ports.intercept(message, client: outbox.id, writer: writer) { return }
+            for reply in await engine.handle(message, client: outbox) {
+                guard await writer.send(reply) else { return }
+            }
+        }
+        var link = Link(
+            connection: connection, engine: engine, relay: relay, writer: writer, outbox: outbox, lanes: lanes,
+            watch: HealthWatch(monitor: health, writer: writer), silentClientTimeout: silentClientTimeout)
+        while link.lastWord == nil, let line = try? await connection.readLine() {
+            if let message = await decode(line, writer: writer, link: &link) {
+                await link.receive(message)
+            }
+            link.isFirstLine = false
+        }
+        if let lastWord = link.lastWord {
+            await writer.finish(with: lastWord)
+            await writing.value
+        }
+        link.subscription?.cancel()
+        link.watch.stop()
+        outbox.finish()
+        pushing.cancel()
+        await writer.close()
+        await connection.close()
+        await lanes.shutdown()
+        await engine.clientGone(outbox.id)
+        await ports?.drop(client: outbox.id)
+        await engine.clientDisconnected(outbox.id)
+    }
+
+    /// One connection as `serve` sees it between lines.
+    private struct Link {
+        let connection: LineConnection
+        let engine: HostEngine
+        let relay: RelayPeerCheck
+        let writer: ClientWriter
+        let outbox: ClientOutbox
+        let lanes: RequestLanes
+        let watch: HealthWatch
+        let silentClientTimeout: Duration
+        /// Only a connection's first line may say who is connecting: `mc-relay` writes it
+        /// before any byte from the client, so the client behind it cannot. And only
+        /// `mc-relay` itself may write it: any other local process claiming to be a device
+        /// (to hide a later intrusion, or to flood alerts) is cut off.
         var isFirstLine = true
-        // True once `mc-relay` announced this connection: its client is on another Mac.
+        /// True once `mc-relay` announced this connection: its client is on another Mac.
         var isRemote = false
-        while let line = try? await connection.readLine() {
-            defer { isFirstLine = false }
-            let decoded: ClientMessage?
-            do {
-                decoded = try LineCodec.decodeKnown(ClientMessage.self, from: line)
-            } catch {
-                await send(.error("invalid message"), on: connection)
-                break
-            }
-            guard let message = decoded else {
-                // A newer client's message: say so and keep the link.
-                await send(.error(unsupportedMessage), on: connection)
-                continue
-            }
-            if case .relayHello(let address, let keyFingerprint, let presenceKey) = message, isFirstLine {
+        var pinged = false
+        var subscription: Task<Void, Never>?
+        /// Set when the connection must end: the reason, written before it closes.
+        var lastWord: ServerMessage?
+
+        /// Handles one message without waiting for the client to take anything.
+        mutating func receive(_ message: ClientMessage) async {
+            switch message {
+            case .relayHello(let address, let keyFingerprint, let presenceKey) where isFirstLine:
                 guard relay.admits(connection) else {
                     await engine.refusedRelayHello()
-                    await send(.error(relayRefused), on: connection)
-                    break
+                    lastWord = .error(ControlServer.relayRefused)
+                    return
                 }
                 await engine.noteClient(address: address, keyFingerprint: keyFingerprint)
                 // A laptop: its sensitive requests need proofs from the key its line names
                 // (a key that does not parse is no key: those requests are refused).
                 outbox.setPresence(.remote(key: presenceKey.flatMap(PresenceKeyText.decode)))
                 isRemote = true
-                continue
-            }
-            if await watch.handle(message) { continue }
-            if let ports, await ports.intercept(message, client: outbox.id, connection: connection) {
-                continue
-            }
-            guard case .hello(let cursor, _) = message else {
-                let replying = Task {
-                    for reply in await engine.handle(message, client: outbox) {
-                        await send(reply, on: connection)
-                    }
+            case .ping(let nonce):
+                await writer.answerPing(nonce)
+                // From its first ping on, a client that goes silent is gone.
+                if !pinged {
+                    pinged = true
+                    await connection.setReceiveTimeout(silentClientTimeout)
                 }
-                // Packing a bundle can take minutes: it must not hold up this connection.
-                if !message.answersInBackground { await replying.value }
-                continue
-            }
-            guard subscription == nil else {
-                await send(.error("already subscribed"), on: connection)
-                continue
-            }
-            let stream = await engine.subscribe(from: cursor, remote: isRemote)
-            subscription = Task {
-                var messages = stream.makeAsyncIterator()
-                while let message = await messages.next(), await send(message, on: connection) {}
-                // The stream ended (the client fell behind) or a write failed: drop the
-                // connection so the client reconnects and starts again from a snapshot.
-                await connection.close()
+            case .watchHealth, .unwatchHealth:
+                await watch.handle(message)
+            case .hello(let cursor, _):
+                guard subscription == nil else {
+                    await writer.offer(.error("already subscribed"))
+                    return
+                }
+                let stream = await engine.subscribe(from: cursor, remote: isRemote)
+                let writer = writer
+                subscription = Task { await ControlServer.forward(stream, to: writer) }
+            default:
+                // Packing a bundle can take minutes: it must not hold up its lane.
+                if message.answersInBackground {
+                    let lanes = lanes
+                    Task { await lanes.interactive.handleNow(message) }
+                } else {
+                    await lanes.submit(message)
+                }
             }
         }
-        subscription?.cancel()
-        watch.stop()
-        outbox.finish()
-        writer.cancel()
-        await engine.clientGone(outbox.id)
-        await ports?.drop(client: outbox.id)
-        await engine.clientDisconnected(outbox.id)
+    }
+
+    /// The line as a message, or nil when there is nothing to handle: an invalid line ends
+    /// the connection (`lastWord`), a newer client's unknown message is answered and skipped.
+    private static func decode(_ line: Data, writer: ClientWriter, link: inout Link) async -> ClientMessage? {
+        do {
+            guard let message = try LineCodec.decodeKnown(ClientMessage.self, from: line) else {
+                await writer.offer(.error(unsupportedMessage))
+                return nil
+            }
+            return message
+        } catch {
+            link.lastWord = .error("invalid message")
+            return nil
+        }
+    }
+
+    /// Sends a stream to the client in order. When it ends (the client fell behind and was
+    /// cut off, or the connection is over) or a message cannot be queued, the connection is
+    /// closed, so the client reconnects and starts again from a snapshot.
+    private static func forward(_ stream: AsyncStream<ServerMessage>, to writer: ClientWriter) async {
+        var messages = stream.makeAsyncIterator()
+        while let message = await messages.next(), await writer.send(message) {}
+        await writer.close()
     }
 
     /// The message as one line within `LineCodec.maxLineBytes`. A line that is too large is
@@ -138,18 +198,6 @@ public final class ControlServer: Sendable {
             if let data = try? LineCodec.encode(message.mappingDetails(transform)) { return data }
         }
         return nil
-    }
-
-    /// False when the message cannot be encoded within the line cap or written.
-    @discardableResult
-    static func send(_ message: ServerMessage, on connection: LineConnection) async -> Bool {
-        guard let data = encode(message) else { return false }
-        do {
-            try await connection.write(data)
-            return true
-        } catch {
-            return false
-        }
     }
 }
 

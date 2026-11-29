@@ -57,7 +57,7 @@ import Testing
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(first.isClosed)
         #expect(try second.sent == [.hello(cursor: 6)])
-        #expect(sleeper.recorded == [.seconds(1)])
+        #expect(sleeper.recorded == [.milliseconds(250)])
         await connection.stop()
     }
 
@@ -136,7 +136,7 @@ import Testing
         ])
         first.drop()
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
-        #expect(sleeper.recorded == [.seconds(1), .seconds(2), .seconds(4), .seconds(1)])
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1), .milliseconds(250)])
         await connection.stop()
     }
 
@@ -152,7 +152,7 @@ import Testing
         ])
         // Each backoff sleep starts just after its state is announced.
         await waitUntil { sleeper.recorded.count == 3 }
-        #expect(sleeper.recorded == [.seconds(1), .seconds(2), .seconds(4)])
+        #expect(sleeper.recorded == [.milliseconds(250), .milliseconds(500), .seconds(1)])
         await connection.stop()
     }
 
@@ -170,7 +170,8 @@ import Testing
         try channel.serve(.projects([]))
         #expect(await states.next() == .connected)
         try await connection.send(.listProjects)
-        #expect(try channel.sent == [.hello(cursor: nil), .listProjects])
+        // Sent means queued: the writer task delivers it.
+        try await waitUntil { try channel.sent == [.hello(cursor: nil), .listProjects] }
 
         await connection.stop()
         await #expect(throws: ConnectionError.notConnected) { try await connection.send(.listProjects) }
@@ -368,9 +369,9 @@ import Testing
         var states = connection.states.makeAsyncIterator()
         let start = ContinuousClock.now
         await connection.start()
-        // The second attempt comes only after the default first delay of one second.
+        // The second attempt comes only after the default first delay of a quarter second.
         #expect(await states.next(3) == [.connecting, .reconnecting(attempt: 1), .reconnecting(attempt: 2)])
-        #expect(ContinuousClock.now - start >= .seconds(1))
+        #expect(ContinuousClock.now - start >= .milliseconds(250))
         await connection.stop()
     }
 }

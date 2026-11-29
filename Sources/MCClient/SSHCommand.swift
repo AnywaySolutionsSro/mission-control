@@ -6,7 +6,9 @@ public enum SSHCommandError: Error, Equatable, Sendable {
     case unsafeSocketPath
 }
 
-/// The argv for reaching the host's control socket: `ssh … -- <host> "nc -U '<socket>'"`.
+/// The argv for reaching the host's control socket: `ssh … -- <host> "nc -U '<socket>'"`,
+/// always with the control channel's options (`SSHOptions.Channel.control`: its own master
+/// and compression).
 public enum SSHCommand {
     public static let executable = SSHOptions.executable
 
@@ -20,6 +22,6 @@ public enum SSHCommand {
         guard socketPath.hasPrefix("/"), ShellQuote.isSafeRemoteArgument(socketPath) else {
             throw SSHCommandError.unsafeSocketPath
         }
-        return options.arguments(host: host, remoteCommand: "nc -U " + ShellQuote.quote(socketPath))
+        return options.forControlChannel.arguments(host: host, remoteCommand: "nc -U " + ShellQuote.quote(socketPath))
     }
 }

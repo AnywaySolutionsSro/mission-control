@@ -1,0 +1,150 @@
+import Foundation
+import MCProtocol
+import MCSocket
+
+/// The one writer of a control connection. Everything the host sends a client goes through
+/// it: replies, the event stream, timeline and supervisor pushes, health, ports and pongs.
+/// `OutboundScheduler` decides what is written next, so an approval or a pong overtakes
+/// queued history and chunks, and a client that acknowledges (`LinkAck`) never has more than
+/// a window of bytes on the way.
+///
+/// `send` waits while its lane is full, which is how a slow client pushes back on whoever
+/// produces for it (the bounded event stream and `ClientOutbox` then cut it off, as before).
+/// Nothing here blocks the connection's read loop: `offer` and `answerPing` never wait.
+actor ClientWriter {
+    typealias Write = @Sendable (Data) async throws -> Void
+    typealias Now = @Sendable () -> ContinuousClock.Instant
+
+    private let write: Write
+    private let now: Now
+    private var scheduler = OutboundScheduler()
+    private var closed = false
+    private var finishing = false
+    /// `run()` waiting for something it may write.
+    private var idle: CheckedContinuation<Void, Never>?
+    /// Senders waiting for room, by lane.
+    private var waiting: [[CheckedContinuation<Void, Never>]] = OutboundScheduler.Lane.allCases.map { _ in [] }
+
+    init(write: @escaping Write, now: @escaping Now = { ContinuousClock.now }) {
+        self.write = write
+        self.now = now
+    }
+
+    init(connection: LineConnection) {
+        self.init(write: { try await connection.write($0) })
+    }
+
+    /// Bytes written and not yet acknowledged (all bytes written, for an older client).
+    var inFlight: Int64 { scheduler.inFlight }
+    /// The window in bytes, or nil for a client that has not acknowledged anything.
+    var windowBytes: Int? { scheduler.window?.bytes }
+
+    /// Queues `message` in its lane, waiting while that lane is full. False when the
+    /// message cannot be encoded within the line cap or the connection is ending. True
+    /// means queued, not written: a failed write ends `run()`.
+    @discardableResult
+    func send(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) async -> Bool {
+        guard let line = ControlServer.encode(message) else { return false }
+        let lane = lane ?? message.lane
+        while !closed, !finishing, !scheduler.hasRoom(in: lane) {
+            await withCheckedContinuation { waiting[lane.rawValue].append($0) }
+        }
+        return enqueue(line, in: lane)
+    }
+
+    /// `send` without waiting: false also when the lane is full.
+    @discardableResult
+    func offer(_ message: ServerMessage) -> Bool {
+        guard let line = ControlServer.encode(message), scheduler.hasRoom(in: message.lane) else { return false }
+        return enqueue(line, in: message.lane)
+    }
+
+    private func enqueue(_ line: Data, in lane: OutboundScheduler.Lane) -> Bool {
+        guard !closed, !finishing else { return false }
+        scheduler.enqueue(line, in: lane)
+        wake()
+        return true
+    }
+
+    /// Answers a ping ahead of everything queued, and takes the acknowledgement its nonce
+    /// may carry (`LinkAck`).
+    func answerPing(_ nonce: Int64) {
+        guard !closed, !finishing, let line = ControlServer.encode(.pong(nonce: nonce)) else { return }
+        if let received = LinkAck.received(in: nonce) {
+            scheduler.acknowledge(received, at: now())
+        }
+        scheduler.enqueuePong(line)
+        wake()
+    }
+
+    /// Writes until the connection ends: a failed write, `close()`, or `finish` once its
+    /// last line is out.
+    func run() async {
+        while !closed {
+            guard let line = scheduler.next() else {
+                if finishing { break }
+                await withCheckedContinuation { idle = $0 }
+                continue
+            }
+            releaseRoom()
+            do {
+                try await write(line)
+            } catch {
+                break
+            }
+        }
+        end()
+    }
+
+    /// Ends the connection in order: what is queued is dropped, `final` (the reason, if any)
+    /// is written, and `run()` returns.
+    func finish(with final: ServerMessage? = nil) {
+        guard !closed, !finishing else { return }
+        finishing = true
+        scheduler.finish(with: final.flatMap(ControlServer.encode))
+        releaseEveryone()
+    }
+
+    /// Ends the connection now. Waiting senders get false. While `finish` is writing its
+    /// last line this does nothing: `run()` ends by itself, or when the socket closes.
+    func close() {
+        guard !finishing else { return }
+        end()
+    }
+
+    private func end() {
+        closed = true
+        releaseEveryone()
+    }
+
+    private func wake() {
+        idle?.resume()
+        idle = nil
+    }
+
+    private func releaseRoom() {
+        for lane in OutboundScheduler.Lane.allCases where scheduler.hasRoom(in: lane) {
+            waiting[lane.rawValue].forEach { $0.resume() }
+            waiting[lane.rawValue] = []
+        }
+    }
+
+    private func releaseEveryone() {
+        waiting.joined().forEach { $0.resume() }
+        waiting = waiting.map { _ in [] }
+        wake()
+    }
+}
+
+extension ServerMessage {
+    /// Where the writer queues this message. Events must keep their order among themselves
+    /// (a client drops an event whose seq is not above the last), so the whole stream is
+    /// one lane; they are small, and decisions are among them.
+    var lane: OutboundScheduler.Lane {
+        switch self {
+        case .event: .urgent
+        case .artifactChunk, .fileChunk, .fileDiff: .bulk
+        default: .normal
+        }
+    }
+}

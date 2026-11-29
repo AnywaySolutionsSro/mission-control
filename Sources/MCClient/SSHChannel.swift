@@ -119,7 +119,7 @@ public final class SSHChannel: ByteChannel {
     }
 
     public func write(_ data: Data) async throws {
-        try core.write(data)
+        try await core.write(data)
     }
 
     public func close() async {

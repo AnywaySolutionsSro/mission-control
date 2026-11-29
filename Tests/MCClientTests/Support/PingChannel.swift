@@ -20,6 +20,8 @@ final class PingChannel: ByteChannel {
         var closed = false
         var pongs: Pongs
         var failWrites = false
+        var stalled = false
+        var stalledWrites: [CheckedContinuation<Void, any Error>] = []
     }
 
     private let stream: AsyncThrowingStream<Data, any Error>
@@ -37,6 +39,14 @@ final class PingChannel: ByteChannel {
 
     func write(_ data: Data) async throws {
         let message = try LineCodec.decode(ClientMessage.self, from: data.dropLast())
+        // A full pipe: the write does not return until the pipe drains or the link closes.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let wait = state.withLock { state in
+                if state.stalled, !state.closed { state.stalledWrites.append(continuation) }
+                return state.stalled && !state.closed
+            }
+            if !wait { continuation.resume() }
+        }
         let (fail, pongs) = state.withLock { state in
             if !state.failWrites { state.written.append(message) }
             return (state.failWrites, state.pongs)
@@ -50,9 +60,31 @@ final class PingChannel: ByteChannel {
     }
 
     func close() async {
-        state.withLock { $0.closed = true }
+        let stalled = state.withLock { state in
+            state.closed = true
+            defer { state.stalledWrites = [] }
+            return state.stalledWrites
+        }
+        stalled.forEach { $0.resume(throwing: ChannelError.closed) }
         continuation.finish()
     }
+
+    /// From now on a write hangs, the way a write to a full ssh pipe does.
+    func stallWrites() {
+        state.withLock { $0.stalled = true }
+    }
+
+    /// The pipe drains: hanging writes complete in order.
+    func releaseWrites() {
+        let stalled = state.withLock { state in
+            state.stalled = false
+            defer { state.stalledWrites = [] }
+            return state.stalledWrites
+        }
+        stalled.forEach { $0.resume() }
+    }
+
+    var stalledWrites: Int { state.withLock { $0.stalledWrites.count } }
 
     func serve(_ message: ServerMessage) {
         continuation.yield(try! LineCodec.encode(message).dropLast())
@@ -75,33 +107,50 @@ final class PingChannel: ByteChannel {
     var pings: [Int64] {
         sent.compactMap { if case .ping(let nonce) = $0 { nonce } else { nil } }
     }
+    /// The bytes each ping acknowledged (`LinkAck`).
+    var acknowledged: [Int64] { pings.compactMap(LinkAck.received) }
+    /// The bytes of the snapshot line this channel greets with, newline included.
+    var greetingBytes: Int64 { Int64(greeting.count) + 1 }
 }
 
-/// A sleep the test releases by hand: each `fire()` ends the oldest pending sleep.
-final class ManualTicker: Sendable {
+/// A clock the test moves by hand. `sleep` ends when `advance` reaches its deadline, so
+/// heartbeats, probes and deadlines run on virtual time: 60 s pass in microseconds.
+final class VirtualClock: Sendable {
     private struct Sleeper {
         let id: UUID
         let duration: Duration
+        let deadline: ContinuousClock.Instant
         let continuation: CheckedContinuation<Void, any Error>
     }
 
-    private let sleepers = Mutex<[Sleeper]>([])
-    private let requested = Mutex<[Duration]>([])
+    private struct State {
+        var now = ContinuousClock.now
+        var sleepers: [Sleeper] = []
+    }
 
-    var durations: [Duration] { requested.withLock { $0 } }
-    var waiting: Int { sleepers.withLock { $0.count } }
+    private let state = Mutex(State())
+    let start: ContinuousClock.Instant
+
+    init() {
+        start = state.withLock { $0.now }
+    }
+
+    var now: ContinuousClock.Instant { state.withLock { $0.now } }
+    var elapsed: Duration { now - start }
+    var waiting: Int { state.withLock { $0.sleepers.count } }
 
     /// Pending sleeps of `duration`.
     func waiting(for duration: Duration) -> Int {
-        sleepers.withLock { $0.filter { $0.duration == duration }.count }
+        state.withLock { $0.sleepers.filter { $0.duration == duration }.count }
     }
 
     func sleep(_ duration: Duration) async throws {
-        requested.withLock { $0.append(duration) }
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                sleepers.withLock { $0.append(Sleeper(id: id, duration: duration, continuation: continuation)) }
+                state.withLock {
+                    $0.sleepers.append(Sleeper(id: id, duration: duration, deadline: $0.now + duration, continuation: continuation))
+                }
                 // Cancelled before the sleeper was registered: the handler found nothing.
                 if Task.isCancelled { cancel(id) }
             }
@@ -111,23 +160,22 @@ final class ManualTicker: Sendable {
     }
 
     private func cancel(_ id: UUID) {
-        let sleeper = sleepers.withLock { list -> Sleeper? in
-            guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
-            return list.remove(at: index)
+        let sleeper = state.withLock { state -> Sleeper? in
+            guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
+            return state.sleepers.remove(at: index)
         }
         sleeper?.continuation.resume(throwing: CancellationError())
     }
 
-    /// Ends the oldest pending sleep of `duration` (of any length when nil); false when
-    /// none is pending.
-    @discardableResult
-    func fire(_ duration: Duration? = nil) -> Bool {
-        let sleeper = sleepers.withLock { list -> Sleeper? in
-            guard let index = list.firstIndex(where: { duration == nil || $0.duration == duration }) else { return nil }
-            return list.remove(at: index)
+    /// Moves the clock forward and ends every sleep whose deadline has come, earliest first.
+    func advance(_ duration: Duration) {
+        let due = state.withLock { state -> [Sleeper] in
+            state.now += duration
+            let due = state.sleepers.filter { $0.deadline <= state.now }.sorted { $0.deadline < $1.deadline }
+            state.sleepers.removeAll { $0.deadline <= state.now }
+            return due
         }
-        sleeper?.continuation.resume()
-        return sleeper != nil
+        due.forEach { $0.continuation.resume() }
     }
 }
 

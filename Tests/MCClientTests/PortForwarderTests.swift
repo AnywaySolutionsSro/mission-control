@@ -108,7 +108,7 @@ struct PortForwardCommandTests {
         let argv = try PortForwardCommand.arguments(host: studio, localPort: 4321, remotePort: 4321, remoteAddress: .loopbackV4)
         #expect(argv == [
             "-N", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3",
             "-o", "ConnectTimeout=10",
             "-o", "ExitOnForwardFailure=yes", "-o", "GatewayPorts=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
             "-L", "127.0.0.1:4321:127.0.0.1:4321",

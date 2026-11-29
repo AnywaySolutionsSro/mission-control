@@ -30,9 +30,11 @@ struct ScratchDirectory {
 
     @Test func standaloneOptionsAreTheClassicOnes() {
         #expect(SSHOptions.standalone.common == [
-            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3",
             "-o", "ConnectTimeout=10",
         ])
+        // ssh alone gives up on a dead connection in under 10 s.
+        #expect(SSHOptions.serverAliveInterval * SSHOptions.serverAliveCountMax < 10)
         #expect(SSHOptions.standalone.control(.exit, host: host) == nil)
         #expect(SSHOptions.executable.path == "/usr/bin/ssh")
     }
@@ -51,6 +53,57 @@ struct ScratchDirectory {
         #expect(options.control(.exit, host: host) == ["-O", "exit", "-o", "ControlPath=" + scratch.path + "/cm/%C", "--", "me@studio.local"])
         #expect(options.control(.check, host: host)?.prefix(2) == ["-O", "check"])
         #expect(try SSHCommand.arguments(host: host, socketPath: "/s.sock", options: options).contains("ControlMaster=auto"))
+    }
+
+    /// Audit finding 5: ssh compresses per connection, so the control channel has a master
+    /// of its own and is the only one compressed.
+    @Test func onlyTheControlChannelIsCompressedOnAMasterOfItsOwn() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let shared = SSHOptions(controlDirectory: directory)
+        let control = shared.forControlChannel
+        #expect(shared.channel == .shared)
+        #expect(control.channel == .control)
+        #expect(control.forControlChannel == control)
+        #expect(control.common.contains("Compression=yes"))
+        #expect(control.controlPath == scratch.path + "/cm/c-%C")
+        #expect(!shared.common.contains { $0.hasPrefix("Compression") })
+
+        let channel = try SSHCommand.arguments(host: host, socketPath: "/s.sock", options: shared)
+        #expect(channel.contains("Compression=yes"))
+        #expect(channel.contains("ControlPath=" + scratch.path + "/cm/c-%C"))
+        #expect(try SSHCommand.arguments(host: host, socketPath: "/s.sock").contains("Compression=yes"))
+        // A terminal and a port forward are left as they are.
+        let terminal = shared.arguments(host: host, remoteCommand: "tmux attach", tty: true)
+        let forward = try PortForwardCommand.arguments(
+            host: host, localPort: 3000, remotePort: 3000, remoteAddress: .loopbackV4, options: shared)
+        for argv in [terminal, forward] {
+            #expect(!argv.contains { $0.hasPrefix("Compression") })
+            #expect(!argv.contains { $0.contains("/c-%C") })
+        }
+        // Nothing here ever asks for more than the restricted key allows.
+        for argv in [channel, terminal, forward] {
+            #expect(!argv.contains("-A") && !argv.contains("-R") && !argv.contains("ForwardAgent=yes"))
+            #expect(!argv.contains { $0.hasPrefix("PermitLocalCommand") || $0.hasPrefix("ProxyCommand") })
+        }
+    }
+
+    @Test func theFourMastersNeverShareASocketAndEveryNameFits() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let paths = [(false, false), (false, true), (true, false), (true, true)].map {
+            directory.controlPath(appKey: $0.0, controlChannel: $0.1)
+        }
+        #expect(paths == ["%C", "c-%C", "k-%C", "k-c-%C"].map { scratch.path + "/cm/" + $0 })
+        #expect(directory.controlPath == paths[0])
+        #expect(directory.appKeyControlPath == paths[2])
+        // "/k-c-" + 40 hex characters + ssh's 17-character suffix while binding.
+        #expect(SSHControlDirectory.expandedNameLength == 5 + 40 + 17)
+        let longest = String(repeating: "a", count: SSHControlDirectory.socketPathLimit - SSHControlDirectory.expandedNameLength - 1)
+        #expect(SSHControlDirectory.isUsable("/" + longest))
+        #expect(!SSHControlDirectory.isUsable("/" + longest + "a"))
     }
 }
 
@@ -72,6 +125,9 @@ struct ScratchDirectory {
         // Never one master for both keys: riding the other's connection would skip mc-relay.
         #expect(personal.controlPath == scratch.path + "/cm/%C")
         #expect(app.controlPath == scratch.path + "/cm/k-%C")
+        #expect(app.forControlChannel.controlPath == scratch.path + "/cm/k-c-%C")
+        #expect(app.forControlChannel.identity == identity)
+        #expect(app.forControlChannel.with(identity: nil) == personal.forControlChannel)
         #expect(directory.appKeyControlPath == scratch.path + "/cm/k-%C")
         #expect(app.common.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
         #expect(app.control(.exit, host: host)
@@ -108,7 +164,7 @@ struct ScratchDirectory {
         let channel = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: app)
         let launched = try #require(launcher.launches.first?.arguments)
         #expect(launched.prefix(2) == ["-i", "/k/id"])
-        #expect(launched.contains("ControlPath=" + scratch.path + "/cm/k-%C"))
+        #expect(launched.contains("ControlPath=" + scratch.path + "/cm/k-c-%C"))
         await channel.close()
         // The `identity:` shorthand is the same thing.
         let short = try SSHChannel(host: host, socketPath: "/s/control.sock", launcher: launcher, options: personal, identity: identity)
@@ -240,8 +296,16 @@ struct ScratchDirectory {
         #expect(master.host == host)
         #expect(master.options == options)
         await master.exit()
-        #expect(launcher.launches.map(\.arguments) == [options.control(.exit, host: host)!])
-        #expect(launcher.terminations == 1)
+        // Both of the key's masters: the control channel's and the shared one.
+        #expect(Set(launcher.launches.map(\.arguments)) == [
+            options.control(.exit, host: host)!, options.forControlChannel.control(.exit, host: host)!,
+        ])
+        #expect(launcher.launches.count == 2)
+        #expect(launcher.terminations == 2)
+        // Asked from the control channel's own options, it is the same two.
+        let again = FakeLauncher()
+        await SSHMaster(host: host, options: options.forControlChannel, launcher: again, timeout: .milliseconds(50)).exit()
+        #expect(again.launches.map(\.arguments) == [options.forControlChannel.control(.exit, host: host)!])
     }
 
     @Test func aLaunchFailureIsIgnored() async throws {
@@ -250,7 +314,7 @@ struct ScratchDirectory {
         let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
         let launcher = FakeLauncher(fails: true)
         await SSHMaster(host: host, options: options, launcher: launcher).exit()
-        #expect(launcher.launches.count == 1)
+        #expect(launcher.launches.count == 2)
     }
 
     @Test func exitBlockingWaitsAtMostTheTimeout() throws {
@@ -261,7 +325,7 @@ struct ScratchDirectory {
         let start = ContinuousClock.now
         SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50)).exitBlocking()
         #expect(ContinuousClock.now - start < .seconds(2))
-        #expect(launcher.launches.count == 1)
+        #expect(launcher.launches.count == 2)
         #expect(SSHMaster.defaultTimeout == .seconds(3))
     }
 }

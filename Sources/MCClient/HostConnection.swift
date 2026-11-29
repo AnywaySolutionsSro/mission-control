@@ -3,21 +3,30 @@ import MCProtocol
 
 public enum ConnectionError: Error, Equatable, Sendable {
     case notConnected
+    /// Too much is queued for a link that is not taking it (`SendQueue`).
+    case backpressure
 }
 
-/// The client's link to one host: (re)connects with backoff, says `.hello(cursor:)` with
-/// the last event seq it saw so the host replays what was missed, and drops replayed
-/// duplicates. Retries forever until `stop()`.
+/// The client's link to one host: (re)connects with backoff and says `.hello(cursor:)` with
+/// the last event seq it saw. The host answers every hello with a snapshot of its whole
+/// state (it does not replay from the cursor), which resets the seq here; an event at or
+/// below the last seq is a duplicate and is dropped. Retries forever until `stop()`.
 ///
-/// A link counts as `.connected` only once the host has sent a valid line after hello
-/// (the host always answers hello with a snapshot). Over ssh, writing hello succeeds as
-/// soon as ssh starts, before it has reached or authenticated to the host.
+/// A link counts as `.connected` only once the host has sent a valid line after hello.
+/// Over ssh, writing hello succeeds as soon as ssh starts, before it has reached or
+/// authenticated to the host; a channel that delivers nothing within
+/// `Heartbeat.helloTimeout` is closed as dead.
+///
+/// Nothing here waits for the link. `send` queues (`SendQueue`) and a task per channel
+/// writes, so a full ssh pipe never holds up reading, the heartbeat or `checkNow()`.
 ///
 /// With a host that announces `HostFeature.ping`, a heartbeat pings every
-/// `Heartbeat.interval` and declares the link dead after `Heartbeat.missedLimit` pings went
-/// unanswered; `checkNow()` probes at once (after wake or a network change). A dead link is
-/// closed, `resetTransport` runs (dropping a hung ssh master) and the next attempt starts
-/// without waiting for the backoff.
+/// `Heartbeat.interval`; each ping also acknowledges the bytes received (`LinkAck`), and
+/// one more goes out whenever `LinkAck.ackEveryBytes` arrived. Any line from the host
+/// proves the link; after `Heartbeat.silenceLimit` of silence it is declared dead.
+/// `checkNow()` probes at once (after wake or a network change). A dead link is closed,
+/// `resetTransport` runs (dropping a hung ssh master) and the next attempt starts without
+/// waiting for the backoff.
 public actor HostConnection {
     public typealias ChannelFactory = @Sendable () async throws -> any ByteChannel
     public typealias Sleep = @Sendable (Duration) async throws -> Void
@@ -35,6 +44,9 @@ public actor HostConnection {
 
     /// How many state changes `states` keeps for a slow reader (only the newest matter).
     public static let stateBufferSize = 16
+    /// How many bytes may wait to be written: room for a few of the largest lines (an
+    /// attachment chunk is about 700 KB).
+    public static let defaultSendLimitBytes = 4 * 1024 * 1024
     /// Shown, as `.failed`, when the host speaks a newer protocol than this client.
     public static let updateMessage = "Update Octopod on this Mac"
 
@@ -50,7 +62,7 @@ public actor HostConnection {
     let now: Now
     private let resetTransport: @Sendable () async -> Void
     /// The channel being opened or used, closed by `stop()`.
-    private var currentChannel: (any ByteChannel)?
+    private(set) var currentChannel: (any ByteChannel)?
     /// The channel once the host has spoken; `send` requires it.
     private(set) var liveChannel: (any ByteChannel)?
     private var runTask: Task<Void, Never>?
@@ -68,6 +80,13 @@ public actor HostConnection {
     var pinger = Pinger()
     var heartbeatTask: Task<Void, Never>?
     var probeTask: Task<Void, Never>?
+    var helloTask: Task<Void, Never>?
+    /// What is yet to be written to the current channel, and the task that writes it.
+    var outbound: SendQueue
+    var writerTask: Task<Void, Never>?
+    /// The writer waiting for something to write.
+    var writerIdle: CheckedContinuation<Void, Never>?
+    let sendLimitBytes: Int
 
     public init(
         makeChannel: @escaping ChannelFactory,
@@ -76,6 +95,7 @@ public actor HostConnection {
         heartbeat: Heartbeat = .default,
         tick: @escaping Sleep = { try await Task.sleep(for: $0) },
         now: @escaping Now = { ContinuousClock.now },
+        sendLimitBytes: Int = HostConnection.defaultSendLimitBytes,
         resetTransport: @escaping @Sendable () async -> Void = {}
     ) {
         (messages, messageSink) = AsyncStream.makeStream()
@@ -87,6 +107,8 @@ public actor HostConnection {
         self.heartbeat = heartbeat
         self.tick = tick
         self.now = now
+        self.sendLimitBytes = sendLimitBytes
+        outbound = SendQueue(limitBytes: sendLimitBytes)
         self.resetTransport = resetTransport
     }
 
@@ -108,13 +130,6 @@ public actor HostConnection {
         latencySink.finish()
     }
 
-    /// Sends `message` on the current connection. Throws `.notConnected` unless the state
-    /// is `.connected`. Success means written to the link, not processed by the host.
-    public func send(_ message: ClientMessage) async throws {
-        guard let channel = liveChannel else { throw ConnectionError.notConnected }
-        try await channel.write(LineCodec.encode(message))
-    }
-
     /// Asks for fresh proof that the link works, for when it may have died unnoticed (wake
     /// from sleep, a network change, the app returning after a long time). A live link is
     /// probed with a ping, or reopened when the host cannot answer pings. Otherwise the
@@ -123,7 +138,7 @@ public actor HostConnection {
     public func checkNow() async {
         guard !stopped, runTask != nil else { return }
         if liveChannel != nil, pinger.isEnabled {
-            await probe()
+            probe()
             return
         }
         skipBackoff = true
@@ -187,13 +202,19 @@ public actor HostConnection {
         currentChannel = channel
         generation += 1
         pinger = Pinger()
+        outbound = SendQueue(limitBytes: sendLimitBytes)
         var connected = false
         do {
             // stop() may have run while the channel was opening and could not close it.
             guard !stopped else { throw CancellationError() }
             let lines = channel.lines()
-            try await channel.write(LineCodec.encode(ClientMessage.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current)))
+            try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current))
+            startWriter(on: channel)
+            startHelloDeadline()
             for try await line in lines {
+                if pinger.heard(lineBytes: line.count, at: now()), pinger.isEnabled {
+                    sendPing()
+                }
                 let decoded: ServerMessage?
                 do {
                     decoded = try LineCodec.decodeKnown(ServerMessage.self, from: line)
@@ -211,6 +232,8 @@ public actor HostConnection {
                 if !connected {
                     connected = true
                     liveChannel = channel
+                    helloTask?.cancel()
+                    helloTask = nil
                     stateSink.yield(.connected)
                 }
                 if case .pong(let nonce) = message {
@@ -226,6 +249,7 @@ public actor HostConnection {
             // The connection is over either way; the caller reconnects with backoff.
         }
         stopHeartbeat()
+        stopWriter()
         if connected {
             latencySink.yield(nil)
         }
