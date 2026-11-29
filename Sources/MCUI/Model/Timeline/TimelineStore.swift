@@ -10,6 +10,10 @@ import Observation
 ///
 /// Rules:
 /// - Consecutive tool calls share one `.tools` strip whose id is its first call's item id.
+/// - A call whose `parentToolUseId` names a call held (a subagent's work under its Task
+///   call) joins that call's children, one level deep: a grandchild joins the top-level
+///   call. Only that call's row changes. A call whose parent is unknown is drawn as usual.
+/// - A `.notice` is a row of its own (it ends a tool strip).
 /// - `.plan` items are not rows: the newest one drives `now`. `.unknown` items are skipped.
 /// - A later item with an id already held replaces it in place. An id keeps the category
 ///   it first arrived with (a row, a plan, or an unknown record); a later item that would
@@ -33,6 +37,8 @@ public final class TimelineStore {
         public static let userText = 16_384
         public static let assistantText = 65_536
         public static let stateMessage = 160
+        /// Characters of a notice's line, sanitized.
+        public static let noticeText = 200
     }
 
     public let sessionId: String
@@ -53,6 +59,9 @@ public final class TimelineStore {
     /// The tool strips the user opened (true) or folded (false), by strip id. Kept for the
     /// life of the store (this session, while the app runs), across resets.
     public private(set) var stripOverrides: [String: Bool] = [:]
+    /// The ids of the rows built anew (not taken from the cache) since the last update
+    /// began: spec §8a.2's "one delta invalidates exactly one row", observable in tests.
+    @ObservationIgnored public private(set) var lastBuiltRowIds: [String] = []
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
@@ -82,16 +91,27 @@ public final class TimelineStore {
     private struct Call {
         let itemId: String
         let call: ToolCall
+        /// The calls made under this one, oldest first.
+        var children: [Call] = []
+    }
+
+    private struct Notice {
+        let id: String
+        let at: Date
+        /// Bounded, not yet sanitized.
+        let text: String
     }
 
     private enum Piece {
         case message(Message)
         case tool(Call)
+        case notice(Notice)
 
         var id: String {
             switch self {
             case .message(let message): message.id
             case .tool(let call): call.itemId
+            case .notice(let notice): notice.id
             }
         }
     }
@@ -99,15 +119,28 @@ public final class TimelineStore {
     private enum Slot {
         case message(Message)
         case tools(id: String, calls: [Call])
+        case notice(Notice)
+    }
+
+    /// A top-level call: its strip's slot and its index in the strip.
+    private struct Anchor {
+        let slot: Int
+        let index: Int
     }
 
     private enum Location {
-        case message(slot: Int)
+        /// A message or a notice.
+        case row(slot: Int)
         case call(slot: Int, index: Int)
+        /// One of the children of the call at `slot`, `index`.
+        case child(slot: Int, index: Int, child: Int)
     }
 
     @ObservationIgnored private var slots: [Slot] = []
     @ObservationIgnored private var locations: [String: Location] = [:]
+    /// Where each call held sits, by `toolUseId` (for a nested call, its top-level call):
+    /// where a nested call finds its parent.
+    @ObservationIgnored private var anchors: [String: Anchor] = [:]
     /// Sanitized rows by row id, and tool calls by item id, until they change.
     @ObservationIgnored private var rowCache: [String: TimelineRow] = [:]
     @ObservationIgnored private var callCache: [String: ToolCallRow] = [:]
@@ -128,6 +161,7 @@ public final class TimelineStore {
     public func replaceAll(_ items: [TimelineItem]) {
         slots = []
         locations = [:]
+        anchors = [:]
         rowCache = [:]
         callCache = [:]
         others = []
@@ -197,8 +231,9 @@ public final class TimelineStore {
         case .plan(let steps):
             ingestOther(item.id, plan: steps)
             return false
-        case .notice, .unknown:
-            // A notice is not drawn yet: it gets its own row with the structured session view.
+        case .notice(let text):
+            piece = .notice(Notice(id: item.id, at: item.at, text: TimelineText.bounded(text, Limits.noticeText)))
+        case .unknown:
             ingestOther(item.id, plan: nil)
             return false
         case .userMessage(let text):
@@ -248,26 +283,52 @@ public final class TimelineStore {
 
     // MARK: Layout
 
-    /// Appends a row, or joins the tool strip at the end.
+    /// Appends a row, joins the tool strip at the end, or joins the children of its parent.
     private func place(_ piece: Piece) {
         switch piece {
         case .message(let message):
-            locations[message.id] = .message(slot: slots.count)
+            locations[message.id] = .row(slot: slots.count)
             slots.append(.message(message))
+        case .notice(let notice):
+            locations[notice.id] = .row(slot: slots.count)
+            slots.append(.notice(notice))
         case .tool(let call):
+            if let anchor = nest(call) {
+                anchors[call.call.toolUseId] = anchor
+                return
+            }
             // A question stands alone: it is drawn as the exchange, not as a capsule.
             let last = call.call.question == nil && !endsWithQuestion ? slots.indices.last : nil
             let joined = last.map { last in
                 updateStrip(at: last) { calls in
                     locations[call.itemId] = .call(slot: last, index: calls.count)
+                    anchors[call.call.toolUseId] = Anchor(slot: last, index: calls.count)
                     calls.append(call)
                 }
             } ?? false
             if !joined {
                 locations[call.itemId] = .call(slot: slots.count, index: 0)
+                // A question is drawn as the exchange: nothing nests under it.
+                if call.call.question == nil {
+                    anchors[call.call.toolUseId] = Anchor(slot: slots.count, index: 0)
+                }
                 slots.append(.tools(id: call.itemId, calls: [call]))
             }
         }
+    }
+
+    /// Adds `call` to the children of the top-level call its parent is (or is under), and
+    /// returns where that call is; nil when its parent is not held, or it is a question
+    /// (drawn as the exchange, never nested).
+    private func nest(_ call: Call) -> Anchor? {
+        guard call.call.question == nil, let parent = call.call.parentToolUseId,
+              let anchor = anchors[parent] else { return nil }
+        _ = updateStrip(at: anchor.slot) { calls in
+            locations[call.itemId] = .child(slot: anchor.slot, index: anchor.index, child: calls[anchor.index].children.count)
+            calls[anchor.index].children.append(Call(itemId: call.itemId, call: call.call))
+            callCache[calls[anchor.index].itemId] = nil
+        }
+        return anchor
     }
 
     /// The last row is a question's own strip.
@@ -279,13 +340,25 @@ public final class TimelineStore {
     /// Replaces a held item in place; false when its row shape changed.
     private func patch(_ id: String, with piece: Piece) -> Bool {
         switch (locations[id], piece) {
-        case (.message(let slot)?, .message(let message)):
+        case (.row(let slot)?, .message(let message)):
+            guard case .message = slots[slot] else { return false }
             slots[slot] = .message(message)
+            rowCache[id] = nil
+            return true
+        case (.row(let slot)?, .notice(let notice)):
+            guard case .notice = slots[slot] else { return false }
+            slots[slot] = .notice(notice)
             rowCache[id] = nil
             return true
         case (.call(let slot, let index)?, .tool(let call)):
             callCache[id] = nil
-            return updateStrip(at: slot) { $0[index] = call }
+            return updateStrip(at: slot) { $0[index] = Call(itemId: id, call: call.call, children: $0[index].children) }
+        case (.child(let slot, let index, let child)?, .tool(let call)):
+            callCache[id] = nil
+            return updateStrip(at: slot) { calls in
+                calls[index].children[child] = Call(itemId: id, call: call.call)
+                callCache[calls[index].itemId] = nil
+            }
         default:
             return false
         }
@@ -302,12 +375,16 @@ public final class TimelineStore {
         return true
     }
 
-    /// Every row item held, oldest first.
+    /// Every row item held, oldest first: a call, then the calls made under it.
     private func flatten() -> [Piece] {
         slots.flatMap { slot -> [Piece] in
             switch slot {
             case .message(let message): [.message(message)]
-            case .tools(_, let calls): calls.map(Piece.tool)
+            case .notice(let notice): [.notice(notice)]
+            case .tools(_, let calls):
+                calls.flatMap { call in
+                    [.tool(Call(itemId: call.itemId, call: call.call))] + call.children.map(Piece.tool)
+                }
             }
         }
     }
@@ -315,6 +392,7 @@ public final class TimelineStore {
     private func rebuild(_ pieces: [Piece]) {
         slots = []
         locations = [:]
+        anchors = [:]
         rowCache = [:]
         callCache = [:]
         pieces.forEach(place)
@@ -346,6 +424,7 @@ public final class TimelineStore {
 
     private func publish() {
         withMutation(keyPath: \.rows) {}
+        lastBuiltRowIds = []
         visibleRows = slots.suffix(windowSize).map(row(for:))
     }
 
@@ -358,23 +437,32 @@ public final class TimelineStore {
             let row: TimelineRow = message.isUser
                 ? .user(id: message.id, at: message.at, text: TimelineText.user(message.text))
                 : .assistant(id: message.id, at: message.at, text: TimelineText.assistant(message.text))
-            rowCache[message.id] = row
-            return row
+            return built(row)
+        case .notice(let notice):
+            if let cached = rowCache[notice.id] {
+                return cached
+            }
+            return built(.notice(id: notice.id, at: notice.at, text: CardText.plain(notice.text, maxLength: Limits.noticeText)))
         case .tools(let id, let calls):
             if let cached = rowCache[id] {
                 return cached
             }
-            let row = TimelineRow.tools(id: id, calls: calls.map(callRow))
-            rowCache[id] = row
-            return row
+            return built(.tools(id: id, calls: calls.map(callRow)))
         }
+    }
+
+    /// Caches a row just built, and notes that it was built.
+    private func built(_ row: TimelineRow) -> TimelineRow {
+        rowCache[row.id] = row
+        lastBuiltRowIds.append(row.id)
+        return row
     }
 
     private func callRow(_ call: Call) -> ToolCallRow {
         if let cached = callCache[call.itemId] {
             return cached
         }
-        let row = ToolCallRow(call.call)
+        let row = ToolCallRow(call.call, children: call.children.map(callRow))
         callCache[call.itemId] = row
         return row
     }
@@ -387,6 +475,7 @@ extension ToolCall {
     func stopped() -> ToolCall {
         ToolCall(
             toolUseId: toolUseId, name: name, summary: summary, detail: Self.stoppedDetail, status: .failed,
-            durationMs: durationMs, filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved)
+            durationMs: durationMs, filePath: filePath, linesAdded: linesAdded, linesRemoved: linesRemoved,
+            parentToolUseId: parentToolUseId, userModified: userModified)
     }
 }

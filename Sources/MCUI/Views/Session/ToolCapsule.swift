@@ -51,19 +51,93 @@ enum ToolTone: Hashable {
     }
 }
 
-/// A run of consecutive tool calls: capsules that wrap onto more lines as needed.
+/// Part of a strip: capsules that flow together, or one call with the work made under it.
+enum ToolStripRun: Identifiable, Equatable {
+    /// `id` is the first call's.
+    case flow(id: String, calls: [ToolCallRow])
+    case nested(ToolCallRow)
+
+    var id: String {
+        switch self {
+        case .flow(let id, _): id
+        case .nested(let call): call.id
+        }
+    }
+
+    /// Consecutive calls without children flow together; each call with children is a run
+    /// of its own.
+    static func runs(_ calls: [ToolCallRow]) -> [ToolStripRun] {
+        var runs: [ToolStripRun] = []
+        var flat: [ToolCallRow] = []
+        for call in calls {
+            if call.children.isEmpty {
+                flat.append(call)
+                continue
+            }
+            if !flat.isEmpty {
+                runs.append(.flow(id: flat[0].id, calls: flat))
+                flat = []
+            }
+            runs.append(.nested(call))
+        }
+        return flat.isEmpty ? runs : runs + [.flow(id: flat[0].id, calls: flat)]
+    }
+}
+
+/// A run of consecutive tool calls: capsules that wrap onto more lines as needed, and a
+/// subagent's calls nested under the call that started it.
 struct ToolStrip: View {
+    /// A subagent shows this many of its newest calls; the rest are counted.
+    static let childLimit = 24
+
     let calls: [ToolCallRow]
     /// Ring the failed capsules, so the one that failed stands out once the strip opens.
     let highlightsFailures: Bool
 
     var body: some View {
-        FlowLayout(spacing: Metrics.sm) {
-            ForEach(calls, content: capsule)
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            ForEach(ToolStripRun.runs(calls), content: run)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: ToolText.stripLabel(calls)))
+    }
+
+    @ViewBuilder func run(_ run: ToolStripRun) -> some View {
+        switch run {
+        case .flow(_, let calls):
+            FlowLayout(spacing: Metrics.sm) {
+                ForEach(calls, content: capsule)
+            }
+        case .nested(let parent):
+            nested(parent)
+        }
+    }
+
+    /// The call, then its children indented behind a hairline.
+    func nested(_ parent: ToolCallRow) -> some View {
+        let hidden = max(0, parent.children.count - Self.childLimit)
+        return VStack(alignment: .leading, spacing: Metrics.xs + 2) {
+            capsule(parent)
+            HStack(alignment: .top, spacing: Metrics.md) {
+                Capsule().fill(Palette.stroke).frame(width: 2).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    if hidden > 0 {
+                        Text(verbatim: Self.hiddenText(hidden))
+                            .font(Typography.small)
+                            .foregroundStyle(Palette.textTertiary)
+                    }
+                    FlowLayout(spacing: Metrics.sm) {
+                        ForEach(parent.children.suffix(Self.childLimit), content: capsule)
+                    }
+                }
+            }
+            .padding(.leading, Metrics.md)
+        }
+    }
+
+    static func hiddenText(_ count: Int) -> String {
+        count == 1 ? "1 earlier step" : "\(count) earlier steps"
     }
 
     func capsule(_ call: ToolCallRow) -> ToolCapsule {
@@ -75,6 +149,8 @@ struct ToolStrip: View {
 /// for an edit. Clicking it opens the call's detail in a popover.
 struct ToolCapsule: View {
     static let maxTitleWidth: CGFloat = 340
+    /// After the title of a call whose input the user changed before it ran.
+    static let editedLabel = "edited"
     /// One height for every capsule, so wrapped lines keep an even rhythm.
     static let height: CGFloat = 28
 
@@ -95,6 +171,11 @@ struct ToolCapsule: View {
                     .frame(maxWidth: Self.maxTitleWidth, alignment: .leading)
                     .fixedSize()
                 counts(tone)
+                if call.isEdited {
+                    Text(verbatim: Self.editedLabel)
+                        .font(Typography.small)
+                        .foregroundStyle(tone.text.opacity(0.7))
+                }
                 if call.status == .failed {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10, weight: .bold))

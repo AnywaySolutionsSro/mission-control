@@ -328,7 +328,7 @@ struct AppModelTests {
         model.sendText(sessionId: "nope", text: "x")
         model.interrupt(sessionId: "s-9b10")
         model.interrupt(sessionId: "nope")
-        #expect(sent.all == [
+        #expect(sent.all.map(\.withoutClientId) == [
             .sendText(sessionId: "s-9b10", text: "run the tests"),
             .interrupt(sessionId: "s-9b10"),
         ])

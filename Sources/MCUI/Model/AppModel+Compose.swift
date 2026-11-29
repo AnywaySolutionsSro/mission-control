@@ -1,0 +1,190 @@
+import Foundation
+import MCProtocol
+
+/// What a pending chip says about its message: the host's last answer, or how long it has
+/// gone without one (spec §8a.1).
+public enum PendingPhase: Equatable, Sendable {
+    /// Just sent: no line yet.
+    case fresh
+    /// No answer for `AppModel.sendingAfter`: "Sending…".
+    case sending
+    /// No answer for `AppModel.unconfirmedAfter`: it may never have arrived ("Send again").
+    case unconfirmed
+    case queued, delivered, dropped
+    /// "Take back" was asked; waiting for the host.
+    case takingBack
+}
+
+/// A pending message as the conversation draws it.
+public struct PendingChip: Equatable, Identifiable, Sendable {
+    public let input: SentInput
+    public let phase: PendingPhase
+    /// "Send again" would act now (`AppModel.canSendAgain`).
+    public var offersSendAgain = false
+
+    public var id: UUID { input.id }
+}
+
+/// The composer always sends (spec §8): Return hands the message to the host at once,
+/// whether or not the agent works, and nothing waits for an answer. A message sent into a
+/// running turn shows as a pending chip under the conversation until the conversation
+/// shows it; the host's `inputState` says whether the agent took it into the current step
+/// or an interrupt dropped it (then "Send again"). There is no local queue: the only
+/// holding back is the offline queue while the link comes back (`AppModel+Offline`).
+extension AppModel {
+    /// A chip without an answer says "Sending…" after this long (spec §8a.1).
+    public static let sendingAfter: TimeInterval = 2
+    /// After this long without an answer it may never have arrived: "Send again".
+    public static let unconfirmedAfter: TimeInterval = 30
+
+    /// Sends the selected session's draft and clears it; while the link is coming back it
+    /// is queued and sent on reconnect (`sendText`). Refused (draft kept) when it is blank,
+    /// the session is gone, or the host is unreachable for good.
+    public func sendComposer() {
+        guard canWriteToSession, let id = selection.sessionId,
+              sessions.contains(where: { $0.id == id }) else { return }
+        guard !attachments.hasAttachments(id) else { return sendComposerWithAttachments(id) }
+        let text = (composerDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        // Refused (a full offline queue): the draft stays.
+        guard sendText(sessionId: id, text: text) else { return }
+        composerDrafts[id] = nil
+        conversationJumpedToLatest()
+    }
+
+    /// The pending messages of `sessionId`, oldest first.
+    public func pendingInputs(for sessionId: String) -> [SentInput] {
+        sentInputs.pending(for: sessionId)
+    }
+
+    /// The pending chips of `sessionId`, oldest first. Reads the clock only while a chip
+    /// waits for its first answer, so the list is not drawn again every second otherwise.
+    public func pendingChips(for sessionId: String) -> [PendingChip] {
+        let inputs = sentInputs.pending(for: sessionId)
+        let clock = inputs.contains { $0.state == nil } ? now : .distantPast
+        return inputs.map { input in
+            let phase = Self.phase(of: input, now: clock)
+            return PendingChip(input: input, phase: phase, offersSendAgain: canSendAgain(phase))
+        }
+    }
+
+    /// "Send again" acts on a chip in `phase`: a dropped message (sent under a new id), or
+    /// an unconfirmed one only when the host is known to confirm messages and take a
+    /// repeated id once (`hostConfirmsInputs`); a host that does neither would type it
+    /// twice. Never while nothing can be sent or queued.
+    func canSendAgain(_ phase: PendingPhase) -> Bool {
+        guard canWriteToSession else { return false }
+        return phase == .dropped || (phase == .unconfirmed && hostConfirmsInputs)
+    }
+
+    static func phase(of input: SentInput, now: Date) -> PendingPhase {
+        if input.isTakingBack {
+            return .takingBack
+        }
+        switch input.state {
+        case .queued: return .queued
+        case .delivered: return .delivered
+        case .dropped: return .dropped
+        case nil:
+            let age = now.timeIntervalSince(input.sentAt)
+            return age >= unconfirmedAfter ? .unconfirmed : (age >= sendingAfter ? .sending : .fresh)
+        }
+    }
+
+    /// Sends `text` now, or queues it while the link comes back, under `clientId`. False
+    /// when nothing went: a failed link, a blank text, a gone session, or a full offline queue.
+    @discardableResult
+    func submit(_ text: String, to sessionId: String, clientId: UUID) -> Bool {
+        guard canWriteToSession, let session = sessions.first(where: { $0.id == sessionId }),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        // While the link is coming back, the message waits (`AppModel+Offline`).
+        guard !isQueueing else {
+            return enqueueText(session, text: text, clientId: clientId)
+        }
+        deliver(text, to: sessionId, clientId: clientId)
+        return true
+    }
+
+    /// Sends `text` to the session now and shows its chip: one message in the outbox,
+    /// nothing awaited.
+    func deliver(_ text: String, to sessionId: String, clientId: UUID) {
+        sentInputs = sentInputs.adding(SentInput(id: clientId, text: text, sentAt: clock()), to: sessionId)
+        onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId))
+    }
+
+    /// "Take back" on a message the agent holds for its next step: the host is asked to
+    /// cancel it, and the chip says so until it answers (`applyInputState`).
+    public func cancelSent(_ id: UUID, sessionId: String) {
+        guard connection == .connected, let input = sentInputs.input(id, in: sessionId), input.state == .queued,
+              !input.isTakingBack else { return }
+        sentInputs = sentInputs.takingBack(id, in: sessionId)
+        onSend(.cancelInput(sessionId: sessionId, clientId: id))
+    }
+
+    /// "Send again" on a message an interrupt dropped (sent anew, under a new `clientId`),
+    /// or one never confirmed (sent again under the same one, which the host takes once).
+    /// The chip goes only once the message is sent or queued.
+    public func sendAgain(_ id: UUID, sessionId: String) {
+        guard canWriteToSession, let input = sentInputs.input(id, in: sessionId) else { return }
+        let phase = Self.phase(of: input, now: clock())
+        guard canSendAgain(phase) else { return }
+        let before = sentInputs
+        sentInputs = sentInputs.removing(id, from: sessionId)
+        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id) {
+            sentInputs = before
+        }
+    }
+
+    // MARK: Host answers
+
+    /// What became of a sent message. A delivered one keeps its chip, marked, until the
+    /// conversation shows it (`noteShown`) or the turn ends. A message being taken back
+    /// that the host dropped comes back into the composer, after what is there.
+    func applyInputState(sessionId: String, clientId: UUID, state: InputState) {
+        // Only the live link's answers count: one arriving as the link drops is not trusted.
+        guard connection == .connected else { return }
+        hostConfirmsInputs = true
+        guard let input = sentInputs.input(clientId, in: sessionId) else { return }
+        guard input.isTakingBack, state == .dropped else {
+            sentInputs = sentInputs.applying(state, clientId: clientId, in: sessionId)
+            return
+        }
+        sentInputs = sentInputs.removing(clientId, from: sessionId)
+        let draft = composerDraft(for: sessionId)
+        setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
+    }
+
+    /// The link dropped or a snapshot replaced what the client knew: answers in flight may
+    /// be lost. Mode switches go back, take-backs can be asked again, and whether the host
+    /// confirms messages is learnt anew.
+    func linkReset() {
+        dropModeChanges()
+        hostConfirmsInputs = false
+        let next = sentInputs.withoutTakeBacks()
+        if next != sentInputs {
+            sentInputs = next
+        }
+    }
+
+    /// Items received for `sessionId` take the chips of the messages they show (a reset
+    /// only by id: it resends what may have matched already).
+    func noteShown(_ items: [TimelineItem], in sessionId: String, reset: Bool) {
+        let next = sentInputs.shown(by: items, in: sessionId, matchingText: !reset)
+        if next != sentInputs {
+            sentInputs = next
+        }
+    }
+
+    /// After the sessions change: chips of sessions that ended (gone or done) go, and a
+    /// session that no longer works has taken what it was given.
+    func reconcileSentInputs() {
+        let live = Set(sessions.filter { $0.status != .done }.map(\.id))
+        var next = sentInputs.keeping(live.contains)
+        for session in sessions where session.status != .working {
+            next = next.settled(in: session.id)
+        }
+        if next != sentInputs {
+            sentInputs = next
+        }
+    }
+}

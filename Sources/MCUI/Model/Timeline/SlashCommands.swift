@@ -139,7 +139,7 @@ struct SlashSuggestions: Equatable {
             return (SlashSuggestions(), items[current].insertion)
         case .cancel:
             return (SlashSuggestions(dismissed: text), nil)
-        case .previous, .newline, .sendNow:
+        case .previous, .newline:
             return nil
         }
     }
