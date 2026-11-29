@@ -155,7 +155,7 @@ Ask the supervisor to stop a session, to compact it, to switch its model or effo
 
 | Card | What it shows | The button | Ready while |
 |---|---|---|---|
-| **Proposed: interrupt** | The session and its status (not yet how long it has been working) | **Interrupt session** | the session is working or waiting on you |
+| **Proposed: interrupt** | The session and its status (not how long it has been working) | **Interrupt session** | the session is working or waiting on you |
 | **Proposed: compact** | The session, how full its context is, and the instructions for the summary in full | **Compact** | the session runs in Octopod (not in a terminal) |
 | **Proposed: change model** | The session, and its model and effort now → proposed | **Change model** | the session lists that model and effort and can change now |
 | **Proposed: stop a task** | The session, and the task's kind and summary as the session reports them | **Stop task** | the session still lists that task |
@@ -201,7 +201,7 @@ Every proposal card shows the whole text it would send before its button does an
 - **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
-The supervisor panel shows the session control and review cards only; the git action and note cards appear in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
+The supervisor panel shows the clean-up, session control and review cards, and in Doctor mode the hook test and change cards; the git action and note cards appear only in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
 
 ![A proposed note with Save note, the session control cards with their buttons, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
@@ -346,7 +346,7 @@ What it can look at today:
 | **Doctor** (in the panel) | Your projects and sessions, what a session is doing now, the agents' status, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one. It can propose a test of a hook (see [Testing a hook](#testing-a-hook)) |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, what a session is doing now, the checks a session ran, whether work is ready to ship, what needs you, the agents' status, a session's changes and the text of its artifacts, the disk, the Studio's health and the ports sessions listen on, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
-What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, a control of a session (interrupt, compact, model, stop a task, resume), and a waiting request to review (the panel can propose a clean-up, a control of a session and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
+What it can propose in the Thread: a session to start, a message to a session, a logo, a clean-up, a git action, a note to remember, a control of a session (interrupt, compact, model, stop a task, resume), and a waiting request to review (the panel can propose a clean-up, a control of a session and a request to review too, and in Doctor mode a hook test or a change to the agents' settings files). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
 ### Git history
 
@@ -429,7 +429,7 @@ In a project's Thread it sees only that project's sessions, though the processor
 
 In the Thread and in the supervisor panel you can ask two ready-made questions. The answers come from what the Studio itself saw, not from what a session says about its own work.
 
-- **"What needs me?"** One list, most urgent first: approval requests (oldest first), sessions waiting on you or needing the terminal, sessions that errored or were interrupted, plan steps whose work is ready for you to review (once plans can be followed on the board; not yet), and sessions that may be stuck (working for 30 minutes or more with nothing new for 10). The panel lists every project; a project's Thread lists that project only. When nothing waits, the answer is "Nothing needs you." A request that touches secrets is named by its tool only.
+- **"What needs me?"** One list, most urgent first: approval requests (oldest first), sessions waiting on you or needing the terminal, sessions that errored or were interrupted, plan steps whose work is ready for you to review (this version has no plans you can follow, so none are listed), and sessions that may be stuck (working for 30 minutes or more with nothing new for 10). The panel lists every project; a project's Thread lists that project only. When nothing waits, the answer is "Nothing needs you." A request that touches secrets is named by its tool only.
 - **"Is this ready to ship?"** For a session, or for the project's own checkout: whether there are uncommitted files, how many commits it is ahead of and behind its upstream, whether the newest check after the last change a session made passed, and whether you opened the session's review since. It names what is missing. It does not ask GitHub, so it does not show the pull request; ask about the pull request for that.
 - **Checks a session ran.** Ask "Did the tests pass?" and the supervisor sees the session's last 20 checks (`scripts/check.sh`, `swift test`, `npm test`, `pytest`, `cargo test`, `go test`, `make test`): when each ran, how long it took, whether it passed, and whether files changed after it. A check piped or chained into another command (`swift test | tail`, `npm test || true`) shows "status unknown (piped)" and never counts as passing. So does a check in a command of several lines, a very long command, or one the Studio cannot show in full ("status unknown (command not seen whole)"). A project can add its own check command in a note, written in backquotes in a note that says "check" or "test", for example: "To check, run `just verify`." It needs at least two words, and commands such as `rm`, `git` or `echo` are never taken as checks. The supervisor never sees what a check printed, and a command that looks like it holds a secret is shown as "withheld".
 

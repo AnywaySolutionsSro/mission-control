@@ -35,11 +35,28 @@ enum PlanTools {
     static let goalFields: Set<String> = ["goalId", "goalTitle", "project", "steps"]
     static let stepFields: Set<String> = ["stepId", "title", "note", "workflow", "dependsOn"]
 
-    static let group = SupervisorToolGroup(
-        name: "plan", tools: all,
-        guidance: "Goals and plans live on the user's board. When the user asks for a plan, call \(proposePlan) with the "
+    /// Whether the chat registry offers `propose_plan`. Off until a thread draws the plan card
+    /// (A6): a proposal the user can neither see nor act on is no proposal. `read_board` is
+    /// offered either way.
+    static let proposesPlans = false
+
+    /// The group as the registry lists it.
+    static let group = group(proposing: proposesPlans)
+
+    /// The group with `propose_plan` and its guidance when `proposing`, else `read_board` alone.
+    static func group(proposing: Bool) -> SupervisorToolGroup {
+        SupervisorToolGroup(
+            name: "plan", tools: proposing ? all : all.filter(\.isReadOnly),
+            guidance: proposing ? guidance : readGuidance)
+    }
+
+    static let guidance =
+        "Goals and plans live on the user's board. When the user asks for a plan, call \(proposePlan) with the "
             + "whole plan; it is saved only when they click Save. To change a plan, call \(readBoard) first and pass the goal's "
-            + "goalId and each kept step's stepId. A step's status is the host's: you cannot set it.")
+            + "goalId and each kept step's stepId. A step's status is the host's: you cannot set it."
+
+    static let readGuidance =
+        "Goals and plans live on the user's board; \(readBoard) reads them. A step's status is the host's: you cannot set it."
 
     static let all: [SupervisorTool] = [
         SupervisorTool(

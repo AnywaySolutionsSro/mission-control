@@ -498,12 +498,15 @@ extension ServerMessage {
             let (_, replies) = await h.open()
             #expect(replies.compactMap(\.proposalValue).map(\.messageId) == [message.id])
 
-            let plan = SupervisorProposalFlowTests.use("propose_plan", .object([
-                "goalTitle": .string("Ship"), "steps": .array([.object(["title": .string("Plan"), "workflow": .string("plan")])]),
-            ]))
-            h.http.enqueue(.reply(Responses.message([plan], stop: "tool_use")))
-            #expect(await h.sendGlobal("Plan it") == [])
-            await h.service.waitForRuns()
+            // A panel message's record reaches the panel's clients the same way. No chat proposes a
+            // plan until A6 draws its card (`PlanTools.proposesPlans`), so the message is stored as
+            // a run would store it.
+            let draft = PlanDraft(goalId: nil, goalTitle: "Ship", projectPath: nil,
+                                  steps: [DraftStep(title: "Plan", workflow: .plan)], baseRevision: nil)
+            let planned = ThreadMessage(id: UUID(), projectPath: ThreadMessage.globalThread, role: .supervisor, body: "A plan",
+                                        at: h.clock.now, ideaId: nil, action: .savePlan(draft))
+            try SupervisorStore(store: h.store).insertGlobal(planned, context: nil, runId: nil)
+            await h.service.recordProposal(of: planned, thread: ThreadMessage.globalThread)
             let (panel, opened) = await h.openGlobal()
             defer { panel.stop() }
             guard case .savePlan? = opened.compactMap(\.proposalValue).first?.action else { Issue.record("\(opened)"); return }

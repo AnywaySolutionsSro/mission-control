@@ -12,12 +12,27 @@ enum MemoryTools {
     static let stateRefusal = "that is state, not memory"
     static let secretRefusal = "that looks like a secret"
 
-    static let group = SupervisorToolGroup(
-        name: "memory", tools: all,
-        guidance: "Only when the user asks you to remember something, call \(proposeNote) with one short fact, preference "
+    /// Whether the chat registry offers `propose_note_retire`. Off until a thread draws the
+    /// retire card (A6): a proposal the user can neither see nor act on is no proposal.
+    static let retiresNotes = false
+
+    /// The group as the registry lists it.
+    static let group = group(retiring: retiresNotes)
+
+    /// The group with `propose_note_retire` and its sentence of guidance when `retiring`, else
+    /// `propose_note` alone.
+    static func group(retiring: Bool) -> SupervisorToolGroup {
+        SupervisorToolGroup(
+            name: "memory", tools: retiring ? all : all.filter { $0.name != proposeRetire },
+            guidance: noteGuidance + (retiring ? retireGuidance : "") + " The note is saved only if the user saves it.")
+    }
+
+    static let noteGuidance =
+        "Only when the user asks you to remember something, call \(proposeNote) with one short fact, preference "
             + "or decision (a decision with its reason); scope global only for what holds in every project. Never a commit, "
-            + "session id or branch state: that is state, not memory, and is refused. When a saved note is wrong or old, "
-            + "call \(proposeRetire) with its id. The note is saved only if the user saves it.")
+            + "session id or branch state: that is state, not memory, and is refused."
+
+    static let retireGuidance = " When a saved note is wrong or old, call \(proposeRetire) with its id."
 
     static let all: [SupervisorTool] = [
         SupervisorTool(
