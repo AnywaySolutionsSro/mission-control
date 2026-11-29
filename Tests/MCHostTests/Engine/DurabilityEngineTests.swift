@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -645,5 +646,38 @@ struct DurableHandoffTests {
         #expect(await eventually { rig.brokers.removed.contains(other) })
         rig.brokers.entries = [.dead(sessionId: other, meta: nil, replay: nil, agentAlive: nil)]
         #expect(await !host.engine.hasBrokeredAgent(other))
+    }
+}
+
+/// I6 with I4: the window of a hand-off opens only after the stopped agent's broker has
+/// written its final journal and ended.
+@Suite(.timeLimit(.minutes(1)))
+struct BrokerHandoffOrderTests {
+    @Test func openInTerminalWaitsForTheBrokersFinalJournal() async throws {
+        let held = Mutex(true)
+        let order = Mutex<OrderLog?>(nil)
+        let brokers = BrokerRuntime(
+            transport: { id, _, use, _ in FakeDurable(sessionId: id, use: use) },
+            scan: { BrokerScanReport(entries: [], skipped: 0) }, scanSession: { _ in nil }, terminate: { _ in false },
+            isHeld: { _ in
+                held.withLock { $0 }
+            },
+            removeFolder: { _ in true },
+            sleep: { _ in
+                // The broker journals the exit, writes `final` and ends during the wait.
+                let log = order.withLock { $0 }
+                held.withLock { still in
+                    if still { log?.note("broker.final") }
+                    still = false
+                }
+                await Task.yield()
+            },
+            drainLimit: .seconds(5), drainPoll: .milliseconds(1))
+        let t = try await HandoffHarness(brokers: brokers)
+        defer { t.h.cleanup() }
+        order.withLock { $0 = t.order }
+        let session = try await t.started()
+        #expect(await t.open(session.id) == [])
+        #expect(t.steps == ["driver.stop", "driver.exited", "broker.final", "tmux.new-session"])
     }
 }

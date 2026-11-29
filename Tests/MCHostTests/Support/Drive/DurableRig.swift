@@ -344,10 +344,13 @@ final class DurableRig: @unchecked Sendable {
     let killed = KillLog()
     let lines = DriveLog()
     private let ids = IdCounter()
+    /// Every new session gets this id, when set (a real broker's session).
+    let fixedId: String?
     /// The engine the last `host` call made, from before its start.
     let latest = Mutex<HostEngine?>(nil)
 
-    init() throws {
+    init(sessionId: String? = nil) throws {
+        fixedId = sessionId
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-dur-" + UUID().uuidString.prefix(8))
         let demo = base.appendingPathComponent("projects/demo")
         try FileManager.default.createDirectory(at: demo.appendingPathComponent(".git"), withIntermediateDirectories: true)
@@ -378,12 +381,16 @@ final class DurableRig: @unchecked Sendable {
     let survivesKill = RigFlag()
 
     /// A host on the shared store, started after `cause` (a crash unless said otherwise).
-    func host(after cause: RestartCause = .hostCrash, brokered: Bool = true, settleLimit: Duration? = nil) async throws -> Host {
+    /// With `runtime`, that one instead of the rig's stubs and fake brokers.
+    func host(
+        after cause: RestartCause = .hostCrash, brokered: Bool = true, settleLimit: Duration? = nil, runtime given: AgentRuntime? = nil
+    ) async throws -> Host {
         let timeline = DriveScripts.timeline()
         var runtime = AgentRuntime(
             makeTransport: { _ in NoTransport() }, makeSession: { [agents] spec, make in agents.driver(spec, make) },
             clock: { Date() })
         if brokered { runtime.broker = brokers.runtime }
+        if let given { runtime = given }
         let (clock, ids, home) = (clock, ids, base.appendingPathComponent("home").path)
         let engine = HostEngine(
             store: store, rules: RuleEngine(home: HostEngine.noHome),
@@ -391,7 +398,7 @@ final class DurableRig: @unchecked Sendable {
             notifier: NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }), paths: paths, config: config,
             hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, log: lines.sink, timeline: timeline,
             runtime: runtime, agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin"] }, orphanProbe: probe,
-            newSessionId: { ids.next() })
+            newSessionId: { [fixedId] in fixedId ?? ids.next() })
         if let settleLimit { await engine.useSettleLimit(settleLimit) }
         latest.withLock { $0 = engine }
         try await engine.start(after: cause)
