@@ -26,6 +26,8 @@ extension ClaudeSession {
     static let noHandshake = "journal has no handshake"
     /// `timedOut`'s text for a replay the transport did not hand over in time.
     static let replayStep = "replay"
+    /// `launchFailed`'s text when the broker of the process could not be reached.
+    static let brokerStep = "broker"
     /// An `AgentNotice.warning` code: lines of the process are gone for good, so what is
     /// shown is not all it wrote.
     static let incompleteHistoryWarning = "history-incomplete"
@@ -65,16 +67,25 @@ extension ClaudeSession {
     }
 
     /// The transport's replay, when it attached to a process that was already running; nil
-    /// for a fresh launch. Waits at most `requestTimeout` of real time for it, then throws
-    /// `timedOut("replay")`. A `stop()` that came meanwhile stands: `notRunning`.
+    /// for a fresh launch. A `stop()` that came meanwhile stands: `notRunning`. A transport
+    /// that is not a broker's has `requestTimeout` of real time to hand it over
+    /// (`timedOut("replay")`).
     func journaled() async throws(AgentFailure) -> TransportReplay? {
         guard let replaying = transport as? any ReplayingTransport else { return nil }
-        let outcome = await BoundedWork.run(within: requestTimeout) { await replaying.replay() }
-        guard !isStopping else { throw .notRunning }
-        switch outcome {
-        case .finished(let replay): return replay
-        case .late: throw .timedOut(Self.replayStep)
+        guard let durable else {
+            let outcome = await BoundedWork.run(within: requestTimeout) { await replaying.replay() }
+            guard !isStopping else { throw .notRunning }
+            guard case .finished(let replay) = outcome else { throw .timedOut(Self.replayStep) }
+            return replay
         }
+        // A broker's transport bounds its own attach (retries, a busy broker's 30 s, the
+        // replay): a shorter wait here would give up a session that is about to arrive.
+        let replay = await durable.replay()
+        guard !isStopping else { throw .notRunning }
+        // No replay and a failure: the broker was never reached, so there is nobody to
+        // shake hands with.
+        if replay == nil, await durable.failure() != nil { throw .launchFailed(Self.brokerStep) }
+        return replay
     }
 
     /// Folds `replay` into a session that is starting, without a suspension: no call and no
@@ -101,7 +112,12 @@ extension ClaudeSession {
             switch step {
             case .record(let record) where record.seq > folded:
                 folded = record.seq
+                let wasShaken = phase == .running, sawBefore = sawInit
                 fold(record)
+                // Where the handshake ends, for the pin: at the accepted reply, or for a
+                // fork at its first `system/init`, which names its conversation.
+                if !wasShaken, phase == .running { pinSeq = record.seq }
+                if launchedConversation == nil, !sawBefore, sawInit { pinSeq = record.seq }
             case .record: count("replay-repeated")
             case .gap: skipped()
             case .drop(let drop): dropped(bytes: drop.bytes)
@@ -117,6 +133,8 @@ extension ClaudeSession {
         if let failure { throw failure }
         if let handshakeRefusal { throw handshakeRefusal }
         guard shaken else { throw .handshakeFailed(Self.noHandshake) }
+        // The journal ends at a session at rest: it may be cut up to here.
+        if mayCheckpoint { rest = RestPoint(seq: highest, emitted: emitted) }
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in

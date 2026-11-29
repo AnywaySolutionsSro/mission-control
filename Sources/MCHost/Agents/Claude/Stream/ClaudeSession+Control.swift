@@ -34,8 +34,9 @@ extension ClaudeSession {
             awaitingTurn = wasAwaiting
             // Not sent: nothing the process says about that id is this message's. A write
             // that only timed out may still land, so its id stays: `timedOut("write")` means
-            // "may not have been sent", never "send it again".
-            if isNew, error != .timedOut(Self.writeStep) { sent.remove(input.clientId) }
+            // "may not have been sent", never "send it again". Under a broker the same goes
+            // for `notRunning`: the line may be journaled, and is repeated with its id.
+            if isNew, !mayHaveLanded(error) { sent.remove(input.clientId) }
             throw error
         }
         return working ? .injected : .startedTurn
@@ -115,6 +116,9 @@ extension ClaudeSession {
         return try reply.get()
     }
 
+    /// Under a broker (`ClaudeSession+Durable.swift`) the line goes out with a write id and
+    /// the transport's own deadline; the rest of this is for a process of this host's own.
+    ///
     /// Writes one line, waiting at most `writeTimeout` of real time: a process that stopped
     /// reading its input blocks the transport's write, and must not block the caller. A
     /// line the transport cannot carry is `refused`, one that was not written in time is
@@ -124,6 +128,9 @@ extension ClaudeSession {
     func write(_ message: ClaudeOutbound, requestId: String = "") async throws(AgentFailure) {
         guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = message.line(requestId: requestId)
+        if let durable {
+            return try await write(line, id: writeId(message.writeKey(requestId: requestId)), named: message.name, to: durable)
+        }
         let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
             do throws(TransportFailure) {
                 try await transport.write(line)

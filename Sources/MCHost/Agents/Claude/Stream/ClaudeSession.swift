@@ -48,6 +48,10 @@ public actor ClaudeSession: AgentSession {
     static let modeSwitchWarning = "mode-switch-failed"
     /// The process no longer takes its input: the session was stopped.
     static let unresponsiveWarning = "unresponsive"
+    /// The broker that holds the process was lost, or a stop got no exit from it: the
+    /// session ended, and what the process does is not known.
+    static let brokerLostWarning = "broker-lost"
+    static let bypassNotLaunched = "bypass not launched"
     /// Refusals that may wait to be written. They are written one after the other, so a
     /// burst from a process that reads its input drains at once; one more than this means
     /// the process has taken none for as long as it took to ask that often.
@@ -57,6 +61,8 @@ public actor ClaudeSession: AgentSession {
 
     let spec: AgentLaunchSpec
     let transport: any AgentTransport
+    /// The transport again, when its process runs under a broker and outlives this host.
+    let durable: (any DurableTransport)?
     let clock: @Sendable () -> Date
     let requestTimeout: Duration
     /// The longest one line may take to be written, in real time.
@@ -102,12 +108,24 @@ public actor ClaudeSession: AgentSession {
     var closed = RecentIds(limit: ClaudeSession.maxClosedRequests)
     /// `history-incomplete` was raised: it is raised once.
     private var toldIncomplete = false
+    /// How many events were emitted so far.
+    var emitted = 0
+    /// The last place in the journal at which the session was at rest, the number the
+    /// journal was last cut at, and the record a fold found the handshake ends with.
+    var rest: RestPoint?
+    var cutThrough: Int64 = 0
+    var pinSeq: Int64 = 0
+    /// How often the CLI used an id again for a new request, by id.
+    var reuses: [String: Int] = [:]
+    var journalWatch: Task<Void, Never>?
+    /// The session let go of a process that runs on: nothing ended, and there is no exit.
+    private var released = false
     /// A `system/init` was read, or may be among the lines a journal no longer holds.
     var sawInit = false
     /// Why the `initialize` reply was not accepted.
     var handshakeRefusal: AgentFailure?
     private var exit: AgentExit?
-    private var pump: Task<Void, Never>?
+    private(set) var pump: Task<Void, Never>?
     private var stopping: Task<AgentExit, Never>?
     /// The one shutdown has begun.
     var isStopping: Bool { stopping != nil }
@@ -122,6 +140,7 @@ public actor ClaudeSession: AgentSession {
     ) {
         self.spec = spec
         self.transport = transport
+        durable = transport as? any DurableTransport
         self.clock = clock
         self.requestTimeout = requestTimeout
         self.writeTimeout = writeTimeout
@@ -134,9 +153,10 @@ public actor ClaudeSession: AgentSession {
         self.sent = sent
         mapper = ClaudeEventMapper(sessionId: spec.sessionId) { sent.contains($0) }
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.abandon() })
-        // A consumer that cancels takes the process with it, through the one shutdown.
+        // A consumer that cancels takes the process with it, through the one shutdown. A
+        // process under a broker is let go of instead: it outlives its host on purpose.
         queue.whenAbandoned { [weak self] in
-            Task { await self?.halt(interruptFirst: false, grace: Self.stopGrace) }
+            Task { await self?.abandoned() }
         }
     }
 
@@ -162,8 +182,8 @@ public actor ClaudeSession: AgentSession {
     /// whose conversation id only its first `system/init` names) and `catalog`. A transport
     /// that attached to a process that was already running is asked for its replay first:
     /// the session is then restored from it, no `initialize` is sent, and the live stream is
-    /// read only after the last record. On any failure the process is stopped before this
-    /// throws.
+    /// read only after the last record. On a failure the process is stopped before this
+    /// throws; a process that was already running is let go of instead (`refuseStart`).
     public func start() async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
@@ -175,29 +195,48 @@ public actor ClaudeSession: AgentSession {
             ended(Self.lostExit)
             throw .launchFailed("spawn")
         }
+        // Until the transport says it launched the process, it may have been running before.
+        var attached = true
         do {
-            if let replay = try await journaled() {
+            let replay = try await journaled()
+            attached = replay != nil
+            if let replay {
                 try fold(replay)
                 // A process the journal says has exited is asked and read no more.
                 if phase == .running {
                     settle()
                     pump = Task { await self.run(lines) }
+                    await secure(through: pinSeq)
                 }
             } else {
                 pump = Task { await self.run(lines) }
                 try await handshake()
+                await secure(through: nil)
             }
         } catch {
-            await refuseStart(error)
+            await refuseStart(error, attached: attached, lines)
             throw error
         }
     }
 
-    /// A start that failed: the process is stopped before the failure is thrown.
-    func refuseStart(_ error: AgentFailure) async {
+    /// A start that failed, before the failure is thrown.
+    /// - A process this start launched is stopped.
+    /// - A process that was already running (`attached`) is stopped only when it must not
+    ///   run at all: an API key would be billed, or it is in bypass without having been
+    ///   launched in it. For any other failure the session lets go of it (`detach`): that
+    ///   this host cannot restore it is no reason to end what may be a running turn.
+    func refuseStart(_ error: AgentFailure, attached: Bool, _ lines: AsyncStream<TransportEvent>) async {
         if error == .apiKeyInUse { failure = error }
         note("handshake failed: \(Self.code(of: error))")
+        guard !attached || Self.mustStop(error) else { return await detach() }
+        // The stream is read to its end: only `exited` on it says that the process ended.
+        if pump == nil, phase != .ended { pump = Task { await self.run(lines) } }
         await halt(interruptFirst: false, grace: .zero)
+    }
+
+    /// The failures after which a process that was already running is stopped.
+    static func mustStop(_ error: AgentFailure) -> Bool {
+        error == .apiKeyInUse || error == .refused(bypassNotLaunched)
     }
 
     /// An `initialize` reply that passed every check.
@@ -243,7 +282,8 @@ public actor ClaudeSession: AgentSession {
         }
         guard reply.apiProvider == firstPartyProvider, reply.subscription != nil else { throw .apiKeyInUse }
         guard let mode = mode(reply.permissionMode, launched: launched) else {
-            throw .handshakeFailed("unexpected permission mode")
+            throw reply.permissionMode == bypassModeValue
+                ? .refused(bypassNotLaunched) : .handshakeFailed("unexpected permission mode")
         }
         return Handshake(reply: reply, version: version, mode: mode)
     }
@@ -272,7 +312,7 @@ public actor ClaudeSession: AgentSession {
     }
 
     /// The conversation the first `system/init` must name. `nil` for a fork: its id is new.
-    private var launchedConversation: String? {
+    var launchedConversation: String? {
         switch spec.conversation {
         case .new(let id), .resume(let id): id
         case .fork: nil
@@ -286,13 +326,21 @@ public actor ClaudeSession: AgentSession {
         for await event in lines {
             await queue.room()
             switch event {
-            case .line(let data): received(data)
+            case .line(let data):
+                received(data)
+                await markRest()
             case .oversizedLine(let bytes): dropped(bytes: bytes)
             case .exited(let exit): ended(exit)
             }
         }
-        // A stream that ends without `exited`: the process is gone all the same.
-        ended(Self.lostExit)
+        // A stream that ends without `exited`: the process is gone all the same. Not so
+        // under a broker: there it says nothing about the process. Either this host let go
+        // of it, or the broker was lost, and the transport says which.
+        guard let durable else {
+            ended(Self.lostExit)
+            return
+        }
+        letGo(lost: await durable.failure() != nil)
     }
 
     /// One line of the process. `time` is when a journal took it; a live line has the clock's.
@@ -308,7 +356,10 @@ public actor ClaudeSession: AgentSession {
             open[id] = nil
             emit(mapper.map(inbound, at: now))
         case .systemInit(let initial):
+            let first = !sawInit
             guard admit(initial) else { return }
+            // A fork's conversation is known only now: its handshake ends here.
+            if first, launchedConversation == nil, !restoring { Task { await self.secure(through: nil) } }
             awaitingTurn = false
             emit(mapper.map(inbound, at: now))
         case .result:
@@ -362,7 +413,7 @@ public actor ClaudeSession: AgentSession {
         if initial.apiKeySource != ClaudeEventMapper.subscriptionKeySource {
             fail(.apiKeyInUse)
         } else if initial.permissionMode == Self.bypassModeValue, spec.mode != .bypass {
-            fail(.refused("bypass not launched"))
+            fail(.refused(Self.bypassNotLaunched))
         } else if !sawInit, let launched = launchedConversation, launched.lowercased() != initial.sessionId.lowercased() {
             fail(.handshakeFailed("conversation mismatch"))
         }
@@ -391,6 +442,7 @@ public actor ClaudeSession: AgentSession {
     }
 
     func emit(_ events: [AgentEvent]) {
+        emitted += events.count
         queue.append(events)
     }
 
@@ -406,8 +458,13 @@ public actor ClaudeSession: AgentSession {
     /// One shutdown, whoever asks: later callers get the same exit.
     @discardableResult
     func halt(interruptFirst: Bool, grace: Duration) async -> AgentExit {
+        await shutdown { await self.shutDown(interruptFirst: interruptFirst, grace: grace) }
+    }
+
+    /// Runs `end` unless an end is already under way: then that one's result is returned.
+    func shutdown(_ end: @escaping @Sendable () async -> AgentExit) async -> AgentExit {
         if let stopping { return await stopping.value }
-        let task = Task { await self.shutDown(interruptFirst: interruptFirst, grace: grace) }
+        let task = Task { await end() }
         stopping = task
         return await task.value
     }
@@ -428,7 +485,31 @@ public actor ClaudeSession: AgentSession {
         let reported = await transport.stop(grace: grace)
         // The pump delivers `exited` when the transport's stream ends.
         await pump?.value
-        return ended(reported)
+        // Under a broker, what `stop` returns is no proof that the process ended: only
+        // `exited` on the stream is. Without it the session has lost the process.
+        guard let durable else { return ended(reported) }
+        return letGo(lost: await durable.failure() != nil)
+    }
+
+    /// The session ends and its process does not, as far as this host knows: every waiter
+    /// fails and the events end **without** `exited`, because nothing was seen to exit.
+    /// Nothing is withdrawn: a request that was open is still open in the process. `lost`
+    /// (the broker was lost; the host did not let go by itself) is told to the user first.
+    /// Returns what `stop()` returns then, which is not an exit that happened.
+    @discardableResult
+    func letGo(lost: Bool) -> AgentExit {
+        if let exit { return exit }
+        guard !released else { return Self.lostExit }
+        released = true
+        phase = .ended
+        open = [:]
+        awaitingTurn = false
+        journalWatch?.cancel()
+        correlator.failAll(failure ?? .notRunning)
+        if lost { emit([.notice(.warning(Self.brokerLostWarning))]) }
+        queue.finish()
+        note(lost ? "broker lost" : "detached")
+        return Self.lostExit
     }
 
     /// The process is gone: every waiter fails, every open request is withdrawn, and `exited`
@@ -442,6 +523,7 @@ public actor ClaudeSession: AgentSession {
             lost: reported.lost)
         exit = cleaned
         phase = .ended
+        journalWatch?.cancel()
         open = [:]
         awaitingTurn = false
         correlator.failAll(failure ?? .notRunning)

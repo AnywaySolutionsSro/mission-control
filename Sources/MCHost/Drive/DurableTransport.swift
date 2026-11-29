@@ -27,4 +27,7 @@ public protocol DurableTransport: ReplayingTransport {
     /// The broker's reason while it cannot journal and does not read the agent; nil once it
     /// can again, and after every reconnect until it says otherwise.
     var degradation: AsyncStream<BrokerDegradation?> { get }
+    /// Lets go of the agent without ending it: the broker and the agent run on, the stream
+    /// ends without `exited`, and waiting writes fail with `notRunning`.
+    func detach() async
 }

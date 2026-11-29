@@ -81,7 +81,9 @@ extension ClaudeSession {
         let events = mapper.map(.controlRequest(id: id, request), at: now)
         if case .approval(let shown)? = events.first {
             open[id] = OpenRequest(shown: shown, suggestions: Self.suggestions(of: request))
-            // The CLI uses the id again: this request has no answer yet.
+            // The CLI uses the id again: this request has no answer yet, and its answer is
+            // another write than the first one's.
+            if closed.contains(id), reuses[id] != nil || reuses.count < Self.maxClosedRequests { reuses[id, default: 0] += 1 }
             closed.remove(id)
             return emit(events)
         }
