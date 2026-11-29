@@ -25,8 +25,8 @@ public struct SupervisorSessionState: Sendable, Equatable {
 }
 
 /// Read tools over what a session is doing now and over the agents' CLIs: `session_state`,
-/// `session_activity` and `agent_status`. Chat runs only (the Thread and the supervisor
-/// panel). They read through `SupervisorAppAccess`, which answers from what the engine
+/// `session_activity` and `agent_status`. Chat runs (the Thread and the supervisor panel)
+/// and the doctor. They read through `SupervisorAppAccess`, which answers from what the engine
 /// already holds; nothing here sends a session input or changes it.
 ///
 /// Every line is made by the host. The values in it (names, models, commands, notices) were
@@ -90,7 +90,7 @@ enum SessionReadTools {
     ) -> SupervisorTool {
         SupervisorTool(
             name: name, description: description, inputSchema: SupervisorTool.schema(properties, required: required),
-            kinds: [.chat], needsProject: false, handler: .read(run))
+            kinds: [.chat, .doctor], needsProject: false, handler: .read(run))
     }
 
     // MARK: - State
@@ -142,7 +142,7 @@ enum SessionReadTools {
         }
     }
 
-    private static func words(_ state: McpServerInfo.State) -> String {
+    static func words(_ state: McpServerInfo.State) -> String {
         switch state {
         case .connected: "connected"
         case .pending: "starting"
