@@ -9,7 +9,9 @@ enum SupervisorPrompts {
 
     /// The system prompt of a project run. `tools` are the names of the tools offered to it
     /// and `guidance` the sentences of their groups (`SupervisorToolRegistry.promptParts`).
-    static func system(_ kind: SupervisorRunKind, fence: UntrustedFence, tools: [String], guidance: [String]) -> String {
+    static func system(
+        _ kind: SupervisorRunKind, fence: UntrustedFence, tools: [String], guidance: [String], wake: Bool = false
+    ) -> String {
         var parts = [
             "You are the supervisor of one software project in Octopod. You read and propose; you never act. "
                 + "You cannot change files, run commands, use the network or start sessions: the user decides everything. "
@@ -17,7 +19,7 @@ enum SupervisorPrompts {
             untrusted(fence) + " Back your claims with sources (a commit hash, a file:line, a session).",
         ]
         parts += proposing(tools) + guidance
-        parts.append(task(kind))
+        parts.append(wake ? wakeTask : task(kind))
         return parts.joined(separator: "\n\n")
     }
 
@@ -130,7 +132,8 @@ enum SupervisorPrompts {
 
     static func chat(
         project: ProjectInfo, _ context: ProjectContext, summary: ProjectSummary?, thread: [ThreadMessage],
-        idea: SupervisorIdea?, latest: String, fence: UntrustedFence, ideas: [SupervisorIdea] = []
+        idea: SupervisorIdea?, latest: String, fence: UntrustedFence, ideas: [SupervisorIdea] = [],
+        events: [EventInbox.Entry] = []
     ) -> String {
         let turns = thread.suffix(threadTurns).map { message in
             "\(message.role.rawValue): \(SupervisorText.bounded(message.body, maxBytes: maxThreadMessageBytes))"
@@ -144,7 +147,7 @@ enum SupervisorPrompts {
             parts.append(fence.wrap("the idea under discussion", "\(idea.title)\n\n\(idea.rationale)"))
         }
         parts.append(fence.wrap("the user's latest message", latest))
-        return "Reply to the user's latest message.\n\n" + parts.joined(separator: "\n\n")
+        return withEvents("Reply to the user's latest message.\n\n" + parts.joined(separator: "\n\n"), events, fence: fence)
     }
 
     /// The open ideas, newest first, numbered as the page shows them, with the ids

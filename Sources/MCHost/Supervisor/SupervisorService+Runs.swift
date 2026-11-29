@@ -6,12 +6,15 @@ enum SupervisorWork: Sendable {
     case summary, ideas
     /// A reply to this (stored) user message.
     case chat(ThreadMessage)
+    /// A turn the host started for these followed goals (`SupervisorService+Events`): a chat
+    /// turn whose answer is a feed item.
+    case wake([SupervisorService.WakeGoal])
 
     var kind: SupervisorRunKind {
         switch self {
         case .summary: .summary
         case .ideas: .ideas
-        case .chat: .chat
+        case .chat, .wake: .chat
         }
     }
 }
@@ -109,7 +112,8 @@ extension SupervisorService {
         let listed = await listedProjects()
         // What is offered depends only on the kind, the project and where proposals may go.
         let parts = SupervisorTools.registry.promptParts(in: ToolContext(kind: run.kind, files: files, allowsProposals: true))
-        let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
+        let system = SupervisorPrompts.system(
+            run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance, wake: run.origin == .event)
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
@@ -150,7 +154,11 @@ extension SupervisorService {
             return SupervisorPrompts.chat(
                 project: project, context, summary: summary, thread: thread,
                 idea: try message.ideaId.flatMap { try ledger.idea(id: $0) }, latest: message.body, fence: fence,
-                ideas: ideas)
+                ideas: ideas, events: takeEvents(.project(project.path)))
+        case .wake:
+            return SupervisorPrompts.wake(
+                project: project, context, summary: summary, thread: try ledger.thread(projectPath: project.path),
+                events: takeEvents(.project(project.path)), fence: fence)
         }
     }
 
@@ -179,7 +187,9 @@ extension SupervisorService {
             recordHead(headSha, of: run)
             return nil
         case .text(let text, let action):
-            if case .chat(let message) = work {
+            if case .wake(let goals) = work {
+                try storeWake(text, action: action, goals: goals, of: run)
+            } else if case .chat(let message) = work {
                 let reply = ThreadMessage(
                     id: UUID(), projectPath: run.projectPath, role: .supervisor,
                     body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(),
@@ -196,6 +206,18 @@ extension SupervisorService {
             }
             return nil
         }
+    }
+
+    /// A wake's answer: kept in the thread, with its card (if any) recorded, but pushed as no
+    /// thread message (the run's end pushes the project's state to whoever has it open); the
+    /// feed item is what the user sees.
+    private func storeWake(_ text: String, action: ThreadAction?, goals: [WakeGoal], of run: SupervisorStore.Run) throws {
+        let reply = ThreadMessage(
+            id: UUID(), projectPath: run.projectPath, role: .supervisor,
+            body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil, action: action)
+        try ledger.insert(reply, runId: run.id)
+        recordProposal(of: reply, thread: run.projectPath)
+        postWake(goals, answer: reply.body)
     }
 
     /// Records the HEAD an ideas run saw once it stored its ideas, so scheduled ideas wait for

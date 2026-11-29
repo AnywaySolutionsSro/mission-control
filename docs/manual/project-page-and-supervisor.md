@@ -475,6 +475,17 @@ Checking never installs, upgrades or changes anything, and nothing runs with an 
 
 To see the list, ask the supervisor "What needs my attention?" in the Thread or the supervisor panel. It answers from the list, one line per item: how urgent, what kind, and the title. In a project's Thread it lists only that project's suggestions (its ideas and environment problems); the panel lists everything. It never shows the command an update would run, and it never acts on a suggestion.
 
+### Following a goal
+
+A goal on the board has a **Follow** switch. While a goal is followed and active, the supervisor keeps up with its steps by itself. The board and its switch are not drawn in the app yet; the host already does the following.
+
+- **What it watches.** The sessions started for the goal's steps and each step's status. It looks about every 5 minutes. It sees what the Studio knows: a session finished its turn, ended, failed or waits on you; a step needs you, finished or failed. It never reads what the session wrote for this.
+- **When it speaks up.** When something changed, it may think it over by itself: at most once every 5 minutes for a goal, at most 24 times a day in all, and only while its budget is **Active** (not past the warning, not stopped). Each time is a chat-sized run on the API key, at most $0.50.
+- **What you see.** One item in the suggestions feed for the goal: "Ship the login: the next step is ready" or "Ship the login: ready for review", with its short answer, for example "Step 2 finished; step 3 is ready." Nothing takes focus, no panel opens and no sound plays. Its answer is also in the project's Thread the next time you open it. If it proposes something, for example the next session, that is a card there; nothing starts until you click it.
+- **Dismissing.** Dismiss the item and it stays hidden while the goal's steps stand where they stood. It comes back only when a step changes.
+- **What it is told next.** Whatever happened since its last answer (including cards you accepted or dismissed) is told to it with your next message in the Thread, once. For a goal of no project, that is the supervisor panel; such a goal never speaks up by itself.
+- **Turn it off.** Switch **Follow** off, or mark the goal paused, done or dropped. Its item leaves the feed and it stops speaking up.
+
 ## The project logo
 
 The **Logo** card sets the image shown wherever the project appears:

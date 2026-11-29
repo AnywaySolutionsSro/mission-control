@@ -75,6 +75,10 @@ public actor SupervisorService {
     var updateTask: Task<Void, Never>?
     /// The whole feed last sent to the clients that opened it (`openSuggestions`).
     var sentHome: ServerMessage?
+    /// The events each thread has not been told yet, and what the last look at the board saw
+    /// (`SupervisorService+Events`).
+    var inbox = EventInbox()
+    var followWatch = FollowWatch()
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.

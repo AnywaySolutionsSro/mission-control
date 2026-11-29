@@ -8,7 +8,11 @@ public struct Suggestion: Codable, Sendable, Hashable, Identifiable {
     /// What the item is about. A kind this version does not know reads as `.unknown`.
     public enum Kind: String, LenientEnum {
         case brewFormula, brewCask, npmGlobal, pnpmGlobal, pipUser, agentUpdate, agentUnsupported
-        case macOSUpdate, diskPressure, environment, cleanupReview, idea, unknown
+        case macOSUpdate, diskPressure, environment, cleanupReview, idea
+        /// What a wake found for a goal the user follows (assistant spec §8.5): the next step is
+        /// ready, or a step's work waits for the user's review. The subject is the goal's id.
+        case stepReady, reviewReady
+        case unknown
         public static let fallback = Kind.unknown
     }
 

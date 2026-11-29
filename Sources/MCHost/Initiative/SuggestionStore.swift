@@ -92,6 +92,48 @@ struct SuggestionStore: Sendable {
         }
     }
 
+    /// One item the host posts by itself (a wake's `stepReady` or `reviewReady`), the others
+    /// of its kind kept. Bounded like `replace`'s; a dismissal ends when the facts change. A
+    /// fact `replace` would drop, or a time that is not finite, is refused (`StoreError.invalid`).
+    func post(_ fact: SuggestionFact, now: Date) throws {
+        guard now.timeIntervalSince1970.isFinite else { throw StoreError.invalid("a suggestion time must be finite") }
+        guard let accepted = Self.accepted([fact], kind: fact.kind).first else { throw StoreError.invalid("a suggestion out of bounds") }
+        try store.withDatabase { db in try upsert(accepted, now: now, in: db) }
+    }
+
+    /// Items of `kinds` whose id is not in `keep` are no longer reported; like an item a check
+    /// left out, one is kept only while it carries a dismissal or a snooze.
+    func retire(kinds: [Suggestion.Kind], keeping keep: Set<String>, now: Date) throws {
+        let time = SQLValue.real(now.timeIntervalSince1970)
+        try store.withDatabase { db in
+            try db.transaction {
+                let reported = try db.query(
+                    "SELECT id FROM supervisor_suggestions WHERE kind IN (\(BoardStore.placeholders(kinds.count))) AND reported = 1",
+                    kinds.map { .text($0.rawValue) }
+                ) { try $0.text(0) }
+                for id in reported where !keep.contains(id) {
+                    try db.execute(
+                        "UPDATE supervisor_suggestions SET reported = 0, unreported_since = ? WHERE id = ?", [time, .text(id)])
+                }
+                try db.execute(
+                    """
+                    DELETE FROM supervisor_suggestions WHERE reported = 0 AND dismissed_facts IS NULL
+                    AND (snoozed_until IS NULL OR snoozed_until <= ?)
+                    """,
+                    [time])
+            }
+        }
+    }
+
+    /// Whether item `id` is dismissed for exactly `facts`.
+    func isDismissed(_ id: String, facts: String) throws -> Bool {
+        try store.withDatabase { db in
+            try db.query(
+                "SELECT EXISTS (SELECT 1 FROM supervisor_suggestions WHERE id = ? AND dismissed_facts = ?)", [.text(id), .text(facts)]
+            ) { $0.int(0) }[0] != 0
+        }
+    }
+
     /// The facts `replace` keeps, with their texts bounded.
     static func accepted(_ facts: [SuggestionFact], kind: Suggestion.Kind) -> [SuggestionFact] {
         var seen = Set<String>()
