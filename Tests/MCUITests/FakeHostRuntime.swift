@@ -45,8 +45,15 @@ extension HostRuntime {
         HostRuntime(
             paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer,
             home: home ?? paths.root.deletingLastPathComponent().appendingPathComponent("fake-home").path,
-            runner: runner, updateRunner: updateRunner, git: git, portRunner: runner, http: http, replies: replies, secrets: secrets,
+            runner: runner, updateRunner: updateRunner, git: git, hookProcesses: NoHookProcesses(), portRunner: runner, http: http, replies: replies, secrets: secrets,
             loginItem: loginItem, loginPath: loginPath, keys: keys, powerAssertions: powerAssertions, bootTime: bootTime,
             agentRuntime: agentRuntime, orphanProbe: orphanProbe, runsInitiative: runsInitiative, log: log)
+    }
+}
+
+/// Runs no hook test: every call reads as a hook that never started.
+struct NoHookProcesses: HookProcessRunning {
+    func run(_ call: HookProcessCall, timeout: Duration, maxOutputBytes: Int) async -> HookProcessOutput {
+        HookProcessOutput(status: nil, timedOut: false, stdout: Data(), stderr: Data())
     }
 }

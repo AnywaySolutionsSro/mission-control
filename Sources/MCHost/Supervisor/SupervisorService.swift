@@ -251,6 +251,9 @@ public actor SupervisorService {
         case .startBriefs(let briefs): briefs.reduce(0) { $0 + bytes(of: $1) }
         case .retireNote(_, let reason, let replacement): reason.utf8.count + (replacement?.utf8.count ?? 0) + 64
         case .giveGrant(let grant): grant.projectPath.utf8.count + briefOverheadBytes
+        // A sample and a command are mostly quotes and backslashes in the worst case: twice their bytes as JSON.
+        case .hookTest(_, let event, let command, let source, let sample, _):
+            event.utf8.count + 2 * (command.utf8.count + sample.utf8.count) + source.utf8.count + briefOverheadBytes
         case .unknown, nil: 0
         }
     }

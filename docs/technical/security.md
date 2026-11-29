@@ -108,7 +108,17 @@ Each of these is true of the code today. A change that breaks one is a security 
   - `~/.codex/auth.json`, `~/.claude/.credentials.json`, keychains, any name holding `auth`, `credential`, `token` or `secret`, anything `SensitiveNames` refuses and anything outside the home and the attached project are never opened, by the path as written and by where it leads;
   - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it. It and the shells' startup files are never read as hook scripts;
   - the home folder is given to `SupervisorService` by `HostRuntime`; nothing in the supervisor looks one up;
-  - nothing is written and no hook is run. See [supervisor.md](supervisor.md#doctor-tools).
+  - nothing is written. See [supervisor.md](supervisor.md#doctor-tools).
+- **A hook test runs the user's own hook as the user** (`runHookTest`, spec §15.3, ruling R25). It is not a sandbox, and the card says so. What limits it:
+  - it runs only after the user's click on a card that showed the command (redacted), its config file and the whole sample, with a presence proof from a laptop that signs that content (`PresenceStatement.hookTest(messageId:agent:event:source:command:sample:projectFile:)`, rebuilt by the host from what it stored);
+  - the click names only the message. The host stores the command redacted and finds the hook again in the config at the click: exactly one hook of that event, in that file, that reads the same once redacted. It runs that hook's real command, which never leaves the host. The model names a hook by index, never a command. Each test runs once;
+  - a project's hook is tested only while the agent trusts the project (Claude Code's flag in `~/.claude.json`, Codex's `trust_level`), and its card says the command comes from the project's files;
+  - `/bin/sh -c <command>` with the sample on stdin, its `cwd` set to the run folder, in a new empty folder under the host's folder (`HostPaths.hookTestsDir`) that is removed afterwards, never in a project. A sample may name relative paths only: no absolute path in any key or string (also inside a command or a flag), no `file:`, `~`, `$` or `..`, so nothing planted ahead of time under `/tmp` or elsewhere can be named; its top-level `cwd` is replaced by the run folder;
+  - the environment is the agents' (`AgentEnvironment.scrubbed`): a denylist of API keys and agent variables, so `SSH_AUTH_SOCK` and other token variables of the app's environment pass, as in a real session;
+  - anything still in its process group is killed at 10 s and when the shell exits; a descendant that left the group is not stopped;
+  - its output reaches the model only cleaned, redacted line by line (`ConfigRedactor.redact`) and cut to 8 KiB a stream, inside the fence. The result's command is the redacted one.
+  - only the app's entry point passes the real runner (`SpawnedHookProcess`); the engine has no default, and tests pass fakes.
+  See [supervisor.md](supervisor.md#hook-tests).
 - The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
 
 ### The network

@@ -53,6 +53,11 @@ public enum PresenceStatement: Equatable, Sendable {
     /// asking than its mode now (any switch but to a narrower mode); a proof for one session
     /// or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
+    /// Running the hook test that thread message `messageId` proposes: the user's own hook,
+    /// run on the Studio as the user. `detailHash` binds what the card showed (see
+    /// `hookTest(messageId:agent:event:source:command:sample:projectFile:)`); the host builds
+    /// it again from the test it stored, so a proof for other content never fits.
+    case hookTest(messageId: UUID, detailHash: String)
     /// Deleting the item of cleanup record `id` from the Studio's Trash for good
     /// (`ClientMessage.purgeCleanup`): it cannot be undone.
     case purgeCleanup(id: UUID)
@@ -86,6 +91,15 @@ public enum PresenceStatement: Equatable, Sendable {
         return .approve(id: record.id, detailHash: hash(signed))
     }
 
+    /// The statement for a hook test: the message id and the SHA-256 of the agent, event,
+    /// source file, shown command, sample and whether it is a project's file, each after a NUL.
+    public static func hookTest(
+        messageId: UUID, agent: AgentKind, event: String, source: String, command: String, sample: String, projectFile: Bool
+    ) -> PresenceStatement {
+        let fields = [agent.rawValue, event, source, command, sample, projectFile ? "project" : "user"]
+        return .hookTest(messageId: messageId, detailHash: hash(fields.joined(separator: "\u{0}")))
+    }
+
     /// Starts the extras of an approval: two control bytes no detail or note is shown with.
     static let extrasMark = "\u{0}\u{1}extras"
     /// What values that cannot be written as JSON hash as: nothing a host computes.
@@ -117,6 +131,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .signIn(let agent): ["sign-in", agent.rawValue]
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
+        case .hookTest(let messageId, let detailHash): ["hook-test", messageId.uuidString.lowercased(), detailHash]
         case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
         case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
         case .openSoftwareUpdate: ["software-update"]

@@ -30,7 +30,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "sessions", "decisionReview",
-            "suggestions", "doctor",
+            "suggestions", "doctor", "doctorProposal",
             "plan", "memory", "follow",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
