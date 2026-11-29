@@ -255,13 +255,122 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - Only the parent's strip row is rebuilt.
   - A call whose parent isn't held, a question, or a call under a question, is drawn as
     before.
-  - `ToolStrip` draws a parent with its children indented behind a hairline. It shows the
-    newest 24 children and counts the rest.
+  - `ToolStrip` draws a parent with its children indented behind a hairline
+    (`NestedToolSteps` in `Views/Session/ToolCapsule.swift`). It shows the newest 24
+    children and counts the rest ("12 earlier steps"). A click on the count shows every
+    child the store keeps, and "Show fewer" goes back.
+  - The store keeps fewer than `TimelineStore.Limits.childrenPerCall` (250) children per
+    call. At 250, the oldest 50 are forgotten like trimmed rows and counted in
+    `ToolCallRow.hiddenChildren`. A late result for a forgotten child is ignored.
+  - Nested calls count as steps: `ToolCallRow.stepCount` is the call, its children and its
+    forgotten children. `ToolStepsSummary` (steps, running, failed, edits) and
+    `ToolText.stripLabel` count them.
 - **Edited calls.** `ToolCall.userModified == true` shows "edited" on the capsule
   (`ToolCallRow.isEdited`).
 - **`lastBuiltRowIds`** lists the rows built anew in the last update, not taken from the row
   cache. Tests read it through `RowProbe` (in `Tests/MCUITests/StreamingSnapshotTests.swift`)
   to assert spec §8a.2: a notice or a nested call rebuilds exactly one row.
+
+## Streaming performance
+
+Spec §8a.2 and §8a.5. The budgets are constants in `Sources/MCUI/Model/Feel/FeelBudget.swift`.
+`FeelSignpost` (`Model/Feel/FeelSignpost.swift`) wraps budgeted work in `os` signposts
+(subsystem `Octopod`, category `feel`); `timeline.apply` is the interval around one batch
+reaching a store. Signpost names are static strings.
+
+### One update per frame
+
+`AppModel.applyTimeline` (`Model/AppModel+Timeline.swift`) hands the watched store at most one
+batch per frame while `TimelineFlow.isCoalescing` is on. `AppModel.runClock` turns it on: the
+window runs that loop, so a model no window draws applies every batch at once.
+
+- `FrameCoalescer` (`Model/Timeline/FrameCoalescer.swift`) is the gate. It is a pure value;
+  time is an argument. The frame is `FeelBudget.frame` (16.667 ms).
+- A batch that arrives a frame or more after the last hand-out is applied at once
+  (`passes`). So the first token is not delayed.
+- Later batches in the same frame are held. A held item is replaced by a newer item with the
+  same id only when the store would treat both alike (`TimelineFlow.replaces`): two messages,
+  two notices, two plans, two unknown records, or two tool calls with the same `toolUseId`,
+  parent and question-or-not. Any other pair is held in order. The rows end up the same as
+  without the gate.
+- The model asks for one hand-out at the frame's end (`TimelineFlow.schedule`, one
+  `Task.sleep`). It then applies everything held as one `merge`.
+- A reset drops what is held, because it carries the whole conversation, and is applied at
+  once.
+- `syncWatch` applies what is held before it leaves a session. Nothing received is dropped.
+- At `TimelineStore.Limits.items` held items the model applies them without waiting.
+
+### One row per update
+
+- The store builds only the row that changed (`lastBuiltRowIds`); the others are the cached
+  values.
+- `ConversationList` draws each row as `TimelineRowView(…).equatable()`.
+  `TimelineRowView.==` compares `Face`: the row, the agent name, and only what that kind of
+  row uses (a strip's expansion for a tool row, the sent attachments for a user row). The
+  two callbacks are compared by presence. After an update, one row view of the window
+  differs.
+- No row reads its own geometry.
+- `BubbleColumn` (`Views/Session/Bubbles.swift`) keeps a `RowHeightCache` as its layout
+  cache. A bubble is measured once per width and the answer is reused to place it. SwiftUI
+  empties the cache when the bubble's content changes.
+- `SettledMentions` shows a reply's artifact chips for its text once the text has rested for
+  300 ms. While the reply streams, the mentions are not searched on every update.
+
+### Markdown that grows
+
+`StreamingMarkdown` (`Model/Timeline/StreamingMarkdown.swift`) renders a reply that grows.
+Its output is always the output of `MarkdownRenderer.render` for the same text.
+
+- It keeps closed blocks and an open tail. While the text only grows, an update sanitizes and
+  parses the tail alone. Any other change starts over.
+- A block is closed when the parser read nothing at or after the last line to make it.
+  `MarkdownBlockParser.spans` gives the lines of each block. A list is closed when the next
+  block starts before the last line. Any other block is closed when the line that ended it
+  comes before the last line.
+- The tail is sanitized behind a one-character sentinel, so indentation after a line break
+  is kept as the whole text would keep it.
+- Blocks close only while the text has no C0 or C1 control other than tab and line feed, and
+  no U+2028 or U+2029 (`isPlain`). An escape introducer can still swallow what follows it,
+  and other line breaks would break the mapping from sanitized lines to source bytes. Text
+  with one is still rendered correctly, from its last closed block on every update.
+- A source over `MarkdownRenderer.Limits.sourceBytes` is rendered whole on every change.
+- At the block limit, with every block closed, nothing more is parsed.
+
+`MarkdownCache` (`Model/Timeline/MarkdownCache.swift`) has two bounded stores.
+
+- **Finished text**, by SHA-256 of the source: 256 entries and 4 MiB of source at most, least
+  recently used first out.
+- **Rows being drawn**, by row id (`rendering(for:row:)`): one `StreamingMarkdown` for each of
+  the 8 rows used last. A row not held is looked up as finished text first. When a row
+  leaves, its final blocks become a finished entry. The states in between never do.
+
+`MarkdownBlocksView` (`Views/Session/MarkdownBlocksView.swift`) draws each block as
+`MarkdownBlockView(…).equatable()`. A closed block carries a `MarkdownBlockStamp` (the
+rendering's generation and the block's index); two views with the same stamp are equal
+without comparing text. A conversation row's text (`AssistantText` with a row id) sets
+`Transaction.animation` to nil (`MarkdownBlocksView.still`), so text that arrives is never
+animated.
+
+### Scrolling
+
+`ConversationList.sizeChangeAnchor` anchors the list to its bottom only while it follows. While
+the user reads history there is no size-change anchor, and the list's `ScrollPosition` (by row
+id, with `scrollTargetLayout`) keeps the row in view where it is.
+
+### Memory
+
+`AppModel.trimTimelines` runs on every `tick` (once a second).
+
+- A session neither shown nor watched for `FeelBudget.idleTimeline` (10 minutes) keeps its
+  last 200 rows (`TimelineStore.keepLastWindow`). `lastId` stays, so reopening watches with
+  `after`. The rows set aside are counted in `hiddenCount`. "Show earlier" on them calls
+  `onReloadEarlier`: the model sends `watchTimeline(after: nil)`, and the reset that answers
+  opens the window 200 rows wider and leaves the scroll position alone.
+- `TimelineMemory` (`Model/Timeline/TimelineMemory.swift`) estimates what a store holds: the
+  UTF-8 bytes of every string, twice where a sanitized copy is kept, plus 256 bytes per row
+  and 512 per call. A store over `FeelBudget.clientBytesPerSession` (40 MiB) drops its oldest
+  rows (`shrink(toBytes:)`), but never its last 200. Those rows are gone, like rows past the
+  item cap.
 
 ## Terminal hand-off
 

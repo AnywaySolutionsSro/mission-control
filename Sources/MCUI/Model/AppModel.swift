@@ -181,6 +181,8 @@ public final class AppModel {
     @ObservationIgnored var watchedSessionId: String?
     /// `timelines` keys, least recently watched first.
     @ObservationIgnored var timelineOrder: [String] = []
+    /// The per-frame gate for timeline items and the idle sessions' clocks (`AppModel+Timeline`).
+    @ObservationIgnored let timelineFlow = TimelineFlow()
 
     // MARK: Drafts and modes
 
@@ -699,10 +701,14 @@ public final class AppModel {
         expireCommands()
         pruneQueue()
         rebuildAttention()
+        trimTimelines()
     }
 
-    /// Advances `now` every `interval` until the task is cancelled.
+    /// Advances `now` every `interval` until the task is cancelled. The window runs this, so
+    /// it also turns on the per-frame gate for timeline items: a model no window draws
+    /// applies every batch at once.
     public func runClock(interval: Duration = .seconds(1)) async {
+        timelineFlow.isCoalescing = true
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }

@@ -28,22 +28,43 @@ enum BubbleText {
 
 /// Places one subview at most `fraction` of the proposed width, on the speaker's side.
 /// The subview keeps its own (smaller) width when it needs less.
+///
+/// A subview is measured once per width and the answer is reused to place it: the cache
+/// lasts until SwiftUI says the subviews changed (it then starts empty), so a finished
+/// bubble is not measured again while it stays on screen (spec §8a.2).
 struct BubbleColumn: Layout {
+    /// Widths remembered per column: a resize passes through a few.
+    static let widthsKept = 4
+
     let fraction: CGFloat
     let alignment: HorizontalAlignment
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func makeCache(subviews: Subviews) -> RowHeightCache {
+        RowHeightCache(capacity: Self.widthsKept)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout RowHeightCache) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
-        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width * fraction, height: nil)).height }
+        let heights = subviews.indices.map { index in
+            Self.fitted(index, width: width * fraction, cache: &cache) { subviews[index].sizeThatFits($0) }.height
+        }
         return CGSize(width: width, height: heights.reduce(0, max))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let offer = ProposedViewSize(width: bounds.width * fraction, height: nil)
-        for subview in subviews {
-            let size = subview.sizeThatFits(offer)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout RowHeightCache) {
+        for index in subviews.indices {
+            let size = Self.fitted(index, width: bounds.width * fraction, cache: &cache) { subviews[index].sizeThatFits($0) }
             let x = Self.originX(in: bounds, width: size.width, alignment: alignment)
-            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
+            subviews[index].place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
+        }
+    }
+
+    /// Subview `index`'s size when offered `width`, measured only when `cache` has no answer.
+    static func fitted(
+        _ index: Int, width: CGFloat, cache: inout RowHeightCache, measure: (ProposedViewSize) -> CGSize
+    ) -> CGSize {
+        cache.size(for: "\(index)@\(width)", width: width, revision: 0) {
+            measure(ProposedViewSize(width: width, height: nil))
         }
     }
 
@@ -92,10 +113,12 @@ struct AssistantBubble: View {
     let text: String
     let at: Date
     let agentName: String
+    /// The conversation row this reply is, when it is one: its text may still grow.
+    var rowId: String?
 
     var body: some View {
         BubbleColumn(fraction: BubbleText.assistantWidthFraction, alignment: .leading) {
-            AssistantText(text: text)
+            AssistantText(text: text, rowId: rowId)
                 .padding(.horizontal, BubbleText.horizontalPadding)
                 .padding(.vertical, BubbleText.verticalPadding)
                 .flatLayer(BubbleShape.assistant())
@@ -107,12 +130,19 @@ struct AssistantBubble: View {
     }
 }
 
-/// The assistant's text, rendered as Markdown through the shared cache (each reply is
-/// parsed once however often the conversation redraws).
+/// The assistant's text, rendered as Markdown through the shared cache: each reply is
+/// parsed once however often the conversation redraws. A conversation row that grows is
+/// parsed from its last closed block, and its text is never animated as it arrives.
 struct AssistantText: View {
     let text: String
+    var rowId: String?
 
     var body: some View {
-        MarkdownBlocksView(markdown: text)
+        if let rowId {
+            MarkdownBlocksView(markdown: text, row: rowId)
+                .transaction(MarkdownBlocksView.still)
+        } else {
+            MarkdownBlocksView(markdown: text)
+        }
     }
 }
