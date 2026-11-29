@@ -24,7 +24,7 @@ When the host can't read this agent's conversation, the view says "Conversation 
 Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or press ⌘L to jump to it.
 
 - **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
-- Your message appears in the conversation the moment you press Return. Until the host confirms it, it is dimmed, with one line saying what became of it. When the host confirms it, it turns into a normal message in the same place:
+- Your message appears at the bottom of the conversation the moment you press Return. While the agent works, its new replies appear above your message until the host confirms it; then your message takes its place in the conversation. Until then it is dimmed, with one line saying what became of it. Two exceptions: while the connection is coming back, the message waits with the other queued actions and appears when it is sent; and while the conversation is still loading, it appears together with the conversation. The line under it says:
 
 | The line says | What it means | What you can do |
 |---|---|---|
@@ -38,10 +38,12 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 
 ### Earlier prompts and drafts
 
-- **↑** with the cursor on the composer's first line shows the prompt you sent before, in this session. Press it again for older ones. The session's earlier messages from the conversation are there too.
+- **↑** with the cursor on the composer's first line shows the prompt you sent before, in this session. Press it again for older ones. The session's earlier messages from the conversation are there too. Commands you ran and messages sent with attachments are there as you typed them.
 - **↓** with the cursor on the last line goes back toward newer prompts. Past the newest, what you were typing before you pressed ↑ comes back.
+- While a recalled prompt is unchanged, ↑ and ↓ keep moving through your prompts from any line, and a recalled `/command` doesn't open the command list. Typing in it makes it your own text again.
+- Sending a recalled prompt puts back what you were typing before you pressed ↑.
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
-- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back.
+- Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed.
 
 **Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
 

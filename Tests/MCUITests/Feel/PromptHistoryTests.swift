@@ -80,13 +80,51 @@ struct PromptHistoryTests {
 }
 
 extension PromptHistoryTests {
-    /// Seeding while a prompt is recalled keeps that prompt recalled.
-    @Test func seedingDuringARecallKeepsThePlace() throws {
+    /// Seeding ends a recall; the parked draft stays for ↓ or the next send.
+    @Test func seedingEndsARecallAndKeepsTheParkedDraft() throws {
         let (walking, text) = try #require(PromptHistory().recording("mine").previous(draft: "draft"))
         #expect(text == "mine")
         let seeded = walking.seeded(from: [user("u1", "older")])
-        #expect(seeded.isRecalling)
-        #expect(seeded.previous(draft: "")?.text == "older")
-        #expect(seeded.next()?.text == "draft")
+        #expect(!seeded.isRecalling)
+        #expect(seeded.parked == "draft")
+        #expect(seeded.entries == ["older", "mine"])
+    }
+
+    /// A prompt recorded here that the conversation also shows is kept once, where the
+    /// conversation has it.
+    @Test func seedAndRecordOverlapsAreKeptOnce() {
+        let history = PromptHistory().recording("two").recording("four")
+            .seeded(from: [user("u1", "one"), user("u2", "two"), user("u3", "three")])
+        #expect(history.entries == ["one", "two", "three", "four"])
+    }
+
+    @Test func aLongPromptIsKeptCutAndMarked() throws {
+        let long = String(repeating: "a", count: PromptHistory.entryLimit + 5)
+        let recorded = try #require(PromptHistory().recording(long).entries.first)
+        #expect(recorded.unicodeScalars.count == PromptHistory.entryLimit)
+        #expect(recorded.hasSuffix("…"))
+        let seeded = try #require(PromptHistory().seeded(from: [user("u1", long)]).entries.first)
+        #expect(seeded.hasSuffix("…"))
+        #expect(seeded.unicodeScalars.count <= PromptHistory.entryLimit)
+        // Exactly at the limit, and many bytes but few scalars: kept whole.
+        let exact = String(repeating: "b", count: PromptHistory.entryLimit)
+        #expect(PromptHistory.cut(exact) == exact)
+        let wide = String(repeating: "😀", count: PromptHistory.entryLimit / 2)
+        #expect(PromptHistory.cut(wide) == wide)
+    }
+
+    @Test func editingTheRecalledPromptEndsTheRecall() throws {
+        let (walking, text) = try #require(PromptHistory().recording("one").recording("two").previous(draft: "draft"))
+        #expect(walking.recalledText == text)
+        #expect(walking.editing(text) == walking)
+        let edited = walking.editing("two, edited")
+        #expect(!edited.isRecalling)
+        #expect(edited.recalledText == nil)
+        #expect(edited.parked == "draft")
+        // ↑ from the edit starts at the newest again, and the first draft stays parked.
+        let (again, newest) = try #require(edited.previous(draft: "two, edited"))
+        #expect(newest == "two")
+        #expect(again.parked == "draft")
+        #expect(PromptHistory().editing("x") == PromptHistory())
     }
 }

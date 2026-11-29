@@ -25,10 +25,9 @@ import Observation
 /// - `lastId`, the watch cursor, is never a plan: plan ids are fixed (`plan`), so after a
 ///   `/clear` the new conversation's plan would match it and skip the reset (R2 M-1).
 /// - An ended conversation shows its still-running calls as stopped (R2 M-6).
-/// - Echoes (`setEchoes`) are the client's own user rows, drawn before the host has the
-///   message (spec §8a.1). The host's item with the same id takes the row over in place; an
-///   echo is never the watch cursor, survives a reset the host did not send it in, and is
-///   removed when the client no longer wants it (`rowIdentityChanges` counts those).
+/// - Echoes (`TimelineStore+Echoes`) are the client's own user rows, drawn below the
+///   host's rows until the host's item with the same id arrives; that item then takes its
+///   place in the host's order like any new item.
 @MainActor
 @Observable
 public final class TimelineStore {
@@ -65,22 +64,24 @@ public final class TimelineStore {
     public private(set) var stripOverrides: [String: Bool] = [:]
     /// The ids of the rows built anew (not taken from the cache) since the last update
     /// began: spec §8a.2's "one delta invalidates exactly one row", observable in tests.
-    @ObservationIgnored public private(set) var lastBuiltRowIds: [String] = []
-    /// Echo rows removed from the conversation (the host named the message its own way, or
-    /// it was taken back): each moved the rows below it. The host's item replacing an echo
-    /// in place counts nothing.
-    @ObservationIgnored public private(set) var rowIdentityChanges = 0
+    @ObservationIgnored public internal(set) var lastBuiltRowIds: [String] = []
+    /// Echo rows, oldest first, drawn after the held rows (`TimelineStore+Echoes`).
+    @ObservationIgnored var echoes: [EchoRow] = []
+    /// Echoes removed without the host's item of their id: each moved the rows below it.
+    /// An echo the host's item takes over counts nothing.
+    @ObservationIgnored public internal(set) var rowIdentityChanges = 0
 
     /// Every row held, oldest first. Sanitizes every row not drawn yet: views draw
     /// `visibleRows`.
     public var rows: [TimelineRow] {
         access(keyPath: \.rows)
-        return slots.map(row(for:))
+        return slots.map(row(for:)) + echoes.map(\.row)
     }
 
+    /// The rows held, echoes included.
     public var rowCount: Int {
         access(keyPath: \.rows)
-        return slots.count
+        return slots.count + echoes.count
     }
 
     /// Rows above the window, revealed by `showEarlier()`.
@@ -158,8 +159,6 @@ public final class TimelineStore {
     /// Ids of rows trimmed away, newest last, at most `Limits.items`.
     @ObservationIgnored private var trimmedOrder: [String] = []
     @ObservationIgnored private var trimmed: Set<String> = []
-    /// Rows held that are echoes, not the host's items.
-    @ObservationIgnored private var echoIds: Set<String> = []
 
     public init(sessionId: String) {
         self.sessionId = sessionId
@@ -168,13 +167,7 @@ public final class TimelineStore {
     // MARK: Inputs
 
     /// Replaces everything held (the first answer to a watch, or a rewritten transcript).
-    /// Echoes the items do not name are kept, after them.
     public func replaceAll(_ items: [TimelineItem]) {
-        let echoes = flatten().compactMap { piece -> Message? in
-            guard case .message(let message) = piece, echoIds.contains(message.id) else { return nil }
-            return message
-        }
-        echoIds = []
         slots = []
         locations = [:]
         anchors = [:]
@@ -187,22 +180,14 @@ public final class TimelineStore {
         now = NowModel(plan: nil)
         lastId = nil
         windowSize = Limits.window
-        merge(items, echoes: echoes)
+        merge(items)
     }
 
     /// Appends new items and replaces those already held, in order.
     public func merge(_ items: [TimelineItem]) {
-        merge(items, echoes: [])
-    }
-
-    private func merge(_ items: [TimelineItem], echoes: [Message]) {
         var appended = 0
         for item in items where ingest(item) {
             appended += 1
-        }
-        for echo in echoes where isFree(echo.id) {
-            place(.message(echo))
-            echoIds.insert(echo.id)
         }
         trimIfNeeded()
         lastBatchCount = appended
@@ -211,34 +196,6 @@ public final class TimelineStore {
             state = .ready
         }
         publish()
-    }
-
-    /// Shows exactly `items` as echoes (user messages only): those not held yet go at the end,
-    /// echoes no longer listed are removed. An id the host already sent is never an echo.
-    public func setEchoes(_ items: [TimelineItem]) {
-        let wanted = items.compactMap { item -> Message? in
-            guard case .userMessage(let text) = item.kind else { return nil }
-            return Message(id: item.id, at: item.at, isUser: true, text: TimelineText.bounded(text, Limits.userText))
-        }
-        let wantedIds = Set(wanted.map(\.id))
-        let unwanted = echoIds.subtracting(wantedIds)
-        let added = wanted.filter { isFree($0.id) }
-        guard !unwanted.isEmpty || !added.isEmpty else { return }
-        if !unwanted.isEmpty {
-            echoIds.subtract(unwanted)
-            rowIdentityChanges += unwanted.count
-            rebuild(flatten().filter { !unwanted.contains($0.id) })
-        }
-        for echo in added {
-            place(.message(echo))
-            echoIds.insert(echo.id)
-        }
-        publish()
-    }
-
-    /// The row `id` is an echo the host has not confirmed.
-    public func isLocal(_ id: String) -> Bool {
-        echoIds.contains(id)
     }
 
     /// Grows the window by `Limits.window` rows, while any are hidden.
@@ -276,8 +233,14 @@ public final class TimelineStore {
 
     // MARK: Ingest
 
-    /// True when the item became a new row.
+    /// True when the item became a new row. The host's item for an echo takes the echo's
+    /// place among the rows but is no new row: it was drawn already.
     private func ingest(_ item: TimelineItem) -> Bool {
+        let wasEcho = dropEcho(item.id)
+        return ingestHostItem(item) && !wasEcho
+    }
+
+    private func ingestHostItem(_ item: TimelineItem) -> Bool {
         let piece: Piece
         switch item.kind {
         case .plan(let steps):
@@ -310,10 +273,6 @@ public final class TimelineStore {
         guard locations[id] == nil else {
             if !patch(id, with: piece) {
                 rebuild(flatten().map { $0.id == id ? piece : $0 })
-            }
-            // The host's own item for an echo: new from the host, so the cursor moves to it.
-            if echoIds.remove(id) != nil {
-                lastId = id
             }
             return false
         }
@@ -387,9 +346,9 @@ public final class TimelineStore {
         return anchor
     }
 
-    /// No row, plan or unknown record holds `id`, and it was never trimmed away.
-    private func isFree(_ id: String) -> Bool {
-        locations[id] == nil && !others.contains(id) && !trimmed.contains(id)
+    /// A row, plan or unknown record holds `id`, or held it before it was trimmed away.
+    func holds(_ id: String) -> Bool {
+        locations[id] != nil || others.contains(id) || trimmed.contains(id)
     }
 
     /// The last row is a question's own strip.
@@ -467,9 +426,7 @@ public final class TimelineStore {
         let overflow = rowItems - Limits.trimmedItems
         guard overflow > 0 else { return }
         let pieces = flatten()
-        let gone = pieces.prefix(overflow).map(\.id)
-        remember(trimmed: gone)
-        echoIds.subtract(gone)
+        remember(trimmed: pieces.prefix(overflow).map(\.id))
         rebuild(Array(pieces.dropFirst(overflow)))
     }
 
@@ -485,10 +442,10 @@ public final class TimelineStore {
 
     // MARK: Rows
 
-    private func publish() {
+    func publish() {
         withMutation(keyPath: \.rows) {}
         lastBuiltRowIds = []
-        visibleRows = slots.suffix(windowSize).map(row(for:))
+        visibleRows = slots.suffix(windowSize).map(row(for:)) + echoes.map(\.row)
     }
 
     private func row(for slot: Slot) -> TimelineRow {

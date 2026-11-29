@@ -18,8 +18,8 @@ extension AppModel {
     /// while a turn runs, and while any dry run of the session is still owed an answer (even
     /// one cancelled or timed out), so a late preview can never be taken for this message.
     public func rewindFiles(to itemId: String, sessionId: String) {
-        guard connection == .connected, let session = liveSession(sessionId), let base = rewindBaseline(sessionId)
-        else { return }
+        guard connection == .connected, !isEcho(itemId, in: sessionId), let session = liveSession(sessionId),
+              let base = rewindBaseline(sessionId) else { return }
         guard !Self.isWorking(session) else {
             showToast(.info, Self.busyRewindMessage)
             return
@@ -38,8 +38,8 @@ extension AppModel {
     /// "Rewind conversation to here": asks first ("Everything after it is forgotten").
     /// Refused while a turn runs or a dry run waits.
     public func rewindConversation(to itemId: String, sessionId: String) {
-        guard connection == .connected, rewind?.isChecking != true, let session = liveSession(sessionId),
-              let base = rewindBaseline(sessionId) else { return }
+        guard connection == .connected, rewind?.isChecking != true, !isEcho(itemId, in: sessionId),
+              let session = liveSession(sessionId), let base = rewindBaseline(sessionId) else { return }
         guard !Self.isWorking(session) else {
             showToast(.info, Self.busyRewindMessage)
             return
@@ -71,7 +71,7 @@ extension AppModel {
 
     /// "Fork from here": a new conversation that starts as this one did up to that message.
     public func fork(from itemId: String, sessionId: String) {
-        guard connection == .connected, liveSession(sessionId) != nil else { return }
+        guard connection == .connected, !isEcho(itemId, in: sessionId), liveSession(sessionId) != nil else { return }
         onSend(.runCommand(sessionId: sessionId, command: .fork(itemId: itemId)))
     }
 
@@ -83,6 +83,11 @@ extension AppModel {
     }
 
     // MARK: State
+
+    /// `itemId` is an echo: the agent has not got the message yet, so nothing can go back to it.
+    func isEcho(_ itemId: String, in sessionId: String) -> Bool {
+        timelines[sessionId]?.isLocal(itemId) == true
+    }
 
     /// The live session's status and its conversation's newest row and row count.
     func rewindBaseline(_ sessionId: String) -> RewindRequest.Baseline? {

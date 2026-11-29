@@ -86,68 +86,111 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 The user's bubble is drawn the moment Return is pressed (spec §8a.1); nothing waits for the
 host.
 
-- `deliver` adds the `SentInput` and calls `syncEchoes(in:)` before it sends. That gives the
-  session's held `TimelineStore` one echo per pending message: a user item built by
-  `OptimisticEcho.item(clientId:text:at:)`
+- **Drawing.** `deliver` adds the `SentInput` and calls `showEcho(of:in:)`
+  (`Sources/MCUI/Model/AppModel+Echoes.swift`). That gives the session's held
+  `TimelineStore` an echo: a user item from `OptimisticEcho.item(clientId:text:at:)`
   (`Sources/MCUI/Model/Session/OptimisticEcho.swift`), id `clientId.uuidString.lowercased()`.
-- `TimelineStore.setEchoes(_:)` (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) appends
-  the echoes it does not hold yet and removes those no longer listed. It never makes an
-  echo of an id the store already holds, has trimmed, or holds as a plan. Echo text is
-  bounded and sanitized like any user row.
-- The host's item with the echo's id takes the row over in place (`patch`): the row keeps
-  its position and identity, `isLocal(_:)` turns false, and `lastId` (the watch cursor)
-  moves to it. An echo itself is never the watch cursor.
-- `replaceAll` keeps the echoes the reset does not contain, after its items.
-- An echo goes when its chip goes without the host's item of the same id: a host that names
-  the user item its own way (matched by text in `noteShown`), a take-back the host dropped,
-  a delivered message whose turn ended, or "Send again" under a new id (the new echo goes
-  last). `rowIdentityChanges` counts these removals; the in-place replacement counts none.
-- `syncEchoes` runs after `deliver`, `sendAgain`, `applyInputState`, `noteShown` and
-  `reconcileSentInputs`. A session whose conversation is not held gets no echo; its chip is
-  drawn below the rows as before.
-- `ConversationList` draws a user row that is a pending message's echo as that message's
-  `PendingInputBubble` (dimmed, with its status line and button). Chips without an echo row
-  are drawn below the rows (`ConversationList.unechoed`).
-- "Sending…" after `OptimisticEcho.unconfirmedAfter` (2 s; `AppModel.sendingAfter` is the
-  same value).
+- **The store** (`Sources/MCUI/Model/Timeline/TimelineStore+Echoes.swift`) keeps echoes
+  apart from the host's rows, oldest first, at most `TimelineStore.maxEchoes` (20). They are
+  drawn after every host row, so the agent's rows of a running turn arrive above a message
+  sent into it. An echo is never the watch cursor, is never trimmed, and survives a reset
+  that does not name it. `addEcho` refuses an id the store holds, held before a trim, or
+  holds as a plan. Echo text is bounded and sanitized like any user row. Every echo change
+  costs O(echoes), never O(rows).
+- **Confirmation.** The host's item with an echo's id removes the echo and is placed where
+  the host's order puts it, like any new item (it is not counted as new in
+  `lastBatchCount`). So host order `a1, a2, user` draws that way, and the next tool call
+  after the user item starts a new strip. `lastId` moves to it.
+- **Removal** without the host's item (`removeEchoes`, counted in `rowIdentityChanges`):
+  - the host showed the message under its own id (`noteShown`, matched by text);
+  - a take-back the host dropped;
+  - "Send again" under a new id (the new echo goes last);
+  - a reset, for an echo whose message no longer has a chip;
+  - the session ended (gone or done).
+- **A settled message keeps its echo.** When the turn ends, a delivered message's chip
+  goes (`reconcileSentInputs`), but its echo stays, drawn as a plain bubble, until its item
+  comes or a reset drops it. The bubble never blinks out between the turn's end and the
+  item.
+- **Drawing the chip.** `ConversationList` gets `localIds` (the store's `echoIds`). A row
+  that is an echo with a pending chip is drawn as that chip's `PendingInputBubble`. A chip
+  without an echo is drawn below the rows (`ConversationList.unechoed`). An echo row offers
+  no rewind or fork menu.
+- **Rewind and fork never target an echo.** The `/rewind` rows look for the last user
+  message among `hostRows(of:)`. `rewindFiles`, `rewindConversation` and `fork` refuse an
+  item id that is an echo (`isEcho`).
+- "Sending…" shows after `OptimisticEcho.unconfirmedAfter` (2 s). `AppModel.sendingAfter`
+  is the same value.
+- **No echo** while the conversation is not held, or while the message waits in the
+  offline queue. A queued message is echoed when the queue flushes on reconnect.
 
 ## Drafts and prompt history
 
-`Sources/MCUI/Model/AppModel+Drafts.swift` keeps the composer's local state (spec §8a.3,
-§8a.4 rule 3). None of it waits for the host.
+`Sources/MCUI/Model/AppModel+Drafts.swift`, `AppModel+PromptHistory.swift` and
+`AppModel+DraftCache.swift` keep the composer's local state (spec §8a.3, §8a.4 rule 3).
+None of it waits for the host.
 
 - **`DraftStore`** (`Sources/MCUI/Model/Session/DraftStore.swift`) holds each session's
   `Draft`: text, `selection` (UTF-16, clamped into the text) and mentions (at most
-  `DraftMentions.limit`). An empty draft is not kept. `keeping(_:)` drops the drafts of
-  removed sessions (`reconcileDrafts(live:)`, from `reconcileTimelines`).
-- **Observation.** `AppModel.draftStore` is `@ObservationIgnored`. `draft(for:)` and
-  `composerDraft(for:)` observe one session's draft through the key path
-  `\.[observedDraft: sessionId]`; a change of its text or mentions notifies only that key,
-  plus `\.composerDrafts` or `\.composerMentions` for readers of the whole maps. A change of
-  the caret or selection alone (`setDraftSelection`) notifies nobody. So a keystroke
-  invalidates the composer and nothing else; `ComposerIsolationTests` checks this with an
-  `InvalidationProbe`.
-- `composerDrafts` and `composerMentions` are computed views of the store, kept for the
-  code that reads or writes the maps.
-- **The editor** (`Sources/MCUI/Views/Session/ComposerEditor.swift`) restores
-  `ComposerEditor.selection` once when it appears and reports every later selection change
-  through `onSelection`, its own placements included. The session view passes both, and
-  `recallPrompt`, as `DraftKeeping` (`Composer.swift`); it reads the selection with
-  `storedSelection(for:)`, which does not observe.
+  `DraftMentions.limit`). An empty draft is not kept. One session's change is made in place
+  (`updateDraft(of:_:)`), so a keystroke costs that draft, not every draft.
+  `reconcileDrafts(live:)` drops the drafts and histories of removed sessions.
+- **Observation.** `AppModel.draftStore` is `@ObservationIgnored`.
+  - `draft(for:)` and `composerDraft(for:)` observe one session's draft, through the key path
+    `\.[observedDraft: sessionId]`.
+  - A change of a draft's text or mentions notifies only that key, plus `\.composerDrafts`
+    or `\.composerMentions` for readers of the whole maps.
+  - A change of the caret or selection alone (`setDraftSelection`) notifies nobody.
+  - So a keystroke invalidates the composer and nothing else. `ComposerIsolationTests`
+    checks this with an `InvalidationProbe`.
+  - `composerDrafts` and `composerMentions` are computed views of the store.
+- **The editor** (`Sources/MCUI/Views/Session/ComposerEditor.swift`; the text view is in
+  `ComposerTextView.swift`):
+  - It restores `ComposerEditor.selection` once, when it appears.
+  - It reports every later selection change through `onSelection`, after the text on an
+    edit, its own placements included.
+  - The session view passes these through `DraftKeeping` (`Views/Session/DraftKeeping.swift`),
+    which reads nothing under observation.
 - **Measuring.** `ComposerTextView.fittingHeight` re-wraps the whole text only when the
-  width changes (any `setFrameSize` to a new width forgets the last one); an edit re-lays
-  out its own range. `rewrapCount` counts the full re-wraps.
+  width changes; an edit re-lays out its own range. `rewrapCount` counts the full re-wraps.
 - **`PromptHistory`** (`Sources/MCUI/Model/Session/PromptHistory.swift`), per session in
-  `AppModel.promptHistories`, at most 200 prompts. `sendComposer` records each sent prompt
-  (a repeat of the newest is not added). The first reset of a conversation
-  (`applyTimeline(reset: true)` or `restoreTimeline`) seeds it once with the conversation's
-  user messages, as the row shows them (`TimelineText.user`).
-- **↑ / ↓.** `ComposerEditorCoordinator.handle` gives ↑ and ↓ to the `@` picker and the `/`
-  list first. Otherwise, with no selection and no input-method composition, ↑ with the
-  caret on the first laid-out line (`ComposerTextView.caretEdges()`) or ↓ on the last calls
-  `AppModel.recallPrompt(_:in:)`. The first ↑ keeps the unsent draft; ↓ past the newest
-  prompt brings it back. The recalled text replaces the draft, and the caret goes to its end
-  (`composerCaretRequest`). With nothing that way, the key moves the caret as usual.
+  `AppModel.promptHistories`:
+  - It keeps at most 200 prompts, each at most `entryLimit` (16 384) scalars. A longer one
+    is cut and ends in "…".
+  - Every composer send is recorded as typed (`recordSent`): plain text, a message sent
+    with attachments (without the host paths added for them), and a command Octopod ran
+    itself. A command still waiting for its argument is not recorded.
+  - The first reset of a conversation (`applyTimeline(reset: true)` or `restoreTimeline`)
+    seeds the history once with the conversation's user messages, as the rows show them. A
+    prompt already recorded that the conversation also shows is kept once, in the
+    conversation's place.
+- **↑ / ↓.**
+  - `ComposerEditorCoordinator.handle` gives ↑ and ↓ to the `@` picker and the `/` list
+    first.
+  - Otherwise, with no input-method composition and no selection, ↑ with the caret on the
+    first laid-out line (`ComposerTextView.caretEdges()`) or ↓ on the last calls
+    `AppModel.recallPrompt(_:in:)`. While the composer shows a recalled prompt unedited
+    (`isShowingRecalled`), ↑ and ↓ recall from any line, and the `/` list stays closed for
+    that text.
+  - While the session's `@` picker is open, there is no recall at all
+    (`Composer.recallHandler` is nil, and `recallPrompt` refuses). A recall closes any other
+    picker and cancels its search.
+  - The first ↑ parks the unsent draft. ↓ past the newest prompt brings it back. So does
+    sending a recalled prompt (the parked draft returns to the emptied composer).
+  - Editing a recalled prompt ends the recall (`PromptHistory.editing`): ↓ no longer
+    replaces the edit.
+  - The recalled text replaces the draft, and the caret goes to its end.
+- **Drafts across a restart** (`AppModel+DraftCache.swift`, `CachedState.drafts`,
+  `Sources/MCClient/Offline/CachedState.swift`):
+  - The offline cache keeps the non-empty drafts of listed sessions, the selected session's
+    first. At most `CachedDraft.maxCount` (32) are kept, each at most
+    `CachedDraft.maxTextBytes` (64 KiB) of text; a longer one is not kept.
+  - `OfflineCacheKeeper.save` also saves when only a draft changed.
+  - At launch, `restore` puts drafts back into listed sessions whose draft is empty, even
+    over a live snapshot. It reads the file as untrusted: it drops an id outside 1–128
+    bytes, a text over the cap, a mention the picker would refuse, and entries past the
+    cap, and it clamps the selection.
+  - A file written before drafts were kept reads with none. The cache exists only on the
+    MacBook (client role), so drafts on the Studio's own window last until the app quits.
 
 ## Catalog and modes
 

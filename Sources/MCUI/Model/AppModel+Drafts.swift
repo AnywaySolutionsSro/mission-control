@@ -1,20 +1,16 @@
 import Foundation
 import MCProtocol
 
-/// ↑ or ↓ at the composer's first or last line (spec §8a.3).
-public enum PromptRecall: Equatable, Sendable {
-    case previous, next
-}
-
-/// The composer's local state, which never waits for the host (spec §8a.7): each session's
-/// draft (text, caret and selection, mentions) and its prompt history.
+/// The composer's drafts, which never wait for the host (spec §8a.4 rule 3, §8a.7): each
+/// session's text, caret and selection, and mentions.
 ///
 /// Typing invalidates only the composer that shows the draft (spec §8a.1): `draftStore` is
 /// not observed as a whole. Reading one session's draft (`draft(for:)`, `composerDraft(for:)`)
 /// observes that session's draft alone; a change of its text or mentions notifies those
 /// readers, and readers of `composerDrafts` or `composerMentions` as a whole. A change of the
 /// caret or selection alone notifies nobody: the editor already shows it, and it is read back
-/// only when a composer appears (`storedSelection(for:)`).
+/// only when a composer appears (`storedSelection(for:)`). One session's change costs that
+/// draft only: the store is changed in place.
 extension AppModel {
     /// The observation key of one session's draft.
     subscript(observedDraft sessionId: String) -> Draft {
@@ -31,7 +27,7 @@ extension AppModel {
     /// Keeps `draft` as `sessionId`'s; a session that is gone takes only an empty one.
     public func setDraft(_ draft: Draft, for sessionId: String) {
         guard draft.isEmpty || isLiveSession(sessionId) else { return }
-        updateDrafts([sessionId]) { $0.setting(draft, for: sessionId) }
+        updateDraft(of: sessionId) { _ in draft }
     }
 
     /// `sessionId`'s composer text. The session view binds its editor to its own session
@@ -43,16 +39,21 @@ extension AppModel {
     }
 
     /// Keeps `text` as `sessionId`'s draft text (empty clears it); a session that is gone
-    /// takes none. The caret stays as far as the text reaches; the mentions stay.
+    /// takes none. The caret stays as far as the text reaches; the mentions stay. Text that
+    /// is not the recalled prompt ends a recall (`PromptHistory.editing`).
     public func setComposerDraft(_ text: String, for sessionId: String) {
         guard text.isEmpty || isLiveSession(sessionId) else { return }
-        updateDrafts([sessionId]) { $0.settingText(text, for: sessionId) }
+        updateDraft(of: sessionId) { Draft(text: text, selection: $0.selection, mentions: $0.mentions) }
+        if let history = promptHistories[sessionId], history.isRecalling {
+            promptHistories[sessionId] = history.editing(text)
+        }
         mentionDraftChanged(text, sessionId: sessionId)
     }
 
     /// The caret or selection the editor reports (UTF-16), kept without notifying anyone.
     public func setDraftSelection(_ selection: Range<Int>, for sessionId: String) {
-        draftStore = draftStore.settingSelection(selection, for: sessionId)
+        let draft = draftStore.draft(for: sessionId)
+        draftStore.replace(Draft(text: draft.text, selection: selection, mentions: draft.mentions), for: sessionId)
     }
 
     /// The draft's caret or selection, read without observing: a composer takes it once,
@@ -63,7 +64,7 @@ extension AppModel {
 
     /// The text, its mentions and its caret go (the draft was sent).
     func clearDraft(for sessionId: String) {
-        updateDrafts([sessionId]) { $0.setting(.empty, for: sessionId) }
+        updateDraft(of: sessionId) { _ in .empty }
     }
 
     // MARK: Every session
@@ -75,9 +76,8 @@ extension AppModel {
             return draftStore.texts
         }
         set {
-            let ids = Set(draftStore.texts.keys).union(newValue.keys)
-            updateDrafts(ids) { store in
-                ids.reduce(store) { $0.settingText(newValue[$1] ?? "", for: $1) }
+            for id in Set(draftStore.texts.keys).union(newValue.keys) {
+                updateDraft(of: id) { Draft(text: newValue[id] ?? "", selection: $0.selection, mentions: $0.mentions) }
             }
         }
     }
@@ -89,80 +89,40 @@ extension AppModel {
             return draftStore.mentionLists
         }
         set {
-            let ids = Set(draftStore.mentionLists.keys).union(newValue.keys)
-            updateDrafts(ids) { store in
-                ids.reduce(store) { $0.settingMentions(newValue[$1] ?? [], for: $1) }
+            for id in Set(draftStore.mentionLists.keys).union(newValue.keys) {
+                updateDraft(of: id) { Draft(text: $0.text, selection: $0.selection, mentions: newValue[id] ?? []) }
             }
         }
     }
 
     /// After the sessions change: drafts and histories of removed sessions go.
     func reconcileDrafts(live: Set<String>) {
-        let removed = Set(draftStore.texts.keys).union(draftStore.mentionLists.keys).subtracting(live)
-        if !removed.isEmpty {
-            updateDrafts(removed) { $0.keeping(live.contains) }
+        for id in draftStore.sessionIds where !live.contains(id) {
+            updateDraft(of: id) { _ in .empty }
         }
         promptHistories = promptHistories.filter { live.contains($0.key) }
     }
 
-    /// Applies `change` to the drafts of `ids` (no other may change), and notifies the
-    /// readers of each draft whose text or mentions changed.
-    private func updateDrafts(_ ids: some Collection<String>, _ change: (DraftStore) -> DraftStore) {
-        let old = draftStore
-        draftStore = change(old)
-        var textChanged = false
-        var mentionsChanged = false
-        for id in ids {
-            let (before, after) = (old.draft(for: id), draftStore.draft(for: id))
-            let text = before.text != after.text
-            let mentions = before.mentions != after.mentions
-            guard text || mentions else { continue }
-            textChanged = textChanged || text
-            mentionsChanged = mentionsChanged || mentions
-            withMutation(keyPath: \.[observedDraft: id]) {}
-        }
-        if textChanged {
+    /// Changes one session's draft in place, and notifies the readers of that draft when its
+    /// text or mentions changed.
+    func updateDraft(of sessionId: String, _ change: (Draft) -> Draft) {
+        let before = draftStore.draft(for: sessionId)
+        let after = change(before)
+        guard after != before else { return }
+        draftStore.replace(after, for: sessionId)
+        let text = before.text != after.text
+        let mentions = before.mentions != after.mentions
+        guard text || mentions else { return }
+        withMutation(keyPath: \.[observedDraft: sessionId]) {}
+        if text {
             withMutation(keyPath: \.composerDrafts) {}
         }
-        if mentionsChanged {
+        if mentions {
             withMutation(keyPath: \.composerMentions) {}
         }
     }
 
-    private func isLiveSession(_ sessionId: String) -> Bool {
+    func isLiveSession(_ sessionId: String) -> Bool {
         sessions.contains { $0.id == sessionId }
-    }
-
-    // MARK: Prompt history
-
-    public func promptHistory(for sessionId: String) -> PromptHistory {
-        promptHistories[sessionId] ?? PromptHistory()
-    }
-
-    /// ↑ or ↓ at the composer's edge: the previous or next prompt of this session replaces
-    /// the draft, caret at its end; past the newest, the unsent draft comes back. False (the
-    /// key does what it would otherwise) when there is nothing further that way.
-    @discardableResult
-    public func recallPrompt(_ step: PromptRecall, in sessionId: String) -> Bool {
-        guard isLiveSession(sessionId) else { return false }
-        let history = promptHistory(for: sessionId)
-        let recalled = step == .previous ? history.previous(draft: composerDraft(for: sessionId)) : history.next()
-        guard let (next, text) = recalled else { return false }
-        promptHistories[sessionId] = next
-        setComposerDraft(text, for: sessionId)
-        composerCaret = nil
-        composerCaretRequest &+= 1
-        return true
-    }
-
-    /// A prompt sent from the composer joins the session's history.
-    func recordPrompt(_ text: String, in sessionId: String) {
-        promptHistories[sessionId] = promptHistory(for: sessionId).recording(text)
-    }
-
-    /// The conversation's user messages go in front of the session's history, once.
-    func seedPromptHistory(from items: [TimelineItem], in sessionId: String) {
-        guard isLiveSession(sessionId) else { return }
-        promptHistories[sessionId] = promptHistory(for: sessionId).seeded(from: items)
     }
 }

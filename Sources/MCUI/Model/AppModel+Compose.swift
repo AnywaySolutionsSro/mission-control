@@ -51,11 +51,17 @@ extension AppModel {
         let text = composerDraft(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // A command Octopod handles itself (`/context`, `/model opus`) is not sent as text.
-        guard !runTypedCommand(text, sessionId: id) else { return }
+        guard !runTypedCommand(text, sessionId: id) else {
+            // Recorded when it ran (the draft went), not when it only asked or explained.
+            if composerDraft(for: id).isEmpty {
+                recordSent(text, in: id)
+            }
+            return
+        }
         // Refused (a full offline queue): the draft and its mentions stay.
         guard sendText(sessionId: id, text: text, mentions: draftMentions(for: id)) else { return }
-        recordPrompt(text, in: id)
         clearDraft(for: id)
+        recordSent(text, in: id)
         conversationJumpedToLatest()
     }
 
@@ -117,17 +123,8 @@ extension AppModel {
     func deliver(_ text: String, to sessionId: String, clientId: UUID, mentions: [Mention] = []) {
         let input = SentInput(id: clientId, text: text, sentAt: clock(), mentions: mentions)
         sentInputs = sentInputs.adding(input, to: sessionId)
-        syncEchoes(in: sessionId)
+        showEcho(of: input, in: sessionId)
         onSend(.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions.isEmpty ? nil : mentions))
-    }
-
-    /// The watched conversation of `sessionId` (if it is held) shows one echo per pending
-    /// message, and no other.
-    func syncEchoes(in sessionId: String) {
-        guard let store = timelines[sessionId] else { return }
-        store.setEchoes(sentInputs.pending(for: sessionId).map {
-            OptimisticEcho.item(clientId: $0.id, text: $0.text, at: $0.sentAt)
-        })
     }
 
     /// "Take back" on a message the agent holds for its next step: the host is asked to
@@ -147,11 +144,16 @@ extension AppModel {
         let phase = Self.phase(of: input, now: clock())
         guard canSendAgain(phase) else { return }
         let before = sentInputs
+        let newId = phase == .dropped ? UUID() : id
         sentInputs = sentInputs.removing(id, from: sessionId)
-        if !submit(input.text, to: sessionId, clientId: phase == .dropped ? UUID() : id, mentions: input.mentions) {
+        guard submit(input.text, to: sessionId, clientId: newId, mentions: input.mentions) else {
             sentInputs = before
+            return
         }
-        syncEchoes(in: sessionId)
+        // Sent anew: the old echo gives way to the new one (or to the queued message's).
+        if newId != id {
+            removeEchoes([input.itemId], in: sessionId)
+        }
     }
 
     // MARK: Host answers
@@ -169,7 +171,7 @@ extension AppModel {
             return
         }
         sentInputs = sentInputs.removing(clientId, from: sessionId)
-        syncEchoes(in: sessionId)
+        removeEchoes([input.itemId], in: sessionId)
         let draft = composerDraft(for: sessionId)
         setComposerDraft(draft.isEmpty ? input.text : draft + "\n" + input.text, for: sessionId)
         // Its mentions come back with it.
@@ -191,13 +193,19 @@ extension AppModel {
     }
 
     /// Items received for `sessionId` take the chips of the messages they show (a reset
-    /// only by id: it resends what may have matched already).
+    /// only by id: it resends what may have matched already). A message shown under the
+    /// host's own id loses its echo too; after a reset, so does every echo without a chip.
     func noteShown(_ items: [TimelineItem], in sessionId: String, reset: Bool) {
+        let before = sentInputs.pending(for: sessionId)
         let next = sentInputs.shown(by: items, in: sessionId, matchingText: !reset)
         if next != sentInputs {
             sentInputs = next
+            let kept = Set(next.pending(for: sessionId).map(\.id))
+            removeEchoes(before.filter { !kept.contains($0.id) }.map(\.itemId), in: sessionId)
         }
-        syncEchoes(in: sessionId)
+        if reset {
+            removeEchoesWithoutChips(in: sessionId)
+        }
     }
 
     /// After the sessions change: chips of sessions that ended (gone or done) go, and a
@@ -211,6 +219,9 @@ extension AppModel {
         if next != sentInputs {
             sentInputs = next
         }
-        timelines.keys.forEach(syncEchoes(in:))
+        // A settled message keeps its echo until the host's item comes; an ended session's go.
+        for id in timelines.keys where !live.contains(id) {
+            removeEchoesWithoutChips(in: id)
+        }
     }
 }

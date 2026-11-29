@@ -42,6 +42,16 @@ public struct DraftStore: Equatable, Sendable {
         return next
     }
 
+    /// `setting`, in place: one keystroke costs one entry, not a copy of every draft.
+    mutating func replace(_ draft: Draft, for sessionId: String) {
+        drafts[sessionId] = draft.isEmpty ? nil : draft
+    }
+
+    /// The sessions holding a draft.
+    var sessionIds: Dictionary<String, Draft>.Keys {
+        drafts.keys
+    }
+
     /// The session's draft; an empty one when it has none.
     public func draft(for sessionId: String) -> Draft {
         drafts[sessionId] ?? .empty

@@ -11,23 +11,6 @@ import UniformTypeIdentifiers
 ///
 /// The view owns no session state: the draft, focus and sending come in as bindings and
 /// values, and Send calls `onSend` (the model sends the draft and clears it).
-/// What the composer keeps of a session's draft beyond its text: the caret or selection it
-/// restores when it appears and reports as it moves, and ↑ / ↓ through the prompt history.
-struct DraftKeeping {
-    let selection: Range<Int>
-    let selectionMoved: (Range<Int>) -> Void
-    let recall: (PromptRecall) -> Bool
-
-    /// `sessionId`'s draft in `model`. The selection is read without observing: typing must
-    /// not draw the session view again.
-    @MainActor
-    init(model: AppModel, sessionId: String) {
-        selection = model.storedSelection(for: sessionId)
-        selectionMoved = { model.setDraftSelection($0, for: sessionId) }
-        recall = { model.recallPrompt($0, in: sessionId) }
-    }
-}
-
 struct Composer: View {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -86,7 +69,8 @@ struct Composer: View {
 
     /// The `/` list for the text, ranked once per change of text, list state or rows.
     var listing: RankedRows {
-        guard isEnabled else { return .none }
+        // A recalled prompt opens no list: ↑ / ↓ keep walking the history until the user types.
+        guard isEnabled, draftKeeping?.isRecalled(text) != true else { return .none }
         return memo.listing(suggestions, text: text, index: commandIndex ?? CommandPalette.fallbackIndex(agent))
     }
 
@@ -163,7 +147,7 @@ struct Composer: View {
             text: $text, isFocused: $isFocused, isEnabled: isEnabled, caretRequest: caretRequest &+ acceptedCount,
             caret: mentions?.caret, onSubmit: send, onCommand: handleKey, onPasteboard: pasteboardHandler,
             onCaret: isEnabled ? mentions?.caretMoved : nil, chips: chipRanges, selection: draftKeeping?.selection,
-            onSelection: draftKeeping?.selectionMoved, onRecall: isEnabled ? draftKeeping?.recall : nil)
+            onSelection: draftKeeping?.selectionMoved, onRecall: recallHandler, isRecalled: draftKeeping?.isRecalled)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(verbatim: disabledReason ?? Self.placeholder)
@@ -174,6 +158,12 @@ struct Composer: View {
             }
             .opacity(isEnabled ? 1 : 0.55)
             .help(disabledReason ?? "")
+    }
+
+    /// ↑ / ↓ through the prompt history: never while the `@` picker is open, whatever it lists.
+    var recallHandler: ((PromptRecall) -> Bool)? {
+        guard isEnabled, mentions?.picker == nil else { return nil }
+        return draftKeeping?.recall
     }
 
     /// A click on the card: the editor takes the keyboard (when it takes text at all).

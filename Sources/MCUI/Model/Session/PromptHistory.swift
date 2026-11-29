@@ -4,33 +4,56 @@ import MCProtocol
 /// One session's sent prompts for ↑ / ↓ in the composer (spec §8a.3), as an immutable value.
 ///
 /// - `recording` adds a sent prompt (a repeat of the newest one is not added again, nor a
-///   blank one) and ends any recall. At most `limit` are kept; the oldest go first.
+///   blank one) and ends any recall. At most `limit` are kept; the oldest go first. A
+///   prompt longer than `entryLimit` scalars is kept cut, ending in "…".
 /// - `seeded(from:)` puts the conversation's own user messages in front, once per session,
-///   as the conversation draws them (`TimelineText.user`).
-/// - `previous(draft:)` steps to an older prompt. The first step keeps `draft`, the text
-///   not sent yet; `next()` steps back toward it and hands it back at the bottom.
+///   as the conversation draws them (`TimelineText.user`), cut the same way. A prompt
+///   recorded before the seed that the conversation already shows is kept once, in the
+///   conversation's place. Seeding ends a recall.
+/// - `previous(draft:)` steps to an older prompt. The first step parks `draft`, the text not
+///   sent yet; `next()` steps back toward it and hands it back at the bottom. Editing the
+///   shown prompt (`editing`) ends the recall; the parked draft stays parked until it is
+///   handed back or the next prompt is sent (the sender reads `parked` first).
 public struct PromptHistory: Equatable, Sendable {
     public static let limit = 200
+    /// Unicode scalars kept of one prompt: as many as a user row keeps.
+    public static let entryLimit = TimelineStore.Limits.userText
 
     /// Oldest first.
     public private(set) var entries: [String] = []
-    /// The entry shown while recalling; nil while the composer holds the user's own draft.
+    /// The entry shown while recalling; nil while the composer holds the user's own text.
     private var cursor: Int?
-    /// The unsent draft, kept while recalling.
-    private var parked: String?
+    /// The unsent draft, kept from the first ↑ until it is handed back or a prompt is sent.
+    public private(set) var parked: String?
     private var isSeeded = false
 
     public init() {}
 
-    /// Stepping through the history: the composer shows an entry, not the draft.
+    /// Stepping through the history: the composer shows an entry, not the user's own text.
     public var isRecalling: Bool { cursor != nil }
+
+    /// The entry the composer shows while recalling.
+    public var recalledText: String? {
+        cursor.map { entries[$0] }
+    }
 
     public func recording(_ text: String) -> PromptHistory {
         var next = self
         next.cursor = nil
         next.parked = nil
-        guard text.contains(where: { !$0.isWhitespace }), entries.last != text else { return next }
-        next.entries = Self.bounded(entries + [text])
+        guard text.contains(where: { !$0.isWhitespace }) else { return next }
+        let entry = Self.cut(text)
+        guard entries.last != entry else { return next }
+        next.entries = Self.bounded(entries + [entry])
+        return next
+    }
+
+    /// The composer's text changed to `text`: unless it is still the recalled entry, the
+    /// recall ends (↓ no longer replaces the edit). The parked draft stays.
+    public func editing(_ text: String) -> PromptHistory {
+        guard let recalledText, recalledText != text else { return self }
+        var next = self
+        next.cursor = nil
         return next
     }
 
@@ -38,18 +61,20 @@ public struct PromptHistory: Equatable, Sendable {
         guard !isSeeded else { return self }
         var next = self
         next.isSeeded = true
+        next.cursor = nil
         // Only the newest `limit` messages can stay: older ones are never read.
         var older: [String] = []
         for item in items.reversed() {
             guard older.count < Self.limit else { break }
             guard case .userMessage(let text) = item.kind else { continue }
-            let shown = TimelineText.user(text)
+            let shown = TimelineText.user(Self.cut(text))
             if shown.contains(where: { !$0.isWhitespace }) {
                 older.append(shown)
             }
         }
-        next.entries = Self.bounded(Self.collapsed(older.reversed() + entries))
-        next.cursor = cursor.map { $0 + next.entries.count - entries.count }
+        let seed = Set(older)
+        let recorded = entries.filter { !seed.contains($0) }
+        next.entries = Self.bounded(Self.collapsed(older.reversed() + recorded))
         return next
     }
 
@@ -57,7 +82,7 @@ public struct PromptHistory: Equatable, Sendable {
         let index = (cursor ?? entries.count) - 1
         guard entries.indices.contains(index) else { return nil }
         var next = self
-        if cursor == nil {
+        if cursor == nil, parked == nil {
             next.parked = draft
         }
         next.cursor = index
@@ -74,6 +99,16 @@ public struct PromptHistory: Equatable, Sendable {
         }
         next.cursor = cursor + 1
         return (next, entries[cursor + 1])
+    }
+
+    /// `text`, or its first `entryLimit - 1` scalars and "…" when it has more than
+    /// `entryLimit`. Reads at most `entryLimit` scalars of a longer text.
+    static func cut(_ text: String) -> String {
+        guard text.utf8.count > entryLimit else { return text }
+        let scalars = text.unicodeScalars
+        guard let end = scalars.index(scalars.startIndex, offsetBy: entryLimit, limitedBy: scalars.endIndex),
+              end != scalars.endIndex else { return text }
+        return TimelineText.bounded(text, entryLimit - 1) + "…"
     }
 
     private static func bounded(_ entries: [String]) -> [String] {
