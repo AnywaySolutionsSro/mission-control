@@ -31,17 +31,24 @@ import Testing
         defer { h.cleanup() }
         let session = try await session(h, drive: drive)
         let refusal: [ServerMessage] = [.error(drive == .terminal ? HostEngine.inTerminalReason : HostEngine.structuredUnavailable)]
-        // The composer's messages and "send now".
-        #expect(await h.engine.handle(.sendText(sessionId: session.id, text: "hello there")) == refusal)
+        // The interrupt's Escape, and the look at the screen and the cleared input after it.
+        // A driven session with no agent has no turn: nothing is done, and the answer says so.
+        #expect(await h.engine.handle(.interrupt(sessionId: session.id))
+            == (drive == .terminal ? refusal : [.error(HostEngine.noTurnReason)]))
+        // "Send now" types into a pane: refused.
         #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "hello there")) == refusal)
         #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "")) == refusal)
-        // The interrupt's Escape, and the look at the screen and the cleared input after it.
-        // A driven session with no agent has no turn: nothing is done, and nothing is typed.
-        #expect(await h.engine.handle(.interrupt(sessionId: session.id)) == (drive == .terminal ? refusal : []))
-        // Restart and model changes: typed commands, the effort slider, a respawned pane.
-        #expect(await h.engine.handle(.restartSession(sessionId: session.id)) == refusal)
-        #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: nil, effort: "high")) == refusal)
-        #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "opus", effort: nil)) == refusal)
+        // Messages, restart and model changes: refused in a terminal; a driven session's go
+        // to its driver (task I3), never to a pane.
+        let messages: [ClientMessage] = [
+            .sendText(sessionId: session.id, text: "hello there"), .restartSession(sessionId: session.id),
+            .setSessionModel(sessionId: session.id, model: nil, effort: "high"),
+            .setSessionModel(sessionId: session.id, model: "opus", effort: nil),
+        ]
+        for message in messages {
+            let reply = await h.engine.handle(message)
+            if drive == .terminal { #expect(reply == [.error(HostEngine.inTerminalReason)]) }
+        }
         // A trust answer is a typed key.
         #expect(await h.engine.handle(.answerTrustPrompt(sessionId: session.id, trust: true)) == refusal)
         // The sign-in scan reads every session's screen; the sign-in links read none (I5).
@@ -58,8 +65,6 @@ import Testing
         let h = try LifecycleHarness()
         defer { h.cleanup() }
         let session = try await session(h, drive: nil)
-        #expect(await h.engine.handle(.sendText(sessionId: session.id, text: "hello there")) == [])
-        #expect(touched(h).contains { $0.first == "send-keys" })
         let lifecycle = try #require(await h.engine.lifecycle)
         await h.engine.scanForSignInErrors(lifecycle)
         let port = SessionPort(sessionId: session.id, port: 8_976, processName: "node", address: .loopbackV4)

@@ -6,12 +6,17 @@ import SwiftUI
 struct ModeChip: View {
     static let cycleHelp = "⇧⇥ next mode"
 
+    static let nextTurnNote = "next turn"
+
     let mode: PermissionMode
     let onCycle: (() -> Void)?
+    /// The mode was narrowed mid-turn: the running turn keeps the wider one.
+    var appliesNextTurn = false
 
     var body: some View {
         let style = PermissionModeStyle.of(mode)
-        let chip = ComposerChip(text: style.title, tone: ComposerChips.tone(for: mode), symbol: style.symbol)
+        let title = appliesNextTurn ? style.title + " · " + Self.nextTurnNote : style.title
+        let chip = ComposerChip(text: title, tone: ComposerChips.tone(for: mode), symbol: style.symbol)
         if let onCycle {
             Button(action: onCycle) { chip.contentShape(Capsule()) }
                 .buttonStyle(.plain)

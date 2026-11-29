@@ -4,11 +4,11 @@ import MCProtocol
 /// The files a session reads: the images a message names and the conversation's
 /// transcript. A session holds one, so a test can put a slow reader in its place.
 struct ClaudeFiles: Sendable {
-    var images: @Sendable (_ mentions: [Mention], _ folder: String) -> Result<[ClaudeImage], ClaudeAttachments.Refusal>
+    var images: @Sendable (_ mentions: [Mention], _ folder: String, _ uploads: String?) -> Result<[ClaudeImage], ClaudeAttachments.Refusal>
     var history: @Sendable (_ conversationId: String, _ cwd: String, _ projects: URL) -> [TimelineItem]
 
     static let real = ClaudeFiles(
-        images: { ClaudeAttachments.images($0, folder: $1) },
+        images: { ClaudeAttachments.images($0, folder: $1, uploads: $2) },
         history: { ClaudeHistory.read(conversationId: $0, cwd: $1, projects: $2) })
 }
 
@@ -51,8 +51,8 @@ extension ClaudeSession {
     /// longer than `writeTimeout`.
     func attachments(_ mentions: [Mention]) async throws(AgentFailure) -> [ClaudeImage] {
         guard mentions.contains(where: { $0.kind == .image }) else { return [] }
-        let folder = spec.workingDirectory.path
-        switch await Self.offActor(within: writeTimeout, { [files] in files.images(mentions, folder) }) {
+        let (folder, uploads) = (spec.workingDirectory.path, spec.uploadFolder?.path)
+        switch await Self.offActor(within: writeTimeout, { [files] in files.images(mentions, folder, uploads) }) {
         case .success(let images)?: return images
         case .failure(let refusal)?: throw .refused(refusal.rawValue)
         case nil: throw .refused(ClaudeAttachments.Refusal.unreadable.rawValue)

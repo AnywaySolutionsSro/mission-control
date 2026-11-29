@@ -257,6 +257,13 @@ import Testing
         #expect(await call("propose_session_reply", reply("ghost", .string("hi there")), context) == foreign)
         #expect(await call("propose_session_reply", reply("s-1", .string("  \n")), context) == .refused("refused: give the text to send"))
         #expect(await call("propose_session_reply", reply("s-1", nil), context) == .refused("refused: give the text to send"))
+        // Never a command, even after spaces or with a mark joined to it, and no leading mark.
+        for text in ["/mcp disable github", "  /clear", "/\u{301}compact"] {
+            #expect(await call("propose_session_reply", reply("s-1", .string(text)), context) == .refused(ProposalTools.replyCommand))
+        }
+        #expect(await call("propose_session_reply", reply("s-1", .string("\u{301}hello")), context) == .refused(ProposalTools.replyMark))
+        #expect(await call("propose_session_reply", reply("s-1", .string("run /tests please")), context)
+            == .proposal(.replyToSession(sessionId: "s-1", text: "run /tests please")))
         let long = await call("propose_session_reply", reply("s-1", .string(String(repeating: "word ", count: 2_000))), context)
         guard case .proposal(.replyToSession(_, let text)) = long else {
             Issue.record("no proposal")

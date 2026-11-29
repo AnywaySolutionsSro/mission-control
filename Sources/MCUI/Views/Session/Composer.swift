@@ -16,6 +16,8 @@ struct Composer: View {
     @Binding var isFocused: Bool
     let agent: AgentKind
     let permissionMode: PermissionMode
+    /// The mode chip says the mode applies from the next turn (`AppModel.modeAppliesNextTurn`).
+    var modeAppliesNextTurn = false
     /// The model's short name ("Opus"); its chip is hidden while nil.
     var modelName: String?
     /// The share of the context window used, 0...1; its chip is hidden while nil.
@@ -100,7 +102,7 @@ struct Composer: View {
                 }
                 ComposerChips(
                     agent: agent, permissionMode: permissionMode, modelName: modelName, contextUsed: contextUsed,
-                    menus: menus, onCycleMode: isEnabled ? onCycleMode : nil)
+                    menus: menus, onCycleMode: isEnabled ? onCycleMode : nil, modeAppliesNextTurn: modeAppliesNextTurn)
                 Spacer(minLength: Metrics.sm)
                 SendPill(isSending: isSending, action: send)
                     // Sending stays at full strength (Send itself ignores it).
@@ -280,6 +282,7 @@ struct ComposerChips: View {
     let contextUsed: Double?
     var menus: ComposerMenus?
     var onCycleMode: (() -> Void)?
+    var modeAppliesNextTurn = false
 
     var body: some View {
         let agentStyle = AgentBadge.style(for: agent)
@@ -294,7 +297,7 @@ struct ComposerChips: View {
                     ComposerChip(text: modelName, tone: agentStyle.tone, symbol: nil)
                 }
             }
-            ModeChip(mode: permissionMode, onCycle: onCycleMode)
+            ModeChip(mode: permissionMode, onCycle: onCycleMode, appliesNextTurn: modeAppliesNextTurn)
             if let contextUsed {
                 ComposerChip(text: Self.contextLabel(contextUsed), tone: .neutral, symbol: nil)
             }

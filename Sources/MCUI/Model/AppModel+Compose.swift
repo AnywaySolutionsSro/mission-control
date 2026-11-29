@@ -83,11 +83,13 @@ extension AppModel {
 
     /// "Send again" acts on a chip in `phase`: a dropped message (sent under a new id), or
     /// an unconfirmed one only when the host is known to confirm messages and take a
-    /// repeated id once (`hostConfirmsInputs`); a host that does neither would type it
+    /// repeated id once (it announced `HostFeature.confirmsInput`, or answered with an
+    /// `inputState` on this link: `hostConfirmsInputs`); a host that does neither would type it
     /// twice. Never while nothing can be sent or queued.
     func canSendAgain(_ phase: PendingPhase) -> Bool {
         guard canWriteToSession else { return false }
-        return phase == .dropped || (phase == .unconfirmed && hostConfirmsInputs)
+        let confirms = hostConfirmsInputs || hostFeatures.contains(.confirmsInput)
+        return phase == .dropped || (phase == .unconfirmed && confirms)
     }
 
     static func phase(of input: SentInput, now: Date) -> PendingPhase {

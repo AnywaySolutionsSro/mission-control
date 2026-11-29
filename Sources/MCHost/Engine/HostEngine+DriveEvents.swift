@@ -9,8 +9,9 @@ import MCProtocol
 /// nothing here logs it, and what is shown passes `LiveTimeline` or `TextSanitizer`.
 ///
 /// A request of the agent's goes to `HostEngine+Approvals`; a replayed one waits for the
-/// restore to settle (`settleRestore`). Not served here yet: `catalog`,
-/// `inputState` and `mcp` (the composer and command wiring).
+/// restore to settle (`settleRestore`). The catalog, MCP servers and input states go to
+/// `HostEngine+Catalog` and `HostEngine+Compose`, the limits to `HostEngine+Usage`, a Codex
+/// policy to the store (`keepPolicy`).
 extension HostEngine {
     static let turnEndedReason = "cancelled: the turn ended"
     static let withdrawnReason = "cancelled: the agent withdrew the request"
@@ -77,9 +78,15 @@ extension HostEngine {
                 expireDecision(decision, reason: Self.withdrawnReason)
             }
         case .limits(let reported):
-            limits[session.agent] = reported
+            limitsArrived(reported, agent: session.agent)
         case .policy(let policy):
             keepPolicy(policy, of: sessionId)
+        case .catalog(let catalog):
+            catalogArrived(catalog, of: session)
+        case .mcp(let servers):
+            mcpArrived(servers, of: session)
+        case .inputState(let clientId, let state):
+            inputStateArrived(clientId, state, of: sessionId)
         case .notice(let notice):
             noticed(notice, session)
         default:

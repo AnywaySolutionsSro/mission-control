@@ -113,7 +113,7 @@ struct HandoffSnapshotTests {
         #expect(sent.all.filter { if case .watchTimeline = $0 { false } else if case .unwatchTimeline = $0 { false } else { true } } == [
             .openInTerminal(sessionId: "s-e5d2", interrupt: false, proof: nil),
             .returnFromTerminal(sessionId: "s-e5d2"),
-            .runCommand(sessionId: "s-e5d2", command: .rewindFiles(itemId: "u-1", dryRun: true)),
+            .runCommand(sessionId: "s-e5d2", command: .rewindFiles(itemId: "u-1", dryRun: true), requestId: model.dryRunRequests["s-e5d2"]),
             .runCommand(sessionId: "s-e5d2", command: .fork(itemId: "u-1")),
             .runCommand(sessionId: "s-e5d2", command: .mcpList),
         ])

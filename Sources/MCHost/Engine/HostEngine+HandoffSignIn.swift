@@ -18,16 +18,26 @@ extension HostEngine {
         }
     }
 
+    /// Why a structured-session request (a message, a command, a mode, a search, a model
+    /// change, a restart) must not reach `session`'s driver; nil when it may. It is the
+    /// counterpart of `paneRefusal(for:)`: a session in a terminal is the user's window.
+    static func driveRefusal(for session: SessionInfo) -> String? {
+        session.drive == .terminal ? inTerminalReason : nil
+    }
+
     /// The answer to an interrupt that would be an Escape typed into a pane (the pane is
     /// read afterwards): nil when the session has a live agent, which is interrupted
     /// through its driver, or is one the old engine runs. A session in a terminal is
     /// refused: that window is the user's. A driven session with no agent has no turn to
-    /// interrupt, and nothing is done.
+    /// interrupt: nothing is done, and the answer says so.
     func paneInterruptReply(_ sessionId: String) -> [ServerMessage]? {
         guard registry.session(sessionId) == nil, let session = (try? session(sessionId)) ?? nil, session.drive != nil
         else { return nil }
-        return session.drive == .terminal ? [.error(Self.inTerminalReason)] : []
+        return [.error(session.drive == .terminal ? Self.inTerminalReason : Self.noTurnReason)]
     }
+
+    /// The answer to an interrupt of a driven session whose agent is not running.
+    static let noTurnReason = "no turn is running"
 
     /// `paneRefusal(for:)` as a reply; nil for an unknown session, which its handler answers.
     func paneRefusal(_ sessionId: String) -> [ServerMessage]? {

@@ -33,7 +33,7 @@ import Testing
                 real + "/a.txt", real + "/shot.png", real + "/sub/b.txt", real + "/sub",
             ]))
             #expect(CodexAttachments.paths([], folder: folder) == .success([]))
-            #expect(CodexFiles.real.mentions([file("a.txt")], folder) == .success([real + "/a.txt"]))
+            #expect(CodexFiles.real.mentions([file("a.txt")], folder, nil) == .success([real + "/a.txt"]))
         }
     }
 

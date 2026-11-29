@@ -111,6 +111,8 @@ public actor HostEngine {
     var limits: [AgentKind: AgentLimits] = [:]
     /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
     var drive = DriveState()
+    /// What the composer, the commands and the catalogs keep (`HostEngine+Compose`).
+    var compose = ComposeState()
     /// Terminal hand-offs under way, and what each terminal window ran (`HostEngine+Handoff`).
     var handoffs = HandoffState()
     /// The environment agents are started from, before it is scrubbed (`launchSpec`).

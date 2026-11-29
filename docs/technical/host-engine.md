@@ -20,7 +20,8 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `subscribers`, `lastSeq` | The event stream |
 | `remoteSubscribers` | Subscribers that came through `mc-relay` |
 | `config` | The `HostConfig` in use |
-| `usage` | The subscription limits the status line last reported |
+| `usage` | Claude's subscription limits as a session last reported them (`HostEngine+Usage`) |
+| `compose` | `ComposeState`: tracked messages, catalogs, MCP servers, searches, added folders, forks |
 | `needsTerminal`, `lastSeen`, `dialogState`, `codexHooksSeen`, `endedSessions` | In-memory facts about sessions, rebuilt after a restart |
 | `backgroundTasks` | Each session's background work as its agent last reported it |
 | `presence` | `PresenceGate` |
@@ -86,10 +87,13 @@ Four things call into the engine.
 | `Engine/HostEngine+Shutdown.swift` | `agentExited`, `lostContact`, `shutdownSessions` |
 | `Engine/SessionRegistry.swift` | The live drivers and their conversations |
 | `Engine/OrphanReaper.swift` | Killing the agents a dead host left behind |
-| `Engine/HostEngine+Send.swift` | `sendText` and `sendNow` |
+| `Engine/HostEngine+Compose.swift`, `ComposeState.swift` | `sendText`, `cancelInput`, `interrupt`, input states |
+| `Engine/HostEngine+Commands.swift`, `SessionExport.swift` | `runCommand`, `searchFiles`, export, added folders, Codex forks |
+| `Engine/HostEngine+Modes.swift` | `setSessionMode` |
+| `Engine/HostEngine+Catalog.swift` | Each session's `sessionCatalog` |
+| `Engine/HostEngine+Usage.swift` | Subscription windows: `usage`, `codexLimits()` |
 | `Engine/HostEngine+Text.swift` | Checks on prompts and typed text |
 | `Engine/HostEngine+Titles.swift` | `renameSession` |
-| `Engine/HostEngine+Interrupt.swift` | The user's interrupt and the turn's end after it |
 | `Engine/HostEngine+Timeline.swift` | `watchTimeline`, `unwatchTimeline`, excerpts for the supervisor |
 | `Engine/HostEngine+ProjectSources.swift` | Project sources and explicit projects: list, browse, preview, add, remove |
 | `Engine/HostEngine+ProjectMigration.swift` | The one-time move to explicit projects (P1) |
@@ -126,7 +130,6 @@ These files are left from the engine that ran sessions as terminal UIs in tmux. 
 |---|---|
 | `Engine/HostEngine+CodexHook.swift` | `handleHook` (what is left of the hook intake: no verdicts), and the hooks only Codex sessions report |
 | `Engine/HostEngine+Dialogs.swift` | Looking at panes for dialogs no hook covers |
-| `Engine/HostEngine+StatusLine.swift` | Claude Code's status line |
 
 ### Features
 

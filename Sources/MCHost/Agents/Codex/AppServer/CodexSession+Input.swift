@@ -44,7 +44,10 @@ extension CodexSession {
             throw .refused(CodexParity.paletteOnly(name))
         }
         for mention in input.mentions where mention.kind == .image || mention.kind == .file {
-            guard let path = mention.path, CodexReplies.isRelativePath(path) else {
+            let path = mention.path ?? ""
+            // An image may be one of the session's uploads, named by its absolute path.
+            let upload = mention.kind == .image && spec.uploadFolder.map { ClaudeAttachments.uploadName(path, in: $0.path) != nil } == true
+            guard mention.path != nil, upload || CodexReplies.isRelativePath(path) else {
                 throw .refused(CodexAttachments.Refusal.path.rawValue)
             }
             guard mention.kind == .image || CodexShown.isClean(mention.name, maxLength: CodexShown.pathLength) else {
@@ -90,7 +93,8 @@ extension CodexSession {
     private func checkedPaths(_ mentions: [Mention]) async throws(AgentFailure) -> [String] {
         let wanted = mentions.filter { $0.kind == .image || $0.kind == .file }
         guard !wanted.isEmpty else { return [] }
-        let outcome = await BoundedWork.run(within: writeTimeout) { [files, cwd] in files.mentions(wanted, cwd) }
+        let uploads = spec.uploadFolder?.path
+        let outcome = await BoundedWork.run(within: writeTimeout) { [files, cwd] in files.mentions(wanted, cwd, uploads) }
         guard case .finished(let checked) = outcome else { throw .refused(CodexAttachments.Refusal.unreadable.rawValue) }
         switch checked {
         case .success(let paths) where paths.count == wanted.count: return paths

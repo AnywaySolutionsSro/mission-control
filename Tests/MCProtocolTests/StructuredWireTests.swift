@@ -215,8 +215,8 @@ struct StructuredWireTests {
     @Test func theProtocolIsVersionThreeAndAnnouncesStructuredSessions() {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
-        // Announced only once the host serves the structured sessions' messages.
-        #expect(HostFeature.current == [.ping, .linkAck, .structuredErrors, .signInTerminal])
+        // Announced: the host serves the structured sessions' messages, and confirms every input.
+        #expect(HostFeature.current.isSuperset(of: [.structuredSessions, .confirmsInput]))
     }
 
     // MARK: Catalog

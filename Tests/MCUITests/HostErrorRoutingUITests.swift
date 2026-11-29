@@ -33,6 +33,16 @@ struct HostErrorRoutingUITests {
             request: request, sessionId: sessionId, path: path, itemId: itemId)))
     }
 
+    /// A decision applied more narrowly than asked ("this time only") is a notice, not an error.
+    @Test func aNarrowedApprovalIsAnInfoToast() {
+        let model = makeModel()
+        model.apply(failure(.unsupported, "Allowed this time only.", request: RequestName.decide))
+        #expect(model.toast?.message == "Allowed this time only.")
+        #expect(model.toast?.kind == .info)
+        model.apply(failure(.refused, "refused", request: RequestName.decide))
+        #expect(model.toast?.kind == .error)
+    }
+
     // MARK: Mode chips
 
     @Test func aRefusedSwitchRevertsOnlyItsOwnSessionsChip() {

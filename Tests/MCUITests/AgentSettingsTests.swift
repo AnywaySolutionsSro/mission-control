@@ -39,6 +39,16 @@ struct AgentSettingsTests {
         #expect(row.signIn == signIn)
     }
 
+    @Test func anUnsupportedCodexSaysWhy() {
+        let status = AgentStatus(
+            agent: .codex, installed: true, usable: false, path: nil, version: "0.180.0", loggedIn: true, loginExpiresAt: nil,
+            updateAvailable: nil, latestVersion: nil, models: [], defaultModel: nil, defaultEffort: nil, isDefault: false,
+            unusableReason: "Octopod supports Codex 0.172; this Mac has 0.180.0\u{1B}[31m")
+        let row = AgentFixtures.model(inventory: [status]).agentSettingsRows()[0]
+        #expect(row.installation == "Octopod supports Codex 0.172; this Mac has 0.180.0")
+        #expect(!row.isUsable)
+    }
+
     @Test func anUpdateWithoutAVersionStillShows() {
         let model = AgentFixtures.model(inventory: [AgentFixtures.codex(update: true)])
         #expect(model.agentSettingsRows()[0].update == "Update available")

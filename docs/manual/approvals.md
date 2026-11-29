@@ -151,6 +151,8 @@ No setting widens this. Each button is a signed, single-use token for that one c
 
 ## Plans, forms and "for this session"
 
+If you approve "for this session" a request whose card did not offer it, the request is allowed this time only, and a note says "Allowed this time only: this request can't be allowed for the whole session."
+
 ### Approving a plan
 
 When an agent finishes planning, it asks you to approve the plan. The session shows a **plan

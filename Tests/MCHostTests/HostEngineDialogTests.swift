@@ -38,19 +38,6 @@ private func keys(_ h: EngineHarness) -> [String] {
 }
 
 @Suite struct HostEngineInputTests {
-    @Test func multiLineTextIsPastedWithCRLFNormalised() async throws {
-        try await withHarness { h in
-            let session = try h.addSession()
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "one\r\ntwo\rthree\n")).isEmpty)
-            let calls = h.runner.calls
-            #expect(calls.count == 3)
-            #expect(Array(calls[0].prefix(3)) == ["load-buffer", "-b", calls[0][2]])
-            #expect(calls[0].last == "-")
-            #expect(h.runner.inputs[0] == Data("one\ntwo\nthree\n".utf8))
-            #expect(calls[1] == ["paste-buffer", "-p", "-d", "-b", calls[0][2], "-t", "=\(session.name):"])
-            #expect(calls[2] == ["send-keys", "-t", "=\(session.name):", "Enter"])
-        }
-    }
 
     @Test(arguments: [
         ("a\r\nb", "a\nb"), ("a\rb", "a\nb"), ("a\r\r\nb", "a\n\nb"), ("\r", "\n"), ("plain", "plain"), ("é\r\n", "é\n"),
@@ -65,17 +52,6 @@ private func keys(_ h: EngineHarness) -> [String] {
             try h.addSession()
             #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: text)) == [.error("invalid characters")])
             #expect(h.runner.calls.isEmpty)
-        }
-    }
-
-    @Test func theCapCountsTheNormalisedText() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            // Each CRLF becomes one byte, so this fits once normalised.
-            let text = String(repeating: "\r\n", count: HostEngine.maxTextBytes / 2 + 1)
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: text)).isEmpty)
-            let over = String(repeating: "\r", count: HostEngine.maxTextBytes + 1)
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: over)) == [.error("text too long")])
         }
     }
 }
@@ -188,34 +164,6 @@ private func keys(_ h: EngineHarness) -> [String] {
         await h.engine.checkStalledSessions()
         #expect(keys(h).isEmpty)
         #expect(await h.engine.needsTerminal == ["s-1"])
-    }
-
-    @Test func onlyWorkingSessionsWithoutRecentActivityAreChecked() async throws {
-        try await withHarness { h in
-            try h.addSession(id: "idle", status: .idle)
-            try h.addSession(id: "waiting", status: .waitingOnMe)
-            try h.addSession(id: "busy")
-            h.clock.advance(by: 60)
-            #expect(await h.engine.handle(.interrupt(sessionId: "busy")).isEmpty)
-            let before = h.runner.calls.count
-            await h.engine.checkStalledSessions()
-            #expect(h.runner.calls.count == before)
-            h.clock.advance(by: 10)
-            await h.engine.checkStalledSessions()
-            #expect(h.runner.calls.count == before + 1)
-            #expect(h.runner.calls.last?.first == "capture-pane")
-        }
-    }
-
-    @Test func userInputClearsTheFlag() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            h.clock.advance(by: 60)
-            await h.engine.checkStalledSessions()
-            #expect(await h.engine.needsTerminal == ["s-1"])
-            #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "hello")).isEmpty)
-            #expect(await h.engine.needsTerminal.isEmpty)
-        }
     }
 
     @Test func captureFailuresAreToleratedAndLogged() async throws {

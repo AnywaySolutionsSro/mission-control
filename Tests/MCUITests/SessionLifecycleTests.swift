@@ -70,6 +70,22 @@ struct SessionLifecycleTests {
         #expect(sent.all.last == .setSessionModel(sessionId: "s-e5d2", model: nil, effort: "xhigh"))
     }
 
+    /// A structured session whose catalog lists its models takes a change mid-turn: the
+    /// host applies it at once (task I3). A restart still waits for the turn.
+    @Test func aCatalogSessionAtWorkTakesAModelChange() {
+        let model = AgentFixtures.model(states: [AgentFixtures.lifecycle("s-7f3a")], sent: sent)
+        model.show(.sessions)
+        model.select(session: "s-7f3a")
+        let sonnet = AgentModelOption(id: "sonnet", label: "Sonnet", efforts: ["low", "high"], defaultEffort: nil)
+        model.apply(.sessionCatalog(SessionCatalog(sessionId: "s-7f3a", commands: [], agents: [], models: [sonnet], modes: [.rules], mcp: [])))
+        model.chooseSessionModel("sonnet")
+        #expect(sent.all.contains(.setSessionModel(sessionId: "s-7f3a", model: "sonnet", effort: nil)))
+        let row = model.sessionRows.first { $0.id == "s-7f3a" }!
+        let lifecycle = model.menuChoices(for: row).lifecycle
+        #expect(lifecycle.takesChangesMidTurn && !lifecycle.isSettled)
+        #expect(ComposerMenuPanel.note(.model, lifecycle, modelsFromCatalog: true) != "Available when the session is idle.")
+    }
+
     @Test func aBusySessionOrOneAtWorkIsNotChanged() {
         // s-7f3a waits on the user: not settled.
         let model = AgentFixtures.model(states: [AgentFixtures.lifecycle("s-7f3a")], sent: sent)

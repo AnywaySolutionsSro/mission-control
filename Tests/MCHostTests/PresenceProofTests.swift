@@ -173,30 +173,33 @@ struct LaptopKey {
         #expect(await filled.value.answer == .form(accepted: true, values: values))
     }
 
-    /// Switching a session to run everything without asking needs a proof from a laptop,
-    /// for that session and that mode; any other mode needs none.
-    @Test func switchingToBypassFromALaptopNeedsAProof() async throws {
+    /// Switching a session to a mode that lets its agent do more without asking needs a
+    /// proof from a laptop, for that session and that mode; a narrower mode needs none. A
+    /// refusal names the session.
+    @Test func wideningASessionsModeFromALaptopNeedsAProof() async throws {
         let h = try EngineHarness(agents: StubPool())
         defer { h.cleanup() }
+        try h.addSession(id: "s-1", status: .idle)
         let laptop = LaptopKey()
         let client = remote(laptop)
-        func switchTo(_ mode: PermissionMode, session: String = "s-1", _ proof: PresenceProof? = nil) async -> [ServerMessage] {
-            await h.engine.handle(.setSessionMode(sessionId: session, mode: mode, proof: proof), client: client)
+        func switchTo(_ mode: PermissionMode, _ proof: PresenceProof? = nil) async -> [ServerMessage] {
+            await h.engine.handle(.setSessionMode(sessionId: "s-1", mode: mode, proof: proof), client: client)
         }
-        #expect(await switchTo(.bypass) == [.error(PresenceGate.Refusal.missing.message)])
-        #expect(await h.engine.handle(.setSessionMode(sessionId: "s-1", mode: .bypass), client: remote(nil))
-            == [.error(PresenceGate.Refusal.notEnrolled.message)])
+        let named = { (refusal: PresenceGate.Refusal) in [ServerMessage.error(refusal.message + " (session s-1)")] }
+        #expect(await switchTo(.bypass) == named(.missing))
+        #expect(await switchTo(.acceptEdits) == named(.missing))
+        #expect(await h.engine.handle(.setSessionMode(sessionId: "s-1", mode: .bypass), client: remote(nil)) == named(.notEnrolled))
         let other = try laptop.proof(.setMode(sessionId: "s-2", mode: .bypass), at: h.clock.now)
-        #expect(await switchTo(.bypass, other) == [.error(PresenceGate.Refusal.invalid.message)])
+        #expect(await switchTo(.bypass, other) == named(.invalid))
         let softer = try laptop.proof(.setMode(sessionId: "s-1", mode: .acceptEdits), at: h.clock.now)
-        #expect(await switchTo(.bypass, softer) == [.error(PresenceGate.Refusal.invalid.message)])
-        // Proven, or not bypass, or at the Studio itself: the request reaches the engine.
+        #expect(await switchTo(.bypass, softer) == named(.invalid))
+        // Proven: the mode is switched (the session has no live agent, so it is stored).
         let proof = try laptop.proof(.setMode(sessionId: "s-1", mode: .bypass), at: h.clock.now)
-        #expect(await switchTo(.bypass, proof) == [.error(HostEngine.structuredUnavailable)])
-        #expect(await switchTo(.bypass, proof) == [.error(PresenceGate.Refusal.replayed.message)])
-        #expect(await switchTo(.plan) == [.error(HostEngine.structuredUnavailable)])
-        #expect(await h.engine.handle(.setSessionMode(sessionId: "s-1", mode: .bypass), client: ClientOutbox())
-            == [.error(HostEngine.structuredUnavailable)])
+        #expect(await switchTo(.bypass, proof).isEmpty)
+        #expect(try h.session("s-1")?.permissionMode == .bypass)
+        // Narrower needs none; at the Studio itself none is asked.
+        #expect(await switchTo(.plan).isEmpty)
+        #expect(await h.engine.handle(.setSessionMode(sessionId: "s-1", mode: .bypass), client: ClientOutbox()).isEmpty)
     }
 
     /// A client that does not announce that it draws a request's notes cannot approve it;
