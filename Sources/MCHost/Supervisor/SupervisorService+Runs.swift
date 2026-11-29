@@ -109,7 +109,7 @@ extension SupervisorService {
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
-                ideas: ideas, projects: listed, sessions: running, decisions: recentDecisions(), app: app),
+                ideas: ideas, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
@@ -189,6 +189,13 @@ extension SupervisorService {
             }
             return nil
         }
+    }
+
+    /// The recent decisions of these sessions only: a project run never reads another
+    /// project's requests (the panel reads them all).
+    func decisions(of sessions: [SessionInfo]) -> [DecisionRecord] {
+        let ids = Set(sessions.map(\.id))
+        return recentDecisions().filter { ids.contains($0.sessionId) }
     }
 
     /// The task with what the host's read tools need: read-only git over the gatherer's
