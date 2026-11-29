@@ -28,6 +28,17 @@ public final class ClientOutbox: Sendable {
         connection.withLock { $0 = presence }
     }
 
+    private let announcedProtocol = Mutex<Int?>(nil)
+
+    /// The protocol version the client's `hello` announced: nil before its `hello`, and
+    /// from a client that predates the field. What a newer protocol added is never assumed
+    /// of such a client (`HostEngine.notesRefusal`).
+    public var protocolVersion: Int? { announcedProtocol.withLock { $0 } }
+
+    func setProtocolVersion(_ version: Int?) {
+        announcedProtocol.withLock { $0 = version }
+    }
+
     public init(id: UUID = UUID(), buffer: Int = ClientOutbox.defaultBuffer) {
         self.id = id
         (messages, continuation) = AsyncStream.makeStream(

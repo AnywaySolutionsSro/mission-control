@@ -12,7 +12,6 @@ import MCProtocol
 /// Fail safe: any error in the decision path leaves a request unanswered or denies it.
 /// Only the rules engine's `.allow` or an explicit user decision ever allows.
 public actor HostEngine {
-    public static let defaultGracePeriod: Duration = .seconds(10)
     public static let defaultEventsKept = 10_000
     /// Snapshots carry at most this many pending decisions, the oldest first.
     public static let maxSnapshotPending = 200
@@ -25,7 +24,7 @@ public actor HostEngine {
     static let subscriberBuffer = 1_024
     static let snapshotInterval: TimeInterval = 60
     static let maxTaskLength = 200
-    static let expiredReason = "answered in terminal or session ended"
+    static let expiredReason = "session ended"
     static let unannouncedReason = "host could not announce the decision"
     /// `DecisionRecord.ruleReason` when no rule covers the request.
     public static let undecidedReason = "not covered by rules"
@@ -42,13 +41,10 @@ public actor HostEngine {
     var notifier: NtfyNotifier?
     /// "Approve from phone" while it is on (`HostEngine+Phone`).
     var phone: PhoneApprovals?
-    /// Pending decisions whose hook ran inside the session's checkout (`notePhoneScope`).
-    var hooksInProject: Set<UUID> = []
     let paths: HostPaths
     private(set) var config: HostConfig
     let hookBinary: URL
     let clock: @Sendable () -> Date
-    let gracePeriod: Duration
     let eventsKept: Int
     let log: @Sendable (String) -> Void
     /// The `PATH` new sessions get (the login shell's); nil leaves tmux's own.
@@ -58,7 +54,6 @@ public actor HostEngine {
     /// The project-page supervisor; `nil` answers its messages with an error.
     let supervisor: SupervisorService?
 
-    var waiters = DecisionWaiters()
     var subscribers: [UUID: AsyncStream<ServerMessage>.Continuation] = [:]
     var lastSeq: Int64 = 0
     var lastSnapshotAt: Date?
@@ -138,7 +133,6 @@ public actor HostEngine {
         config: HostConfig,
         hookBinary: URL,
         clock: @escaping @Sendable () -> Date,
-        gracePeriod: Duration = HostEngine.defaultGracePeriod,
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
@@ -171,7 +165,6 @@ public actor HostEngine {
         self.config = config
         self.hookBinary = hookBinary
         self.clock = clock
-        self.gracePeriod = gracePeriod
         self.eventsKept = eventsKept
         self.log = log
     }
@@ -236,9 +229,5 @@ public actor HostEngine {
 
     func useProjectHome(_ home: String) {
         projectHome = home
-    }
-
-    func waiterCount(for decision: UUID) -> Int {
-        waiters.count(for: decision)
     }
 }

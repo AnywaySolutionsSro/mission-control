@@ -11,6 +11,51 @@ import MCProtocol
 extension HostEngine {
     static let needsTerminalReason = "session needs the terminal"
 
+    // MARK: - What is left of the hook intake
+
+    /// A hook of a session the terminal engine still runs. It never carries a verdict: a
+    /// permission request gets none, because approvals go only through the agents' own
+    /// protocols (`HostEngine+Approvals`).
+    public func handleHook(_ envelope: HookEnvelope) async -> HookReply {
+        logHook(envelope)
+        noteHook(from: envelope.sessionId)
+        noteRun(envelope)
+        noteActivity(of: envelope.sessionId)
+        switch envelope.kind {
+        case .notification:
+            attentionAsked(envelope)
+        case .stop:
+            // With work still running in the background Claude continues by itself: not finished.
+            if let session = setStatus(of: envelope.sessionId, to: .idle), !hasBackgroundWork(session.id) {
+                notify(.finished, session: session)
+            }
+        case .stopFailure:
+            if let session = setStatus(of: envelope.sessionId, to: .errored) {
+                notify(AttentionPush.kind(forStopError: envelope.payload["error"]?.stringValue), session: session)
+            }
+            await noteStopFailure(envelope)
+        case .sessionStart, .preToolUse:
+            // Both agents report these two; each has its own handling.
+            await sharedLifecycle(envelope)
+        case .postToolUse, .postToolUseFailure:
+            toolFinished(envelope)
+        case .permissionRequest, .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
+            // No verdict for a permission request; the rest follows the driver's events.
+            break
+        case .statusLine:
+            statusLine(envelope)
+        }
+        return HookReply(verdict: nil, message: nil, requestId: envelope.requestId)
+    }
+
+    private func attentionAsked(_ envelope: HookEnvelope) {
+        guard let type = envelope.payload["notification_type"]?.stringValue,
+              Self.attentionTypes.contains(type),
+              let session = setStatus(of: envelope.sessionId, to: .waitingOnMe)
+        else { return }
+        notify(.question, session: session)
+    }
+
     // MARK: - Needs the terminal
 
     /// A Codex session none of whose hooks has reached the host in this run: clients see it as `SessionInfo.needsTerminal` (`flagged`), and the

@@ -3,7 +3,7 @@ import MCProtocol
 
 /// "Approve from phone": when the phone is asked, and how its verified answers are applied.
 extension HostEngine {
-    /// The hook's message when the phone denies.
+    /// What the agent is told when the phone denies.
     static let phoneDenyReason = "Denied from the phone."
 
     /// Installs, replaces or (with nil) removes the phone service. A service with the same
@@ -31,14 +31,15 @@ extension HostEngine {
     /// pending then. Only a remote client (one that came through `mc-relay`) is a laptop:
     /// the Studio's own window is always connected, and waiting for it would delay every
     /// push while the user is away.
-    func notifyPhone(of record: DecisionRecord, tool: String, project: String) {
+    func notifyPhone(of record: DecisionRecord, project: String) {
         // A question is answered in the app only: a push without buttons, nor its text.
-        guard tool != QuestionLimits.toolName else {
+        guard record.toolName != QuestionLimits.toolName else {
             notify(.question, sessionId: record.sessionId, headline: Headline.questionNotification(project: project))
             return
         }
         guard let phone else {
-            notify(.approval, sessionId: record.sessionId, headline: Headline.notification(toolName: tool, project: project))
+            let headline = Headline.notification(toolName: record.toolName, project: project)
+            notify(.approval, sessionId: record.sessionId, headline: headline)
             return
         }
         let wait = remoteClientCount == 0 ? Duration.zero : phone.settings.phone.delay
@@ -52,43 +53,31 @@ extension HostEngine {
 
     private func pushToPhone(_ id: UUID, project: String, through service: PhoneApprovals) async {
         guard phone === service, let record = pendingDecision(id) else { return }
-        await service.push(record, project: project, hookInProject: hooksInProject.contains(id))
+        await service.push(record, project: project, hookInProject: runsInCheckout(record))
     }
 
-    /// Remembers that the hook of pending decision `id` ran inside the session's checkout
-    /// (`root`), the first condition of an approve from the phone.
-    func notePhoneScope(of id: UUID, cwd: URL?, root: URL) {
-        if Self.hookRanInside(cwd, root: root) { hooksInProject.insert(id) }
-    }
-
-    /// The hook's working directory is `root` or below it, judged on the path as given:
-    /// `..` is folded first, and no link on the way may lead out (`PathGuard`, which reads
-    /// links without following them, so nothing outside is touched). No cwd is outside.
-    static func hookRanInside(_ cwd: URL?, root: URL) -> Bool {
-        guard let cwd else { return false }
-        let path = cwd.standardizedFileURL.path
-        let rootPath = root.standardizedFileURL.path
-        guard path == rootPath || path.hasPrefix(rootPath + "/") else { return false }
-        return PathGuard.staysInside(root: rootPath, relative: String(path.dropFirst(rootPath.count)))
+    /// The request behind pending decision `record` runs in its session's checkout or below
+    /// it, the first condition of an approve from the phone. Judged from the live request
+    /// each time (`PendingApprovals.cwdInside`): Codex names the working directory, Claude's
+    /// is its session's last reported one. No request, session or working directory is outside.
+    func runsInCheckout(_ record: DecisionRecord) -> Bool {
+        guard let session = try? session(record.sessionId) else { return false }
+        return pending.cwdInside(decision: record.id, checkout: checkoutRoot(of: session))
     }
 
     /// Applies a verdict whose token `PhoneApprovals` has verified. The record is read
-    /// again here: only a pending decision can be decided, only when its command is the
-    /// one the button was made for (`commandHash`), and an approve only when its hook ran in
-    /// the session's checkout and `PhoneScope` still allows it. Recorded as decided by `.phone`.
-    func decideFromPhone(id: UUID, verdict: Verdict, commandHash: String) -> PhoneApprovals.Outcome {
+    /// again here: only a pending decision can be decided, never a question, only when its
+    /// command is the one the button was made for (`commandHash`), and an approve only when
+    /// its request runs in the session's checkout and `PhoneScope` still allows it.
+    /// Recorded as decided by `.phone`; `decide` then holds it to what any allow is held to.
+    func decideFromPhone(id: UUID, verdict: Verdict, commandHash: String) async -> PhoneApprovals.Outcome {
         guard let record = pendingDecision(id) else { return .notPending }
         guard record.toolName != QuestionLimits.toolName else { return .notApprovable }
         guard PhoneToken.commandHash(of: record.detail, notes: record.notes) == commandHash else { return .commandChanged }
-        guard verdict == .deny || (hooksInProject.contains(id) && PhoneScope.mayApprove(record)) else {
+        guard verdict == .deny || (runsInCheckout(record) && PhoneScope.mayApprove(record)) else {
             return .notApprovable
         }
-        let errors = decide(id: id, verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, by: .phone)
-        return errors.isEmpty ? .decided : .failed
-    }
-
-    /// Nil also when the store cannot be read: nothing is decided then.
-    private func pendingDecision(_ id: UUID) -> DecisionRecord? {
-        (try? store.pendingDecisions())?.first { $0.id == id }
+        let wish = DecisionWish(verdict: verdict, message: verdict == .deny ? Self.phoneDenyReason : nil, decider: .phone)
+        return await decide(id: id, wish).isEmpty ? .decided : .failed
     }
 }

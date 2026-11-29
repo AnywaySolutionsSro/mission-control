@@ -143,12 +143,13 @@ struct EngineHarness {
     /// What the scripted runtime made: launch specs, transports, stops.
     let recorder: Recorder
     let timeline: TimelineService?
+    /// The stub agents of the sessions it started, when it was made with a pool (`withHarness`).
+    let agents: StubPool
     var project: String { projectPath }
     /// The latest scripted transport.
     var transport: ScriptedTransport? { recorder.transport }
 
     init(
-        gracePeriod: Duration = .seconds(30),
         eventsKept: Int = HostEngine.defaultEventsKept,
         ntfyEnabled: Bool = true,
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
@@ -163,8 +164,11 @@ struct EngineHarness {
         scripts: [String: AgentScript] = DriveScripts.idle,
         drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
         orphanProbe: OrphanReaper.Probe = .none,
-        runtime given: AgentRuntime? = nil
+        runtime given: AgentRuntime? = nil,
+        agents: StubPool? = nil,
+        rules: RuleEngine = RuleEngine()
     ) throws {
+        self.agents = agents ?? StubPool()
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
             .appendingPathComponent("mc-eng-" + UUID().uuidString.prefix(8))
@@ -201,13 +205,14 @@ struct EngineHarness {
         self.timeline = timeline
         let clock = clock
         // Drivers measure their deadlines on a clock that moves; the engine's stands still.
-        let (runtime, recorder) = ScriptedRuntime.runtime(scripts: scripts, clock: { Date() }, drivers: drivers)
+        let (runtime, recorder) = ScriptedRuntime.runtime(
+            scripts: scripts, clock: { Date() }, drivers: agents?.drivers ?? drivers)
         self.recorder = recorder
         let ids = Mutex(0)
         let home = base.appendingPathComponent("home").path
         engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: rules,
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
@@ -215,7 +220,6 @@ struct EngineHarness {
             config: config,
             hookBinary: hookBinary,
             clock: { clock.now },
-            gracePeriod: gracePeriod,
             eventsKept: eventsKept,
             log: log,
             sessionPath: sessionPath,
@@ -237,11 +241,12 @@ struct EngineHarness {
     /// A started engine whose agents replay `scripts`, with a timeline to read back.
     init(
         scripts: [String: AgentScript], drivers: [AgentKind: ScriptedRuntime.Driver] = DriveScripts.drivers,
-        orphanProbe: OrphanReaper.Probe = .none, log: @escaping @Sendable (String) -> Void = { _ in }
+        orphanProbe: OrphanReaper.Probe = .none, log: @escaping @Sendable (String) -> Void = { _ in },
+        rules: RuleEngine = RuleEngine()
     ) async throws {
         try self.init(
             log: log, timeline: DriveScripts.timeline(), codexPath: "/opt/codex/bin/codex", scripts: scripts,
-            drivers: drivers, orphanProbe: orphanProbe)
+            drivers: drivers, orphanProbe: orphanProbe, rules: rules)
         try await engine.start()
     }
 
@@ -333,18 +338,6 @@ struct EngineHarness {
         return session
     }
 
-    func permission(
-        session: String = "s-1",
-        tool: String = "Bash",
-        input: JSONValue = .object(["command": .string("git push origin main")]),
-        requestId: UUID = UUID()
-    ) -> HookEnvelope {
-        HookEnvelope(
-            kind: .permissionRequest, sessionId: session, requestId: requestId,
-            payload: .object(["hook_event_name": .string("PermissionRequest"), "tool_name": .string(tool), "tool_input": input])
-        )
-    }
-
     func event(_ kind: HookKind, session: String = "s-1", payload: [String: JSONValue] = [:]) -> HookEnvelope {
         HookEnvelope(kind: kind, sessionId: session, requestId: UUID(), payload: .object(payload))
     }
@@ -395,29 +388,36 @@ extension HostEvent {
 // MARK: - Engine test helpers
 
 func withHarness(
-    gracePeriod: Duration = .seconds(30),
     eventsKept: Int = HostEngine.defaultEventsKept,
     ntfyEnabled: Bool = true,
     respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
     let harness = try EngineHarness(
-        gracePeriod: gracePeriod, eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond)
+        eventsKept: eventsKept, ntfyEnabled: ntfyEnabled, respond: respond, agents: StubPool())
     defer { harness.cleanup() }
     try await body(harness)
 }
 
-/// Starts a permission request in its own task and waits until its decision is pending.
+/// Has the stub agent of a session ask `request` and waits until its decision is pending.
+/// Without `session`, a session is started for it (in `demo`, with a stub agent). The task
+/// is what that agent is then told about the request. For a harness made with a `StubPool`.
 func pendingRequest(
-    _ h: EngineHarness,
-    _ recorder: StreamRecorder,
-    envelope: HookEnvelope? = nil
-) async throws -> (Task<HookReply, Never>, DecisionRecord) {
-    let envelope = envelope ?? h.permission()
-    let task = Task { await h.engine.handleHook(envelope) }
-    #expect(await recorder.waitFor { events in events.contains { $0.createdDecision?.requestId == envelope.requestId.uuidString } })
-    let record = try #require(recorder.events.compactMap(\.createdDecision).last { $0.requestId == envelope.requestId.uuidString })
-    return (task, record)
+    _ h: EngineHarness, _ recorder: StreamRecorder? = nil, request: ApprovalRequest = Asked.tool(id: UUID().uuidString),
+    session: String? = nil
+) async throws -> (Task<AgentVerdict, Never>, DecisionRecord) {
+    let sessionId: String
+    if let session {
+        sessionId = session
+    } else {
+        sessionId = try await h.start()
+    }
+    let stub = try #require(h.agents.agent(of: sessionId))
+    let before = Set(await h.pendingDecisions().map(\.id))
+    stub.emit(.approval(request))
+    #expect(await eventually { await h.pendingDecisions().contains { !before.contains($0.id) } })
+    let record = try #require(await h.pendingDecisions().first { !before.contains($0.id) })
+    return (stub.verdict(for: request.id), record)
 }
 
 func storedEventCount(_ store: Store) throws -> Int {

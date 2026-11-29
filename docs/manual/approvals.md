@@ -40,7 +40,7 @@ Each session has a mode, picked in New session (and in the start picker of a sup
 | **Plan** | "The agent plans first and asks before it changes anything." Sessions show a **plan** badge. |
 | **Allow everything** | "Nothing comes to your inbox for this session." Shown in red, with "No approvals: the agent can run any command, push, delete." Sessions show a **bypass** badge. |
 
-Starting a session in **Accept edits**, **Plan** or **Allow everything** from the laptop asks for Touch ID.
+Starting a session in **Accept edits**, **Plan** or **Allow everything** from the laptop asks for Touch ID. So does switching a running session to **Allow everything**.
 
 ## The approval card
 
@@ -79,7 +79,12 @@ In the conversation, a session's pending approvals stack oldest first. The front
 
 ### When something goes wrong
 
-If the decision can't reach the session (an error, a timeout), Octopod decides nothing. The agent then shows its own prompt in the terminal. Nothing is ever allowed because of an error.
+Nothing is ever allowed because of an error.
+
+- If your answer can't reach the agent, a toast says "the answer did not reach the agent" and, when the agent still waits, the request comes back as a new card.
+- If a request changed after its card was drawn (a link on the path of an edit now leads somewhere else), approving it denies it instead. Decided for you shows it with "The request changed after it was shown, so it was denied."
+- When you interrupt a turn, or the turn or the agent ends, its open requests are cancelled. A card you answer after that changes nothing.
+- An older copy of Octopod on the laptop cannot approve a request that carries a note about how its command runs (in the background, with a timeout, outside the sandbox). It says "Not approved: this version of Octopod cannot show the whole request. Update it, or deny."
 
 Plans, forms from MCP servers and session-wide approvals have cards of their own: see
 [Plans, forms and "for this session"](#plans-forms-and-for-this-session) below.
@@ -92,7 +97,7 @@ On the laptop, **Settings › Security › App lock › Ask again before approvi
 - **Dangerous only** (the default): requests the rules always send to you;
 - **Every approval**.
 
-With the approval key set up (see [Connecting the laptop](connecting-the-laptop.md#touch-id-confirmations)), a dangerous approval is always confirmed with Touch ID, and the Studio checks that confirmation.
+With the approval key set up (see [Connecting the laptop](connecting-the-laptop.md#touch-id-confirmations)), a dangerous approval is always confirmed with Touch ID, and the Studio checks that confirmation. The confirmation is for exactly what you approved: this time or for this session, the mode a plan continues in, and the values you typed into a form.
 
 ## Trusting a folder
 
@@ -113,7 +118,8 @@ The push with buttons is sent when no Mac is connected, or after 2 minutes unans
 What the phone may do:
 
 - **Can approve**: test runs only (`npm test`, `pnpm test`, `yarn test`, `swift test`, `pytest`, `cargo test`, `go test`, `make test`), plain, with nothing but test names and relative paths after them. The push shows the command in full.
-- **Deny only**: everything else. The push names the project and the tool only. Open the laptop to approve it.
+- **Deny only**: everything else, including plans, forms and any command that runs outside the session's own folder. The push names the project and the tool only. Open the laptop to approve it.
+- **Not at all**: questions. A question is answered in the app.
 
 No setting widens this. Each button is a signed, single-use token for that one command, valid for 10 minutes. Anyone who can read your ntfy topic can press the buttons, so use a private or self-hosted ntfy server. A decision made this way is recorded as decided from the phone. Like your other decisions, it is not listed in Decided for you.
 

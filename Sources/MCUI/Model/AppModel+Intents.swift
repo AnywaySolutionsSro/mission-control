@@ -71,7 +71,10 @@ extension AppModel {
             }
             guard authorizing.insert(id).inserted else { return }
             Task {
-                let proof = await signer.sign(.approve(record), reason: AppLock.approveReason)
+                // Signed as it is sent: the proof binds the scope, the mode and the form's values.
+                let statement = PresenceStatement.approve(
+                    record, scope: extras.scope, form: extras.form, switchMode: extras.switchMode)
+                let proof = await signer.sign(statement, reason: AppLock.approveReason)
                 authorizing.remove(id)
                 guard let proof else { return showToast(.error, Self.authenticationRequiredMessage) }
                 decide(id: id, verdict: verdict, message: message, extras: extras, authorized: true, proof: proof)

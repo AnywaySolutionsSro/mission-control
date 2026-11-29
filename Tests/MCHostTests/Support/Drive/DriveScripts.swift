@@ -76,6 +76,7 @@ final class StubAgent: AgentSession, @unchecked Sendable {
         var sends: [String] = []
         var answers: [ApprovalAnswer] = []
         var histories = 0
+        var interrupts = 0
     }
 
     static let stopped = AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: "")
@@ -84,12 +85,16 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     private let continuation: AsyncStream<AgentEvent>.Continuation
     private let lock = NSLock()
     private var counted = Calls()
+    private var answered: [String: [ApprovalAnswer]] = [:]
     private var gate: CheckedContinuation<Void, Never>?
     private var entered = false
 
     var startFailure: AgentFailure?
     var sendFailure: AgentFailure?
     var answerFailure: AgentFailure?
+    var interruptFailure: AgentFailure?
+    /// What a failed `answer` asks again by itself.
+    var resurfaces: ApprovalRequest?
     /// `nil`: the driver has no history.
     var past: [TimelineItem]?
     /// What `start` emits once it succeeds.
@@ -104,6 +109,11 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     }
 
     var calls: Calls { lock.withLock { counted } }
+
+    /// What request `id` was answered with, in order.
+    func answers(to id: AgentRequestID) -> [ApprovalAnswer] {
+        lock.withLock { answered[id.raw] ?? [] }
+    }
     var startEntered: Bool { lock.withLock { entered } }
 
     func emit(_ event: AgentEvent) {
@@ -134,11 +144,21 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     }
 
     func cancelInput(_ clientId: UUID) async throws(AgentFailure) {}
-    func interrupt() async throws(AgentFailure) {}
+    func interrupt() async throws(AgentFailure) {
+        if let interruptFailure { throw interruptFailure }
+        lock.withLock { counted.interrupts += 1 }
+    }
 
     func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
-        if let answerFailure { throw answerFailure }
-        lock.withLock { counted.answers.append(answer) }
+        if let answerFailure {
+            // As a driver that puts the request back does, before the failure is reported.
+            if let resurfaces { emit(.approval(resurfaces)) }
+            throw answerFailure
+        }
+        lock.withLock {
+            counted.answers.append(answer)
+            answered[id.raw, default: []].append(answer)
+        }
     }
 
     func apply(_ change: SessionSettingsChange) async throws(AgentFailure) {}
@@ -183,5 +203,52 @@ final class StubDrivers: @unchecked Sendable {
             }
         }
         return [.claude: next, .codex: next]
+    }
+}
+
+/// A stub driver for every session a harness launches, kept by session.
+final class StubPool: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bySession: [String: StubAgent] = [:]
+
+    func agent(of sessionId: String) -> StubAgent? {
+        lock.withLock { bySession[sessionId] }
+    }
+
+    var drivers: [AgentKind: ScriptedRuntime.Driver] {
+        let next: ScriptedRuntime.Driver = { [self] spec, _ in
+            let stub = StubAgent()
+            lock.withLock { bySession[spec.sessionId] = stub }
+            return stub
+        }
+        return [.claude: next, .codex: next]
+    }
+}
+
+/// What an agent was told about one request, read as a verdict.
+struct AgentVerdict: Equatable, Sendable {
+    let answer: ApprovalAnswer?
+
+    var verdict: Verdict? {
+        switch answer {
+        case .allow, .answers, .form(accepted: true, _): .allow
+        case .deny, .skipQuestion, .form(accepted: false, _): .deny
+        case nil: nil
+        }
+    }
+
+    var message: String? {
+        if case .deny(let message) = answer { message } else { nil }
+    }
+}
+
+extension StubAgent {
+    /// The first answer to request `id`, once there is one; no verdict when the task is
+    /// cancelled first.
+    func verdict(for id: AgentRequestID) -> Task<AgentVerdict, Never> {
+        Task {
+            _ = await eventually { !self.answers(to: id).isEmpty || Task.isCancelled }
+            return AgentVerdict(answer: self.answers(to: id).first)
+        }
     }
 }

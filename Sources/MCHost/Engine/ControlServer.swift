@@ -162,11 +162,13 @@ public final class ControlServer: Sendable {
                 }
             case .watchHealth, .unwatchHealth:
                 await watch.handle(message)
-            case .hello(let cursor, _, let features):
+            case .hello(let cursor, let version, let features):
                 guard subscription == nil else {
                     await writer.offer(.error("already subscribed"))
                     return
                 }
+                // What the client can show decides what it may approve (`notesRefusal`).
+                outbox.setProtocolVersion(version)
                 if ClientFeature.named(in: features).contains(.structuredErrors) {
                     await writer.useStructuredErrors()
                 }
@@ -249,13 +251,18 @@ extension ServerMessage {
 }
 
 extension DecisionRecord {
-    /// The record with `detail` replaced. A changed detail is marked truncated, so the card
-    /// never offers Approve for a request the user cannot see in full.
+    /// The record with `detail` replaced. Everything else the card shows travels with it:
+    /// the question, the form, the session scope and the notes (a record sent without its
+    /// notes would offer Approve for less than the request asks). A changed detail is marked
+    /// truncated, so the card never offers Approve for a request the user cannot see in
+    /// full, and it drops the plan, which is the same text as the detail.
     func withDetail(_ newDetail: String) -> DecisionRecord {
-        DecisionRecord(
+        let changed = newDetail != detail
+        return DecisionRecord(
             id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline,
             detail: newDetail, status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt,
-            decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated || newDetail != detail
-        )
+            decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated || changed,
+            question: question, plan: changed ? nil : plan, form: form, offersSessionScope: offersSessionScope,
+            notes: notes)
     }
 }

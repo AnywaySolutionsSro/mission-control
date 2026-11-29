@@ -220,7 +220,11 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
 
-Six messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource` and `removeProjectSource`. See [presence-and-phone.md](presence-and-phone.md). `runCommand`, `setSessionMode` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
+Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `runCommand` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
+
+The `protocolVersion` of a client's `hello` is kept for its connection (`ClientOutbox.protocolVersion`). A client that announced less than 3, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
+
+A `decide` the host refuses while its decision is still pending is answered with the error and then `event(decisionResolved)` carrying the record with status `pending`, to that client only: the client's card comes back.
 
 ## Server messages
 
@@ -363,8 +367,9 @@ What each side does with an unknown value:
 
 ### What the host and the client do today
 
-- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above).
-- `HostEngine` ignores the new fields of `sendText` and `decide`. A decision applies to the one request.
+- `HostEngine.handle` (`Sources/MCHost/Engine/HostEngine+Messages.swift`) answers each of the six new client messages with `error("not available")`, except a `runCommand` it cannot read (above). A `setSessionMode` to `bypass` from a laptop is checked for its presence proof first.
+- `HostEngine` ignores the new fields of `sendText`. It honours `decide`'s `scope`, `form` and `switchMode` where the decision's request allows them ([rules-and-decisions.md](rules-and-decisions.md#deciding)).
+- `interrupt` reaches the driver of a session that has a live agent (`HostEngine.interruptTurn`), and what the session had pending expires.
 - The host does not send the four new server messages yet. `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState` and `commandOutput` (see [client-structured-sessions.md](client-structured-sessions.md)), and ignores `fileMatches`.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
 - The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
@@ -390,7 +395,7 @@ The protocol target also holds the checks both sides share:
 `mc-hook` opens one connection per hook, writes one `HookEnvelope` line and, for a permission request only, waits for one `HookReply`.
 
 - `HookEnvelope`: `kind` (`HookKind`), `sessionId` (the session's `MC_SESSION_ID`), `requestId` (a UUID made once per invocation and re-sent on retry), `payload` (`JSONValue`).
-- `HookReply`: `verdict` (`nil` means no decision), `message`, `requestId`, `updatedInput`.
+- `HookReply`: `verdict` (`nil` means no decision), `message`, `requestId`, `updatedInput`. The host's reply never carries a verdict any more: approvals go only through the agents' protocols.
 - `HookIntake` allows 256 connections (`HookIntake.maxConnections`). A connection that sends no line within 5 s is closed.
 
 `mc-hook` ignores a verdict whose `requestId` does not match the request it sent.

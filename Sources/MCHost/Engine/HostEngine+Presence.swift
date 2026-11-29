@@ -6,15 +6,19 @@ import MCProtocol
 extension HostEngine {
     /// The statement `message` must be proven for, or nil when it needs no proof: approving
     /// a pending request the rules escalated (not one merely "not covered"), starting or
-    /// resuming a session that accepts edits or runs everything without asking, trusting
-    /// a folder, and adding or removing a project source.
+    /// resuming a session that accepts edits or runs everything without asking, switching a
+    /// session to run everything without asking, trusting a folder, and adding or removing a
+    /// project source.
     func presenceStatement(for message: ClientMessage) -> (PresenceStatement, PresenceProof?)? {
         switch message {
-        case .decide(let id, .allow, _, let proof, _, _, _):
+        case .decide(let id, .allow, _, let proof, let scope, let form, let switchMode):
             guard let record = (try? store.pendingDecisions())?.first(where: { $0.id == id }),
                   record.question == nil, record.ruleReason != Self.undecidedReason
             else { return nil }
-            return (.approve(record), proof)
+            // The proof is for this approval as asked: its scope, its mode and its values.
+            return (.approve(record, scope: scope, form: form, switchMode: switchMode), proof)
+        case .setSessionMode(let sessionId, .bypass, let proof):
+            return (.setMode(sessionId: sessionId, mode: .bypass), proof)
         case .startSession(let path, _, let mode, _, _, _, _, let proof, _, _):
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):

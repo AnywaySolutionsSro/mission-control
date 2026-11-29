@@ -1579,7 +1579,7 @@ Each registered driver has one task that reads its `events` and calls `handle` f
 | `ready` | Binds the conversation, clears the session's restriction, stores the CLI version, clears a sign-in flag. The reducer then sets the mode and model, and makes an `errored` or `interrupted` session `idle` |
 | `turnStarted` | Stores the conversation. Status `working`, or `waitingOnMe` while a decision is pending |
 | `turnEnded` | Status `idle`. Pending decisions of the session expire. See below for the outcome |
-| `approval` | Declined (`approvalArrived`): approvals are not wired yet. Never allowed, never left to a rule |
+| `approval` | `approvalArrived` (`HostEngine+Approvals.swift`): a rule answers it at once, with a record, or it becomes a pending decision held in `PendingApprovals`. See [rules-and-decisions.md](rules-and-decisions.md#the-decision-flow) |
 | `approvalCancelled` | The held decision is removed from `PendingApprovals` and expired, before the reducer runs, so the session goes back to `working` |
 | `metrics`, `background` | Stored in the session (`model`, `contextUsedPercent`, `costUSD`) or kept in memory (`backgroundTasks`), and announced |
 | `limits` | Kept per agent in `HostEngine.limits` |

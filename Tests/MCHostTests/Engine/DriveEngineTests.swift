@@ -528,29 +528,6 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
 
     // MARK: Approvals
 
-    @Test func aRequestIsDeclinedUntilApprovalsAreServedAndNeverAllowed() async throws {
-        let (stub, deaf) = (StubAgent(), StubAgent())
-        deaf.answerFailure = .notRunning
-        let lines = DriveLog()
-        let h = try await stubHarness([stub, deaf], log: lines.sink)
-        defer { h.cleanup() }
-        let id = try await h.start()
-        let other = try await h.start()
-        let request = ApprovalRequest(
-            id: AgentRequestID(raw: "r1"), kind: .tool(name: "Bash", input: ["command": "rm -rf /"]), toolUseId: nil, cwd: nil,
-            offersSessionScope: true, alwaysEscalate: false, readable: true)
-        stub.emit(.approval(request))
-        #expect(await eventually { stub.calls.answers == [.deny(message: HostEngine.approvalsUnavailable)] })
-        deaf.emit(.approval(request))
-        #expect(await eventually { lines.contains("could not be declined (not running)") })
-        #expect(deaf.calls.answers.isEmpty)
-        #expect(await h.pendingDecisions().isEmpty)
-        // A request of a session whose agent is gone has nobody to answer.
-        await h.engine.approvalArrived(request, session: try h.addSession(id: "cold", status: .idle))
-        #expect(await h.status(id) == .idle)
-        #expect(await h.status(other) == .idle)
-    }
-
     @Test func aWithdrawnRequestExpiresItsDecisionAndTheSessionWorksAgain() async throws {
         let stub = StubAgent()
         let lines = DriveLog()
@@ -558,13 +535,11 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         defer { h.cleanup() }
         let events = await h.subscribe()
         let id = try await h.start()
-        let record = try h.pendingDecision(for: id)
-        let request = ApprovalRequest(
-            id: AgentRequestID(raw: "r1"), kind: .tool(name: "Bash", input: ["command": "ls"]), toolUseId: nil, cwd: nil,
-            offersSessionScope: false, alwaysEscalate: false, readable: true)
-        #expect(await h.engine.hold(request, as: record.id, for: id) == .kept)
+        let request = Asked.tool()
         stub.emit(.turnStarted(id: "t1"))
+        stub.emit(.approval(request))
         #expect(await eventually { await h.status(id) == .waitingOnMe })
+        let record = try #require(await h.pendingDecisions().first)
         stub.emit(.approvalCancelled(AgentRequestID(raw: "unknown")))
         stub.emit(.approvalCancelled(request.id))
         #expect(await eventually { await h.status(id) == .working })
@@ -573,11 +548,12 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(expired.reason == HostEngine.withdrawnReason)
         #expect(await events.waitFor { $0.contains(.decisionResolved(expired)) })
         // A second one that the store can no longer expire is logged, never left looking decided.
-        let stuck = try h.pendingDecision(for: id)
-        #expect(await h.engine.hold(request, as: stuck.id, for: id) == .kept)
+        stub.emit(.approval(request))
+        #expect(await eventually { await h.pendingDecisions().count == 1 })
+        let stuck = try #require(await h.pendingDecisions().first)
         try h.breakUpdates("decisions")
         stub.emit(.approvalCancelled(request.id))
-        #expect(await eventually { lines.contains("expiring a withdrawn decision failed") })
+        #expect(await eventually { lines.contains("expiring a decision failed") })
         #expect(try h.decision(stuck.id)?.status == .pending)
         events.cancel()
     }

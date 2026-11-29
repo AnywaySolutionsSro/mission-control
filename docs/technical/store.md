@@ -131,7 +131,8 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - `Store.insert` adds a record. A rule-allowed request is inserted already `allowed`.
 - `Store.resolve(id:verdict:by:reason:at:)` resolves a pending record. A record that is already resolved comes back unchanged: the first decision wins.
 - `Store.expire(id:at:reason:)` marks a pending record `expired`.
-- `Store.answer(id:question:at:)` allows a pending question with the user's answers in one transaction.
+- `Store.settle(id:as:by:reason:answered:at:)` (`Store+Questions.swift`) resolves a pending record as allowed or denied in one transaction, and replaces a question's stored prompt with the answered one when given. The engine's `decide` uses it. A record that is already resolved comes back unchanged; an unknown id throws, and so does a status other than allowed or denied. A secret answer is never passed to it.
+- A record's `request_id` is unique. For a request of a structured session it is the decision's own id, because the agents' request ids repeat.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
 - `Store.decision(id:)` reads one record (`Store+Drive.swift`).
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.

@@ -3,17 +3,18 @@
 An agent asks before it uses a tool. The host answers from deterministic rules where it can. Everything else becomes a pending decision that waits for the user.
 
 - The rules live in `Sources/MCCore/`. They have no I/O beyond `stat` and reading a gitfile.
-- The decision flow lives in `Sources/MCHost/Engine/HostEngine+Hooks.swift`, `HostEngine+Messages.swift` and `HostEngine+Questions.swift`.
+- The decision flow lives in `Sources/MCHost/Engine/HostEngine+Approvals.swift` (arrival, deciding, delivery), `HostEngine+Messages.swift` (dispatch) and `HostEngine+Phone.swift`.
+- What a request becomes, and what a resolved decision sends back, is decided by `ApprovalBroker` (`Sources/MCHost/Drive/ApprovalBroker.swift`), which is pure. See [session-engine-structured.md](session-engine-structured.md#approval-broker).
 
-How a permission request reaches the host belongs to the session engine. Today that is the hook relay. See [session-engine-tmux.md](session-engine-tmux.md).
+A request reaches the host only through an agent's own protocol: an `AgentEvent.approval` of the session's live driver. The hook relay answers nothing any more: a permission hook gets no verdict (`HostEngine.handleHook`).
 
 ## The fail-safe rule
 
 Nothing allows on an error.
 
 - `RuleEngine` returns `.escalate` or `.undecided` for anything it cannot model.
-- `HostEngine.permission` returns no decision when anything throws. The agent then shows its own prompt.
-- Only two things ever produce an allow: a rule's `.allow`, or an explicit decision by the user.
+- An allow is written to an agent only for a rule's `.allow` or an explicit decision on a pending record, and only after that record is stored (`HostEngine.answerAtOnce`, `HostEngine.decide`).
+- A store failure, an announce failure, a decision nothing holds and a request that cannot be held never produce an allow: the request stays unanswered, is denied, or expires.
 
 ## RuleEngine
 
@@ -138,63 +139,101 @@ The same file-identity rules guard other features:
 | `bypass` | `--permission-mode bypassPermissions` | `--ask-for-approval never` |
 
 - Codex always runs with `--sandbox workspace-write`. No mode leaves the sandbox.
-- A Codex session in `bypass` still asks about MCP tools its config does not pre-approve. The host allows those under the rule name `bypass-mode` (`HostEngine.bypassAllows`).
+- A Codex session in `bypass` still asks about MCP tools its config does not pre-approve. The host allows those under the rule name `bypass-mode` (`ApprovalBroker.bypassAllows`).
 - A Claude session in `bypass` still asks about its protected folders. Those requests go through the rules and reach the user.
 
 ## The decision flow
 
-`HostEngine.permission` handles one permission request.
+`HostEngine.approvalArrived` handles one `ApprovalRequest` of a live agent. `ApprovalBroker.dispose` says what it becomes.
 
-1. **Re-attach.** If a decision with this `requestId` exists, the request re-attaches to it. The session and the tool name must match. A resolved decision is answered at once. A pending one waits again.
-2. **Question.** If the tool is `AskUserQuestion`, the request becomes a question. See below.
-3. **Evaluate.** `rules.evaluate` runs with the session's checkout root and the `cwd` from the payload.
-4. **Record.** A `DecisionRecord` is built. `Headline.make` writes the one-line headline (at most 120 characters). `Headline.detail` writes the detail, cut to 16 384 bytes (`Headline.maxDetailBytes`). For Bash it is the command. What changes how the command runs is in `Headline.Detail.notes`, apart from the text (see [session-engine-structured.md](session-engine-structured.md#approval-broker)); the hook engine does not put notes on its records. A Bash call that asks to run outside the sandbox (`Headline.disablesSandbox`) is escalated before the rules are asked, with the reason "asks to run outside the sandbox". A cut detail sets `detailTruncated`.
-5. **Allowed by rule.** The record is stored as `allowed` with `decidedBy: .rule(name)`. `decisionResolved` is emitted. The agent gets an allow.
-6. **Needs the user.** The record is stored as `pending` with `ruleReason`: the escalate reason, or `not covered by rules` (`HostEngine.undecidedReason`). `decisionCreated` is emitted, the session becomes `waitingOnMe`, and the phone is told. The request then waits.
+### Answered at once
 
-If clients cannot be told (`announce` throws), the record is expired with `host could not announce the decision`. Nobody may decide what no client saw.
+A rule's allow, a Codex bypass session's MCP tool (`bypass-mode`) and a form the app cannot show (declined, `form not supported`) need nobody (`answerAtOnce`).
 
-### Waiting and the grace period
+1. The record is built from `ApprovalBroker.shown` and stored: `allowed` only when the answer is an allow, `denied` for any other answer, `decidedBy: .rule(name)`.
+2. `decisionResolved` is emitted. It shows in "Decided for you".
+3. The answer is written with `AgentSession.answer`.
 
-`DecisionWaiters` (`Sources/MCHost/Engine/DecisionWaiters.swift`) holds the requests waiting on each decision.
+If the record cannot be stored, nothing is written: the agent waits, and the turn's end or an interrupt ends the request. An answer that cannot be written is logged.
 
-- A waiter is a continuation that resumes with the reply.
-- When the last waiter of a decision goes away, a grace timer starts. `HostEngine.defaultGracePeriod` is 10 s.
-- A request that re-attaches in time cancels the timer.
-- When the timer fires, the decision expires with `answered in terminal or session ended`, and `decisionResolved` is emitted.
+A rule never allows under a request id the user is deciding (`PendingApprovals.holds`). The card shown under that id expires with `cancelled: the agent asked again`, and what the agent asks under it now is denied and recorded under the rule name `request-id-reused`.
 
-At host start, every decision left pending by an earlier run expires (`HostEngine.recoverSessions`): no agent process is left to answer. See [resilience.md](resilience.md#pending-decisions-across-a-restart).
+### Asked
+
+Everything else becomes a pending decision (`ask`).
+
+1. **Hold.** `PendingApprovals.add` holds the request under a new decision id. Only a held request is ever shown.
+   - `.replaced`: the agent used the request id again. The earlier decision expires (`cancelled: the agent asked again`).
+   - `.full` (64 pending in the session) or `.invalid` (an id that is empty or over 128 bytes): the request is declined (`decline`) and never shown.
+2. **Record.** A `DecisionRecord` is built from the broker's `DecisionDraft`: headline (at most 120 characters), detail (cut to 16 384 bytes, `Headline.maxDetailBytes`), `notes`, `ruleReason`, and the question, plan or form. A request the user cannot see in full (`DecisionDraft.denyOnly`) is stored with `detailTruncated`, so no client offers Approve for it. The record's `requestId` is its own id: the agents' request ids repeat across sessions. A form whose server message holds a control character other than a line break or a tab is stored deny-only and without its fields (`HostEngine.hidesText`): cleaning drops a complete escape sequence together with the text inside it and does not report a cut, so the form would show less than the server sent.
+3. **Announce.** `decisionCreated` is emitted, the session becomes `waitingOnMe`, and the phone is told (`notifyPhone`).
+
+If the record cannot be stored or announced, the request is no longer held and stays unanswered. A record that was stored but not announced expires with `host could not announce the decision`: nobody may decide what no client saw.
+
+`ruleReason` is the escalate reason, `not covered by rules` (`HostEngine.undecidedReason`), `asks to run outside the sandbox`, `asks for more permissions`, `a request the app cannot show in full`, `the plan needs your approval`, `an MCP server asks you`, or "Claude asks you" / "Codex asks you" for a question.
 
 ### Deciding
 
-`ClientMessage.decide` reaches `HostEngine.decideChecked`, then `decide`.
+`ClientMessage.decide` and `answerQuestion` reach `HostEngine.decide(id:_:)` with a `DecisionWish`: the verdict, the note, `scope`, `form`, `switchMode`, a question's answers and who decides. The phone's verified reply reaches the same method as `.phone`.
 
-- `Store.resolve` applies the verdict. The first decision wins.
-- Deciding an already resolved decision returns its current record to that client only and creates no event.
-- The user's message is cleaned with `TextSanitizer.plain` and cut to 500 characters (`HostEngine.maxMessageLength`).
-- Every waiter is resumed with the reply. `decisionResolved` is emitted. The session's status is settled.
-- A deny carries the message back to the agent.
+1. The record is read. An unknown id is `unknown decision`. A record that is no longer pending is returned to that client only, as it is, and nothing changes: the first decision wins.
+2. `PendingApprovals.take(decision:)` removes the request the decision holds. The session and the request are the ones it was held with. A pending record that holds none (no live agent waits on it) expires, and the answer is `unknown decision`.
+3. `settlement` works out what the wish comes to:
+   - A deny is always possible. A question's deny is a skip (`The user skipped the question`).
+   - An allow of a question needs answers (`answerQuestion`) that fit it (`QuestionPrompt.validated`).
+   - An allow of a record marked `detailTruncated` is refused: it can only be denied.
+   - An allow of a form with fields needs values. Missing values are refused, never read as an empty form.
+   - The live request is read again (`ApprovalBroker.shown`). It must still match the record's tool name, detail and notes. A request that changed since it was shown (a link on an edit's path now leads elsewhere) is **denied**: the record is stored as denied by the rule `changed-since-shown`, with a reason the user reads, and the agent gets a deny.
+   - `ApprovalBroker.answer` then gives the answer for the decision as it would be stored. It honours `scope: .session` only when the agent offered it, a mode switch only with a plan and never into `bypass`, and form values only when they fit the form's fields. No answer means the wish does not fit.
+4. A wish that is refused leaves the decision pending and held. The reply is the error followed by the pending record (`decisionResolved` with status `pending`, for that client only), so its card comes back at once.
+5. Otherwise `Store.settle` stores the resolution, `decisionResolved` is emitted and the session's status is settled. Only then is the answer written (`deliver`). If the store fails, nothing is written and the decision stays pending and held.
 
-From a laptop, approving a request the rules escalated needs a presence proof. A request that is merely `not covered by rules` does not. See [presence-and-phone.md](presence-and-phone.md).
+The user's note is cleaned with `TextSanitizer.plain` and cut to 500 characters (`HostEngine.maxMessageLength`). A form's values and a question's answers are never part of it.
+
+### Delivery
+
+`AgentSession.answer` writes the answer for the request id that was taken, in the session it was held for.
+
+- A plan approved with `switchMode` moves the session's stored mode once the answer is written. The Claude driver sends `set_permission_mode` itself after the allow.
+- When the write fails, the client that decided gets `the answer did not reach the agent`. The resolved record never changes.
+- A driver's `refused("already answered")`, `refused("unknown request")` and `refused("answer pending")` mean the request is closed (`HostEngine.closedRequestCodes`): nothing more happens.
+- After any other failure the agent may still wait, so the request is asked again as a new decision, unless its driver already asked again (`PendingApprovals.holds`).
+
+### What an older client may approve
+
+`HostEngine.notesRefusal` runs before a `decide` is handled. An allow of a record with `notes` is refused when the connection announced a protocol version below 3 (`HostEngine.notesProtocol`) in its `hello`, or sent no `hello` yet: such a client draws the detail without its notes, so its Approve would approve more than its user saw. `ControlServer` keeps the announced version on the connection's `ClientOutbox`. The decision stays pending and goes back to that client; it may still deny.
+
+From a laptop, approving a request the rules escalated needs a presence proof, which also covers the approval's scope, mode switch and form values. A request that is merely `not covered by rules` does not. See [presence-and-phone.md](presence-and-phone.md).
 
 ### Expiry
 
 A pending decision expires, never silently allows:
 
-- its grace period ran out;
-- its session ended or was retired (`HostEngine.expirePending`);
-- the host could not announce it.
+- the agent withdrew the request (`cancelled: the agent withdrew the request`) or asked again under its id;
+- the turn ended (`cancelled: the turn ended`) or the user interrupted it (`cancelled: the turn was interrupted`, `HostEngine.interruptTurn`: the driver's `interrupt()`, then everything pending of the session expires at once);
+- the agent's process is gone (`cancelled: the agent is not running`);
+- its session ended or was retired (`HostEngine.expirePending`, `session ended`);
+- the host could not announce it;
+- the host started: every decision left pending by an earlier run expires (`HostEngine.recoverSessions`). See [resilience.md](resilience.md#pending-decisions-across-a-restart).
+
+After any of these a `decide` for it returns the expired record and writes nothing.
 
 ## Questions
 
-Claude's `AskUserQuestion` is a question, not a permission (`Sources/MCHost/Engine/HostEngine+Questions.swift`, `Sources/MCProtocol/Questions.swift`).
+An agent's question (`AskUserQuestion`, Codex `requestUserInput`) is a question, not a permission (`Sources/MCProtocol/Questions.swift`).
 
-- The request becomes a pending decision that carries a parsed `QuestionPrompt`, whatever the rules or the permission mode say.
+- It becomes a pending decision that carries a parsed `QuestionPrompt`, whatever the rules or the permission mode say.
 - `QuestionLimits` bounds it: at most 4 questions with 4 options each.
-- `ClientMessage.answerQuestion` with answers stores them (`Store.answer`) and replies with an allow whose `updatedInput` is Claude's own input plus `answers`.
-- `answerQuestion` with `nil`, or a `decide` with `deny`, skips it. The reply is a deny with the message `The user skipped the question`.
-- A `decide` with `allow` is refused. An allow without answers would answer nothing.
-- The phone never answers a question.
+- `ClientMessage.answerQuestion` with answers that fit resolves it as allowed and sends `.answers` to the driver. The driver receives the answers as the user gave them; it checks them again and cleans every one but a secret, which reaches the agent as typed.
+- A secret answer (`QuestionItem.secret`) is stored and announced as `(hidden)` (`HostEngine.withoutSecrets`). It is in no record, event, reason or log line.
+- `answerQuestion` with `nil`, or a `decide` with `deny`, skips it.
+- A `decide` with `allow` is refused (`a question is answered, not approved`). An allow without answers would answer nothing.
+- A question the app could not read has no prompt: it can only be skipped.
+- The phone never answers or skips a question.
+
+## Who can answer
+
+Only `HostEngine.decide` writes a user's answer, and only three callers reach it: a client's `decide`, a client's `answerQuestion`, and `decideFromPhone` after `PhoneApprovals` verified a token. The supervisor's tools have no path to it: `SupervisorAppAccess` is a set of reads.
 
 ## Trust questions
 
@@ -211,7 +250,7 @@ An agent asks before it works in a folder it has not seen. Accepting lets that f
 - `decisionCreated` adds a card to the inbox.
 - `decisionResolved` with `decidedBy: .rule`, or with no `decidedBy` (expired), shows in "Decided for you". The user's own decisions (`.user`, `.phone`) are kept in `AppModel.decided` but not listed: `DecidedRowModel.isAutomatic` filters `decidedRows`, and the sidebar count is `decidedRows.count` (`Sources/MCUI/Model/AppModel+Derivation.swift`).
 - `AppModel.capped` keeps at most `decidedLimit` (200) of each kind, so the user's decisions never push rule decisions out of the feed.
-- `DecisionRecord.ruleReason` is the reason on the card. A question's is `HostEngine.questionReason(agent)`, "Claude asks you" or "Codex asks you", and its headline names the session's agent too (`Headline.question`). The phone push for a question names no agent: "PROJECT · a question for you · answer in the app".
+- `DecisionRecord.ruleReason` is the reason on the card. A question's is "Claude asks you" or "Codex asks you", and its headline names the session's agent too (`ApprovalBroker.dispose`). The phone push for a question names no agent: "PROJECT · a question for you · answer in the app".
 
 The manual describes the cards: [../manual/README.md](../manual/README.md).
 

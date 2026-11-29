@@ -323,7 +323,20 @@ struct ApprovalScopeTests {
         }
         #expect(id == Fixtures.id(1))
         #expect(!proof.signature.isEmpty)
-        #expect(signer.signed.count == 1)
+        // The proof is for the allow as sent: "for this session", never the plain one.
+        let record = ApprovalCardFixtures.scoped(1)
+        #expect(signer.signed == [.approve(record, scope: .session)])
+        #expect(signer.signed != [.approve(record)])
+    }
+
+    @Test func aSignedPlanApprovalBindsItsModeSwitch() async {
+        let signer = FakePresenceSigner()
+        let model = ApprovalCardFixtures.model([ApprovalCardFixtures.plan(1)], sent: sent)
+        model.presenceSigner = signer
+        model.notePlanShown(id: Fixtures.id(1))
+        model.approvePlan(id: Fixtures.id(1), acceptingEdits: true)
+        #expect(await until { !sent.all.isEmpty })
+        #expect(signer.signed == [.approve(ApprovalCardFixtures.plan(1), switchMode: .acceptEdits)])
     }
 
     @Test func aGatedApprovalKeepsItsModeSwitch() async {
