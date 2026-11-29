@@ -36,7 +36,8 @@ extension AppModel {
     /// A rewind or fork row, through the rewind surface: rewinds to the session's last
     /// message of the user's, a fork from its newest item. False when there is none.
     func rewind(_ kind: PaletteRow.RewindKind, sessionId: String) -> Bool {
-        let rows = timelines[sessionId]?.rows ?? []
+        // Echoes are not in the agent's conversation yet: never a rewind target.
+        let rows = hostRows(of: sessionId)
         let lastUser = rows.last { if case .user = $0 { true } else { false } }?.id
         guard let target = kind == .fork ? timelines[sessionId]?.lastId : lastUser else {
             showToast(.info, Self.nothingToRewindMessage)

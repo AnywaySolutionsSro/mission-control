@@ -4,7 +4,7 @@
 >
 > This page describes the engine that is in `Sources/` today. It stays short on purpose where the code is about to be deleted.
 
-> **Sessions no longer start through this engine.** `HostEngine.startSession`, resume, recovery and quitting go through the structured drivers ([session-engine-structured.md](session-engine-structured.md#engine-integration)). `HostRuntime` starts no `HookIntake`, so no hook reaches the host. Gone from `Sources/`: `HostEngine+Lifecycle.swift` (the hook state machine), `HostEngine+TurnReconcile.swift`, `HostEngine+Background.swift` and `BackgroundTaskWatch.swift`. What is left below (typing, dialogs, hooks, the status line) only acts on a session without a `drive`, which no stored session is, and is removed as its replacement lands.
+> **Sessions no longer start through this engine.** `HostEngine.startSession`, resume, recovery and quitting go through the structured drivers ([session-engine-structured.md](session-engine-structured.md#engine-integration)). `HostRuntime` starts no `HookIntake`, so no hook reaches the host. Gone from `Sources/`: `HostEngine+Lifecycle.swift` (the hook state machine), `HostEngine+TurnReconcile.swift`, `HostEngine+Background.swift` and `BackgroundTaskWatch.swift`. Claude's `SessionStart`, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, `PostCompact` and `SessionEnd` hooks change nothing any more, and a transcript path or a first Codex hook is no longer kept in the store. What is left below (typing, dialogs, hooks, the status line) only acts on a session without a `drive`, which no stored session is, and is removed as its replacement lands.
 
 ## What the engine does
 

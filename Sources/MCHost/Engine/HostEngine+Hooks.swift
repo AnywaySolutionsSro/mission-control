@@ -31,13 +31,8 @@ extension HostEngine {
             await sharedLifecycle(envelope)
         case .postToolUse, .postToolUseFailure:
             toolFinished(envelope)
-        case .userPromptSubmit, .preCompact, .sessionEnd, .subagentStart, .subagentStop:
+        case .userPromptSubmit, .preCompact, .postCompact, .sessionEnd, .subagentStart, .subagentStop:
             // The session's state follows its driver's events now, not these hooks.
-            // Not activity of the session itself: Claude runs a prompt-suggestion subagent after
-            // every Stop, which would flip an idle session back to working (live test, B1/M1).
-            break
-        case .postCompact:
-            // Compaction is over; the turn goes on and its next hook says what happens.
             break
         case .statusLine:
             statusLine(envelope)

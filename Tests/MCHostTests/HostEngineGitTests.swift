@@ -13,14 +13,17 @@ struct HostEngineGitTests {
         let fixture: GitFixture
         let logs = GitLog()
 
-        init(respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in .ok() }) throws {
+        init(
+            respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in .ok() },
+            scripts: [String: AgentScript] = DriveScripts.idle
+        ) throws {
             let fixture = try GitFixture()
             try fixture.setGh("auth-status", "1")
             self.fixture = fixture
             let logs = logs
             h = try EngineHarness(respond: respond, log: logs.append, git: { root in
                 GitService(hostRoot: root, tools: GitTools(git: GitFixture.git, gh: fixture.gh, ghPrograms: GitFixture.ghPrograms), log: logs.append)
-            }, alsoProjects: ["real"])
+            }, alsoProjects: ["real"], scripts: scripts)
             repo = h.base.appendingPathComponent("projects/real").path
             try FileManager.default.moveItem(atPath: fixture.repo, toPath: repo)
         }
@@ -43,8 +46,11 @@ struct HostEngineGitTests {
         }
     }
 
-    func withRig(respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in .ok() }, _ body: (Rig) async throws -> Void) async throws {
-        let rig = try Rig(respond: respond)
+    func withRig(
+        respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in .ok() },
+        scripts: [String: AgentScript] = DriveScripts.idle, _ body: (Rig) async throws -> Void
+    ) async throws {
+        let rig = try Rig(respond: respond, scripts: scripts)
         defer { rig.cleanup() }
         try await body(rig)
     }
@@ -70,8 +76,7 @@ struct HostEngineGitTests {
             let session = try await r.startIsolated()
             let path = try #require(await r.h.engine.git.worktreePath(of: session.id))
             #expect(path.hasPrefix(r.h.paths.root.path + "/worktrees/"))
-            let start = try #require(r.h.runner.calls.first { $0.first == "new-session" })
-            #expect(Array(start[4...5]) == ["-c", path])
+            #expect(r.h.recorder.specs.map(\.workingDirectory.path) == [path])
             #expect(try r.git(["branch", "--show-current"], in: path) == "mc/" + session.id.prefix(8) + "-fix-the-bug")
             #expect(await r.h.engine.checkoutRoot(of: session).path == path)
             // The supervisor's worktree list names the session by this directory.
@@ -104,14 +109,13 @@ struct HostEngineGitTests {
             let session = try await r.startIsolated()
             let path = try #require(await r.h.engine.git.worktreePath(of: session.id))
             #expect(try r.h.store.launchRecord(sessionId: session.id)?.workingDirectory == path)
-            // Interrupted by a restart: its worktree stays, and the resume runs there.
+            // Interrupted by a restart (its agent is gone): its worktree stays, and the resume runs there.
+            await r.h.engine.stopAgent(of: session.id)
             try r.h.store.upsert(session.with(status: .interrupted, lastActivity: session.lastActivity))
             await r.h.engine.sweepWorktrees()
             #expect(FileManager.default.fileExists(atPath: path))
             #expect(await r.h.engine.resumeInterrupted(session.id).isEmpty)
-            let starts = r.h.runner.calls.filter { $0.first == "new-session" }
-            #expect(starts.count == 2)
-            #expect(Array(try #require(starts.last)[4...5]) == ["-c", path])
+            #expect(r.h.recorder.specs.map(\.workingDirectory.path) == [path, path])
         }
     }
 
@@ -121,8 +125,7 @@ struct HostEngineGitTests {
             let session = try #require(try r.h.store.sessions().first)
             #expect(await r.h.engine.git.worktreePath(of: session.id) == nil)
             #expect(await r.h.engine.checkoutRoot(of: session).path == r.repo)
-            let start = try #require(r.h.runner.calls.first { $0.first == "new-session" })
-            #expect(start[5] == r.repo)
+            #expect(r.h.recorder.specs.map(\.workingDirectory.path) == [r.repo])
         }
     }
 
@@ -134,12 +137,13 @@ struct HostEngineGitTests {
             #expect(replies == [.error("could not start session: the project has no commit to branch from")])
             let sessions = try r.h.store.sessions()
             #expect(sessions.isEmpty)
-            #expect(r.h.runner.calls.contains { $0.first == "new-session" } == false)
+            #expect(r.h.recorder.specs.isEmpty)
         }
     }
 
-    @Test func aTmuxFailureDiscardsTheNewWorktree() async throws {
-        try await withRig(respond: { _ in .fail("boom") }) { r in
+    @Test func anAgentThatCannotStartDiscardsTheNewWorktree() async throws {
+        let dying = AgentScript(steps: [.expectAny(capture: [:]), .exit(1, stderr: "boom")])
+        try await withRig(scripts: ["claude": dying]) { r in
             let replies = await r.h.engine.handle(.startSession(
                 projectPath: r.repo, prompt: nil, permissionMode: .rules, isolation: .worktree))
             #expect(replies == [.error("could not start session")])
@@ -249,17 +253,6 @@ struct HostEngineGitTests {
             #expect(await engine.handle(.gitStatus(target: .session(id: "s-1"))) == [.error("store failure")])
             await engine.sweepWorktrees()
             #expect(r.logs.contains("not sweeping worktrees"))
-        }
-    }
-
-    @Test func sessionsThatEndOnTheirOwnSettleTheirWorktrees() async throws {
-        try await withRig { r in
-            let session = try await r.startIsolated()
-            let path = try #require(await r.h.engine.git.worktreePath(of: session.id))
-            r.h.clock.advance(by: HostEngine.sessionStartGrace)
-            // tmux lists nothing: the session ended.
-            #expect(try await r.h.engine.reconcileSessions() == [session.id])
-            #expect(!FileManager.default.fileExists(atPath: path))
         }
     }
 

@@ -103,7 +103,8 @@ enum Fake {
 
 /// An engine with agent lifecycle services wired to fakes: agent CLIs (`cli`), the sessions'
 /// tmux (`tmux`), the sign-in tmux (`loginTmux`), the updater (`updater`) and the agent
-/// runtime (`runtime`, none by default: the Codex sign-in's app-server), plus a
+/// runtime (scripted idle agents unless `runtime` is given, e.g. for the Codex sign-in's
+/// app-server), plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
 struct LifecycleHarness {
     let engine: HostEngine
@@ -120,6 +121,8 @@ struct LifecycleHarness {
     let codex: String
     let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
     let versionFile: SharedText
+    /// What the scripted agent runtime made: launch specs and transports.
+    let recorder: Recorder
 
     init(
         defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
@@ -127,7 +130,7 @@ struct LifecycleHarness {
         codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
         updateRunner: (any ProcessRunning)? = nil,
         codexInstalled: Bool = true,
-        runtime: AgentRuntime = .unavailable
+        runtime given: AgentRuntime? = nil
     ) throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
         let projects = base.appendingPathComponent("projects")
@@ -164,13 +167,18 @@ struct LifecycleHarness {
             conversations: ConversationIndex(home: home), updateRunner: updateRunner ?? updater, home: home, timing: timing,
             sleep: { try await Task.sleep(for: $0) }, codexLaunch: codexLaunch)
         let clock = clock
-        let agentHome = home
+        // Agents complete their handshake and then take any input in silence; no process runs.
+        var drivers = DriveScripts.drivers
+        drivers[.codex] = { _, _ in StubAgent() }
+        let (scripted, recorder) = ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers)
+        self.recorder = recorder
+        let agentHome = base.appendingPathComponent("agent-home").path
         engine = HostEngine(
             store: store, rules: RuleEngine(),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: runtime,
-            agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin", "OPENAI_API_KEY": "never-passed-on"] })
+            dialogTiming: EngineHarness.quietDialogs, lifecycle: lifecycle, runtime: given ?? scripted,
+            agentEnvironment: { ["HOME": agentHome, "PATH": "/usr/bin:/bin"] })
     }
 
     static let fastTiming = LifecycleTiming(

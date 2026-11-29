@@ -55,7 +55,7 @@ import Testing
         #expect(spec.workingDirectory.path == h.home)
         #expect(spec.environment["BROWSER"] == "/usr/bin/true")
         #expect(spec.environment["OPENAI_API_KEY"] == nil)
-        #expect(spec.environment["HOME"] == h.home)
+        #expect(spec.environment["HOME"]?.hasSuffix("/agent-home") == true)
         #expect(recorder.transport?.written.compactMap { $0["method"]?.stringValue }
             == ["initialize", "initialized", "account/login/start"])
         // No window for Codex, and nothing left running.

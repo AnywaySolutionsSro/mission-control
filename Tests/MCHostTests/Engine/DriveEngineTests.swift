@@ -126,6 +126,17 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(await h.sessions().isEmpty)
     }
 
+    @Test func aSessionThatCannotBeAnnouncedIsRolledBack() async throws {
+        let stub = StubAgent()
+        let h = try await stubHarness([stub])
+        defer { h.cleanup() }
+        try h.breakTable("events")
+        let reply = await h.engine.handle(.startSession(projectPath: h.project, prompt: nil, permissionMode: .rules, agent: .claude))
+        #expect(reply == [.error("could not start session")])
+        #expect(await h.sessions().isEmpty)
+        #expect(stub.calls.starts == 0)
+    }
+
     @Test func aSessionThatCannotBeStoredIsNotStarted() async throws {
         let stub = StubAgent()
         let h = try await stubHarness([stub])
@@ -239,10 +250,25 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(spec.effort == "high")
         #expect(spec.workingDirectory.path == h.base.appendingPathComponent("wt").path)
         #expect(spec.mode == .rules)
+        // A session that is not stored has nothing to launch from, and no agent to let go of.
+        let gone = SessionInfo(id: "gone", name: "n", projectPath: h.project, status: .idle, lastActivity: h.clock.now, task: nil)
+        await #expect(throws: AgentFailure.refused(HostEngine.sessionEndedCode)) {
+            _ = try await h.engine.launchSpec(for: gone, conversation: .new(id: "gone"))
+        }
+        await h.engine.dropAgent(of: "gone")
         try h.store.saveLaunch(LaunchRecord(sessionId: session.id, agent: .claude, conversationId: nil, workingDirectory: "relative"))
         await #expect(throws: AgentFailure.launchFailed("working directory")) {
             _ = try await h.engine.launchSpec(for: session, conversation: .new(id: session.id))
         }
+    }
+
+    @Test func agentsGetTheLoginShellsPathCleaned() async throws {
+        let h = try EngineHarness(sessionPath: { "/login/bin:/usr/bin" })
+        defer { h.cleanup() }
+        let session = try h.addSession(status: .idle)
+        let spec = try await h.engine.launchSpec(for: session, conversation: .new(id: session.id))
+        #expect(spec.environment["PATH"] == SessionPath.cleaned("/login/bin:/usr/bin"))
+        #expect(spec.environment["HOME"] == h.base.appendingPathComponent("home").path)
     }
 
     // MARK: Events
@@ -252,6 +278,8 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         let h = try await stubHarness([stub])
         defer { h.cleanup() }
         let id = try await h.start()
+        let window = AgentLimits(windows: [], rejected: false, observedAt: h.clock.now)
+        stub.emit(.limits(window))
         stub.emit(.metrics(SessionMetrics(model: "claude-opus-5-5", contextUsedPercent: 12, costUSD: 0.5)))
         stub.emit(.turnStarted(id: "t1"))
         #expect(await eventually { await h.status(id) == .working })
@@ -260,6 +288,7 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(working.contextUsedPercent == 12)
         #expect(working.costUSD == 0.5)
         #expect(working.drive == .structured)
+        #expect(await h.engine.limits == [.claude: window])
         stub.emit(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)))
         #expect(await eventually { await h.status(id) == .idle })
     }
@@ -361,7 +390,10 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         let h = try EngineHarness(timeline: DriveScripts.timeline())
         defer { h.cleanup() }
         await h.engine.handle(.turnStarted(id: "t"), from: "nobody")
+        await h.engine.handle(.textDelta(itemId: "m1", text: "late"), from: "nobody")
         #expect(await h.sessions().isEmpty)
+        try h.addSession(id: "nobody")
+        #expect(await h.timelineIds("nobody").isEmpty)
         // A store that cannot be read drops the event too, and says so.
         let lines = DriveLog()
         let broken = try EngineHarness(log: lines.sink)
@@ -373,15 +405,27 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
 
     @Test func aStoreFailureWhileApplyingAnEventIsLoggedAndTheSessionKeepsItsRow() async throws {
         let stub = StubAgent()
+        stub.greeting = [ready("77777777-7777-4777-8777-777777777777")]
         let lines = DriveLog()
         let h = try await stubHarness([stub], log: lines.sink)
         defer { h.cleanup() }
         let id = try await h.start()
+        #expect(await eventually { (try? h.store.launch(sessionId: id)?.launchedVersion) == "2.1.332" })
         try h.breakUpdates("sessions")
+        stub.emit(ready("77777777-7777-4777-8777-777777777777", version: "2.2.0"))
         stub.emit(.turnStarted(id: "t1"))
         #expect(await eventually { lines.contains("updating session \(id) failed") })
-        #expect(lines.contains("storing the conversation of session") == false)
+        #expect(lines.contains("storing the conversation of session \(id) failed"))
+        #expect(lines.contains("storing the agent version of session \(id) failed"))
         #expect(await h.status(id) == .idle)
+        #expect(try h.store.launch(sessionId: id)?.launchedVersion == "2.1.332")
+        // What cannot be announced or read is logged too, and the event still does the rest.
+        try h.breakTable("events")
+        stub.emit(.notice(.warning(CodexSession.untrustedFolderWarning)))
+        #expect(await eventually { lines.contains("announcing session \(id) failed") })
+        try h.store.rawDatabase.execute("ALTER TABLE decisions RENAME COLUMN headline TO gone")
+        stub.emit(.turnStarted(id: "t2"))
+        #expect(await eventually { lines.contains("reading the pending decisions of session \(id) failed") })
     }
 
     // MARK: The handshake
@@ -407,13 +451,14 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
     }
 
     @Test func aConversationAnotherSessionHoldsIsRefusedAndTheAgentStopped() async throws {
-        let (first, second, third) = (StubAgent(), StubAgent(), StubAgent())
+        let (first, second, third, fourth) = (StubAgent(), StubAgent(), StubAgent(), StubAgent())
         let conversation = "33333333-3333-4333-8333-333333333333"
         first.greeting = [ready(conversation)]
         second.greeting = [ready(conversation.uppercased())]
         third.greeting = [ready("not a conversation id", version: "nonsense")]
+        fourth.greeting = [ready("66666666-6666-4666-8666-666666666666")]
         let lines = DriveLog()
-        let h = try await stubHarness([first, second, third], log: lines.sink)
+        let h = try await stubHarness([first, second, third, fourth], log: lines.sink)
         defer { h.cleanup() }
         let a = try await h.start()
         let b = try await h.start()
@@ -426,6 +471,10 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(await h.timelineItems(b).map(\.kind) == [.notice(text: HostEngine.conversationTakenNotice)])
         #expect(first.calls.stops == 0)
         #expect(lines.contains("reported a conversation it may not hold"))
+        // A resume waits until the stopped agent's last event was handled, then starts another.
+        #expect(await h.engine.handle(.resumeSession(sessionId: b)) == [])
+        #expect(await eventually { await h.status(b) == .idle })
+        #expect(await h.engine.liveSessionIds == [a, b])
         // A conversation a stored session holds is refused too, and so is one the store cannot vouch for.
         try h.store.setConversation(conversation, sessionId: a)
         #expect(await h.engine.bindConversation(conversation, to: c) == false)
@@ -497,7 +546,7 @@ private let ended = AgentExit(status: 0, signal: nil, reason: .endOfStream, stde
         #expect(deaf.calls.answers.isEmpty)
         #expect(await h.pendingDecisions().isEmpty)
         // A request of a session whose agent is gone has nobody to answer.
-        await h.engine.approvalArrived(request, session: try #require(try h.addSession(id: "cold", status: .idle)))
+        await h.engine.approvalArrived(request, session: try h.addSession(id: "cold", status: .idle))
         #expect(await h.status(id) == .idle)
         #expect(await h.status(other) == .idle)
     }

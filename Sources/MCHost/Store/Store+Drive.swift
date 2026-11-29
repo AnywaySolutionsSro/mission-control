@@ -11,9 +11,11 @@ extension Store {
     /// 18 (spec R12). Sessions are dropped, not converted: a session of the terminal engine
     /// has no process a driver could attach to. Their conversations stay resumable from
     /// the Resume list. Resolved decisions are kept as they are; pending ones expire, since
-    /// nothing waits on them any more.
+    /// nothing waits on them any more. What an approval card shows beyond its detail is kept
+    /// beside its decision, in a table of its own (as questions are), so `decisions` and its
+    /// immutable rows are not altered. Every statement can run again on its own result.
     static let driveMigration = [
-        "DROP TABLE sessions",
+        "DROP TABLE IF EXISTS sessions",
         """
         CREATE TABLE sessions (
             id TEXT PRIMARY KEY NOT NULL,
@@ -45,10 +47,15 @@ extension Store {
         UPDATE decisions SET status = 'expired', decided_at = CAST(strftime('%s', 'now') AS REAL),
             reason = '\(resetReason)' WHERE status = 'pending'
         """,
-        "ALTER TABLE decisions ADD COLUMN plan TEXT",
-        "ALTER TABLE decisions ADD COLUMN form TEXT",
-        "ALTER TABLE decisions ADD COLUMN offers_session_scope INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE decisions ADD COLUMN notes TEXT",
+        """
+        CREATE TABLE IF NOT EXISTS decision_cards (
+            decision_id TEXT PRIMARY KEY NOT NULL,
+            plan TEXT,
+            form TEXT,
+            offers_session_scope INTEGER NOT NULL DEFAULT 0,
+            notes TEXT
+        ) STRICT
+        """,
     ]
 
     // MARK: Drive and conversation
@@ -122,6 +129,25 @@ extension Store {
     }
 
     // MARK: What an approval card shows
+
+    /// Keeps the decision's plan, form, session scope and notes, when it has any. Called
+    /// inside the transaction that inserts the decision.
+    func insertCard(of decision: DecisionRecord) throws {
+        guard decision.plan != nil || decision.form != nil || decision.offersSessionScope || !decision.notes.isEmpty else { return }
+        try database.execute(
+            "INSERT INTO decision_cards (decision_id, plan, form, offers_session_scope, notes) VALUES (?, ?, ?, ?, ?)",
+            [
+                .text(decision.id.uuidString), Self.optional(decision.plan),
+                Self.optional(decision.form.flatMap { Self.encodeCard($0) }),
+                .int(decision.offersSessionScope ? 1 : 0),
+                Self.optional(decision.notes.isEmpty ? nil : Self.encodeCard(decision.notes)),
+            ])
+    }
+
+    /// The cards of decisions that were pruned.
+    func deleteOrphanCards() throws {
+        try database.execute("DELETE FROM decision_cards WHERE decision_id NOT IN (SELECT id FROM decisions)")
+    }
 
     /// A decision's notes and form as stored text. Encoding cannot fail for these types; if
     /// it ever did, the record would be stored without them and read back as deny-only.

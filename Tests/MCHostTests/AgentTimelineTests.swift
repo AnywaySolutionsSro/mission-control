@@ -242,30 +242,4 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
         #expect(throws: StoreError.self) { try store.sessions() }
     }
 
-    /// A database from before the column keeps its sessions; they ran Claude.
-    @Test func migratingAFifthSchemaDatabaseGivesItsSessionsClaude() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-agent-\(UUID().uuidString).sqlite"
-        defer {
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
-        }
-        do {
-            let raw = try Store(path: path).rawDatabase
-            try raw.execute("DROP TABLE sessions")
-            for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
-                try raw.execute(statement)
-            }
-            for migration in Migrations.all[1..<5] {
-                for statement in migration where statement.contains("TABLE sessions") {
-                    try raw.execute(statement)
-                }
-            }
-            try raw.execute(
-                "INSERT INTO sessions (id, name, project_path, status, last_activity, model) VALUES ('old', 'n', '/p', 'idle', 1, 'Opus')")
-            try raw.execute("PRAGMA user_version = 5")
-        }
-        let reopened = try Store(path: path)
-        let old = try #require(try reopened.sessions().first)
-        #expect(old.id == "old" && old.agent == .claude && old.model == "Opus")
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Int64(Migrations.all.count)])
-    }
 }

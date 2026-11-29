@@ -17,6 +17,9 @@ public struct CachedState: Codable, Sendable, Equatable {
     public let resolved: [DecisionRecord]
     /// Most recently viewed first.
     public let timelines: [CachedTimeline]
+    /// The composer drafts of sessions listed in `sessions`, at most `CachedDraft.maxCount`.
+    /// Absent in a file written before drafts were kept.
+    public let drafts: [CachedDraft]?
 
     public init(
         savedAt: Date,
@@ -24,7 +27,8 @@ public struct CachedState: Codable, Sendable, Equatable {
         sessions: [SessionInfo],
         pending: [DecisionRecord],
         resolved: [DecisionRecord],
-        timelines: [CachedTimeline]
+        timelines: [CachedTimeline],
+        drafts: [CachedDraft]? = nil
     ) {
         formatVersion = Self.formatVersion
         self.savedAt = savedAt
@@ -33,14 +37,39 @@ public struct CachedState: Codable, Sendable, Equatable {
         self.pending = pending
         self.resolved = resolved
         self.timelines = timelines
+        self.drafts = drafts
     }
 
     /// The same state with fewer timelines or resolved decisions (see `OfflineCache.encode`).
     func with(resolved: [DecisionRecord]? = nil, timelines: [CachedTimeline]) -> CachedState {
         CachedState(
             savedAt: savedAt, host: host, sessions: sessions, pending: pending,
-            resolved: resolved ?? self.resolved, timelines: timelines
+            resolved: resolved ?? self.resolved, timelines: timelines, drafts: drafts
         )
+    }
+}
+
+/// One session's unsent composer draft, kept across a restart of the app. Read back as
+/// untrusted: the app checks every field before it shows it (`AppModel+DraftCache`).
+public struct CachedDraft: Codable, Sendable, Equatable {
+    /// Drafts kept at most.
+    public static let maxCount = 32
+    /// UTF-8 bytes of one draft's text at most; a longer draft is not kept.
+    public static let maxTextBytes = 65_536
+
+    public let sessionId: String
+    public let text: String
+    /// The caret or selection, UTF-16 offsets.
+    public let selectionStart: Int
+    public let selectionEnd: Int
+    public let mentions: [Mention]
+
+    public init(sessionId: String, text: String, selectionStart: Int, selectionEnd: Int, mentions: [Mention]) {
+        self.sessionId = sessionId
+        self.text = text
+        self.selectionStart = selectionStart
+        self.selectionEnd = selectionEnd
+        self.mentions = mentions
     }
 }
 

@@ -54,7 +54,7 @@ extension HostEngine {
     /// crash. The session is interrupted, and nothing is started for it until the brokers
     /// were scanned (`DriveState.unreachable`): a second agent on its conversation would
     /// write the same transcript.
-    func lostContact(_ exit: AgentExit, _ session: SessionInfo) async -> Bool {
+    func lostContact(_ session: SessionInfo) async -> Bool {
         guard let durable = registry.transport(session.id) as? any DurableTransport,
               let failure = await durable.failure()
         else { return false }
@@ -76,7 +76,7 @@ extension HostEngine {
     public func shutdownSessions(within limit: Duration = .seconds(10)) async {
         drive.stopping = true
         let drivers = registry.liveIds.sorted().compactMap { registry.remove($0)?.0 }
-        guard !drivers.isEmpty else { return }
+        guard !drivers.isEmpty else { return log("host: stopped 0 agents for the quit") }
         let stops = drivers.map { driver in Task { _ = await driver.stop() } }
         let (finished, signal) = AsyncStream<Void>.makeStream()
         let all = Task {
