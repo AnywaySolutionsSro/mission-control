@@ -87,7 +87,7 @@ The table shows the plain form. A client that announced `ClientFeature.structure
 
 `ServerMessage.error(String)` carries only text. `ServerMessage.failure(HostError)` (`Sources/MCProtocol/HostError.swift`) carries the same text plus its target:
 
-- `code`: a `HostErrorCode`, stable across versions: `refused`, `unknownSession`, `unknownProject`, `unknownItem`, `notFound`, `storeFailure`, `unavailable`, `busy`, `invalid`, `unsupported`, `failed`. A code this side does not know decodes as `unknown`.
+- `code`: a `HostErrorCode`, stable across versions: `refused`, `unknownSession`, `unknownProject`, `unknownItem`, `notFound`, `storeFailure`, `unavailable`, `busy`, `invalid`, `unsupported`, `failed`, `presenceRequired` (the request carried no presence proof and needs one; nothing was done, and the client sends it again with a proof). A code this side does not know decodes as `unknown`.
 - `subject`: a `HostErrorSubject`, or nil when no request caused the error. Its fields are each optional:
   - `request`: the `ClientMessage` case name of the request it answers (`ClientMessage.requestName`), 1–64 ASCII letters and digits;
   - `sessionId` (1–128 bytes);
@@ -222,7 +222,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers` |
 
-Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `runCommand` and `openInTerminal` also have a `proof` field. The host does not check it yet, because it refuses those messages.
+Seven messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource` and `setSessionMode` (for `bypass` only). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
@@ -333,7 +333,7 @@ An older or newer peer:
 | `setSessionMode(sessionId:mode:proof:)` | Switch the session's permission mode |
 | `searchFiles(sessionId:query:requestId:)` | The agent's file search |
 | `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
-| `returnFromTerminal(sessionId:)` | End the terminal hand-off |
+| `returnFromTerminal(sessionId:proof:)` | End the terminal hand-off |
 | `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
 
 | `ServerMessage` | Meaning |

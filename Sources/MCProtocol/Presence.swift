@@ -39,6 +39,9 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Handing session `sessionId` to its agent's own TUI in a terminal ("Open in terminal"),
     /// interrupting its running turn or not: a proof for one never fits the other.
     case openInTerminal(sessionId: String, interrupt: Bool)
+    /// Returning session `sessionId` from its terminal while the agent there still runs
+    /// ("Return to Octopod"): the return ends that agent.
+    case returnFromTerminal(sessionId: String)
     /// Switching session `sessionId` to `mode`. Asked for the one mode that stops asking
     /// (`bypass`); a proof for one session or mode never fits another.
     case setMode(sessionId: String, mode: PermissionMode)
@@ -93,6 +96,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .removeSource(let path): ["source-remove", Self.hash(path)]
         case .openInTerminal(let sessionId, let interrupt):
             ["terminal", interrupt ? "interrupt" : "no-interrupt", Self.hash(sessionId)]
+        case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)

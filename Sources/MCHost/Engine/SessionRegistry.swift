@@ -60,6 +60,12 @@ struct SessionRegistry {
         entries[id]?.transport
     }
 
+    /// The task that feeds the live agent's events to the engine: it ends once the last one
+    /// was handled.
+    func pump(_ id: String) -> Task<Void, Never>? {
+        entries[id]?.pump
+    }
+
     /// The agent is gone, or about to be stopped: its conversation is free again.
     @discardableResult
     mutating func remove(_ id: String) -> (any AgentSession, Task<Void, Never>)? {

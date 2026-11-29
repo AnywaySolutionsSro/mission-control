@@ -8,6 +8,7 @@ import MCProtocol
 /// by the session's validated tmux name with an argument array.
 extension AppModel {
     static let openInTerminalReason = "open this session in a terminal"
+    static let returnFromTerminalReason = "close this session's terminal and return to Octopod"
     /// The shortest time between "Interrupt and open?" appearing and its yes: a second press
     /// that was meant as one long press never interrupts.
     static let terminalConfirmDelay: TimeInterval = 0.3
@@ -108,7 +109,23 @@ extension AppModel {
     public func returnFromTerminal(sessionId: String) {
         guard connection == .connected, isInTerminal(sessionId), terminalFlights[sessionId] == nil else { return }
         noteFlight(sessionId, to: .structured)
+        // Without a proof first: the host asks for one only while the terminal's agent runs.
         onSend(.returnFromTerminal(sessionId: sessionId))
+    }
+
+    /// The host answered a return with `presenceRequired`: the agent in the terminal still
+    /// runs, and the return ends it. This Mac signs the return (one Touch ID) and sends it
+    /// again; a declined prompt sends nothing and ends the return. False when no return of
+    /// the session is on its way or this Mac has no key: then the refusal is only shown.
+    func proveReturn(of sessionId: String) -> Bool {
+        guard terminalFlights[sessionId]?.target == .structured, let signer = presenceSigner, signer.hasKey else { return false }
+        sendProven(.returnFromTerminal(sessionId: sessionId), reason: Self.returnFromTerminalReason, declined: { [self] in
+            terminalFlights[sessionId] = nil
+        }) { [self] proof in
+            noteFlight(sessionId, to: .structured)
+            return .returnFromTerminal(sessionId: sessionId, proof: proof)
+        }
+        return true
     }
 
     /// ⌘T: opens the shown session in a terminal, or returns from it; nothing under a sheet.
