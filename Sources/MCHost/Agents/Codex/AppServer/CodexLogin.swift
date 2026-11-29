@@ -8,7 +8,8 @@ import MCProtocol
 /// - Only the subscription sign-in is asked for (`CodexMethod.accountLoginStart`), and only
 ///   an `https` address is handed back to be opened.
 /// - Every wait is bounded on the injected clock and in real time. The process is stopped
-///   when the sign-in completes, fails or times out, and when the start fails.
+///   when the sign-in completes (with a short grace to store it), fails or times out, and
+///   when the start fails.
 /// - Nothing of the account is read or kept: only whether the sign-in succeeded.
 public enum CodexLogin {
     /// How long the user has to finish the sign-in in the browser.
@@ -31,7 +32,12 @@ public enum CodexLogin {
 
 /// One sign-in: the process, the requests it is waiting on and how it ended.
 actor CodexLoginFlow {
+    /// How often the end of the sign-in is looked for: often at first, then ever more
+    /// rarely, up to `maxTick`. A sign-in in a browser takes seconds to minutes.
     static let tick: Duration = .milliseconds(20)
+    static let maxTick: Duration = .milliseconds(500)
+    /// What the process gets to finish writing the new sign-in after it reported success.
+    static let completedGrace: Duration = .seconds(2)
     static let completedMethod = "account/login/completed"
     static let subscription = "chatgpt"
     static let maxEarly = 8
@@ -113,14 +119,22 @@ actor CodexLoginFlow {
     }
 
     private func finish(_ loginId: String, deadline: Date, realDeadline: ContinuousClock.Instant) async -> Bool {
+        var wait = Self.tick
         while outcome == nil, !processEnded, clock() < deadline, ContinuousClock.now < realDeadline {
-            try? await Task.sleep(for: Self.tick)
+            try? await Task.sleep(for: wait)
+            wait = min(wait * 2, Self.maxTick)
         }
         if outcome == nil, !processEnded {
             log("codex login: timed out")
-            try? await write(.request(id: .number(correlator.next()), .accountLoginCancel(loginId: loginId)))
+            do {
+                try await write(.request(id: .number(correlator.next()), .accountLoginCancel(loginId: loginId)))
+            } catch {
+                log("codex login: cancel not written: \(CodexSession.code(of: error))")
+            }
         }
-        _ = await transport.stop(grace: .zero)
+        // After a success Codex still stores what it was given: its input is closed and it
+        // gets a moment to exit by itself.
+        _ = await transport.stop(grace: outcome == true ? Self.completedGrace : .zero)
         return outcome ?? false
     }
 

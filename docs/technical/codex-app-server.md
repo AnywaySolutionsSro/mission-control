@@ -29,6 +29,7 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexSession+Handshake.swift` | the handshake and the folder-trust check |
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Input.swift` | a message as input parts (`/init`, skills, mentions) and the thread's queue |
+| `CodexAttachments.swift` | `CodexAttachments`: the check of the files a message names, and `CodexFiles` |
 | `CodexCommands.swift` | `perform`, `searchFiles`, and the lists the session keeps current |
 | `CodexReplies.swift` | `CodexReplies`: app-server's answers to those commands, read as untrusted |
 | `CodexCatalog.swift` | `CodexCatalog`: the session's catalog from `model/list`, `collaborationMode/list` and `skills/list` |
@@ -138,9 +139,10 @@ Every inbound line is untrusted.
 `codex app-server generate-json-schema --experimental`. Codex runs with an empty `CODEX_HOME`
 inside the scratch dir. The script prints the definitions listed in `scripts/codex-subset.txt`.
 Diff the output of two Codex versions, then update the wire types and
-`CodexVersionGate.supported` together. Then check `CodexParity` against the new binary: the
-TUI's command names, their descriptions and the `/init` prompt are plain strings in it
-(`strings "$(command -v codex)"`), and spec §9.2 is updated with any difference.
+`CodexVersionGate.supported` together. Then check `CodexParity` and its `/init` prompt
+against the new version's command list, and update spec §9.2 with any difference. Do not
+read the installed binary for it: it lives under `~/.codex`. The check is a step of the
+live verification (Z1).
 
 ## Event mapper
 
@@ -305,7 +307,13 @@ its JSON-RPC id: the number, or `s:` and the string.
   100, with no cost. `CodexUsage.limits` reads the `primary` and `secondary` windows. It sets
   `rejected` when `rateLimitReachedType` is set or a window is at 100. A window an update
   leaves out keeps its last reading.
-- MCP servers are a level: the whole set (at most 128), emitted only when it changed.
+- MCP servers are a level: the whole set (at most 128), emitted only when it changed. A
+  server is kept only under a name that is shown exactly as it came
+  (`CodexEventMapper.isServerName`: not empty, at most 128 characters, one line, nothing
+  hidden). A name that cleaning would change is dropped, not cleaned: cleaned, it could
+  read as another server's.
+- `serversListed(_:partial:)` replaces the set. With `partial` (Codex has more pages) the
+  servers known before and not listed are kept.
 
 ### Text
 
@@ -526,10 +534,11 @@ data. Every string in it is Octopod's; nothing is read from the agent.
 | Member | What it holds |
 |---|---|
 | `commands` | the palette's rows, each an `AgentCommandInfo` with source `builtin` |
-| `elsewhere` | built-ins whose function Octopod has outside the palette: `diff` (Review), `mention` (the `@` picker), `copy`, `ps` (Background work), `pwd` |
+| `elsewhere` | built-ins whose function Octopod has without a row: `copy` (the conversation) and `pwd` (Session info) |
 | `hidden` | never shown: TUI drawing, keys and voice (`theme`, `statusline`, `title`, `keymap`, `vim`, `raw`, `realtime`, `voice`, `pet`), commands gone in 0.172 (`personality`, `undo`) and Codex's own debugging |
 | `names` | every name of the three tables; `overlaps` is empty |
-| `presenceCommands`, `needsPresence(_:)` | the commands a laptop must prove presence for |
+| `needsPresence(_:)` | whether a laptop must prove presence for a command |
+| `paletteOnly(_:)` | what `send` answers a typed built-in |
 | `initPrompt` | Codex's own `/init` text, copied from the 0.172.0 binary |
 
 A row's route is one of four:
@@ -538,27 +547,30 @@ A row's route is one of four:
   `usage`, `mcp`, `clean` and `stop` (`cleanBackground`), `goal`, `memories`, `hooks`,
   `export`.
 - `ui`: `model` and `fast` (the model menu), `approvals`, `permissions` and `plan` (the mode
-  chip), `resume`, `rename`, `skills` (the palette), `quit` and `exit`.
+  chip), `resume`, `rename`, `skills` (the palette), `quit` and `exit`, `diff` (`review`:
+  the Review sheet), `mention` (`mention`: the `@` picker) and `ps` (`background`: the
+  session's background work). The last three surfaces are cases this task added to
+  `AgentCommandInfo.Surface` (`Sources/MCProtocol/AgentCatalog.swift`).
 - `passthrough`: only `init`. The driver sends `initPrompt` for it. It is the one row
   marked `changesUserConfig`, because it writes the project's `AGENTS.md`.
 - `terminal(reason:)`: everything only the TUI can do or that writes Codex's own
   configuration or storage, such as `logout`, `feedback`, `apps`, `plugins`, `agent`,
   `side`, `experimental`, `settings`, `import`, `archive`, `delete`, `worktree`, `cd`.
 
-`needsPresence` is true for `rewindConversation`, `rewindFiles` (not a dry run),
-`addDirectory`, `reloadPlugins`, `reloadSkills`, `mcpReconnect`, `mcpToggle`, `mcpLogin` and
-`memoryMode`. The proof travels with `ClientMessage.runCommand`; the engine checks it before
-it calls `perform`. The driver does not check it.
+`needsPresence` is an exhaustive switch over `SessionCommand`: a new command does not
+compile until it is decided. It is true for `rewindConversation`, `rewindFiles` (not a dry
+run), `fork`, `addDirectory`, `reloadPlugins`, `reloadSkills`, `mcpReconnect`, `mcpToggle`,
+`mcpLogin`, `memoryMode` and `unknown`. The proof travels with `ClientMessage.runCommand`;
+the engine checks it before it calls `perform`. The driver does not check it.
 
-When the supported Codex version changes, compare the table with the binary again (see
-[Upgrading Codex](#upgrading-codex)): the names and descriptions of the TUI's commands and
-the `/init` prompt are plain strings in it.
+When the supported Codex version changes, the table is compared with the new version's
+command list again (see [Upgrading Codex](#upgrading-codex)).
 
 ### `CodexCatalog`
 
 `CodexCatalog.make(sessionId:models:modes:skills:mcp:folderTrusted:)` builds the
-`SessionCatalog` from app-server's three lists. A list of the wrong kind (`.null` for a read
-that failed) is an empty one.
+`SessionCatalog` from app-server's three lists. At the start, a list that could not be read
+(`.null`) is an empty one.
 
 - **Models:** visible ones whose id passes `LaunchRecord.isSafeOption`, each once, with
   their safe efforts (at most 16). The label is cleaned; an empty one is the id.
@@ -566,11 +578,13 @@ that failed) is an empty one.
   `collaborationMode/list` names it.
 - **Commands:** `CodexParity.commands`, then one row per enabled skill (source `skill`,
   route `passthrough`), at most 512 skills.
-- **Skills:** a skill is listed only when its name can be shown and sent exactly as it
-  came: one word, nothing hidden, at most 64 characters, not starting with `/` or `$`, and
-  not a name of `CodexParity.names`. So a skill never stands where a built-in is expected.
-  Its file is kept only as a clean absolute path without `.` or `..` parts.
-- **MCP servers:** as the mapper has them, cleaned again, each once, at most 128.
+- **Skills:** a skill is listed only when its name is a plain identifier, the rule the
+  Claude catalog uses: 1 to 128 bytes of `[A-Za-z0-9._:-]`, starting with a letter or a
+  digit. A name of `CodexParity.names` is not listed either, so a skill never stands where
+  a built-in is expected. Its file is kept only as a clean absolute path without `.` or
+  `..` parts. `CodexCatalog.skills` returns nil for an answer that holds no list.
+- **MCP servers:** as the mapper has them, each once, at most 128, without any whose name
+  is not shown as it came.
 
 The catalog only describes. No command runs because a row exists: a command runs when the
 host calls `perform` with its `SessionCommand`, and a skill is used when the user's message
@@ -582,31 +596,65 @@ again and publishes the catalog again, when it changed, on `skills/changed` and 
 
 ## Messages
 
-`CodexSession+Input.swift` turns an `AgentInput` into `UserInput` parts.
+`CodexSession+Input.swift` turns an `AgentInput` into `UserInput` parts. `send` first
+checks what needs no file and no waiting (`admit`), then takes its turn behind other
+messages, then checks the files and builds the parts.
 
 - A message whose text is exactly `/init` (spaces aside) is sent as `CodexParity.initPrompt`.
 - A message that begins with `/<name>`, where `<name>` is a skill Codex listed, is sent with
   `$<name>` in place of `/<name>` and with a `skill` part that carries the skill's file.
-  Only the first 65 characters after the slash are read for the name.
-- Any other text is sent as typed, also when it looks like a command.
-- An image mention is a `localImage`, a file mention a `mention`, both with a path under
-  the working directory. The path must be relative, without `.`, `..` or empty parts,
-  without `~` at the start and without hidden characters, or the message is refused
-  (`refused("mention path")`). The path is not resolved; the engine checks what a mention
-  points at. A file mention's name must be shown as it came (`refused("mention name")`).
+  Only the first 129 characters after the slash are read for the name.
+- A message that begins with `/<name>`, where `<name>` is in `CodexParity.names`, is
+  refused before anything is written, with `refused("Use the command palette for /<name>")`.
+  app-server reads no slash command, so the text would only reach the model; and a command
+  typed as text would go round the presence check. `/init` followed by anything is refused
+  the same way.
+- Any other text is sent as typed.
 - A skill mention is a `skill` part when Codex listed the skill with a usable file. The
   file is always the one Codex gave, never one the client sent. A skill is carried once.
 - An agent, an app, or a skill without a listed file rides in the text only. The first
   time that happens the session emits `notice(.warning("codex-mentions-sent-as-text"))`.
+
+### Files a message names
+
+An image mention is a `localImage` and a file mention a `mention`. Codex opens the path
+itself, so the path is checked first (`CodexAttachments.paths`):
+
+- The path must be relative, without `.`, `..` or empty parts, without `~` at the start
+  and without hidden characters (`refused("mention path")`, before any disk access). A file
+  mention's name must be shown as it came (`refused("mention name")`).
+- The file is opened under the folder's real path with `O_NOFOLLOW_ANY`: no symlink is
+  followed anywhere on the way. An image must be a regular file of at most 20 MiB
+  (`refused("image too large")`). A file mention must be a regular file or a folder.
+  Anything else is `refused("mention unreadable")`.
+- One mention that fails refuses the whole message.
+- The path sent is the one that was opened: the folder's real path and the relative path.
+- The check runs off the session's executor through `BoundedWork` and is given
+  `writeTimeout` of real time. A check that takes longer refuses the message. The session
+  holds the check as a `CodexFiles` value, so tests put their own in.
+
+**What is left.** The check and Codex's own open are two opens. A file that is replaced by
+a symlink between them is not caught here; then only Codex's sandbox bounds what it reads.
 
 ### The queue
 
 - A message with `queueForNextTurn` goes to `thread/queue/add` while a turn runs: the
   receipt is `queued` and `inputState(queued)` is emitted. With no turn running it starts
   a turn like any message.
+- A queue entry carries no policy. It is refused with
+  `refused("mode changed: send a message first")` while the mode's policy is not the one
+  Codex last got (see [Commands](#commands)).
+- The answer to `thread/queue/add` is noted when its line is read (`queueAnswered`), in
+  line order, like the answer to `turn/start`: `inputState(queued)` therefore never comes
+  after the `delivered` of the same message. An answer that names a message the session is
+  not queueing is counted (`queue-answer-unmatched`) and changes nothing.
 - The session keeps Codex's id of each entry it added, by the client's message id, for at
   most 256 entries; one more queued message is refused. The entry is forgotten when the
-  message is reported as delivered.
+  message is reported as delivered, and the turn that delivery belongs to is the user's
+  (`startedByAgent` false).
+- An entry that is never reported as delivered is forgotten when the turns that could have
+  taken it have ended: one more than the number of entries ahead of it, plus the turn it
+  would have started.
 - `cancelInput` deletes the entry with `thread/queue/delete` and emits
   `inputState(dropped)`. For a message that is not in the queue it throws
   `unsupported("cancel input")`: a steer is part of its turn at once and cannot be taken
@@ -621,7 +669,7 @@ before it reaches the wire, and every answer is read by `CodexReplies`.
 | Command | Request | Answer |
 |---|---|---|
 | `compact` | `thread/compact/start` | `done`; a text when instructions were given, which Codex does not take |
-| `newConversation` | `thread/start` with the policy of the mode and the folder's trust | `done`; `ready` names the new thread |
+| `newConversation` | `thread/backgroundTerminals/clean` for the old thread, then `thread/start` with the policy of the mode and the folder's trust | `done`; `ready` names the new thread |
 | `review` | `review/start`, inline on the thread | `done`; the review runs as a turn |
 | `rewindConversation` | `thread/revert {beforeTurnId}` | the text "The conversation was rewound. Files were not changed." |
 | `fork` | `thread/fork {lastTurnId}`, loaded read-only | `forked(conversationId:)` |
@@ -646,14 +694,31 @@ The engine does `export` itself.
 
 Rules that hold for all of them:
 
+- **An answer that cannot be read is refused.** When an answer lacks the list or object it
+  must hold, the reader returns nil and the command throws `refused("unreadable answer")`,
+  counted in the log as `unreadable-answer`. It is never shown as an empty result. This
+  holds for the servers, hooks, the goal, the queue, usage, the skills, file matches and
+  history pages. What the session knew before stays: its servers, terminals and skills
+  are not replaced by an answer it could not read.
 - **Between turns only.** `compact`, `newConversation`, `review`, `rewindConversation` and
   `fork` wait their place behind a message that is being sent, and throw
   `refused("turn running")` while a turn runs.
+- **The policy that runs.** The session remembers the policy of the last thread load or
+  `turn/start` (`appliedPolicy`: approval, sandbox, collaboration mode). `review/start` and
+  `thread/queue/add` carry none, so Codex runs them with that one. When the mode's policy
+  now differs, both are refused with `refused("mode changed: send a message first")`: a
+  message carries the new policy. Modes with the same policy (`rules`, `acceptEdits`) do
+  not differ.
 - **Whose turn.** The turn a review or a compaction starts is the user's
-  (`startedByAgent` false). A refused request starts none.
-- **A new conversation** is judged like the first thread (`threadLoaded`). A reply with
-  another sandbox than was asked for ends the session. A reply whose thread id cannot be
-  read leaves the session on its thread and throws `refused("unreadable thread")`.
+  (`startedByAgent` false). A refused request starts none. When `thread/compacted` arrives
+  for a compaction the user asked for, the session stops waiting for a turn of its own, so
+  a compaction that ran without one does not mark the next turn as the user's.
+- **A new conversation** first stops the old thread's background terminals, because
+  nothing lists or stops them once the session is on another thread; a failure there is
+  counted (`background-unclean`) and does not stop the command. The new thread is judged
+  like the first (`threadLoaded`). A reply with another sandbox than was asked for ends the
+  session. A reply whose thread id cannot be read leaves the session on its thread and
+  throws `refused("unreadable thread")`.
 - **A fork** must name a thread with a UUID that is not the session's own. It stays loaded
   read-only in this process and is never driven here.
 - **Rows and turns.** `fork` and `rewindConversation` take a row's id. The session knows
@@ -665,10 +730,16 @@ Rules that hold for all of them:
 - **A review target** is refused unless it is the uncommitted changes, a branch name with
   nothing hidden, no space and no leading `-`, a commit of 7 to 64 hex digits, or
   instructions of at most 16 KiB with some text.
-- **A server name** must be shown as it came, at most 128 characters.
+- **A server** for `mcpReconnect` and `mcpLogin` must be one Codex listed, under the name
+  it gave: a name that is not shown as it came is `refused("server name")`, one the
+  session does not know is `refused("unknown server")`.
+- **The servers are read one page.** When Codex names a next page, the servers known
+  before and not on the first are kept, and the log counts `mcp-more-pages`.
 - **A sign-in address** is handed on only when it is `https`, has a host, carries no user
   or password, has nothing hidden and is at most 2 048 bytes.
 - **A goal** is at most 4 KiB.
+- **Errors that are passed over are counted** in the log: `reread-failed`,
+  `status-unread`, `background-unclean`.
 
 ### What `CodexReplies` reads
 
@@ -676,10 +747,13 @@ Rules that hold for all of them:
   root is the working directory, its kind is `file` or `directory`, and its path is
   relative and stays under the folder.
 - **Tables** have at most 512 rows. A hook's matcher and command are shown with every
-  hidden character made visible; its source, trust and handler are shown only when they
-  are words Octopod knows, else `unknown`. A hook with an unknown event is left out.
+  hidden character made visible; its event, source, trust and handler are shown only when
+  they are words Octopod knows, else as `unknown`. A hook is never left out because its
+  event is new.
 - **Background terminals:** at most 64, by process id, each once; the summary is the
   command inside its shell wrapper, as one clean line.
+- **The goal:** `goal: null` is "No goal is set."; a `goal` that is missing or has no text
+  objective is unreadable.
 - **The plan type** is shown only when it passes `LaunchRecord.isSafeOption`.
 
 ### File search
@@ -698,8 +772,9 @@ The session reads a list again when Codex says it changed (`follow`):
 | the end of a turn that ran a command, or of any turn while terminals are known to run | `thread/backgroundTerminals/list` | `background`, when it changed |
 
 One read of a kind runs at a time. A trigger that arrives meanwhile is remembered and runs
-one more read after it, however many arrived. Nothing is read once the session ended or
-`stop()` began.
+one more read after it, however many arrived. A read that fails or cannot be read leaves
+what was known as it was and is counted (`reread-failed`). Nothing is read once the session
+ended or `stop()` began.
 
 ## History
 
@@ -707,13 +782,16 @@ one more read after it, however many arrived. Nothing is read once the session e
 `nextCursor` is null. Each turn goes through `CodexEventMapper.history`, so the rows have
 the ids the live stream uses.
 
-- The reading stops after 64 pages, and the log says so. It keeps the newest 4 096 rows.
+- The whole read has one deadline: `requestTimeout` on the injected clock and in real
+  time. Each page gets what is left of it. Past it the call throws `timedOut("history")`.
+- The reading stops after 64 pages. It then returns the rows so far, the log says so, and
+  the session emits `notice(.warning("codex-history-cut"))`. It keeps the newest 4 096 rows.
+- A page without a list of turns throws `refused("unreadable answer")`.
 - A cursor must be a string of 1 to 1 024 bytes that was not used before; anything else
   ends the reading.
 - The turn that runs now is left out. Its rows are streamed; read as history they would be
   closed and what the turn says next would be dropped.
 - The session learns the turn of every row, for a fork or a rewind at that row.
-- A page that is refused or times out fails the call.
 
 ## Sign-in
 
@@ -726,11 +804,15 @@ open and a `completed` function.
   the reply is not a `chatgpt` login with a login id, or when its address does not pass
   `CodexReplies.url`.
 - `completed` is true only when `account/login/completed` names this login id with
-  `success: true`. Another login's end is ignored.
+  `success: true`. Another login's end is ignored. An end that is read before the reply
+  to `account/login/start` was handled is kept until the id is known (at most 8).
 - The wait ends after `loginTimeout` (10 minutes by default) on the injected clock and in
-  real time. A sign-in that did not end by then is cancelled with `account/login/cancel`.
+  real time. The end is looked for every 20 ms at first, then ever more rarely, up to
+  every 500 ms. A sign-in that did not end in time is cancelled with
+  `account/login/cancel`; a cancel that cannot be written is logged.
 - The process is stopped when the sign-in ends, fails or times out, whether or not anybody
-  calls `completed`.
+  calls `completed`. After a success it gets a grace of 2 s to store the sign-in and exit
+  by itself; otherwise none.
 - Each request has a deadline of `requestTimeout` on the clock and in real time, and each
   write is bounded by it in real time.
 - Nothing of the account is read or kept.
@@ -758,8 +840,11 @@ continue from there, and `api-key` and `wrong-version` are starts that fail. Onl
 runs `codex` or reads `~/.codex`.
 
 The suites for commands, catalog, history and sign-in are `CodexCommandsTests`,
-`CodexSessionInputTests`, `CodexRepliesTests`, `CodexCatalogTests`, `CodexHistoryTests` and
-`CodexLoginTests`. Their fixtures continue from a start: `review`, `compact`, `fork`,
+`CodexSessionInputTests`, `CodexRepliesTests`, `CodexCatalogTests`, `CodexHistoryTests`,
+`CodexLoginTests` and `CodexAttachmentsTests`. The last one checks real files in a folder
+it makes under the temporary directory and removes. The scripted folder of the other
+suites does not exist on disk, so their harness names mentions without the disk check
+(`CodexHarness.namedOnly`). Their fixtures continue from a start: `review`, `compact`, `fork`,
 `revert`, `mcp`, `mcp-login`, `file-search`, `queue`, `background`, `history` and
 `catalog`. `login` is a whole script of its own. All are written by hand from the 0.172
 schema.

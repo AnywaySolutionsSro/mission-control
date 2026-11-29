@@ -16,6 +16,10 @@ import Testing
         ["thread": ["id": .string(id), "cliVersion": "0.172.0"], "model": "gpt-6.2-astra", "sandbox": ["type": .string(sandbox)]]
     }
 
+    /// The old thread's terminals being stopped, before a new conversation.
+    static let cleaned = [S.expect("thread/backgroundTerminals/clean"), S.reply([:])]
+    static let zooListed = [S.expect("mcpServerStatus/list"), S.reply(["data": [["name": "zoo", "runtimeStatus": "authenticationRequired"]]])]
+
     // MARK: Review and compaction
 
     @Test func reviewStartsWithTheChosenTarget() async throws {
@@ -44,7 +48,7 @@ import Testing
         for target in refused {
             await #expect(throws: AgentFailure.refused("review target"), "\(target)") { _ = try await harness.session.perform(.review(target)) }
         }
-        #expect(harness.methods.count == 9)
+        #expect(harness.wroteOnlyTheStart)
         for target: ReviewTarget in [.uncommitted, .baseBranch("feature/π-🙂"), .commit("ABCDEF0123"), .custom("look at the tests")] {
             #expect(CodexSession.isReviewable(target))
         }
@@ -78,6 +82,35 @@ import Testing
         #expect(!harness.transport.inner.writtenRaw.contains { String(decoding: $0, as: UTF8.self).contains("keep the API") })
     }
 
+    /// A compaction that runs without a turn of its own must not make the next turn, which
+    /// the agent starts, look like the user's.
+    @Test func aCompactionWithoutATurnLeavesTheNextTurnTheAgents() async throws {
+        let compacted = S.note("thread/compacted", ["threadId": .string(H.thread)])
+        let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-9"]])
+        let harness = try await H.started([], then: [S.expect("thread/compact/start"), S.reply([:]), compacted, started, S.turnEnds("turn-9")])
+        _ = try await harness.session.perform(.compact(instructions: nil))
+        await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
+        #expect(harness.events.turnEnds == [TurnEnd(outcome: .completed, startedByAgent: true)])
+    }
+
+    /// `review/start` carries no policy: Codex would run it with the last turn's. After a
+    /// mode change that would be the old mode's, so the review waits for a message.
+    @Test func aReviewIsRefusedWhileTheModeChangeHasNotReachedCodex() async throws {
+        let harness = try await H.started([], then: S.turnStarts() + [S.turnEnds(), S.expect("review/start"), S.reply(["turn": ["id": "turn-r"]])])
+        try await harness.session.apply(.mode(.plan))
+        await #expect(throws: AgentFailure.refused("mode changed: send a message first")) { _ = try await harness.session.perform(.review(.uncommitted)) }
+        #expect(harness.wroteOnlyTheStart)
+        // A mode with the same policy changes nothing for Codex.
+        try await harness.session.apply(.mode(.rules))
+        try await harness.session.apply(.mode(.acceptEdits))
+        try await harness.session.apply(.mode(.bypass))
+        await #expect(throws: AgentFailure.refused("mode changed: send a message first")) { _ = try await harness.session.perform(.review(.uncommitted)) }
+        // A message carries the new policy; after it the review may start.
+        _ = try await harness.session.send(codexInput("go"))
+        await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
+        #expect(try await harness.session.perform(.review(.uncommitted)) == .done)
+    }
+
     @Test func whatChangesTheThreadWaitsForTheTurnToEnd() async throws {
         let harness = try await H.started([], then: S.turnStarts())
         _ = try await harness.session.send(codexInput("go"))
@@ -93,8 +126,11 @@ import Testing
     // MARK: A new conversation
 
     @Test func aNewConversationIsANewThreadInTheSameProcess() async throws {
-        let harness = try await H.started([], then: [S.expect("thread/start"), S.reply(Self.opened(Self.next))] + S.turnStarts())
+        let harness = try await H.started([], then: Self.cleaned + [S.expect("thread/start"), S.reply(Self.opened(Self.next))] + S.turnStarts())
         #expect(try await harness.session.perform(.newConversation) == .done)
+        // The old thread's terminals are stopped first: nothing could stop them afterwards.
+        #expect(harness.methods.suffix(2) == ["thread/backgroundTerminals/clean", "thread/start"])
+        #expect(harness.written.dropLast().last?["params"] == ["threadId": .string(H.thread)])
         // The same policy as at the start: Codex keeps none across a load.
         #expect(harness.written.last?["params"] == [
             "cwd": .string(H.cwd), "sandbox": "workspace-write", "approvalPolicy": "on-request", "model": "gpt-6.2-astra",
@@ -107,8 +143,28 @@ import Testing
         #expect(harness.written.last?["params"]?["threadId"] == .string(Self.next))
     }
 
+    /// The old thread's terminals could not be stopped: the new conversation starts all the
+    /// same, and the log counts it.
+    @Test func aCleanThatFailsDoesNotStopTheNewConversation() async throws {
+        let harness = try await H.started([], then: [
+            S.expect("thread/backgroundTerminals/clean"), S.error(-32_603, "secret"), S.expect("thread/start"), S.reply(Self.opened(Self.next)),
+        ])
+        #expect(try await harness.session.perform(.newConversation) == .done)
+        _ = await harness.session.stop()
+        #expect(harness.log.lines.last?.contains("background-unclean=1") == true)
+    }
+
+    /// A compaction Codex did by itself during the user's turn changes nothing about whose turn it is.
+    @Test func aCompactionNobodyAskedForLeavesTheTurnTheUsers() async throws {
+        let compacted = S.note("thread/compacted", ["threadId": .string(H.thread), "turnId": "turn-1"])
+        let harness = try await H.started([], then: S.turnStarts() + [compacted, S.turnEnds()])
+        _ = try await harness.session.send(codexInput("go"))
+        await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
+        #expect(harness.events.turnEnds == [TurnEnd(outcome: .completed, startedByAgent: false)])
+    }
+
     @Test func aNewThreadWithAnotherSandboxThanAskedEndsTheSession() async throws {
-        let harness = try await H.started([], then: [S.expect("thread/start"), S.reply(Self.opened(Self.next, sandbox: "dangerFullAccess"))])
+        let harness = try await H.started([], then: Self.cleaned + [S.expect("thread/start"), S.reply(Self.opened(Self.next, sandbox: "dangerFullAccess"))])
         await #expect(throws: AgentFailure.handshakeFailed("unexpected sandbox")) { _ = try await harness.session.perform(.newConversation) }
         await harness.events.waitForEnd()
         await #expect(throws: AgentFailure.handshakeFailed("unexpected sandbox")) { _ = try await harness.session.send(codexInput("go")) }
@@ -116,7 +172,7 @@ import Testing
     }
 
     @Test func aNewThreadThatCannotBeReadIsNotTheSessions() async throws {
-        let harness = try await H.started([], then: [S.expect("thread/start"), S.reply(Self.opened("thr-2"))] + S.turnStarts())
+        let harness = try await H.started([], then: Self.cleaned + [S.expect("thread/start"), S.reply(Self.opened("thr-2"))] + S.turnStarts())
         await #expect(throws: AgentFailure.refused("unreadable thread")) { _ = try await harness.session.perform(.newConversation) }
         _ = try await harness.session.send(codexInput("still here"))
         #expect(harness.written.last?["params"]?["threadId"] == .string(H.thread))
@@ -178,7 +234,7 @@ import Testing
             await #expect(throws: AgentFailure.refused("id"), "\(id)") { _ = try await harness.session.perform(.stopTask(id: id)) }
             await #expect(throws: AgentFailure.refused("id"), "\(id)") { _ = try await harness.session.perform(.queueDelete(id: id)) }
         }
-        #expect(harness.methods.count == 9)
+        #expect(harness.wroteOnlyTheStart)
     }
 
     @Test func rewindingFilesIsNotACodexFunction() async throws {
@@ -197,7 +253,7 @@ import Testing
         for command in none {
             await #expect(throws: AgentFailure.unsupported(command.name.rawValue)) { _ = try await harness.session.perform(command) }
         }
-        #expect(harness.methods.count == 9)
+        #expect(harness.wroteOnlyTheStart)
         // Every command is either answered or named as unsupported: none is forgotten.
         #expect(Set(none.map(\.name)).isSubset(of: Set(SessionCommand.Name.allCases + [.unknown])))
     }
@@ -217,36 +273,74 @@ import Testing
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
-    @Test func aServerListThatCannotBeReadIsAnEmptyOne() async throws {
-        let harness = try await H.started([], then: [S.expect("mcpServerStatus/list"), S.reply(["data": "text"])])
-        #expect(try await harness.session.perform(.mcpList) == .mcp([]))
+    /// An answer without a list is not "no servers": the command fails and what was known stays.
+    @Test func aServerListThatCannotBeReadIsRefusedAndTheKnownServersStay() async throws {
+        let harness = try await H.started([], then: Self.zooListed + [
+            S.expect("mcpServerStatus/list"), S.reply(["data": "text"]), S.expect("mcpServerStatus/list"), S.reply([:]),
+            S.expect("mcpServer/oauth/login"), S.reply(["authorizationUrl": "https://auth.example/x"]),
+        ])
+        let zoo = McpServerInfo(name: "zoo", state: .needsAuth, toolCount: nil)
+        #expect(try await harness.session.perform(.mcpList) == .mcp([zoo]))
+        for _ in 0..<2 {
+            await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.mcpList) }
+        }
+        // `zoo` is still a server of the session.
+        #expect(try await harness.session.perform(.mcpLogin(server: "zoo")) == .openURL("https://auth.example/x"))
+        _ = await harness.session.stop()
+        #expect(harness.events.all.filter { if case .mcp = $0 { true } else { false } } == [.mcp([zoo])])
+        #expect(harness.log.lines.last?.contains("unreadable-answer=2") == true)
+    }
+
+    /// Only the first page is read. When Codex names a next one, the servers known before
+    /// and not on this page are kept, and the log counts it.
+    @Test func aFirstPageOfServersDoesNotDropTheOthers() async throws {
+        let harness = try await H.started([], then: Self.zooListed + [
+            S.expect("mcpServerStatus/list"), S.reply(["data": [["name": "node_repl", "runtimeStatus": "connected", "tools": [:]]], "nextCursor": "page-2"]),
+            S.expect("mcpServerStatus/list"), S.reply(["data": [["name": "node_repl", "runtimeStatus": "connected", "tools": [:]]], "nextCursor": .null]),
+        ])
+        let zoo = McpServerInfo(name: "zoo", state: .needsAuth, toolCount: nil)
+        let repl = McpServerInfo(name: "node_repl", state: .connected, toolCount: 0)
+        _ = try await harness.session.perform(.mcpList)
+        #expect(try await harness.session.perform(.mcpList) == .mcp([repl, zoo]))
+        // A whole list replaces the set.
+        #expect(try await harness.session.perform(.mcpList) == .mcp([repl]))
+        _ = await harness.session.stop()
+        #expect(harness.log.lines.last?.contains("mcp-more-pages=1") == true)
     }
 
     @Test func mcpLoginHandsBackAUrl() async throws {
         let harness = try await H.started(["codex/mcp-login"])
+        _ = try await harness.session.perform(.mcpList)
         #expect(
             try await harness.session.perform(.mcpLogin(server: "zoo"))
                 == .openURL("https://auth.example/authorize?client_id=octopod&state=abc"))
         // When Codex says the sign-in completed, the servers are read again.
-        #expect(await codexEventually { harness.methods.last == "mcpServerStatus/list" })
+        #expect(await codexEventually { harness.methods.last == "mcpServerStatus/list" && harness.methods.count == H.trustedStartLines + 3 })
         #expect(await harness.events.wait { $0.contains(.mcp([McpServerInfo(name: "zoo", state: .connected, toolCount: 2)])) })
     }
 
     @Test func aSignInAddressThatIsNotPlainHttpsIsNotHandedOn() async throws {
         let bad = ["http://auth.example/x", "javascript:alert(1)", "file:///etc/passwd", "https://user:pw@auth.example/", "https:///nohost", ""]
         for url in bad {
-            let harness = try await H.started([], then: [S.expect("mcpServer/oauth/login"), S.reply(["authorizationUrl": .string(url)])])
+            let harness = try await H.started([], then: Self.zooListed + [S.expect("mcpServer/oauth/login"), S.reply(["authorizationUrl": .string(url)])])
+            _ = try await harness.session.perform(.mcpList)
             await #expect(throws: AgentFailure.refused("login url"), "\(url)") { _ = try await harness.session.perform(.mcpLogin(server: "zoo")) }
         }
     }
 
-    @Test func aServerNameIsCheckedBeforeItIsSent() async throws {
-        let harness = try await H.started()
-        for name in ["", "rtl\u{202E}", "esc\u{1B}[0m", String(repeating: "s", count: 200)] {
+    /// A server is named to Codex only when Codex listed it, under the name it gave.
+    @Test func onlyAListedServerIsReloadedOrSignedInTo() async throws {
+        let harness = try await H.started([], then: Self.zooListed)
+        _ = try await harness.session.perform(.mcpList)
+        for name in ["", "rtl\u{202E}", "esc\u{1B}[0m", "two\nlines", String(repeating: "s", count: 200)] {
             await #expect(throws: AgentFailure.refused("server name")) { _ = try await harness.session.perform(.mcpLogin(server: name)) }
             await #expect(throws: AgentFailure.refused("server name")) { _ = try await harness.session.perform(.mcpReconnect(server: name)) }
         }
-        #expect(harness.methods.count == 9)
+        for name in ["other", "Zoo", "zoo ", "-zoo", "../zoo"] {
+            await #expect(throws: AgentFailure.refused("unknown server"), "\(name)") { _ = try await harness.session.perform(.mcpLogin(server: name)) }
+            await #expect(throws: AgentFailure.refused("unknown server"), "\(name)") { _ = try await harness.session.perform(.mcpReconnect(server: name)) }
+        }
+        #expect(harness.methods.count == H.trustedStartLines + 1)
     }
 
     // MARK: Usage, status, hooks, instructions
@@ -264,6 +358,36 @@ import Testing
         let limits = harness.events.all.compactMap { if case .limits(let limits) = $0 { limits } else { nil } }
         #expect(limits.last?.rejected == true)
         #expect(limits.last?.windows.map(\.usedPercent) == [41, 100])
+    }
+
+    /// An answer without a snapshot is not "no limits": the command fails, and nothing is told.
+    @Test func usageThatCannotBeReadIsRefusedAndTheLimitsStay() async throws {
+        let answers: [JSONValue] = [[:], ["rateLimits": .null], ["rateLimits": "text"], ["rateLimits": [1, 2]]]
+        let more = answers.flatMap { [S.expect("account/rateLimits/read"), S.reply($0)] }
+        let harness = try await H.started([], then: more + [S.expect("account/rateLimits/read"), S.reply(["rateLimits": [:]])])
+        for _ in answers {
+            await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.usage) }
+        }
+        // A snapshot that names no window keeps the windows of the last one, as an update does.
+        #expect(try await harness.session.perform(.usage) == .table(title: "Usage", rows: [
+            ["5-hour limit", "12% used, resets 2027-01-15T09:00:00Z"], ["7-day limit", "40% used, resets 2027-01-22T06:40:00Z"],
+        ]))
+        _ = await harness.session.stop()
+        await harness.events.waitForEnd()
+        // The limits of the start, and those of the one answer that could be read.
+        #expect(harness.events.all.filter { if case .limits = $0 { true } else { false } }.count == 2)
+    }
+
+    /// In a session that never had limits, a snapshot that names nothing says nothing.
+    @Test func usageWithoutAnyWindowIsUnreadable() async throws {
+        let (session, transport, _, _) = try await CodexHandTransport.started()
+        transport.onWrite { [transport] line in
+            if line["method"] == "account/rateLimits/read" { transport.feed(["id": line["id"] ?? .null, "result": ["rateLimits": [:]]]) }
+            return nil
+        }
+        transport.silence()
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await session.perform(.usage) }
+        _ = await session.stop()
     }
 
     @Test func statusShowsWhatTheSessionRunsWith() async throws {
@@ -292,13 +416,16 @@ import Testing
             ["eventName": "sessionStart", "handlerType": "prompt", "source": "somewhere-new", "trustStatus": 7],
             ["eventName": "madeUp", "handlerType": "command", "command": "x"], ["handlerType": "command"], "text",
         ], "warnings": [], "errors": []], "text"]]
-        let harness = try await H.started([], then: [S.expect("hooks/list"), S.reply(hooks)])
+        let harness = try await H.started([], then: [S.expect("hooks/list"), S.reply(hooks), S.expect("hooks/list"), S.reply(["hooks": []])])
         #expect(try await harness.session.perform(.hooks) == .table(title: "Hooks", rows: [
             ["preToolUse", "Bash\\u{202E}", "command: /bin/echo ␛[31mhi", "user", "trusted", "on"],
             ["stop", "", "mcpTool: zoo feed", "project", "untrusted", "off"],
             ["sessionStart", "", "prompt", "unknown", "unknown", "on"],
+            // A hook that runs is never left out because Octopod does not know its event.
+            ["unknown", "", "command: x", "unknown", "unknown", "on"], ["unknown", "", "command", "unknown", "unknown", "on"],
         ]))
         #expect(harness.written.last?["params"] == ["cwds": [.string(H.cwd)]])
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.hooks) }
     }
 
     @Test func theInstructionFilesAreThoseCodexLoaded() async throws {
@@ -309,7 +436,7 @@ import Testing
         let harness = H.make([], then: steps, folderTrusted: false)
         try await harness.session.start()
         #expect(try await harness.session.perform(.memoryFiles) == .table(title: "Instruction files", rows: [["/tmp/octopod-scripted/AGENTS.md"]]))
-        #expect(harness.methods.count == 8)
+        #expect(harness.methods.count == H.untrustedStartLines)
     }
 
     // MARK: Goal and memory
@@ -320,6 +447,7 @@ import Testing
             S.expect("thread/goal/get"), S.reply(goal), S.expect("thread/goal/get"), S.reply(["goal": .null]),
             S.expect("thread/goal/get"), S.reply(["goal": ["objective": "x", "status": "brand-new"]]),
             S.expect("thread/goal/set"), S.reply(goal), S.expect("thread/goal/clear"), S.reply(["cleared": true]),
+            S.expect("thread/goal/get"), S.reply([:]),
         ])
         #expect(try await harness.session.perform(.goal(nil)) == .text("ship it\n(active)"))
         #expect(try await harness.session.perform(.goal(nil)) == .text("No goal is set."))
@@ -331,6 +459,7 @@ import Testing
         let big = String(repeating: "g", count: CodexReplies.maxGoalBytes + 1)
         await #expect(throws: AgentFailure.refused("goal size")) { _ = try await harness.session.perform(.goal(big)) }
         #expect(harness.methods.last == "thread/goal/clear")
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.goal(nil)) }
     }
 
     @Test func memoryIsSwitchedForTheThread() async throws {
@@ -378,6 +507,26 @@ import Testing
         await #expect(throws: AgentFailure.refused("not running")) { _ = try await harness.session.perform(.stopTask(id: "proc-9")) }
         // A list that could not be read changes nothing that was told.
         #expect(!harness.events.all.contains { if case .background = $0 { true } else { false } })
+    }
+
+    /// The terminals that were told stay told when the list comes back unreadable.
+    @Test func anUnreadableListOfTerminalsKeepsTheOldOne() async throws {
+        let one: JSONValue = ["data": [["processId": "proc-1", "command": "sleep 60"]]]
+        let harness = try await H.started([], then: [
+            S.expect("thread/backgroundTerminals/clean"), S.reply([:]), S.expect("thread/backgroundTerminals/list"), S.reply(one),
+            S.expect("thread/backgroundTerminals/clean"), S.reply([:]), S.expect("thread/backgroundTerminals/list"), S.reply(["data": "text"]),
+        ] + Self.cleaned + [S.expect("thread/start"), S.reply(Self.opened(Self.next))])
+        _ = try await harness.session.perform(.cleanBackground)
+        // The clean itself was done: the command succeeds, and the stale list is counted.
+        #expect(try await harness.session.perform(.cleanBackground) == .done)
+        let listed = AgentEvent.background([BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "sleep 60")])
+        // A new conversation stops them and says none is left.
+        _ = try await harness.session.perform(.newConversation)
+        _ = await harness.session.stop()
+        await harness.events.waitForEnd()
+        #expect(harness.events.all.filter { if case .background = $0 { true } else { false } } == [listed, .background([])])
+        #expect(harness.log.lines.last?.contains("reread-failed=1") == true)
+        #expect(harness.log.lines.last?.contains("unreadable-answer=1") == true)
     }
 
     /// A command may leave a terminal running: after such a turn the list is read, and again

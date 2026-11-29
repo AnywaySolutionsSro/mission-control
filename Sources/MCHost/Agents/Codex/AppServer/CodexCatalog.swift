@@ -15,6 +15,8 @@ enum CodexCatalog {
     static let maxSkillFolders = 16
     static let maxEfforts = 16
     static let maxSkills = WireField.maxListCount
+    static let maxNameBytes = 128
+    private static let namePunctuation: Set = [UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: ":"), UInt8(ascii: "-")]
 
     /// One enabled skill of `skills/list`.
     struct Skill: Sendable, Equatable {
@@ -30,12 +32,12 @@ enum CodexCatalog {
     /// - Modes: the writable modes and bypass only in a trusted folder; plan only when Codex
     ///   lists it.
     /// - Commands: `CodexParity.commands`, then the enabled skills.
-    /// - MCP servers: as given, cleaned again, each once.
+    /// - MCP servers: as given, each once, without those whose name is not shown as it came.
     static func make(
         sessionId: String, models: JSONValue, modes: JSONValue, skills: JSONValue, mcp: [McpServerInfo], folderTrusted: Bool
     ) -> SessionCatalog {
         SessionCatalog(
-            sessionId: sessionId, commands: commands(skills: self.skills(skills)), agents: [], models: self.models(models),
+            sessionId: sessionId, commands: commands(skills: self.skills(skills) ?? []), agents: [], models: self.models(models),
             modes: self.modes(modes, folderTrusted: folderTrusted), mcp: servers(mcp))
     }
 
@@ -72,12 +74,13 @@ enum CodexCatalog {
         return (folderTrusted ? [.rules, .acceptEdits] : [.rules]) + (offersPlan ? [.plan] : []) + (folderTrusted ? [.bypass] : [])
     }
 
-    /// The enabled skills, each name once, at most `maxSkills`. Left out: a skill switched
-    /// off, a name that is empty, too long, has a space or a hidden character, starts like a
-    /// command (`/`, `$`), or is the name of one of Codex's built-ins.
-    static func skills(_ listed: JSONValue) -> [Skill] {
+    /// The enabled skills, each name once, at most `maxSkills`. Nil when the answer holds
+    /// no list. Left out: a skill switched off, and a name that is not a plain identifier
+    /// (`isSkillName`) or is the name of one of Codex's built-ins.
+    static func skills(_ listed: JSONValue) -> [Skill]? {
+        guard let folders = WireField.array(listed, "data") else { return nil }
         var names: Set<String> = []
-        let entries = (WireField.array(listed, "data") ?? []).prefix(maxSkillFolders).flatMap { WireField.array($0, "skills") ?? [] }
+        let entries = folders.prefix(maxSkillFolders).flatMap { WireField.array($0, "skills") ?? [] }
         return entries.prefix(maxSkills).compactMap { skill -> Skill? in
             guard WireField.bool(skill, "enabled") != false, let name = WireField.string(skill, "name"), isSkillName(name),
                   names.insert(name).inserted
@@ -88,20 +91,26 @@ enum CodexCatalog {
         }
     }
 
+    /// Each server once. A server whose name would have to be changed to be shown (a hidden
+    /// character, too long, empty) is left out: a cleaned name could be another server's.
     static func servers(_ listed: [McpServerInfo]) -> [McpServerInfo] {
         var names: Set<String> = []
         return listed.prefix(CodexEventMapper.maxServers).compactMap { server -> McpServerInfo? in
-            let name = CodexShown.line(server.name, maxLength: CodexEventMapper.maxServerNameLength)
-            guard !name.isEmpty, names.insert(name).inserted else { return nil }
-            return McpServerInfo(name: name, state: server.state, toolCount: server.toolCount.map { max(0, $0) })
+            guard CodexEventMapper.isServerName(server.name), names.insert(server.name).inserted else { return nil }
+            return McpServerInfo(name: server.name, state: server.state, toolCount: server.toolCount.map { max(0, $0) })
         }
     }
 
-    /// A name shown and sent exactly as it came: one word with nothing hidden, which is not
-    /// a built-in's and cannot be read as a command prefix.
+    /// A name shown and sent exactly as it came: 1 to `maxNameBytes` bytes of
+    /// `[A-Za-z0-9._:-]`, starting with a letter or a digit, and not a built-in's name.
     static func isSkillName(_ name: String) -> Bool {
-        CodexShown.isClean(name, maxLength: CodexShown.nameLength) && !name.contains(where: \.isWhitespace)
-            && !name.hasPrefix("/") && !name.hasPrefix("$") && !CodexParity.names.contains(name)
+        guard (1...maxNameBytes).contains(name.utf8.count), let first = name.utf8.first, isAlphanumeric(first) else { return false }
+        return name.utf8.allSatisfy { isAlphanumeric($0) || namePunctuation.contains($0) } && !CodexParity.names.contains(name)
+    }
+
+    private static func isAlphanumeric(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+            || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
     }
 
     /// An absolute path with nothing hidden and no `.` or `..` part.

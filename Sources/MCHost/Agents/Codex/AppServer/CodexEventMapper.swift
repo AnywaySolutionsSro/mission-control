@@ -130,8 +130,10 @@ struct CodexEventMapper: Sendable {
         return [.limits(updated)]
     }
 
-    /// Every entry of `mcpServerStatus/list`, all pages: the whole set of servers.
-    mutating func serversListed(_ entries: [JSONValue]) -> [AgentEvent] {
+    /// The entries of `mcpServerStatus/list`: the whole set of servers. When they are only
+    /// part of it (`partial`: Codex has more pages), the servers known before and not
+    /// listed here are kept as they were.
+    mutating func serversListed(_ entries: [JSONValue], partial: Bool = false) -> [AgentEvent] {
         guard !hasEnded else { return [] }
         var names: Set<String> = []
         let known = servers.reduce(into: [String: McpServerInfo.State]()) { $0[$1.name] = $1.state }
@@ -143,7 +145,8 @@ struct CodexEventMapper: Sendable {
             else { return nil }
             return server
         }
-        return publish(listed)
+        let kept = partial ? servers.filter { !names.contains($0.name) } : []
+        return publish(Array((listed + kept).prefix(Self.maxServers)))
     }
 
     // MARK: Notifications
@@ -280,8 +283,15 @@ struct CodexEventMapper: Sendable {
         return [.mcp(updated)]
     }
 
+    /// The server's name when it can be shown exactly as it came, else empty: a name that
+    /// cleaning would change could then read as another server's.
     private static func serverName(_ value: JSONValue) -> String {
-        CodexShown.line(WireField.string(value, "name") ?? "", maxLength: maxServerNameLength)
+        WireField.string(value, "name").flatMap { isServerName($0) ? $0 : nil } ?? ""
+    }
+
+    /// Not empty, at most `maxServerNameLength`, one line, nothing hidden.
+    static func isServerName(_ name: String) -> Bool {
+        name.utf8.count <= 4 * maxServerNameLength && CodexShown.isClean(name, maxLength: maxServerNameLength)
     }
 
     private static func server(_ value: JSONValue, state: McpServerInfo.State, toolCount: Int?) -> McpServerInfo? {

@@ -243,6 +243,17 @@ struct CommandModelTests {
         #expect(model.isComposingSession)
     }
 
+    @Test func reviewOpensAndTheSurfacesWithoutASheetSayWhereTheyAre() {
+        let model = makeModel()
+        #expect(model.perform(.show(.review, argument: nil), sessionId: Self.id))
+        #expect(model.review?.sessionId == Self.id)
+        model.closeReview()
+        #expect(!model.perform(.show(.mention, argument: nil), sessionId: Self.id))
+        #expect(model.toast?.message == AppModel.mentionHint)
+        #expect(!model.perform(.show(.background, argument: nil), sessionId: Self.id))
+        #expect(model.toast?.message == AppModel.backgroundHint)
+    }
+
     @Test func surfacesActOnlyOnTheShownSession() {
         let model = makeModel()
         #expect(!model.perform(.show(.model, argument: nil), sessionId: "s-other"))

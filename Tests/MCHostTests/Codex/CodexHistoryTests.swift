@@ -83,6 +83,8 @@ import Testing
         #expect(try await harness.session.history().count == CodexHistory.maxPages)
         #expect(lists(harness).count == CodexHistory.maxPages)
         #expect(harness.log.lines.contains("codex session s1: history cut at 64 pages"))
+        // The user is told the conversation shown is not all of it.
+        #expect(await harness.events.wait { $0.contains(.notice(.warning("codex-history-cut"))) })
     }
 
     @Test func onlyTheNewestRowsAreKept() {
@@ -100,7 +102,8 @@ import Testing
         ]
         let harness = try await H.started([], then: [
             S.expect("thread/turns/list"), Self.page(turns), S.expect("thread/revert"), S.reply([:]),
-            S.expect("thread/turns/list"), S.reply(["data": "text"]), S.expect("thread/turns/list"), S.error(-32_603, "secret"),
+            S.expect("thread/turns/list"), S.reply(["data": "text"]), S.expect("thread/turns/list"), S.reply([:]),
+            S.expect("thread/turns/list"), S.error(-32_603, "secret"),
         ])
         let rows = try await harness.session.history()
         #expect(rows.map(\.id) == ["msg-1", "msg-2"])
@@ -108,7 +111,45 @@ import Testing
         // A turn whose id is not an id is not learned: the row's own id is all Codex is told.
         _ = try await harness.session.perform(.rewindConversation(itemId: "msg-1"))
         #expect(harness.written.last?["params"]?["beforeTurnId"] == "msg-1")
-        #expect(try await harness.session.history().isEmpty)
+        // A page without a list of turns is not an empty conversation.
+        for _ in 0..<2 {
+            await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.history() }
+        }
         await #expect(throws: AgentFailure.refused("rpc error -32603")) { _ = try await harness.session.history() }
+    }
+
+    /// The pages share one deadline: a process that answers each page just in time cannot
+    /// hold the read for 64 times the request timeout.
+    @Test func theWholeReadHasOneDeadline() async throws {
+        let clock = CodexClock()
+        let (session, transport, _, _) = try await CodexHandTransport.started(clock: clock)
+        transport.silence()
+        transport.onWrite { [transport] line in
+            guard line["method"] == "thread/turns/list" else { return nil }
+            // Each page takes most of the time one request may take.
+            clock.advance(by: 20)
+            transport.feed(["id": line["id"] ?? .null, "result": ["data": [], "nextCursor": .string("c\(clock.read().timeIntervalSince1970)")]])
+            return nil
+        }
+        await #expect(throws: AgentFailure.timedOut("history")) { _ = try await session.history() }
+        #expect(transport.written.filter { $0["method"] == "thread/turns/list" }.count == 2)
+        _ = await session.stop()
+    }
+
+    @Test func theProcessEndingEndsTheRead() async throws {
+        let harness = try await H.started([], then: [S.expect("thread/turns/list"), .exit(1, stderr: "")])
+        await #expect(throws: AgentFailure.notRunning) { _ = try await harness.session.history() }
+    }
+
+    @Test func aPageThatIsNeverAnsweredTimesTheReadOut() async throws {
+        let clock = CodexClock()
+        let (session, transport, _, _) = try await CodexHandTransport.started(clock: clock)
+        transport.silence()
+        transport.onWrite { line in
+            if line["method"] == "thread/turns/list" { clock.advance(by: 31) }
+            return nil
+        }
+        await #expect(throws: AgentFailure.timedOut("history")) { _ = try await session.history() }
+        _ = await session.stop()
     }
 }

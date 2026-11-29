@@ -16,6 +16,8 @@ public struct AgentCommandInfo: Codable, Sendable, Hashable, Identifiable {
 
     public enum Surface: String, Codable, Sendable {
         case model, effort, mode, resume, rename, help, plan, endSession
+        /// The Review sheet, the composer's `@` picker, and the session's background work.
+        case review, mention, background
         /// A surface from a newer host; the client has nothing to open for it.
         case unknown
 

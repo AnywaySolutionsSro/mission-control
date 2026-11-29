@@ -22,9 +22,11 @@ extension CodexSession {
     /// Messages are sent one at a time, in the order they were given.
     public func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         try requireRunning()
-        let parts = try self.parts(of: input)
+        try admit(input)
         try await enter()
         defer { leave() }
+        try requireRunning()
+        let parts = try await self.parts(of: input)
         try requireRunning()
         let clientId = input.clientId.uuidString.lowercased()
         if input.queueForNextTurn, currentTurnId != nil {
@@ -59,6 +61,7 @@ extension CodexSession {
             awaitingOwnTurn = false
             throw error
         }
+        appliedPolicy = AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: policy.collaboration)
     }
 
     /// `turn/interrupt` for the turn that runs. With no turn there is nothing to interrupt.

@@ -21,6 +21,9 @@ enum CodexParity {
         row("permissions", "Choose what Codex may do without asking", .ui(.mode)),
         row("plan", "Switch to plan mode", .ui(.mode)),
         row("review", "Review changes and find issues", .native(.review)),
+        row("diff", "Show the changes in Review", .ui(.review)),
+        row("mention", "Mention a file", .ui(.mention)),
+        row("ps", "List background terminals", .ui(.background)),
         row("compact", "Summarize the conversation to free context", .native(.compact)),
         row("new", "Start a new conversation in this session", .native(.newConversation)),
         row("clear", "Start a new conversation in this session", .native(.newConversation)),
@@ -69,10 +72,7 @@ enum CodexParity {
     ]
 
     /// Built-ins whose function Octopod has, but not as a palette row: the value names where.
-    static let elsewhere: [String: String] = [
-        "diff": "Review", "mention": "the @ picker in the composer", "copy": "the conversation", "ps": "Background work",
-        "pwd": "Session info",
-    ]
+    static let elsewhere: [String: String] = ["copy": "the conversation", "pwd": "Session info"]
 
     /// They change how the TUI draws, reads keys or speaks, are gone in the supported
     /// version, or are Codex's own debugging: never shown.
@@ -82,7 +82,10 @@ enum CodexParity {
     ]
 
     /// Every built-in name Octopod knows. A skill of one of these names is not listed: a
-    /// row of the agent's must never stand where a built-in is expected.
+    /// row of the agent's must never stand where a built-in is expected. A message that
+    /// begins with `/` and one of them is refused (`send`): app-server reads no slash
+    /// command, so the text would only reach the model, and the palette is the way to them.
+    /// `/init` alone is the exception.
     static let names: Set<String> = Set(commands.map(\.name)).union(elsewhere.keys).union(hidden)
 
     /// Names that are in more than one of the three tables, or twice in `commands`. Empty.
@@ -92,19 +95,29 @@ enum CodexParity {
         return Set(all.filter { !seen.insert($0).inserted })
     }()
 
-    /// Commands that change what the agent may do, what it holds or what it loads: the
-    /// conversation rewound, folders, plugins, skills and MCP servers reloaded or signed in
-    /// to, memory switched. From a laptop they need a presence proof, which
-    /// `ClientMessage.runCommand` carries; the engine checks it before `perform`.
-    static let presenceCommands: Set<SessionCommand.Name> = [
-        .rewindFiles, .rewindConversation, .addDirectory, .reloadPlugins, .reloadSkills, .mcpReconnect, .mcpToggle, .mcpLogin,
-        .memoryMode,
-    ]
-
-    /// True when `command` needs a presence proof from a laptop. A dry run changes nothing.
+    /// True when `command` needs a presence proof from a laptop: it changes what the agent
+    /// may do, what it holds or what it loads, or it starts something outside this
+    /// conversation (a fork). `ClientMessage.runCommand` carries the proof; the engine checks
+    /// it before `perform`. Every command is named here: a new one does not compile until it
+    /// is decided.
     static func needsPresence(_ command: SessionCommand) -> Bool {
-        if case .rewindFiles(_, dryRun: true) = command { return false }
-        return presenceCommands.contains(command.name)
+        switch command {
+        // A dry run changes nothing.
+        case .rewindFiles(_, let dryRun): !dryRun
+        case .rewindConversation, .fork, .mcpReconnect, .mcpToggle, .mcpLogin, .reloadPlugins, .reloadSkills, .addDirectory,
+             .memoryMode:
+            true
+        case .compact, .newConversation, .review, .mcpList, .context, .usage, .status, .permissionRules, .hooks, .memoryFiles,
+             .stopTask, .taskOutput, .export, .goal, .queueList, .queueDelete, .cleanBackground:
+            false
+        // Never run; if it ever were, not without the user.
+        case .unknown: true
+        }
+    }
+
+    /// What `send` answers a message that begins with a built-in's name.
+    static func paletteOnly(_ name: String) -> String {
+        "Use the command palette for /\(name)"
     }
 
     private static func row(

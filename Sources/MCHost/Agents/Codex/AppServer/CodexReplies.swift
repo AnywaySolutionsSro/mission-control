@@ -3,10 +3,11 @@ import MCProtocol
 
 /// Reads app-server's answers to Octopod's command requests into what a client is shown.
 ///
-/// Every answer is untrusted. Each reader is tolerant and bounded: a member of the wrong
+/// Every answer is untrusted. Each reader is tolerant and bounded: an entry of the wrong
 /// kind is skipped, lists are capped, text is cleaned (`CodexShown`) and cut, and a value
 /// that names something (a path, a URL, an id) is used only when it can be used exactly as
-/// it came. What cannot be read is left out; nothing here fails or traps.
+/// it came. An answer without the list or object it must hold is not an empty one: its
+/// reader returns nil, and the command refuses (`CodexSession.readable`). Nothing here traps.
 ///
 /// The shapes are those of the 0.172.0 schema. No recording of a live answer backs them: a
 /// member Codex names differently reads as absent.
@@ -26,9 +27,11 @@ enum CodexReplies {
     /// `fuzzyFileSearch`: paths under `cwd`, best match first, each once. Left out: a match
     /// under another root, one that is neither a file nor a directory, an absolute path, one
     /// with an empty, `.` or `..` part, one with a hidden character, and one that is too long.
-    static func files(_ reply: JSONValue, cwd: String) -> [FileMatch] {
+    /// Nil when the answer holds no list.
+    static func files(_ reply: JSONValue, cwd: String) -> [FileMatch]? {
+        guard let listed = WireField.array(reply, "files") else { return nil }
         var seen: Set<String> = []
-        let matches = (WireField.array(reply, "files") ?? []).compactMap { match -> FileMatch? in
+        let matches = listed.compactMap { match -> FileMatch? in
             guard WireField.string(match, "root") == cwd, let path = WireField.string(match, "path"), isRelativePath(path),
                   let kind = WireField.string(match, "match_type"), kind == directoryMatch || kind == fileMatch,
                   seen.insert(path).inserted
@@ -80,13 +83,13 @@ enum CodexReplies {
     // MARK: Tables
 
     /// The rate-limit windows as rows: which limit, how much of it is used, when it resets.
-    static func usage(_ limits: AgentLimits?) -> CommandOutput {
+    static func usage(_ limits: AgentLimits) -> CommandOutput {
         let stamp = ISO8601DateFormatter()
-        var rows = (limits?.windows ?? []).map { window -> [String] in
+        var rows = limits.windows.map { window -> [String] in
             let used = "\(Int(window.usedPercent.rounded()))% used"
             return [label(minutes: window.windowMinutes), window.resetsAt.map { "\(used), resets \(stamp.string(from: $0))" } ?? used]
         }
-        if limits?.rejected == true { rows.append(["Status", "A limit is used up"]) }
+        if limits.rejected { rows.append(["Status", "A limit is used up"]) }
         return table("Usage", rows)
     }
 
@@ -107,11 +110,14 @@ enum CodexReplies {
 
     /// `hooks/list`: event, matcher, what runs, where it is configured, whether Codex trusts
     /// it and whether it is on. The matcher and the command are shown with every hidden
-    /// character made visible. An event Octopod does not know is left out.
-    static func hooks(_ reply: JSONValue) -> CommandOutput {
-        let listed = (WireField.array(reply, "data") ?? []).flatMap { WireField.array($0, "hooks") ?? [] }
+    /// character made visible. An event, source, trust or handler Octopod does not know is
+    /// shown as "unknown": a hook that runs is never left out. Nil when the answer holds no list.
+    static func hooks(_ reply: JSONValue) -> CommandOutput? {
+        guard let folders = WireField.array(reply, "data") else { return nil }
+        let listed = folders.flatMap { WireField.array($0, "hooks") ?? [] }
         let rows = listed.prefix(maxRows).compactMap { hook -> [String]? in
-            guard let event = WireField.string(hook, "eventName"), CodexEventMapper.hookEvents.contains(event) else { return nil }
+            guard case .object = hook else { return nil }
+            let event = word(hook, "eventName", among: CodexEventMapper.hookEvents)
             let handler = word(hook, "handlerType", among: hookHandlers)
             let runs = WireField.string(hook, "command") ?? [WireField.string(hook, "server"), WireField.string(hook, "tool")]
                 .compactMap { $0 }.joined(separator: " ")
@@ -124,9 +130,11 @@ enum CodexReplies {
         return table("Hooks", rows)
     }
 
-    /// `thread/queue/list`: the entry's id and the first line of its text.
-    static func queue(_ reply: JSONValue) -> CommandOutput {
-        let rows = (WireField.array(reply, "data") ?? []).compactMap { entry -> [String]? in
+    /// `thread/queue/list`: the entry's id and the first line of its text. Nil when the
+    /// answer holds no list.
+    static func queue(_ reply: JSONValue) -> CommandOutput? {
+        guard let listed = WireField.array(reply, "data") else { return nil }
+        let rows = listed.compactMap { entry -> [String]? in
             guard let id = WireField.id(entry, "id"), CodexEventMapper.isItemId(id) else { return nil }
             let text = (WireField.array(entry, "input") ?? []).lazy.compactMap { WireField.string($0, "text") }.first ?? ""
             return [id, CodexShown.line(text)]
@@ -140,10 +148,11 @@ enum CodexReplies {
     }
 
     /// `thread/backgroundTerminals/list`: the terminals still running, by process id, each
-    /// once, at most `BackgroundTaskInfo.maxTasks`.
-    static func background(_ reply: JSONValue) -> [BackgroundTaskInfo] {
+    /// once, at most `BackgroundTaskInfo.maxTasks`. Nil when the answer holds no list.
+    static func background(_ reply: JSONValue) -> [BackgroundTaskInfo]? {
+        guard let listed = WireField.array(reply, "data") else { return nil }
         var seen: Set<String> = []
-        let tasks = (WireField.array(reply, "data") ?? []).compactMap { terminal -> BackgroundTaskInfo? in
+        let tasks = listed.compactMap { terminal -> BackgroundTaskInfo? in
             guard let id = WireField.id(terminal, "processId"), CodexEventMapper.isItemId(id), seen.insert(id).inserted else { return nil }
             let command = CodexShown.line(CodexShown.command(CodexShown.head(WireField.string(terminal, "command") ?? "", maxBytes: CodexShown.detailBytes)))
             return BackgroundTaskInfo(id: id, kind: .shell, summary: command)
@@ -154,10 +163,14 @@ enum CodexReplies {
     static let goalStates: Set = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]
     static let noGoal = "No goal is set."
 
-    /// `thread/goal/get`: the objective and its state, or that there is none.
-    static func goal(_ reply: JSONValue) -> CommandOutput {
-        let goal = reply["goal"]
-        let objective = CodexShown.block(WireField.string(goal, "objective") ?? "", maxBytes: maxGoalBytes)
+    /// `thread/goal/get`: the objective and its state, or that there is none (`goal: null`).
+    /// Nil when the answer has no `goal` member, or one that is neither null nor an object
+    /// with a text objective.
+    static func goal(_ reply: JSONValue) -> CommandOutput? {
+        guard let goal = reply["goal"] else { return nil }
+        if goal == .null { return .text(noGoal) }
+        guard let text = WireField.string(goal, "objective") else { return nil }
+        let objective = CodexShown.block(text, maxBytes: maxGoalBytes)
         guard CodexShown.nonBlank(objective) != nil else { return .text(noGoal) }
         return .text("\(objective)\n(\(word(goal, "status", among: goalStates)))")
     }

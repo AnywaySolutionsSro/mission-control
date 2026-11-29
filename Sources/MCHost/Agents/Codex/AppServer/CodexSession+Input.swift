@@ -3,11 +3,13 @@ import MCProtocol
 
 /// A user message as Codex's input parts, and the thread's queue of messages for the next turn.
 ///
-/// app-server reads no slash command in a message, so the two a palette row sends as text
-/// are turned into what the TUI would send:
+/// app-server reads no slash command in a message. So:
 /// - a message that is exactly `/init` becomes Codex's own init prompt;
 /// - a message that begins with `/<skill>` names that skill as `$<skill>` and carries it
-///   as a `skill` part, when Codex listed the skill.
+///   as a `skill` part, when Codex listed the skill;
+/// - a message that begins with `/` and any other built-in's name (`CodexParity.names`) is
+///   refused before anything is written: as text it would only reach the model, and the
+///   palette is the way to the command.
 ///
 /// Nothing else of a message is read as a command, and a skill's file is only ever the
 /// path Codex gave for it, never one the client sent.
@@ -16,26 +18,53 @@ extension CodexSession {
     static let maxMentions = 64
     /// Queued messages the session keeps track of; one more is refused.
     static let maxQueued = 256
+    static let initName = "init"
     static let initCommand = "/init"
     static let commandPrefix: Character = "/"
     static let skillPrefix = "$"
 
-    /// The message's text, then its mentions: images and files as paths under the working
-    /// directory, skills Codex listed as `skill` parts. An agent, an app or a skill Codex
-    /// did not list rides in the text as the user typed it, and that is said once.
-    func parts(of input: AgentInput) throws(AgentFailure) -> [CodexInput] {
+    /// A message Codex holds for the next turn.
+    struct QueuedEntry: Sendable, Equatable {
+        /// Codex's id for the entry.
+        let id: String
+        /// Turn ends the entry may still see before the session forgets it: Codex takes one
+        /// message when a turn ends, so an entry behind `n` others is taken after `n + 1`.
+        let turnsLeft: Int
+    }
+
+    /// What can be refused without reading a file or waiting: the sizes, a typed built-in,
+    /// and the shape of every mention's path and name.
+    func admit(_ input: AgentInput) throws(AgentFailure) {
         guard input.text.utf8.count <= Self.maxInputBytes, input.mentions.count <= Self.maxMentions else {
             throw .refused("message size")
         }
-        let typed = Self.typedSkill(input.text).flatMap { skills[$0] }
+        if let name = Self.typedName(input.text), CodexParity.names.contains(name), !Self.isInit(input.text) {
+            throw .refused(CodexParity.paletteOnly(name))
+        }
+        for mention in input.mentions where mention.kind == .image || mention.kind == .file {
+            guard let path = mention.path, CodexReplies.isRelativePath(path) else {
+                throw .refused(CodexAttachments.Refusal.path.rawValue)
+            }
+            guard mention.kind == .image || CodexShown.isClean(mention.name, maxLength: CodexShown.pathLength) else {
+                throw .refused("mention name")
+            }
+        }
+    }
+
+    /// The message's text, then its mentions: images and files as checked paths under the
+    /// working directory, skills Codex listed as `skill` parts. An agent, an app or a skill
+    /// Codex did not list rides in the text as the user typed it, and that is said once.
+    func parts(of input: AgentInput) async throws(AgentFailure) -> [CodexInput] {
+        var paths = ArraySlice(try await checkedPaths(input.mentions))
+        let typed = Self.typedName(input.text).flatMap { skills[$0] }
         var named: Set<String> = []
         var parts = Self.text(input.text, skill: typed).map { [CodexInput.text($0)] } ?? []
         if let typed, named.insert(typed.name).inserted, let path = typed.path { parts.append(.skill(name: typed.name, path: path)) }
         var asText = false
         for mention in input.mentions {
             switch mention.kind {
-            case .image: parts.append(.localImage(path: try confined(mention.path)))
-            case .file: parts.append(.mention(name: try Self.mentionName(mention.name), path: try confined(mention.path)))
+            case .image: parts.append(.localImage(path: paths.removeFirst()))
+            case .file: parts.append(.mention(name: mention.name, path: paths.removeFirst()))
             case .skill:
                 guard let skill = skills[mention.name], let path = skill.path else {
                     asText = true
@@ -53,62 +82,88 @@ extension CodexSession {
         return parts
     }
 
+    /// One path per image and file mention, in order, each checked on disk
+    /// (`CodexAttachments`). The check runs off the session's executor and is given
+    /// `writeTimeout` of real time; one that takes longer refuses the message.
+    private func checkedPaths(_ mentions: [Mention]) async throws(AgentFailure) -> [String] {
+        let wanted = mentions.filter { $0.kind == .image || $0.kind == .file }
+        guard !wanted.isEmpty else { return [] }
+        let outcome = await BoundedWork.run(within: writeTimeout) { [files, cwd] in files.mentions(wanted, cwd) }
+        guard case .finished(let checked) = outcome else { throw .refused(CodexAttachments.Refusal.unreadable.rawValue) }
+        switch checked {
+        case .success(let paths) where paths.count == wanted.count: return paths
+        case .success: throw .refused(CodexAttachments.Refusal.unreadable.rawValue)
+        case .failure(let refusal): throw .refused(refusal.rawValue)
+        }
+    }
+
     /// The text to send: the init prompt for `/init`, `$name …` for a typed skill, else the
     /// text as it is. Nil when there is none.
     static func text(_ typed: String, skill: CodexCatalog.Skill?) -> String? {
-        if typed.trimmingCharacters(in: .whitespacesAndNewlines) == initCommand { return CodexParity.initPrompt }
+        if isInit(typed) { return CodexParity.initPrompt }
         guard skill != nil, let slash = typed.firstIndex(of: commandPrefix) else { return typed.isEmpty ? nil : typed }
         return skillPrefix + typed[typed.index(after: slash)...]
     }
 
+    /// True when the whole message is `/init`, spaces aside.
+    static func isInit(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) == initCommand
+    }
+
     /// The name after a leading `/`, when the message begins with one: `/review the diff`
     /// is `review`. Only as much of the text as a name can be long is read.
-    static func typedSkill(_ text: String) -> String? {
+    static func typedName(_ text: String) -> String? {
         let start = text.drop(while: \.isWhitespace)
         guard start.first == commandPrefix else { return nil }
-        let word = start.dropFirst().prefix(CodexShown.nameLength + 1).prefix { !$0.isWhitespace }
-        return word.isEmpty || word.count > CodexShown.nameLength ? nil : String(word)
-    }
-
-    /// `relative` under the working directory. Refused when it could name anything else:
-    /// no path, an absolute one, a `.` or `..` part, an empty part, or hidden characters.
-    /// The path is not resolved here: the engine checks what a mention points at before it
-    /// sends it.
-    private func confined(_ relative: String?) throws(AgentFailure) -> String {
-        guard let relative, CodexReplies.isRelativePath(relative) else { throw .refused("mention path") }
-        return cwd + "/" + relative
-    }
-
-    private static func mentionName(_ name: String) throws(AgentFailure) -> String {
-        guard CodexShown.isClean(name, maxLength: CodexShown.pathLength) else { throw .refused("mention name") }
-        return name
+        let word = start.dropFirst().prefix(CodexCatalog.maxNameBytes + 1).prefix { !$0.isWhitespace }
+        return word.isEmpty || word.count > CodexCatalog.maxNameBytes ? nil : String(word)
     }
 
     // MARK: The queue
 
     /// `thread/queue/add`: Codex holds the message and takes it when the running turn ends.
-    /// The entry's id is kept, so the message can be taken back (`cancelInput`).
+    /// The entry carries no policy, so it is refused while the mode's policy is not the one
+    /// Codex last got: the turn it starts would run with the old one.
     func queue(_ parts: [CodexInput], for clientId: UUID) async throws(AgentFailure) {
         let key = clientId.uuidString.lowercased()
-        guard queued.count < Self.maxQueued else { throw .refused("too many messages queued") }
-        let reply = try await request(.queueAdd(threadId: thread, clientId: key, input: parts))
-        if let id = WireField.id(reply["queuedSubmission"], "id"), CodexEventMapper.isItemId(id) { queued[key] = id }
-        publish([.inputState(clientId: clientId, .queued)])
+        try requireAppliedPolicy()
+        guard queued.count + queueing.count < Self.maxQueued else { throw .refused("too many messages queued") }
+        queueing.insert(key)
+        defer { queueing.remove(key) }
+        _ = try await request(.queueAdd(threadId: thread, clientId: key, input: parts))
+    }
+
+    /// The answer to a `thread/queue/add`, noted when its line is read and not when the
+    /// caller wakes up: the lines after it (the turn ending, Codex taking the message) are
+    /// read first. The message is reported as queued, and the entry's id is kept so the
+    /// message can be taken back (`cancelInput`). An answer that names no message the
+    /// session is queueing changes nothing.
+    func queueAnswered(_ reply: JSONValue) {
+        let entry = reply["queuedSubmission"]
+        // One message is queued at a time (`send` is serialised), so an answer that names
+        // no message is that one's.
+        guard let key = WireField.string(entry, "clientUserMessageId").map({ $0.lowercased() }) ?? queueing.first,
+              queueing.contains(key), let client = UUID(uuidString: key)
+        else { return count("queue-answer-unmatched") }
+        if let id = WireField.id(entry, "id"), CodexEventMapper.isItemId(id) {
+            queued[key] = QueuedEntry(id: id, turnsLeft: queued.count + 2)
+        }
+        publish([.inputState(clientId: client, .queued)])
     }
 
     /// Takes back a message that waits in the thread's queue. A message Codex already took
     /// (a steer is part of its turn at once) cannot be taken back.
     public func cancelInput(_ clientId: UUID) async throws(AgentFailure) {
         try requireRunning()
-        guard let id = queued[clientId.uuidString.lowercased()] else { throw .unsupported("cancel input") }
-        try await unqueue(id)
+        guard let entry = queued[clientId.uuidString.lowercased()] else { throw .unsupported("cancel input") }
+        try await unqueue(entry.id)
     }
 
     /// `thread/queue/delete`. When Codex says the entry is gone, the message it held is
     /// reported as dropped; when it says nothing was deleted, the turn already took it.
     func unqueue(_ id: String) async throws(AgentFailure) {
         let reply = try await request(.queueDelete(threadId: thread, id: id))
-        let owner = queued.first { $0.value == id }?.key
+        let owner = queued.first { $0.value.id == id }?.key
         if let owner { queued[owner] = nil }
         guard WireField.bool(reply, "deleted") == true else { throw .refused("not queued") }
         if let client = owner.flatMap(UUID.init(uuidString:)) { publish([.inputState(clientId: client, .dropped)]) }

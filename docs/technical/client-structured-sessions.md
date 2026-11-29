@@ -152,8 +152,10 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     terminal hand-off (a working session asks first). The row shows the reason as its
     tooltip and in its accessibility label.
   - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
-    the mode, Plan, rename, resume, help (the palette) or End session. An `unknown`
-    surface is left out.
+    the mode, Plan, rename, resume, help (the palette), End session or Review
+    (`openReview`). `mention` and `background` have no sheet of their own yet: the row
+    shows a toast that says where they are (`AppModel.mentionHint`, `backgroundHint`). An
+    `unknown` surface is left out.
   - `native(name)` → `CommandPalette.nativeAction`:
     - **Panels.** MCP, context, usage, status, rules, hooks and memory become
       `.openPanel(SessionPanel)`: `open(_:sessionId:)` opens the session panel.

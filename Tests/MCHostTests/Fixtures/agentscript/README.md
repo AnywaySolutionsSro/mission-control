@@ -119,7 +119,7 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | `codex/approval-accept.agentscript`, `approval-decline`, `user-input`, `elicitation`, `untrusted` | not recorded | Server requests and the client's answers: commands (with and without the session offered), `request_user_input` with a secret, a form and an MCP tool approval, a patch in a read-only turn. |
 | `codex/api-key.agentscript`, `wrong-version` | not recorded | Starts that must fail: an API-key account, and Codex 0.180.0. |
 | `codex/review.agentscript`, `compact`, `fork`, `revert` | not recorded | Commands on the thread, after a start: a review against a base branch, a compaction, a fork through `turn-3` (the new thread's id is a placeholder uuid), a rewind to before `turn-3`. |
-| `codex/mcp.agentscript`, `mcp-login` | not recorded | `mcpServerStatus/list` with a reload between two lists; an MCP sign-in that answers with a URL, completes, and is followed by the list. |
+| `codex/mcp.agentscript`, `mcp-login` | not recorded | `mcpServerStatus/list` with a reload between two lists; an MCP sign-in: the list, the login that answers with a URL, its completion, and the list again. |
 | `codex/file-search.agentscript`, `queue`, `background`, `history`, `catalog` | not recorded | After a start: `fuzzyFileSearch` with a match under another root and one that climbs out; a queued message added, listed and deleted during a turn; background terminals stopped and cleaned; three turns of history in two pages; `skills/changed` followed by `skills/list`. |
 | `codex/login.agentscript` | not recorded | A whole script, no thread: `initialize`, `initialized`, `account/login/start`, `account/login/completed`. |
 

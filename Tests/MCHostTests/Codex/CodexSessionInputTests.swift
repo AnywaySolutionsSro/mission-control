@@ -39,10 +39,10 @@ import Testing
         ])
     }
 
-    @Test func textThatOnlyLooksLikeACommandIsSentAsTyped() async throws {
+    @Test func textThatIsNoCommandOfCodexIsSentAsTyped() async throws {
         let texts = [
-            "/init now", "say /init", "/disabled-skill go", "/unknown go", "/ example-skill", "/example-skillx", "/review the diff",
-            "/" + String(repeating: "n", count: 200), "$example-skill", "/",
+            "say /init", "/disabled-skill go", "/unknown go", "/ example-skill", "/example-skillx", "/Model", "review the diff",
+            "/" + String(repeating: "n", count: 200), "$example-skill", "/", "a/model",
         ]
         let steps = S.turnStarts() + texts.dropFirst().flatMap { _ in [S.expect("turn/steer"), S.reply(["turnId": "turn-1"])] }
         let harness = try await H.started([], then: steps)
@@ -52,14 +52,36 @@ import Testing
         }
     }
 
+    /// app-server reads no slash command: typed as a message, a built-in would only reach
+    /// the model as text, and would go round the palette's presence check. Every built-in
+    /// Octopod knows is refused before anything is written, whatever follows it.
+    @Test func aTypedBuiltInIsRefusedBeforeAnythingIsWritten() async throws {
+        let harness = try await H.started()
+        for name in CodexParity.names.sorted() where name != "init" {
+            for text in ["/\(name)", "  /\(name) with words", "/\(name)\nmore"] {
+                await #expect(throws: AgentFailure.refused("Use the command palette for /\(name)"), "\(text)") {
+                    _ = try await harness.session.send(codexInput(text))
+                }
+            }
+        }
+        // `/init` is Codex's own prompt only as the whole message.
+        await #expect(throws: AgentFailure.refused("Use the command palette for /init")) { _ = try await harness.session.send(codexInput("/init now")) }
+        await #expect(throws: AgentFailure.refused("Use the command palette for /mcp")) {
+            _ = try await harness.session.send(codexInput("/mcp login zoo", queue: true))
+        }
+        #expect(CodexParity.names.isSuperset(of: ["model", "mcp", "memories", "logout", "theme", "copy", "diff", "clear", "title", "stop"]))
+        #expect(harness.wroteOnlyTheStart)
+    }
+
     @Test func aTypedNameIsReadOnlyAsFarAsANameGoes() {
-        #expect(CodexSession.typedSkill("/tidy the tests") == "tidy")
-        #expect(CodexSession.typedSkill("  \n/tidy") == "tidy")
-        #expect(CodexSession.typedSkill("/🙂 go") == "🙂")
-        #expect(CodexSession.typedSkill("tidy") == nil); #expect(CodexSession.typedSkill("") == nil)
-        #expect(CodexSession.typedSkill("/") == nil); #expect(CodexSession.typedSkill("/ tidy") == nil)
-        #expect(CodexSession.typedSkill("/" + String(repeating: "n", count: CodexShown.nameLength)) != nil)
-        #expect(CodexSession.typedSkill("/" + String(repeating: "n", count: CodexShown.nameLength + 1)) == nil)
+        #expect(CodexSession.typedName("/tidy the tests") == "tidy")
+        #expect(CodexSession.typedName("  \n/tidy") == "tidy")
+        #expect(CodexSession.typedName("/🙂 go") == "🙂")
+        #expect(CodexSession.typedName("tidy") == nil); #expect(CodexSession.typedName("") == nil)
+        #expect(CodexSession.typedName("/") == nil); #expect(CodexSession.typedName("/ tidy") == nil)
+        #expect(CodexSession.typedName("/" + String(repeating: "n", count: CodexCatalog.maxNameBytes)) != nil)
+        #expect(CodexSession.typedName("/" + String(repeating: "n", count: CodexCatalog.maxNameBytes + 1)) == nil)
+        #expect(CodexSession.isInit(" /init\n")); #expect(!CodexSession.isInit("/init now")); #expect(!CodexSession.isInit("init"))
         let skill = CodexCatalog.Skill(name: "tidy", summary: "", path: nil)
         #expect(CodexSession.text(" /tidy up", skill: skill) == "$tidy up")
         #expect(CodexSession.text("", skill: nil) == nil)
@@ -95,6 +117,52 @@ import Testing
         #expect(input(harness) == [["type": "mention", "name": "-n 🙂.txt", "path": .string(H.cwd + "/docs/-n 🙂.txt")]])
     }
 
+    /// What the check of a message's files says decides whether the message is sent.
+    @Test func aFileTheCheckRefusesRefusesTheMessage() async throws {
+        let image = Mention(kind: .image, name: "shot", path: "shot.png")
+        let file = Mention(kind: .file, name: "main", path: "main.swift")
+        let answers: [(CodexFiles, String)] = [
+            (CodexFiles(mentions: { _, _ in .failure(.tooLarge) }), "image too large"),
+            (CodexFiles(mentions: { _, _ in .failure(.unreadable) }), "mention unreadable"),
+            (CodexFiles(mentions: { _, _ in .failure(.path) }), "mention path"),
+            // A check that answers for another number of files than it was asked about is not believed.
+            (CodexFiles(mentions: { _, _ in .success(["/tmp/octopod-scripted/shot.png"]) }), "mention unreadable"),
+        ]
+        for (files, reason) in answers {
+            let harness = try await H.started(files: files)
+            await #expect(throws: AgentFailure.refused(reason)) { _ = try await harness.session.send(codexInput("look", mentions: [image, file])) }
+            #expect(harness.wroteOnlyTheStart)
+        }
+    }
+
+    /// The check reads the disk, which can hang (a dead network mount): it runs off the
+    /// session and is given `writeTimeout`, after which the message is refused.
+    @Test func aCheckThatNeverReturnsRefusesTheMessageAndDoesNotHoldTheSession() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let files = CodexFiles(mentions: { _, _ in
+            gate.wait()
+            return .success([])
+        })
+        let harness = try await H.started([], then: S.turnStarts(), writeTimeout: .milliseconds(60), files: files)
+        let image = Mention(kind: .image, name: "shot", path: "shot.png")
+        await #expect(throws: AgentFailure.refused("mention unreadable")) { _ = try await harness.session.send(codexInput("look", mentions: [image])) }
+        // The session still answers: a message without files goes out.
+        #expect(try await harness.session.send(codexInput("plain")) == .startedTurn)
+        gate.signal()
+    }
+
+    /// The path that is sent is the one the check opened.
+    @Test func thePathThatWasCheckedIsThePathThatIsSent() async throws {
+        let files = CodexFiles(mentions: { mentions, _ in .success(mentions.map { "/real/root/" + ($0.path ?? "") }) })
+        let harness = try await H.started([], then: S.turnStarts(), files: files)
+        let mentions = [Mention(kind: .file, name: "main", path: "main.swift"), Mention(kind: .image, name: "shot", path: "shot.png")]
+        _ = try await harness.session.send(codexInput("look", mentions: mentions))
+        #expect(input(harness) == [
+            ["type": "text", "text": "look", "text_elements": []], ["type": "mention", "name": "main", "path": "/real/root/main.swift"],
+            ["type": "localImage", "path": "/real/root/shot.png"],
+        ])
+    }
+
     // MARK: The queue
 
     @Test func queueingAddsToTheThreadsQueue() async throws {
@@ -128,6 +196,46 @@ import Testing
         return harness
     }
 
+    /// The turn Codex starts with a queued message is the user's, not the agent's.
+    @Test func aTurnStartedFromTheQueueIsTheUsers() async throws {
+        let id = UUID()
+        let taken = S.note("item/completed", [
+            "item": ["type": "userMessage", "id": "item-9", "clientId": .string(id.uuidString.lowercased()), "content": [["type": "text", "text": "later"]]],
+            "threadId": .string(H.thread), "turnId": "turn-2",
+        ])
+        let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-2"]])
+        let harness = try await queued(id, then: [S.turnEnds(), started, taken, S.turnEnds("turn-2"), started2, S.turnEnds("turn-3")])
+        #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 3 })
+        // The first is the message that was sent, the second the queued one; the third the agent began.
+        #expect(harness.events.turnEnds.map(\.startedByAgent) == [false, false, true])
+    }
+
+    private var started2: AgentScript.Step {
+        S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-3"]])
+    }
+
+    /// An entry Codex never reports as taken (it was deleted elsewhere) is forgotten once
+    /// the turns it could have started have ended.
+    @Test func aQueuedEntryThatIsNeverTakenIsForgotten() async throws {
+        let id = UUID()
+        let started = S.note("turn/started", ["threadId": .string(H.thread), "turn": ["id": "turn-2"]])
+        let harness = try await queued(id, then: [S.turnEnds(), started, S.turnEnds("turn-2")])
+        #expect(await harness.events.wait { $0.compactMap(\.codexTurnEnd).count == 2 })
+        await #expect(throws: AgentFailure.unsupported("cancel input")) { try await harness.session.cancelInput(id) }
+        #expect(harness.methods.last == "thread/queue/add")
+    }
+
+    /// A queue entry carries no policy: the turn it starts would run with the last turn's.
+    @Test func queueingIsRefusedWhileTheModeChangeHasNotReachedCodex() async throws {
+        let harness = try await H.started([], then: S.turnStarts())
+        _ = try await harness.session.send(codexInput("go"))
+        try await harness.session.apply(.mode(.bypass))
+        await #expect(throws: AgentFailure.refused("mode changed: send a message first")) {
+            _ = try await harness.session.send(codexInput("later", queue: true))
+        }
+        #expect(harness.methods.last == "turn/start")
+    }
+
     @Test func deletingAnEntryByItsIdDropsItsMessage() async throws {
         let id = UUID()
         let harness = try await queued(id, then: [S.expect("thread/queue/delete"), S.reply(["deleted": true])])
@@ -158,6 +266,23 @@ import Testing
         #expect(await harness.events.wait { $0.contains(.inputState(clientId: id, .delivered)) })
         await #expect(throws: AgentFailure.unsupported("cancel input")) { try await harness.session.cancelInput(id) }
         #expect(harness.methods.last == "thread/queue/list")
+    }
+
+    /// An answer that names another message than the one being queued says nothing about it.
+    @Test func aQueueAnswerForAnotherMessageChangesNothing() async throws {
+        for named in [UUID().uuidString, "not-a-uuid"] {
+            let add = [S.expect("thread/queue/add"), S.reply(["queuedSubmission": ["id": "queued-1", "clientUserMessageId": .string(named)]])]
+            // The turn still runs when the session is stopped: its end is not waited for long.
+            let harness = try await H.started([], then: S.turnStarts() + add, stopWait: .milliseconds(20))
+            _ = try await harness.session.send(codexInput("go"))
+            let id = UUID()
+            #expect(try await harness.session.send(codexInput("later", queue: true, id: id)) == .queued)
+            await #expect(throws: AgentFailure.unsupported("cancel input")) { try await harness.session.cancelInput(id) }
+            _ = await harness.session.stop()
+            await harness.events.waitForEnd()
+            #expect(!harness.events.all.contains { if case .inputState = $0 { true } else { false } })
+            #expect(harness.log.lines.last?.contains("queue-answer-unmatched=1") == true)
+        }
     }
 
     @Test func anEntryWithoutAUsableIdIsQueuedButCannotBeTakenBack() async throws {
@@ -199,9 +324,11 @@ import Testing
         let harness = try await H.started()
         #expect(try await harness.session.searchFiles("") == [])
         #expect(try await harness.session.searchFiles(" \n\t") == [])
+        let unreadable = try await H.started([], then: [S.expect("fuzzyFileSearch"), S.reply(["matches": []])])
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await unreadable.session.searchFiles("Host") }
         let big = String(repeating: "q", count: CodexReplies.maxQueryBytes + 1)
         await #expect(throws: AgentFailure.refused("query size")) { _ = try await harness.session.searchFiles(big) }
-        #expect(harness.methods.count == 9)
+        #expect(harness.wroteOnlyTheStart)
     }
 
     // MARK: Lists kept current
@@ -225,10 +352,19 @@ import Testing
 
     @Test func reloadingTheSkillsTellsTheCatalogOnlyWhenItChanged() async throws {
         let same = try #require(AgentScript.fixture("codex/handshake-reads").steps.last)
-        let harness = try await H.started([], then: [S.expect("skills/list"), same, S.expect("skills/list"), S.error(-32_603, "secret")])
+        let harness = try await H.started([], then: [
+            S.expect("skills/list"), same, S.expect("skills/list"), S.error(-32_603, "secret"), S.expect("skills/list"), S.reply(["skills": []]),
+        ] + S.turnStarts())
         #expect(try await harness.session.perform(.reloadSkills) == .done)
         await #expect(throws: AgentFailure.refused("rpc error -32603")) { _ = try await harness.session.perform(.reloadSkills) }
+        await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.reloadSkills) }
         #expect(harness.events.all.filter { if case .catalog = $0 { true } else { false } }.count == 1)
+        // The skills Codex listed before are still the session's.
+        _ = try await harness.session.send(codexInput("/example-skill go"))
+        #expect(input(harness) == [
+            ["type": "text", "text": "$example-skill go", "text_elements": []],
+            ["type": "skill", "name": "example-skill", "path": .string(Self.skillPath)],
+        ])
     }
 
     /// However many times Codex says the skills changed, one read runs at a time, and one

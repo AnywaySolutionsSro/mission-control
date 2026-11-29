@@ -875,13 +875,15 @@ the engine does not start one yet.
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
 - **Commands:** `perform` runs the native commands of spec §9.2 through `CodexMethod`
-  (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`.
+  (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`, and
+  an answer that cannot be read throws `refused("unreadable answer")`.
   `CodexParity.needsPresence` names the commands the engine must have a presence proof for.
 - **Catalog:** `CodexCatalog` builds it from `CodexParity.commands` and app-server's lists.
   A skill is never listed under a built-in's name.
 - **Messages:** `/init` is sent as Codex's own prompt, a typed or mentioned skill as a
-  `skill` part, files and images as paths under the working directory. A message for the
-  next turn goes to the thread's queue.
+  `skill` part. Any other built-in typed as `/name` is refused: the palette is the way to
+  it. Files and images are checked on disk (no symlink followed, under the folder's real
+  path) before their paths are sent. A message for the next turn goes to the thread's queue.
 - **History:** `history()` pages `thread/turns/list`, bounded in pages and rows.
 - **Sign-in:** `CodexLogin` runs `account/login/start` on a short-lived app-server with no
   thread, and stops it when the sign-in ends or times out.

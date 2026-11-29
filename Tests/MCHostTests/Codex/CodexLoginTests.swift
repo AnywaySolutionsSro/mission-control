@@ -151,6 +151,19 @@ import Testing
         #expect(methods(inRealTime.transport).last == "account/login/cancel")
     }
 
+    /// A cancel that cannot be written is said in the log, and the process is stopped all the same.
+    @Test func aCancelThatCannotBeWrittenIsLogged() async throws {
+        let transport = CodexRefusingTransport(AgentScript(steps: Self.start))
+        let clock = CodexClock()
+        let log = CodexLog()
+        let login = try await CodexLogin.start(transport: transport, clock: { clock.read() }, log: { log.add($0) })
+        transport.refuse { _ in .writeFailed(errno: EPIPE) }
+        clock.advance(by: 601)
+        #expect(await login.completed() == false)
+        #expect(log.lines == ["codex login: timed out", "codex login: cancel not written: not running"])
+        #expect(transport.inner.stopCalls == 1)
+    }
+
     @Test func aFlowThatNeverStartedNeverSucceeded() async {
         let transport = ScriptedTransport(AgentScript(steps: []))
         let flow = CodexLoginFlow(

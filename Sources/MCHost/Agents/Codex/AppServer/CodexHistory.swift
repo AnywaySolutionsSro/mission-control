@@ -5,11 +5,13 @@ import MCProtocol
 ///
 /// The rows go through the live mapping (`CodexEventMapper.history`), so a row read here and
 /// the same row streamed later are one row. The reading is bounded: at most `maxPages`
-/// requests, each with the session's deadline, and at most `maxRows` rows, the newest.
+/// requests under one deadline for them all, and at most `maxRows` rows, the newest.
 enum CodexHistory {
     static let maxPages = 64
     static let maxRows = CodexEventMapper.maxTrackedItems
     static let maxCursorBytes = 1_024
+    /// What `timedOut` names when the read as a whole ran out of time.
+    static let step = "history"
 
     /// The cursor of the page after `page`, or `nil` when there is none: Codex names none,
     /// what it names is not a bounded string, or it was already used (a loop).
@@ -30,14 +32,23 @@ extension CodexSession {
     /// The conversation so far, oldest first. The turn that runs now is left out: its rows
     /// are streamed, and reading them as history would close them. The session also learns
     /// which turn each row belongs to, for a fork or a rewind at that row.
+    ///
+    /// The whole read has one deadline, `requestTimeout` on the injected clock and in real
+    /// time: past it the call throws `timedOut("history")`. A page without a list of turns
+    /// is refused. When the page limit cuts the read, the rows so far are returned and the
+    /// session says so with `notice(.warning("codex-history-cut"))`.
     public func history() async throws(AgentFailure) -> [TimelineItem] {
         try requireRunning()
+        let deadline = clock().addingTimeInterval(Self.seconds(requestTimeout))
+        let realDeadline = ContinuousClock.now + requestTimeout
         var rows: [TimelineItem] = []
         var used: Set<String> = []
         var cursor: String?
         for _ in 0..<CodexHistory.maxPages {
-            let page = try await request(.threadTurnsList(id: thread, cursor: cursor))
-            for turn in WireField.array(page, "data") ?? [] {
+            let left = min(deadline.timeIntervalSince(clock()), Self.seconds(realDeadline - ContinuousClock.now))
+            guard left > 0 else { throw .timedOut(CodexHistory.step) }
+            let page = try await page(after: cursor, within: .seconds(left))
+            for turn in try readable(WireField.array(page, "data")) {
                 rows += read(turn)
             }
             rows = CodexHistory.newest(rows)
@@ -46,7 +57,19 @@ extension CodexSession {
             cursor = next
         }
         note("history cut at \(CodexHistory.maxPages) pages")
+        publish([.notice(.warning(Self.historyCutWarning))])
         return rows
+    }
+
+    /// One page, with what is left of the read's time. A page that is not answered in it
+    /// fails the read as a whole.
+    private func page(after cursor: String?, within left: Duration) async throws(AgentFailure) -> JSONValue {
+        switch await call(.threadTurnsList(id: thread, cursor: cursor), timeout: left) {
+        case .result(let value): return value
+        case .error(let code, _): throw Self.refusal(code)
+        case .failed(.timedOut): throw .timedOut(CodexHistory.step)
+        case .failed(let failure): throw failure
+        }
     }
 
     /// One turn of a history page as rows.

@@ -11,11 +11,11 @@ import Testing
         ["root": root, "path": path, "match_type": kind, "file_name": "x", "score": 1]
     }
 
-    static func table(_ output: CommandOutput) -> (title: String, rows: [[String]]) {
+    static func table(_ output: CommandOutput?) -> (title: String, rows: [[String]]) {
         if case .table(let title, let rows) = output { (title, rows) } else { ("", []) }
     }
 
-    static func text(_ output: CommandOutput) -> String {
+    static func text(_ output: CommandOutput?) -> String {
         if case .text(let text) = output { text } else { "" }
     }
 
@@ -34,16 +34,18 @@ import Testing
             FileMatch(path: "a.txt", isDirectory: false), FileMatch(path: "dir/sub", isDirectory: true),
             FileMatch(path: "-n 🙂 e\u{301}.txt", isDirectory: false),
         ])
-        for unreadable: JSONValue in [.null, [:], ["files": "text"], ["files": [:]]] {
-            #expect(CodexReplies.files(unreadable, cwd: Self.cwd).isEmpty)
+        // An answer without a list is not "nothing found".
+        for unreadable: JSONValue in [.null, [:], ["files": "text"], ["files": [:]], "text"] {
+            #expect(CodexReplies.files(unreadable, cwd: Self.cwd) == nil)
         }
+        #expect(CodexReplies.files(["files": []], cwd: Self.cwd) == [])
     }
 
     @Test func theMatchesAreBounded() {
         let many = (0..<5_000).map { Self.match(.string("f\($0)")) }
         let found = CodexReplies.files(["files": .array(many)], cwd: Self.cwd)
-        #expect(found.count == CodexReplies.maxMatches)
-        #expect(found.first?.path == "f0")
+        #expect(found?.count == CodexReplies.maxMatches)
+        #expect(found?.first?.path == "f0")
     }
 
     @Test func instructionPathsAreCleanAbsoluteOnes() {
@@ -94,7 +96,6 @@ import Testing
             ["5-hour limit", "12% used, resets 2027-01-15T08:00:00Z"], ["7-day limit", "100% used"], ["90-minute limit", "0% used"],
             ["45-minute limit", "5% used"], ["Limit", "7% used"],
         ]))
-        #expect(CodexReplies.usage(nil) == .table(title: "Usage", rows: []))
         #expect(CodexReplies.usage(AgentLimits(windows: [], rejected: true, observedAt: at)) == .table(title: "Usage", rows: [["Status", "A limit is used up"]]))
         #expect(CodexReplies.label(minutes: 1_440) == "1-day limit"); #expect(CodexReplies.label(minutes: 60) == "1-hour limit")
     }
@@ -110,7 +111,10 @@ import Testing
         #expect(rows.prefix(3) == [["q-1", "first line"], ["q-2", ""], ["q-3", ""]])
         #expect(rows.count == 4)
         #expect(rows[3][1].count == CodexShown.summaryLength)
-        #expect(CodexReplies.queue(.null) == .table(title: "Queued messages", rows: []))
+        #expect(CodexReplies.queue(["data": []]) == .table(title: "Queued messages", rows: []))
+        for unreadable: JSONValue in [.null, [:], ["data": "text"]] {
+            #expect(CodexReplies.queue(unreadable) == nil)
+        }
     }
 
     @Test func backgroundTerminalsAreListedOnceByProcessId() {
@@ -120,7 +124,7 @@ import Testing
             ["processId": "proc-3"], ["processId": "../x", "command": "x"], ["processId": "", "command": "x"], ["processId": 7], ["command": "x"],
             ["processId": "proc-4", "command": .string(String(repeating: "c", count: 1_000_000))], "text",
         ]]
-        let tasks = CodexReplies.background(reply)
+        let tasks = CodexReplies.background(reply) ?? []
         #expect(tasks.prefix(3) == [
             BackgroundTaskInfo(id: "proc-1", kind: .shell, summary: "npm run dev"), BackgroundTaskInfo(id: "proc-2", kind: .shell, summary: "echo red"),
             BackgroundTaskInfo(id: "proc-3", kind: .shell, summary: ""),
@@ -128,8 +132,11 @@ import Testing
         #expect(tasks.count == 4)
         #expect(tasks[3].summary.count == CodexShown.summaryLength)
         let many = (0..<1_000).map { JSONValue.object(["processId": .string("p\($0)")]) }
-        #expect(CodexReplies.background(["data": .array(many)]).count == BackgroundTaskInfo.maxTasks)
-        #expect(CodexReplies.background(["data": "text"]).isEmpty)
+        #expect(CodexReplies.background(["data": .array(many)])?.count == BackgroundTaskInfo.maxTasks)
+        #expect(CodexReplies.background(["data": []]) == [])
+        for unreadable: JSONValue in [.null, [:], ["data": "text"]] {
+            #expect(CodexReplies.background(unreadable) == nil)
+        }
     }
 
     @Test func theTablesAreBounded() {
@@ -144,7 +151,10 @@ import Testing
         let wide = Self.table(CodexReplies.hooks(long)).rows
         #expect(wide.first?[1].count == CodexShown.summaryLength)
         #expect((wide.first?[2].count ?? 0) <= CodexShown.summaryLength + "command: ".count)
-        #expect(CodexReplies.hooks(.null) == .table(title: "Hooks", rows: []))
+        #expect(CodexReplies.hooks(["data": []]) == .table(title: "Hooks", rows: []))
+        for unreadable: JSONValue in [.null, [:], ["data": "text"]] {
+            #expect(CodexReplies.hooks(unreadable) == nil)
+        }
         #expect(CodexReplies.table("T", (0..<1_000).map { ["\($0)"] }) == .table(title: "T", rows: (0..<CodexReplies.maxRows).map { ["\($0)"] }))
     }
 
@@ -153,8 +163,12 @@ import Testing
         let shown = Self.text(CodexReplies.goal(["goal": ["objective": .string(big), "status": "paused"]]))
         #expect(shown.utf8.count <= CodexReplies.maxGoalBytes + 16)
         #expect(shown.hasSuffix("\n(paused)"))
-        for none: JSONValue in [.null, [:], ["goal": .null], ["goal": ["objective": " \n"]], ["goal": ["objective": 7]], ["goal": ["objective": "\u{202E}"]]] {
+        for none: JSONValue in [["goal": .null], ["goal": ["objective": " \n"]], ["goal": ["objective": "\u{202E}"]]] {
             #expect(CodexReplies.goal(none) == .text("No goal is set."))
+        }
+        // Without a goal member, or with one that is not a goal, the answer says nothing.
+        for unreadable: JSONValue in [.null, [:], ["goal": ["objective": 7]], ["goal": "text"], ["goal": [:]]] {
+            #expect(CodexReplies.goal(unreadable) == nil)
         }
     }
 

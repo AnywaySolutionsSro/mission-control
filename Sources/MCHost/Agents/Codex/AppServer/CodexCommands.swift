@@ -6,7 +6,9 @@ import MCProtocol
 /// - A command runs only because the host asked for it by its `SessionCommand`. Nothing
 ///   Codex lists (a catalog row, a skill, an answer) starts one.
 /// - Every argument is checked before it reaches the wire, and every answer is read by
-///   `CodexReplies`: bounded and cleaned.
+///   `CodexReplies`: bounded and cleaned. An answer that cannot be read is
+///   `refused("unreadable answer")`, never an empty result, and what the session knew
+///   before (its servers, terminals, skills) stays as it was.
 /// - Each is one or two requests of `CodexMethod`, each with the session's deadline; the
 ///   write under it is bounded in real time (`CodexSession.write`).
 /// - A command that starts a turn or changes the thread (a review, a compaction, a new
@@ -21,6 +23,16 @@ extension CodexSession {
     static let maxBranchLength = 255
     static let commitLengths = 7...64
     static let turnRunning = "turn running"
+    static let modeChanged = "mode changed: send a message first"
+    static let historyCutWarning = "codex-history-cut"
+
+    /// What the last thread load or `turn/start` told Codex to run with. Codex keeps it
+    /// for whatever starts next without a policy of its own (a review, a queued message).
+    struct AppliedPolicy: Sendable, Equatable {
+        let approval: CodexApprovalPolicy
+        let sandbox: CodexSandboxPolicy
+        let collaboration: CodexCollaboration
+    }
 
     /// What is read again when Codex says it changed.
     enum FollowUp: Sendable {
@@ -49,12 +61,12 @@ extension CodexSession {
         case .mcpLogin(let server): return try await signIn(to: server)
         case .usage: return try await usage()
         case .status: return await status()
-        case .hooks: return CodexReplies.hooks(try await request(.hooksList(cwd: cwd)))
+        case .hooks: return try readable(CodexReplies.hooks(try await request(.hooksList(cwd: cwd))))
         case .memoryFiles: return CodexReplies.instructions(instructionSources)
         case .stopTask(let id): return try await stopTerminal(id)
         case .cleanBackground:
             _ = try await request(.backgroundTerminalsClean(threadId: thread))
-            await refreshBackground()
+            await reread(.background)
             return .done
         case .reloadSkills:
             try await rereadSkills()
@@ -63,13 +75,39 @@ extension CodexSession {
         case .memoryMode(let on):
             _ = try await request(.memoryModeSet(threadId: thread, on))
             return .done
-        case .queueList: return CodexReplies.queue(try await request(.queueList(threadId: thread)))
+        case .queueList: return try readable(CodexReplies.queue(try await request(.queueList(threadId: thread))))
         case .queueDelete(let id):
             try await unqueue(try Self.itemId(id))
             return .done
         case .rewindFiles, .mcpToggle, .context, .permissionRules, .taskOutput, .reloadPlugins, .addDirectory, .export, .unknown:
             throw .unsupported(command.name.rawValue)
         }
+    }
+
+    /// What a reader made of an answer. An answer it could not read is counted for the log
+    /// and refused: the user is told the command failed, not that there is nothing.
+    func readable<Value>(_ read: Value?) throws(AgentFailure) -> Value {
+        guard let read else { throw unreadable() }
+        return read
+    }
+
+    func unreadable() -> AgentFailure {
+        count("unreadable-answer")
+        return .refused("unreadable answer")
+    }
+
+    // MARK: The policy that runs
+
+    /// The policy of the mode as it is now and of the folder's trust.
+    var currentPolicy: AppliedPolicy {
+        let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
+        return AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: policy.collaboration)
+    }
+
+    /// Refuses when the mode's policy is not the one Codex last got: what starts next
+    /// without a policy of its own would run with the old one. A message carries the new one.
+    func requireAppliedPolicy() throws(AgentFailure) {
+        guard appliedPolicy == currentPolicy else { throw .refused(Self.modeChanged) }
     }
 
     // MARK: The thread
@@ -100,18 +138,22 @@ extension CodexSession {
     /// given, the answer says they were not used.
     private func compact(_ instructions: String?) async throws(AgentFailure) -> CommandOutput {
         _ = try await betweenTurns { () async throws(AgentFailure) -> JSONValue in
-            try await startingTurn(.threadCompactStart(id: thread))
+            awaitingCompaction = true
+            return try await startingTurn(.threadCompactStart(id: thread))
         }
         let given = (instructions ?? "").contains { !$0.isWhitespace }
         return given ? .text(Self.compactedWithoutInstructions) : .done
     }
 
     /// `review/start`, inline on the session's thread. The target is the user's: a branch
-    /// or a commit is a plain name, never an option, and the instructions are bounded.
+    /// or a commit is a plain name, never an option, and the instructions are bounded. The
+    /// request carries no policy, so it is refused while the mode's policy is not the one
+    /// Codex last got.
     private func review(_ target: ReviewTarget) async throws(AgentFailure) -> CommandOutput {
         guard Self.isReviewable(target) else { throw .refused("review target") }
         _ = try await betweenTurns { () async throws(AgentFailure) -> JSONValue in
-            try await startingTurn(.reviewStart(threadId: thread, target))
+            try requireAppliedPolicy()
+            return try await startingTurn(.reviewStart(threadId: thread, target))
         }
         return .done
     }
@@ -130,10 +172,12 @@ extension CodexSession {
     /// `thread/start` in the same process, with the policy of the mode and the folder's
     /// trust as at the start. Its reply is judged like the first thread's (`threadLoaded`):
     /// `ready` names the new conversation. A thread that came back with another sandbox than
-    /// was asked for ends the session.
+    /// was asked for ends the session. The old thread's background terminals are stopped
+    /// first: nothing would list or stop them once the session is on another thread.
     private func newConversation() async throws(AgentFailure) -> CommandOutput {
         try await betweenTurns { () async throws(AgentFailure) -> CommandOutput in
             let previous = thread
+            await cleanTerminals(of: previous)
             resumedThread = nil
             threadFailure = nil
             _ = try await request(.threadStart(threadParams))
@@ -169,6 +213,15 @@ extension CodexSession {
         return .forked(conversationId: forked)
     }
 
+    /// Stops the terminals `thread` left running. A failure is counted and does not stop the
+    /// new conversation.
+    private func cleanTerminals(of thread: String) async {
+        guard case .result = await call(.backgroundTerminalsClean(threadId: thread)) else { return count("background-unclean") }
+        guard !background.isEmpty else { return }
+        background = []
+        publish([.background([])])
+    }
+
     /// The turn a row belongs to. An id the session saw no row for is taken as a turn's own
     /// id: Codex refuses one it does not know.
     private func turn(of itemId: String) throws(AgentFailure) -> String {
@@ -184,43 +237,52 @@ extension CodexSession {
     // MARK: MCP
 
     /// `mcpServerStatus/list`: the servers as the mapper keeps them, told as `mcp` when they
-    /// changed.
+    /// changed. An answer without a list is refused and changes nothing. Only the first
+    /// page is read: when Codex names a next one, the servers known before and not on this
+    /// page are kept, and it is counted.
     @discardableResult
     func listServers() async throws(AgentFailure) -> [McpServerInfo] {
         let reply = try await request(.mcpServerStatusList)
-        publish(mapper.serversListed(WireField.array(reply, "data") ?? []))
+        let listed = try readable(WireField.array(reply, "data"))
+        let more = WireField.value(reply, "nextCursor") != nil
+        if more { count("mcp-more-pages") }
+        publish(mapper.serversListed(listed, partial: more))
         return mapper.servers
     }
 
     /// Codex reconnects no single server: `config/mcpServer/reload` reloads them all.
     private func reloadServers(asking server: String) async throws(AgentFailure) -> CommandOutput {
-        _ = try Self.serverName(server)
+        _ = try serverName(server)
         _ = try await request(.mcpServerReload)
         return .mcp(try await listServers())
     }
 
     /// `mcpServer/oauth/login`: the URL the laptop opens. Only an `https` address is handed on.
     private func signIn(to server: String) async throws(AgentFailure) -> CommandOutput {
-        let reply = try await request(.mcpServerOauthLogin(name: try Self.serverName(server), threadId: thread))
+        let reply = try await request(.mcpServerOauthLogin(name: try serverName(server), threadId: thread))
         guard let url = CodexReplies.url(WireField.string(reply, "authorizationUrl")) else { throw .refused("login url") }
         return .openURL(url)
     }
 
-    static func serverName(_ name: String) throws(AgentFailure) -> String {
-        guard CodexShown.isClean(name, maxLength: CodexEventMapper.maxServerNameLength) else { throw .refused("server name") }
+    /// A server Codex named, by the name it gave: never a name only the client knows.
+    private func serverName(_ name: String) throws(AgentFailure) -> String {
+        guard CodexEventMapper.isServerName(name) else { throw .refused("server name") }
+        guard mapper.servers.contains(where: { $0.name == name }) else { throw .refused("unknown server") }
         return name
     }
 
     // MARK: Usage, status, goal
 
-    /// `account/rateLimits/read`: told as `limits`, and shown as a table.
+    /// `account/rateLimits/read`: told as `limits`, and shown as a table. An answer without
+    /// a snapshot, or with one that names no window and no reached limit, is refused.
     private func usage() async throws(AgentFailure) -> CommandOutput {
         let reply = try await request(.accountRateLimitsRead)
+        guard case .object? = reply["rateLimits"] else { throw unreadable() }
         let events = mapper.limitsReported(reply["rateLimits"], at: clock())
         publish(events)
         var limits: AgentLimits?
         for case .limits(let reported) in events { limits = reported }
-        return CodexReplies.usage(limits)
+        return CodexReplies.usage(try readable(limits))
     }
 
     /// What the session runs with. The plan is read from `account/read` and left out when
@@ -230,13 +292,16 @@ extension CodexSession {
         if let model { rows.append(["Model", model]) }
         if let effort { rows.append(["Effort", effort]) }
         rows.append(["Folder", trusted ? "trusted" : "read-only: Codex does not trust this folder"])
-        if case .result(let account) = await call(.accountRead), let plan = CodexReplies.plan(account) { rows.append(["Plan", plan]) }
+        switch await call(.accountRead) {
+        case .result(let account): rows += CodexReplies.plan(account).map { [["Plan", $0]] } ?? []
+        case .error, .failed: count("status-unread")
+        }
         return CodexReplies.table("Status", rows)
     }
 
     /// No text shows the goal, blank text clears it, any other text sets it.
     private func goal(_ objective: String?) async throws(AgentFailure) -> CommandOutput {
-        guard let objective else { return CodexReplies.goal(try await request(.goalGet(threadId: thread))) }
+        guard let objective else { return try readable(CodexReplies.goal(try await request(.goalGet(threadId: thread)))) }
         guard objective.contains(where: { !$0.isWhitespace }) else {
             _ = try await request(.goalClear(threadId: thread))
             return .done
@@ -250,16 +315,15 @@ extension CodexSession {
 
     private func stopTerminal(_ id: String) async throws(AgentFailure) -> CommandOutput {
         let reply = try await request(.backgroundTerminalsTerminate(threadId: thread, id: try Self.itemId(id)))
-        await refreshBackground()
+        await reread(.background)
         guard WireField.bool(reply, "terminated") == true else { throw .refused("not running") }
         return .done
     }
 
     /// `thread/backgroundTerminals/list`, told as `background` when it changed. A read that
-    /// fails changes nothing.
-    func refreshBackground() async {
-        guard case .result(let reply) = await call(.backgroundTerminalsList(threadId: thread)) else { return count("background-unread") }
-        let listed = CodexReplies.background(reply)
+    /// fails or cannot be read throws, and what was told before stays.
+    func refreshBackground() async throws(AgentFailure) {
+        let listed = try readable(CodexReplies.background(try await request(.backgroundTerminalsList(threadId: thread))))
         guard listed != background else { return }
         background = listed
         publish([.background(listed)])
@@ -273,7 +337,7 @@ extension CodexSession {
         try requireRunning()
         guard query.utf8.count <= CodexReplies.maxQueryBytes else { throw .refused("query size") }
         guard query.contains(where: { !$0.isWhitespace }) else { return [] }
-        return CodexReplies.files(try await request(.fuzzyFileSearch(query: query, roots: [cwd])), cwd: cwd)
+        return try readable(CodexReplies.files(try await request(.fuzzyFileSearch(query: query, roots: [cwd])), cwd: cwd))
     }
 
     // MARK: Keeping the lists current
@@ -289,7 +353,7 @@ extension CodexSession {
             stale.insert(kind)
             return
         }
-        Task { await self.reread(kind) }
+        Task { await self.rereadWhileStale(kind) }
     }
 
     /// Runs the re-reads that were asked for while the handshake ran.
@@ -299,21 +363,32 @@ extension CodexSession {
         for kind in waiting { follow(kind) }
     }
 
-    private func reread(_ kind: FollowUp) async {
+    private func rereadWhileStale(_ kind: FollowUp) async {
         repeat {
             stale.remove(kind)
-            switch kind {
-            case .background: await refreshBackground()
-            case .servers: _ = try? await listServers()
-            case .skills: try? await rereadSkills()
-            }
+            await reread(kind)
         } while stale.contains(kind) && phase == .running
         following.remove(kind)
     }
 
-    /// `skills/list` again; the catalog is told again when its commands changed.
+    /// One read of a list. When it fails or cannot be read, what was known stays, and it is
+    /// counted: the next change notice or command reads again.
+    func reread(_ kind: FollowUp) async {
+        do {
+            switch kind {
+            case .background: try await refreshBackground()
+            case .servers: try await listServers()
+            case .skills: try await rereadSkills()
+            }
+        } catch {
+            count("reread-failed")
+        }
+    }
+
+    /// `skills/list` again; the catalog is told again when its commands changed. An answer
+    /// without a list is refused and the skills stay as they were.
     func rereadSkills() async throws(AgentFailure) {
-        let listed = CodexCatalog.skills(try await request(.skillsList(cwd: cwd)))
+        let listed = try readable(CodexCatalog.skills(try await request(.skillsList(cwd: cwd))))
         skills = Self.table(of: listed)
         let updated = catalog.map { CodexCatalog.replacing(skills: listed, in: $0) }
         guard let updated, updated != catalog else { return }
@@ -335,11 +410,28 @@ extension CodexSession {
     }
 
     /// A turn ended: when it ran a command, or terminals were known to run, the background
-    /// terminals are read again.
+    /// terminals are read again. Queued messages Codex did not take in the turns it had for
+    /// them are forgotten.
     func turnFinished() {
+        queued = queued.compactMapValues { $0.turnsLeft > 1 ? QueuedEntry(id: $0.id, turnsLeft: $0.turnsLeft - 1) : nil }
         guard turnRanCommand || !background.isEmpty else { return }
         turnRanCommand = false
         follow(.background)
+    }
+
+    /// Codex took a message into a turn. When it came from the thread's queue, the turn it
+    /// started is the user's.
+    func delivered(_ clientId: UUID) {
+        guard queued.removeValue(forKey: clientId.uuidString.lowercased()) != nil else { return }
+        turnIsOurs = true
+    }
+
+    /// `thread/compacted`: a compaction the user asked for is over. If it ran without a
+    /// turn of its own, the next turn is not marked as the user's because of it.
+    func compactionReported() {
+        guard awaitingCompaction else { return }
+        awaitingCompaction = false
+        awaitingOwnTurn = false
     }
 }
 

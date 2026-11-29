@@ -425,7 +425,7 @@ import Testing
         // Nothing waits in the queue under this id: a message Codex already took cannot be taken back.
         await #expect(throws: AgentFailure.unsupported("cancel input")) { try await session.cancelInput(UUID()) }
         await #expect(throws: AgentFailure.unsupported("thinking tokens")) { try await session.apply(.thinkingTokens(1)) }
-        #expect(harness.methods.count == 9)
+        #expect(harness.wroteOnlyTheStart)
     }
 
     @Test func aSessionThatIsNotRunningRefusesEveryCall() async throws {

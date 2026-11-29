@@ -36,7 +36,7 @@ extension CodexSession {
         try requireStarting()
         phase = .running
         let limits = reads[0].map { mapper.limitsReported($0["rateLimits"], at: clock()) } ?? []
-        skills = Self.table(of: CodexCatalog.skills(reads[3] ?? .null))
+        skills = Self.table(of: CodexCatalog.skills(reads[3] ?? .null) ?? [])
         let catalog = CodexCatalog.make(
             sessionId: spec.sessionId, models: reads[1] ?? .null, modes: reads[2] ?? .null, skills: reads[3] ?? .null,
             mcp: mapper.servers, folderTrusted: trusted)
@@ -142,6 +142,7 @@ extension CodexSession {
         model = model ?? mapper.model
         effort = effort ?? Self.option(opened, "reasoningEffort")
         instructionSources = CodexReplies.paths(opened["instructionSources"])
+        appliedPolicy = currentPolicy
         publish(ready)
     }
 

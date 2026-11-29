@@ -103,7 +103,7 @@ import Testing
     @Test func aSecondStartIsRefused() async throws {
         let harness = try await H.started()
         await #expect(throws: AgentFailure.refused("already started")) { try await harness.session.start() }
-        #expect(harness.methods.count == 9)
+        #expect(harness.methods.count == H.trustedStartLines)
     }
 
     // MARK: The thread

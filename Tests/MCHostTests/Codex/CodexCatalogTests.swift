@@ -59,20 +59,21 @@ import Testing
 
     // MARK: Skills
 
-    @Test func aSkillIsARowOnlyWhenItsNameCanBeShownAndSentAsItCame() {
+    @Test func aSkillIsARowOnlyWhenItsNameIsAPlainIdentifier() throws {
         let listed: JSONValue = ["data": [
             ["cwd": "/ws", "skills": [
                 ["name": "tidy", "description": "Long form", "shortDescription": "Short\u{1B}[0m form", "path": "/skills/tidy/SKILL.md"],
                 ["name": "tidy", "description": "Again"], ["name": "plain"], ["name": "off", "enabled": false],
                 ["name": "two words"], ["name": "rtl\u{202E}"], ["name": ""], ["name": 3], ["description": "nameless"],
-                ["name": .string(String(repeating: "n", count: 200))], ["name": "🙂"], ["name": "e\u{301}"],
-                ["name": "/slash"], ["name": "$dollar"], ["name": "-dash"], ["name": ".."],
+                ["name": .string(String(repeating: "n", count: 200))], ["name": "🙂"], ["name": "e\u{301}"], ["name": "é"],
+                ["name": "/slash"], ["name": "$dollar"], ["name": "-dash"], ["name": ".."], ["name": "a/b"], ["name": "a b"],
+                ["name": "plugin:do_it-2.0"], ["name": .string(String(repeating: "n", count: 128))],
             ]],
             ["cwd": "/other"], "text",
         ]]
-        let found = CodexCatalog.skills(listed)
-        #expect(found.map(\.name) == ["tidy", "plain", "🙂", "e\u{301}", "-dash", ".."])
-        #expect(found.map(\.summary) == ["Short form", "", "", "", "", ""])
+        let found = try #require(CodexCatalog.skills(listed))
+        #expect(found.map(\.name) == ["tidy", "plain", "plugin:do_it-2.0", String(repeating: "n", count: 128)])
+        #expect(found.map(\.summary) == ["Short form", "", "", ""])
         #expect(found.first?.path == "/skills/tidy/SKILL.md")
         let rows = Self.catalog(skills: listed).commands.filter { $0.source == .skill }
         #expect(rows.map(\.name) == found.map(\.name))
@@ -83,7 +84,7 @@ import Testing
     @Test func aSkillNamedLikeABuiltInIsNotListed() {
         let names = ["review", "model", "logout", "diff", "theme", "init", "mine"]
         let listed = Self.skills(names.map { ["name": .string($0), "description": "Run me"] })
-        #expect(CodexCatalog.skills(listed).map(\.name) == ["mine"])
+        #expect(CodexCatalog.skills(listed)?.map(\.name) == ["mine"])
         let catalog = Self.catalog(skills: listed)
         #expect(catalog.commands.dropLast() == CodexParity.commands[...])
         #expect(Set(catalog.commands.map(\.name)).count == catalog.commands.count)
@@ -95,7 +96,17 @@ import Testing
             .string("/" + String(repeating: "p", count: 2_000)),
         ]
         let listed = Self.skills(paths.enumerated().map { ["name": .string("s\($0.offset)"), "path": $0.element] })
-        #expect(CodexCatalog.skills(listed).map(\.path) == ["/skills/a/SKILL.md", nil, nil, nil, nil, nil, nil, nil])
+        #expect(CodexCatalog.skills(listed)?.map(\.path) == ["/skills/a/SKILL.md", nil, nil, nil, nil, nil, nil, nil])
+    }
+
+    /// An answer without a list is not "no skills": the reader says it could not read it.
+    @Test func anAnswerWithoutAListOfSkillsIsUnreadable() {
+        for unreadable: JSONValue in [.null, [:], ["data": "text"], ["data": [:]], "text"] {
+            #expect(CodexCatalog.skills(unreadable) == nil)
+        }
+        #expect(CodexCatalog.skills(["data": []]) == [])
+        // At the start a failed read leaves the catalog without skills, with Octopod's own rows.
+        #expect(Self.catalog(skills: .null).commands == CodexParity.commands)
     }
 
     @Test func theCatalogIsBounded() {
@@ -109,17 +120,22 @@ import Testing
         let one = Self.catalog(models: ["data": [["id": "big", "supportedReasoningEfforts": .array(efforts)]]])
         #expect(one.models.first?.efforts.count == CodexCatalog.maxEfforts)
         let long = Self.skills([["name": "wordy", "description": .string(String(repeating: "d", count: 100_000))]])
-        #expect(CodexCatalog.skills(long).first?.summary.count == CodexShown.summaryLength)
+        #expect(CodexCatalog.skills(long)?.first?.summary.count == CodexShown.summaryLength)
     }
 
-    @Test func mcpServersAreCleanedAgainAndListedOnce() {
+    /// A name that cleaning would change is dropped, not cleaned: cleaned, it could read as
+    /// another server's.
+    @Test func mcpServersAreListedOnceAndOnlyUnderANameShownAsItCame() {
         let servers = [
             McpServerInfo(name: "zoo\u{1B}[31m", state: .connected, toolCount: 2), McpServerInfo(name: "zoo", state: .failed, toolCount: 9),
             McpServerInfo(name: "\u{202E}", state: .connected, toolCount: nil), McpServerInfo(name: "neg", state: .pending, toolCount: -4),
         ]
         #expect(Self.catalog(mcp: servers).mcp == [
-            McpServerInfo(name: "zoo", state: .connected, toolCount: 2), McpServerInfo(name: "neg", state: .pending, toolCount: 0),
+            McpServerInfo(name: "zoo", state: .failed, toolCount: 9), McpServerInfo(name: "neg", state: .pending, toolCount: 0),
         ])
+        let hostile = ["", "two\nlines", "rtl\u{202E}", String(repeating: "s", count: 129), String(repeating: "s", count: 100_000)]
+        #expect(Self.catalog(mcp: hostile.map { McpServerInfo(name: $0, state: .connected, toolCount: nil) }).mcp.isEmpty)
+        #expect(Self.catalog(mcp: [McpServerInfo(name: "🙂 e\u{301}", state: .connected, toolCount: nil)]).mcp.count == 1)
         let many = (0..<500).map { McpServerInfo(name: "s\($0)", state: .connected, toolCount: nil) }
         #expect(Self.catalog(mcp: many).mcp.count == CodexEventMapper.maxServers)
     }
@@ -173,8 +189,10 @@ import Testing
         #expect(CodexParity.commands.filter { $0.route == .passthrough }.map(\.name) == ["init"])
         #expect(CodexParity.commands.filter(\.changesUserConfig).map(\.name) == ["init"])
         #expect(route("logout") == .terminal(reason: "It changes the global login for every Codex client."))
-        #expect(route("theme") == nil); #expect(route("diff") == nil)
-        #expect(CodexParity.elsewhere["diff"] == "Review")
+        #expect(route("theme") == nil); #expect(route("copy") == nil)
+        #expect(CodexParity.elsewhere["copy"] == "the conversation")
+        // The built-ins Octopod has outside the palette's commands open their surface.
+        #expect(route("diff") == .ui(.review)); #expect(route("mention") == .ui(.mention)); #expect(route("ps") == .ui(.background))
         #expect(CodexParity.commands.allSatisfy { $0.source == .builtin && !$0.summary.isEmpty && !$0.name.hasPrefix("/") })
         // No row names a native command this version does not know, so none is dropped on the wire.
         #expect(!CodexParity.commands.contains { $0.route == .native(.unknown) || $0.route == .ui(.unknown) })
@@ -182,11 +200,16 @@ import Testing
 
     @Test func theCommandsThatChangeWhatTheAgentMayDoNeedPresence() {
         let needing = SessionCommand.allSamples.filter(CodexParity.needsPresence).map(\.name)
-        #expect(Set(needing) == [.rewindConversation, .addDirectory, .reloadPlugins, .reloadSkills, .mcpReconnect, .mcpToggle, .mcpLogin, .memoryMode])
+        #expect(Set(needing) == [
+            .rewindConversation, .fork, .addDirectory, .reloadPlugins, .reloadSkills, .mcpReconnect, .mcpToggle, .mcpLogin, .memoryMode,
+        ])
         // A dry run changes nothing; the rewind itself does.
         #expect(!CodexParity.needsPresence(.rewindFiles(itemId: "i", dryRun: true)))
         #expect(CodexParity.needsPresence(.rewindFiles(itemId: "i", dryRun: false)))
-        #expect(!CodexParity.needsPresence(.mcpList)); #expect(!CodexParity.needsPresence(.unknown))
+        // A fork starts a second conversation, and a command nobody knows is never run without the user.
+        #expect(CodexParity.needsPresence(.fork(itemId: nil))); #expect(CodexParity.needsPresence(.unknown))
+        #expect(!CodexParity.needsPresence(.mcpList)); #expect(!CodexParity.needsPresence(.review(.uncommitted)))
+        #expect(CodexParity.paletteOnly("model") == "Use the command palette for /model")
     }
 
     /// Codex's own `/init` text, as it is in the 0.172.0 binary.
