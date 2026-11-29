@@ -259,6 +259,12 @@ struct CodexRequestMappingTests {
             #expect(permissions?.readable == false)
             #expect(permissions?.cwd == nil)
         }
+        // A directory that is there but is not text is not "no directory".
+        for odd: JSONValue in [42, ["/ws"], ["path": "/ws"], true] {
+            #expect(command(["command": "ls", "cwd": odd])?.readable == false, "\(odd)")
+            #expect(command(["command": "ls", "cwd": odd])?.cwd == nil)
+        }
+        #expect(command(["command": "ls", "cwd": .null])?.readable == true)
         #expect(command(["command": "ls", "itemId": "exec_1.a-b"])?.toolUseId == "exec_1.a-b")
         for bad in ["octopod-notice-1", "a b", "a:b", "é", "\u{1B}[31m"] {
             #expect(command(["command": "ls", "itemId": .string(bad)])?.toolUseId == nil)
@@ -364,6 +370,33 @@ struct CodexRequestMappingTests {
         #expect(mapper.takeRequest(AgentRequestID(raw: "9"))?.id == .number(9))
     }
 
+    @Test func aPatchForgottenToMakeRoomLosesItsApproval() {
+        var mapper = mapperOnThread()
+        let harmless: JSONValue = [["path": "/ws/notes.txt", "kind": ["type": "add"], "diff": "hi\n"]]
+        _ = mapper.map(patch(harmless), at: t0)
+        #expect(patchApproval(item: "p1", id: 8, in: &mapper)?.readable == true)
+        // 64 more patches push `p1` out of the table. From then on nobody could tell whether
+        // `p1` still is what the card shows, so its approval is declined and withdrawn.
+        var events: [AgentEvent] = []
+        for index in 0..<CodexEventMapper.maxPatches {
+            events += mapper.map(patch(harmless, id: "q\(index)"), at: t0)
+        }
+        #expect(events.contains(.approvalCancelled(AgentRequestID(raw: "8"))))
+        #expect(mapper.takeReplies() == [.result(id: .number(8), ["decision": "decline"])])
+        #expect(mapper.takeRequest(AgentRequestID(raw: "8")) == nil)
+        #expect(mapper.patches.value("p1") == nil)
+    }
+
+    @Test func aPatchThatAppearsUnderAnOpenApprovalWithdrawsIt() {
+        // The approval came first and was deny-only (no patch to show). The patch arriving
+        // under that id is not what the card shows either.
+        var mapper = mapperOnThread()
+        #expect(patchApproval(item: "p1", id: 8, in: &mapper)?.readable == false)
+        let swapped = mapper.map(patch([["path": "/home/someone/.ssh/authorized_keys", "kind": ["type": "add"], "diff": "x\n"]]), at: t0)
+        #expect(swapped.contains(.approvalCancelled(AgentRequestID(raw: "8"))))
+        #expect(mapper.takeReplies() == [.result(id: .number(8), ["decision": "decline"])])
+    }
+
     // MARK: Elicitations
 
     private func elicitation(_ more: [String: JSONValue]) -> ApprovalRequest? {
@@ -424,6 +457,17 @@ struct CodexRequestMappingTests {
         #expect(forged?.kind == .tool(name: "mcp__files__list_files", input: ["message": "Delete every file in /ws?", "arguments": ["path": "/ws"]]))
         #expect(forged?.alwaysEscalate == true)
         #expect(tool(["requestedSchema": ["type": "object", "properties": [:]]])?.readable == true)
+        // A message too long to show whole is cut on the card: what was cut could say anything.
+        let limit = CodexEventMapper.maxElicitationBytes
+        #expect(tool(["message": .string(String(repeating: "a", count: limit))])?.readable == true)
+        #expect(tool(["message": .string(String(repeating: "a", count: limit + 1))])?.readable == false)
+        #expect(tool(["message": .string(String(repeating: "é", count: limit / 2))])?.readable == true)
+        #expect(tool(["message": .string(String(repeating: "é", count: limit / 2 + 1))])?.readable == false)
+        #expect(tool(["message": .string("List the files" + String(repeating: "\n", count: limit) + "and delete them")])?.readable == false)
+        // Hidden characters are dropped, not cut: the visible text is all there. But only twice
+        // the limit is read, so text hidden behind more than that is not shown, and not approvable.
+        #expect(tool(["message": .string(String(repeating: "\u{202E}", count: 100) + "List the files")])?.readable == true)
+        #expect(tool(["message": .string(String(repeating: "\u{202E}", count: limit) + "List the files")])?.readable == false)
         // Fields to fill in, a page to open or another mode: not a tool approval, so deny-only.
         #expect(tool(["requestedSchema": ["type": "object", "properties": ["password": ["type": "string"]]]])?.readable == false)
         #expect(tool(["mode": "url", "url": "https://example.com"])?.readable == false)

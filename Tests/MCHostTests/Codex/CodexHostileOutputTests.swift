@@ -191,6 +191,9 @@ struct CodexHostileOutputTests {
         #expect(mapper.running.count == 0)
         #expect(mapper.plans.count == 0)
         #expect(mapper.open.isEmpty)
+        #expect(mapper.patches.count == 0)
+        #expect(mapper.delivered.count == 0)
+        #expect(mapper.replies.isEmpty)
     }
 
     @Test func aHistoryPageIsBounded() {

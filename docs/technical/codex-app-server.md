@@ -226,7 +226,9 @@ its JSON-RPC id: the number, or `s:` and the string.
   - A patch is looked up only when the request names the session's own thread and the turn
     that runs now. An item id alone could name another thread's or an earlier turn's patch.
   - When a `fileChange` item changes after its approval was shown, the approval is declined
-    and withdrawn (`approvalCancelled`).
+    and withdrawn (`approvalCancelled`). The same happens when the mapper no longer
+    remembers the patch: it keeps the turn's last 64, and a patch forgotten to make room,
+    or one that arrives under an id an open approval already names, loses its approval.
   - An MCP tool approval shows the request's own message, cleaned, next to the tool's
     arguments. Whether `_meta` is Codex's own or passed through from the MCP server is not
     verified, so the request is always escalated: no rule and no bypass session allows it.
@@ -237,13 +239,13 @@ its JSON-RPC id: the number, or `s:` and the string.
   tool approval.
 - **Deny-only (`readable: false`):**
   - a command whose `availableDecisions` is present and lacks `accept`;
-  - a command or permissions request whose working directory is not an absolute path of at
-    most 1 024 characters without hidden characters;
+  - a command or permissions request whose working directory is not text, or not an
+    absolute path of at most 1 024 characters without hidden characters;
   - a patch that is not this thread's and this turn's, was not seen, has an unreadable
     change, a change without a text `diff` or of an unknown kind, is empty, has more than 64
     files, or is over 16 KiB;
-  - an MCP tool approval whose names are not shown exactly as sent, or that also asks for
-    fields or a page;
+  - an MCP tool approval whose names are not shown exactly as sent, whose message is longer
+    than the 4 KiB shown, or that also asks for fields or a page;
   - a question list in which any question or option could not be read, or that has more
     than four questions or four options;
   - a form or page `FormSchema` cannot show in full.

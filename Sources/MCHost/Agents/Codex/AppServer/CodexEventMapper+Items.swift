@@ -165,9 +165,15 @@ extension CodexEventMapper {
         } == true
         let known = patches.value(change.id)
         let input = isWhole ? Self.patchInput(change) : nil
-        patches.set(change.id, Patch(
+        let forgotten = patches.set(change.id, Patch(
             at: known?.at ?? now, call: call, paths: change.changes.prefix(Self.maxPatchFiles).map(\.path), input: input))
-        return known.map { $0.input == input } ?? true ? events : events + patchChanged(change.id)
+        // An approval shows the patch as it was when it was asked. A patch that differs now,
+        // or one this table no longer remembers (so nobody can say it is the same), is not
+        // what was shown: its approval goes. So does the approval of a patch forgotten to
+        // make room, which could otherwise change unseen.
+        var withdrawn = known.map { $0.input == input } ?? false ? [] : patchChanged(change.id)
+        if let forgotten { withdrawn += patchChanged(forgotten.key) }
+        return events + withdrawn
     }
 
     // MARK: Showing rows

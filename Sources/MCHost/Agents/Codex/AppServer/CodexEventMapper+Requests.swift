@@ -149,7 +149,10 @@ extension CodexEventMapper {
 
     private func asked(_ request: CodexServerRequest, params: JSONValue) -> Asked? {
         switch request {
-        case .commandApproval(let approval): Self.commandKinds.contains(approval.kind) ? Self.asked(approval) : nil
+        case .commandApproval(let approval):
+            // A `cwd` that is there but is not text reads as none: it must not pass as "no directory".
+            Self.commandKinds.contains(approval.kind)
+                ? Self.asked(approval, cwdWasRead: WireField.value(params, "cwd") == nil || approval.cwd != nil) : nil
         case .fileChangeApproval(let approval): asked(approval)
         case .elicitation(let elicitation): Self.asked(elicitation)
         case .userInput(let input): Self.asked(input, sent: params["questions"])
@@ -162,8 +165,8 @@ extension CodexEventMapper {
     /// Whatever widens what it may do (more permissions, a network host, a kind other than a
     /// plain command) is shown too and makes it the user's alone to allow. It is deny-only
     /// when Codex does not offer `accept`, or names a working directory that cannot be
-    /// shown exactly as sent. The session is offered only when Codex lists `acceptForSession`.
-    private static func asked(_ approval: CodexCommandApproval) -> Asked {
+    /// read or shown exactly as sent. The session is offered only when Codex lists `acceptForSession`.
+    private static func asked(_ approval: CodexCommandApproval, cwdWasRead: Bool) -> Asked {
         var input: [String: JSONValue] = [:]
         input["command"] = approval.command.map { .string(CodexShown.command($0)) }
         input["cwd"] = approval.cwd.map(JSONValue.string)
@@ -187,7 +190,7 @@ extension CodexEventMapper {
         let cwd = approval.cwd.flatMap(folder)
         return Asked(
             kind: .tool(name: approval.command == nil ? networkTool : commandTool, input: .object(input)),
-            readable: (approval.availableDecisions == nil || offered.contains(.accept)) && (approval.cwd == nil) == (cwd == nil),
+            readable: (approval.availableDecisions == nil || offered.contains(.accept)) && (approval.cwd == nil) == (cwd == nil) && cwdWasRead,
             toolUseId: itemId(approval.itemId), cwd: cwd, offersSessionScope: offered.contains(.acceptForSession),
             alwaysEscalate: widens, turnId: approval.turnId)
     }
@@ -242,11 +245,14 @@ extension CodexEventMapper {
     /// allow (never a rule's, never a bypass session's), and the card shows the request's
     /// own message next to the tool's arguments.
     ///
-    /// It can be approved only when both names are shown exactly as sent and the request
-    /// asks for nothing but a yes or a no: one with fields to fill in or a page to open is
+    /// It can be approved only when both names are shown exactly as sent, the whole message
+    /// is shown (one cut at `maxElicitationBytes` is not), and the request asks for nothing
+    /// but a yes or a no: one with fields to fill in or a page to open is
     /// not a tool approval.
     private static func toolAsked(_ elicitation: CodexElicitation) -> Asked {
         let message = CodexShown.block(elicitation.message, maxBytes: maxElicitationBytes)
+        // Cleaned with room for all of it: the same text means nothing was cut from what is shown.
+        let isWhole = message == CodexShown.block(elicitation.message, maxBytes: max(maxElicitationBytes, elicitation.message.utf8.count))
         let tool = WireField.string(elicitation.meta, "tool_name") ?? ""
         let names = [elicitation.serverName, tool]
         let exact = names.allSatisfy { CodexShown.isClean($0, maxLength: CodexShown.nameLength) && !$0.contains(where: \.isWhitespace) }
@@ -255,7 +261,7 @@ extension CodexEventMapper {
         let input: JSONValue = .object(["message": .string(message), "arguments": WireField.value(elicitation.meta, "tool_params") ?? .object([:])])
         return Asked(
             kind: .tool(name: "\(mcpPrefix)\(shown[0])__\(shown[1])", input: input),
-            readable: exact && fields == 0 && elicitation.mode == "form" && elicitation.url == nil, alwaysEscalate: true,
+            readable: exact && isWhole && fields == 0 && elicitation.mode == "form" && elicitation.url == nil, alwaysEscalate: true,
             turnId: elicitation.turnId)
     }
 
