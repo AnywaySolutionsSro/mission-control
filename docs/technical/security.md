@@ -92,6 +92,12 @@ Each of these is true of the code today. A change that breaks one is a security 
 - The host folder and everything private in it is 0700 or 0600, checked before use, never loosened.
 - Files are opened with `O_NOFOLLOW` where a link could be planted.
 - The host never modifies the user's agent configuration under `~/.claude` or `~/.codex`. It reads transcripts and rollouts there.
+- The supervisor's doctor reads agent configuration (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, a project's `.claude/` and `.mcp.json`, hook scripts) for the model, and only through `AgentConfigRoots` and `ConfigRedactor` (`Sources/MCHost/Doctor/`):
+  - a config file is shown as an outline whose values come from a per-target allowlist; no allowlist holds an environment, a header, an argument, a URL or a credential helper;
+  - on top, every shown value and every script line passes a filter that redacts anything shaped like a secret;
+  - `~/.codex/auth.json`, `~/.claude/.credentials.json`, keychains, any name holding `auth`, `credential`, `token` or `secret`, anything `SensitiveNames` refuses and anything outside the home and the attached project are never opened, by the path as written and by where it leads;
+  - `~/.claude.json` is never shown: only MCP server names and the project's trust flag are taken from it;
+  - nothing is written and no hook is run. See [supervisor.md](supervisor.md#doctor-tools).
 - The one write to `~/.ssh/authorized_keys` happens when the user presses the install button on the Studio (`AuthorizedKeysInstaller`), after a backup.
 
 ### The network
@@ -111,11 +117,13 @@ The working agreement asks for security first. When a change touches any of thes
 - `PhoneScope` and `PhoneTokenSigner`;
 - `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
+- `AgentConfigRoots`, `ConfigTarget.shownKeyPaths`, `ConfigRedactor`, `TomlOutline` and `HookCatalog.readableScript` (what of the agents' config reaches the model);
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
 
 ## Known gaps
 
+- **Redaction by shape.** The doctor's second filter (`ConfigRedactor.redactLine`) guesses. A hook script, or a file of the project read in a doctor run, that holds a short secret under an ordinary name and with no known shape is sent to the model as it is. Config files do not depend on it: their values are shown from an allowlist only.
 - **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
 - **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
 

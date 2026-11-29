@@ -183,12 +183,36 @@ Turn on **Doctor** (the stethoscope beside **Looking at: …**, ⇧⌘J, or **Vi
 
 - The note in place of **Looking at: …** says what the doctor looks at and what it costs: at most **$1.50 a question**, from the supervisor's monthly budget. A normal question costs at most $0.50.
 - Nothing on screen is sent with your question: no excerpt, no approval, no session. When you are on a project or one of its sessions, only that project's name goes with it, and the doctor may read the project's files.
-- It cannot read files whose names hold `auth`, `credential`, `token` or `secret`, or anything in `.codex`, `.claude` or `.mcp.json`. Reading agent settings safely comes in a later version.
-- The doctor can list your projects and sessions. It reads and advises; it changes nothing and proposes nothing yet.
+- The doctor can list your projects and sessions. It reads and advises; it changes nothing, runs nothing and proposes nothing yet.
 - Ready-made questions are hidden while Doctor is on.
 - Your question shows "Doctor" above it in the thread. Turn **Doctor** off to ask about the screen again.
 
 ![The supervisor panel in Doctor mode](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/inDoctorMode.panel-doctor-light.png)
+
+#### What it can see
+
+The doctor reads the agents' setup on the Studio, with secrets taken out before anything leaves the Mac:
+
+| It can read | What it gets |
+|---|---|
+| A check-up of both agents | Versions and whether Octopod supports them, sign-in, whether the project's folder is trusted, each settings file (size, date, valid or not), how many hooks and MCP servers there are, and problems Octopod finds itself: a hook whose file is missing or not executable, an unknown hook event, a file that is not valid JSON, the same setting in your settings and the project's |
+| Settings files: `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `~/.codex/config.toml`, `~/.codex/hooks.json`, the project's `.mcp.json` | Every setting's name. Values only for a fixed list: hook commands, matchers and timeouts, the model, permission rules, enabled plugins and MCP servers, sandbox and approval mode, folder trust, an MCP server's command. Every other value reads `‹redacted›` |
+| Hooks | Each hook's event, matcher, timeout, file and command |
+| Hook scripts | A script in `~/.codex/hooks`, `~/.claude/hooks` or the project's `.claude/hooks`, or one a hook command names |
+| MCP servers | Name, where it is set, kind, the command's name or the server's host, and the names of its environment variables and headers. Never their values |
+| The project's files | As other questions do, and also `.claude/` and `.mcp.json`. Their JSON files show names only, without values |
+
+What it never gets:
+
+- Values of environment variables, headers and arguments, and `apiKeyHelper`.
+- Anything that looks like a secret, wherever it is: a value named like a token, key, password or secret, an `Authorization` header, a token by its shape, a long random string. It reads `‹redacted›`. This also hides some harmless text, such as long ids.
+- `~/.codex/auth.json`, `~/.claude/.credentials.json`, your keychains, `~/.ssh`, `.env` files, and any file whose name holds `auth`, `credential`, `token` or `secret`. These are never opened.
+- `~/.claude.json`. Only the names of its MCP servers and whether the project's folder is trusted are taken from it.
+- Anything outside your home folder and the project you are on.
+
+The doctor never asks you to paste a secret. If a redacted value matters, it says which setting to look at yourself.
+
+A secret written in a hook script under an ordinary name, with no recognisable shape, is not hidden. Keep secrets out of hook scripts.
 
 ## Tools
 
@@ -201,7 +225,7 @@ What it can look at today:
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
 | **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries, its budget and the project's suggestions |
-| **Doctor** (in the panel) | Your projects and sessions, and the files of the project you are on, when there is one |
+| **Doctor** (in the panel) | Your projects and sessions, the agents' setup with secrets redacted (see [What it can see](#what-it-can-see)), and the files of the project you are on, when there is one |
 | **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, all suggestions, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.

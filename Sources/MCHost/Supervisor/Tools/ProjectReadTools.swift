@@ -3,7 +3,9 @@ import MCProtocol
 
 /// Read tools over the project a run is about: its files, its git state and the images that
 /// could be its logo. Offered only when the run has a project. A doctor run reads the files
-/// with agent config and credential-like names hidden (`ProjectFiles.hidingAgentConfig`).
+/// with credential-like names hidden (`ProjectFiles.hidingAgentConfig`) and every line it
+/// gets redacted (`doctorText`); in return it may open the project's `.claude/` and
+/// `.mcp.json` (`ProjectFiles.openingAgentConfig`), whose JSON is shown with keys only.
 enum ProjectReadTools {
     static let gitStatus = "git_status"
     static let findLogos = "find_project_logos"
@@ -25,23 +27,29 @@ enum ProjectReadTools {
                 ["path": SupervisorTool.string, "offset": SupervisorTool.integer("First line, 1-based"),
                  "limit": SupervisorTool.integer("At most 400 lines")],
                 required: ["path"]), kinds: fileKinds
-        ) { input, files, _ in
+        ) { input, files, context in
             guard let path = input["path"]?.stringValue else { return .failure(missingArguments) }
-            return files.readFile(path, offset: int(input["offset"]), limit: int(input["limit"])).mapError(refusal)
+            let text = files.readFile(path, offset: int(input["offset"]), limit: int(input["limit"])).mapError(refusal)
+            guard context.kind == .doctor else { return text }
+            // Where the file really lies decides, so a link to a config file reads as one.
+            let isConfig = (try? files.resolve(path).get()).map(isAgentConfig) ?? true
+            return text.map { doctorText($0, line: isConfig ? ConfigRedactor.keysOnly : ConfigRedactor.redactLine) }
         },
         tool(
             SupervisorTools.listDirectory, "List a directory in the project. Use \".\" for the root.",
             SupervisorTool.schema(["path": SupervisorTool.string], required: ["path"]), kinds: fileKinds
-        ) { input, files, _ in
+        ) { input, files, context in
             guard let path = input["path"]?.stringValue else { return .failure(missingArguments) }
-            return files.listDirectory(path).mapError(refusal)
+            let text = files.listDirectory(path).mapError(refusal)
+            return context.kind == .doctor ? text.map { doctorText($0, line: ConfigRedactor.redactLine) } : text
         },
         tool(
             SupervisorTools.search, "Find lines holding a literal text (case-insensitive) under a path in the project.",
             SupervisorTool.schema(["pattern": SupervisorTool.string, "path": SupervisorTool.string], required: ["pattern"]), kinds: fileKinds
-        ) { input, files, _ in
+        ) { input, files, context in
             guard let pattern = input["pattern"]?.stringValue else { return .failure(missingArguments) }
-            return files.search(pattern, in: input["path"]?.stringValue).mapError(refusal)
+            let text = files.search(pattern, in: input["path"]?.stringValue).mapError(refusal)
+            return context.kind == .doctor ? text.map { doctorText($0, line: doctorSearchLine) } : text
         },
         tool(
             gitStatus, "The project's git state: branch, head, upstream, changed files and recent commits.",
@@ -74,8 +82,37 @@ enum ProjectReadTools {
                 guard let files = context.files else {
                     return .failure(ToolRefusal("refused: no project is attached, so nothing can be read"))
                 }
-                return await run(input, context.kind == .doctor ? files.hidingAgentConfig : files, context)
+                // The doctor's view opens agent config only here, where every tool redacts what it returns.
+                return await run(input, context.kind == .doctor ? files.hidingAgentConfig.openingAgentConfig : files, context)
             })
+    }
+
+    // MARK: - A doctor run's text
+
+    /// Text a file tool made, each line through `line`, within the tool's own byte limit.
+    static func doctorText(_ text: String, line: (String) -> String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line(String($0)) }
+        return SupervisorText.bounded(lines.joined(separator: "\n"), maxBytes: ProjectFiles.maxReadBytes)
+    }
+
+    /// Whether a resolved path is a JSON file of agent config: a file whose name holds
+    /// `.mcp.json`, or one below a `.claude` folder whose name holds `.json` (so a backup
+    /// such as `settings.json.bak` counts), in any case. Such a file is shown with its keys
+    /// and no value (`ConfigRedactor.keysOnly`); `agent_config` shows the allowlisted values.
+    static func isAgentConfig(_ path: String) -> Bool {
+        let parts = path.lowercased().split(separator: "/")
+        let name = parts.last.map(String.init)
+        return name.map { $0.contains(".mcp.json") || (parts.contains(".claude") && $0.contains(".json")) } == true
+    }
+
+    /// One line of a search (`file:line: text`). The file is told from the line itself, so
+    /// it errs towards config: a line that holds `.mcp.json`, or `.claude/` and `.json`,
+    /// anywhere (in any case), or whose path was cut ("…"), keeps keys only.
+    static func doctorSearchLine(_ line: String) -> String {
+        let lowered = line.lowercased()
+        let isConfig = line.hasPrefix(SupervisorText.ellipsis) || lowered.contains(".mcp.json")
+            || (lowered.contains(".claude/") && lowered.contains(".json"))
+        return isConfig ? ConfigRedactor.keysOnly(line) : ConfigRedactor.redactLine(line)
     }
 
     private static func refusal(_ failure: ProjectFiles.Failure) -> ToolRefusal {
