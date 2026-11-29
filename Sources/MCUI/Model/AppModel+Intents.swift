@@ -207,16 +207,12 @@ extension AppModel {
     // MARK: Sessions
 
 
-    public func sendText(sessionId: String, text: String) {
-        guard let session = sessions.first(where: { $0.id == sessionId }),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        // While the link is coming back, the message waits (`AppModel+Offline`).
-        guard !isQueueing else {
-            enqueueText(session, text: text)
-            return
-        }
-        onSend(.sendText(sessionId: sessionId, text: text))
-        noteQueued(text, for: sessionId)
+    /// Sends `text` to the session, or queues it while the link comes back. False when
+    /// nothing went (a failed link, blank text, a gone session, a full offline queue): the
+    /// caller keeps the text.
+    @discardableResult
+    public func sendText(sessionId: String, text: String) -> Bool {
+        submit(text, to: sessionId, clientId: UUID())
     }
 
     /// Sends Escape to the session and confirms it with a toast: the agent may take a
@@ -279,10 +275,15 @@ extension AppModel {
         }
         if handleQuestionKey(input) { return true }
         guard let intent = KeyMap.intent(for: input) else { return false }
-        return perform(intent)
+        return perform(intent, isCommandChord: input.modifiers.contains(.command))
     }
 
-    public func perform(_ intent: KeyIntent) -> Bool {
+    /// `isCommandChord`: the intent came from a ⌘ shortcut (a menu item or ⌘-key). Window
+    /// shortcuts (New session, search, the areas) then run even while a text field has the
+    /// keyboard; the same intents from a plain key (`/`, `n`…) still wait while text is being
+    /// typed. Nothing else is widened: a decision never runs while a field or a reply is open,
+    /// whatever the caller says.
+    public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
             return cancel()
         }
@@ -294,7 +295,7 @@ extension AppModel {
         if let handled = performSessionCommand(intent) ?? performSessionSwitch(intent) {
             return handled
         }
-        guard !isReplying, !isEditingText else { return false }
+        guard (isCommandChord && intent.isWindowShortcut) || (!isReplying && !isEditingText) else { return false }
         switch intent {
         case .moveNext: moveCursor(by: 1)
         case .movePrevious: moveCursor(by: -1)

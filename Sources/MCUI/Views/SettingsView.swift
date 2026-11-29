@@ -75,12 +75,14 @@ public struct SettingsView: View {
             .scrollIndicators(.automatic)
         }
         .overlay { signIn }
+        // Settings is its own window: an Undo toast for a change made here shows here too.
+        .overlay(alignment: .bottom) { ToastView(model: shell.model) }
         .frame(width: Self.size.width, height: Self.size.height)
         .background { Backdrop(isWaiting: false) }
         .onChange(of: shell.model.projectSources.pendingOpen, initial: true, openRequested)
     }
 
-    /// "Add project source…" elsewhere in the app opens Projects with the add flow.
+    /// "Add project…" or "N suggestions" elsewhere in the app opens Projects with the add flow.
     func openRequested() {
         if shell.model.projectSources.consumeOpenRequest() {
             section = .projects

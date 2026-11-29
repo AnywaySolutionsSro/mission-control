@@ -235,13 +235,26 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         #expect(HookIntake.defaultFirstLineTimeout == .seconds(5))
     }
 
-    /// M3: a hook connection must send its envelope promptly or it is closed.
+    /// M3: a hook connection must send its envelope promptly or it is closed. "Promptly" is
+    /// the intake's own first-line timeout, shown by order instead of by a stopwatch: a
+    /// silent connection made earlier, to an intake that waits an hour, is still served
+    /// after the one to the 200 ms intake was closed.
     @Test func aSilentHookConnectionIsClosed() async throws {
         try await withServers(firstLineTimeout: .milliseconds(200)) { h in
-            let hook = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
-            let started = ContinuousClock.now
-            #expect(try await readMessage(HookReply.self, from: hook, timeout: .seconds(5)) == nil)
-            #expect(ContinuousClock.now - started < .seconds(3))
+            try h.addSession()
+            let patientPath = h.paths.hookSocket.deletingLastPathComponent().appendingPathComponent("patient.sock").path
+            let patient = try HookIntake(engine: h.engine, path: patientPath, firstLineTimeout: .seconds(3_600))
+            try patient.start()
+            defer { patient.stop() }
+            let waiting = try await UnixSocketClient.connect(path: patientPath)
+            let silent = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
+            // End of stream: the host closed it. (This side giving up would throw instead.)
+            #expect(try await readMessage(HookReply.self, from: silent) == nil)
+            // The patient intake's connection is older and just as silent, and still open.
+            #expect(try h.session()?.status == .working)
+            try await send(h.event(.stop), on: waiting)
+            #expect(try await readMessage(HookReply.self, from: waiting) == nil)
+            #expect(try h.session()?.status == .idle)
         }
     }
 

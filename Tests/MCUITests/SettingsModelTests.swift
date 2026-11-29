@@ -217,7 +217,9 @@ final class HostSettingsRig {
 
     init() throws {
         root = try HostRoot()
-        settings = HostSettings(url: root.paths.config, home: "/Users/me") { [unowned self] in
+        settings = HostSettings(url: root.paths.config, home: "/Users/me") { [weak self] in
+            // Held weakly: a reload that lands after the rig is gone must not trap.
+            guard let self else { return false }
             reloads += 1
             return reloadResult
         }
@@ -371,7 +373,7 @@ struct HostReloadTests {
         let atelier = projects.appendingPathComponent("atelier")
         try FileManager.default.createDirectory(at: atelier.appendingPathComponent(".git"), withIntermediateDirectories: true)
         var config = try HostConfig.load(from: root.paths.config)
-        config.projectRoots = [projects.path]
+        config.setProjectSources([ProjectSource(path: projects.path), ProjectSource(path: atelier.path, kind: .project)])
         try config.save(to: root.paths.config)
         let runtime = makeRuntime(root)
         try await runtime.start()
@@ -397,7 +399,9 @@ struct HostReloadTests {
         let projects = root.base.appendingPathComponent("more")
         try FileManager.default.createDirectory(at: projects.appendingPathComponent("atelier/.git"), withIntermediateDirectories: true)
         var config = try HostConfig.load(from: root.paths.config)
-        config.projectRoots = [projects.path]
+        config.setProjectSources([
+            ProjectSource(path: projects.path), ProjectSource(path: projects.path + "/atelier", kind: .project),
+        ])
         config.ntfy.enabled = true
         try config.save(to: root.paths.config)
         #expect(await runtime.reloadConfig())

@@ -13,6 +13,9 @@ The **Conversation** view (⌘T switches between it and the Terminal) shows the 
 - **Background work.** When the agent waits on something running in the background, the card says so, for example "Idle · 1 background shell running · Claude continues when it finishes", with **Show** and **Hide**.
 - **Scrolling.** The view follows new messages. When you scroll back, a pill offers "↓ N new" or "↓ Latest". **Show earlier** at the top loads older messages.
 - **Copying.** Hover a message for **Copy**. Code blocks have their own **Copy**. Text can be selected.
+- **Thin centred lines** mark what happened to the session rather than what was said, for example "Interrupted", "Compacted" or "Resumed".
+- **Subagent work** shows under the step that started it, indented behind a line. The newest 24 of its steps show, and older ones are counted ("3 earlier steps").
+- **"edited"** on a step means you changed what the tool would run before it ran.
 
 When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The terminal still shows the session." with **Open terminal**.
 
@@ -20,10 +23,26 @@ When the host can't read this agent's conversation, the view says "Conversation 
 
 Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or press ⌘L to jump to it.
 
-- **Return** sends. **Shift-Return** or **Option-Return** adds a line.
-- The agent reads your message after its current step. Until it does, the message shows dimmed: "Queued — Claude will read it after the current step".
-- With Claude, **Control-Return** sends now, without waiting for the current step. On a queued message, **Send now** does the same for every queued message.
-- A message the agent still hasn't read after 5 minutes shows **May not have been received**, with **Open terminal** to check.
+- **Return** sends, whether or not the agent is working. **Shift-Return**, **Option-Return** or **Control-Return** adds a line.
+- Until the conversation shows your message, it stays dimmed under the conversation, with one line saying what became of it:
+
+| The line says | What it means | What you can do |
+|---|---|---|
+| (nothing) | Just sent. | Nothing needed. |
+| Sending… | No answer from the host after 2 seconds. | Wait. |
+| Not confirmed | No answer after 30 seconds: it may not have arrived. | **Send again**, when the host has confirmed messages on this connection. Octopod then sends it under the same name, which such a host takes only once. A host that never confirms messages gets no **Send again** here, because it might type the message twice. |
+| Claude reads it after the current step | The agent is holding it for its next step. | **Take back**. |
+| Taking back… | Octopod asked the agent to give it back. | Wait. If the agent hasn't used it yet, it goes, and its text is added to the end of what you are typing; where you are typing stays put. If the connection drops first, **Take back** comes back. |
+| Delivered into the current step | The agent took it into what it is doing now. | Nothing needed. It joins the conversation shortly. |
+| Not delivered: the turn was stopped | You interrupted before the agent read it. | **Send again**. |
+
+**Send again** is hidden while the connection has failed. When the connection has failed, or too many actions are already waiting for it, a message is not taken, and its text (and any attachments) stays where you typed it: in the composer or the review's ask bar.
+
+### Permission mode
+
+- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why.
+- **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
+- A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 
 The composer reads **Disconnected** while there is no link, and **Session ended** for an ended session.
 
@@ -33,7 +52,7 @@ The composer reads **Disconnected** while there is no link, and **Session ended*
 
 The chips under the composer open small menus:
 
-- **MODEL**: pick the session's model, or **Default model**. With Claude, switching the model restarts Claude; the conversation is kept. The chip shows **Switching…** until it is done.
+- **MODEL**: pick the session's model, or **Default model**. When the session reports its own models, the menu lists those (and **EFFORT** lists the current model's efforts), and a change applies at once. Otherwise, with Claude, switching the model restarts Claude. Either way the conversation is kept. The chip shows **Switching…** until it is done.
 - **EFFORT**: pick the reasoning effort, or **Default effort**.
 - **AGENT**: **Restart session** ("Runs the newer build; keeps the conversation") and **Sign in again…** ("If the agent says its sign-in ended").
 

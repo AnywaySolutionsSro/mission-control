@@ -111,9 +111,11 @@ func realTemporaryDirectory() -> String {
     return String(cString: resolved)
 }
 
-/// Polls `condition` for up to about 5 s.
+/// Polls `condition` until it holds. Bounded by polls (at least a minute of sleeping), not by
+/// a deadline: a busy machine stretches every poll, so the wait grows with the load instead
+/// of running out because of it. A condition that holds returns at once.
 func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    for _ in 0..<6_000 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }
@@ -145,7 +147,9 @@ struct EngineHarness {
         timeline: TimelineService? = nil,
         codexPath: String? = nil,
         git: ((URL) -> GitService)? = nil,
-        background: BackgroundTaskWatch? = nil
+        background: BackgroundTaskWatch? = nil,
+        alsoProjects: [String] = [],
+        legacyProjects: [String]? = nil
     ) throws {
         // Resolved (/private/var/…) because the scanner reports resolved paths.
         base = URL(fileURLWithPath: realTemporaryDirectory())
@@ -161,13 +165,25 @@ struct EngineHarness {
         runner = ScriptedRunner(respond: respond)
         poster = PostRecorder()
         clock = TestDate()
-        config = HostConfig(
+        var config = HostConfig(
             projectRoots: [projects.path],
             ntfy: NtfyConfig(server: URL(string: "https://ntfy.example.com")!, topic: "mc-topic", enabled: ntfyEnabled),
             claudePath: "/opt/claude/bin/claude",
             tmuxPath: "/opt/homebrew/bin/tmux",
-            codexPath: codexPath
+            codexPath: codexPath,
+            // A config from before explicit projects (P1), migrated on first scan: the
+            // projects folder and `legacyProjects` (under `base`) as single-project sources.
+            explicitProjects: legacyProjects == nil ? true : nil
         )
+        if let legacyProjects {
+            let base = base
+            let sources = legacyProjects.map { ProjectSource(path: base.appendingPathComponent($0).path, kind: .project) }
+            config.projectRoots += sources.map(\.path)
+            config.projectSourceDetails = sources.isEmpty ? nil : sources
+        } else {
+            config = config.addingProjects([demo.path] + alsoProjects.map { projects.appendingPathComponent($0).path })
+        }
+        self.config = config
         let clock = clock
         engine = HostEngine(
             store: store,
@@ -195,6 +211,15 @@ struct EngineHarness {
 
     func cleanup() {
         try? FileManager.default.removeItem(at: base)
+    }
+
+    /// A folder under the harness, with a `.git` folder when `git`; its path.
+    @discardableResult
+    func makeFolder(_ relative: String, git: Bool = false) throws -> String {
+        let url = base.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(
+            at: git ? url.appendingPathComponent(".git") : url, withIntermediateDirectories: true)
+        return url.path
     }
 
     /// A known session `s-1` in `demo`, stored directly.

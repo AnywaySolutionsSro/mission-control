@@ -206,7 +206,7 @@ struct SupervisorTextTests {
         #expect(active.label == "Active" && active.tone == .success && active.allowsWork)
         #expect(active.reason == "$12 of $200 this month")
         let limited = BudgetPillModel(ProjectFixtures.budget(.limited, spent: 162, reason: "Past 80 %\u{1B}[2J"))
-        #expect(limited.label == "Limited · $162 of $200" && limited.tone == .neutral && limited.allowsWork)
+        #expect(limited.label == "Limited · $162 of $200" && limited.tone == .warning && limited.allowsWork)
         #expect(limited.reason == "Past 80 %")
         let stopped = BudgetPillModel(ProjectFixtures.budget(.stopped, reason: ""))
         #expect(stopped.label == "Stopped" && stopped.tone == .danger && !stopped.allowsWork)

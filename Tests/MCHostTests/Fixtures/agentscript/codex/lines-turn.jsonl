@@ -1,0 +1,14 @@
+{"id":1,"result":{"userAgent":"octopod/0.172.0 (Mac OS 26.1.0; arm64) vscode/1.0.0","codexHome":"/Users/x/.codex","platformOs":"macos"}}
+{"id":3,"result":{"thread":{"id":"thr-1","path":"/Users/x/.codex/sessions/2026/11/28/rollout-thr-1.jsonl","source":"vscode","model":"gpt-6.2-astra","reasoningEffort":"high","status":{"type":"idle"},"turns":[]},"model":"gpt-6.2-astra"}}
+{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress","items":[]}}}
+{"method":"item/started","params":{"item":{"type":"userMessage","id":"u1","clientId":"C1","content":[{"type":"text","text":"Run echo hi","text_elements":[]}]},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1800000000000}}
+{"method":"item/completed","params":{"item":{"type":"userMessage","id":"u1","clientId":"C1","content":[{"type":"text","text":"Run echo hi","text_elements":[]}]},"threadId":"thr-1","turnId":"turn-1","completedAtMs":1800000000001}}
+{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'echo hi'","cwd":"/ws","status":"inProgress","commandActions":[{"type":"unknown","command":"echo hi"}]},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1800000000100}}
+{"method":"item/commandExecution/outputDelta","params":{"itemId":"exec-1","delta":"hi\n","threadId":"thr-1","turnId":"turn-1"}}
+{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'echo hi'","cwd":"/ws","status":"completed","commandActions":[{"type":"unknown","command":"echo hi"}],"aggregatedOutput":"hi\n","exitCode":0,"durationMs":42},"threadId":"thr-1","turnId":"turn-1","completedAtMs":1800000000142}}
+{"method":"hook/completed","params":{"threadId":"thr-1","turnId":"turn-1","run":{"eventName":"stop","source":"user","status":"failed","entries":[]}}}
+{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"do","threadId":"thr-1","turnId":"turn-1"}}
+{"method":"item/agentMessage/delta","params":{"itemId":"msg-1","delta":"ne","threadId":"thr-1","turnId":"turn-1"}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"done","phase":"final_answer"},"threadId":"thr-1","turnId":"turn-1","completedAtMs":1800000000300}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":53094,"inputTokens":53053,"cachedInputTokens":33664,"outputTokens":41,"reasoningOutputTokens":0},"last":{"totalTokens":53094,"inputTokens":53053,"cachedInputTokens":33664,"outputTokens":41,"reasoningOutputTokens":0},"modelContextWindow":272000}}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"completed","items":[{"type":"agentMessage","id":"msg-1","text":"done","phase":"final_answer"}],"durationMs":310}}}

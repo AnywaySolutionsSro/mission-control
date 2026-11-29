@@ -355,23 +355,24 @@ struct SessionNameStartTests {
         sent.all.filter { if case .startSession = $0 { true } else { false } }
     }
 
-    @Test func returnPassesTheNameByAndTabReachesIt() {
+    @Test func returnWalksThroughTheNameStep() {
         let model = makeModel()
         model.beginNewSession()
         model.confirmNewSessionStep()
         #expect(model.newSessionStep == .permissions)
         model.confirmNewSessionStep()
-        #expect(model.newSessionStep == .prompt)
-        model.moveNewSessionStep(by: -1)
         #expect(model.newSessionStep == .name)
         #expect(NewSessionStep.name.title == "Name")
-        #expect(NewSessionStep.name.keyHint == "optional · ↩ start · ⇥ prompt")
+        #expect(NewSessionStep.name.keyHint == "optional · ↩ next · ⌘↩ start")
         #expect(NewSessionKeyMap.key(for: KeyInput(key: "j", modifiers: []), step: .name, isTyping: false) == nil)
         // Its letters are the field's, never the panel's.
         #expect(!model.handle(KeyInput(key: "j", modifiers: [])))
         model.newSessionPermissionMode = .acceptEdits
         model.newSessionName = "Billing retries"
-        // Return in the Name step starts the session, named.
+        // Return in the Name step moves on to the prompt; Return there starts the session, named.
+        NewSessionNameField(model: model).actions.onSubmit()
+        #expect(model.newSessionStep == .prompt)
+        #expect(starts.isEmpty)
         model.confirmNewSessionStep()
         #expect(starts.last == .startSession(
             projectPath: "/Users/me/code/atelier", prompt: nil, permissionMode: .acceptEdits, title: "Billing retries"))
@@ -395,6 +396,31 @@ struct SessionNameStartTests {
         model.nameFocusChanged(false)
         #expect(model.newSessionStep == .project)
         #expect(!model.isTextInputFocused)
+    }
+
+    @Test func returnInTheNameStepChecksTheNameFirst() {
+        let model = makeModel()
+        model.beginNewSession()
+        model.goToNewSessionStep(.name)
+        model.newSessionName = "two\nlines"
+        model.confirmNewSessionStep()
+        #expect(model.newSessionStep == .name)
+        #expect(model.newSessionNameError == SessionTitle.control.message)
+        model.newSessionName = "Billing"
+        model.confirmNewSessionStep()
+        #expect(model.newSessionStep == .prompt)
+    }
+
+    @Test(arguments: [NewSessionStep.name, .prompt])
+    func commandReturnStartsFromTheNameAndThePrompt(step: NewSessionStep) {
+        let model = makeModel()
+        model.beginNewSession()
+        model.goToNewSessionStep(step)
+        model.newSessionName = "Billing"
+        #expect(model.handle(KeyInput(key: KeyEquivalent.return.character, modifiers: .command)))
+        #expect(starts.last == .startSession(
+            projectPath: "/Users/me/code/atelier", prompt: nil, permissionMode: .rules, title: "Billing"))
+        #expect(!model.isComposingSession)
     }
 
     @Test func theNameFieldsActions() {

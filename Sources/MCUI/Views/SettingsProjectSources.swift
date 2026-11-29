@@ -1,8 +1,9 @@
 import MCProtocol
 import SwiftUI
 
-/// Settings › Projects: where the Studio finds projects (W4-ROOTS), on both Macs. Each
-/// change goes to the Studio at once and is saved there; nothing waits for a Save button.
+/// Settings › Projects: the folders whose repositories the Studio suggests as projects
+/// (W4-ROOTS, P1), on both Macs. Each change goes to the Studio at once and is saved
+/// there; nothing waits for a Save button.
 struct ProjectSourcesCard: View {
     let model: AppModel
     /// The Studio's settings, for its own folder picker; nil on a laptop.
@@ -27,12 +28,12 @@ struct ProjectSourcesCard: View {
 
     @ViewBuilder private var list: some View {
         VStack(spacing: Metrics.xxs) {
-            if let statuses = sources.statuses {
-                ForEach(statuses) { status in
+            if sources.statuses != nil {
+                ForEach(sources.shownFolderSources) { status in
                     ProjectSourceRow(model: model, status: status)
                 }
-                if statuses.isEmpty {
-                    note("folder.badge.questionmark", "No sources yet: New Session has no projects to offer.")
+                if sources.shownFolderSources.isEmpty {
+                    note("folder.badge.questionmark", "No sources yet: nothing to suggest or add projects from.")
                 }
             } else {
                 note("hourglass", "Asking the Studio for its project sources…")
@@ -48,13 +49,13 @@ struct ProjectSourcesCard: View {
 
     private var footer: some View {
         HStack {
-            Text("Each folder inside a source becomes a project, git repository or not; or add one project on its own. Saved on the Studio as soon as you add or remove one.")
+            Text("The Studio suggests the git repositories inside each source; you choose which become projects. Saved on the Studio as soon as you add or remove one.")
                 .font(Typography.small)
                 .foregroundStyle(Palette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Metrics.md)
             Button(action: add) {
-                PillLabel(title: "Add Project Source…", symbol: "plus", key: nil)
+                PillLabel(title: "Add Source or Project…", symbol: "plus", key: nil)
             }
             .buttonStyle(PillStyle(kind: .outline))
             .fixedSize()
@@ -74,7 +75,7 @@ struct ProjectSourceRow: View {
     var body: some View {
         let line = Self.detail(status)
         HStack(spacing: Metrics.md) {
-            Image(systemName: status.source.kind == .project ? "shippingbox.fill" : "folder.fill")
+            Image(systemName: "folder.fill")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.accent)
                 .frame(width: 18)
@@ -108,15 +109,13 @@ struct ProjectSourceRow: View {
         model.removeProjectSource(status.source.path)
     }
 
-    /// "Folder of projects · 2 levels · 12 projects (1 also in another source)", or what is wrong.
+    /// "Folder · 2 levels · 12 suggestions (1 also in another source)", or what is wrong.
     static func detail(_ status: ProjectSourceStatus) -> (text: String, isProblem: Bool) {
-        let kind = status.source.kind == .project
-            ? "Single project"
-            : "Folder of projects" + (status.source.depth > 1 ? " · \(status.source.depth) levels" : "")
+        let kind = "Folder" + (status.source.depth > 1 ? " · \(status.source.depth) levels" : "")
         if let problem = status.problem { return ("\(kind) · \(problem)", true) }
-        guard status.projectCount > 0 else { return ("\(kind) · No projects found", true) }
-        let count = ProjectSourceAddPanel.projects(status.projectCount)
         let shared = status.sharedCount > 0 ? " (\(status.sharedCount) also in another source)" : ""
+        guard status.projectCount > 0 else { return ("\(kind) · Nothing new to suggest\(shared)", false) }
+        let count = status.projectCount == 1 ? "1 suggestion" : "\(status.projectCount) suggestions"
         return ("\(kind) · \(count)\(shared)", false)
     }
 }

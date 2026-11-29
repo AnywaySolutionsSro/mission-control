@@ -281,7 +281,7 @@ struct ReviewModelTests {
         #expect(model.review != nil)
         review.askDraft = "In `x`: rename this"
         model.sendReviewAsk()
-        #expect(sent.all.last == .sendText(sessionId: ReviewFixtures.session, text: "In `x`: rename this"))
+        #expect(sent.all.last?.withoutClientId == .sendText(sessionId: ReviewFixtures.session, text: "In `x`: rename this"))
         #expect(model.review == nil)
         #expect(model.toast?.message.hasPrefix("Sent to ") == true)
         model.closeReview()

@@ -161,7 +161,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Sessions | `startSession`, `renameSession`, `sendText`, `sendNow`, `interrupt`, `retire`, `resumeSession`, `setSessionModel`, `restartSession`, `resumeConversation` |
 | Structured sessions | `runCommand`, `setSessionMode`, `searchFiles`, `openInTerminal`, `returnFromTerminal`, `cancelInput` |
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
-| Project sources | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource`, `removeProjectSource` |
+| Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
 | Timeline | `watchTimeline`, `unwatchTimeline` |
 | Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage` |
 | Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `updateAgent` |
@@ -183,7 +183,7 @@ All cases of `ServerMessage`.
 |---|---|
 | Link | `event`, `error`, `pong` |
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
-| Project sources | `projectSources`, `projectSourcePreview`, `directoryListing` |
+| Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
 | Timeline | `timeline` |
 | Structured sessions | `sessionCatalog`, `fileMatches`, `commandOutput`, `inputState` |
 | Supervisor | `projectState`, `ideaUpdated`, `threadMessage`, `projectSummary`, `supervisorBudget`, `newSessionDraft`, `supervisorThread` |

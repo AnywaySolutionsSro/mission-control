@@ -20,11 +20,12 @@ public enum NewSessionMode: String, CaseIterable, Sendable {
     }
 
     /// The steps the keyboard walks in this mode; the agent step only when there is a choice.
+    /// Resuming shows the permission mode too, so the mode it resumes in is never a surprise.
     func steps(showsAgent: Bool) -> [NewSessionStep] {
         switch self {
         case .start:
             showsAgent ? [.project, .agent, .permissions, .name, .prompt] : [.project, .permissions, .name, .prompt]
-        case .resume: [.project, .conversation]
+        case .resume: [.project, .permissions, .conversation]
         }
     }
 }
@@ -32,7 +33,7 @@ public enum NewSessionMode: String, CaseIterable, Sendable {
 /// The New session panel's steps, in the order the keyboard walks them.
 public enum NewSessionStep: String, CaseIterable, Sendable {
     case project, agent, permissions, prompt, conversation
-    /// The session's optional name (W4-NAME): reached with Tab, skipped by Return.
+    /// The session's optional name (W4-NAME): Return moves on to the prompt, empty or not.
     case name
 
     var title: String {
@@ -53,7 +54,7 @@ public enum NewSessionStep: String, CaseIterable, Sendable {
         case .agent: "←→ or 1–2 choose · ↩ next"
         case .permissions: "←→ or 1–3 choose · ↩ next"
         case .prompt: "↩ start · ⇧↩ new line"
-        case .name: "optional · ↩ start · ⇥ prompt"
+        case .name: "optional · ↩ next · ⌘↩ start"
         case .conversation: "↑↓ choose · ↩ resume"
         }
     }
@@ -144,16 +145,17 @@ public enum NewSessionKeyMap {
 /// Checks a first prompt the way the host does (`HostEngine.checkPrompt`), so a prompt it
 /// would refuse is explained in the panel instead of failing after the panel closed.
 public enum NewSessionPrompt {
-    public static func problem(_ prompt: String) -> String? {
+    public static func problem(_ prompt: String, agent: AgentKind) -> String? {
+        let name = AgentBadge.subject(for: agent)
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return nil
         }
         if trimmed.utf8.first == UInt8(ascii: "-") {
-            return "A prompt can’t start with “-”: Claude would read it as an option."
+            return "A prompt can’t start with “-”: \(name) would read it as an option."
         }
         if !trimmed.contains(where: \.isWhitespace) {
-            return "Write at least two words: Claude reads a single word as a command."
+            return "Write at least two words: \(name) reads a single word as a command."
         }
         return nil
     }

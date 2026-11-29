@@ -52,8 +52,11 @@ extension HostRoot {
     }
 }
 
+/// The limit only ends a hang. It also counts the time a test waits for the main actor,
+/// which other suites' renders can hold for minutes in a full parallel run, so it is far
+/// above the second or two these tests take.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(2)))
+@Suite(.serialized, .timeLimit(.minutes(15)))
 struct PhoneApprovalRuntimeTests {
     private func runtime(_ root: HostRoot, _ ntfy: LoopbackNtfy, _ secrets: InMemorySecrets) -> HostRuntime {
         HostRuntime(
@@ -142,7 +145,9 @@ struct PhoneApprovalSettingsTests {
             settings = HostSettings(
                 url: root.paths.config, home: "/Users/me",
                 reload: { true },
-                testPhone: { [unowned self] in
+                testPhone: { [weak self] in
+                    // Held weakly: a test push that returns after the rig is gone must not trap.
+                    guard let self else { return .unavailable }
                     tests += 1
                     return outcome
                 })

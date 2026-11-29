@@ -272,7 +272,7 @@ struct SSHConnectionFactoryTests {
         await connection.start()
         #expect(await eventually { launcher.launches.withLock { $0.count } == 1 })
         await connection.stop()
-        #expect(launcher.launches.withLock { $0[0].suffix(2) } == ["studio", "nc -U '/s/control.sock'"])
+        #expect(launcher.launches.withLock { $0.first?.suffix(2) } == ["studio", "nc -U '/s/control.sock'"])
     }
 }
 
@@ -301,6 +301,11 @@ struct RemotePartsTests {
         #expect(shell.sshMaster?.host == config.host)
         #expect(await eventually { shell.model.offlineSince == Fixtures.now })
 
+        var committed = false
+        shell.model.showUndoToast("held", commit: { committed = true }, undo: {})
+        // Quitting waits for what an Undo toast held back (offline here: up to the limit).
+        await shell.prepareToQuit(within: .milliseconds(50))
+        #expect(committed)
         shell.prepareForTermination()
         #expect(rig.launcher.launches.withLock { $0.contains { $0.contains("-O") && $0.contains("exit") } })
         // The laptop starts locked, and a locked app keeps its role.
