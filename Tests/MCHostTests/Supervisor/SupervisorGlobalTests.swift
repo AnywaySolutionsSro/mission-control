@@ -169,7 +169,7 @@ extension ServerMessage {
         let clock = h.clock
         let service = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { nil },
-            timeline: { _ in [] }, runner: h.git, http: h.http, clock: { clock.now }, calendar: TestCalendar.utc,
+            timeline: { _ in [] }, runner: h.git, git: .fake, http: h.http, clock: { clock.now }, calendar: TestCalendar.utc,
             log: { _ in })
         let context = SupervisorContext(area: .project, projectPath: h.path, item: "demo", excerpt: "x")
         #expect(await service.handle(.sendSupervisorMessage(text: "Hi", context: context), client: nil) == [])

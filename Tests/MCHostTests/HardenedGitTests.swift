@@ -8,7 +8,7 @@ import Testing
 
     func hardened(_ respond: @escaping @Sendable ([String]) throws -> ProcessResult) -> (HardenedGit, RecordingRunner) {
         let runner = RecordingRunner(respond: respond)
-        return (HardenedGit(runner: runner, git: Self.git), runner)
+        return (HardenedGit(runner: runner, git: Self.git, installs: GitFixture.installs), runner)
     }
 
     func refusal(_ command: [String]) -> String? {
@@ -588,7 +588,7 @@ import Testing
         #expect(call.arguments.contains { $0.hasSuffix("=filter.main.clean") })
         await #expect(throws: GitToolError.refused("not a git command the host runs")) { try await git.invocation(["gc"], in: "/r") }
         await #expect(throws: GitToolError.invalidDirectory) { try await git.invocation(["status"], in: "r") }
-        await #expect(throws: GitToolError.gitMissing) { try await HardenedGit(runner: runner, git: nil).invocation(["status"], in: "/r") }
+        await #expect(throws: GitToolError.gitMissing) { try await HardenedGit(runner: runner, tools: .none).invocation(["status"], in: "/r") }
     }
 
     @Test func aPushAsksTheRepositoryOnlyForItsObjects() async throws {
@@ -633,7 +633,7 @@ import Testing
             try await git.push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "r", scratch: scratch)
         }
         await #expect(throws: GitToolError.gitMissing) {
-            try await HardenedGit(runner: runner, git: nil).push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "/r", scratch: scratch)
+            try await HardenedGit(runner: runner, tools: .none).push(commit: Self.id, branch: "mc/a", to: "/srv/o.git", from: "/r", scratch: scratch)
         }
         #expect(runner.calls.count == before)
     }

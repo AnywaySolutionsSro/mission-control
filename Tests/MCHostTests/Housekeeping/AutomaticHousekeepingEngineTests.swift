@@ -35,7 +35,7 @@ final class HousekeepingRig: @unchecked Sendable {
         let logs = logs
         h = try EngineHarness(log: logs.append, git: { root in
             GitService(
-                hostRoot: root, tools: GitTools(git: GitFixture.git, gh: nil), writer: refusingGit ? RefusingRemovals() : nil)
+                hostRoot: root, tools: GitTools(git: GitFixture.git, gh: nil, installs: GitFixture.installs), writer: refusingGit ? RefusingRemovals() : nil)
         })
         tool = try GitFixture(withGh: false)
         try tool.run(["init", "-q", "-b", "main", h.projectPath])

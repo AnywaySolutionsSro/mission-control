@@ -11,7 +11,7 @@ import Testing
                 id: "s\(index)", name: "demo-\(index)", projectPath: "/p", status: .working,
                 lastActivity: Date(timeIntervalSince1970: Double(index)), task: index == 24 ? "Fix\nthe \u{202E}bug" : nil)
         }
-        let context = await ProjectContextGatherer(runner: git).gather(
+        let context = await ProjectContextGatherer(runner: git, tools: .fake).gather(
             repo: URL(fileURLWithPath: "/p"), sessions: sessions,
             timeline: (0..<30).map { "excerpt \($0)" + String(repeating: "x", count: 600) })
         #expect(context.branch == "main")
@@ -36,7 +36,7 @@ import Testing
 
     @Test func gitFailuresLeaveFieldsEmpty() async {
         let failing = SupervisorFakeGit { _ in ProcessResult(status: 128, stdout: Data("fatal".utf8), stderr: Data()) }
-        let context = await ProjectContextGatherer(runner: failing).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
+        let context = await ProjectContextGatherer(runner: failing, tools: .fake).gather(repo: URL(fileURLWithPath: "/p"), sessions: [], timeline: [])
         #expect(context == ProjectContext())
     }
 

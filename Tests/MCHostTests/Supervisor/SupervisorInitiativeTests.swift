@@ -20,7 +20,7 @@ import Testing
         let listed = projects ?? [h.project.info]
         return SupervisorService(
             store: h.store, keys: keys ?? h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
-            timeline: { _ in [] }, app: app, runner: h.git, http: h.http, clock: { clock.now }, calendar: TestCalendar.utc,
+            timeline: { _ in [] }, app: app, runner: h.git, git: .fake, http: h.http, clock: { clock.now }, calendar: TestCalendar.utc,
             log: { line in logs.withLock { $0.append(line) } },
             initiative: InitiativeSetup(checks: checks, runner: CheckRunner(""), tools: InitiativeFixtures.none, sleep: sleep))
     }
@@ -255,11 +255,11 @@ import Testing
         #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("initiative: the checks' folder cannot be used") })
         // The public init starts the app's loop only with a folder; its first tick is minutes away.
         let app = SupervisorService(
-            store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, initiativeFolder: folder)
+            store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, git: .fake, initiativeFolder: folder)
         #expect(await app.hasChecks)
         app.stopInitiative()
         await app.initiativeLoop.ended()
-        let none = SupervisorService(store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] })
+        let none = SupervisorService(store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { [] }, git: .fake)
         #expect(await !none.hasChecks)
     }
 

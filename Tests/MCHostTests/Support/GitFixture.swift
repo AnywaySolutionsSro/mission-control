@@ -88,7 +88,7 @@ struct GitFixture {
         clock: @escaping @Sendable () -> Date = { Date() }, log: @escaping @Sendable (String) -> Void = { _ in }
     ) -> GitService {
         GitService(
-            hostRoot: hostRoot, tools: GitTools(git: Self.git, gh: gh ? self.gh : nil, ghPrograms: Self.ghPrograms),
+            hostRoot: hostRoot, tools: Self.tools(gh: gh ? self.gh : nil),
             reader: reader, writer: writer, clock: clock, log: log)
     }
 
@@ -148,4 +148,34 @@ final class GitLog: @unchecked Sendable {
     var lines: [String] { lock.withLock { stored } }
     func append(_ line: String) { lock.withLock { stored.append(line) } }
     func contains(_ text: String) -> Bool { lines.contains { $0.contains(text) } }
+}
+
+extension GitFixture {
+    /// The real git's installs, learned by a real runner: only for suites that opt in to
+    /// real processes (`.realProcesses`). Anywhere else the tripwire refuses the lookup.
+    static let installs = GitInstalls(runner: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16))
+
+    /// The real git, learned through `installs`.
+    static func tools(gh: URL? = nil, ghPrograms: [String] = GitFixture.ghPrograms) -> GitTools {
+        GitTools(git: git, gh: gh, ghPrograms: ghPrograms, installs: installs)
+    }
+}
+
+extension GitInstall {
+    /// A made-up install of `git`, for a test whose runner is a fake. Like the developer
+    /// tools' git, its binary is not the path the host located.
+    static func fake(_ git: URL = GitTools.systemGit) -> GitInstall {
+        let binary = "/dev/tools/usr/bin/git"
+        return GitInstall(
+            git: git, binary: URL(fileURLWithPath: binary), version: GitInstall.Version(major: 2, minor: 50, patch: 1),
+            programs: [binary], folders: ["/dev/tools/usr/libexec/git-core"])
+    }
+}
+
+extension GitTools {
+    /// `/usr/bin/git` with a made-up install (`GitInstall.fake`): the git of a test whose
+    /// runner is a fake. Nothing runs to learn it.
+    static var fake: GitTools {
+        GitTools(git: systemGit, gh: nil, installs: GitInstalls(known: [GitInstall.fake()]))
+    }
 }

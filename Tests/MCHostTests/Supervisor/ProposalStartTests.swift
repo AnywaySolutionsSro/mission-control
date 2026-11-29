@@ -105,7 +105,7 @@ import Testing
         let project = ProjectInfo(name: "demo", path: harness.projectPath)
         let supervisor = SupervisorService(
             store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(),
+            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let engine = HostEngine(
             store: harness.store, rules: RuleEngine(home: HostEngine.noHome),

@@ -39,7 +39,7 @@ import Testing
         defer { h.cleanup() }
         let service = SupervisorService(
             store: h.store, keys: h.keys, budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, http: h.http,
+            projects: { [h.project.info, second.info] }, timeline: { _ in [] }, runner: h.git, git: .fake, http: h.http,
             clock: { h.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let recorder = OutboxRecorder()
         defer { recorder.stop() }
@@ -66,13 +66,13 @@ import Testing
         let project = ProjectInfo(name: "demo", path: harness.projectPath)
         let supervisor = SupervisorService(
             store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1),
-            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: http,
+            projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: http,
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let engine = HostEngine(
             store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
+            clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: ChangeReview.none)
         let control = try ControlServer(engine: engine, path: harness.paths.controlSocket.path)
         try control.start()
         defer { control.stop() }
@@ -173,7 +173,7 @@ import Testing
             let project = ProjectInfo(name: "demo", path: harness.projectPath)
             let supervisor = SupervisorService(
                 store: harness.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(harness.config.supervisor),
-                projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(),
+                projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
                 clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
             self.harness = harness
             self.supervisor = supervisor
@@ -181,7 +181,7 @@ import Testing
                 store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
                 notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-                clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none)
+                clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: ChangeReview.none)
         }
     }
 

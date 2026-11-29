@@ -67,17 +67,38 @@ import Testing
     // MARK: Tools
 
     @Test func theFirstExecutableCandidateIsUsed() {
-        let tools = GitTools.locate { $0 == "/opt/homebrew/bin/git" || $0 == "/usr/local/bin/gh" }
-        #expect(tools == GitTools(git: URL(fileURLWithPath: "/opt/homebrew/bin/git"), gh: URL(fileURLWithPath: "/usr/local/bin/gh")))
-        #expect(GitTools.locate { _ in false } == GitTools(git: nil, gh: nil))
-        #expect(GitTools.locate().git != nil)
+        let tools = GitTools.locate(lookup: NoProcessRunner(), isExecutable: { $0 == "/opt/homebrew/bin/git" || $0 == "/usr/local/bin/gh" })
+        #expect(tools == GitTools(git: URL(fileURLWithPath: "/opt/homebrew/bin/git"), gh: URL(fileURLWithPath: "/usr/local/bin/gh"), installs: GitFixture.installs))
+        #expect(GitTools.locate(lookup: NoProcessRunner(), isExecutable: { _ in false }) == .none)
+    }
+
+    @Test func locatingRunsNothingAndItsInstallIsLearnedThroughTheLookup() async throws {
+        let lookup = RecordingRunner { args in
+            if args.last == "--version" { return .ok("git version 2.50.1\n") }
+            if args.last == "--exec-path" { return .ok("/opt/homebrew/libexec/git-core\n") }
+            return .fail("unexpected")
+        }
+        let tools = GitTools.locate(lookup: lookup, isExecutable: { $0 == "/opt/homebrew/bin/git" })
+        #expect(lookup.calls.isEmpty)
+        let install = try await tools.installs.install(of: try #require(tools.git))
+        #expect(install.version == GitInstall.Version(major: 2, minor: 50, patch: 1))
+        #expect(lookup.calls.count == 2)
+    }
+
+    @Test func noToolsAndKnownInstallsRunNothing() async throws {
+        await #expect(throws: GitToolError.gitMissing) {
+            try await HardenedGit(runner: NoProcessRunner(), tools: .none).run(["status"], in: "/p")
+        }
+        let known = GitInstalls(known: [GitInstall.fake()])
+        #expect(try await known.install(of: GitTools.systemGit) == GitInstall.fake())
+        await #expect(throws: GitToolError.gitMissing) { try await known.install(of: URL(fileURLWithPath: "/opt/homebrew/bin/git")) }
     }
 
     @Test func toolsRunThroughEnvInTheDirectoryWithAFixedEnvironment() async throws {
         let runner = RecordingRunner { GitPreflight.answer($0) ?? .ok() }
         let git = GitRunner(
             runner: runner,
-            tools: GitTools(git: GitTools.systemGit, gh: URL(fileURLWithPath: "/opt/homebrew/bin/gh")))
+            tools: GitTools(git: GitTools.systemGit, gh: URL(fileURLWithPath: "/opt/homebrew/bin/gh"), installs: GitFixture.installs))
         _ = try await git.git(["status"], in: "/repo dir")
         _ = try await git.gh(["auth", "status"], in: "/repo dir")
         // git and gh both run in the sandbox.
@@ -98,17 +119,17 @@ import Testing
         #expect(gh.contains("GIT_DIR=/repo dir/.git") && gh.contains("GIT_WORK_TREE=/repo dir"))
         // gh's own gits are the git the host runs, first on its PATH; never the shim.
         #expect(gh.contains { $0.hasPrefix("PATH=/") && $0.hasSuffix(":/usr/bin:/bin:/usr/sbin:/sbin") } && !gh.contains("/usr/bin/git"))
-        #expect(GitTools(git: nil, gh: nil).ghPrograms == ["/usr/bin/security"])
+        #expect(GitTools(git: nil, gh: nil, installs: GitInstalls(known: [])).ghPrograms == ["/usr/bin/security"])
     }
 
     @Test func missingToolsAndRelativeDirectoriesRunNothing() async {
         let runner = RecordingRunner()
-        let none = GitRunner(runner: runner, tools: GitTools(git: nil, gh: nil))
+        let none = GitRunner(runner: runner, tools: GitTools(git: nil, gh: nil, installs: GitInstalls(known: [])))
         await #expect(throws: GitToolError.gitMissing) { try await none.git(["status"], in: "/r") }
         await #expect(throws: GitToolError.ghMissing) { try await none.gh(["pr"], in: "/r") }
-        let ghOnly = GitRunner(runner: runner, tools: GitTools(git: nil, gh: URL(fileURLWithPath: "/h")))
+        let ghOnly = GitRunner(runner: runner, tools: GitTools(git: nil, gh: URL(fileURLWithPath: "/h"), installs: GitInstalls(known: [])))
         await #expect(throws: GitToolError.gitMissing) { try await ghOnly.gh(["pr"], in: "/r") }
-        let some = GitRunner(runner: runner, tools: GitTools(git: URL(fileURLWithPath: "/g"), gh: URL(fileURLWithPath: "/h")))
+        let some = GitRunner(runner: runner, tools: GitTools(git: URL(fileURLWithPath: "/g"), gh: URL(fileURLWithPath: "/h"), installs: GitFixture.installs))
         await #expect(throws: GitToolError.invalidDirectory) { try await some.git(["status"], in: "relative") }
         await #expect(throws: GitToolError.invalidDirectory) { try await some.git(["status"], in: "/r", touching: ["w"]) }
         await #expect(throws: GitToolError.invalidDirectory) { try await some.gh(["pr"], in: "~/r") }
