@@ -28,10 +28,22 @@ public struct PlanCardModel: Equatable, Sendable {
         rendersInFull = Self.rendersInFull(plan)
     }
 
-    /// True when the rendered plan shows every character of `plan`: within the sizes the
-    /// renderer never cuts, with no whitespace but ASCII spaces and line breaks, no hidden
-    /// character (`reveal`), and every line in the allow-listed grammar (`PlanGrammar`).
-    static func rendersInFull(_ plan: String) -> Bool {
+    /// Answers of `rendersInFull`, so each plan is rendered and checked once.
+    static let fidelity = PlanFidelityCache()
+
+    /// True when the rendered plan shows every character of `plan`. Cheap filters first:
+    /// within the sizes the renderer never cuts, no whitespace but ASCII spaces and line
+    /// breaks, no hidden character (`reveal`), no Character mixing an ASCII mark with other
+    /// scalars (`fusesASCII`), and every line in the grammar (`PlanGrammar`). Then the real
+    /// renderer is the authority: what it draws must show every scalar the source holds
+    /// (`PlanFidelity.showsAll`).
+    static func rendersInFull(_ plan: String, cache: MarkdownCache = MarkdownRenderer.cache) -> Bool {
+        fidelity.answer(for: plan) {
+            passesFilters(plan) && PlanFidelity.showsAll(plan, blocks: cache.blocks(for: plan))
+        }
+    }
+
+    static func passesFilters(_ plan: String) -> Bool {
         guard plan.utf8.count <= Limits.renderedBytes else { return false }
         let lines = plan.split(separator: "\n", omittingEmptySubsequences: false)
         guard lines.count <= Limits.renderedLines, lines.allSatisfy({ $0.count <= Limits.renderedLine }) else {
@@ -40,8 +52,20 @@ public struct PlanCardModel: Equatable, Sendable {
         // Only ASCII spaces and line breaks: the renderer reads any other space as one, so the
         // grammar below sees exactly the lines it parses.
         let otherSpace = plan.unicodeScalars.contains { $0.properties.isWhitespace && $0 != " " && $0 != "\n" }
-        return !otherSpace && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
+        return !otherSpace && !plan.contains(where: fusesASCII)
+            && !CardText.revealLines(plan, maxLength: AppModel.Limits.fullDetail).hadHiddenCharacters
             && PlanGrammar.rendersInFull(plan)
+    }
+
+    /// A Character of several scalars that holds an ASCII scalar anywhere but as a leading
+    /// letter or digit: a prepended letter or a combining mark fused with `[`, `` ` ``, `\`,
+    /// `&`… would hide Markdown syntax inside a "letter" from the grammar.
+    static func fusesASCII(_ character: Character) -> Bool {
+        let scalars = character.unicodeScalars
+        guard scalars.count > 1 else { return false }
+        return scalars.enumerated().contains { offset, scalar in
+            scalar.isASCII && (offset > 0 || !(scalar.properties.isAlphabetic || ("0"..."9").contains(scalar)))
+        }
     }
 
     /// True when the opened well shows the whole source: otherwise the plan is deny-only.

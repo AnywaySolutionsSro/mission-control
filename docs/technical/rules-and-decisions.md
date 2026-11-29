@@ -242,18 +242,28 @@ clicked. The URL text stays visible.
 
 Approve needs the whole plan to have been on screen (`AppModel.canApprove(id:)`):
 
-- `rendersInFull` (`PlanCardModel`): at most 16 KiB, 200 lines and 2 000 characters per line;
-  no whitespace but ASCII spaces and line breaks; no hidden character (`CardText.revealLines`);
-  and every line in the allow-listed grammar of `PlanGrammar`
-  (`Sources/MCUI/Model/Questions/PlanGrammar.swift`). The grammar admits blank lines, ASCII
-  indentation, `> ` quotes, `#`–`######` headings, `- `/`* `/`+ ` bullets, `N. ` items whose
-  number the renderer shows as written (1, then one more at the same indentation, at most three
-  levels), code fences whose parsed info string (`MarkdownLine.Fence.info`) is empty or one
-  language word (their lines up to the closing fence verbatim; an unclosed fence is refused),
-  code spans, `**word…**` and `_word…_` in their plainest shape, and otherwise only letters,
-  digits, ASCII space and plain punctuation (`PlanGrammar.plainPunctuation`: never `\ * _ ~ &
-  < > [ ] | !` or a stray backtick), with no word over 120 characters. Everything else (links,
-  references, images, tables, HTML, entities, escapes, other emphasis) needs **Open full plan**.
+- `rendersInFull` (`PlanCardModel`) asks the real renderer. Cheap filters come first: at most
+  16 KiB, 200 lines and 2 000 characters per line; no whitespace but ASCII spaces and line
+  breaks; no hidden character (`CardText.revealLines`); no Character that fuses an ASCII scalar
+  with others except as a leading letter or digit (`fusesASCII`: a prepended letter or a
+  combining mark joined to `[`, `` ` ``, `\` or `&`); and every line in the allow-listed grammar
+  of `PlanGrammar` (`Sources/MCUI/Model/Questions/PlanGrammar.swift`). The grammar admits blank
+  lines, ASCII indentation, `> ` quotes, headings whose text `MarkdownLine.heading` reads back
+  unchanged (no empty heading, no closing `#`s), list items as `MarkdownLine.listItem` classifies
+  them (bullets; `N. text` only, never `N)` or a bare `N.`, numbered 1 then one more at the same
+  indentation, at most three levels), code fences whose parsed info string
+  (`MarkdownLine.Fence.info`) is empty or one language word, code spans, plain `**…**`/`_…_`,
+  and otherwise only letters, digits, ASCII space and `PlanGrammar.plainPunctuation`, with no
+  word over 120 characters.
+- Then the plan is rendered (`MarkdownRenderer.cache`) and `PlanFidelity.showsAll`
+  (`Sources/MCUI/Model/Questions/PlanFidelity.swift`) is the authority: the drawn text (list
+  labels, inline characters, code language and text) must contain, in order, every
+  non-whitespace scalar of the source that is not block or inline markup, and the drawn
+  numbered items' labels must equal the source's `N.`, in order. Answers are remembered per plan
+  text (`PlanFidelityCache`, 32 plans), so a plan is rendered and checked once; a 190-item,
+  13 KiB plan takes about 45 ms in a debug build.
+- Everything else (links, references, images, tables, HTML, entities, escapes, other emphasis,
+  anything the renderer reshapes) needs **Open full plan**.
 - The card marks the plan seen (`notePlanShown(id:)`) only while its window is the key window
   (`controlActiveState == .key`, checked on appear, on every change of it, and whenever the
   mark is dropped). Mounting the card in a background window marks nothing. A record that

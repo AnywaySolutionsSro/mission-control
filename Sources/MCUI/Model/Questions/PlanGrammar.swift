@@ -61,17 +61,25 @@ enum PlanGrammar {
     /// whose number the renderer would not show as written. Any other line ends the numbered
     /// lists at its indentation and deeper.
     static func blockMarker(_ rest: Substring, indent: Int, numbers: inout NumberTracker) -> Substring? {
-        let digits = rest.prefix { $0.isASCII && $0.isNumber }
-        if !digits.isEmpty, rest.dropFirst(digits.count).hasPrefix(". ") {
-            guard digits.count <= MarkdownLine.maxOrdinalDigits, let number = Int(digits),
-                  numbers.keeps(number, at: indent) else { return nil }
-            return rest.dropFirst(digits.count + 2)
+        if let item = MarkdownLine.listItem(rest) {
+            guard item.ordered else {
+                numbers.end(at: indent)
+                return item.content
+            }
+            // Only `N. text`: never `N)`, never a bare `N.`.
+            let delimiter = rest.drop { $0.isASCII && $0.isNumber }.first
+            guard delimiter == ".", !item.content.isEmpty, numbers.keeps(item.number, at: indent) else { return nil }
+            return item.content
         }
         numbers.end(at: indent)
         let hashes = rest.prefix { $0 == "#" }.count
-        if (1...6).contains(hashes), rest.dropFirst(hashes).first == " " { return rest.dropFirst(hashes + 1) }
-        for bullet in ["- ", "* ", "+ "] where rest.hasPrefix(bullet) { return rest.dropFirst(2) }
-        return rest
+        guard (1...6).contains(hashes) else { return rest }
+        let content = rest.dropFirst(hashes)
+        // A heading as the renderer reads it: no empty heading, no closing `#`s it would strip.
+        guard content.first == " " else { return content.isEmpty ? nil : rest }
+        guard let heading = MarkdownLine.heading(rest), !heading.text.isEmpty,
+              heading.text == MarkdownLine.trimmed(content) else { return nil }
+        return content.dropFirst()
     }
 
     /// Code spans, plain emphasis and plain text; no word over `longestWord`.
