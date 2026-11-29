@@ -99,7 +99,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func aToolContextStartsWithNothingToReach() async {
         let context = ToolContext()
-        #expect(context.runner == nil)
+        #expect(context.git == nil)
         #expect(context.home.isEmpty)
         guard case .unknown = context.project("anything") else {
             Issue.record("should be unknown")

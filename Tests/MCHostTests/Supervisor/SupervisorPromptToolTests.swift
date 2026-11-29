@@ -92,7 +92,9 @@ import Testing
             #expect(try await h.service.state(of: h.path).notes.isEmpty)
             let base = SupervisorTask(kind: .chat, system: "s", user: "u", files: nil, fence: UntrustedFence())
             let task = await h.service.withHostReads(base, projects: [h.project.info])
-            #expect(task.runner as? SupervisorFakeGit === h.git)
+            // Git is reached only through the read-only facade, over the host's own runner.
+            let git = try #require(task.toolContext.git as? HardenedSupervisorGit)
+            #expect(git.runner as? SupervisorFakeGit === h.git)
             #expect(task.home == NSHomeDirectory())
             guard case .found(let info, _) = task.toolContext.project(h.project.info.name.uppercased()) else {
                 Issue.record("the listed project should be found")
@@ -116,6 +118,9 @@ import Testing
             try h.store.rawDatabase.execute("DROP TABLE supervisor_summaries")
             #expect(await task.reads.ideas(h.path).isEmpty)
             #expect(await task.reads.summary(h.path) == nil)
+            let logged = h.logs.withLock { $0 }
+            #expect(logged.contains { $0.hasPrefix("supervisor: a tool cannot read the ideas") })
+            #expect(logged.contains { $0.hasPrefix("supervisor: a tool cannot read the summary") })
         }
     }
 }

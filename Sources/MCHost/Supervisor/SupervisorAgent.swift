@@ -14,7 +14,7 @@ struct SupervisorSpendGate: Sendable {
 /// project the read tools are confined to (none: the run has no tools at all).
 struct SupervisorTask: Sendable {
     let kind: SupervisorRunKind
-    var system: String
+    let system: String
     let user: String
     let files: ProjectFiles?
     let fence: UntrustedFence
@@ -30,9 +30,9 @@ struct SupervisorTask: Sendable {
     var sessions: [SessionInfo] = []
     var decisions: [DecisionRecord] = []
     var app = SupervisorAppAccess()
-    /// The host's process runner, the listed projects by name, the supervisor's own records
-    /// and the home folder, for the tools that read them.
-    var runner: (any ProcessRunning)?
+    /// Read-only git, the listed projects by name, the supervisor's own records and the home
+    /// folder, for the tools that read them.
+    var git: (any SupervisorGitReading)?
     var project: @Sendable (_ name: String) -> ProjectLookup = { _ in .unknown }
     var reads = SupervisorSelfReads()
     var home = ""
@@ -41,7 +41,7 @@ struct SupervisorTask: Sendable {
         ToolContext(
             kind: kind, files: files, projectPath: projectPath, ideas: ideas, allowsProposals: allowsProposals,
             allowsPanelProposals: allowsPanelProposals, projects: projects, sessions: sessions, decisions: decisions, app: app,
-            runner: runner, project: project, reads: reads, home: home)
+            git: git, project: project, reads: reads, home: home)
     }
 }
 
@@ -123,8 +123,10 @@ struct SupervisorAgent: Sendable {
         return .failure(.noAnswer("the model kept calling tools"))
     }
 
-    /// Whether a request is the run's last: the eighth, or one after which no request as
-    /// costly would still fit the cap.
+    /// Whether a request is sent as the run's last: the eighth, or one after which no request
+    /// as costly would still fit the cap. Usually it then is the last: the model can only
+    /// answer (or submit ideas), though a reply that still asks for tools gets another round
+    /// while the cap allows.
     static func isLast(request: Int, spent: Double, worst: Double, cap: Double) -> Bool {
         request == SupervisorRunKind.maxRequests || spent + 2 * worst > cap
     }
@@ -229,7 +231,9 @@ struct SupervisorAgent: Sendable {
 
     /// The request body. The last request of a run may not call tools: an ideas run must
     /// call `submit_ideas`, any other must answer in text.
-    static func body(_ task: SupervisorTask, messages: [JSONValue], last: Bool) -> Data {
+    /// With `caching`, the definitions and, when a later request can read it, the conversation
+    /// carry a cache breakpoint.
+    static func body(_ task: SupervisorTask, messages: [JSONValue], last: Bool, caching: Bool = cachesPrompt) -> Data {
         let choice: JSONValue = switch (last, task.kind) {
         case (false, _): .object(["type": .string("auto")])
         case (true, .ideas): .object(["type": .string("tool"), "name": .string(SupervisorTools.submitIdeas)])
@@ -239,12 +243,15 @@ struct SupervisorAgent: Sendable {
             "model": .string(task.kind.model),
             "max_tokens": .number(Double(task.kind.maxTokens)),
             "system": .string(task.system),
-            "messages": .array(cached(messages)),
         ]
         // A run with nothing to call (an ideas run without a project aside) is sent without tools.
         let tools = SupervisorTools.registry.definitions(in: task.toolContext)
+        // Writing the conversation to the cache costs more than reading it; it pays only when a
+        // later request reads it. None follows the last request, and a run without tools makes one.
+        let cachesMessages = caching && !last && !tools.isEmpty
+        fields["messages"] = .array(cachesMessages ? cached(messages) : messages)
         if let lastTool = tools.last {
-            fields["tools"] = .array(tools.dropLast() + [withBreakpoint(lastTool)])
+            fields["tools"] = .array(caching ? tools.dropLast() + [withBreakpoint(lastTool)] : tools)
             fields["tool_choice"] = choice
         }
         let body: JSONValue = .object(fields)
@@ -255,9 +262,13 @@ struct SupervisorAgent: Sendable {
 
     // MARK: - Prompt caching
 
-    /// The API's prompt-cache marker. Two are set per request: on the last tool definition
-    /// (the definitions are the same in every request of a run) and on the newest message's
-    /// last block (the conversation so far), so later requests read both at the cache price.
+    /// Whether requests carry cache breakpoints at all: the one switch that turns prompt
+    /// caching off (spec R3), should the API refuse the field.
+    static let cachesPrompt = true
+
+    /// The API's prompt-cache marker. At most two are set per request: on the last tool
+    /// definition (the definitions are the same in every request of a run) and, when a later
+    /// request can read it, on the newest message's last block (the conversation so far).
     static let cacheBreakpoint: JSONValue = .object(["type": .string("ephemeral")])
 
     /// The messages with a breakpoint on the newest one's last block; a text content becomes
@@ -265,7 +276,8 @@ struct SupervisorAgent: Sendable {
     static func cached(_ messages: [JSONValue]) -> [JSONValue] {
         guard case .object(var newest)? = messages.last else { return messages }
         switch newest["content"] {
-        case .string(let text)?:
+        // An empty text cannot be a text block (the API refuses one); it is left as it is.
+        case .string(let text)? where !text.isEmpty:
             newest["content"] = .array([withBreakpoint(.object(["type": .string("text"), "text": .string(text)]))])
         case .array(let blocks)? where !blocks.isEmpty:
             newest["content"] = .array(blocks.dropLast() + [withBreakpoint(blocks[blocks.count - 1])])

@@ -46,15 +46,22 @@ import Testing
         #expect(SupervisorAgent.isLast(request: 8, spent: 0, worst: 0.01, cap: 0.50))
     }
 
-    /// The first reply is charged about $0.43 of the chat's $0.50: the second request still
-    /// fits, a third would not, so the second is sent as the last.
+    /// The first reply is charged just enough that the second request, however small, must
+    /// be the last: `cap - 2 × (the output part of the worst case) + $0.001`. The second
+    /// request then still fits the cap while its body stays under about 24 KB (a chat body is
+    /// about 8 KB now; tool definitions are bounded at 20 KiB). Checked below.
     @Test func aRunThatCannotAffordAnotherRoundAnswersInstead() async throws {
         let project = try TempProject()
         defer { project.cleanup() }
+        let kind = SupervisorRunKind.chat
+        let price = ModelPrice.of(kind.model)
+        let minimumWorst = price.worstCase(requestBytes: 0, maxTokens: kind.maxTokens) * BudgetPolicy.costMargin
+        let charge = kind.runCapUSD - 2 * minimumWorst + 0.001
+        let tokens = (charge / BudgetPolicy.costMargin / price.inputPerMTok * 1_000_000).rounded(.up)
         let expensive = Responses.message(
             [.object(["type": .string("tool_use"), "id": .string("t"), "name": .string("read_file"),
                       "input": .object(["path": .string("README.md")])])],
-            stop: "tool_use", usage: Responses.usage(input: 135_000, output: 0))
+            stop: "tool_use", usage: Responses.usage(input: tokens, output: 0))
         let http = FakeHTTP([.reply(expensive), .reply(Responses.text("done"))])
         let agent = SupervisorAgent(client: AnthropicClient(http: http), keys: FakeKeys())
         let result = await agent.run(Self.chatTask(project), gate: RecordingGate().gate)
@@ -62,6 +69,33 @@ import Testing
         #expect(http.requests.count == 2)
         #expect(http.requests[0].json["tool_choice"] == .object(["type": .string("auto")]))
         #expect(http.requests[1].json["tool_choice"] == .object(["type": .string("none")]))
+        // The body the derivation holds for.
+        #expect(http.requests[1].body.count < 24_000)
+    }
+
+    /// Eight 16 KiB reads in one reply: the summary's 64 KiB allowance covers the first ones,
+    /// the rest are refused by the same allowance, and the run still answers.
+    @Test func aRunThatReadsEverythingStillAnswers() async throws {
+        let project = try TempProject()
+        defer { project.cleanup() }
+        let line = String(repeating: "x", count: 63)
+        try project.write("big.txt", Array(repeating: line, count: 256).joined(separator: "\n"))
+        let uses = (1...8).map { index in
+            JSONValue.object([
+                "type": .string("tool_use"), "id": .string("r\(index)"), "name": .string("read_file"),
+                "input": .object(["path": .string("big.txt")]),
+            ])
+        }
+        let http = FakeHTTP([.reply(Responses.message(uses, stop: "tool_use")), .reply(Responses.text("done"))])
+        let agent = SupervisorAgent(client: AnthropicClient(http: http), keys: FakeKeys())
+        let task = SupervisorTask(kind: .summary, system: "s", user: "u", files: ProjectFiles(root: project.root), fence: Self.fence)
+        #expect(await agent.run(task, gate: RecordingGate().gate) == .success(.text("done")))
+        let results = try #require(http.requests[1].json["messages"]?.arrayItem(2)?["content"]?.arrayValue)
+        #expect(results.count == 8)
+        let refused = results.filter { $0["content"]?.stringValue?.contains(RunAllowance.noBytes) == true }
+        #expect(refused.count == 4)
+        #expect(refused.allSatisfy { $0["is_error"] == .bool(true) })
+        #expect(results.prefix(4).allSatisfy { $0["is_error"] == .bool(false) })
     }
 
     @Test func theLastToolAndTheNewestBlockAreTheOnlyCacheBreakpoints() throws {
@@ -86,18 +120,62 @@ import Testing
         #expect(json["messages"]?.arrayFirst?["role"] == .string("user"))
     }
 
-    @Test func aRunWithoutToolsHasOnlyTheMessageBreakpoint() throws {
+    @Test func aRunWithoutToolsHasNoBreakpoint() throws {
         let task = SupervisorTask(kind: .summary, system: "s", user: "u", files: nil, fence: Self.fence)
         let first: [JSONValue] = [.object(["role": .string("user"), "content": .string("hello")])]
-        let json = try Self.decode(SupervisorAgent.body(task, messages: first, last: true))
-        #expect(json["tools"] == nil)
+        for last in [false, true] {
+            let json = try Self.decode(SupervisorAgent.body(task, messages: first, last: last))
+            #expect(json["tools"] == nil)
+            #expect(Self.count(of: "cache_control", in: json) == 0)
+            #expect(json["messages"] == .array(first))
+        }
+    }
+
+    @Test func theLastRequestCachesOnlyTheDefinitions() throws {
+        let project = try TempProject()
+        defer { project.cleanup() }
+        let json = try Self.decode(SupervisorAgent.body(Self.chatTask(project), messages: Self.twoRounds, last: true))
+        #expect(json["tools"]?.arrayValue?.last?["cache_control"] == SupervisorAgent.cacheBreakpoint)
         #expect(Self.count(of: "cache_control", in: json) == 1)
+        #expect(json["messages"] == .array(Self.twoRounds))
+    }
+
+    @Test func oneSwitchTurnsCachingOff() throws {
+        let project = try TempProject()
+        defer { project.cleanup() }
+        #expect(SupervisorAgent.cachesPrompt)
+        let json = try Self.decode(
+            SupervisorAgent.body(Self.chatTask(project), messages: Self.twoRounds, last: false, caching: false))
+        #expect(Self.count(of: "cache_control", in: json) == 0)
+        #expect(json["tools"]?.arrayValue?.isEmpty == false)
+        #expect(json["messages"] == .array(Self.twoRounds))
+    }
+
+    /// Reservations hold at least what the body costs if every byte of it is written to the
+    /// cache (1.25x input) at three bytes per token, plus all the output it may produce. Real
+    /// text runs at about four bytes per token, so this is an overestimate for any body.
+    @Test func theWorstCaseCoversTheBodyFullyCacheWritten() {
+        for model in SupervisorRunKind.allowedModels {
+            let price = ModelPrice.of(model)
+            for bytes in [0, 1, 2, 3, 1000, 64 << 10, 1 << 20] {
+                var written = SupervisorUsage()
+                written.cacheCreationTokens = bytes / 3
+                written.outputTokens = 2048
+                #expect(price.worstCase(requestBytes: bytes, maxTokens: 2048) >= price.cost(written))
+                var plain = written
+                plain.inputTokens = plain.cacheCreationTokens
+                plain.cacheCreationTokens = 0
+                #expect(price.worstCase(requestBytes: bytes, maxTokens: 2048) >= price.cost(plain))
+            }
+        }
     }
 
     @Test func oddMessagesAreLeftAsTheyAre() {
         let odd: [[JSONValue]] = [
             [], [.string("not an object")], [.object(["role": .string("user")])],
             [.object(["role": .string("user"), "content": .array([])])],
+            // An empty first text stays a string: an empty text block is refused by the API.
+            [.object(["role": .string("user"), "content": .string("")])],
         ]
         for messages in odd {
             #expect(SupervisorAgent.cached(messages) == messages)

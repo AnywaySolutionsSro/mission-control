@@ -60,8 +60,16 @@ import Testing
         let state = try decode(ProjectSupervisorState.self, raw)
         #expect(state.notes == [])
         #expect(state.summary == nil)
-        let malformed = #"{"projectPath":"/p","ideas":[],"thread":[],"busy":true,"notes":[{"id":"x"}]}"#
+        let malformed = #"{"projectPath":"/p","ideas":[],"thread":[],"busy":true,"notes":{"id":"x"}}"#
         #expect(try decode(ProjectSupervisorState.self, malformed).notes == [])
+    }
+
+    @Test func oneMalformedNoteDropsOnlyThatNote() throws {
+        let good = #"{"id":"00000000-0000-0000-0000-0000000000AB","projectPath":"/p","text":"Fridays","createdAt":0}"#
+        let raw = #"{"projectPath":"/p","ideas":[],"thread":[],"busy":false,"notes":[{"id":"x"},"#
+            + good + #",null,7,"#  + good + "]}"
+        let notes = try decode(ProjectSupervisorState.self, raw).notes
+        #expect(notes.map(\.text) == ["Fridays", "Fridays"])
     }
 
     @Test func aStateCarriesItsNotes() throws {

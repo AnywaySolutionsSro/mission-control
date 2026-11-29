@@ -200,29 +200,21 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 text: try fields.decode(String.self, forKey: .text))
         case .cleanUp:
             self = .cleanUp(items: try fields.decode([HousekeepingItem].self, forKey: .items))
-        case .gitAction, .saveNote, .sessionControl, .reviewDecision:
-            self = try Self.decodeV2(kind, fields)
-        }
-    }
-
-    /// The cases added with the supervisor's second set of tools.
-    private static func decodeV2(_ kind: Case, _ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
-        switch kind {
         case .gitAction:
-            return .gitAction(
+            self = .gitAction(
                 target: try fields.decode(GitTarget.self, forKey: .target),
                 action: try fields.decode(GitAction.self, forKey: .action))
         case .saveNote:
-            return .saveNote(
+            self = .saveNote(
                 projectPath: try fields.decode(String.self, forKey: .projectPath),
                 text: try fields.decode(String.self, forKey: .text))
         case .sessionControl:
-            return .sessionControl(
+            self = .sessionControl(
                 sessionId: try fields.decode(String.self, forKey: .sessionId),
                 control: try fields.decode(SessionControl.self, forKey: .control),
                 reason: try fields.decode(String.self, forKey: .reason))
-        default:
-            return .reviewDecision(
+        case .reviewDecision:
+            self = .reviewDecision(
                 decisionId: try fields.decode(UUID.self, forKey: .decisionId),
                 suggestion: try fields.decodeIfPresent(Verdict.self, forKey: .suggestion),
                 reason: try fields.decode(String.self, forKey: .reason))
@@ -331,7 +323,8 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
         case projectPath, summary, ideas, thread, busy, notes
     }
 
-    /// Tolerant of the notes: absent (an older host) or malformed, they read as none.
+    /// Tolerant of the notes: absent (an older host) or not a list, they read as none; one
+    /// malformed note is left out and the rest are kept.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectPath = try container.decode(String.self, forKey: .projectPath)
@@ -339,6 +332,20 @@ public struct ProjectSupervisorState: Codable, Sendable, Hashable {
         ideas = try container.decode([SupervisorIdea].self, forKey: .ideas)
         thread = try container.decode([ThreadMessage].self, forKey: .thread)
         busy = try container.decode(Bool.self, forKey: .busy)
-        notes = ((try? container.decodeIfPresent([SupervisorNote].self, forKey: .notes)) ?? nil) ?? []
+        notes = Self.decodeNotes(from: container)
+    }
+
+    private static func decodeNotes(from container: KeyedDecodingContainer<CodingKeys>) -> [SupervisorNote] {
+        guard var list = try? container.nestedUnkeyedContainer(forKey: .notes) else { return [] }
+        var notes: [SupervisorNote] = []
+        while !list.isAtEnd {
+            if let note = try? list.decode(SupervisorNote.self) {
+                notes.append(note)
+            } else {
+                // Steps over the malformed one: any JSON value decodes as a `JSONValue`.
+                _ = try? list.decode(JSONValue.self)
+            }
+        }
+        return notes
     }
 }

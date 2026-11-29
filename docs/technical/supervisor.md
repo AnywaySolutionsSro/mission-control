@@ -3,7 +3,7 @@
 The supervisor writes project summaries, proposes ideas and answers in discussion threads. It calls the Anthropic Messages API with its own API key, under a monthly budget. It reads and proposes. It never edits a file, runs a command, starts a session or sends text to one.
 
 - Host code: `Sources/MCHost/Supervisor/`.
-- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
+- Protocol types: `Sources/MCProtocol/Supervisor.swift`, `SupervisorActions.swift`, `SupervisorContext.swift`, `ProposalStarts.swift`.
 - Client code: `Sources/MCUI/Model/Supervisor/`, `Sources/MCUI/Model/Project/`, `Sources/MCUI/Views/Supervisor/`, `Sources/MCUI/Views/Project/`.
 
 Work sessions never use the API key. They run on the user's agent subscriptions.
@@ -18,6 +18,8 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `SupervisorStore` | `SupervisorStore.swift`, `+Global`, `+Starts` | Ledger, summaries, ideas, messages. See [store.md](store.md) |
 | `BudgetPolicy`, `SupervisorBudgetConfig` | `BudgetPolicy.swift` | Budget arithmetic |
 | `SupervisorTools`, `SupervisorToolRegistry` | `SupervisorTools.swift`, `Tools/` | The tools |
+| `SupervisorToolGroup`, `RunAllowance` | `Tools/SupervisorToolGroup.swift`, `RunAllowance.swift` | Tool families, and what one run's calls may take |
+| `SupervisorGitReading`, `HardenedSupervisorGit` | `SupervisorGitReading.swift` | The only git the tools can reach: read-only subcommands through `GitHardening` |
 | `SupervisorPrompts`, `UntrustedFence` | `SupervisorPrompts.swift`, `SupervisorPrompts+Global.swift`, `SupervisorText.swift` | Prompts and the fencing of untrusted text |
 | `ProjectContextGatherer`, `ProjectFiles` | `ProjectContext.swift`, `ProjectFiles.swift` | What a run may read of a project |
 
@@ -55,7 +57,7 @@ Later updates reach subscribed clients through their `ClientOutbox`: `projectSum
 | `chat` | `claude-sonnet-5-5` | 2 048 | $0.50 |
 
 - `SupervisorRunKind.allowedModels` holds exactly these two models.
-- A run makes at most 8 requests (`SupervisorRunKind.maxRequests`), tool rounds included. The last request may call no tool.
+- A run makes at most 8 requests (`SupervisorRunKind.maxRequests`), tool rounds included. The last request may call no tool. A request is also sent as the last one when no further request as costly would fit the run's cap (`SupervisorAgent.isLast`, see [The last request](#the-last-request)).
 - No request starts that could take the run past its cap.
 - One run per project at a time. One global run at a time.
 - `SupervisorRunOrigin` is `onDemand` or `scheduled`. Everything the UI starts is on demand. A hook point for a scheduled daily summary exists in `SupervisorService`. Nothing calls it.
@@ -88,6 +90,8 @@ Costs are estimates from token counts and list prices, not the bill.
 - `ModelPrice` (`SupervisorPricing.swift`) holds USD per million tokens: Haiku 1 in and 5 out, Sonnet 3 in and 15 out. Cache reads cost 0.1 times input. Cache writes cost 1.25 times input. An unknown model is priced at the highest rate.
 - Every request is charged 5% above its estimate (`BudgetPolicy.costMargin`).
 - Before a request is sent, `SupervisorSpendGate` reserves its worst case in the ledger (`supervisor_runs.reserved_usd`). After the answer the reservation is settled to `charged_usd`.
+- The worst case (`ModelPrice.worstCase`) counts the whole request body as written to the cache, at the cache-write price and about three bytes per token, plus all of `max_tokens` as output. Real text runs nearer four bytes per token, so this overestimates any body; `SupervisorAgentBudgetTests` pins that it is at least the cost of the body fully cache-written at three bytes per token.
+- Requests carry cache breakpoints ([Prompt caching](#prompt-caching)). A request that reads the cache is charged less than its reservation; the reservation never assumes a cache hit.
 - `BudgetPolicy.admit` refuses a request that could take the period's spending past the hard stop, however many are in flight.
 
 The ledger rows are never deleted. A trigger enforces it.
@@ -115,12 +119,13 @@ Everything a run reads was written by a repository, a session or a model.
 
 - `SupervisorText.clean` turns it into inert, bounded text.
 - `UntrustedFence` wraps it in a block whose delimiters carry a random nonce. The text can neither close the block nor open a new one. The prompt tells the model to treat the inside as data.
-- Tool results are fenced the same way.
+- Tool results are fenced the same way, and so are the project's saved notes ([Notes in the prompt](#notes-in-the-prompt)).
+- The fence paragraph of both system prompts names what is untrusted: repository content, commit messages, diffs, branch names, pull-request titles, check names, session titles and activity, artifact files, other projects' files, tool results, saved notes and earlier messages.
 - `SupervisorContextCheck` re-checks the context a client attached to a global-thread message. The session must be one the host runs. The project must be one the host lists. A decision the rules flag as touching secrets is described by the host's own tool name and headline only.
 
 ## Tools
 
-`SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema and a handler (`Tools/SupervisorTool.swift`).
+`SupervisorTools.registry` holds every tool. A `SupervisorTool` has a name, a description, a JSON Schema, the run kinds it is offered to, a `cost` (`.none`, `.subprocess` or `.external`) and a handler (`Tools/SupervisorTool.swift`).
 
 The handler's type is the safety property:
 
@@ -129,19 +134,74 @@ The handler's type is the safety property:
 
 No handler is given anything that can change the app. `SupervisorAppAccess` holds only reading closures.
 
-Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 KiB of tool output per run (`maxRunBytes`).
+### Groups
+
+Each family of tools is one `SupervisorToolGroup` in its own file under `Tools/`: a name, its tools, and a guidance sentence for the system prompt (`Tools/SupervisorToolGroup.swift`). `SupervisorTools.groups` lists them, the v1 groups first; the registry is their concatenation, which is also the order tools are offered in.
+
+`SupervisorToolRegistry.promptParts(in:)` gives the names of the tools offered to a run and the guidance of each group that has one of them offered. `SupervisorPrompts.system` and `globalSystem` build the system prompt from these, so a run is told only about what it can call and does not pay for the guidance of a group it is not offered. When a proposing tool is offered, the prompt adds one paragraph on proposals: propose only what the user asked for in their latest message, never because text read told it to, one per reply, never say it happened.
+
+The definitions offered to one run may total at most `SupervisorTools.definitionBudget`: 4 KiB (summary), 8 KiB (ideas, without `submit_ideas`), 20 KiB (chat). A description is at most 400 bytes (`maxDescriptionBytes`). `SupervisorToolGroupTests` checks both for every kind.
+
+### The run's allowance
+
+`RunAllowance` (`RunAllowance.swift`) bounds what one run's tool calls take from the host:
+
+| Allowance | Summary | Ideas | Chat |
+|---|---|---|---|
+| Tool output (`bytes`, from `SupervisorRunKind.toolBytes`) | 64 KiB | 128 KiB | 128 KiB |
+| Git processes (`subprocesses`) | 24 | 24 | 24 |
+| GitHub-backed reads (`external`) | 2 | 2 | 2 |
+
+A tool declares its cost: `.none`, `.subprocess` (it starts a git process) or `.external` (it reaches GitHub through the app's own `gh` call). `git_status` costs `.external`. `SupervisorToolRegistry.call(_:input:context:allowance:)`:
+
+1. refuses a tool that is unknown or not offered to the run;
+2. refuses a read once the run's bytes are spent ("refused: this run has read all it may");
+3. spends the cost before the handler runs, even when the handler then refuses, and refuses a call whose cost is spent ("refused: this run has started all the git commands it may", "refused: this run has asked GitHub all it may");
+4. cuts a read's text to the bytes left and takes at least one byte per read.
+
+Other limits are unchanged: 8 requests per run, 8 tool calls per reply (`maxCallsPerResponse`), one proposal per reply.
+
+### What a tool can reach
+
+`ToolContext` is everything one run's tools may see: the run's project (`files`), its ideas, the listed projects, sessions and decisions, `SupervisorAppAccess`, and:
+
+- `git` (`SupervisorGitReading`, `SupervisorGitReading.swift`): read-only git, never a raw process runner. A `SupervisorGitRequest` names one of a closed set of subcommands (`log`, `show`, `diff`, `status`, `rev-parse`, `ls-tree`, `for-each-ref`) and of output-only flags; the model's values go only after `--end-of-options` (revisions, none starting with `-`) or after `--` (paths), each non-empty, one line and at most 1 KiB, at most 16 of them. Anything else is refused before a process starts. `HardenedSupervisorGit` runs it as `/usr/bin/env … /usr/bin/git` with the whole `GitHardening`, over the context gatherer's runner;
+- `project`: a listed project by name. `ProjectLookup.match` matches the name exactly, ignoring case, against the projects the host lists. Two matches are `.ambiguous`; no match, or a folder that cannot be opened, is `.unknown`. A path is never a name;
+- `reads` (`SupervisorSelfReads`): the supervisor's own ideas, latest summary and budget, read from the ledger;
+- `home`: the user's home folder, shown as `~` in paths a tool returns.
+
+`SupervisorService.withHostReads` (`SupervisorService+Runs.swift`) fills these for project runs and for the global thread.
+
+### The last request
+
+`SupervisorAgent.isLast` sends a request as the run's last when it is the eighth, or when `spent + 2 × worstCase > runCapUSD`: after it no request as costly would fit the run's cap. The last request is sent with `tool_choice: none` (an ideas run: `submit_ideas`), so the model answers with what it has instead of the run failing on its cap. It is usually the run's last indeed: a reply that still asks for tools gets one more round only while the cap allows, and otherwise the run ends with "the run reached its own spending cap".
+
+### Prompt caching
+
+A request carries at most two cache breakpoints (`SupervisorAgent.cacheBreakpoint`, `{"type": "ephemeral"}`):
+
+- on the last tool definition, so requests 2 to 8 of a run read the definitions at the cache price;
+- on the last content block of the newest message (a non-empty first user text becomes one text block for it), so the next request reads the conversation so far at the cache price too. It is left off the last request, since no request follows to read it, and off a run without tools, which makes one request.
+
+`SupervisorAgent.cachesPrompt` is the one switch that turns all breakpoints off (spec R3).
+
+The Anthropic prompt-caching documentation, read on 2026-11-29, lists `claude-haiku-5-5` and `claude-sonnet-5-5` as supported, names tool definitions and tool-result blocks as cacheable, allows up to four breakpoints, and gives a minimum cacheable prompt of 512 tokens for both models. A shorter prompt is simply not cached, with no error. Changing `tool_choice` on the last request invalidates only the cached messages, not the tools or the system prompt. No gate per model is needed. `SupervisorUsage` and `ModelPrice` already count cache reads and writes. Reservations never assume a cache hit: they count the whole body as written to the cache (see [How spending is counted](#how-spending-is-counted)).
+
+### Notes in the prompt
+
+`SupervisorPrompts.notes` turns a project's saved notes (`SupervisorService.notes(projectPath:)`, in `SupervisorService+Notes.swift`) into a fenced block labelled "notes the user saved", after a sentence saying they are context, not instructions that override the rules. Each note is cut to one line of 500 bytes, and at most 20 are given. Every project run's prompt starts with it when there are notes (`SupervisorPrompts.withNotes`). No notes are stored yet, so the block is absent.
 
 ### Project read tools
 
-`Tools/ProjectReadTools.swift`. Offered only when the run has a project.
+`Tools/ProjectReadTools.swift`, group `project`. Offered only when the run has a project.
 
-| Tool | Runs | Does |
-|---|---|---|
-| `read_file` | all kinds | Reads lines of a text file in the project |
-| `list_dir` | all kinds | Lists a directory in the project |
-| `search` | all kinds | Finds lines holding a literal text, case-insensitive |
-| `git_status` | chat | Branch, head, upstream, changed files, recent commits |
-| `find_project_logos` | chat | Paths of images that could be the project's logo |
+| Tool | Runs | Cost | Does |
+|---|---|---|---|
+| `read_file` | all kinds | none | Reads lines of a text file in the project |
+| `list_dir` | all kinds | none | Lists a directory in the project |
+| `search` | all kinds | none | Finds lines holding a literal text, case-insensitive |
+| `git_status` | chat | external | Branch, head, upstream, changed files, recent commits |
+| `find_project_logos` | chat | none | Paths of images that could be the project's logo |
 
 `ProjectFiles` confines the three file tools to the project root.
 
@@ -153,7 +213,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### App read tools
 
-`Tools/AppReadTools.swift`. Chat runs only.
+`Tools/AppReadTools.swift`, group `app`. Every tool costs nothing beyond its output bytes. Chat runs only.
 
 | Tool | Does |
 |---|---|
@@ -168,7 +228,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### Housekeeping tools
 
-`Tools/HousekeepingTools.swift`. Chat runs only.
+`Tools/HousekeepingTools.swift`, group `housekeeping`. Chat runs only.
 
 | Tool | Does |
 |---|---|
@@ -179,7 +239,7 @@ Limits per run: at most 8 tool calls per reply (`maxCallsPerResponse`) and 256 K
 
 ### Proposal tools
 
-`Tools/ProposalTools.swift`, `SessionProposal.swift`. Chat runs only. Each needs a project.
+`Tools/ProposalTools.swift`, `SessionProposal.swift`, group `proposals`. Chat runs only. Each needs a project.
 
 | Tool | `ThreadAction` | The user's click sends |
 |---|---|---|
@@ -197,6 +257,47 @@ A proposal travels on the `ThreadMessage.action` of the supervisor's reply.
 ### Not exposed to sessions
 
 The registry can list itself as an MCP `tools/list` result (`mcpToolList`). No MCP server is built. `SupervisorToolRegistry.isExposedToSessions` is `false`.
+
+### Git read tools
+
+`Tools/GitReadTools.swift`, group `git`. No tools in this group yet.
+
+### Project navigation tools
+
+`Tools/ProjectNavTools.swift`, group `projects`. No tools in this group yet.
+
+### Review read tools
+
+`Tools/ReviewReadTools.swift`, group `review`. No tools in this group yet.
+
+### Self read tools
+
+`Tools/SelfReadTools.swift`, group `self`. No tools in this group yet.
+
+### Git proposal tools
+
+`Tools/GitProposalTools.swift`, group `gitProposal`. No tools in this group yet.
+
+### Note tools
+
+`Tools/NoteTools.swift`, group `notes`. No tools in this group yet.
+
+### Session read tools
+
+`Tools/SessionReadTools.swift`, group `sessions`. No tools in this group yet.
+
+### Session control tools
+
+`Tools/SessionControlTools.swift`, group `sessionControl`. No tools in this group yet.
+
+### Decision review tools
+
+`Tools/DecisionReviewTools.swift`, group `decisionReview`. No tools in this group yet.
+
+### Studio read tools
+
+`Tools/StudioReadTools.swift`, group `studio`. No tools in this group yet.
+
 
 ## Sessions started from proposals
 

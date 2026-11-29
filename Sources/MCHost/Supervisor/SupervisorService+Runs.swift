@@ -99,12 +99,14 @@ extension SupervisorService {
             return "store failure"
         }
         let listed = await listedProjects()
-        var task = SupervisorTask(
-            kind: run.kind, system: "", user: prompt, files: files, fence: fence, projectPath: project.path, ideas: ideas,
-            projects: listed, sessions: running, decisions: recentDecisions(), app: app)
-        task = withHostReads(task, projects: listed)
-        let parts = SupervisorTools.registry.promptParts(in: task.toolContext)
-        task.system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
+        // What is offered depends only on the kind, the project and where proposals may go.
+        let parts = SupervisorTools.registry.promptParts(in: ToolContext(kind: run.kind, files: files, allowsProposals: true))
+        let system = SupervisorPrompts.system(run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance)
+        let task = withHostReads(
+            SupervisorTask(
+                kind: run.kind, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
+                ideas: ideas, projects: listed, sessions: running, decisions: recentDecisions(), app: app),
+            projects: listed)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
@@ -185,11 +187,12 @@ extension SupervisorService {
         }
     }
 
-    /// The task with what the host's read tools need: the gatherer's process runner, the
-    /// listed projects by name, the supervisor's own records and the home folder.
+    /// The task with what the host's read tools need: read-only git over the gatherer's
+    /// process runner, the listed projects by name, the supervisor's own records and the
+    /// home folder.
     func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
         var task = task
-        task.runner = gatherer.runner
+        task.git = HardenedSupervisorGit(runner: gatherer.runner)
         task.project = { name in ProjectLookup.match(name, in: projects) }
         task.reads = SupervisorSelfReads(
             ideas: { path in await self.recordedIdeas(projectPath: path) },
@@ -199,14 +202,24 @@ extension SupervisorService {
         return task
     }
 
-    /// A project's ideas as the ledger has them; none when it cannot be read.
+    /// A project's ideas as the ledger has them; none (logged) when it cannot be read.
     func recordedIdeas(projectPath: String) -> [(idea: SupervisorIdea, dismissReason: String?)] {
-        (try? ledger.allIdeas(projectPath: projectPath)) ?? []
+        do {
+            return try ledger.allIdeas(projectPath: projectPath)
+        } catch {
+            log("supervisor: a tool cannot read the ideas: \(error)")
+            return []
+        }
     }
 
-    /// A project's latest summary; none when it cannot be read.
+    /// A project's latest summary; none (logged) when it cannot be read.
     func recordedSummary(projectPath: String) -> ProjectSummary? {
-        (try? ledger.latestSummary(projectPath: projectPath)) ?? nil
+        do {
+            return try ledger.latestSummary(projectPath: projectPath)
+        } catch {
+            log("supervisor: a tool cannot read the summary: \(error)")
+            return nil
+        }
     }
 
     // MARK: - Spending

@@ -52,8 +52,8 @@ struct ToolContext: Sendable {
     var sessions: [SessionInfo] = []
     var decisions: [DecisionRecord] = []
     var app = SupervisorAppAccess()
-    /// The process runner the run's git reads use (the host's own); nil when none is given.
-    var runner: (any ProcessRunning)?
+    /// Read-only git for the run's git tools (never a raw process runner); nil when none is given.
+    var git: (any SupervisorGitReading)?
     /// A listed project by its name, for the tools that look at another project.
     var project: @Sendable (_ name: String) -> ProjectLookup = { _ in .unknown }
     /// The supervisor's own records (ideas, summary, budget).

@@ -124,15 +124,16 @@ extension SupervisorService {
             turn.message, context: turn.context, thread: turn.earlier, projects: listed,
             project: await projectPart(turn, readable: files != nil), fence: fence)
         // The panel shows only the clean-up card: nothing else may be proposed from it.
-        var task = withHostReads(
+        let parts = SupervisorTools.registry.promptParts(
+            in: ToolContext(kind: .chat, files: files, allowsProposals: false, allowsPanelProposals: true))
+        let system = SupervisorPrompts.globalSystem(
+            fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
+        let task = withHostReads(
             SupervisorTask(
-                kind: .chat, system: "", user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
+                kind: .chat, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
                 allowsProposals: false, allowsPanelProposals: true, projects: listed, sessions: turn.sessions,
                 decisions: turn.decisions, app: app),
             projects: listed)
-        let parts = SupervisorTools.registry.promptParts(in: task.toolContext)
-        task.system = SupervisorPrompts.globalSystem(
-            fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
