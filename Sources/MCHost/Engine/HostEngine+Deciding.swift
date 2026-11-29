@@ -138,10 +138,22 @@ extension HostEngine {
             await note(Self.modeSwitchFailedNotice, in: sessionId)
             return []
         }
-        if let session = try? session(sessionId) {
-            _ = commit(SessionDelta(mode: mode), to: session.with(backgroundTasks: backgroundTasks[sessionId]))
-        }
+        modeChosen(mode, of: sessionId)
         return []
+    }
+
+    /// The user chose `mode` with the plan and the agent took it: the session's own mode
+    /// moves (an agent's event never moves it), and clients hear of it.
+    private func modeChosen(_ mode: PermissionMode, of sessionId: String) {
+        do {
+            guard let session = try session(sessionId), session.permissionMode != mode else { return }
+            let updated = session.with(permissionMode: mode).with(backgroundTasks: backgroundTasks[sessionId])
+            try store.upsert(updated)
+            drive.agentModes[sessionId] = mode
+            try emit(.sessionUpdated(updated))
+        } catch {
+            log("host: storing the mode of session \(sessionId) failed: \(error)")
+        }
     }
 
     /// The decision is stored and its answer did not reach the agent: the client that
@@ -206,6 +218,17 @@ extension HostEngine {
     // MARK: - Test hooks
 
     var heldRequestCount: Int { pending.count }
+}
+
+extension SessionInfo {
+    /// The same session in another permission mode.
+    func with(permissionMode mode: PermissionMode) -> SessionInfo {
+        SessionInfo(
+            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity, task: task,
+            agent: agent, permissionMode: mode, needsTerminal: needsTerminal, model: model,
+            contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction)
+    }
 }
 
 extension DecisionRecord {

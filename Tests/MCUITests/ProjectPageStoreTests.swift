@@ -182,6 +182,9 @@ struct SupervisorTextTests {
 
         let twoLines = SupervisorText.multiline("abcdef\nghijkl", maxLength: 7)
         #expect(twoLines == "abcdef…")
+        // A later line far longer than what is left is read only as far as it can show.
+        let tail = SupervisorText.multiline("abcdef\n" + String(repeating: "g", count: 40), maxLength: 10)
+        #expect(tail.hasPrefix("abcdef\ng") && tail.hasSuffix("…") && tail.count <= 10)
 
         // Only a bounded prefix of a huge payload is read.
         let huge = SupervisorText.multiline(String(repeating: "\u{200B}", count: 50_000) + "tail", maxLength: 10)

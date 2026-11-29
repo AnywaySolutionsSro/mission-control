@@ -70,16 +70,15 @@ extension AppModel {
     /// sheet clears the draft when it runs).
     func runTypedCommand(_ text: String, sessionId: String) -> Bool {
         let refs = knownRefs(for: sessionId)
-        guard let action = CommandPalette.resolve(typed: text, catalog: catalog(for: sessionId), refs: refs) else {
-            return false
-        }
-        let parsed = CommandPalette.parse(text)
+        guard let parsed = CommandPalette.parse(text),
+              let action = CommandPalette.resolve(typed: text, catalog: catalog(for: sessionId), refs: refs)
+        else { return false }
         switch action {
         case .show(.unknown, _):
-            let name = CardText.plain(parsed?.name ?? "", maxLength: SessionCatalogStore.Text.name)
+            let name = CardText.plain(parsed.name, maxLength: SessionCatalogStore.Text.name)
             showToast(.info, "Octopod can't run /\(name) from the composer.")
         case .needsArgument(let name):
-            askArgument(name, sessionId: sessionId, prefill: parsed?.argument, draft: text, refs: refs)
+            askArgument(name, sessionId: sessionId, prefill: parsed.argument, draft: text, refs: refs)
         default:
             if perform(action, sessionId: sessionId) {
                 composerDrafts[sessionId] = nil

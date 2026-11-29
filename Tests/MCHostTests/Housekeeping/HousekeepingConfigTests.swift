@@ -161,6 +161,39 @@ import Testing
         }
     }
 
+    /// A row that names no disk under `/Volumes` has no mount.
+    @Test func aRowNamingNoDiskHasNoMount() {
+        #expect(HousekeepingRows.mount(of: "/Volumes//x", volumes: "/Volumes") == nil)
+        #expect(HousekeepingRows.mount(of: "/Volumes/Work/x", volumes: "/Volumes") == "/Volumes/Work")
+    }
+
+    /// A `/Volumes` link that cannot be read (its folder is listable but not searchable) leads nowhere.
+    @Test func anUnreadableVolumesLinkLeadsNowhere() throws {
+        try withScope { _, base in
+            let volumes = base + "/Locked"
+            try FileManager.default.createDirectory(atPath: volumes, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: volumes + "/Disk", withDestinationPath: "/")
+            #expect(HousekeepingRows.aliasTarget(volumes + "/Disk", volumes: volumes) == "/")
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: volumes)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: volumes) }
+            #expect(HousekeepingRows.aliasTarget(volumes + "/Disk", volumes: volumes) == nil)
+        }
+    }
+
+    /// A build-folder row covers a checkout under it as written, or under where a link row
+    /// leads; a row on a mounted disk only as written.
+    @Test func aBuildFolderRowCoversACheckoutAsWrittenOrThroughALink() throws {
+        try withScope { _, base in
+            try FileManager.default.createSymbolicLink(atPath: base + "/link", withDestinationPath: base + "/home/code")
+            let checkout = base + "/home/code/app"
+            #expect(HousekeepingRows.covers([base + "/home/code/"], checkout))
+            #expect(HousekeepingRows.covers([base + "/link"], checkout))
+            #expect(!HousekeepingRows.covers([base + "/scratch", base + "/link-gone"], checkout))
+            #expect(HousekeepingRows.covers(["/Volumes/NoSuchDisk/code"], "/Volumes/NoSuchDisk/code/app"))
+            #expect(!HousekeepingRows.covers(["/Volumes/NoSuchDisk/code"], checkout))
+        }
+    }
+
     @Test func anExclusionCountsOnlyInOrAroundTheFoldersHousekeepingLooksAt() throws {
         try withScope { scope, base in
             let kept = config(exclusions: [base + "/home/code/app/vendor", base + "/home", base, "/", base + "/home/not-yet-made", "/etc", "/usr/share"])

@@ -63,17 +63,22 @@ struct BubbleColumn: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout RowHeightCache) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
         let heights = subviews.indices.map { index in
-            Self.fitted(index, width: width * fraction, cache: &cache) { subviews[index].sizeThatFits($0) }.height
+            Self.size(of: subviews, index, width: width * fraction, cache: &cache).height
         }
         return CGSize(width: width, height: heights.reduce(0, max))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout RowHeightCache) {
         for index in subviews.indices {
-            let size = Self.fitted(index, width: bounds.width * fraction, cache: &cache) { subviews[index].sizeThatFits($0) }
+            let size = Self.size(of: subviews, index, width: bounds.width * fraction, cache: &cache)
             let x = Self.originX(in: bounds, width: size.width, alignment: alignment)
             subviews[index].place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
         }
+    }
+
+    /// One subview's size at `width`, from `cache` or measured: sizing and placing share it.
+    private static func size(of subviews: Subviews, _ index: Int, width: CGFloat, cache: inout RowHeightCache) -> CGSize {
+        fitted(index, width: width, cache: &cache) { subviews[index].sizeThatFits($0) }
     }
 
     /// Subview `index`'s size when offered `width`, measured only when `cache` has no answer.

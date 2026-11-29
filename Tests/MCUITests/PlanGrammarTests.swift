@@ -199,6 +199,14 @@ struct PlanGrammarTests {
         #expect(String(String.UnicodeScalarView(PlanFidelity.expected("```\ncode\n```  \nafter"))) == "codeafter")
     }
 
+    /// Emphasis marks count as markup only when they close; otherwise a reader must see them.
+    @Test func anUnclosedEmphasisMarkIsExpectedAsText() {
+        func expected(_ plan: String) -> String { String(String.UnicodeScalarView(PlanFidelity.expected(plan))) }
+        #expect(expected("**bold** move") == "boldmove")
+        #expect(expected("**unclosed") == "**unclosed")
+        #expect(expected("_a_b") == "_a_b")
+    }
+
     @Test func aLargePlanIsCheckedQuickly() {
         let line = "1. Wrap `upload()` in a retry with **exponential** backoff and log it"
         let plan = (1...190).map { line.replacingOccurrences(of: "1.", with: "\($0).") }.joined(separator: "\n")

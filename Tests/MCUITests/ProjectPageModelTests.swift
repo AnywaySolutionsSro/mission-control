@@ -347,6 +347,7 @@ struct ProjectPageModelTests {
         #expect(!model.handle(key("p")))
         // An open session's conversation leaves the plain keys to the app.
         model.select(session: "s-7f3a")
+        #expect(model.perform(.focusConversation))
         #expect(model.handle(key("p")))
         #expect(model.selection.projectPath == F.other)
         // Its live terminal takes them; the intent still works.

@@ -5,7 +5,7 @@ import Testing
 
 /// R1 security review, G9-1 to G9-4: what a repository an agent has been writing in must
 /// not be able to make the host run or publish. Real git against temporary repositories.
-struct GitSafetyTests {
+@Suite(.realProcesses) struct GitSafetyTests {
     func withFixture(commit: Bool = true, _ body: (GitFixture) async throws -> Void) async throws {
         let fixture = try GitFixture(commit: commit)
         defer { fixture.cleanup() }

@@ -80,8 +80,8 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         let stub = StubAgent()
         let past = [TimelineItem(id: "old-1", at: Date(timeIntervalSince1970: 1), kind: .userMessage(text: "before the restart"))]
         stub.past = past
+        stub.version = nil
         stub.greeting = [
-            .ready(AgentReady(conversationId: conversation, model: nil, mode: .rules, cliVersion: nil, subscription: nil)),
             .item(TimelineItem(id: "new-1", at: Date(timeIntervalSince1970: 2), kind: .assistantText(text: "after"))),
         ]
         let h = try await EngineHarness(
@@ -141,10 +141,10 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         #expect(await SessionRecovery.resumeAll(using: h.engine, log: { _ in }) == 1)
         #expect(h.recorder.specs.map(\.sessionId) == ["a"])
         // One that cannot be resumed is logged and not counted: here no driver is left for it.
-        // (The first still reads interrupted, its stub never completed a handshake, and has its agent.)
         try h.store.upsert(working("c").inProject(h.project).with(status: .interrupted, lastActivity: h.clock.now))
+        #expect(await eventually { await h.status("a") == .idle })
         let lines = DriveLog()
-        #expect(await SessionRecovery.resumeAll(using: h.engine, log: lines.sink) == 1)
+        #expect(await SessionRecovery.resumeAll(using: h.engine, log: lines.sink) == 0)
         #expect(lines.contains("auto-resume of session c failed"))
     }
 
@@ -196,13 +196,21 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         try h.store.rawDatabase.execute("ALTER TABLE sessions RENAME COLUMN pid TO gone")
         try await h.engine.start()
         #expect(lines.contains("looking for orphaned agents failed"))
-        // Forgetting and recording a process fail the same way: logged, and the session goes on.
-        let named = OrphanReaper.Probe(startTime: { _ in nil }, executable: { _ in "/real/bin/node" }, pgid: { _ in nil }, killGroup: { _, _ in })
-        let scripted = try EngineHarness(log: lines.sink, orphanProbe: named)
+        // A process that cannot be recorded could never be found again: the launch fails
+        // and the agent is stopped. Whether the store refuses, or the program has no name.
+        let scripted = try EngineHarness(log: lines.sink)
         defer { scripted.cleanup() }
+        let cold = try scripted.addSession(id: DriveScripts.sessionId(1), status: .idle)
         try scripted.store.rawDatabase.execute("ALTER TABLE sessions RENAME COLUMN pgid TO gone")
-        _ = try await scripted.engine.ensureRunning(try scripted.addSession(id: DriveScripts.sessionId(1), status: .idle))
+        await #expect(throws: AgentFailure.refused(HostEngine.storeCode)) { try await scripted.engine.ensureRunning(cold) }
         #expect(lines.contains("recording the process of session \(DriveScripts.sessionId(1)) failed"))
+        #expect(scripted.recorder.stops == 1)
+        let nameless = try EngineHarness(orphanProbe: .none)
+        defer { nameless.cleanup() }
+        let unnamed = try nameless.addSession(id: DriveScripts.sessionId(1), status: .idle)
+        await #expect(throws: AgentFailure.refused(HostEngine.unrecordedCode)) { try await nameless.engine.ensureRunning(unnamed) }
+        #expect(nameless.recorder.stops == 1)
+        #expect(await nameless.engine.liveSessionIds.isEmpty)
         let stub = StubAgent()
         let other = try EngineHarness(log: lines.sink, drivers: StubDrivers([stub]).drivers)
         defer { other.cleanup() }

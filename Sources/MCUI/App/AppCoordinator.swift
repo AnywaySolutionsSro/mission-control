@@ -133,6 +133,12 @@ public final class AppCoordinator {
         await cache?.save(model)
     }
 
+    /// Stops every session's agent on this Mac's host and waits for it. For quitting, while
+    /// the app can still wait: an agent left running would be an orphan of this run.
+    public func stopHostSessions() async {
+        await host?.stopSessions()
+    }
+
     /// Stops the host at once (its sockets are removed) and keeps `start()` from starting
     /// it later. For quitting, where `stop()` could not finish.
     public func stopHost() {

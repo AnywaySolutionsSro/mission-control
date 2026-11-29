@@ -6,7 +6,7 @@ import Testing
 /// git with the same hardening as the Git panel, so a repository an agent has written
 /// cannot make them start a program (a hook, the fsmonitor, an ssh command, a signature
 /// program, an `ext::` remote) or lazily fetch in a partial clone.
-struct GitHardeningReuseTests {
+@Suite(.realProcesses) struct GitHardeningReuseTests {
     /// The repository settings that would start a program, each overridden on the command line.
     static let overridden = [
         "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=false", "log.showSignature=false",

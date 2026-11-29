@@ -121,59 +121,48 @@ extension HostEngine {
         guard lifecycle.conversations.contains(agent: request.agent, projectPath: project.path, id: conversation) else {
             return [.error("unknown conversation")]
         }
-        guard ((try? store.session(conversationId: conversation)) ?? nil) == nil,
-              ((try? session(conversation)) ?? nil) == nil
-        else { return [.error("conversation already open")] }
+        // One session per conversation: neither a stored session nor a live agent holds it.
+        guard conversationIsFree(conversation, for: ""), ((try? session(conversation)) ?? nil) == nil else {
+            return [.error("conversation already open")]
+        }
         let choice: LaunchChoice
         switch await launchChoice(for: request.agent, model: request.model, effort: request.effort) {
         case .success(let checked): choice = checked
         case .failure(let failure): return [.error(failure.message)]
         }
         // A Claude session keeps its conversation's id as ours, as a new one does.
-        let id = request.agent == .claude ? conversation : UUID().uuidString.lowercased()
+        let id = request.agent == .claude ? conversation : newSessionId()
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: project.name, id: id), projectPath: project.path, status: .idle,
-            lastActivity: clock(), task: nil, agent: request.agent, permissionMode: request.mode)
-        return await launchResumed(session, conversation: conversation, choice: choice, lifecycle)
+            lastActivity: clock(), task: nil, agent: request.agent, permissionMode: request.mode, drive: .structured)
+        return await launchResumed(session, conversation: conversation, choice: choice)
     }
 
-    private func launchResumed(
-        _ session: SessionInfo, conversation: String, choice: LaunchChoice, _ lifecycle: AgentLifecycle
-    ) async -> [ServerMessage] {
+    static let resumeFailed = "could not resume the conversation"
+
+    /// Stores the session bound to its conversation and starts its agent on it
+    /// (`ensureRunning`, which resumes a stored conversation and checks again that nobody
+    /// else holds it). Any failure rolls the session back, as a failed start does.
+    private func launchResumed(_ session: SessionInfo, conversation: String, choice: LaunchChoice) async -> [ServerMessage] {
         do {
-            let launch = SessionLaunch(
-                sessionId: session.id, conversationId: conversation, model: choice.model, effort: choice.effort)
-            let command: [String]
-            if session.agent == .codex {
-                command = try await codexResumeCommand(session, launch, lifecycle)
-            } else {
-                let settings = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: session.id)
-                command = LaunchFlags.claudeResume(
-                    claudePath: config.claudePath, conversationId: conversation, settings: settings,
-                    mode: session.permissionMode, choice: choice)
-            }
             try store.upsert(session)
-            do {
-                try emit(.sessionUpdated(session))
-                try await tmux.start(
-                    name: session.name, cwd: URL(fileURLWithPath: session.projectPath),
-                    env: await sessionEnvironment(session), command: command)
-            } catch {
-                try? await tmux.kill(name: session.name)
-                try? store.removeSession(id: session.id)
-                try? emit(.sessionRemoved(id: session.id))
-                throw error
-            }
-            watchLaunch(of: session)
-            await recordLaunch(of: session, conversationId: conversation, choice: choice)
-            return []
-        } catch let failure as LifecycleFailure {
-            paths.removeSettings(sessionId: session.id)
-            return [.error(failure.message)]
         } catch {
-            paths.removeSettings(sessionId: session.id)
             log("host: resuming a conversation failed: \(error)")
-            return [.error("could not resume the conversation")]
+            return [.error(Self.resumeFailed)]
+        }
+        do {
+            try emit(.sessionUpdated(session))
+            try store.saveLaunch(LaunchRecord(
+                sessionId: session.id, agent: session.agent, conversationId: conversation, model: choice.model,
+                effort: choice.effort, workingDirectory: session.projectPath))
+            _ = try await ensureRunning(session)
+            await announceLifecycle(of: session)
+            await recordReviewStart(of: session)
+            return []
+        } catch {
+            await rollBack(session)
+            log("host: resuming a conversation failed: \(Self.startFailureCode(error))")
+            return [.error(Self.resumeFailed + Self.startFailureDetail(error))]
         }
     }
 

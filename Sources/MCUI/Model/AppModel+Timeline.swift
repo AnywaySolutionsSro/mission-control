@@ -110,9 +110,9 @@ extension AppModel {
             } else if store.state != .ended {
                 store.markEnded()
                 endedSessions[id] = allSessionRows.first { $0.id == id }
-                // Its composer left the window without resigning: the keys come back (R2 I-7).
+                // Its composer left the window without resigning: the keys come back (R2 I-7),
+                // and its `@` picker (only ever the shown session's) closes with the keyboard.
                 if id == selection.sessionId { isComposerFocused = false }
-                if mentionPicker?.sessionId == id { closeMentionPicker() }
             }
         }
         reconcileDrafts(live: live)
@@ -186,8 +186,10 @@ extension AppModel {
             if reset {
                 let keepsPlace = store.isReloadingEarlier
                 store.replaceAll(items)
-                // Rows the user asked for above the window: the reading position stays.
-                if !keepsPlace {
+                // Rows the user asked for above the window: the reading position stays. A
+                // reset (a resync after a reconnect) never pulls a reader down: only a
+                // list that follows starts again at the bottom.
+                if !keepsPlace, store.follower.isFollowing {
                     _ = store.follower.jumpToBottom()
                 }
                 seedPromptHistory(from: items, in: sessionId)

@@ -62,6 +62,11 @@ extension HostEngine {
         housekeeping.home.isEmpty ? nil : housekeeping.volume(housekeeping.home)
     }
 
+    /// The agents' CLIs as the inventory last reported them, for the doctor's check-up.
+    public func supervisorAgents() -> [AgentStatus] {
+        lifecycleRuntime.inventory
+    }
+
     /// The session's messages as the supervisor's own wiring reads them; none without one.
     public func supervisorReads(sessionId: String) async -> [String] {
         await supervisor?.app.sessionTimeline(sessionId) ?? []
@@ -87,6 +92,7 @@ extension SupervisorAppAccess {
         access.volume = { await engine()?.supervisorVolume() }
         access.housekeepingReport = { await engine()?.lastReport() }
         access.heavyWork = { await engine()?.supervisorHeavyWork() ?? false }
+        access.agents = { await engine()?.supervisorAgents() ?? [] }
         return access
     }
 }

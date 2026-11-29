@@ -26,9 +26,9 @@ public struct AuthorizedKeysInstaller: Sendable {
         self.clock = clock
     }
 
-    /// `~/.ssh` of the account running the app.
-    public static func standard() -> AuthorizedKeysInstaller {
-        AuthorizedKeysInstaller(directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh"))
+    /// `.ssh` under `home`: the app passes the home of the account running it.
+    public static func standard(home: URL) -> AuthorizedKeysInstaller {
+        AuthorizedKeysInstaller(directory: home.appendingPathComponent(".ssh"))
     }
 
     public var file: URL { directory.appendingPathComponent("authorized_keys") }

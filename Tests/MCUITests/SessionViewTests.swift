@@ -23,6 +23,8 @@ struct SessionViewTests {
                 model.apply(.timeline(sessionId: id, items: items, reset: true))
             }
         }
+        // The session opens with its composer focused; these tests drive the conversation.
+        model.isComposerFocused = false
         return model
     }
 
@@ -111,18 +113,21 @@ struct SessionViewTests {
         #expect(terminal.selection.sessionId != "s-9b10")
     }
 
-    @Test func escapeClearsTheCursorAndNeverInterrupts() {
+    /// Escape closes first: the cursor goes, and nothing is interrupted. With nothing left to
+    /// close, the next one interrupts the running turn (spec §8a.3).
+    @Test func escapeClearsTheCursorBeforeItInterrupts() {
         let model = makeModel()
         #expect(press(model, "k"))
         #expect(press(model, KeyEquivalent.escape.character))
         #expect(model.turnCursorId == nil)
-        #expect(!press(model, KeyEquivalent.escape.character))
         #expect(!sent.all.contains(.interrupt(sessionId: "s-9b10")))
+        #expect(press(model, KeyEquivalent.escape.character))
+        #expect(sent.all.contains(.interrupt(sessionId: "s-9b10")))
     }
 
     // MARK: Follow-tail
 
-    @Test func batchesCountWhileReadingHistoryAndResetsFollow() throws {
+    @Test func batchesCountWhileReadingHistoryAndAResetKeepsTheReader() throws {
         let model = makeModel()
         let store = try #require(model.selectedTimeline)
         model.conversationScrolled(nearBottom: false)
@@ -131,9 +136,19 @@ struct SessionViewTests {
         #expect(store.follower.unseenCount == 1)
         model.conversationScrolled(nearBottom: true)
         #expect(store.follower.isFollowing && store.follower.unseenCount == 0)
+        // A reset (a resync after a reconnect) never pulls a reader down.
         model.conversationScrolled(nearBottom: false)
+        model.apply(.timeline(sessionId: "s-9b10", items: [TimelineFixtures.user("u-10", 95, "Again")], reset: false))
+        let reader = store.follower
         model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.short, reset: true))
-        #expect(store.follower.isFollowing)
+        #expect(store.follower == reader)
+        #expect(!store.follower.isFollowing && store.follower.unseenCount == 1)
+        // A list that follows starts again at the bottom.
+        model.conversationScrolled(distanceFromBottom: 0, byUser: true, in: "s-9b10")
+        model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.short, reset: true))
+        #expect(store.follower == TailFollower())
+        // A report for a session without a conversation changes nothing.
+        model.conversationScrolled(distanceFromBottom: 600, byUser: true, in: "nope")
     }
 
     @Test func sendingReArmsFollowAndDropsTheCursor() throws {
@@ -209,7 +224,9 @@ struct SessionViewTests {
         model.selection.decisionId = Fixtures.id(1)
         #expect(model.isComposerFocused && model.turnCursorId != nil)
         model.select(session: "s-7f3a")
-        #expect(!model.isComposerFocused && model.turnCursorId == nil)
+        // The cursor goes; the new session opens on its own composer.
+        #expect(model.turnCursorId == nil)
+        #expect(model.focus.current == .composer(sessionId: "s-7f3a"))
         model.focusComposer()
         model.show(.inbox)
         #expect(!model.isComposerFocused)

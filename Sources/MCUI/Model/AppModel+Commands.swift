@@ -19,14 +19,24 @@ public struct PaletteState: Equatable, Sendable {
     /// ↑/↓ moved the highlight since the query last changed.
     public internal(set) var hasMoved = false
     public let returnTo: FocusReturn
+    /// Which opening of the palette this is: a late report from an earlier one's field
+    /// (it lost the keyboard as it went) never closes this one.
+    let opening: Int
 
     /// How many rows the palette lists before "N more".
     static let rowLimit = 50
 
-    init(sessionId: String, index: PaletteIndex, returnTo: FocusReturn) {
+    /// A row is highlighted once the user typed or moved: Return right after ⌘K has nothing
+    /// to choose.
+    public var showsHighlight: Bool {
+        !query.isEmpty || hasMoved
+    }
+
+    init(sessionId: String, index: PaletteIndex, returnTo: FocusReturn, opening: Int = 0) {
         self.sessionId = sessionId
         self.index = index
         self.returnTo = returnTo
+        self.opening = opening
         let ranked = index.ranked(query: "", limit: Self.rowLimit)
         rows = ranked.rows
         hidden = ranked.hidden
@@ -96,11 +106,13 @@ extension AppModel {
         }
         guard isShowingSession, let session = selectedSession else { return false }
         let returnTo: FocusReturn = isComposerFocused ? .composer : (editingFields.contains(.search) ? .search : .none)
-        palette = PaletteState(sessionId: session.id, index: paletteIndex(for: session.id), returnTo: returnTo)
+        raiseBackdrop(for: session.id)
+        palette = PaletteState(
+            sessionId: session.id, index: paletteIndex(for: session.id), returnTo: returnTo,
+            opening: commandBackdropGeneration)
         composerMenu = nil
         isComposerFocused = false
         editingFields.insert(.palette)
-        raiseBackdrop(for: session.id)
         return true
     }
 
@@ -112,6 +124,13 @@ extension AppModel {
         editingFields.remove(.palette)
         lowerBackdrop()
         returnFocus(closed.returnTo)
+    }
+
+    /// The field of the palette's `opening` lost the keyboard: that palette closes. A palette
+    /// opened since (⌘K again within the exit animation) stays.
+    public func closePalette(opening: Int?) {
+        guard let opening, palette?.opening == opening else { return }
+        closePalette()
     }
 
     public func setPaletteQuery(_ query: String) {
@@ -130,14 +149,15 @@ extension AppModel {
 
     /// Return (`index` nil: the highlighted row) or a click: closes the palette and does the
     /// row's action. Return right after ⌘K, with no query typed and the highlight not moved,
-    /// never runs a command (a stray ⌘K, Return must not compact or fork). The help row
-    /// keeps the palette open and clears the query.
+    /// does nothing: no row is highlighted yet (a stray ⌘K, Return must not compact, fork,
+    /// or open the mode or plan surface). The help row keeps the palette open and clears the
+    /// query.
     public func choosePaletteRow(at index: Int? = nil) {
         guard let state = palette else { return }
         let chosen = index ?? state.selection
         guard state.rows.indices.contains(chosen) else { return }
         let action = state.rows[chosen].action
-        if index == nil, case .run = action, state.query.isEmpty, !state.hasMoved { return }
+        if index == nil, !state.showsHighlight { return }
         if case .show(.help, _) = action {
             setPaletteQuery("")
             return

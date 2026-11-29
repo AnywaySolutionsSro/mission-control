@@ -117,9 +117,10 @@ extension SupervisorService {
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        switch await agent.run(task, gate: gate) {
-        case .failure(let error):
-            return await note(error)
+        let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
+        switch await BrainEvent.answer(of: brain.turn(turn)) {
+        case .failure(let failure):
+            return await note(failure)
         case .success(let answer):
             backoff = 0
             do {
@@ -215,7 +216,7 @@ extension SupervisorService {
 
     /// The task with what the host's read tools need: read-only git over the gatherer's
     /// process runner, the listed projects by name, the supervisor's own records and the
-    /// home folder.
+    /// home folder the service was given.
     func withHostReads(_ task: SupervisorTask, projects: [ProjectInfo]) -> SupervisorTask {
         var task = task
         task.git = HardenedSupervisorGit(runner: gatherer.runner)
@@ -225,7 +226,12 @@ extension SupervisorService {
             summary: { path in await self.recordedSummary(projectPath: path) },
             budget: { await self.budget() },
             suggestions: { await self.suggestions(projectPath: $0) })
-        task.home = NSHomeDirectory()
+        // Global notes do not exist yet: a nil project has none.
+        task.reads.notes = { path in
+            guard let path else { return [] }
+            return await self.notes(projectPath: path)
+        }
+        task.home = home
         return task
     }
 
@@ -281,12 +287,12 @@ extension SupervisorService {
         await broadcastBudget()
     }
 
-    /// Records what an error says about the key, the rate limit or billing; returns its text.
-    func note(_ error: SupervisorAgentError) async -> String {
-        switch error {
-        case .missingAPIKey:
+    /// Records what a brain's failure says about the key, the rate limit or billing; returns its text.
+    func note(_ failure: BrainFailure) async -> String {
+        switch failure {
+        case .missingKey:
             return "no API key stored"
-        case .refused(let reason):
+        case .budget(let reason):
             return reason
         case .runCap:
             return "the run reached its own spending cap"

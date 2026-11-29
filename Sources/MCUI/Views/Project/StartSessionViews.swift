@@ -13,16 +13,25 @@ struct StartSessionPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             StartNameField(model: model)
-            HStack(spacing: Metrics.sm) {
-                ForEach(PermissionModeStyle.startModes, id: \.self) { mode in
-                    StartModePill(model: model, target: target, mode: mode, approvedPrompt: approvedPrompt)
+            // One row where the column has room for the four pills; two rows where it has not
+            // (the supervisor column of a 1280 pt window), so no pill is cut or pushed out.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Metrics.sm) {
+                    pills(PermissionModeStyle.startModes)
+                    Spacer(minLength: 0)
+                    cancelButton
                 }
-                Spacer(minLength: 0)
-                Button(action: cancel) {
-                    KeyCap(label: "esc").fixedSize()
+                VStack(alignment: .leading, spacing: Metrics.sm) {
+                    HStack(spacing: Metrics.sm) {
+                        pills(Self.rows.first)
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: Metrics.sm) {
+                        pills(Self.rows.second)
+                        Spacer(minLength: 0)
+                        cancelButton
+                    }
                 }
-                .buttonStyle(PillStyle(kind: .quiet))
-                .help("Cancel: close without starting anything (Escape)")
             }
             if let warning = PermissionModeStyle.of(.bypass).warning {
                 Label {
@@ -36,6 +45,27 @@ struct StartSessionPicker: View {
             }
         }
         .disabled(!model.canDecide)
+    }
+
+    /// The modes split over two rows, for a narrow column.
+    static var rows: (first: [PermissionMode], second: [PermissionMode]) {
+        let modes = PermissionModeStyle.startModes
+        let half = (modes.count + 1) / 2
+        return (Array(modes.prefix(half)), Array(modes.dropFirst(half)))
+    }
+
+    private func pills(_ modes: [PermissionMode]) -> some View {
+        ForEach(modes, id: \.self) { mode in
+            StartModePill(model: model, target: target, mode: mode, approvedPrompt: approvedPrompt)
+        }
+    }
+
+    private var cancelButton: some View {
+        Button(action: cancel) {
+            KeyCap(label: "esc").fixedSize()
+        }
+        .buttonStyle(PillStyle(kind: .quiet))
+        .help("Cancel: close without starting anything (Escape)")
     }
 
     func cancel() {

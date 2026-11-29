@@ -70,6 +70,8 @@ extension HostEngine: SessionResumer {
         }
         for session in try store.sessions() where Self.midTurn.contains(session.status) {
             try transition(session, to: .interrupted)
+            // Its conversation first, then the notice: the notice alone would hide the rest.
+            await seedColdHistory(of: session)
             await closeTimeline(of: session.id, reason: Self.restartNotice(cause))
             log("host: session \(session.id) was interrupted (\(cause.rawValue)); it can be resumed")
         }
@@ -95,6 +97,8 @@ extension HostEngine: SessionResumer {
                 refused = true
                 return
             }
+            // The user asks for it: whatever its agent did before, it gets another try.
+            self.drive.crashes[session.id] = nil
             _ = try await self.ensureRunning(session)
             self.log("host: resumed session \(session.id)")
         }

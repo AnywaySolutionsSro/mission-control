@@ -434,7 +434,8 @@ extension CodexSession {
     func delivered(_ clientId: UUID) {
         guard queued.removeValue(forKey: clientId.uuidString.lowercased()) != nil else { return }
         turnIsOurs = true
-        guard appliedPolicy != currentPolicy, let turn = mapper.activeTurnId else { return }
+        // A fold interrupts nothing: the turn it reads may be long over (`holdToPolicy`).
+        guard appliedPolicy != currentPolicy, !restoring.folding, let turn = mapper.activeTurnId else { return }
         Task { await self.stop(turn, saying: Self.queuedUnderOldMode) }
     }
 
@@ -443,7 +444,7 @@ extension CodexSession {
     /// under the old one. It is interrupted at once, from a task of its own. A turn the
     /// session started carries its policy and is never stopped here.
     func stopIfUnderOldPolicy(_ turn: String) {
-        guard !turnIsOurs, appliedPolicy != currentPolicy else { return }
+        guard !turnIsOurs, appliedPolicy != currentPolicy, !restoring.folding else { return }
         // With messages in the queue, `delivered` says which one was stopped.
         let said = queued.isEmpty ? Self.startedUnderOldMode : nil
         Task { await self.stop(turn, saying: said) }

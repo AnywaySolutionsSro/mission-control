@@ -6,7 +6,7 @@ import Testing
 /// The supervisor's git reads against real repositories in temporary folders, through the
 /// real hardened facade: what is shown, what never is (uncommitted work, a secret file's
 /// content, the files under a folder), and that no program of a hostile repository runs.
-@Suite struct SupervisorGitRepositoryTests {
+@Suite(.realProcesses) struct SupervisorGitRepositoryTests {
     typealias Hostile = SupervisorGitHostileRepoTests
     static let session = "SESSION-0001"
     static let uncommitted = ["UNCOMMITTED-MARK", "UNTRACKED-MARK", "STAGED-MARK", "untracked.txt", "staged.txt"]

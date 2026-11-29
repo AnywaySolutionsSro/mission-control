@@ -25,8 +25,8 @@ import Testing
     @Test func reviewStartsWithTheChosenTarget() async throws {
         let harness = try await H.started(["codex/review"])
         #expect(try await harness.session.perform(.review(.baseBranch("main"))) == .done)
-        #expect(harness.written.last?["method"] == "review/start")
-        #expect(harness.written.last?["params"] == [
+        #expect(harness.lastAsked?["method"] == "review/start")
+        #expect(harness.lastAsked?["params"] == [
             "threadId": .string(H.thread), "target": ["type": "baseBranch", "branch": "main"], "delivery": "inline",
         ])
         await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
@@ -66,7 +66,7 @@ import Testing
     @Test func compactionRunsAsTheUsersTurn() async throws {
         let harness = try await H.started(["codex/compact"])
         #expect(try await harness.session.perform(.compact(instructions: nil)) == .done)
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread)])
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread)])
         await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
         #expect(harness.events.turnEnds == [TurnEnd(outcome: .completed, startedByAgent: false)])
         #expect(harness.events.notices.contains(.compacted(nil)))
@@ -117,7 +117,7 @@ import Testing
         let harness = try await H.started([], then: S.turnStarts() + [S.turnEnds(), S.expect("review/start"), S.reply(["turn": ["id": "turn-r"]])], folderTrusted: false, mode: .plan)
         await #expect(throws: AgentFailure.refused("mode changed: send a message first")) { _ = try await harness.session.perform(.review(.uncommitted)) }
         _ = try await harness.session.send(codexInput("go"))
-        #expect(harness.written.last?["params"]?["collaborationMode"]?["mode"] == "plan")
+        #expect(harness.lastAsked?["params"]?["collaborationMode"]?["mode"] == "plan")
         await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
         #expect(try await harness.session.perform(.review(.uncommitted)) == .done)
     }
@@ -143,7 +143,7 @@ import Testing
         #expect(harness.methods.suffix(2) == ["thread/backgroundTerminals/clean", "thread/start"])
         #expect(harness.written.dropLast().last?["params"] == ["threadId": .string(H.thread)])
         // The same policy as at the start: Codex keeps none across a load.
-        #expect(harness.written.last?["params"] == [
+        #expect(harness.lastAsked?["params"] == [
             "cwd": .string(H.cwd), "sandbox": "workspace-write", "approvalPolicy": "on-request", "model": "gpt-6.2-astra",
             "config": ["model_reasoning_effort": "high"],
         ])
@@ -151,7 +151,7 @@ import Testing
         let ready = harness.events.all.compactMap { if case .ready(let ready) = $0 { ready.conversationId } else { nil } }
         #expect(ready == [H.thread, Self.next])
         _ = try await harness.session.send(codexInput("hello"))
-        #expect(harness.written.last?["params"]?["threadId"] == .string(Self.next))
+        #expect(harness.lastAsked?["params"]?["threadId"] == .string(Self.next))
     }
 
     /// The old thread's terminals could not be stopped: the new conversation starts all the
@@ -186,7 +186,7 @@ import Testing
         let harness = try await H.started([], then: Self.cleaned + [S.expect("thread/start"), S.reply(Self.opened("thr-2"))] + S.turnStarts())
         await #expect(throws: AgentFailure.refused("unreadable thread")) { _ = try await harness.session.perform(.newConversation) }
         _ = try await harness.session.send(codexInput("still here"))
-        #expect(harness.written.last?["params"]?["threadId"] == .string(H.thread))
+        #expect(harness.lastAsked?["params"]?["threadId"] == .string(H.thread))
     }
 
     // MARK: Fork and rewind
@@ -202,7 +202,7 @@ import Testing
     @Test func aForkOfTheWholeThreadNamesNoTurn() async throws {
         let harness = try await H.started([], then: [S.expect("thread/fork"), S.reply(Self.opened(Self.fork, sandbox: "readOnly"))])
         #expect(try await harness.session.perform(.fork(itemId: nil)) == .forked(conversationId: Self.fork))
-        #expect(harness.written.last?["params"] == [
+        #expect(harness.lastAsked?["params"] == [
             "threadId": .string(H.thread), "excludeTurns": true, "sandbox": "read-only", "approvalPolicy": "on-request",
         ])
     }
@@ -231,10 +231,10 @@ import Testing
         _ = try await harness.session.send(codexInput("go", id: id))
         await harness.events.wait { !$0.compactMap(\.codexTurnEnd).isEmpty }
         _ = try await harness.session.perform(.fork(itemId: "msg-1"))
-        #expect(harness.written.last?["params"]?["lastTurnId"] == "turn-1")
+        #expect(harness.lastAsked?["params"]?["lastTurnId"] == "turn-1")
         // The user's own message is known by the id the client gave it.
         _ = try await harness.session.perform(.rewindConversation(itemId: id.uuidString.lowercased()))
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "beforeTurnId": "turn-1"])
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "beforeTurnId": "turn-1"])
     }
 
     @Test func anIdThatIsNotAnIdIsNeverSent() async throws {
@@ -435,7 +435,7 @@ import Testing
             // A hook that runs is never left out because Octopod does not know its event.
             ["unknown", "", "command: x", "unknown", "unknown", "on"], ["unknown", "", "command", "unknown", "unknown", "on"],
         ]))
-        #expect(harness.written.last?["params"] == ["cwds": [.string(H.cwd)]])
+        #expect(harness.lastAsked?["params"] == ["cwds": [.string(H.cwd)]])
         await #expect(throws: AgentFailure.refused("unreadable answer")) { _ = try await harness.session.perform(.hooks) }
     }
 
@@ -464,7 +464,7 @@ import Testing
         #expect(try await harness.session.perform(.goal(nil)) == .text("No goal is set."))
         #expect(try await harness.session.perform(.goal(nil)) == .text("x\n(unknown)"))
         #expect(try await harness.session.perform(.goal("ship it")) == .done)
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "objective": "ship it"])
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "objective": "ship it"])
         #expect(try await harness.session.perform(.goal(" \n")) == .done)
         #expect(harness.methods.last == "thread/goal/clear")
         let big = String(repeating: "g", count: CodexReplies.maxGoalBytes + 1)
@@ -478,9 +478,9 @@ import Testing
             S.expect("thread/memoryMode/set"), S.reply([:]), S.expect("thread/memoryMode/set"), S.reply([:]),
         ])
         #expect(try await harness.session.perform(.memoryMode(true)) == .done)
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "mode": "enabled"])
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "mode": "enabled"])
         #expect(try await harness.session.perform(.memoryMode(false)) == .done)
-        #expect(harness.written.last?["params"]?["mode"] == "disabled")
+        #expect(harness.lastAsked?["params"]?["mode"] == "disabled")
     }
 
     // MARK: Background terminals

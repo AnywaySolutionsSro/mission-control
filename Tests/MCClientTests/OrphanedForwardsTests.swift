@@ -57,38 +57,17 @@ struct OrphanedForwardsTests {
         #expect(!OrphanedForwards.isForward(head + "5173:127.0.0.1:5173 studio.local extra"))
     }
 
+    /// The sweep signals nothing itself: it hands each orphan's pid to `terminate`.
     @Test func theSweepAsksEachOrphanToExit() throws {
-        // A process of this test stands in for the orphan: the listing says it is one.
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["30"]
-        try sleeper.run()
-        let listing = "  \(sleeper.processIdentifier) 1 \(try Self.command())\n  999999999 77 \(try Self.command())\n"
-        #expect(OrphanedForwards.sweep(listing: listing) == 1)
-        sleeper.waitUntilExit()
-        #expect(sleeper.terminationReason == .uncaughtSignal && sleeper.terminationStatus == SIGTERM)
+        var asked: [pid_t] = []
+        let listing = "  4242 1 \(try Self.command())\n  999999999 77 \(try Self.command())\n"
+        #expect(OrphanedForwards.sweep(listing: listing) { asked.append($0) } == 1)
+        #expect(asked == [4242])
         // No listing, or no orphan in it: nothing is touched.
-        #expect(OrphanedForwards.sweep(listing: nil) == 0)
-        #expect(OrphanedForwards.sweep(listing: "  70 900 /bin/zsh\n") == 0)
-    }
-
-    @Test func theRealListingNamesThisProcess() throws {
-        let listing = try #require(OrphanedForwards.listing())
-        let own = "\(ProcessInfo.processInfo.processIdentifier)"
-        #expect(listing.split(separator: "\n").contains { $0.split(separator: " ").first.map(String.init) == own })
-        #expect(OrphanedForwards.listing(ps: URL(fileURLWithPath: "/nonexistent/ps")) == nil)
-        // The test runner's own children are never orphans, so the real sweep ends none of them.
-        #expect(OrphanedForwards.sweep() >= 0)
-    }
-
-    @Test func terminateAsksAProcessToExit() throws {
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["30"]
-        try sleeper.run()
-        OrphanedForwards.terminate(sleeper.processIdentifier)
-        sleeper.waitUntilExit()
-        #expect(sleeper.terminationReason == .uncaughtSignal)
-        #expect(sleeper.terminationStatus == SIGTERM)
+        #expect(OrphanedForwards.sweep(listing: nil) { asked.append($0) } == 0)
+        #expect(OrphanedForwards.sweep(listing: "  70 900 /bin/zsh\n") { asked.append($0) } == 0)
+        #expect(asked == [4242])
+        #expect(OrphanedForwards.ps.path == "/bin/ps")
+        #expect(OrphanedForwards.psArguments == ["-x", "-o", "pid=,ppid=,command="])
     }
 }

@@ -39,6 +39,11 @@ enum DriveScripts {
         },
     ]
 
+    /// Names every process, finds none running and kills nothing: a scripted agent's process
+    /// can be recorded, and nothing a test does can reach a real one.
+    static let probe = OrphanReaper.Probe(
+        startTime: { _ in nil }, executable: { _ in "/scripted/agent" }, pgid: { _ in nil }, killGroup: { _, _ in })
+
     /// A timeline that reads no transcript: only what the engine feeds it.
     static func timeline() -> TimelineService {
         TimelineService(roots: [:], locate: { _ in nil }, makeParser: { _ in FakeParser() }, log: { _ in })
@@ -105,6 +110,18 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     }
     private var entered = false
 
+    /// The conversation `start` reports in its `ready`: the launch's own unless a test names
+    /// one (`StubDrivers` fills it in). `nil` with `silent` unset is a test's mistake.
+    var conversation: String?
+    /// What the `ready` says beside the conversation.
+    var mode = PermissionMode.rules
+    var version: String? = "2.1.332"
+    /// `start` succeeds without ever saying `ready`, and the driver ends.
+    var endsWithoutReady = false
+    /// `stop` waits until `releaseStop()`.
+    var holdsStop = false
+    private var stopGate: CheckedContinuation<Void, Never>?
+    private var stopWaiting = false
     var startFailure: AgentFailure?
     var sendFailure: AgentFailure?
     var answerFailure: AgentFailure?
@@ -118,7 +135,7 @@ final class StubAgent: AgentSession, @unchecked Sendable {
     var resurfaces: ApprovalRequest?
     /// `nil`: the driver has no history.
     var past: [TimelineItem]?
-    /// What `start` emits once it succeeds.
+    /// What `start` emits after its `ready`.
     var greeting: [AgentEvent] = []
     /// `start` waits until `release()`.
     var holdsStart = false
@@ -155,7 +172,16 @@ final class StubAgent: AgentSession, @unchecked Sendable {
             await withCheckedContinuation { waiting in lock.withLock { gate = waiting } }
         }
         if let startFailure { throw startFailure }
+        if endsWithoutReady { return emit(.exited(Self.stopped)) }
+        emit(.ready(AgentReady(
+            conversationId: conversation ?? "", model: "opus", mode: mode, cliVersion: version, subscription: "max")))
         greeting.forEach(emit)
+    }
+
+    var stopEntered: Bool { lock.withLock { stopWaiting } }
+
+    func releaseStop() {
+        lock.withLock { stopGate }?.resume()
     }
 
     func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
@@ -207,6 +233,14 @@ final class StubAgent: AgentSession, @unchecked Sendable {
         if hangsOnStop {
             try? await Task.sleep(for: .seconds(3_600))
         }
+        if holdsStop {
+            await withCheckedContinuation { waiting in
+                lock.withLock {
+                    stopGate = waiting
+                    stopWaiting = true
+                }
+            }
+        }
         emit(.exited(Self.stopped))
         return Self.stopped
     }
@@ -226,11 +260,18 @@ final class StubDrivers: @unchecked Sendable {
 
     /// Every agent is driven by the next stub; a launch past the last one gets no driver.
     var drivers: [AgentKind: ScriptedRuntime.Driver] {
-        let next: ScriptedRuntime.Driver = { [self] _, _ in
+        let next: ScriptedRuntime.Driver = { [self] spec, _ in
             lock.withLock {
                 guard !waiting.isEmpty else { return nil }
-                given.append(waiting.removeFirst())
-                return given.last
+                let stub = waiting.removeFirst()
+                // Reports the conversation it was launched on, as a real driver does.
+                // (A test session whose id is no UUID gets a conversation that is one.)
+                if stub.conversation == nil, case .new(let id) = spec.conversation {
+                    stub.conversation = UUID(uuidString: id) == nil ? UUID().uuidString.lowercased() : id
+                }
+                if stub.conversation == nil, case .resume(let id) = spec.conversation { stub.conversation = id }
+                given.append(stub)
+                return stub
             }
         }
         return [.claude: next, .codex: next]
@@ -249,6 +290,11 @@ final class StubPool: @unchecked Sendable {
     var drivers: [AgentKind: ScriptedRuntime.Driver] {
         let next: ScriptedRuntime.Driver = { [self] spec, _ in
             let stub = StubAgent()
+            // Reports the conversation it was launched on, as a real driver does.
+            if case .new(let id) = spec.conversation {
+                stub.conversation = UUID(uuidString: id) == nil ? UUID().uuidString.lowercased() : id
+            }
+            if case .resume(let id) = spec.conversation { stub.conversation = id }
             lock.withLock { bySession[spec.sessionId] = stub }
             return stub
         }

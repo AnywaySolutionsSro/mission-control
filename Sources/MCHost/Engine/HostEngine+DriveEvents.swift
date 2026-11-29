@@ -24,11 +24,21 @@ extension HostEngine {
     /// suspension in between, so nothing a client does meanwhile is overwritten by an older
     /// copy. What follows from it (pushes, notices, the lifecycle state) comes after.
     func handle(_ event: AgentEvent, from sessionId: String) async {
+        await handle(event, from: sessionId, generation: registry.generation(of: sessionId))
+    }
+
+    /// `generation` is the launch the event's driver came from (`SessionRegistry`): its
+    /// `exited` removes that driver and no other.
+    func handle(_ event: AgentEvent, from sessionId: String, generation: Int?) async {
         switch event {
         case .item, .textDelta:
             // Nothing of the session's row changes: a streamed delta never reads the store.
             guard drive.driven.contains(sessionId) else { return }
             return await feedTimeline(event, of: sessionId)
+        case .exited:
+            // Asked before the row is read: the answer may take a suspension, and nothing
+            // read before it may be stored after it.
+            guard await !lostContact(sessionId) else { return }
         default:
             break
         }
@@ -44,6 +54,7 @@ extension HostEngine {
         switch event {
         case .ready(let ready):
             guard bindConversation(ready.conversationId, to: sessionId) else { return await conversationRefused(session) }
+            drive.agentModes[sessionId] = ready.mode
             readied(ready, session)
         case .turnStarted:
             keepConversation(of: sessionId)
@@ -56,8 +67,6 @@ extension HostEngine {
             limits[session.agent] = reported
         case .notice(let notice):
             noticed(notice, session)
-        case .exited:
-            guard await !lostContact(session) else { return }
         default:
             break
         }
@@ -69,7 +78,7 @@ extension HostEngine {
         case .ready: await signedIn(updated)
         case .approval(let request): await approvalArrived(request, session: updated)
         case .turnEnded(let end): await turnEnded(end, updated)
-        case .exited(let exit): await agentExited(exit, was: session, now: updated)
+        case .exited(let exit): await agentExited(exit, was: session, now: updated, generation: generation)
         default: break
         }
     }
@@ -253,13 +262,14 @@ extension HostEngine {
 }
 
 extension SessionInfo {
-    /// The session after `delta`: its status (and then its last activity), metrics and mode.
-    /// Every other field is kept.
+    /// The session after `delta`: its status (and then its last activity) and metrics. Every
+    /// other field is kept, the permission mode too: it is the user's choice, and what the
+    /// agent reports it runs with is kept apart (`DriveState.agentModes`).
     func applying(_ delta: SessionDelta, at now: Date) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: delta.status ?? status,
             lastActivity: delta.status == nil ? lastActivity : now, task: task, agent: agent,
-            permissionMode: delta.mode ?? permissionMode, needsTerminal: needsTerminal,
+            permissionMode: permissionMode, needsTerminal: needsTerminal,
             model: delta.metrics?.model ?? model,
             contextUsedPercent: delta.metrics?.contextUsedPercent ?? contextUsedPercent,
             costUSD: delta.metrics?.costUSD ?? costUSD, trustPrompt: trustPrompt, backgroundTasks: backgroundTasks,
