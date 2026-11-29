@@ -949,6 +949,14 @@ list; the list's scroll position and follow state do not change.
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
 - Panels and their content go with their session.
 
+## ⌘K: sessions and projects
+
+`CommandPalette.placeRows(sessions:projects:except:)` adds the other sessions (newest activity first) and the projects, at most 200 of each, under the sections **Sessions** and **Projects**, titled `›name`. `AppModel.paletteWithPlaces(for:)` appends them to the session's own rows when ⌘K opens and when the catalog changes. `PaletteState.ranked` lists them only once a query is typed. Choosing one performs `PaletteRow.Action.openSession(_:)` (`select(session:)`) or `.openProject(_:)` (`openProject`).
+
+## The `@` picker across a reconnect
+
+`apply(hostFeatures:)` asks for the open picker's query when the host can search again and no search is scheduled, so a picker opened offline never says "Searching files…" with nothing asked. A host that does not announce `structuredSessions` is never asked. `DegradedLinkFlowTests.mentionFileResultsArriveWithinSevenHundredMillisecondsWhileHistoryStreams` checks the 700 ms budget on the degraded link: the 60 ms debounce, the request's way there with one stall, and the interactive lane's p95.
+
 ## Command answers and their requests
 
 `sendCommand(_:sessionId:requestId:)` sends `runCommand` with an optional `requestId`. The rewind's dry run sends one and keeps it in `AppModel.dryRunRequests`; `applyRewindPreview` takes a `rewindPreview` only when it names that id, or names none (an older host).

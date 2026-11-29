@@ -177,7 +177,8 @@ struct CommandFocusTests {
         let model = makeModel()
         let index = model.paletteIndex(for: Self.id)
         model.togglePalette()
-        #expect(model.palette?.index == index)
+        // The session's own rows, then the places to go to (⌘K only).
+        #expect(model.palette?.index.rows.prefix(index.rows.count).elementsEqual(index.rows) == true)
         let probe = SanitizeProbe()
         CommandPalette.$probe.withValue(probe) {
             for query in ["c", "co", "con", "cont", "conte", "contex", "context", "x", "", "m"] {

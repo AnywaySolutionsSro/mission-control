@@ -347,6 +347,18 @@ import Testing
         #expect(download <= .milliseconds(600), "\(download)")
     }
 
+    /// §8a.1: `@` file results within 700 ms of the last keystroke on the degraded link. The
+    /// answer (`fileMatches`) is the reply to an interactive request (`searchFiles`), so it
+    /// takes the interactive lane; to its p95 under history come the 60 ms debounce and the
+    /// request's own way to the Studio, one way plus a lost segment's stall.
+    @Test func mentionFileResultsArriveWithinSevenHundredMillisecondsWhileHistoryStreams() {
+        let link = DegradedLink.degraded
+        let reply = percentile95(of: .interactive, under: Self.history)
+        let total = .milliseconds(60) + link.oneWayDelay + link.retransmitStall + reply
+        #expect(total <= .milliseconds(700), "\(total)")
+        #expect(!ClientMessage.searchFiles(sessionId: "s", query: "a", requestId: UUID()).isSlowRequest)
+    }
+
     /// The budget is asserted at a 225 ms stall and 3x compression. These are the harder
     /// cases the review asked to have on record: a full retransmission timeout per loss
     /// (300 ms) and JSON that only halves. The card still makes its 500 ms in each.

@@ -105,7 +105,7 @@ Attachments need the connection. Offline: "Not connected. Send again when the St
 Type `@` at the start of a word to name a file, an agent or a skill. A list opens above the composer:
 
 - **Agents** (Claude), or **skills** and **apps** (Codex), show at once, without waiting for the Studio. An app is the agent's own connector, for example a tracker or a drive.
-- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
+- **Files** of the session's folder come from the agent's own file search, first in the list. They appear only once the Studio serves file search for structured sessions; until then the list holds agents and skills only. If you open the list while the Studio is unreachable, it asks for files as soon as the Studio is back. While a search runs, the list says **Searching files…**; after two seconds without an answer, or if the Studio refuses the search, the note goes and the list keeps what it shows.
 
 The list shows up to eight rows at a time and moves with the highlight; under it, a line such as **9–16 of 20** says where you are. ↑ and ↓ move, and **Tab** or **Return** puts the highlighted row into the composer in place of the `@word`. A space follows it, unless a space, tab or line break already does; the cursor goes after it. You can also click a row. **⌘Z** gives back the `@word` you typed.
 
@@ -128,6 +128,7 @@ The palette lists:
 - **Octopod:** commands Octopod does itself, such as `/model`, `/rename`, `/review` or `/add-dir`. They open a menu, a field or a sheet. `/context`, `/mcp`, `/usage`, `/status`, `/permissions`, `/hooks` and `/memory` open the session's panel. `/rewind` asks to rewind to your last message, and `/fork` forks from the newest message (see [Rewind and fork](sessions.md#rewind-and-fork)). Answers that no panel shows (for example an export's link) appear in a card above the composer; close it with × or Escape.
 - **Commands:** the agent's own commands. Choosing one puts it into the composer. Commands marked **Opens a terminal** (for example `/login`) can only be done in the agent's own terminal: choosing one opens the session in a terminal (a working session asks first). Point at the row to see why.
 - **Skills** and **Agents:** choosing an agent puts `@name` into the composer.
+- **Sessions** and **Projects**, once you type: the other sessions (newest first) and the projects, each marked `›`. Choosing one shows that session, or opens the project's page.
 
 A command marked **Changes your Claude settings** (or Codex settings) writes your agent's configuration. A command marked **Asks for details** opens a small sheet first:
 
