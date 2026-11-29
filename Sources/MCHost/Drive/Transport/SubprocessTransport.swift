@@ -136,6 +136,8 @@ public final class SubprocessTransport: AgentTransport {
     // MARK: AgentTransport
 
     public func start() throws(TransportFailure) -> AsyncStream<TransportEvent> {
+        // A test that did not opt in never runs a real process (`RealProcesses`).
+        guard !RealProcesses.refused else { throw .spawnFailed(errno: EPERM) }
         let child = try launch()
         Thread.detachNewThread { [self] in pumpOutput(of: child) }
         Thread.detachNewThread { [self] in pumpErrors(of: child) }

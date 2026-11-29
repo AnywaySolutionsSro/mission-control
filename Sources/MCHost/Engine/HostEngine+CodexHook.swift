@@ -1,7 +1,7 @@
 import Foundation
 import MCProtocol
 
-/// Starting Codex sessions and the hooks only they report (C2).
+/// The hooks only Codex sessions report (C2), for what is left of the terminal engine.
 ///
 /// Codex's first-run dialogs (trust this folder, hooks need review) write the user's global
 /// `~/.codex/config.toml` when accepted, so Octopod never answers them and never
@@ -9,68 +9,11 @@ import MCProtocol
 /// may be on screen (or the user declined our hooks, and Codex asks in its own prompt), so
 /// the session needs the user in the terminal and the host refuses to type into it.
 extension HostEngine {
-    static let unknownAgentReason = "unknown agent"
-    static let codexMissingReason = "codex not found"
     static let needsTerminalReason = "session needs the terminal"
-
-    /// What starts a session's agent.
-    enum AgentLauncher: Equatable {
-        case claude
-        case codex(path: String)
-    }
-
-    func agentLauncher(_ agent: AgentKind) -> Result<AgentLauncher, PromptError> {
-        switch agent {
-        case .claude: .success(.claude)
-        case .codex: config.codexPath.map { .success(.codex(path: $0)) } ?? .failure(PromptError(Self.codexMissingReason))
-        case .unknown: .failure(PromptError(Self.unknownAgentReason))
-        }
-    }
-
-    /// What a new session's command line is built from, besides its agent and folder.
-    struct AgentLaunch {
-        let sessionId: String
-        let mode: PermissionMode
-        let prompt: String?
-        /// The validated model and effort (`LaunchFlags`).
-        let choice: LaunchChoice
-    }
-
-    /// Claude reads its hooks from a per-session settings file, written here; Codex gets
-    /// them as `-c` overrides that are the same for every session.
-    func writeLaunchSettings(_ launcher: AgentLauncher, sessionId: String) throws {
-        guard launcher == .claude else { return }
-        _ = try paths.writeSettings(try WorkerSettings.make(hookBinary: hookBinary), sessionId: sessionId)
-    }
-
-    /// The agent's command line. Codex is told the folder it runs in (`directory`: the
-    /// project, or the session's worktree); Claude reads the settings file of the session.
-    func launchCommand(_ launcher: AgentLauncher, _ launch: AgentLaunch, directory: String) throws -> [String] {
-        switch launcher {
-        case .claude:
-            return ClaudeCommand.arguments(
-                claudePath: config.claudePath, sessionId: launch.sessionId,
-                settings: try paths.settingsURL(sessionId: launch.sessionId), mode: launch.mode,
-                prompt: launch.prompt, extra: LaunchFlags.claude(launch.choice))
-        case .codex(let path):
-            return try CodexCommand.arguments(
-                codexPath: path, hookBinary: hookBinary, projectPath: directory, mode: launch.mode,
-                prompt: launch.prompt, extra: LaunchFlags.codex(launch.choice))
-        }
-    }
-
-    /// What the agent itself reads from its environment, besides the session's id and socket.
-    static func agentEnvironment(_ launcher: AgentLauncher) -> [String: String] {
-        switch launcher {
-        case .claude: ClaudeCommand.environment
-        case .codex: [:]
-        }
-    }
 
     // MARK: - Needs the terminal
 
-    /// A Codex session none of whose hooks has ever reached the host (the store remembers
-    /// across restarts): clients see it as `SessionInfo.needsTerminal` (`flagged`), and the
+    /// A Codex session none of whose hooks has reached the host in this run: clients see it as `SessionInfo.needsTerminal` (`flagged`), and the
     /// host does not type into it.
     func awaitsCodexHook(_ session: SessionInfo) -> Bool {
         session.agent == .codex && !codexHooksSeen.contains(session.id)
@@ -89,8 +32,6 @@ extension HostEngine {
         guard let session = try? session(sessionId), awaitsCodexHook(session) else { return }
         codexHooksSeen.insert(sessionId)
         do {
-            // Kept, so a host restart does not send the user back to the terminal.
-            try store.markHooksSeen(sessionId: sessionId)
             try emit(.sessionUpdated(session))
         } catch {
             // It still counts for this run; clients catch up with the session's next update.
@@ -109,16 +50,12 @@ extension HostEngine {
 
     // MARK: - Lifecycle hooks
 
-    /// `sessionStart` and `preToolUse`, the lifecycle hooks both agents report: handled by
-    /// the session's agent (Claude's state machine is in HostEngine+Lifecycle.swift).
+    /// `sessionStart` and `preToolUse`, the lifecycle hooks both agents report. Only a Codex
+    /// session's are handled: a session's state follows its driver's events
+    /// (`HostEngine+DriveEvents`), and Claude's hook state machine is gone.
     func sharedLifecycle(_ envelope: HookEnvelope) async {
-        if let session = try? session(envelope.sessionId), session.agent == .codex {
-            await codexLifecycle(session, envelope)
-        } else if envelope.kind == .sessionStart {
-            await sessionStarted(envelope)
-        } else {
-            markWorking(envelope.sessionId)
-        }
+        guard let session = try? session(envelope.sessionId), session.agent == .codex else { return }
+        await codexLifecycle(session, envelope)
     }
 
     private func codexLifecycle(_ session: SessionInfo, _ envelope: HookEnvelope) async {
@@ -143,7 +80,10 @@ extension HostEngine {
             log("host: Codex session \(session.id) started without a usable transcript path")
             return
         }
-        let path = raw.hasPrefix("~/") ? NSHomeDirectory() + raw.dropFirst() : raw
+        // `~/` is the home the host was given; without one the path stays as written and
+        // is not a rollout the timeline accepts.
+        var path = raw
+        if let agentHome, raw.hasPrefix("~/") { path = agentHome + raw.dropFirst() }
         await transcriptMoved(sessionId: session.id, path: path)
     }
 }

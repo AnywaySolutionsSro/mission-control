@@ -135,13 +135,13 @@ public final class Store: @unchecked Sendable {
             try database.execute(
                 """
                 INSERT INTO sessions (id, name, project_path, status, last_activity, task, permission_mode,
-                    model, context_used_percent, cost_usd, agent)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    model, context_used_percent, cost_usd, agent, drive)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, project_path = excluded.project_path,
                     status = excluded.status, last_activity = excluded.last_activity, task = excluded.task,
                     permission_mode = excluded.permission_mode, model = excluded.model,
                     context_used_percent = excluded.context_used_percent, cost_usd = excluded.cost_usd,
-                    agent = excluded.agent
+                    agent = excluded.agent, drive = excluded.drive
                 """,
                 [
                     .text(session.id), .text(session.name), .text(session.projectPath),
@@ -149,6 +149,7 @@ public final class Store: @unchecked Sendable {
                     Self.optional(session.task), .text(session.permissionMode.rawValue),
                     Self.optional(session.model), Self.optional(session.contextUsedPercent),
                     Self.optional(session.costUSD), .text(session.agent.rawValue),
+                    Self.optional(session.drive?.rawValue),
                 ]
             )
         }
@@ -159,7 +160,7 @@ public final class Store: @unchecked Sendable {
             try database.query(
                 """
                 SELECT s.id, s.name, s.project_path, s.status, s.last_activity, s.task, s.permission_mode,
-                    s.model, s.context_used_percent, s.cost_usd, s.agent, t.title
+                    s.model, s.context_used_percent, s.cost_usd, s.agent, t.title, s.drive
                 FROM sessions s LEFT JOIN session_titles t ON t.session_id = s.id ORDER BY s.rowid
                 """
             ) { row in
@@ -173,46 +174,17 @@ public final class Store: @unchecked Sendable {
                     model: try row.optionalText(7),
                     contextUsedPercent: row.optionalReal(8),
                     costUSD: row.optionalReal(9),
-                    title: try row.optionalText(11)
+                    title: try row.optionalText(11),
+                    // A value a newer host wrote reads as structured: never as a terminal.
+                    drive: try row.optionalText(12).map { SessionDrive(rawValue: $0) ?? .structured }
                 )
             }
-        }
-    }
-
-    // Host-only session state: never part of `SessionInfo`, and left alone by `upsert`.
-
-    /// Where the session's agent writes its conversation, once a hook reported it.
-    public func setTranscriptPath(_ path: String, sessionId: String) throws {
-        try queue.sync {
-            try database.execute("UPDATE sessions SET transcript_path = ? WHERE id = ?", [.text(path), .text(sessionId)])
-        }
-    }
-
-    public func transcriptPath(sessionId: String) throws -> String? {
-        try queue.sync {
-            try database.query("SELECT transcript_path FROM sessions WHERE id = ?", [.text(sessionId)]) { row in
-                try row.optionalText(0)
-            }.first.flatMap { $0 }
-        }
-    }
-
-    /// A hook of the session has reached the host.
-    public func markHooksSeen(sessionId: String) throws {
-        try queue.sync {
-            try database.execute("UPDATE sessions SET hooks_seen = 1 WHERE id = ?", [.text(sessionId)])
-        }
-    }
-
-    public func sessionsWithHooksSeen() throws -> Set<String> {
-        try queue.sync {
-            Set(try database.query("SELECT id FROM sessions WHERE hooks_seen = 1") { try $0.text(0) })
         }
     }
 
     public func removeSession(id: String) throws {
         try queue.sync {
             try database.execute("DELETE FROM sessions WHERE id = ?", [.text(id)])
-            try database.execute("DELETE FROM session_launch WHERE session_id = ?", [.text(id)])
             try database.execute("DELETE FROM session_titles WHERE session_id = ?", [.text(id)])
         }
     }
@@ -228,6 +200,7 @@ public final class Store: @unchecked Sendable {
                 if let question = decision.question {
                     try insertQuestion(question, for: decision.id)
                 }
+                try insertCard(of: decision)
             }
         }
     }
@@ -330,6 +303,7 @@ public final class Store: @unchecked Sendable {
                     [.real(cutoff.timeIntervalSince1970)]
                 ) { $0.int(0) }.count
                 try deleteOrphanQuestions()
+                try deleteOrphanCards()
                 try database.execute("UPDATE maintenance SET active = 0 WHERE id = 1")
                 return deleted
             }
@@ -346,7 +320,11 @@ public final class Store: @unchecked Sendable {
             """
             SELECT id, session_id, request_id, tool_name, headline, detail, status,
                 decided_by, reason, created_at, decided_at, rule_reason, detail_truncated,
-                (SELECT prompt FROM decision_questions WHERE decision_id = decisions.id)
+                (SELECT prompt FROM decision_questions WHERE decision_id = decisions.id),
+                (SELECT plan FROM decision_cards WHERE decision_id = decisions.id),
+                (SELECT form FROM decision_cards WHERE decision_id = decisions.id),
+                COALESCE((SELECT offers_session_scope FROM decision_cards WHERE decision_id = decisions.id), 0),
+                (SELECT notes FROM decision_cards WHERE decision_id = decisions.id)
             FROM decisions WHERE \(condition) ORDER BY \(order)
             """,
             binds
@@ -354,6 +332,10 @@ public final class Store: @unchecked Sendable {
             guard let id = UUID(uuidString: try row.text(0)) else {
                 throw StoreError.corrupt("decision id \(try row.text(0)) is not a UUID")
             }
+            // A form or notes that no longer decode would show less than was asked.
+            var unreadable = false
+            let form: FormPrompt? = Self.decodeCard(try row.optionalText(15), unreadable: &unreadable)
+            let notes: [String]? = Self.decodeCard(try row.optionalText(17), unreadable: &unreadable)
             return DecisionRecord(
                 id: id, sessionId: try row.text(1), requestId: try row.text(2), toolName: try row.text(3),
                 headline: try row.text(4), detail: try row.text(5), status: try Self.parse(try row.text(6)),
@@ -362,8 +344,12 @@ public final class Store: @unchecked Sendable {
                 createdAt: Date(timeIntervalSince1970: row.real(9)),
                 decidedAt: row.optionalReal(10).map { Date(timeIntervalSince1970: $0) },
                 ruleReason: try row.optionalText(11),
-                detailTruncated: row.int(12) != 0,
-                question: try row.optionalText(13).flatMap(Self.decodeQuestion)
+                detailTruncated: row.int(12) != 0 || unreadable,
+                question: try row.optionalText(13).flatMap(Self.decodeQuestion),
+                plan: try row.optionalText(14),
+                form: form,
+                offersSessionScope: row.int(16) != 0 && !unreadable,
+                notes: notes ?? []
             )
         }
     }

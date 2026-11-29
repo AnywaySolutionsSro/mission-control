@@ -5,7 +5,7 @@ import Testing
 
 /// The runner the initiative checks use. These tests start only `/usr/bin/env`, `/bin/sh`,
 /// `/bin/pwd`, `sleep` and `ps`, never a package manager, in a temporary folder.
-@Suite(.serialized) struct CheckProcessRunnerTests {
+@Suite(.realProcesses, .serialized) struct CheckProcessRunnerTests {
     let folder: URL
     let groups = ProcessGroups()
     static let environment = CheckEnvironment.fixed(home: "/tmp/g5-home", user: "someone", temporary: "/tmp/g5-tmp/")

@@ -3,7 +3,7 @@ import Testing
 @testable import MCHost
 
 /// GH1: the one hardened way the host starts git, piece by piece.
-struct HardenedGitTests {
+@Suite(.realProcesses) struct HardenedGitTests {
     static let git = URL(fileURLWithPath: "/usr/bin/git")
 
     func hardened(_ respond: @escaping @Sendable ([String]) throws -> ProcessResult) -> (HardenedGit, RecordingRunner) {

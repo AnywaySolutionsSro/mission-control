@@ -81,53 +81,44 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// The launch records, in the store's `session_launch` table: the same rows as the
+/// The launch records, in the session's own row of `sessions`: the same columns as the
 /// lifecycle's `SessionLaunch`, seen with what a resume needs. The agent is the session's
-/// own (`sessions.agent`), never stored twice. A session's record goes with its row
-/// (`removeSession`).
+/// own (`sessions.agent`), never stored twice. Extra arguments are not stored: nothing
+/// passes any to a driven session.
 extension Store {
-    /// Inserts the record of `record.sessionId`, or replaces what a resume repeats; the
-    /// version the session was launched on is the lifecycle's and stays.
+    /// Replaces what a resume of `record.sessionId` repeats; the version the session was
+    /// launched on is the lifecycle's and stays. Nothing is stored for a session that does
+    /// not exist.
     public func saveLaunch(_ record: LaunchRecord) throws {
-        let extra = String(decoding: try JSONEncoder().encode(record.extraArguments), as: UTF8.self)
         try queue.sync {
             try database.execute(
                 """
-                INSERT INTO session_launch
-                    (session_id, conversation_id, model, effort, working_directory, extra_arguments)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET conversation_id = excluded.conversation_id,
-                    model = excluded.model, effort = excluded.effort,
-                    working_directory = excluded.working_directory, extra_arguments = excluded.extra_arguments
+                UPDATE sessions SET conversation_id = ?, launch_model = ?, effort = ?, working_directory = ?
+                WHERE id = ?
                 """,
                 [
-                    .text(record.sessionId), Self.optional(record.conversationId),
-                    Self.optional(record.model), Self.optional(record.effort), .text(record.workingDirectory),
-                    .text(extra),
+                    Self.optional(record.conversationId), Self.optional(record.model), Self.optional(record.effort),
+                    .text(record.workingDirectory), .text(record.sessionId),
                 ]
             )
         }
     }
 
-    /// The record of `sessionId`, or nil when none was saved. A row the lifecycle wrote
-    /// alone has no folder yet: the session ran in its project.
+    /// The record of `sessionId`, or nil for an unknown session. A session whose folder was
+    /// never recorded ran in its project.
     public func launchRecord(sessionId: String) throws -> LaunchRecord? {
         try queue.sync {
             try database.query(
                 """
-                SELECT l.session_id, COALESCE(s.agent, 'claude'), l.conversation_id, l.model, l.effort,
-                    COALESCE(l.working_directory, s.project_path, ''), l.extra_arguments
-                FROM session_launch l LEFT JOIN sessions s ON s.id = l.session_id WHERE l.session_id = ?
+                SELECT id, agent, conversation_id, launch_model, effort, COALESCE(working_directory, project_path)
+                FROM sessions WHERE id = ?
                 """,
                 [.text(sessionId)]
             ) { row in
-                guard let extra = try? JSONDecoder().decode([String].self, from: Data(try row.text(6).utf8)) else {
-                    throw StoreError.corrupt("launch arguments of \(try row.text(0)) cannot be decoded")
-                }
-                return LaunchRecord(
+                LaunchRecord(
                     sessionId: try row.text(0), agent: AgentKind(rawValue: try row.text(1)) ?? .unknown,
                     conversationId: try row.optionalText(2), model: try row.optionalText(3),
-                    effort: try row.optionalText(4), workingDirectory: try row.text(5), extraArguments: extra
+                    effort: try row.optionalText(4), workingDirectory: try row.text(5)
                 )
             }.first
         }

@@ -7,7 +7,7 @@ import Testing
 /// attributes, its hooks, and the hooks of a destination on this Mac) names a program for
 /// everything git can be made to start. Every git operation the host performs is then run
 /// against it with the real git: the program never runs, and the answers are still right.
-struct GitVectorTests {
+@Suite(.realProcesses) struct GitVectorTests {
     static let session = "3f2a9c1b-1111-4222-8333-444455556666"
     static let hooks = [
         "pre-push", "post-checkout", "reference-transaction", "post-index-change", "pre-auto-gc", "pre-receive", "update",

@@ -6,7 +6,7 @@ import Testing
 @testable import MCHost
 
 /// Removal of one leftover: classified again first, then by its class.
-@Suite struct LeftoverCleanerTests {
+@Suite(.realProcesses) struct LeftoverCleanerTests {
     func item(_ found: [Leftover], _ path: String) -> HousekeepingItem? {
         found.first { $0.item.path == path }?.item
     }

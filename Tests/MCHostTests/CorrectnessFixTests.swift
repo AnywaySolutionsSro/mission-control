@@ -21,10 +21,10 @@ import Testing
             try h.addSession(status: .working)
             _ = await h.engine.handleHook(h.event(.postToolUseFailure, payload: ["is_interrupt": .bool(true)]))
             #expect(try h.session()?.status == .idle)
-            // An ordinary failure goes on with the turn.
+            // An ordinary failure changes nothing: the session's state follows its driver.
             try h.addSession(status: .waitingOnMe)
             _ = await h.engine.handleHook(h.event(.postToolUseFailure, payload: ["is_interrupt": .bool(false)]))
-            #expect(try h.session()?.status == .working)
+            #expect(try h.session()?.status == .waitingOnMe)
             // An interrupt reported for a session that is not working changes nothing.
             try h.addSession(status: .done)
             _ = await h.engine.handleHook(h.event(.postToolUseFailure, payload: ["is_interrupt": .bool(true)]))
@@ -98,28 +98,7 @@ import Testing
 
     // MARK: M-8 — a background call after Stop
 
-    @Test func aBackgroundCallThatEndsAfterStopKeepsTheSessionIdle() async throws {
-        try await withHarness { h in
-            try h.addSession(status: .idle)
-            _ = await h.engine.handleHook(h.event(.postToolUse))
-            _ = await h.engine.handleHook(h.event(.postToolUseFailure))
-            #expect(try h.session()?.status == .idle)
-            // A new prompt or a tool about to run is a turn again.
-            _ = await h.engine.handleHook(h.event(.preToolUse))
-            #expect(try h.session()?.status == .working)
-        }
-    }
-
     // MARK: I-6 — a relaunched session is live again
-
-    @Test(arguments: [SessionStatus.done, .errored, .interrupted, .working])
-    func aSessionThatStartsAgainWaitsForAPrompt(_ status: SessionStatus) async throws {
-        try await withHarness { h in
-            try h.addSession(status: status)
-            _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["source": .string("resume")]))
-            #expect(try h.session()?.status == .idle)
-        }
-    }
 
     @Test func aSessionWaitingOnTheUserKeepsWaitingWhenItStartsAgain() async throws {
         try await withHarness { h in
@@ -133,35 +112,29 @@ import Testing
         }
     }
 
-    @Test func theExitOfARelaunchDoesNotEndTheSession() async throws {
-        try await withLifecycle { h in
-            let session = try await h.addSession()
-            await h.engine.setBusy(true, session)
-            _ = await h.engine.handleHook(HookEnvelope(
-                kind: .sessionEnd, sessionId: session.id, requestId: UUID(),
-                payload: .object(["reason": .string("prompt_input_exit")])))
-            #expect(try h.store.sessions().first?.status == .idle)
-            await h.engine.setBusy(false, session)
-            _ = await h.engine.handleHook(HookEnvelope(
-                kind: .sessionEnd, sessionId: session.id, requestId: UUID(),
-                payload: .object(["reason": .string("prompt_input_exit")])))
-            #expect(try h.store.sessions().first?.status == .done)
-        }
-    }
-
-    @Test func aModelChangeAfterClearResumesTheCurrentConversation() async throws {
+    /// What is left of the terminal relaunch: a model change restarts the agent on the
+    /// conversation the session holds now, not the one it was launched on.
+    @Test func aModelChangeResumesTheCurrentConversation() async throws {
         try await withLifecycle { h in
             let session = try await h.addSession(launch: SessionLaunch(sessionId: Fake.claudeId, conversationId: Fake.claudeId))
             let next = "1a2b3c4d-0000-4000-8000-00000000beef"
-            _ = await h.engine.handleHook(HookEnvelope(
-                kind: .sessionStart, sessionId: session.id, requestId: UUID(),
-                payload: .object(["session_id": .string(next), "source": .string("clear")])))
+            await h.engine.noteConversation(of: session.id, conversationId: next)
             #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "opus", effort: nil)).isEmpty)
             let respawn = try #require(h.tmux.calls.first { $0.first == "respawn-pane" })
             #expect(respawn.contains(next))
             #expect(!respawn.contains(Fake.claudeId))
             #expect(try h.store.sessions().first?.status == .idle)
         }
+    }
+
+    @Test func aLaunchThatCannotBeStoredIsOnlyLogged() async throws {
+        let lines = LogRecorder()
+        let h = try EngineHarness(log: lines.record)
+        defer { h.cleanup() }
+        try h.addSession()
+        try h.breakUpdates("sessions")
+        await h.engine.noteConversation(of: "s-1", conversationId: "1a2b3c4d-0000-4000-8000-00000000beef")
+        #expect(lines.all.contains { $0.contains("storing how session s-1 was launched failed") })
     }
 
     // MARK: V1 M2 — the mode footers of Claude Code 2.1.332

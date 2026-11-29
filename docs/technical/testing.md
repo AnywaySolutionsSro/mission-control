@@ -87,7 +87,39 @@ The code makes this possible through seams. Every outside effect is a protocol o
 | `clock` closures | `Date()` | `TestDate`, `TestClock` |
 | `home`, `HostPaths(root:)` | The user's folders | Temporary directories |
 
-`HostRuntime`'s default `keys` is `NoAPIKey`. Only the app's own host is given the Keychain.
+### No live defaults in the host
+
+A seam with a real default lets a test reach the real system by leaving an argument out. For the host that is not possible:
+
+- `HostRuntime.init` (`Sources/MCUI/App/HostRuntime.swift`) and `TmuxController.init` have no default for anything that reaches the real system. The tmux server, the home, the process runners, the network, the Keychain, the login shell, power assertions, the agent runtime (`agentRuntime:`) and the process probe (`orphanProbe:`) are all named by the caller.
+- The real values are put together in one file, `Sources/Octopod/OctopodApp.swift`: `HostRuntime.standard` for the windowed app and `HostRuntime.headless` for `--host-only`. `HeadlessHost.launch(makeRuntime:)` takes the factory as an argument.
+- The shell's live environment, `AppEnvironment.live`, is defined in the same file. It names the standard defaults, the bundle, SSH, notifications, the login item, the updater, the Keychain, the workspace's events and AppKit's key monitors (`UndoKeyMonitor.install(for:add:)` has no default monitor). A test gives the shell an `AppEnvironment` of fakes (`ShellRig.environment()` in `Tests/MCUITests/AppShellTests.swift`): what `AppEnvironment.init` leaves out is off or empty.
+- The user's home is never looked up outside that file with `homeDirectoryForCurrentUser`. `RuleEngine.init(policy:home:)`, `ArtifactService.Configuration.live(home:)`, `AuthorizedKeysInstaller.standard(home:)` and `ArtifactDownloader.defaultRoot(home:)` take it. `HostEngine` uses the home it was given for `~` in project sources and for its artifacts (`HostEngine.noHome`, `/var/empty`, when it was given none). The download folder reaches `AppModel` through `AppEnvironment.downloadRoot`.
+- The live pieces of that environment are in `LiveSystem`, also in that file: the `ps` listing and the signal for the forwards sweep, `NWPathMonitor` and the real notification centers for `ReconnectTriggerSources.observing(workspaceCenter:appCenter:paths:)`, and the SSH setup's `AccessEnvironment` (the app's key folder, the real tools, `~/.ssh`, the general pasteboard). `ActivityMonitor.install(_:add:)` has no default monitor either. Tests pass a listing and a recorder, their own centers and path stream, a temporary `AccessEnvironment`, and a fake monitor. That file is excluded from coverage (see [What is excluded](#what-is-excluded)), and no test calls it.
+- Tests build hosts with `HostRuntime.fake` (`Tests/MCUITests/FakeHostRuntime.swift`): every dependency is a fake unless the test passes its own.
+- `EngineHarness` and `LifecycleHarness` give their engine a git service and a change review that run nothing (`GitService.none`, `ChangeReview.none`). A suite about real git passes its own service and opts in (below).
+
+`LiveDefaultsTests` (`Tests/MCHostTests/LiveDefaultsTests.swift`) scans the sources and fails when:
+
+- anything in `Tests/` names `AppEnvironment.live`, `AccessEnvironment.live`, `ReconnectTriggerSources.live`, `LiveSystem.`, `OrphanedForwards.sweep()`, `OrphanedForwards.listing` or `OrphanedForwards.terminate`, calls `ActivityMonitor.install(` without `add:`, calls `OrphanedForwards.sweep(` without `listing:`, calls `HostRuntime.standard(` or `HostRuntime.headless(`, calls `HeadlessHost.launch(` without `makeRuntime:`, or builds a `HostRuntime(` or a `TmuxController(` without naming `runner:` and its tmux server;
+- anything in `Sources/` names `TerminalCommand.tmuxServer`, `SystemProcessRunner(`, `AgentRuntime.live`, `Probe.live`, `LoginShellPath.live()`, `KeychainSecretStore()`, `homeDirectoryForCurrentUser` or `NSHomeDirectory()` outside the files it lists. The list is the composition root plus the default arguments that existed before the rule, file by file. A new use fails the test, and so does an entry that no longer applies.
+
+### The tripwire for real processes
+
+`RealProcesses` (`Sources/MCHost/Process/RealProcesses.swift`) refuses inside a test runner, unless the test opted in:
+
+| Place | What a refusal does |
+|---|---|
+| `SystemProcessRunner.run` | throws `ProcessRunnerError.refusedInTests` |
+| `SubprocessTransport.start` | throws `TransportFailure.spawnFailed(errno: EPERM)` |
+| `Spawn.process` (also under `CheckProcessRunner`) | throws `TransportFailure.spawnFailed(errno: EPERM)` |
+| `BrokerLauncher.run` | returns `.failure(.spawnFailed(errno: EPERM))` |
+| `OrphanReaper.Probe.live`'s `killGroup` | does nothing |
+
+- A test runner is known by its process name (`xctest`, `swiftpm-testing-helper`) or an `XCTest…` variable. The app and `octopod-agentd` are never refused.
+- A suite or a test whose subject is a real process opts in with the trait `.realProcesses` (`RealProcessesTrait.swift` in each test target that needs it), which wraps it in `RealProcesses.allowing`. `OCTOPOD_TEST_REAL_PROCESSES=1` opts a whole run in.
+- The opt-in belongs to the process, not to the task: real processes are started from threads and detached tasks that no task-local value reaches. While one suite is inside `allowing`, the tripwire is open for the tests that run beside it. It catches a mistake whenever no such suite runs at that moment, and always in a filtered run of the suite that made it.
+- `RealProcesses.$decided` fixes the answer for one task. Only `RealProcessesTests` uses it.
 
 ## The fake runners
 
@@ -96,6 +128,8 @@ Most host tests drive the engine without a real tmux, git or agent. The process 
 | Fake | File | What it does |
 |---|---|---|
 | `ScriptedRunner` | `Tests/MCHostTests/Support/EngineHarness.swift` | Answers tmux calls from a closure and records every call and its stdin, without the leading `-L <server>` |
+| `EngineHarness` | `Tests/MCHostTests/Support/EngineHarness.swift` | One engine over an in-memory store, a scripted agent runtime (`ScriptedRuntime`), a fake tmux and a temporary project. Session ids count up from `DriveScripts.sessionId(1)`, which is every script's `SESSION`. No process runs, and no probe that could kill one is passed |
+| `DriveScripts`, `StubAgent`, `StubDrivers` | `Tests/MCHostTests/Support/Drive/DriveScripts.swift` | Agent scripts for engine tests, the real drivers with short deadlines, and a driver whose every move a test decides |
 | `FakeTmux` | `Tests/MCHostTests/Support/LifecycleHarness.swift` | A tmux whose answers can change during a test: a pane screen per session, the live sessions, the pane-dead flag |
 | `CLIRunner` | `Tests/MCHostTests/Support/LifecycleHarness.swift` | Answers agent CLI calls by their full command line. An unknown command line exits 127 |
 | `GateRunner`, `ActionRunner` | `Tests/MCHostTests/Support/LifecycleHarness.swift` | A runner that waits until opened; a runner that runs an action on every call |

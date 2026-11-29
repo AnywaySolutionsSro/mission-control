@@ -4,8 +4,6 @@ import MCHost
 import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
-    /// `mc-hook` is not next to the app's executable, so sessions could not report back.
-    case hookMissing
     /// Another Octopod already hosts from this folder; nothing was touched.
     case alreadyRunning
     /// Starting failed; the message is safe to show.
@@ -13,16 +11,15 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .hookMissing: "mc-hook is missing next to the app."
         case .alreadyRunning: "Octopod is already hosting on this Mac."
         case .failed(let message): message
         }
     }
 }
 
-/// The host inside the app (roles `host` and `both`): the engine, its control socket for
-/// the UI (and the laptop, through ssh) and its hook socket for `mc-hook`. Only Unix
-/// sockets in the 0700 host folder; nothing listens on TCP.
+/// The host inside the app (roles `host` and `both`): the engine, which drives each
+/// session's agent as a process of its own, and its control socket for the UI (and the
+/// laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
 @MainActor
 public final class HostRuntime {
     public let paths: HostPaths
@@ -40,8 +37,12 @@ public final class HostRuntime {
     private let keys: any APIKeyProvider
     private let powerAssertions: any PowerAssertions
     private let bootTime: @Sendable () -> Date?
+    private let agentRuntime: AgentRuntime
+    private let orphanProbe: OrphanReaper.Probe
     let runsInitiative: Bool
-    private var servers: (control: ControlServer, hooks: HookIntake, lock: HostLock, engine: HostEngine)?
+    private var servers: (control: ControlServer, lock: HostLock, engine: HostEngine)?
+    /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
+    private var sessionShutdown: Task<Void, Never>?
     /// The supervisor made at the last `start()`, whose initiative checks `stop()` ends.
     private var supervisor: SupervisorService?
     /// Reconciles sessions with tmux and prunes old decisions while the host runs.
@@ -52,31 +53,41 @@ public final class HostRuntime {
     /// The auto-resume started at the last `start()`, if enabled.
     private(set) var autoResume: Task<Int, Never>?
 
-    /// `hookBinary` nil means mc-hook was not found: `start()` then refuses. `tmuxServer`
+    /// `hookBinary` is where `mc-relay` is looked for (next to it); nil installs no relay.
+    /// The host starts without it: no session needs `mc-hook`. `tmuxServer`
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
     /// sessions get, in the background from `start()`; nil leaves tmux's own. `keys` is
     /// where the supervisor reads its API key: none unless given, so only the app's own
     /// host (`standard`) ever reads the Keychain. `runsInitiative` lets the supervisor run its
     /// initiative checks (brew, npm, pnpm, pip, softwareupdate) in `<root>/initiative`; off
     /// unless asked, so no test or e2e run starts them.
+    ///
+    /// Nothing here has a default that reaches the real system: the tmux server, the home,
+    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the agent runtime and the process probe are all named by the caller. The app's own
+    /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
-        tmuxServer: String = TerminalCommand.tmuxServer,
-        home: String = NSHomeDirectory(),
-        runner: any ProcessRunning = SystemProcessRunner(),
-        updateRunner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(600)),
-        http: any HTTPPosting = URLSessionPoster(),
-        replies: any NtfyStreaming = URLSessionNtfyStream(),
-        secrets: any PhoneSecretStoring = KeychainSecretStore(),
-        loginItem: LoginItem? = nil,
-        loginPath: LoginShellPath? = LoginShellPath.live(),
-        keys: any APIKeyProvider = NoAPIKey(),
-        powerAssertions: any PowerAssertions = IOKitPowerAssertions(),
-        bootTime: @escaping @Sendable () -> Date? = { RunMarker.kernelBootTime() },
+        tmuxServer: String,
+        home: String,
+        runner: any ProcessRunning,
+        updateRunner: any ProcessRunning,
+        http: any HTTPPosting,
+        replies: any NtfyStreaming,
+        secrets: any PhoneSecretStoring,
+        loginItem: LoginItem?,
+        loginPath: LoginShellPath?,
+        keys: any APIKeyProvider,
+        powerAssertions: any PowerAssertions,
+        bootTime: @escaping @Sendable () -> Date?,
+        agentRuntime: AgentRuntime,
+        orphanProbe: OrphanReaper.Probe,
         runsInitiative: Bool = false,
         log: (@Sendable (String) -> Void)? = nil
     ) {
+        self.agentRuntime = agentRuntime
+        self.orphanProbe = orphanProbe
         self.runsInitiative = runsInitiative
         self.keys = keys
         self.powerAssertions = powerAssertions
@@ -115,22 +126,25 @@ public final class HostRuntime {
 
     /// Prepares the folder and claims it (`HostLock`) before anything else: a second
     /// instance stops there, before opening the store or touching tmux. Then installs
-    /// `mc-hook` in the folder, loads (or creates) the config, starts the engine (telling it
-    /// whether the Studio or the host restarted under its sessions) and both sockets, keeps
+    /// `mc-relay` in the folder, loads (or creates) the config, starts the engine (telling it
+    /// whether the Studio or the host restarted under its sessions) and its socket, keeps
     /// the Studio awake while sessions run, resumes interrupted sessions when that is on,
     /// and registers the login item (unless the relaunch agent starts the app instead).
     /// Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
-        guard let hookBinary else { throw .hookMissing }
+        // A stop that is still ending the last run's agents finishes first: two hosts never
+        // drive one session.
+        await sessionShutdown?.value
+        sessionShutdown = nil
         let resilience: ResilienceConfig
         do {
             try paths.prepare()
             let lock = try HostLock.acquire(at: paths.lock)
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
-            installRelay(nextTo: hookBinary)
-            let (engine, config) = try makeEngine(hookBinary: installHook(hookBinary))
+            if let hookBinary { installRelay(nextTo: hookBinary) }
+            let (engine, config) = try makeEngine()
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
@@ -140,15 +154,8 @@ public final class HostRuntime {
             let control = try ControlServer(
                 engine: engine, path: paths.controlSocket.path, health: health,
                 relay: .executable(at: paths.installedRelay))
-            let hooks = try HookIntake(engine: engine, path: paths.hookSocket.path)
             try control.start()
-            do {
-                try hooks.start()
-            } catch {
-                control.stop()
-                throw error
-            }
-            servers = (control, hooks, lock, engine)
+            servers = (control, lock, engine)
             try marker.markRunning()
             await engine.configureHousekeeping(home: home)
             maintenance = Task { await engine.maintain() }
@@ -189,20 +196,6 @@ public final class HostRuntime {
     /// The remote-access readiness checklist, read with this host's process runner.
     public func checkReadiness() async -> [ReadinessItem] {
         await ReadinessProbe(runner: runner).run()
-    }
-
-    /// Sessions run the host folder's copy of `mc-hook`, which outlives the bundle being
-    /// moved, renamed or replaced by an update. If it cannot be installed, the bundle's.
-    private func installHook(_ bundled: URL) -> URL {
-        do {
-            if try paths.installHook(from: bundled) {
-                log("host: installed mc-hook at \(paths.installedHook.path)")
-            }
-            return paths.installedHook
-        } catch {
-            log("host: could not install mc-hook (\(error)); sessions run \(bundled.path)")
-            return bundled
-        }
     }
 
     /// The file the app's tmux server is locked down with (`TmuxLockdown`): rewritten on
@@ -253,7 +246,7 @@ public final class HostRuntime {
 
     /// The engine and the config it was made from (phone approvals and the health monitor
     /// read it).
-    private func makeEngine(hookBinary: URL) throws -> (HostEngine, HostConfig) {
+    private func makeEngine() throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
@@ -283,7 +276,7 @@ public final class HostRuntime {
         self.supervisor = supervisor
         let engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: home),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
@@ -291,7 +284,8 @@ public final class HostRuntime {
             notifier: makeNotifier(config),
             paths: paths,
             config: config,
-            hookBinary: hookBinary,
+            // Nothing runs it any more; the terminal engine's leftovers still name one.
+            hookBinary: paths.installedHook,
             clock: { Date() },
             log: log,
             sessionPath: searchPath,
@@ -300,7 +294,9 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
-            background: .claude(home: home)
+            home: home,
+            runtime: agentRuntime,
+            orphanProbe: orphanProbe
         )
         link.engine = engine
         return (engine, config)
@@ -335,8 +331,27 @@ public final class HostRuntime {
         }
     }
 
-    /// Stops maintenance and keeping awake, closes both sockets and removes their files, and
-    /// marks the run as cleanly ended.
+    /// Returns once the agents that the last `stop()` began stopping have stopped, or the
+    /// engine's limit has passed. A caller that exits the process waits for it.
+    public func sessionsStopped() async {
+        await sessionShutdown?.value
+    }
+
+    /// Stops every session's agent and waits for it (at most the engine's limit). The app
+    /// calls it before it quits, while it can still wait; `stop()` then finds it done.
+    public func stopSessions() async {
+        beginSessionShutdown()
+        await sessionShutdown?.value
+    }
+
+    private func beginSessionShutdown() {
+        guard sessionShutdown == nil, let engine = servers?.engine else { return }
+        sessionShutdown = Task { await engine.shutdownSessions() }
+    }
+
+    /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
+    /// the run as cleanly ended, and begins stopping every session's agent
+    /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
     public func stop() {
         if servers != nil {
             do {
@@ -354,7 +369,7 @@ public final class HostRuntime {
         let keepAwake = keepAwake
         Task { await keepAwake?.setBusy(false) }
         servers?.control.stop()
-        servers?.hooks.stop()
+        beginSessionShutdown()
         if let engine = servers?.engine {
             Task { await engine.setPhone(nil) }
         }

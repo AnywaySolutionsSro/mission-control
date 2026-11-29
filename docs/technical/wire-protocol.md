@@ -7,7 +7,7 @@ There are two sockets, both in the host folder:
 | Socket | Server | Peer | Lines |
 |---|---|---|---|
 | `control.sock` | `ControlServer` (`Sources/MCHost/Engine/ControlServer.swift`) | the app, `mc-relay` | `ClientMessage` in, `ServerMessage` out |
-| `hook.sock` | `HookIntake` (`Sources/MCHost/Engine/HookIntake.swift`) | `mc-hook` | one `HookEnvelope` in, at most one `HookReply` out |
+| `hook.sock` | `HookIntake` (`Sources/MCHost/Engine/HookIntake.swift`): not started by the host any more | `mc-hook` | one `HookEnvelope` in, at most one `HookReply` out |
 
 The hook socket belongs to the tmux session engine. See [session-engine-tmux.md](session-engine-tmux.md).
 

@@ -182,8 +182,7 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
     }
 
     /// End to end on the host: the SessionStart hook's rollout is validated by the timeline
-    /// service (the one validator), followed, kept in the store, and served to a watcher.
-    /// Until then a Codex session has no conversation to serve.
+    /// service (the one validator), followed, and served to a watcher.
     @Test func aCodexSessionStartMakesItsConversationAvailable() async throws {
         try await withRollouts { dir in
             let service = codexService(dir)
@@ -193,11 +192,7 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
             try dir.write("a hi\n")
             let client = OutboxRecorder()
             defer { client.stop() }
-            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox)
-                == [.error("timeline not available")])
-
             _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["transcript_path": .string(dir.rollout.path)]))
-            #expect(try h.store.transcriptPath(sessionId: "s-1") == dir.rollout.path)
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox) == [])
             #expect(await client.waitFor { $0.contains { if case .timeline("s-1", let items, true) = $0 { items.map(\.id) == ["a"] } else { false } } })
             await service.remove(sessionId: "s-1")
@@ -223,65 +218,7 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
                 _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["transcript_path": .string(path)]))
             }
             #expect(lines.withLock { $0 } == Array(repeating: "host: ignored a transcript path for session s-1", count: hostile.count))
-            #expect(try h.store.transcriptPath(sessionId: "s-1") == nil)
             await service.remove(sessionId: "s-1")
-        }
-    }
-
-    /// A restarted host finds the conversation again from the kept path; a kept path whose
-    /// file is gone is ignored, and said so.
-    @Test func aRestartedHostFollowsTheKeptRollout() async throws {
-        try await withRollouts { dir in
-            let h = try EngineHarness(timeline: codexService(dir))
-            defer { h.cleanup() }
-            _ = try codexSession(h)
-            _ = try codexSession(h, id: "s-2")
-            _ = try codexSession(h, id: "s-3")
-            try dir.write("a hi\n")
-            let other = try dir.write("b there\n", to: dir.day.appendingPathComponent("rollout-other.jsonl"))
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.rollout.path))
-            #expect(await h.engine.transcriptMoved(sessionId: "s-2", path: other.path))
-            try FileManager.default.removeItem(at: other)
-
-            let service = codexService(dir)
-            let lines = Mutex<[String]>([])
-            let restarted = HostEngine(
-                store: h.store, rules: .init(), tmux: TmuxController(runner: h.runner, tmux: URL(fileURLWithPath: "/t")),
-                notifier: nil, paths: h.paths, config: h.config, hookBinary: h.hookBinary, clock: { Date() },
-                log: { line in lines.withLock { $0.append(line) } }, timeline: service)
-            try await restarted.restoreAgentState()
-            #expect(lines.withLock { $0 } == ["host: the kept transcript path of session s-2 is no longer usable"])
-            let client = OutboxRecorder()
-            defer { client.stop() }
-            #expect(await restarted.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox) == [])
-            #expect(await client.waitFor { $0.contains { if case .timeline("s-1", let items, true) = $0 { items.map(\.id) == ["a"] } else { false } } })
-            // Never reported one: nothing to serve yet.
-            #expect(await restarted.handle(.watchTimeline(sessionId: "s-3", after: nil), client: client.outbox)
-                == [.error("timeline not available")])
-            await service.remove(sessionId: "s-1")
-        }
-    }
-
-    @Test func aPathThatCannotBeKeptIsStillFollowed() async throws {
-        try await withRollouts { dir in
-            let service = codexService(dir)
-            let lines = Mutex<[String]>([])
-            let h = try EngineHarness(log: { line in if !isFlowLog(line) { lines.withLock { $0.append(line) } } }, timeline: service)
-            defer { h.cleanup() }
-            _ = try codexSession(h)
-            try dir.write("a hi\n")
-            try h.breakUpdates("sessions")
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.rollout.path))
-            #expect(lines.withLock { $0 }.contains { $0.hasPrefix("host: could not keep the transcript path of session s-1") })
-            await service.remove(sessionId: "s-1")
-        }
-    }
-
-    /// Without a timeline service only the hook flags are restored.
-    @Test func aHostWithoutATimelineRestoresNoPaths() async throws {
-        try await withHarness { h in
-            try await h.engine.restoreAgentState()
-            #expect(try h.store.transcriptPath(sessionId: "nope") == nil)
         }
     }
 }
@@ -305,30 +242,4 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
         #expect(throws: StoreError.self) { try store.sessions() }
     }
 
-    /// A database from before the column keeps its sessions; they ran Claude.
-    @Test func migratingAFifthSchemaDatabaseGivesItsSessionsClaude() throws {
-        let path = realTemporaryDirectory() + "/mc-migrate-agent-\(UUID().uuidString).sqlite"
-        defer {
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
-        }
-        do {
-            let raw = try Store(path: path).rawDatabase
-            try raw.execute("DROP TABLE sessions")
-            for statement in Migrations.all[0] where statement.contains("CREATE TABLE sessions") {
-                try raw.execute(statement)
-            }
-            for migration in Migrations.all[1..<5] {
-                for statement in migration where statement.contains("TABLE sessions") {
-                    try raw.execute(statement)
-                }
-            }
-            try raw.execute(
-                "INSERT INTO sessions (id, name, project_path, status, last_activity, model) VALUES ('old', 'n', '/p', 'idle', 1, 'Opus')")
-            try raw.execute("PRAGMA user_version = 5")
-        }
-        let reopened = try Store(path: path)
-        let old = try #require(try reopened.sessions().first)
-        #expect(old.id == "old" && old.agent == .claude && old.model == "Opus")
-        #expect(try reopened.rawDatabase.query("PRAGMA user_version") { $0.int(0) } == [Int64(Migrations.all.count)])
-    }
 }
