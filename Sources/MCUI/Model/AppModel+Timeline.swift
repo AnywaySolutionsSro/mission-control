@@ -172,6 +172,13 @@ extension AppModel {
         return true
     }
 
+    /// The host's structured error answering a watch or unwatch of `sessionId`: that
+    /// session's store, while it waits for its first answer, becomes unavailable. Never a toast.
+    func applyTimelineError(sessionId: String?, _ text: String) {
+        guard let sessionId, let store = timelines[sessionId], store.state == .loading else { return }
+        store.markUnavailable(text)
+    }
+
     /// A Codex session has no conversation until its first hook has told the host where
     /// its rollout is. An update of the watched session is the sign to ask again.
     func retryUnavailableTimeline(for session: SessionInfo) {

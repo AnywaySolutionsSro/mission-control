@@ -118,7 +118,7 @@ actor LinkScript {
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(resets.value == 1)
         #expect(sleeper.recorded.isEmpty)
-        #expect(second.sent.first == .hello(cursor: 1))
+        #expect(second.sent.first == .hello(cursor: 1, features: ClientFeature.announced))
         await connection.stop()
     }
 

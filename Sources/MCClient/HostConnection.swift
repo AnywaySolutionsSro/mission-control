@@ -223,7 +223,7 @@ public actor HostConnection {
             // stop() may have run while the channel was opening and could not close it.
             guard !stopped else { throw CancellationError() }
             let lines = channel.lines()
-            try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current))
+            try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current, features: ClientFeature.announced))
             startWriter(on: channel)
             startHelloDeadline(on: channel)
             for try await line in lines {

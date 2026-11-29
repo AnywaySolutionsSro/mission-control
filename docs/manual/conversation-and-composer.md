@@ -40,7 +40,7 @@ Type in the composer (**Ask, steer, or type / for a command**) at the bottom, or
 
 ### Permission mode
 
-- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why.
+- Press **⇧⇥** (Shift-Tab) in the composer, or click the mode chip, to move to the next mode the session offers: for example Rules engine, Accept edits, then Plan, and around again. The chip changes at once. If the host refuses the change, doesn't confirm it within 5 seconds, or the connection drops first, the chip goes back to the session's mode. A refusal says why. Only a refusal of that session's mode change moves the chip back: an error about something else leaves it alone.
 - **Allow everything** always asks first. A red bar above the chips asks "Switch to Allow everything?". Choose **Allow everything** to switch, or **Keep current mode** to stay. Pressing ⇧⇥ again skips it.
 - A session that doesn't report its modes keeps the mode it started with, and ⇧⇥ does nothing.
 

@@ -72,7 +72,10 @@ extension SupervisorService {
         _ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo, client: ClientOutbox?
     ) async {
         let failure = await perform(run, work: work, project: project)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            let subject = HostErrorSubject(path: project.path)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {

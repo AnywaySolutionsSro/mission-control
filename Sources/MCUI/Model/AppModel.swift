@@ -412,15 +412,9 @@ public final class AppModel {
                 preselectProject()
             }
         case .error(let text):
-            agents.requestFailed()
-            commandsFailed()
-            revertModeChanges(namedIn: text)
-            supervisorPanel.noteError()
-            guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
-            // A logo that is gone is not worth a toast; its place in the batch is freed.
-            guard !logos.noteError(text) else { return }
-            guard !applyTimelineError(text), !isQuietError(text) else { return }
-            showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+            applyLegacyError(text)
+        case .failure(let error):
+            applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
             dropStaleRewind()

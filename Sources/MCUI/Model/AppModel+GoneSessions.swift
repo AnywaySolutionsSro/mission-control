@@ -51,6 +51,15 @@ extension AppModel {
         goneSessions.removeAll { $0 == id }
     }
 
+    /// True when a structured error says a session that went since is unknown: not shown.
+    func isQuiet(_ error: HostError) -> Bool {
+        guard error.code == .unknownSession, let id = error.subject?.sessionId, isGone(id) else { return false }
+        if let index = sessionRequests.firstIndex(of: id) {
+            sessionRequests.remove(at: index)
+        }
+        return true
+    }
+
     /// True when `text` answers a request about a session that went since: not shown.
     /// Each such answer matches one request.
     func isQuietError(_ text: String) -> Bool {

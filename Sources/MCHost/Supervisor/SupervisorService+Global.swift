@@ -104,7 +104,11 @@ extension SupervisorService {
 
     private func executeGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn, client: ClientOutbox?) async {
         let failure = await performGlobal(run, turn: turn)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            // The answer to the client's `sendSupervisorMessage`, which ends its wait.
+            let subject = HostErrorSubject(request: RequestName.sendSupervisorMessage)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {

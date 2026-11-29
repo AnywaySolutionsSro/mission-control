@@ -1,0 +1,90 @@
+import Foundation
+import MCProtocol
+
+/// How the host's errors reach a client. Request handlers keep returning
+/// `ServerMessage.error(text)`; the connection gives each one its subject (the request it
+/// answers, `ClientMessage.errorSubject`) and its code (`HostErrorCode(hostText:)`), and its
+/// writer sends the structured form only to a client that announced
+/// `ClientFeature.structuredErrors` (`ServerMessage.forClient`).
+extension ServerMessage {
+    /// This reply as an answer to `request`: an `error` becomes a `failure` naming the
+    /// request's subject. Every other message is unchanged.
+    func answering(_ request: ClientMessage) -> ServerMessage {
+        guard case .error(let text) = self else { return self }
+        return .failure(HostError(HostErrorCode(hostText: text), message: text, subject: request.errorSubject))
+    }
+
+    /// The message as a client with or without structured errors reads it. A client that
+    /// reads them gets every error as a `failure` (one no request caused has no subject);
+    /// any other client gets every `failure` as its plain text.
+    func forClient(structuredErrors: Bool) -> ServerMessage {
+        switch self {
+        case .error(let text) where structuredErrors:
+            .failure(HostError(HostErrorCode(hostText: text), message: text))
+        case .failure(let error) where !structuredErrors:
+            .error(error.message)
+        default:
+            self
+        }
+    }
+}
+
+extension HostErrorCode {
+    /// The code of one of the host's own error texts: the fixed texts its handlers return.
+    /// A text it does not list (a refusal's own reason) is `refused`.
+    init(hostText text: String) {
+        if let code = Self.fixedTexts[text] {
+            self = code
+        } else if let code = Self.prefixes.first(where: { text.hasPrefix($0.prefix) })?.code {
+            self = code
+        } else {
+            self = .refused
+        }
+    }
+
+    private static let fixedTexts: [String: HostErrorCode] = [
+        "unknown session": .unknownSession,
+        HostEngine.timelineUnknownSession: .unknownSession,
+        "unknown project": .unknownProject,
+        "unknown decision": .unknownItem,
+        "unknown idea": .unknownItem,
+        "unknown proposal": .unknownItem,
+        "unknown note": .unknownItem,
+        "unknown conversation": .unknownItem,
+        "unknown agent": .invalid,
+        HostEngine.notAQuestionError: .unknownItem,
+        "store failure": .storeFailure,
+        HostEngine.timelineStoreFailure: .storeFailure,
+        HostEngine.timelineUnavailable: .unavailable,
+        HostEngine.structuredUnavailable: .unavailable,
+        HostEngine.housekeepingUnavailable: .unavailable,
+        HealthWatch.unavailable: .unavailable,
+        PortWatcher.tooManyWatches: .busy,
+        "ports not available": .unavailable,
+        "supervisor not available": .unavailable,
+        "agent management not available": .unavailable,
+        ControlServer.tooManyRequests: .busy,
+        "session is busy": .busy,
+        "update already running": .busy,
+        "the supervisor is still answering": .busy,
+        ControlServer.unsupportedMessage: .unsupported,
+        HostEngine.unsupportedCommand: .unsupported,
+        "invalid message": .invalid,
+        "invalid characters": .invalid,
+        "text too long": .invalid,
+        "message too long": .invalid,
+        "empty message": .invalid,
+        "invalid code": .invalid,
+        "invalid conversation": .invalid,
+        "tmux failed": .failed,
+        "could not resume session": .failed,
+        "could not resume the conversation": .failed,
+    ]
+
+    private static let prefixes: [(prefix: String, code: HostErrorCode)] = [
+        ("the project has no logo", .notFound),
+        ("supervisor: ", .failed),
+        ("could not start session", .failed),
+        ("logo: ", .failed),
+    ]
+}

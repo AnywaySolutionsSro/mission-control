@@ -33,7 +33,7 @@ import Testing
         await connection.start()
 
         #expect(await states.next(2) == [.connecting, .connected])
-        #expect(try channel.sent == [.hello(cursor: nil)])
+        #expect(try channel.sent == [.hello(cursor: nil, features: ClientFeature.announced)])
         #expect(await connection.lastSeq == nil)
         await connection.stop()
     }
@@ -56,7 +56,7 @@ import Testing
         first.drop()
         #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
         #expect(first.isClosed)
-        #expect(try second.sent == [.hello(cursor: 6)])
+        #expect(try second.sent == [.hello(cursor: 6, features: ClientFeature.announced)])
         #expect(sleeper.recorded == [.milliseconds(250)])
         await connection.stop()
     }
@@ -211,14 +211,14 @@ import Testing
         var states = connection.states.makeAsyncIterator()
         await connection.start()
         #expect(await states.next() == .connecting)
-        try await waitUntil { try channel.sent == [.hello(cursor: nil)] }
+        try await waitUntil { try channel.sent == [.hello(cursor: nil, features: ClientFeature.announced)] }
         await #expect(throws: ConnectionError.notConnected) { try await connection.send(.listProjects) }
 
         try channel.serve(.projects([]))
         #expect(await states.next() == .connected)
         try await connection.send(.listProjects)
         // Sent means queued: the writer task delivers it.
-        try await waitUntil { try channel.sent == [.hello(cursor: nil), .listProjects] }
+        try await waitUntil { try channel.sent == [.hello(cursor: nil, features: ClientFeature.announced), .listProjects] }
 
         await connection.stop()
         await #expect(throws: ConnectionError.notConnected) { try await connection.send(.listProjects) }

@@ -60,7 +60,7 @@ A ping's nonce is echoed in the `pong`. To a host that announces `HostFeature.li
 `ControlServer.serve` handles one connection.
 
 1. **Relay hello, optional.** `mc-relay` writes `ClientMessage.relayHello` before any client byte. The host honours it only as the first line, and only when `RelayPeerCheck` says the connecting process runs the host's own copy of `mc-relay`. Otherwise it answers `error("relay hello refused")` and closes. A `relayHello` anywhere else gets `error("unexpected relay hello")`.
-2. **Hello.** The client sends `hello(cursor:protocolVersion:)`. The host calls `HostEngine.subscribe` and streams events. A second `hello` gets `error("already subscribed")`.
+2. **Hello.** The client sends `hello(cursor:protocolVersion:features:)`. `features` lists the `ClientFeature` raw values the client announces; an older client omits it. The host calls `HostEngine.subscribe` and streams events. A second `hello` gets `error("already subscribed")`.
 3. **Requests.** Every other message goes to `HostEngine.handle`. Its replies go to the requesting connection only.
 4. **End.** When the connection closes, its subscription, timeline watches, supervisor subscriptions, health watch, port watches, forward lease, uploads and prepared downloads end with it.
 
@@ -78,6 +78,45 @@ Three request groups are served per connection before they reach the engine:
 | A well-formed message with an unknown case | `error("unsupported message")`, the link stays |
 | `runCommand` with a command the host cannot read | `error("unsupported command")`, the link stays |
 | A request the host refuses | `error(<reason>)` or the feature's own error message |
+
+The table shows the plain form. A client that announced `ClientFeature.structuredErrors` gets each of these as `failure(HostError)` instead (next section).
+
+### Structured errors
+
+`ServerMessage.error(String)` carries only text. `ServerMessage.failure(HostError)` (`Sources/MCProtocol/HostError.swift`) carries the same text plus its target:
+
+- `code`: a `HostErrorCode`, stable across versions: `refused`, `unknownSession`, `unknownProject`, `unknownItem`, `notFound`, `storeFailure`, `unavailable`, `busy`, `invalid`, `unsupported`, `failed`. A code this side does not know decodes as `unknown`.
+- `subject`: a `HostErrorSubject`, or nil when no request caused the error. Its fields are each optional:
+  - `request`: the `ClientMessage` case name of the request it answers (`ClientMessage.requestName`), 1–64 ASCII letters and digits;
+  - `sessionId` (1–128 bytes);
+  - `path`: the project path, or the source path of a project source request (1–4096 bytes);
+  - `itemId` (1–128 bytes): the decision, idea, proposal, upload, download, artifact or file search id, the git confirmation token, the command's name, or the agent.
+  A received field out of bounds or of the wrong type decodes as nil, and a malformed subject as no subject. Such a field targets nothing.
+- `message`: the text, for display only, cut to 8 KiB on a character boundary.
+
+How the host fills it (`Sources/MCHost/Engine/HostErrors.swift`):
+
+- Request handlers still return `error(text)`. `ControlServer.serve` turns each `error` reply into a `failure` with `ServerMessage.answering(request)`: the subject is `ClientMessage.errorSubject` of the request it answers, and the code is `HostErrorCode(hostText:)`, a table of the host's own fixed texts. A text not in the table is `refused`. The "too many requests" refusal of a full lane names its request the same way.
+- A supervisor run's failure, pushed later through the `ClientOutbox`, is sent as a `failure` with code `failed`: a global run's names the request `sendSupervisorMessage`, a project run's names the project's path.
+- `ClientWriter` turns every message into the form the client reads (`ServerMessage.forClient`) when it encodes it. Until the client's `hello` announces `ClientFeature.structuredErrors`, and for a client that never does, every `failure` goes out as `error(message)`. After it, every `error` goes out as a `failure`; one without a subject (health, ports, a line that did not decode) has none.
+- The host announces `HostFeature.structuredErrors` in its snapshot.
+
+How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppModel.applyHostError` gives each handler only the errors that answer its own request (`RequestName`):
+
+| Request | Handler | What happens |
+|---|---|---|
+| `setSessionMode` | `revertModeChange(of:)` | The named session's mode chip goes back |
+| `watchTimeline`, `unwatchTimeline` | `applyTimelineError(sessionId:_:)` | The named session's timeline, while loading, becomes unavailable; never a toast |
+| `runCommand` | `commandsFailed(_:)` | The named session's refresh of the named command's panel, its MCP sign-in page (`mcpLogin`) or its rewind dry run fails |
+| `openInTerminal`, `returnFromTerminal` | `commandsFailed(_:)` | The named session's hand-off stops waiting |
+| `setSessionModel`, `restartSession`, `listConversations`, `beginLogin`, `submitLoginCode` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
+| `sendSupervisorMessage` | `SupervisorPanelStore.noteError` | The global supervisor panel stops waiting |
+| `addProjectSource`, `removeProjectSource` | `ProjectSourcesModel.noteError` | The add or removal in flight shows the reason |
+| `fetchProjectLogo` | `ProjectLogos.noteFailure(of:)` | The named fetch's place is freed; `notFound` raises no toast |
+
+An `unknownSession` error naming a session this client knows is gone raises no toast (`isQuiet`). Every other error is a toast and changes nothing else.
+
+A plain `error(text)` comes only from a host that predates structured errors, or before the `hello`. For it the client keeps the older text matching (`applyLegacyError`): every handler that may be waiting reacts, `revertModeChanges(namedIn:)` reverts the chips whose session id the text contains, timeline texts go to the watched session, and `PortsModel` takes `error("invalid message")` as a host without ports.
 
 ### Per-client channel
 
@@ -142,7 +181,8 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck` and `structuredSessions`. `HostFeature.current` is what the host announces. It is listed by hand and holds `ping` and `linkAck`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions` and `structuredErrors`. `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck` and `structuredErrors`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)).
+- `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`. `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
 
@@ -183,7 +223,7 @@ All cases of `ServerMessage`.
 
 | Area | Messages |
 |---|---|
-| Link | `event`, `error`, `pong` |
+| Link | `event`, `error`, `failure`, `pong` |
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
 | Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
 | Timeline | `timeline` |

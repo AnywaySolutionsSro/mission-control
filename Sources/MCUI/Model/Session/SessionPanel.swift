@@ -222,6 +222,21 @@ public struct SessionPanels: Equatable, Sendable {
         return next
     }
 
+    /// The refresh of `sessionId`'s panel that runs `command` (each of its refreshes, when
+    /// nil) ends with `failure`, and so does its waiting sign-in page for `mcpLogin` (or nil).
+    func failing(sessionId: String, command: SessionCommand.Name?, _ failure: String) -> SessionPanels {
+        var next = self
+        for (panel, state) in states[sessionId] ?? [:]
+        where state.requestedAt != nil && (command == nil || panel.runCommand.name == command) {
+            next.states[sessionId]?[panel] = PanelState(
+                content: state.content, receivedAt: state.receivedAt, requestedAt: nil, failure: failure)
+        }
+        if command == nil || command == .mcpLogin, let signIn = signIns[sessionId], signIn.page == .waiting {
+            next.signIns[sessionId] = signIn.with(page: .failed(failure))
+        }
+        return next
+    }
+
     /// Only the sessions for which `keep` holds; the open panel closes with its session.
     func keeping(_ keep: (String) -> Bool) -> SessionPanels {
         var next = self
