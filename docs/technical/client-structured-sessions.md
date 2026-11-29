@@ -277,9 +277,8 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
   - `ui(surface)` → `.show(surface, argument:)`. The surface is the model or effort menu,
     the mode, Plan, rename, resume, help (the palette), End session or Review
     (`openReview`). `mention` puts `@` in the composer, where the picker opens on it.
-    `background` has no view of its own yet: the row shows a toast that says where it is
-    (`AppModel.backgroundHint`). An
-    `unknown` surface is left out.
+    `background` (Codex's `/ps`, and the palette's own **Agents** row) opens the Agents view
+    (`toggleAgents`, see [Agents view](#agents-view)). An `unknown` surface is left out.
   - `native(name)` → `CommandPalette.nativeAction`:
     - **Panels.** MCP, context, usage, status, rules, hooks and memory become
       `.openPanel(SessionPanel)`: `open(_:sessionId:)` opens the session panel.
@@ -387,7 +386,7 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   `.terminal(sessionId:)`, or `.transient(...)`: `.completion` (the `@` picker), `.palette`,
   `.sheet(String)` (names in `FocusSheet`: the sheets, `field` for any text field that is not
   the composer, `bypass` for a focused "Allow everything?" bar), `.panel(SessionPanel)`,
-  `.rewind`, `.shortcuts`.
+  `.rewind`, `.shortcuts`, `.agents` (the Agents view).
 - **`FocusCoordinator`** (`FocusCoordinator.swift`) is a value with the rules. Each returns the
   next coordinator.
   - `opening(_:)` remembers what a transient took focus from. `closing(_:exists:)` returns
@@ -416,7 +415,8 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   - It settles, in order: the session shown (`settleSession`), the shown session's approvals
     (`settleApprovals`) and the transients open (`observedTransients`: a panel, Review, New
     session, the session sign-in sheet, Esc Esc's rewind, a focused bypass bar, a text field,
-    the palette, the argument sheet, the `@` picker, the shortcut overlay).
+    the Agents view of the shown session, the palette, the argument sheet, the `@` picker,
+    the shortcut overlay).
   - A session always opens with its composer focused. Approvals already pending in it are
     recorded as known, so none "arrives": its card shows the hint and no key is armed.
   - When one of those decided the focus, `applyFocus()` moves the keyboard: it sets
@@ -443,15 +443,20 @@ One table of shortcuts and one owner of focus (spec §8a.3, §8a.4). Sources are
   - `FocusClock.announce(_:polite:)` builds the announcement (`message(_:polite:)`) and hands
     it to `announcer`; tests replace `announcer`.
 - **`ShortcutCatalog`** (`ShortcutCatalog.swift`) is the table: `Shortcut` rows with `id`,
-  `keys` (`KeyInput`), `title`, `intent` (`KeyIntent`), `scope` and `taps` (2 for Esc Esc).
+  `keys` (`KeyInput`), `title`, `intent` (`KeyIntent`), `scope`, `taps` (2 for Esc Esc) and
+  `prefix` (the key pressed first in a two-key chord: ⌃X of ⌃X ⌃K; the hint draws both).
   Scopes: `anywhere`, `session`, `composer`, `list`, `approvalCard`, `transient`.
   - `hint(for:)` gives the key every card, button, the inbox legend (`KeyLegend`) and the
     overlay draw. `active(for:session:)` is what the overlay lists. `collisions` must be empty.
   - `typing` lists what typing does in the composer (Return, ⇧Return, `/`, `@`); those are the
     editor's, not routed.
   - `transientIntents(of:)` says which transient-scope rows a transient uses: Rewind picks and
-    confirms, the bypass bar confirms, the overlay scrolls (↑/↓, Page keys). The router and
-    `active(for:session:)` both read it.
+    confirms, the bypass bar confirms, the overlay scrolls (↑/↓, Page keys), the Agents view
+    moves, opens and stops. Rows whose id starts with `agents-` (`j`, `k`, `x`, ⌃K) work only
+    in the Agents view (`agentsOnlyKeys`, `works(_:in:)`). The router and
+    `active(for:session:)` both read them.
+  - `KeyInput.canonical` turns a ⌃-letter that arrives as its control character (⌃K as
+    U+000B) into the letter; Tab and Return keep their keys.
 - **`KeyRouter.intent(for:focus:context:lastEscapeAt:now:)`** (`KeyRouter.swift`) is the only
   place a key becomes an intent. It reads the catalog's rows.
   - A chord (`anywhere`, `session`) means the same wherever focus is.
@@ -987,6 +992,62 @@ list; the list's scroll position and follow state do not change.
 - **For the host (F1, I4):** the client ties a preview to its request by the one dry run it
   allows at a time. The host is to echo the `itemId` in the preview and refuse a real
   rewind without a matching fresh dry run.
+
+## Agents view
+
+The open session's subagents and background tasks, keyboard first, as the Claude
+Code CLI's agent list. Model: `Sources/MCUI/Model/AppModel+AgentsView.swift`,
+`Sources/MCUI/Model/Session/AgentRows.swift`, `Sources/MCUI/Model/Session/AgentsViewState.swift`.
+View: `Sources/MCUI/Views/Session/AgentsView.swift`, drawn by `SessionView.commandTransients`
+on the command backdrop. Nothing here asks the host anything until a row is opened or stopped.
+
+- **Rows** (`AgentRows.rows(session:from:)`, one `AgentRow` each), in this order:
+  - the main agent, from `SessionInfo`: its `task` (or the session's name) and a state from
+    `status` (`working` running, `waitingOnMe` "Waiting for you", `idle` with background
+    shells "Waiting on N shells", `errored` failed, `interrupted` stopped);
+  - each subagent: a top-level call named `Task` or `Agent` (`TimelineStore.subagentTools`;
+    Codex's subagent calls are named `Agent` by the host) that `TimelineStore.agentCalls`
+    still holds. The store remembers when each was first seen (`noteAgentStart`, at most
+    `Limits.agentCalls`, 64), so a later update keeps its start. State from the call's
+    status; steps are the calls nested under it, kept or only counted; elapsed is
+    `durationMs` when finished, else now minus the start;
+  - each background task the session listed in `SessionInfo.backgroundTasks`, kept in
+    `AgentsViewState.tasks` after it ends: `noteAgentTasks()` runs after every host event
+    and records a new task at the client's clock, marks one no longer listed as ended, and
+    runs one listed again. Ids must be 1–128 bytes, each once, at most
+    `BackgroundTaskInfo.maxTasks` (64) per session; past the cap the oldest finished one
+    goes. A session that goes takes its records, and the open view.
+- **Text.** Titles go through `CardText.plain` at `AgentRow.titleLimit` (120): ANSI,
+  bidirectional overrides, control and hidden characters removed, one line.
+- **Open** (Return, a click; `openAgent`): a subagent shows its strip (`reveal(stripId:in:)`
+  widens the window with `showEarlier()` until the strip is drawn, opens it, puts
+  `turnCursorId` on it and focuses the conversation); a Claude task sends
+  `runCommand(.taskOutput(id:))`, whose answer is the command card above the composer; a
+  Codex task has nothing to open; the main agent jumps to the newest row.
+- **Stop** (`x`; `stopAgent`): a background task goes through `stopBackgroundTask`, which
+  records `AgentStopRecord(.stopping)` and sends `runCommand(.stopTask(id:))` (the driver's
+  `stop_task` for Claude, `thread/backgroundTerminals/terminate` for Codex; no presence, as
+  the host's `needsPresence` says). A subagent or the main agent is stopped with
+  `interrupt(sessionId:)`, labelled "Interrupt turn". The answer ends the oldest stop still
+  waiting in that session: `commandOutput(… .stopTask, .done)` makes it stopped; a `failure`
+  answering `runCommand` with item `stopTask` refuses it with the host's text (sanitized),
+  shown on the row in red; an older host's `error` refuses every stop still waiting. A task
+  that stops being listed while its stop waits is stopped.
+- **Stop all** (⌃X ⌃K): `.armStopAll` stamps `chordStartedAt`; ⌃K within
+  `AgentsViewState.chordWindow` (1.5 s) sets `confirmingStopAll` when any row can be
+  stopped. Return (`confirmStopAll`) stops every task that can be stopped and interrupts
+  once when any row's stop is an interrupt. Escape takes the question back.
+- **Focus.** `toggleAgents()` (⌘⇧A, the palette row, the strip, `Session › Agents…`)
+  opens only over a live shown session, closes the palette, raises the backdrop and gives up
+  the composer's keyboard; the coordinator remembers where focus was (`.transient(.agents)`).
+  `closeAgents()` (Escape, ⌘⇧A, a click on the backdrop) returns it there. A switch to
+  another session, area or project closes it (`closeCommandTransients`). Moves are taken but
+  do nothing while "Stop all?" asks, so they never reach the conversation behind.
+- **Strip.** `AgentsStrip` sits above the composer while `runningAgents(in:)` (running
+  subagent calls, counted without building rows, plus live tasks) is above 0.
+- **Not shown.** Token use: no message on the wire carries a subagent's or a task's tokens.
+  A Claude agent run in the background can appear twice, as the subagent call that
+  launched it (done once launched) and as a background agent.
 
 ## Plan mode at start
 

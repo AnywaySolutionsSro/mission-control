@@ -78,10 +78,12 @@ extension AppModel {
         sendCommand(.fork(itemId: itemId), sessionId: sessionId)
     }
 
-    /// Background work's Stop on one task the session reports.
+    /// Background work's Stop on one task the session reports. The Agents view shows it as
+    /// stopping until the host answers.
     public func stopBackgroundTask(_ taskId: String, sessionId: String) {
         guard connection == .connected,
               liveSession(sessionId)?.backgroundTasks?.contains(where: { $0.id == taskId }) == true else { return }
+        agentsView = agentsView.stopping(taskId, in: sessionId)
         sendCommand(.stopTask(id: taskId), sessionId: sessionId)
     }
 

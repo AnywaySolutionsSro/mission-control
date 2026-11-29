@@ -11,6 +11,11 @@ extension AppModel {
         let subject = error.subject ?? HostErrorSubject()
         agents.requestFailed(subject)
         commandsFailed(subject)
+        if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
+           let sessionId = subject.sessionId {
+            // The refusal stays on the task's row; the toast below says it too.
+            agentStopAnswered(in: sessionId, refusal: CardText.plain(error.message, maxLength: Limits.toast))
+        }
         if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
             revertModeChange(of: sessionId)
         }

@@ -118,6 +118,8 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Command Palette…", action: actions.openPalette)
                 .keyboardShortcut("k")
+            Button("Agents…", action: actions.openAgents)
+                .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
             Button("Next Session", action: actions.nextSession)
                 .keyboardShortcut(.tab, modifiers: .control)
@@ -206,6 +208,7 @@ struct CommandActions {
     func interrupt() { perform(.interrupt) }
     func renameSession() { perform(.renameSession) }
     func openPalette() { perform(.openPalette) }
+    func openAgents() { perform(.openAgents) }
     func showDashboard() { perform(.showArea(.dashboard)) }
     func nextSession() { perform(.nextSession) }
     func previousSession() { perform(.previousSession) }

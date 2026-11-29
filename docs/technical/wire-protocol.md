@@ -343,6 +343,12 @@ An older or newer peer:
 | `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
 | `inputState(sessionId:clientId:state:)` | What became of a sent message |
 
+The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's
+tool calls, and stops or reads a task with `runCommand(.stopTask(id:))` and
+`runCommand(.taskOutput(id:))`. A `commandOutput` names its command but not the task: the
+client matches each answer to the oldest stop still waiting in that session
+([client-structured-sessions.md](client-structured-sessions.md#agents-view)).
+
 Two existing messages gained optional fields:
 
 - `sendText`: `clientId`, `mentions`, `queue`.

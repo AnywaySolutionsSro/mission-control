@@ -100,6 +100,9 @@ extension AppModel {
             showToast(.info, Self.forkedMessage)
             return true
         case .done:
+            if command == .stopTask {
+                agentStopAnswered(in: sessionId, refusal: nil)
+            }
             if let message = Self.doneMessage(command) {
                 showToast(.info, message)
                 return true
@@ -137,6 +140,10 @@ extension AppModel {
     func commandsFailed() {
         if !terminalFlights.isEmpty {
             terminalFlights = [:]
+        }
+        let stops = agentsView.stopsFailed(Self.hostErrorMessage)
+        if stops != agentsView {
+            agentsView = stops
         }
         failCommands(askedBefore: nil, Self.hostErrorMessage)
     }

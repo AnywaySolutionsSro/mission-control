@@ -115,6 +115,22 @@ Right-click one of your messages in the conversation:
 
 When an idle session still runs something in the background, the Now card says so. **Show** lists each task, with **Stop** to end that task ("Stopped the background task."). The session stays.
 
+## Agents
+
+The **Agents** view lists everything a session runs: the main agent, each subagent it started, and each background task (a shell or an agent). Open it with ⇧⌘A, with **Agents** in the command palette (⌘K), or from **Session › Agents…**. While a subagent or background task runs, a strip above the composer says so ("2 agents running · ⇧⌘A"); click it to open the view.
+
+Each row shows the title (the subagent's task, or the command), what it is (**Main agent**, **Subagent**, **Background shell**, **Background agent**), when it started, how long it ran, a subagent's steps, and its state: **Running**, **Waiting on 2 shells**, **Waiting for you**, **Idle**, **Done**, **Failed** or **Stopped**. A background task's start is when Octopod first saw it. The view lists the last 64 subagents and 64 background tasks of the session.
+
+- ↑ ↓ or `j` `k` move. Return opens the highlighted row:
+  - a subagent: the view closes, its steps open in the conversation and the conversation takes the keyboard;
+  - a Claude background task: its output appears in a card above the composer. Codex does not report a task's output;
+  - the main agent: the conversation goes to its newest message.
+- `x` stops the highlighted row. A background task is stopped on its own: the row says "Stopping…" until the agent answers. A subagent can't be stopped on its own, so `x` interrupts the turn, which stops the subagents with it; its row says **Interrupt turn** before you press it.
+- ⌃X then ⌃K asks "Stop every subagent and background task?". Return (or **Stop all**) stops each background task, and interrupts the turn once when a subagent or the main agent runs. Escape (or **Keep running**) takes the question back.
+- Escape, ⇧⌘A again or a click outside closes the view. The keyboard goes back where it was.
+
+If the agent refuses to stop a task, the row says so in red ("Didn't stop: not running"), and `x` can try again.
+
 ## End a session
 
 Press **End session**, or ⌘E. It asks **End this session?** ("Press ⌘E again to end"). Press ⌘E again or **End session** within 5 seconds; **Cancel** or switching to another session cancels.

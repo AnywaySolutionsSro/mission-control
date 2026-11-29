@@ -11,23 +11,29 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
     public let scope: Scope
     /// How many presses in a row: 2 for Esc Esc.
     public let taps: Int
+    /// The key pressed just before `keys`, for a chord of two keys (⌃X ⌃K).
+    public let prefix: KeyInput?
 
     public enum Scope: Equatable, Sendable, CaseIterable {
         case anywhere, session, composer, list, approvalCard, transient
     }
 
-    public init(_ id: String, _ keys: KeyInput, _ title: String, _ intent: KeyIntent, _ scope: Scope, taps: Int = 1) {
+    public init(
+        _ id: String, _ keys: KeyInput, _ title: String, _ intent: KeyIntent, _ scope: Scope, taps: Int = 1,
+        prefix: KeyInput? = nil
+    ) {
         self.id = id
         self.keys = keys
         self.title = title
         self.intent = intent
         self.scope = scope
         self.taps = taps
+        self.prefix = prefix
     }
 
-    /// The key as a hint draws it: "⌘K", "Y", "esc esc".
+    /// The key as a hint draws it: "⌘K", "Y", "esc esc", "⌃X ⌃K".
     public var hint: String {
-        Array(repeating: keys.display, count: taps).joined(separator: " ")
+        ((prefix.map { [$0.display] } ?? []) + Array(repeating: keys.display, count: taps)).joined(separator: " ")
     }
 }
 
@@ -79,6 +85,7 @@ public enum ShortcutCatalog {
         Shortcut(
             "rename-session", KeyInput(key: "r", modifiers: [.command, .shift]), "Rename session", .renameSession,
             .session),
+        Shortcut("agents", KeyInput(key: "a", modifiers: [.command, .shift]), "Agents and background tasks", .openAgents, .session),
     ]
 
     static let composer: [Shortcut] = [
@@ -128,12 +135,33 @@ public enum ShortcutCatalog {
         Shortcut("transient-confirm", .return, "Confirm", .confirm, .transient),
         Shortcut("transient-page-up", .pageUp, "Page up", .pagePrevious, .transient),
         Shortcut("transient-page-down", .pageDown, "Page down", .pageNext, .transient),
+        Shortcut("agents-next", plain("j"), "Next", .moveNext, .transient),
+        Shortcut("agents-previous", plain("k"), "Previous", .movePrevious, .transient),
+        Shortcut("agents-stop", plain("x"), "Stop the selected agent or task", .stopAgent, .transient),
+        Shortcut(
+            "agents-stop-all", KeyInput(key: "k", modifiers: .control), "Stop all of them (asks first)", .stopAllAgents,
+            .transient, prefix: stopAllPrefix),
     ]
 
+    /// The first key of the Agents view's ⌃X ⌃K.
+    static let stopAllPrefix = KeyInput(key: "x", modifiers: .control)
+
+    /// The keys only the Agents view has (its rows' ids start with `agents-`): in any other
+    /// transient `j`, `k` and `x` are text or nothing.
+    static let agentsOnlyKeys = Set(transient.filter { $0.id.hasPrefix("agents-") }.map(\.keys))
+
+    /// `shortcut`, of the transient scope, works while `transient` is open.
+    static func works(_ shortcut: Shortcut, in transient: FocusTarget.Transient) -> Bool {
+        transientIntents(of: transient).contains(shortcut.intent)
+            && (transient == .agents || !agentsOnlyKeys.contains(shortcut.keys))
+    }
+
     /// What each transient's keys do, beyond none: Escape closes every one; Rewind picks and
-    /// confirms; "Allow everything?" confirms; the shortcut overlay scrolls.
+    /// confirms; "Allow everything?" confirms; the shortcut overlay scrolls; the Agents view
+    /// moves, opens and stops.
     static func transientIntents(of transient: FocusTarget.Transient) -> Set<KeyIntent> {
         switch transient {
+        case .agents: [.cancel, .movePrevious, .moveNext, .confirm, .stopAgent, .stopAllAgents]
         case .rewind: [.cancel, .movePrevious, .moveNext, .confirm]
         case .sheet(FocusSheet.bypass): [.cancel, .confirm]
         case .shortcuts: [.cancel, .movePrevious, .moveNext, .pagePrevious, .pageNext]
@@ -212,7 +240,7 @@ public enum ShortcutCatalog {
             guard scopes.contains(shortcut.scope) else { return false }
             switch (shortcut.scope, focus) {
             case (.transient, .transient(let transient)):
-                return transientIntents(of: transient).contains(shortcut.intent)
+                return works(shortcut, in: transient)
             case (.composer, .conversation): return shortcut.keys == .escape
             case (.list, _) where shortcut.intent == .jumpToLatest: return isConversation(focus)
             default: return true

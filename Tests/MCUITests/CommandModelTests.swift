@@ -251,8 +251,11 @@ struct CommandModelTests {
         // Mention puts `@` in the composer, where the picker opens on it.
         #expect(model.perform(.show(.mention, argument: nil), sessionId: Self.id))
         #expect(model.composerDraft(for: Self.id) == "@")
-        #expect(!model.perform(.show(.background, argument: nil), sessionId: Self.id))
-        #expect(model.toast?.message == AppModel.backgroundHint)
+        // Background work opens the Agents view (U11); asked again while it is open, it stays.
+        #expect(model.perform(.show(.background, argument: nil), sessionId: Self.id))
+        #expect(model.agentsView.open?.sessionId == Self.id)
+        #expect(model.perform(.show(.background, argument: nil), sessionId: Self.id))
+        #expect(model.agentsView.open?.sessionId == Self.id)
     }
 
     @Test func surfacesActOnlyOnTheShownSession() {

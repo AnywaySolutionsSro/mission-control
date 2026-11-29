@@ -110,13 +110,17 @@ extension AppModel {
             commandArgument = nil
             editingFields.remove(.commandArgument)
         }
+        if agentsView.open != nil {
+            agentsView.open = nil
+            agentsView.chordStartedAt = nil
+        }
         if commandBackdrop != nil {
             commandBackdrop = nil
         }
     }
 
     /// After the sessions change: rows and answers of sessions that went go with them, and
-    /// so does a palette or sheet open over one.
+    /// so does a palette, sheet or Agents view open over one.
     func reconcileCommands(live: Set<String>) {
         let indexes = paletteIndexes.filter { live.contains($0.key) }
         if indexes.count != paletteIndexes.count {
@@ -126,7 +130,7 @@ extension AppModel {
         if outputs.count != commandOutputs.count {
             commandOutputs = outputs
         }
-        let open = palette?.sessionId ?? commandArgument?.sessionId
+        let open = palette?.sessionId ?? commandArgument?.sessionId ?? agentsView.open?.sessionId
         if let open, !live.contains(open) {
             closeCommandTransients()
         }
