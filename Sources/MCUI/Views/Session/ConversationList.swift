@@ -50,6 +50,15 @@ struct ConversationList: View {
 
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var phase: ScrollPhase = .idle
+    /// What the list last drew and where it sat, read without redrawing it.
+    @State private var seen = Seen()
+
+    /// The rows' ends as last drawn and the last distance from the bottom. A reference, so
+    /// writing it on every geometry change never redraws the list.
+    final class Seen {
+        var ends: TailFollowLogic.Ends?
+        var distanceFromBottom: CGFloat = 0
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -64,7 +73,9 @@ struct ConversationList: View {
                 }
             }
             .scrollTargetLayout()
-            .animation(Interaction.rowAnimation(reduceMotion: reduceMotion), value: rows.last?.id)
+            // Only rows arriving at the tail move; a reset or rows loaded above do not.
+            .animation(
+                TailFollowLogic.rowAnimation(from: seen.ends, to: rows, reduceMotion: reduceMotion), value: rows.last?.id)
             // Room above for a hovered bubble's copy button, and beside for the cursor.
             .padding(.vertical, Metrics.sm)
             .padding(.horizontal, Self.gutter)
@@ -75,14 +86,17 @@ struct ConversationList: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(Self.sizeChangeAnchor(isFollowing: follow.isFollowing), for: .sizeChanges)
         .onScrollPhaseChange(phaseChanged)
-        .onScrollGeometryChange(for: Bool.self, of: TailFollowLogic.isNearBottom, action: nearBottomChanged)
+        .onScrollGeometryChange(for: ListMetrics.self, of: ListMetrics.init, action: geometryChanged)
+        .onChange(of: TailFollowLogic.Ends(rows), initial: true, rowsChanged)
         .onChange(of: TailFollowLogic.tailKey(rows), followTail)
         .onChange(of: pending.map(\.id), followTail)
         .onChange(of: cursorId, cursorMoved)
         .onChange(of: follow.isFollowing, followingChanged)
         .overlay(alignment: .bottom) {
-            if !follow.isFollowing {
-                JumpToLatestPill(unseenCount: follow.unseenCount, onJump: jumpToLatest)
+            if follow.follower.showsJumpToLatest {
+                JumpToLatestPill(
+                    unseenCount: follow.unseenCount, keys: follow.showsKeys ? TailFollowLogic.pillKeys : nil,
+                    onJump: jumpToLatest)
                     .arrives(.jumpPill)
             }
         }
@@ -161,27 +175,37 @@ struct ConversationList: View {
         phase = new
     }
 
-    func nearBottomChanged(_ old: Bool, _ new: Bool) {
-        report(nearBottom: new, phase: phase)
+    func rowsChanged(_ old: TailFollowLogic.Ends, _ new: TailFollowLogic.Ends) {
+        seen.ends = new
     }
 
-    /// Reports the position only when the user moved the list.
-    func report(nearBottom: Bool, phase: ScrollPhase) {
-        if TailFollowLogic.isUserDriven(phase) {
-            follow.onUserScroll(nearBottom)
+    /// The list's real follow-tail path: report crossing the follow line, and scroll as
+    /// `TailFollower` says (`TailFollowLogic.react`).
+    func geometryChanged(_ old: ListMetrics, _ new: ListMetrics) {
+        seen.distanceFromBottom = new.distanceFromBottom
+        apply(TailFollowLogic.react(old: old, new: new, follower: follow.follower))
+    }
+
+    func apply(_ reaction: ListReaction) {
+        if let distance = reaction.report {
+            follow.onScroll(distance, TailFollowLogic.isUserDriven(phase))
+        }
+        switch reaction.scroll {
+        case .followToBottom:
+            position.scrollTo(edge: .bottom)
+        case .offsetWithoutAnimation, .none:
+            // Rows above moved the offset with them in the same layout pass: the list's
+            // `ScrollPosition` names a row, which stays where it is. Nothing animates.
+            break
         }
     }
 
     /// Following again by a key (End, ⌘↓) or a send, not by the user's own scroll: back to
-    /// the newest row. A scroll that came to rest near the bottom is left where it is.
+    /// the newest row, unless the list already sits within the follow line.
     func followingChanged(_ old: Bool, _ new: Bool) {
-        if Self.scrollsOnRearm(isFollowing: new, phase: phase) {
+        if TailFollowLogic.scrollsOnRearm(isFollowing: new, phase: phase, distanceFromBottom: seen.distanceFromBottom) {
             position.scrollTo(edge: .bottom)
         }
-    }
-
-    static func scrollsOnRearm(isFollowing: Bool, phase: ScrollPhase) -> Bool {
-        isFollowing && !TailFollowLogic.isUserDriven(phase)
     }
 
     /// A row arrived or the last strip grew: stay at the bottom while following.

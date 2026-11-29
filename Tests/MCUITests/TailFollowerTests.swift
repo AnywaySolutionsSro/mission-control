@@ -59,6 +59,13 @@ struct TailFollowerTests {
 struct TailFollowerMotionTests {
     var reading: TailFollower { TailFollower().scrolled(distanceFromBottom: 600, byUser: true) }
 
+    /// Reading history with `count` rows arrived unseen.
+    static func behind(by count: Int) -> TailFollower {
+        var follower = TailFollower().scrolled(distanceFromBottom: 600, byUser: true)
+        _ = follower.received(newCount: count, isNearBottom: false, userInteracting: false)
+        return follower
+    }
+
     @Test func aReaderIsNeverPulledDown() {
         let (after, scroll) = reading.contentGrew(by: 120, aboveViewport: false)
         #expect(scroll == .none)

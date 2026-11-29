@@ -154,6 +154,8 @@ struct SessionBanners: View {
     let agent: AgentKind
     let now: Date
     let actions: SessionBannerActions
+    /// Room under the last banner; none while there is no banner.
+    var trailingGap: CGFloat = 0
 
     var body: some View {
         VStack(spacing: Metrics.sm) {
@@ -164,6 +166,7 @@ struct SessionBanners: View {
                     .arrives(.banner)
             }
         }
+        .padding(.bottom, banners.isEmpty ? 0 : trailingGap)
     }
 }
 

@@ -179,6 +179,14 @@ extension AppModel {
         timelines[sessionId]?.follower.scrolled(isNearBottom: nearBottom, userInteracting: true)
     }
 
+    /// `sessionId`'s list crossed the follow line (`TailFollower.followDistance`); `byUser`
+    /// when the user scrolled it. Its list reports for itself, so a late report never
+    /// changes another session's tail.
+    public func conversationScrolled(distanceFromBottom: CGFloat, byUser: Bool, in sessionId: String) {
+        guard let store = timelines[sessionId] else { return }
+        store.follower = store.follower.scrolled(distanceFromBottom: distanceFromBottom, byUser: byUser)
+    }
+
     /// Back to the newest row ("↓ N new", Escape on the cursor, a message sent).
     public func conversationJumpedToLatest() {
         turnCursorId = nil

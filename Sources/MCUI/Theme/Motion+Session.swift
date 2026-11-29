@@ -19,7 +19,7 @@ extension Motion {
         case paletteOpen
         /// The inline `/` or `@` completion list opening and closing.
         case completionOpen
-        /// One session's view giving way to the next: a fade in of the new one, no slide.
+        /// One session's view giving way to the next: a cross-fade, no slide.
         case sessionSwitch
         /// A banner above the conversation, or the terminal's hand-off bar.
         case banner
@@ -39,13 +39,19 @@ extension Motion {
     /// The fade every token becomes under Reduce Motion.
     static let reducedFade: TimeInterval = 0.1
 
+    /// The token's spring: it keeps its velocity when its target moves, so a new target
+    /// redirects it.
+    public static func spring(_ token: Token) -> Spring {
+        let spec = Spec.of(token)
+        return Spring(duration: spec.duration, bounce: spec.bounce)
+    }
+
     /// The token's spring, a short fade under Reduce Motion, or nil when it has none.
     public static func animation(_ token: Token, reduceMotion: Bool) -> Animation? {
-        let spec = Spec.of(token)
         if reduceMotion {
-            return spec.fadesWhenReduced ? .easeOut(duration: reducedFade) : nil
+            return Spec.of(token).fadesWhenReduced ? .easeOut(duration: reducedFade) : nil
         }
-        return .spring(duration: spec.duration, bounce: spec.bounce)
+        return .spring(spring(token))
     }
 
     /// How long the token's animation runs, in seconds: 0 when it has none.
@@ -66,20 +72,28 @@ extension Motion {
         return spec.kinds
     }
 
-    /// What the token's transition does to a view that leaves. Only a session switch
-    /// differs: the old session goes at once, so only one fade is ever in flight.
+    /// What the token's transition does to a view that leaves: the same as on arrival.
     public static func removalKind(_ token: Token, reduceMotion: Bool) -> Set<TransitionKind> {
-        token == .sessionSwitch ? [.identity] : transitionKind(token, reduceMotion: reduceMotion)
+        transitionKind(token, reduceMotion: reduceMotion)
     }
 
-    /// The token's transition, carrying the token's own animation: a view inserted or
-    /// removed in an update that has no animation still moves with its token.
+    /// Whether the token's transition carries its own animation. Rows and sessions don't:
+    /// their container animates them only for the changes that are arrivals (a row at the
+    /// tail, another session), so a reset, rows loaded above or the session list shown again
+    /// never move.
+    public static func carriesAnimation(_ token: Token) -> Bool {
+        token != .bubbleArrive && token != .sessionSwitch
+    }
+
+    /// The token's transition. One that `carriesAnimation` moves with its token whatever
+    /// update inserts or removes it; the others move only in an update that animates.
     @MainActor public static func transition(_ token: Token, reduceMotion: Bool) -> AnyTransition {
         let spec = Spec.of(token)
         let insertion = build(transitionKind(token, reduceMotion: reduceMotion), spec: spec)
         let removal = build(removalKind(token, reduceMotion: reduceMotion), spec: spec)
-        return AnyTransition.asymmetric(insertion: insertion, removal: removal)
-            .animation(animation(token, reduceMotion: reduceMotion))
+        let transition = AnyTransition.asymmetric(insertion: insertion, removal: removal)
+        guard carriesAnimation(token) else { return transition }
+        return transition.animation(animation(token, reduceMotion: reduceMotion))
     }
 
     @MainActor private static func build(_ kinds: Set<TransitionKind>, spec: Spec) -> AnyTransition {
@@ -143,6 +157,10 @@ public enum MotionPolicy {
         case caret
         /// Rows loading above the viewport: the offset moves with them, without motion.
         case contentAboveViewport
+        /// Rows loaded above the window ("Show earlier").
+        case rowsLoadedAbove
+        /// The rows replaced: a reset, a resync, a session's first rows.
+        case rowsReplaced
         /// A view arriving or leaving with its token.
         case token(Motion.Token)
     }
@@ -150,8 +168,33 @@ public enum MotionPolicy {
     /// The animation for `change`: nil for everything the user reads or types.
     public static func animation(for change: Change, reduceMotion: Bool) -> Animation? {
         switch change {
-        case .streamedText, .readingLine, .caret, .contentAboveViewport: nil
+        case .streamedText, .readingLine, .caret, .contentAboveViewport, .rowsLoadedAbove, .rowsReplaced: nil
         case .token(let token): Motion.animation(token, reduceMotion: reduceMotion)
         }
+    }
+}
+
+/// When a session switch fades (spec §8a.5): a switch while the last one's fade still runs
+/// (⌃⇥ held down) switches at once, so fades never stack and the view never flickers; at most
+/// one is ever in flight. Times come from the model's clock.
+public struct SessionSwitchFade: Equatable, Sendable {
+    public private(set) var lastSwitch: Date?
+
+    public init(lastSwitch: Date? = nil) {
+        self.lastSwitch = lastSwitch
+    }
+
+    /// The animation for a switch at `now`: the token's, or nil while the last fade runs. A
+    /// clock that went backwards counts as within the fade.
+    public func animation(at now: Date, reduceMotion: Bool) -> Animation? {
+        guard let lastSwitch else { return Motion.animation(.sessionSwitch, reduceMotion: reduceMotion) }
+        let gap = now.timeIntervalSince(lastSwitch)
+        guard gap >= Motion.duration(.sessionSwitch, reduceMotion: false) else { return nil }
+        return Motion.animation(.sessionSwitch, reduceMotion: reduceMotion)
+    }
+
+    /// After a switch at `now`.
+    public func switched(at now: Date) -> SessionSwitchFade {
+        SessionSwitchFade(lastSwitch: now)
     }
 }

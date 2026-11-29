@@ -41,37 +41,23 @@ extension TimelineFixtures {
     }
 }
 
-struct TailFollowStateTests {
-    @Test func followsUntilTheUserScrollsUpThenCountsArrivals() {
-        let start = TailFollowState()
-        #expect(start.isFollowing && start.unseenCount == 0)
-        #expect(start.rowsArrived(3) == start)
-        let reading = start.userScrolled(nearBottom: false)
-        #expect(!reading.isFollowing)
-        let behind = reading.rowsArrived(2).rowsArrived(1).rowsArrived(-4)
-        #expect(behind == TailFollowState(isFollowing: false, unseenCount: 3))
-        #expect(behind.userScrolled(nearBottom: false).unseenCount == 3)
-        #expect(behind.userScrolled(nearBottom: true) == start)
-        #expect(behind.jumpedToLatest() == start)
-    }
-
+struct TailFollowLogicTests {
     @Test func pillWords() {
-        #expect(TailFollowLogic.pillTitle(unseen: 0) == "↓ Latest")
-        #expect(TailFollowLogic.pillTitle(unseen: 4) == "↓ 4 new")
+        #expect(TailFollowLogic.pillTitle(unseen: 0) == "↓ Jump to latest")
+        #expect(TailFollowLogic.pillTitle(unseen: 4) == "↓ Jump to latest · 4 new")
+        #expect(TailFollowLogic.pillKeys == "End ⌘↓")
         #expect(TailFollowLogic.pillAccessibilityLabel(unseen: 0) == "Jump to the latest message")
         #expect(TailFollowLogic.pillAccessibilityLabel(unseen: 1) == "1 new item, jump to the latest")
         #expect(TailFollowLogic.pillAccessibilityLabel(unseen: 7) == "7 new items, jump to the latest")
     }
 
-    @Test func nearBottomAllowsFortyPoints() {
-        #expect(TailFollowLogic.isNearBottom(offsetY: 600, containerHeight: 400, contentHeight: 1_000))
-        #expect(TailFollowLogic.isNearBottom(offsetY: 560, containerHeight: 400, contentHeight: 1_000))
-        #expect(!TailFollowLogic.isNearBottom(offsetY: 559, containerHeight: 400, contentHeight: 1_000))
+    @Test func metricsMeasureTheDistanceToTheBottom() {
+        #expect(TailFollowLogic.distanceFromBottom(offsetY: 560, containerHeight: 400, contentHeight: 1_000) == 40)
         let geometry = ScrollGeometry(
-            contentOffset: CGPoint(x: 0, y: 100), contentSize: CGSize(width: 800, height: 2_000),
+            contentOffset: CGPoint(x: 0, y: 100.4), contentSize: CGSize(width: 800, height: 2_000.2),
             contentInsets: EdgeInsets(), containerSize: CGSize(width: 800, height: 600)
         )
-        #expect(!TailFollowLogic.isNearBottom(geometry))
+        #expect(ListMetrics(geometry) == ListMetrics(contentHeight: 2_000, distanceFromBottom: 1_300))
     }
 
     @Test(arguments: [
@@ -108,33 +94,39 @@ struct TailFollowStateTests {
 @MainActor
 struct ConversationListActionTests {
     final class Reports {
-        var scrolls: [Bool] = []
+        var scrolls: [ScrollReport] = []
         var jumps = 0
     }
+
+    struct ScrollReport: Equatable {
+        let distance: CGFloat
+        let byUser: Bool
+    }
+
+    static var reading: TailFollower { TailFollower().scrolled(distanceFromBottom: 600, byUser: true) }
 
     func list(following: Bool, reports: Reports, earlier: @escaping () -> Void = {}) -> ConversationList {
         ConversationList(
             rows: TimelineFixtures.rows(TimelineFixtures.short),
             hasEarlier: true,
             follow: TailFollowInput(
-                isFollowing: following, unseenCount: 2,
-                onUserScroll: { reports.scrolls.append($0) },
+                follower: following ? TailFollower() : Self.reading,
+                onScroll: { reports.scrolls.append(ScrollReport(distance: $0, byUser: $1)) },
                 onJumpToLatest: { reports.jumps += 1 }
             ),
             onShowEarlier: earlier
         )
     }
 
-    @Test func reportsOnlyTheUsersScrolling() {
+    /// The list's geometry path: crossing the follow line is reported (outside a window
+    /// the phase is idle, so not by the user); moving on either side of it is not.
+    @Test func geometryReportsCrossingTheFollowLine() {
         let reports = Reports()
         let view = list(following: true, reports: reports)
-        view.report(nearBottom: false, phase: .idle)
-        view.report(nearBottom: false, phase: .animating)
-        view.report(nearBottom: false, phase: .interacting)
-        view.report(nearBottom: true, phase: .decelerating)
-        // Outside a window the list's phase stays idle, so geometry alone reports nothing.
-        view.nearBottomChanged(true, false)
-        #expect(reports.scrolls == [false, true])
+        let bottom = ListMetrics(contentHeight: 1_000, distanceFromBottom: 0)
+        view.geometryChanged(bottom, ListMetrics(contentHeight: 1_000, distanceFromBottom: 30))
+        view.geometryChanged(bottom, ListMetrics(contentHeight: 1_000, distanceFromBottom: 300))
+        #expect(reports.scrolls == [ScrollReport(distance: 300, byUser: false)])
         view.phaseChanged(.idle, .interacting)
     }
 
@@ -145,9 +137,12 @@ struct ConversationListActionTests {
         list(following: false, reports: reports).jumpToLatest()
         #expect(reports.jumps == 1)
         let input = TailFollowInput.following
-        input.onUserScroll(false)
+        input.onScroll(0, true)
         input.onJumpToLatest()
-        #expect(input.isFollowing && input.unseenCount == 0)
+        #expect(input.isFollowing && input.unseenCount == 0 && !input.showsKeys)
+        // Re-armed by a key: the list scrolls, from wherever it was.
+        list(following: true, reports: reports).followingChanged(false, true)
+        list(following: true, reports: reports).rowsChanged(TailFollowLogic.Ends([]), TailFollowLogic.Ends([]))
     }
 
     @Test func rowBuilderPassesTheAgentName() {

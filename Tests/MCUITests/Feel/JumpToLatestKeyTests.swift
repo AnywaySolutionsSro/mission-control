@@ -78,10 +78,17 @@ struct JumpToLatestKeyTests {
     }
 
     @Test func aKeyRearmScrollsButAUsersOwnScrollDoesNot() {
-        #expect(ConversationList.scrollsOnRearm(isFollowing: true, phase: .idle))
-        #expect(!ConversationList.scrollsOnRearm(isFollowing: true, phase: .interacting))
-        #expect(!ConversationList.scrollsOnRearm(isFollowing: true, phase: .decelerating))
-        #expect(!ConversationList.scrollsOnRearm(isFollowing: false, phase: .idle))
+        #expect(TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .idle, distanceFromBottom: 600))
+        #expect(!TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .interacting, distanceFromBottom: 600))
+        #expect(!TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .decelerating, distanceFromBottom: 600))
+        #expect(!TailFollowLogic.scrollsOnRearm(isFollowing: false, phase: .idle, distanceFromBottom: 600))
+    }
+
+    /// Within the follow line the list is already where following wants it: no snap.
+    @Test func noSnapOnRearmWithinFortyPoints() {
+        #expect(!TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .idle, distanceFromBottom: 40))
+        #expect(!TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .idle, distanceFromBottom: 12))
+        #expect(TailFollowLogic.scrollsOnRearm(isFollowing: true, phase: .idle, distanceFromBottom: 41))
     }
 
     @Test func bannersKeepTheirIdentityAcrossUpdates() {

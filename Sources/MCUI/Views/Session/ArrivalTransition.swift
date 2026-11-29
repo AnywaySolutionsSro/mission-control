@@ -34,4 +34,37 @@ extension View {
     func arrivesAsCard() -> some View {
         modifier(ArrivalTransition(insertion: .cardArrive, removal: .cardResolve))
     }
+
+    /// A session's view: cross-fades with the next one (`sessionSwitch`), and while it
+    /// fades out it is inert (`SessionLeaving`). The fade runs only in an update that
+    /// animates: the sessions board animates a switch (`SessionSwitchFade`), nothing else.
+    func crossFadesAsSession() -> some View {
+        transition(SessionLeaving.transition)
+    }
+}
+
+extension EnvironmentValues {
+    /// The view is a session fading out after a switch: its composer never asks for the
+    /// keyboard (`ComposerEditor`).
+    @Entry var sessionIsLeaving = false
+}
+
+/// A session fading out: no clicks, no keyboard, nothing for VoiceOver, as it fades.
+struct SessionLeaving: ViewModifier {
+    let isLeaving: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isLeaving ? 0 : 1)
+            .allowsHitTesting(!isLeaving)
+            .accessibilityHidden(isLeaving)
+            .environment(\.sessionIsLeaving, isLeaving)
+    }
+
+    /// In by opacity; out by opacity, inert from its first frame.
+    @MainActor static var transition: AnyTransition {
+        .asymmetric(
+            insertion: .opacity,
+            removal: .modifier(active: SessionLeaving(isLeaving: true), identity: SessionLeaving(isLeaving: false)))
+    }
 }

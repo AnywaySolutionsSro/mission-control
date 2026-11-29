@@ -12,17 +12,10 @@ struct MotionSnapshotTests {
         let pills = Canvas {
             VStack(spacing: Metrics.md) {
                 JumpToLatestPill(unseenCount: 0, onJump: {})
-                JumpToLatestPill(unseenCount: 12, onJump: {})
+                JumpToLatestPill(unseenCount: 12, keys: TailFollowLogic.pillKeys, onJump: {})
             }
         }
-        assertAppearances(of: pills, size: CGSize(width: 320, height: 160), named: "jump-to-latest")
-    }
-
-    @Test func aClickOnThePillJumps() {
-        var jumps = 0
-        let pill = JumpToLatestPill(unseenCount: 2, onJump: { jumps += 1 })
-        pill.onJump()
-        #expect(jumps == 1)
+        assertAppearances(of: pills, size: CGSize(width: 420, height: 160), named: "jump-to-latest")
     }
 
     @Test func paletteUnderReduceMotion() {
