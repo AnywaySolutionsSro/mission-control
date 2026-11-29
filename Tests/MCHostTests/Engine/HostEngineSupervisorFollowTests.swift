@@ -139,12 +139,12 @@ import Testing
         defer { h.cleanup() }
         try stored(h, "s1", status: .working)
         let engine = h.engine
-        let access = SupervisorAppAccess.reading { engine }
+        let access = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await access.sessionWork("s1") == SupervisorSessionWork(calls: [], reviewOpenedAt: nil))
         #expect(await access.sessionGit("s1")?.problem != nil)
         let facts = await access.attentionFacts()
         #expect(facts.now == h.clock.now && facts.working.keys.contains("s1"))
-        let gone = SupervisorAppAccess.reading { nil }
+        let gone = SupervisorAppAccess.reading({ nil }, studio: .none)
         let goneWork = await gone.sessionWork("s1")
         let goneGit = await gone.sessionGit("s1")
         #expect(goneWork == nil && goneGit == nil)

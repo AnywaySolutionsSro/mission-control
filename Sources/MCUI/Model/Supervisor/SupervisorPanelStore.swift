@@ -129,6 +129,8 @@ public final class SupervisorPanelStore {
     /// The hook tests this client sent (`runHookTest`) and the host has neither marked as run
     /// nor refused: their cards wait and do not send again. An error answering one clears it.
     public internal(set) var hookTestsRunning: Set<UUID> = []
+    /// What the host says became of each config change it was asked about (by message id).
+    public internal(set) var configChanges: [UUID: ConfigChangeState] = [:]
     /// This client asked the host for the thread (`openSupervisor`) and has not closed it.
     @ObservationIgnored var isSubscribed = false
     @ObservationIgnored var memory: SupervisorPanelMemory?

@@ -189,19 +189,23 @@ Tests: `Tests/MCHostTests/Claude/` (`ClaudeLaunchTests`, `ClaudeWireTests`,
 | `stream_event` `text_delta` | `textDelta` on the text item of that message block. A delta without a message id belongs to the main thread's message that is streaming: from its `message_start` to its `message_stop` or the turn's `result`. Outside that, or after a `message_start` without an id, such a delta is dropped |
 | `assistant` text | `item(.assistantText)` |
 | `assistant` `tool_use` | `item(.toolCall)` running; `TodoWrite` is `item(.plan)`. A `Bash` call carries `summaryIsWhole` (`ClaudeToolSummary.summaryIsWhole`, `Sources/MCHost/Agents/CommandSummary.swift`): true only when the command is one line, holds no `$'`, and its trimmed bytes equal the summary. The transcript parser (`ClaudeTranscriptParser`) sets it the same way |
-| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
+| `user` `tool_result` | the call again, succeeded or failed, with detail, duration, lines added and removed and `userModified`; an `Agent`/`Task` call with `tokens` from `tool_use_result.totalTokens` (else its last `task_progress`); `TaskCreate` and `TaskUpdate` results are `item(.plan)` |
 | `user` with a `uuid` Octopod sent | `item(.userMessage)`, once |
 | `command_lifecycle` for such a `uuid` | `inputState`: `queued`, or `delivered` for `started` |
 | `control_request` | `approval` (see below) |
 | `control_cancel_request` | `approvalCancelled`, for an open request |
-| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it |
+| `background_tasks_changed` | `background` with the whole list; a `task_notification` for a listed task removes it. Each task carries `startedAt` (when the mapper first heard of it, from `task_started` or this list, on the host's clock), `toolUseId` (the list's `tool_use_id`, else `task_started`'s) and `tokens` (the last `task_progress`) |
+| `task_progress` | the task's `usage.total_tokens`, for a task that was started or listed: the launching `Agent`/`Task` call again (still running) with `tokens` when it waits for its result, and the listed task's count in `background`. A token-only change of `background` goes out at most once per `ClaudeEventMapper.tokenReportInterval` (1.5 s): one inside it is held and sent after the next line past the interval, or with the next `background` a status change sends. Nothing when the count is unreadable or unchanged |
 | `status: compacting`, `compact_boundary` | `notice(.compacting)`; `notice(.compacted)` and `item(.notice)` |
 | `hook_response` with `outcome: "error"` or a non-zero `exit_code` | `notice(.warning("hook-failed: <name>"))`, never the hook's output. The CLI writes `hook_started` and `hook_response` lines without `--include-hook-events` too |
 | `rate_limit_event` | `limits` |
 | `result` | `metrics` (cost and context share, see `ClaudeUsage` below), then `turnEnded` |
 | assistant `error`, `auth_status` | `notice(.authRequired)` for a sign-in error |
 
-Anything else adds no event: control responses, unknown lines, `task_started`. `commands_changed` is read by the session, which holds the lists a catalog is built from (see [Catalog](#catalog-claudecatalog-and-claudeparity)).
+Anything else adds no event: control responses, unknown lines, `task_started` (remembered
+only: its start time and `tool_use_id`, at most `ClaudeEventMapper.maxTrackedTasks`, 256,
+in `tasksSeen`; `Sources/MCHost/Agents/Claude/Stream/ClaudeEventMapper+Subagents.swift`). A
+token count is a whole number from 0 to `TokenCount.max` (2^50); anything else is none. `commands_changed` is read by the session, which holds the lists a catalog is built from (see [Catalog](#catalog-claudecatalog-and-claudeparity)).
 
 **Turns.** A turn runs from a `system/init` to the next `result`.
 - `turnEnded` is `completed` for `success` without `is_error`.
@@ -657,16 +661,22 @@ have no answer yet. Ids are `octopod_<n>`.
 - At most 64 requests are open at once. One more is `refused("too many requests")`.
 - `reserve(_:)` and `reserve(through:)` move the counter past ids a journal names
   ([Restore](#restore)), up to 2^53.
-- Each request has a deadline: the session's `requestTimeout` (30 s by default) on the
-  injected clock. While any request is open, a watchdog task compares the deadlines with
-  that clock every `requestTimeout / 8` (1 ms to 100 ms). A request past its deadline fails
+- Each request has a deadline: the session's `requestTimeout` (30 s by default) of awake
+  time, measured on `awake` (`SleepSafeClock`, `Sources/MCHost/Drive/SleepSafeClock.swift`).
+  The app passes `SleepSafeClock.system` (`CLOCK_UPTIME_RAW`, which stands still while the
+  Mac sleeps), so an hour of sleep times out no request. A session given no `awake` clock
+  measures on its injected `clock`, as the tests' fake clocks expect. While any request is
+  open, a watchdog task compares the deadlines with that clock every `requestTimeout / 8`
+  (1 ms to 100 ms). A request past its deadline fails
   with `timedOut(<subtype>)`. The session goes on, and a late answer is counted and dropped.
 - A refusal by the CLI is `refused(<error_code>)`, or `refused("error")` without a code.
 - A line the transport refuses as too long is `refused("line too long")`. Any other write
   failure is `notRunning`. A write that fails because the session was already stopped for
   cause fails with that cause.
-- Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
-  injected clock does: a process that stopped reading its input blocks the transport's
+- Every write is bounded in awake time (`writeTimeout`, 10 s by default), whatever the
+  injected clock does. `BoundedWork.run` waits on a `SuspendingClock`
+  (`BoundedWork.suspendingSleep`, `Sources/MCHost/Drive/AgentEventQueue.swift`), so a
+  write under way when the Studio sleeps is not late the moment it wakes: a process that stopped reading its input blocks the transport's
   write. A write not done in time is `timedOut("write")`; the line may still be written
   later.
 - **The first write that times out ends the session** (`unresponsive`): the input is marked
@@ -996,6 +1006,11 @@ a process cannot outlive the host.
   would not show all of that turn: the first such cut emits
   `notice(.warning("journal-cut"))`. A cut at a place of rest tells nothing. Other
   degradations (`diskFull`) are not the session's to mend.
+- **Every report of the broker's is told to the host** as `notice(.paused(SessionPause?))`
+  (`tellPause`, before the journal is handled): `diskFull` and `unknown` pause the session
+  for the user, `journalFull` and nil do not. It is told after every report, changed or
+  not, and never once the session no longer runs. The Codex driver does the same
+  (`CodexSession+Durable.swift`).
 - **Live gaps.** The session reads `gaps`. A range at or before the replay's end was
   folded already. A later one is kept (64 at most) until the reader is past it, and is then
   treated as a replay's gap: nothing is shown, a streamed piece that names no message

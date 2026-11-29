@@ -13,8 +13,9 @@ public struct BrokerClock: Sendable {
         self.sleep = sleep
     }
 
+    /// A `SuspendingClock`: the time the Mac sleeps does not count.
     public static var live: BrokerClock {
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let start = clock.now
         return BrokerClock(now: { start.duration(to: clock.now) }, sleep: { try await clock.sleep(for: $0) })
     }

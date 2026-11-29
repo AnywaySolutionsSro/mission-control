@@ -109,6 +109,29 @@ enum InitiativeFacts {
         #expect(schedule.lastRuns["a"] == CheckSchedule.Run(at: Self.t0, failed: false))
     }
 
+    @Test func aCheckNotReadyStaysDueAndTheNextOneRunsInItsPlace() async throws {
+        let empty = AgentCliInitiative(agents: { [] })
+        let brew = ScriptedCheck("brew", .facts([InitiativeFacts.formula("ripgrep")], skipped: 0))
+        let loop = runner([empty, brew])
+        var schedule = loop.schedule(startedAt: Self.t0)
+        #expect(await loop.runDue(&schedule, now: Self.t0, isQuiet: true))
+        #expect(brew.runs == 1 && schedule.lastRuns["agents"] == nil)
+        #expect(schedule.due(at: Self.t0) == ["agents"])
+        // Busy: the agents' check may run, is not ready, and nothing else may run.
+        #expect(await loop.runDue(&schedule, now: Self.t0, isQuiet: false) == false)
+        #expect(schedule.lastRuns["agents"] == nil && lines.isEmpty)
+    }
+
+    @Test func aCheckThatRunsAtStartIgnoresItsSavedRun() {
+        let environment = EnvironmentInitiative(sources: .none, agents: { [] }, sessionState: { _ in nil })
+        let brew = ScriptedCheck("brew", .facts([], skipped: 0))
+        let saved = [environment.id: CheckSchedule.Run(at: Self.t0, failed: false), brew.id: CheckSchedule.Run(at: Self.t0, failed: false)]
+        let schedule = runner([environment, brew]).schedule(startedAt: Self.t0.addingTimeInterval(60), lastRuns: saved)
+        #expect(environment.runsAtStart && !brew.runsAtStart)
+        #expect(schedule.due(at: Self.t0.addingTimeInterval(60)) == ["environment"])
+        #expect(schedule.lastRuns[brew.id] != nil && schedule.lastRuns[environment.id] == nil)
+    }
+
     @Test func diskPressureIsCheckedEvenWhenBusy() async throws {
         let disk = DiskPressureInitiative(volume: { (total: 1_000_000_000_000, free: 3_000_000_000) })
         let brew = ScriptedCheck("brew", .facts([InitiativeFacts.formula("ripgrep")], skipped: 0))
@@ -352,9 +375,9 @@ enum InitiativeFacts {
         #expect(await CleanupReviewInitiative(report: { nil }).run(CheckRunner(""), tools: tools) == .notInstalled)
     }
 
-    @Test func theStandardChecksAreThePackageSystemAndDiskOnes() {
+    @Test func theStandardChecksAreThePackageSystemDiskAndAgentOnes() {
         let checks = InitiativeSetup.standardChecks(app: SupervisorAppAccess(), macOSRunner: CheckRunner(""))
-        #expect(checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup"])
+        #expect(checks.map(\.id) == ["brew", "npm", "pnpm", "pip", "macOS", "disk", "cleanup", "agents", "environment"])
         #expect(Set(checks.map(\.id)).count == checks.count)
         #expect(InitiativeSetup.tickInterval == .seconds(300))
     }

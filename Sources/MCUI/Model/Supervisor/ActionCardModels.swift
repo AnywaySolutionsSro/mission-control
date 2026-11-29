@@ -142,6 +142,7 @@ public struct ActionProposals: Equatable, Sendable {
     public let sessionControl: SessionControlProposalModel?
     public let decisionReview: DecisionReviewProposalModel?
     public let hookTest: HookTestProposalModel?
+    public let configChange: ConfigChangeProposalModel?
 
     /// `started`: the host recorded that the message's proposal was acted on.
     init(_ action: ThreadAction?, projectPath: String, started: Bool = false) {
@@ -150,6 +151,7 @@ public struct ActionProposals: Equatable, Sendable {
         sessionControl = action.flatMap { SessionControlProposalModel($0, sent: started) }
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
         hookTest = action.flatMap { HookTestProposalModel($0, ran: started) }
+        configChange = action.flatMap(ConfigChangeProposalModel.init)
     }
 }
 

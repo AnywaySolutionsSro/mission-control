@@ -58,6 +58,9 @@ public actor AgentInventory {
     private let environment: Environment
     private let configured: [AgentKind: String]
     private var probes: [AgentKind: AgentProbe] = [:]
+    /// Counts the sign-in states learned elsewhere, per agent: a probe that began before the
+    /// latest of them does not overwrite it (`settled`).
+    private var told: [AgentKind: Int] = [:]
     /// Versions whose Codex model list was read (it is read again after an update).
     private var modelsReadFor: AgentVersion?
 
@@ -83,15 +86,24 @@ public actor AgentInventory {
 
     /// Records a sign-in state learned elsewhere (a hook, a finished login).
     func setLoggedIn(_ agent: AgentKind, _ loggedIn: Bool) {
+        told[agent, default: 0] += 1
         probes[agent]?.loggedIn = loggedIn
+    }
+
+    /// A probe's answer for the sign-in, unless a newer state was told while it ran
+    /// (`told` moved past `before`): then the told state stands.
+    private func settled(_ probed: Bool?, agent: AgentKind, before: Int) -> Bool? {
+        guard told[agent, default: 0] != before else { return probed }
+        return probes[agent]?.loggedIn ?? probed
     }
 
     /// Asks only Claude's `claude auth status` again, at the path last probed, and records
     /// the answer. Nil (and nothing recorded) when Claude was never probed or did not answer.
     func refreshClaudeAuth() async -> Bool? {
         guard let path = probes[.claude]?.path else { return nil }
-        let (loggedIn, expires) = await claudeAuth(path)
-        guard let loggedIn else { return nil }
+        let before = told[.claude, default: 0]
+        let (answer, expires) = await claudeAuth(path)
+        guard let answer, let loggedIn = settled(answer, agent: .claude, before: before) else { return nil }
         probes[.claude]?.loggedIn = loggedIn
         probes[.claude]?.loginExpiresAt = expires
         return loggedIn
@@ -100,7 +112,10 @@ public actor AgentInventory {
     @discardableResult
     func refresh() async -> [AgentProbe] {
         for agent in Self.agents {
-            probes[agent] = await probe(agent, previous: probes[agent])
+            let before = told[agent, default: 0]
+            var probe = await probe(agent, previous: probes[agent])
+            probe.loggedIn = settled(probe.loggedIn, agent: agent, before: before)
+            probes[agent] = probe
         }
         return current()
     }

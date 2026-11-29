@@ -66,6 +66,11 @@ import Testing
         .retireNote(noteId: uuid(8), reason: "old", replacement: nil),
         .giveGrant(GrantDraft(scope: .controlOwnSessions, projectPath: project, durationSeconds: 3_600)!),
         .hookTest(agent: .codex, event: "Stop", command: "node ~/.codex/hooks/a.js", source: "~/.codex/hooks.json", sample: "{}"),
+        .configChange(
+            files: [ConfigFileChange(
+                target: "claude-project-settings", displayPath: "~/p/.claude/settings.json", isNew: false, executable: false,
+                diff: "", baseSHA256: nil, newSHA256: "")],
+            backupFolder: "2026-11-29T10-42-07Z-1a2b3c4d", projectPath: project),
         .unknown,
     ]
 
@@ -87,6 +92,7 @@ import Testing
         case .retireNote: "retireNote"
         case .giveGrant: "giveGrant"
         case .hookTest: "hookTest"
+        case .configChange: "configChange"
         case .unknown: "unknown"
         }
     }
@@ -115,7 +121,7 @@ import Testing
     // MARK: What can be performed
 
     @Test func theFixtureCoversEveryCase() {
-        #expect(Set(Self.everyAction.map(Self.caseName)).count == 15)
+        #expect(Set(Self.everyAction.map(Self.caseName)).count == 16)
     }
 
     @Test func withGrantsDisabledEverythingIsACard() {

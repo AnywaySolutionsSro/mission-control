@@ -183,7 +183,7 @@ struct AgentRowView: View {
         }
     }
 
-    /// "Subagent · started 2 min 0 s ago · 40 s · 12 steps · x: Interrupt turn".
+    /// "Subagent · started 2 min 0 s ago · ran 40 s · 12 steps · 6.0k tokens · x: Interrupt turn".
     static func detail(_ row: AgentRow, now: Date) -> String {
         var parts = [row.kindLabel]
         if let started = row.startedAt {
@@ -194,6 +194,9 @@ struct AgentRowView: View {
         }
         if let steps = row.steps {
             parts.append(steps == 1 ? "1 step" : "\(steps) steps")
+        }
+        if let tokens = row.tokensText {
+            parts.append(tokens)
         }
         if let stop = row.stopLabel {
             parts.append(AgentsView.keys(.stopAgent) + ": " + stop)

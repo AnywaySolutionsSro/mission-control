@@ -9,6 +9,8 @@ extension HostEngine {
     static let endedMidTurnNotice = "The agent ended during the turn."
     static let endedNotice = "The agent ended. Send a message or resume the session to continue."
     static let lostContactNotice = "Octopod lost contact with the agent. The session can be resumed after the next check."
+    /// What comes before the agent's own last line of stderr.
+    static let crashDetailLead = "It last wrote: "
     /// The last line of an agent's stderr is shown cut to this.
     static let maxCrashDetail = 120
 
@@ -16,8 +18,9 @@ extension HostEngine {
     /// registry, its recorded process is forgotten and nothing of the session stays pending.
     ///
     /// - A crash shows the session errored (`SessionReducer`), with a notice that ends with
-    ///   the last line of its stderr, cleaned; the phone hears of it. The third crash within
-    ///   a minute says instead that the agent is not started again by itself (spec §6.6).
+    ///   the last line of its stderr, cleaned; the phone hears that the agent crashed. The
+    ///   third crash within a minute says instead that the agent is not started again by
+    ///   itself (spec §6.6, `CrashLoop`). The conversation stays: Resume continues it.
     /// - An agent that ended by itself is interrupted: mid-turn by the reducer, and while
     ///   idle here, so the session reads as needing a resume and never as a live, idle one.
     /// - An agent the host stopped changes nothing: whoever stopped it sets the status.
@@ -36,15 +39,19 @@ extension HostEngine {
             forgetProcess(of: session.id)
         }
         expireDecisions(of: session, reason: Self.agentGoneReason)
+        await forgetPause(of: updated)
         switch exit.reason {
         case .requested:
             await flushTimeline(of: session.id)
         case .crashed:
-            noteCrash(of: session.id)
-            let looping = isCrashLooping(session.id)
+            let looping = !noteCrash(of: session.id)
+            await markCrashed(updated)
             await closeTimeline(
                 of: session.id, reason: looping ? Self.crashLoopNotice : Self.crashNotice(stderrTail: exit.stderrTail))
-            if !drive.gate.suppressesSideEffects(session.id) { notify(.errored, session: updated) }
+            if !drive.gate.suppressesSideEffects(session.id) {
+                let project = URL(fileURLWithPath: session.projectPath).lastPathComponent
+                notify(.errored, sessionId: session.id, headline: AttentionPush.crashedHeadline(project: project))
+            }
         case .endOfStream:
             let midTurn = session.status == .working || session.status == .waitingOnMe
             await closeTimeline(of: session.id, reason: midTurn ? Self.endedMidTurnNotice : Self.endedNotice)
@@ -56,11 +63,12 @@ extension HostEngine {
     }
 
     /// The crash notice: fixed words, then the last non-empty line of the agent's stderr.
-    /// That line is the agent's own text: cleaned, cut, and shown only as text.
+    /// That line is the agent's own text: cleaned, cut, shown only as text, and quoted as
+    /// what the agent wrote, never as the host's words.
     static func crashNotice(stderrTail: String) -> String {
         let last = stderrTail.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         let detail = TextSanitizer.plain(last, maxLength: maxCrashDetail)
-        return detail.isEmpty ? crashNotice : crashNotice + " " + detail
+        return detail.isEmpty ? crashNotice : crashNotice + " " + crashDetailLead + "“" + detail + "”"
     }
 
     /// True when the agent ran under a broker that was lost (`DurableTransport.failure`):

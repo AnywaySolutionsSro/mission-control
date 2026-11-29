@@ -36,8 +36,8 @@ extension HostEngine {
             return await cancelLogin(agent, lifecycle)
         case .openSignInTerminal(let agent, _):
             return await handleOpenSignInTerminal(agent, lifecycle)
-        case .updateAgent(let agent):
-            return await updateAgent(agent, lifecycle)
+        case .updateAgent(let agent, let facts):
+            return await updateAgent(agent, facts: facts, lifecycle)
         default:
             return []
         }
@@ -113,7 +113,8 @@ extension HostEngine {
             sessionId: session.id, needsLogin: lifecycleRuntime.needsLogin.contains(session.id),
             model: launch.model, effort: launch.effort,
             restartAvailable: launched.flatMap { launched in installed.map { launched < $0 } } ?? false,
-            busy: lifecycleRuntime.busy.contains(session.id))
+            busy: lifecycleRuntime.busy.contains(session.id), paused: drive.paused[session.id],
+            crashed: drive.crashed.contains(session.id))
     }
 
     /// Sends the session's state when it differs from what clients last heard.

@@ -407,7 +407,8 @@ struct ClaudeSessionApprovalTests {
     @Test func aBurstOfRequestsNobodyHandlesIsRefusedInOrderAndTheSessionGoesOn() async throws {
         // More at once than the old in-flight cap: a process that reads its input is not stopped.
         let transport = HandTransport()
-        let session = try await H.started(transport)
+        // A machine under load may take its time over 40 refusals: the write bound is not what is tested.
+        let session = try await H.started(transport, writeTimeout: .seconds(30))
         for index in 0..<40 {
             transport.send(#"{"type":"control_request","request_id":"h\#(index)","request":{"subtype":"hook_callback"}}"#)
         }

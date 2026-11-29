@@ -249,10 +249,10 @@ extension CodexSession {
     }
 
     /// After a restore: the requests of an earlier host that are still unanswered get
-    /// `requestTimeout` on the injected clock, from now.
+    /// `requestTimeout` of awake time (`awake`), from now.
     func armJournaledExpiry() {
         guard !journaled.isEmpty else { return }
-        let deadline = clock().addingTimeInterval(Self.seconds(requestTimeout))
+        let deadline = awake.now().addingTimeInterval(Self.seconds(requestTimeout))
         Task { [tick] in
             while self.awaitsJournaled(until: deadline) {
                 try? await Task.sleep(for: tick)
@@ -264,7 +264,7 @@ extension CodexSession {
     /// waited for expires.
     private func awaitsJournaled(until deadline: Date) -> Bool {
         guard !journaled.isEmpty, phase == .running else { return false }
-        guard clock() >= deadline else { return true }
+        guard awake.now() >= deadline else { return true }
         note("journaled requests timed out: \(journaled.count)")
         expireJournaled()
         return false

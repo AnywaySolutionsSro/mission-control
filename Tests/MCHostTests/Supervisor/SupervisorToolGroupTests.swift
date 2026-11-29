@@ -30,7 +30,7 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         let filled = SupervisorTools.groups.filter { !$0.tools.isEmpty }
         #expect(filled.map(\.name) == [
             "project", "app", "proposals", "housekeeping", "git", "projects", "review", "self", "gitProposal", "sessions", "sessionControl", "decisionReview",
-            "suggestions", "doctor", "doctorProposal",
+            "studio", "suggestions", "doctor", "doctorProposal",
             "plan", "memory", "follow",
         ])
         #expect(filled.allSatisfy { !$0.guidance.isEmpty })
@@ -61,8 +61,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
     @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
         #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name)
-            + [GitProposalTools.proposeGitAction, FollowTools.shipReadiness])
-        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all {
+            + [GitProposalTools.proposeGitAction] + StudioReadTools.all.map(\.name) + [FollowTools.shipReadiness])
+        for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all + StudioReadTools.all {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }
         // The two tools that run the Git panel's status read reach GitHub.
@@ -82,8 +82,8 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(chat.tools == SupervisorTools.registry.offered(in: fullContext(.chat)).map(\.name))
         #expect(chat.guidance == SupervisorTools.groups.prefix(6).map(\.guidance)
             + [ReviewReadTools.group.guidance, SelfReadTools.group.guidance, GitProposalTools.group.guidance,
-               SessionReadTools.group.guidance, SessionControlTools.group.guidance, DecisionReviewTools.group.guidance, SuggestionTools.group.guidance, PlanTools.group.guidance,
-               MemoryTools.group.guidance, FollowTools.group.guidance])
+               SessionReadTools.group.guidance, SessionControlTools.group.guidance, DecisionReviewTools.group.guidance, StudioReadTools.group.guidance, SuggestionTools.group.guidance,
+               PlanTools.group.guidance, MemoryTools.group.guidance, FollowTools.group.guidance])
         let none = SupervisorTools.registry.promptParts(in: ToolContext(kind: .summary))
         #expect(none.tools.isEmpty && none.guidance.isEmpty)
     }
