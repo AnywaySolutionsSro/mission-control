@@ -107,10 +107,11 @@ public struct FormCardModel: Equatable, Sendable {
     /// when another choice already reads "main · 2": the user never picks blind.
     static func choices(_ options: ArraySlice<String>) -> [Choice] {
         let labels = options.map { CardText.plain($0, maxLength: Limits.label) }
-        let counts = Dictionary(labels.map { ($0, 1) }, uniquingKeysWith: +)
-        var taken = Set(labels)
+        var seen: Set<String> = []
+        let repeated = Set(labels.filter { !seen.insert($0).inserted })
+        var taken = seen
         return zip(options, labels).map { value, label in
-            guard counts[label, default: 0] > 1 else { return Choice(value: value, label: label) }
+            guard repeated.contains(label) else { return Choice(value: value, label: label) }
             var number = 1
             while taken.contains("\(label) · \(number)") { number += 1 }
             let unique = "\(label) · \(number)"
@@ -238,11 +239,11 @@ public struct FormCardModel: Equatable, Sendable {
               number.isFinite, abs(number) <= Self.exactIntegers
         else { return nil }
         // Doubles round 2^53 + 1 down to 2^53: a whole number (`7`, or `7.0`) is checked as an
-        // integer, from its digits.
+        // integer, from its digits (digits that do not even fit an `Int64` are refused too).
         let whole = text.split(separator: ".", maxSplits: 1)
         let fraction = whole.count > 1 ? whole[1] : ""
         if fraction.allSatisfy({ $0 == "0" }),
-           Int64(whole[0]).map({ $0.magnitude > UInt64(Self.exactIntegers) }) ?? true {
+           Int64(whole[0]).map({ $0.magnitude > UInt64(Self.exactIntegers) }) != false {
             return nil
         }
         return number
