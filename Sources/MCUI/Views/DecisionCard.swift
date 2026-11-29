@@ -11,6 +11,9 @@ struct DecisionCard: View {
     let isSelected: Bool
     let isReplying: Bool
     let canDecide: Bool
+    /// False on a supervisor's review card (spec §8.5): Approve is once only, with no
+    /// "for this session", and a tap selects the request as once only for the keys too.
+    var allowsSessionScope = true
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
@@ -111,10 +114,10 @@ struct DecisionCard: View {
         if model.requiresTheCard(card.id) {
             Button(action: openLiveView) { PillLabel(title: Self.reviewTitle, symbol: "text.viewfinder", key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
-        } else if model.canApprove(card), model.offersSessionScope(card.id) {
+        } else if model.canApprove(card), offersSessionScope {
             ScopeControl(approveOnce: approve, approveForSession: approveForSession, showsKeys: isSelected)
         } else if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: key(.approvalAllow)) }
+            Button(action: approve) { PillLabel(title: approveTitle, symbol: "checkmark", key: key(.approvalAllow)) }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }
@@ -128,11 +131,23 @@ struct DecisionCard: View {
     private var offlineNote: String? {
         guard model.canApprove(card) else { return nil }
         if model.requiresTheCard(card.id) { return PlanApprovalCard.offlineNote }
-        return model.offersSessionScope(card.id) ? ScopeControl.offlineNote : nil
+        return offersSessionScope ? ScopeControl.offlineNote : nil
+    }
+
+    /// "Approve this time" on a once-only card whose agent offered the session, so the
+    /// choice not given is named; "Approve" otherwise.
+    var approveTitle: String {
+        let offered = model.pending.first { $0.id == card.id }?.offersSessionScope == true
+        return !allowsSessionScope && offered ? ScopeControl.onceTitle : "Approve"
+    }
+
+    /// "For this session" is drawn: the agent offered it and this card allows it.
+    var offersSessionScope: Bool {
+        allowsSessionScope && model.offersSessionScope(card.id)
     }
 
     func select() {
-        model.select(decision: card.id)
+        model.select(decision: card.id, onceOnly: !allowsSessionScope)
     }
 
     func approveForSession() {
@@ -140,7 +155,7 @@ struct DecisionCard: View {
     }
 
     func openFullCommand() {
-        model.select(decision: card.id)
+        select()
         model.openFullDetail(id: card.id)
     }
 
@@ -152,8 +167,11 @@ struct DecisionCard: View {
         model.decide(id: card.id, verdict: .deny)
     }
 
+    /// The Inbox's reply on the card the keys act on; on a once-only (review) card, a reply
+    /// on this card's own request.
     func reply() {
-        model.select(decision: card.id)
+        guard allowsSessionScope else { return model.beginReply(onReviewOf: card.id) }
+        select()
         model.beginReply()
     }
 

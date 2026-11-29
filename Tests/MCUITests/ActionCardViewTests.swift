@@ -101,13 +101,14 @@ struct ActionCardViewTests {
     }
 }
 
-/// The four cards in a project thread and in the panel, and a long reply before "Show all".
+/// The four cards in a project thread and in the panel, and a long reply before "Show all". The note and
+/// session cards are inert; the review card holds the Inbox's own card.
 @MainActor
 @Suite(.serialized, .snapshots(record: .missing))
 struct ActionCardSnapshotTests {
     typealias F = ProjectFixtures
 
-    @Test func inertCardsShowTheFactsAndNoButton() throws {
+    @Test func eachCardShowsItsFactsAndTheReviewCardItsRequest() throws {
         let model = Models.projectPage(state: F.state(ideas: [], thread: []))
         let session = try #require(model.projectPageSessions.first).id
         let messages = F.actionMessages(session: session, decision: Fixtures.decisions[0].id)
