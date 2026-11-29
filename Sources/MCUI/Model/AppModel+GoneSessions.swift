@@ -13,14 +13,17 @@ extension AppModel {
     static let sessionRequestLimit = 64
 
     /// The session a request asks about, when it fails for a session the host forgot.
-    /// Stopping requests (`unwatchPorts`, `unwatchTimeline`) and `retire` always go.
+    /// Stopping requests (`unwatchPorts`, `unwatchTimeline`) and `retire` always go, and so
+    /// does the preview of a kept worktree's removal: its session has ended by definition.
     static func scope(of message: ClientMessage) -> String? {
         switch message {
         case .listArtifacts(let id), .pinArtifact(let id, _), .unpinArtifact(let id, _),
              .readArtifactChunk(let id, _, _, _), .prepareArtifactDownload(let id, _), .watchPorts(let id),
              .listChanges(let id, _), .fileDiff(let id, _, _), .readFile(let id, _, _):
             id
-        case .gitStatus(.session(let id)), .previewGitAction(.session(let id), _), .renameSession(let id, _):
+        case .previewGitAction(.session(let id), let action) where action != .removeWorktree:
+            id
+        case .gitStatus(.session(let id)), .renameSession(let id, _):
             id
         default:
             nil
@@ -49,6 +52,24 @@ extension AppModel {
     /// A session the host (still, or again) reports is not gone.
     func noteBack(_ id: String) {
         goneSessions.removeAll { $0 == id }
+    }
+
+    /// The names of the requests `scope(of:)` covers: a per-session panel's.
+    static let scopedRequests: Set<String> = [
+        "listArtifacts", "pinArtifact", "unpinArtifact", "readArtifactChunk", "prepareArtifactDownload", "watchPorts",
+        "listChanges", "fileDiff", "readFile", "gitStatus", "previewGitAction", "renameSession",
+    ]
+
+    /// True when a structured error answering a per-session panel's request says its session,
+    /// which went since, is unknown: not shown.
+    func isQuiet(_ error: HostError) -> Bool {
+        guard error.code == .unknownSession, let subject = error.subject, let id = subject.sessionId, isGone(id),
+              subject.request.map(Self.scopedRequests.contains) == true
+        else { return false }
+        if let index = sessionRequests.firstIndex(of: id) {
+            sessionRequests.remove(at: index)
+        }
+        return true
     }
 
     /// True when `text` answers a request about a session that went since: not shown.

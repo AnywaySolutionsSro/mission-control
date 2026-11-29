@@ -73,7 +73,8 @@ unacknowledged bytes on the way.
     is off for that connection.
   - A client that counts *less*: the window never empties. After 15 acknowledgements in a row
     that bring nothing new while lines wait (30 s at one ping every 2 s), the host logs it and
-    ends the connection with `error("link out of step, reconnect")`, so the client reconnects
+    ends the connection with `error("link out of step, reconnect")` (a `failure` to a client
+    that announced structured errors), so the client reconnects
     with both counts at zero (`OutboundScheduler.isMute`, `ClientWriter.acknowledge`). The
     error makes it a failed link for the client's backoff.
   - A slow line is not a stall. The acknowledgement carries the channel's own byte count
@@ -214,7 +215,7 @@ it was built for. A host that announces neither is never pinged.
 
 `Backoff.default` waits 0.25, 0.5, 1, 2, then 3 s between failed attempts. After 10 failures
 in a row (about 22 s) it waits 20 s between attempts. A check (below) starts over at once.
-A link the host ended with an `error` as its last word counts as a failed attempt, so a host
+A link the host ended with an error (`error` or `failure`) as its last word counts as a failed attempt, so a host
 that keeps refusing is not asked again every quarter second. A pong after the error shows
 the host went on, and the drop that follows is an ordinary one.
 

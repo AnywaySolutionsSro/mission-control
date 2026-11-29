@@ -23,7 +23,7 @@ extension SupervisorService {
             do {
                 return [.supervisorThread(try globalState()), .supervisorBudget(await budget())]
             } catch {
-                return [.error("store failure")]
+                return [.error(HostErrorText.storeFailure)]
             }
         case .sendSupervisorMessage(let text, let context):
             return await sendGlobal(text, context: context, client: client)
@@ -56,7 +56,7 @@ extension SupervisorService {
             checked = SupervisorContextCheck.validate(
                 raw, projects: await projects() ?? [], sessions: running, decisions: decisions)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         guard !busy.contains(Self.globalKey) else { return [.error("the supervisor is still answering")] }
         // From here to the launch nothing suspends but the refusal check itself.
@@ -69,7 +69,7 @@ extension SupervisorService {
             try ledger.insertGlobal(message, context: checked.context, runId: nil)
             earlier = try ledger.globalThread().filter { $0.id != message.id }
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         broadcast(.threadMessage(message), to: Self.globalKey)
         let turn = GlobalTurn(
@@ -102,7 +102,7 @@ extension SupervisorService {
         do {
             try ledger.begin(run)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(Self.globalKey)
         runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
@@ -111,7 +111,11 @@ extension SupervisorService {
 
     private func executeGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn, client: ClientOutbox?) async {
         let failure = await performGlobal(run, turn: turn)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            // The answer to the client's `sendSupervisorMessage`, which ends its wait.
+            let subject = HostErrorSubject(request: RequestName.sendSupervisorMessage)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {
@@ -157,7 +161,7 @@ extension SupervisorService {
             do {
                 try ledger.insertGlobal(reply, context: nil, runId: run.id)
             } catch {
-                return "store failure"
+                return HostErrorText.storeFailure
             }
             broadcast(.threadMessage(reply), to: Self.globalKey)
             return nil

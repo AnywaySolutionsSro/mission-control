@@ -27,7 +27,7 @@ final class HealthWatch {
     /// Watching twice on one connection is one watch.
     private func start() async {
         guard let monitor else {
-            await writer.offer(.error(Self.unavailable))
+            await writer.offer(ServerMessage.error(Self.unavailable).answering(.watchHealth))
             return
         }
         guard task == nil else { return }

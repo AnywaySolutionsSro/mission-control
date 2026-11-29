@@ -25,30 +25,30 @@ extension SupervisorService {
     /// the project page gets its new state; otherwise the one error says why. A note that was
     /// saved but whose state cannot be read is reported as a store failure.
     func addNote(_ text: String, projectPath: String) async -> [ServerMessage] {
-        guard await project(projectPath) != nil else { return [.error("unknown project")] }
+        guard await project(projectPath) != nil else { return [.error(HostErrorText.unknownProject)] }
         do {
             _ = try SupervisorNotesStore(store: sessions).add(text, projectPath: projectPath, id: UUID(), at: clock())
         } catch let failure as SupervisorNotesStore.Failure {
             return [.error(Self.message(for: failure))]
         } catch {
             log("supervisor: cannot save a note: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
-        return pushState(projectPath) ? [] : [.error("store failure")]
+        return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }
 
     /// Deletes one of a listed project's notes, then pushes the project's state like `addNote`.
     func deleteNote(_ id: UUID, projectPath: String) async -> [ServerMessage] {
-        guard await project(projectPath) != nil else { return [.error("unknown project")] }
+        guard await project(projectPath) != nil else { return [.error(HostErrorText.unknownProject)] }
         do {
             guard try SupervisorNotesStore(store: sessions).delete(id, projectPath: projectPath) else {
                 return [.error("unknown note")]
             }
         } catch {
             log("supervisor: cannot delete a note: \(error)")
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
-        return pushState(projectPath) ? [] : [.error("store failure")]
+        return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }
 
     static func message(for failure: SupervisorNotesStore.Failure) -> String {

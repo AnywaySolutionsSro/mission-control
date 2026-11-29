@@ -54,20 +54,26 @@ extension AppModel {
             return
         }
         let draft = composerDrafts[sessionId] ?? ""
+        let mentions = draftMentions(for: sessionId)
         attachments.upload(sessionId) { [weak self] paths in
-            self?.finishAttachmentSend(sessionId, draft: draft, paths: paths)
+            self?.finishAttachmentSend(sessionId, draft: draft, paths: paths, mentions: mentions)
         }
     }
 
-    func finishAttachmentSend(_ sessionId: String, draft: String, paths: [String]) {
-        guard sessions.contains(where: { $0.id == sessionId }) else { return }
+    /// Sends the draft with the attachments' paths, its mentions, and an image mention for
+    /// each image stored inside the session's folder (`DraftMentions.images`).
+    func finishAttachmentSend(_ sessionId: String, draft: String, paths: [String], mentions: [Mention] = []) {
+        guard let session = sessions.first(where: { $0.id == sessionId }) else { return }
+        let images = DraftMentions.images(from: attachments.attachments(for: sessionId), in: session.projectPath)
         // Refused (a full offline queue): the draft and the uploaded attachments stay, and
         // the next Send tries again without uploading them twice.
-        guard sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths)) else { return }
+        guard sendText(sessionId: sessionId, text: AttachmentPrompt.text(draft, paths: paths), mentions: mentions + images)
+        else { return }
         attachments.finishSend(sessionId)
         // Text typed while the upload ran stays in the composer.
         if composerDrafts[sessionId] == draft {
             composerDrafts[sessionId] = nil
+            composerMentions[sessionId] = nil
         }
         // The upload may finish after the user opened another session: only this one jumps.
         conversationJumpedToLatest(in: sessionId)

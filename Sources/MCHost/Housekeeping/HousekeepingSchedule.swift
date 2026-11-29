@@ -63,8 +63,10 @@ struct HousekeepingSchedule: Equatable, Sendable {
         (0...longestDelay).contains(delay) ? delay : standard
     }
 
-    private let settings: Settings
+    private var settings: Settings
     private var dueAt: Date
+    /// When a session that ended made a run due (before it starts); nil when none did.
+    private var sessionDueAt: Date?
     private var isRunning = false
     private var lastFinishedAt: Date?
     /// A session ended during the run: when the next run is due for it.
@@ -93,7 +95,20 @@ struct HousekeepingSchedule: Equatable, Sendable {
             queuedAt = min(queuedAt ?? wanted, wanted)
         } else {
             dueAt = min(dueAt, wanted)
+            sessionDueAt = min(sessionDueAt ?? wanted, wanted)
         }
+    }
+
+    /// The user changed the interval (kept within `intervalRange`): the next regular run is
+    /// one new interval from `now`, or sooner when it was already due sooner for the first
+    /// run or for a session that ended. A run in progress, a run queued for after it and the
+    /// low-disk pause are kept; a run in progress ends with the new interval.
+    mutating func changeInterval(to interval: TimeInterval, at now: Date) {
+        settings.interval = interval >= Self.intervalRange.lowerBound ? min(interval, Self.intervalRange.upperBound) : Self.intervalRange.lowerBound
+        guard !isRunning else { return }
+        let regular = now.addingTimeInterval(settings.interval)
+        let earlier = lastFinishedAt == nil ? dueAt : sessionDueAt
+        dueAt = min(regular, earlier ?? regular)
     }
 
     /// What to do now. `.run` marks a run as started: call `finished(at:)` when it ends.
@@ -122,6 +137,7 @@ struct HousekeepingSchedule: Equatable, Sendable {
 
     private mutating func started(_ mode: Mode) -> Decision {
         isRunning = true
+        sessionDueAt = nil
         return .run(mode)
     }
 
@@ -132,6 +148,7 @@ struct HousekeepingSchedule: Equatable, Sendable {
         lastFinishedAt = now
         let next = now.addingTimeInterval(settings.interval)
         dueAt = min(next, queuedAt ?? next)
+        sessionDueAt = queuedAt
         queuedAt = nil
     }
 

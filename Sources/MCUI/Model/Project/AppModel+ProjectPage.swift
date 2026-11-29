@@ -153,12 +153,23 @@ extension AppModel {
     }
 
     /// Why the live `prompt` can't be started from the card that approved `approvedPrompt`;
-    /// nil when it can.
-    static func startRefusal(_ target: StartTarget, prompt: String, approvedPrompt: String, in page: ProjectPageStore) -> String? {
+    /// nil when it can. A verdict no longer kept (the store holds 512) reads as `.pending`,
+    /// which starts a new measurement: that refusal says it is still being checked.
+    static func startRefusal(
+        _ target: StartTarget, prompt: String, approvedPrompt: String, in page: ProjectPageStore,
+        layout: CardLayoutStore = .shared
+    ) -> String? {
         guard prompt.utf8.elementsEqual(approvedPrompt.utf8) else { return changedPromptMessage }
         guard isIntact(target, in: page) else { return cutPromptMessage }
-        return CardLayoutStore.shared.verdict(for: prompt) == .fits ? nil : layoutPromptMessage
+        switch layout.verdict(for: prompt) {
+        case .fits: return nil
+        case .pending: return stillCheckingMessage
+        case .overflows, .tooSlow: return layoutPromptMessage
+        }
     }
+
+    /// What a start refused while its prompt's layout is being measured again says.
+    static let stillCheckingMessage = "Still checking… Try again in a moment."
 
     /// What a start refused because its prompt can't be shown whole on a card says.
     static let layoutPromptMessage = "This prompt can't be started: it can't be shown whole on a card."
