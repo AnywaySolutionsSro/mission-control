@@ -140,6 +140,8 @@ public final class AppModel {
         didSet {
             // Typing in the composer withdraws a card's request for the keyboard.
             if isComposerFocused { cardFocusRequest = nil }
+            // The composer lost the keyboard: its `@` picker goes.
+            if !isComposerFocused { closeMentionPicker() }
         }
     }
     /// The conversation's turn cursor (`j`/`k`): a user or assistant row, or a tool strip,
@@ -177,8 +179,10 @@ public final class AppModel {
     public internal(set) var composerMentions: [String: [Mention]] = [:]
     /// The caret the picker's `@word` was read at (UTF-16).
     @ObservationIgnored var mentionCaret: Int?
-    /// The draft Escape closed the picker on: it stays closed until the draft changes.
-    @ObservationIgnored var mentionDismissedText: String?
+    /// Per session, the draft Escape closed the picker on: it stays closed until the draft changes.
+    @ObservationIgnored var mentionDismissedText: [String: String] = [:]
+    /// What the host announced in its latest snapshot (`apply(hostFeatures:)`).
+    public internal(set) var hostFeatures: Set<HostFeature> = []
     /// The file search waiting out `mentionDebounce`.
     @ObservationIgnored var mentionSearch: Task<Void, Never>?
     /// How the debounce waits (tests wait on their own clock).
@@ -428,6 +432,7 @@ public final class AppModel {
         case .error(let text):
             agents.requestFailed()
             commandsFailed()
+            endMentionSearch()
             revertModeChanges(namedIn: text)
             supervisorPanel.noteError()
             guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
@@ -579,6 +584,8 @@ public final class AppModel {
                 resubscribeSupervisorPanel()
             }
         } else {
+            // A failed link disables the composer, and its picker with it.
+            if case .failed = state { closeMentionPicker() }
             linkLost()
             handoffLinkLost()
             housekeepingLinkLost()

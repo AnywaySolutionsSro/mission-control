@@ -27,7 +27,14 @@ struct MentionQueryTests {
     @Test func anAtInsideAWordIsNotAMention() {
         #expect(query("a@b.c") == nil)
         #expect(query("(@x") == nil)
-        #expect(query("@a@b") == nil)
+        #expect(query("x@a@b") == nil)
+    }
+
+    /// A later `@` belongs to the word: scoped package folders can be mentioned.
+    @Test func anAtInsideAPathIsPartOfTheQuery() {
+        #expect(query("@node_modules/@scope/x") == "node_modules/@scope/x")
+        #expect(query("@a@b") == "a@b")
+        #expect(replaced("see @a/@b/c", caret: 9) == "@a/@b/c")
     }
 
     @Test func whitespaceAfterTheAtEndsTheMention() {

@@ -31,8 +31,13 @@ struct MentionModelTests {
     static let id = CommandPaletteTests.id
     let sent = SentMessages()
 
-    func makeModel(catalog: SessionCatalog? = MentionPickerTests.claudeCatalog, sleep: VirtualSleep? = nil) -> AppModel {
+    /// A host that searches files (`structuredSessions`) unless `features` says otherwise.
+    func makeModel(
+        catalog: SessionCatalog? = MentionPickerTests.claudeCatalog, sleep: VirtualSleep? = nil,
+        features: Set<HostFeature> = [.ping, .structuredSessions]
+    ) -> AppModel {
         let model = CommandModelTests().makeModel(catalog: catalog)
+        model.apply(hostFeatures: features)
         let sent = sent
         model.onSend = { sent.record($0) }
         if let sleep {
@@ -73,10 +78,50 @@ struct MentionModelTests {
         await Task.yield()
         #expect(searches.isEmpty)
         sleep.advance(.milliseconds(1))
-        await model.mentionSearch?.value
+        // Sent, then waiting out the answer's timeout.
+        await waitForSleepers(1, sleep)
         #expect(searches.count == 1)
+        sleep.advance(AppModel.mentionSearchTimeout)
+        await model.mentionSearch?.value
         guard case .searchFiles(let sessionId, let query, let requestId) = searches.first else { return }
         #expect(sessionId == Self.id && query == "Hos" && requestId == model.mentionPicker?.requestId)
+    }
+
+    /// A host that doesn't announce structured sessions is never asked: agents and skills
+    /// only, and no "Searching files…".
+    @Test func anOlderHostIsNotAskedForFiles() async {
+        let model = makeModel(features: [.ping])
+        type("@pla", in: model)
+        #expect(model.mentionSearch == nil)
+        #expect(model.mentionPicker?.rows.map(\.name) == ["planner"])
+        #expect(!model.isSearchingMentions)
+        #expect(!model.canSearchFiles)
+        model.apply(hostFeatures: [.ping])
+        #expect(model.hostFeatures == [.ping])
+    }
+
+    /// No answer within the timeout, or an error from the host: the wait ends, the rows stay.
+    @Test func aSearchEndsOnATimeoutOrAnError() async {
+        let sleep = VirtualSleep()
+        let model = makeModel(sleep: sleep)
+        type("@pla", in: model)
+        await waitForSleepers(1, sleep)
+        sleep.advance(AppModel.mentionDebounce)
+        await waitForSleepers(1, sleep)
+        #expect(searches.count == 1)
+        #expect(model.isSearchingMentions)
+        sleep.advance(AppModel.mentionSearchTimeout)
+        await model.mentionSearch?.value
+        #expect(!model.isSearchingMentions)
+        #expect(model.mentionPicker?.rows.map(\.name) == ["planner"])
+
+        type("@plan", in: model)
+        #expect(model.isSearchingMentions)
+        model.apply(.error("not available"))
+        #expect(!model.isSearchingMentions)
+        model.closeMentionPicker()
+        model.endMentionSearch()
+        #expect(model.mentionPicker == nil)
     }
 
     /// The agents need no host: they are listed in the same update as the keystroke.
@@ -91,8 +136,11 @@ struct MentionModelTests {
     @Test func theRealDebounceSendsAfterItsDelay() async {
         let model = makeModel()
         type("@Pack", in: model)
-        await model.mentionSearch?.value
+        for _ in 0..<200 where searches.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(searches.count == 1)
+        model.closeMentionPicker()
     }
 
     @Test func noSearchGoesForAClosedPickerOrWhileOffline() {
@@ -102,14 +150,20 @@ struct MentionModelTests {
         model.apply(.reconnecting(attempt: 1))
         model.sendMentionSearch(search)
         #expect(!model.isSearchingMentions)
+        // Typed while the link is down: no search is even scheduled.
+        type("@Hox", in: model)
+        #expect(model.mentionSearch == nil)
+        type("@Ho", in: model)
+        let retyped = ClientMessage.searchFiles(sessionId: Self.id, query: "Ho", requestId: model.mentionPicker!.requestId!)
         model.apply(.connected)
+        model.sendMentionSearch(search)
         model.sendMentionSearch(.searchFiles(sessionId: Self.id, query: "Ho", requestId: UUID()))
         model.sendMentionSearch(.interrupt(sessionId: Self.id))
         #expect(searches.isEmpty)
-        model.sendMentionSearch(search)
+        model.sendMentionSearch(retyped)
         #expect(searches.count == 1)
         model.closeMentionPicker()
-        model.sendMentionSearch(search)
+        model.sendMentionSearch(retyped)
         #expect(searches.count == 1)
         #expect(!model.isSearchingMentions)
     }
@@ -228,7 +282,9 @@ struct MentionModelTests {
         #expect(model.mentionKey(.next))
         #expect(model.composerDraft(for: Self.id) == "look at @Sources/MCHost/ ")
         #expect(model.composerMentions[Self.id] == [Mention(kind: .file, name: "MCHost", path: "Sources/MCHost/")])
-        #expect(model.composerCaret == ComposerCaret(text: "look at @Sources/MCHost/ ", offset: 25))
+        #expect(model.composerCaret?.text == "look at @Sources/MCHost/ ")
+        #expect(model.composerCaret?.offset == 25)
+        #expect(model.composerCaret?.edit?.replacement == "@Sources/MCHost/ ")
         #expect(model.mentionPicker == nil)
     }
 
@@ -262,11 +318,89 @@ struct MentionModelTests {
     @Test func acceptingRechecksTheDraft() {
         let model = makeModel()
         type("@pla", in: model)
+        // The draft lost its `@word`: the picker goes with it.
         model.setComposerDraft("plain words", for: Self.id)
-        #expect(!model.acceptMention())
-        #expect(model.composerDraft(for: Self.id) == "plain words")
         #expect(model.mentionPicker == nil)
         #expect(!model.acceptMention())
+        #expect(model.composerDraft(for: Self.id) == "plain words")
+        // A picker whose word went without the model hearing of it is checked again on accept.
+        type("@pla", in: model)
+        model.composerDrafts[Self.id] = "plain"
+        #expect(!model.acceptMention())
+        #expect(model.mentionPicker == nil)
+    }
+
+    /// A line break after the `@word` stays: no space is added and none is taken.
+    @Test func aLineBreakAfterTheMentionStays() {
+        let model = makeModel()
+        type("see @pla\nsecond line", in: model, caret: 8)
+        #expect(model.mentionKey(.submit))
+        #expect(model.composerDraft(for: Self.id) == "see @planner\nsecond line")
+        #expect(model.composerCaret?.offset == 12)
+        #expect(model.composerCaret?.edit == ComposerCaret.Edit(
+            before: "see @pla\nsecond line", location: 4, length: 4, replacement: "@planner"))
+        // A tab after it is kept and the caret goes past it.
+        type("@pla\tx", in: model, caret: 4)
+        #expect(model.acceptMention())
+        #expect(model.composerDraft(for: Self.id) == "@planner\tx")
+        #expect(model.composerCaret?.offset == 9)
+        // Typing on drops the caret request.
+        model.setComposerDraft("@planner\txy", for: Self.id)
+        #expect(model.composerCaret == nil)
+    }
+
+    /// The picker goes when the message is sent, the composer is disabled or loses the
+    /// keyboard; Tab and Escape then do what they always do.
+    @Test func thePickerClosesWithTheComposer() {
+        let model = makeModel()
+        model.isComposerFocused = true
+        type("@pla", in: model)
+        model.sendComposer()
+        #expect(model.mentionPicker == nil)
+        #expect(!model.mentionKey(.next))
+
+        type("@pla", in: model)
+        model.isComposerFocused = false
+        #expect(model.mentionPicker == nil)
+
+        model.isComposerFocused = true
+        type("@pla", in: model)
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.mentionPicker != nil)
+        model.apply(.failed("gone"))
+        #expect(model.mentionPicker == nil)
+        #expect(!model.mentionKey(.next))
+        #expect(!model.mentionKey(.cancel))
+        #expect(model.mentionDismissedText.isEmpty)
+    }
+
+    /// The session's conversation ends: its picker goes.
+    @Test func anEndedSessionClosesItsPicker() {
+        let model = makeModel()
+        type("@pla", in: model)
+        model.apply(.event(seq: 10, .snapshot(sessions: Fixtures.sessions.filter { $0.id != Self.id }, pending: [])))
+        #expect(model.mentionPicker == nil)
+    }
+
+    /// Escape in one session's composer doesn't keep another session's picker shut.
+    @Test func escapeIsRememberedPerSession() {
+        let model = makeModel()
+        type("@pla", in: model)
+        #expect(model.mentionKey(.cancel))
+        #expect(model.mentionDismissedText[Self.id] == "@pla")
+        model.selection.sessionId = "s-7f3a"
+        model.setComposerDraft("@pla", for: "s-7f3a")
+        model.composerCaretMoved(sessionId: "s-7f3a", text: "@pla", caret: 4)
+        #expect(model.mentionPicker?.sessionId == "s-7f3a")
+    }
+
+    /// Mentions whose text went are dropped before the cap is checked.
+    @Test func absentMentionsMakeRoomForANewOne() {
+        let model = makeModel()
+        model.composerMentions[Self.id] = (0..<DraftMentions.limit).map { Mention(kind: .agent, name: "gone\($0)", path: nil) }
+        type("@pla", in: model)
+        #expect(model.acceptMention())
+        #expect(model.composerMentions[Self.id] == [Mention(kind: .agent, name: "planner", path: nil)])
     }
 
     @Test func aClickedRowIsAccepted() {

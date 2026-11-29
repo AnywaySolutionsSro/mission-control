@@ -252,12 +252,14 @@ The composer's `@` picker (spec §8, §8a.3) lists files from the agent's own se
 session's agents (Claude) or skills (Codex).
 
 - **The word.** `MentionQuery.active(in:caret:)` (`Sources/MCUI/Model/Session/MentionQuery.swift`)
-  finds the `@word` at the caret: an `@` at the start of the text or after whitespace, then no
-  whitespace up to the caret. The caret is a UTF-16 offset. The range runs to the end of the
-  word; the query is the text before the caret. A word longer than 256 bytes is not a mention.
-- **Reporting the caret.** `ComposerEditor.onCaret` (`textViewDidChangeSelection`) reports the
-  text and the caret on every move or keystroke. The caret is nil while text is selected or an
-  input method composes. Changes made by `updateNSView` or `place` are not reported.
+  finds the `@word` at the caret: the first `@` back from the caret that is at the start of
+  the text or after whitespace, then no whitespace up to the caret. A later `@` belongs to the
+  word (`@node_modules/@scope/x`). The caret is a UTF-16 offset. The range runs to the end of
+  the word; the query is the text before the caret. A word longer than 256 bytes is not a mention.
+- **Reporting the caret.** `ComposerEditor.onCaret` reports the text and the caret from
+  `textViewDidChangeSelection`, and from `textDidChange` before the text itself (so a forward
+  delete, which leaves the caret, re-reads the word). The caret is nil while text is selected
+  or an input method composes. Changes made by `updateNSView` or `place` are not reported.
   `AppModel.composerCaretMoved(sessionId:text:caret:)` (`Sources/MCUI/Model/AppModel+Mentions.swift`)
   opens, ranks or closes `AppModel.mentionPicker`.
 - **Rows.** `MentionPicker` (`Model/Session/MentionPicker.swift`) is a value.
@@ -267,41 +269,68 @@ session's agents (Claude) or skills (Codex).
   - `typing(_:newId:)` ranks at once: the last file answer filtered by the query (its letters
     in order, over UTF-8 folded when the answer came), then the local rows. It returns the
     `searchFiles(sessionId:query:requestId:)` the query needs, or nil when the query did not change.
-  - `receiving(requestId:items:catalog:)` takes only the latest request's answer. It reads at
-    most 512 items. A highlight the user moved stays on its row.
+  - `receiving(requestId:items:catalog:)` takes only the latest request's answer and reads at
+    most 512 items. The highlight stays on its row while that row is listed, when the user
+    moved it or it was on a file; an unmoved highlight on an agent or skill gives way to the
+    best file. `ending(requestId:)` stops the wait without an answer.
   - At most 20 rows; agents and skills keep five places when files would fill the list.
   - A keystroke folds no string: the budget tests count through `MentionPicker.$probe`
     (zero per keystroke) and time a keystroke over 512 files, 1 000 skills and a
-    20 000-character draft (≤ 8 ms, the fastest of seven runs).
+    20 000-character draft (the fastest of seven runs, within 40 ms: the 8 ms budget with
+    ×5 headroom for a loaded test machine).
 - **Host paths are untrusted.** A path that is empty, absolute, starts with `~`, has an empty,
   `.` or `..` part, holds a NUL or is over 1 024 bytes is not listed (`isContainedPath`). A
   folder gets one trailing `/`. Rows are drawn through `TextSanitizer.reveal`
-  (`MentionPicker.label(for:)`); a path with hidden characters is listed with them as tokens
-  and fails `isAcceptable`, so a picked path is inserted exactly as listed.
-- **The debounce.** `scheduleMentionSearch` sends the search after `mentionDebounce` (60 ms)
-  of quiet, through `mentionSleep` (tests use a virtual clock). `sendMentionSearch` checks
-  again that the request is still the open picker's latest and the link is connected.
-  `ServerMessage.fileMatches` goes to `applyFileMatches`.
+  (`MentionPicker.label(for:)`, once per row); a path with hidden characters is listed with
+  them as tokens and fails `isAcceptable`, so a picked path is inserted exactly as listed.
+- **File search.** Only a host that announces `HostFeature.structuredSessions` is asked
+  (`canSearchFiles`). `HostConnection.features` yields each snapshot's announced features
+  (`Sources/MCClient/HostConnection.swift`, empty when a live link ends), and `AppCoordinator`
+  passes them to `AppModel.apply(hostFeatures:)`. Today's host does not announce it, so the
+  picker lists agents and skills only and never says "Searching files…".
+  - `scheduleMentionSearch` sends the search after `mentionDebounce` (60 ms) of quiet, through
+    `mentionSleep` (tests use a virtual clock); `sendMentionSearch` checks again that the
+    request is still the open picker's latest and the host searches.
+  - `ServerMessage.fileMatches` goes to `applyFileMatches`. An `.error` from the host, or
+    `mentionSearchTimeout` (2 s) without an answer, ends the wait (`endMentionSearch`).
+  - `isSearchingMentions` is the picker's wait while the host searches.
 - **Keys.** `Composer.handleKey` asks `AppModel.mentionKey(_:)` first, which decides on the
   picker as it is at the moment of the key. ↑/↓ move. Tab accepts, and is kept while nothing is
   listed, so focus never leaves the composer. Return accepts while rows are listed and
-  otherwise sends. Escape goes through `AppModel.handle`: `cancel()` closes the picker after
-  the palette and its sheet, keeps the composer focused, and keeps it closed until the draft
-  changes (`mentionDismissedText`). A session switch closes it.
+  otherwise sends. A held Return or Tab acts once (`EditorCommandHandling.perform` ignores the
+  repeats). Escape goes through `AppModel.handle`: `cancel()` closes the picker after the
+  palette and its sheet, keeps the composer focused, and keeps it closed until that session's
+  draft changes (`mentionDismissedText`, per session).
+- **Closing.** Besides Escape, the picker closes when the session changes, the message is
+  sent (`sendComposer`), the draft no longer has the `@word` at `mentionCaret`
+  (`mentionDraftChanged`, from `setComposerDraft`), the link fails or the session ends (the
+  composer is disabled), or the composer loses the keyboard (`isComposerFocused` false). A row
+  is not focusable, so clicking one keeps the composer's keyboard.
 - **Accepting.** `acceptMention(at:)` finds the `@word` again in the live draft (nothing
-  changes if it went), replaces it with `MentionPicker.insertion(for:)` and a space, and adds
-  the mention to `composerMentions` (`DraftMentions.adding`, at most 64). `composerCaret`
-  names the new text and the offset after the space; `ComposerEditor` puts the caret there on
-  the next `caretRequest` (`place(_:at:)`, which ends an input-method composition first).
-- **Chips and sending.** `DraftMentions.ranges(of:in:)` finds each mention's text as a whole
-  word; `MentionChips.draw` tints those ranges with the layout manager's temporary attributes,
-  so the text, the caret and undo are untouched. `sendComposer` sends
-  `draftMentions(for:)`, the mentions whose text is still in the draft. With attachments,
-  `finishAttachmentSend` adds an image mention for each image stored inside the session's
-  `projectPath`, by its path relative to it (`DraftMentions.images(from:in:)`). Both drivers
-  read image mentions only under the session's folder and refuse the whole message
-  otherwise; uploads are stored in the host's attachment folder, so today they stay text
-  only (their host paths, `AttachmentPrompt`).
+  changes if it went) and replaces it with `MentionPicker.insertion(for:)`, plus a space unless
+  whitespace already follows. The caret goes after the mention and after a following space or
+  tab, never past a line break. Mentions no longer in the text are dropped, then the new one
+  is added (`DraftMentions.adding`, at most 64). `composerCaret` carries the new text, the
+  caret and the `Edit` (the `@word`'s range and its replacement); on the next `caretRequest`,
+  `ComposerEditorCoordinator.place(_:caret:)` makes it through `shouldChangeText`,
+  `replaceCharacters` and `didChangeText` as one undo step, after ending an input-method
+  composition. If the view no longer shows the text the edit was made from, it shows the
+  model's text instead. Any other draft change clears `composerCaret`.
+- **The list.** `MentionPickerView` shows `window(count:selection:)`: the first `visibleRows`
+  (8) rows, or the eight ending at the highlight once it moves past them, so the highlight is
+  in view from the first frame; `position(of:count:)` adds "9–16 of 20". It is not a scroll
+  view: the mouse wheel does not move it. VoiceOver hears "N mentions" when it opens, each new
+  highlight, and the note.
+- **Chips and sending.** `DraftMentions.ranges(of:in:)` finds each mention's text as a word of
+  its own: after the start or whitespace, and before the end, whitespace, `, ; : ! ? ) ] }`,
+  quotes, or a full stop followed by whitespace or the end. `MentionChips.draw` tints those
+  ranges with the layout manager's temporary attributes, so the text and the caret are
+  untouched. `sendComposer` sends `draftMentions(for:)`, the mentions whose text is still
+  there. With attachments, `finishAttachmentSend` adds an image mention for each image stored
+  inside the session's `projectPath`, by its path relative to it
+  (`DraftMentions.images(from:in:)`). Both drivers read image mentions only under the
+  session's folder and refuse the whole message otherwise; uploads are stored in the host's
+  attachment folder, so today they stay text only (their host paths, `AttachmentPrompt`).
 
 ## Conversation rows
 

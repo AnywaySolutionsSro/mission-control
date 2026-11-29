@@ -41,6 +41,7 @@ extension AppModel {
     public func setComposerDraft(_ text: String, for sessionId: String) {
         guard text.isEmpty || sessions.contains(where: { $0.id == sessionId }) else { return }
         composerDrafts[sessionId] = text.isEmpty ? nil : text
+        mentionDraftChanged(text, sessionId: sessionId)
     }
 
     // MARK: Watching
@@ -122,6 +123,7 @@ extension AppModel {
                 endedSessions[id] = allSessionRows.first { $0.id == id }
                 // Its composer left the window without resigning: the keys come back (R2 I-7).
                 if id == selection.sessionId { isComposerFocused = false }
+                if mentionPicker?.sessionId == id { closeMentionPicker() }
             }
         }
         let drafts = composerDrafts.filter { live.contains($0.key) }
