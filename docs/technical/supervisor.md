@@ -595,15 +595,15 @@ pending approvals: 1
 `session_activity` (`SessionReadTools.describe(activity:)`), at most 12 KiB (`maxActivityBytes`):
 
 ```
-12:01 tool Bash · npm test
-12:02 notice Interrupted
+12:01 tool "Bash" · "npm test"
+12:02 notice "Interrupted"
 ```
 
-- Each line is the item's hour and minute in the Studio's time zone, `tool <name> · <summary>` (with ` · running` or ` · failed` when the call did not succeed) or `notice <text>`. A tool's output (`ToolCall.detail`) is never shown. Messages are for `read_session_timeline`; plans are left out.
+- Each line is the item's hour and minute in the Studio's time zone, `tool "<name>" · "<summary>"` (with ` · running` or ` · failed` when the call did not succeed) or `notice "<text>"`. The agent's text is quoted like the state's values (`SessionReadTools.quoted`), so a ` · failed` inside it cannot pose as the status. A tool's output (`ToolCall.detail`) is never shown. Messages are for `read_session_timeline`; plans are left out.
 - The newest 40 items that fit are kept, oldest first. A first line `… N earlier left out` counts the rest.
 - An item whose tool name, summary, file path or notice looks like it holds a credential reads `(withheld: it touches secrets)` after its time and kind. A background task's command is withheld the same way. `SessionReadTools.touchesSecrets` checks the raw text and the text as it would be shown (cleaned to one line, so a private-use or hidden scalar cannot split a word). Either fires on:
   - `SupervisorContext.isSecretRelated(text:)` (`Sources/MCProtocol/SupervisorContext.swift`): the words and shapes a decision's text is checked for;
-  - the doctor's redaction (`ConfigRedactor.redactLine`, `ConfigRedactor.hideTokens`, `Sources/MCHost/Doctor/`) hiding any part of it: secret names in any case or width (`MYSQL_PWD=`, `GH_PAT=`, `SESSION_COOKIE=`, `ACCESS_KEY: v`), credential flags (`curl -u`), the password options of database tools (`mysql -p…`, `redis-cli -a`), URL credentials, token shapes (`sk-…`, `glpat-…`, `AIza…`, JWTs) and long random runs.
+  - the doctor's redaction (`ConfigRedactor.redactLine`, which also applies `hideTokens`, `Sources/MCHost/Doctor/`) hiding any part of it: secret names in any case or width (`MYSQL_PWD=`, `GH_PAT=`, `SESSION_COOKIE=`, `ACCESS_KEY: v`), credential flags (`curl -u`), the password options of database tools (`mysql -p…`, `redis-cli -a`), URL credentials, token shapes (`sk-…`, `glpat-…`, `AIza…`, JWTs) and long random runs.
   It fails towards withholding: a long commit hash reads as a secret too. A decision's own check (`isSecretRelated(_ record:)`) is unchanged: the redaction lives in MCHost, which MCProtocol cannot use.
 - With nothing to show it says "(no activity yet)".
 

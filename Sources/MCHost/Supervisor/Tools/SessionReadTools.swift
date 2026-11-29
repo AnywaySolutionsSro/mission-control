@@ -164,8 +164,9 @@ enum SessionReadTools {
         }
     }
 
-    /// One line per tool call or notice, oldest first: `12:01 tool Bash · npm test`, with
-    /// ` · running` or ` · failed` for a call that did not succeed, `12:02 notice Interrupted`.
+    /// One line per tool call or notice, oldest first: `12:01 tool "Bash" · "npm test"`, with
+    /// ` · running` or ` · failed` for a call that did not succeed, `12:02 notice "Interrupted"`.
+    /// Agent text is quoted (`quoted`), so it cannot pose as a status.
     /// A tool's output (`detail`) is never shown. The newest `maxActivity` items that fit in
     /// `maxActivityBytes` are kept; a first line counts the ones left out. Times are
     /// `timeZone`'s hours and minutes.
@@ -198,9 +199,9 @@ enum SessionReadTools {
             case .running: " · running"
             case .failed: " · failed"
             }
-            return time + " tool " + line(call.name) + " · " + summaryLine(call.summary) + status
+            return time + " tool " + quoted(call.name) + " · " + quoted(call.summary, maxBytes: maxSummaryBytes) + status
         case .notice(let text):
-            return time + " notice " + (touchesSecrets(text) ? withheld : summaryLine(text))
+            return time + " notice " + (touchesSecrets(text) ? withheld : quoted(text, maxBytes: maxSummaryBytes))
         case .userMessage, .assistantText, .plan, .unknown:
             return nil
         }
@@ -235,7 +236,6 @@ enum SessionReadTools {
         [raw, SupervisorText.line(raw, maxBytes: ConfigRedactor.maxLineBytes)].contains { text in
             let cut = SupervisorText.bounded(text, maxBytes: ConfigRedactor.maxLineBytes)
             return SupervisorContext.isSecretRelated(text: text) || ConfigRedactor.redactLine(cut) != cut
-                || ConfigRedactor.hideTokens(cut) != cut
         }
     }
 
