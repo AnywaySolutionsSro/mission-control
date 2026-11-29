@@ -497,13 +497,10 @@ struct CodexDurableTests {
         // A journal that ends inside the handshake: the reads are finished live, and the pin
         // goes where the reader then is.
         let (short, head) = D.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
-        let starting = Task { try await short.start() }
-        #expect(await codexEventually { await short.pendingReads != nil })
         head.move(to: 19)
-        head.live.feed(["id": 5, "result": [:]])
-        try await starting.value
+        try await short.start()
         #expect(head.pins == [19])
-        #expect(head.writes.map(\.line["method"]) == ["model/list", "collaborationMode/list", "skills/list"])
+        #expect(head.writes.map(\.line["method"]) == ["account/rateLimits/read", "model/list", "collaborationMode/list", "skills/list"])
         await short.detach()
         // A journal that holds an exit is pinned and read no more.
         let (dead, ended) = D.make(replay: "codex/journal-exited")

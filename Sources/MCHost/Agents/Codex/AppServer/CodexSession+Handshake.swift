@@ -168,8 +168,10 @@ extension CodexSession {
         instructionSources = CodexReplies.paths(opened["instructionSources"])
         // A thread load names the approval policy and the sandbox, never a collaboration
         // mode: Codex starts the thread in its default one.
+        // A journaled thread was loaded by an earlier host: what it asked for is what holds.
         let policy = currentPolicy
-        appliedPolicy = AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: .standard)
+        appliedPolicy = restoring.folding
+            ? restoring.loadPolicy : AppliedPolicy(approval: policy.approval, sandbox: policy.sandbox, collaboration: .standard)
         publish(ready)
     }
 

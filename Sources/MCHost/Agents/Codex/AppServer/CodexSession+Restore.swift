@@ -16,11 +16,19 @@ import MCProtocol
 /// only when the launch spec says so and the journaled `config/read` reply records it in
 /// the user's own layer (`CodexTrust.recordsTrust`), as at a live start.
 ///
-/// A restore writes nothing while it folds, and stops nothing. The one thing it may write
-/// afterwards is the "no" to a request that nobody was shown and that the journal holds no
-/// answer to: app-server still waits on it (`settle`). It never writes an allow, and an
-/// `out` record never opens anything. A request that is open at the end is shown as it
-/// was, and waits for `answer`.
+/// A restore writes nothing while it folds, and stops nothing. Afterwards, over a live
+/// process, `start()` may write these and nothing else:
+/// - the "no" to a request that nobody was shown and that the journal holds no answer to:
+///   app-server still waits on it (`settle`);
+/// - the reads of a start the journal holds no answer to (`completeReads`), and the lists
+///   the journal says have changed (`followWhatChanged`);
+/// - what holds the process to the spec's policy: a `thread/queue/delete` for a message that
+///   was queued under another one, and a `turn/interrupt` for a turn the session did not
+///   start (`holdToPolicy`).
+///
+/// It never writes an allow, a message or a second handshake, and an `out` record never
+/// opens anything. A request that is open at the end is shown as it was, and waits for
+/// `answer`.
 ///
 /// Every record is untrusted, the `out` ones too: the journal is a file. All of a replay's
 /// events are queued at once, without waiting for the consumer: nothing reads them before
@@ -49,6 +57,8 @@ extension CodexSession {
     static let optionalReads: Set = [rateLimitsRead, modelList, modeList, skillsList]
     /// The requests of a start. Any other request was sent by a session that had started.
     static let handshakeMethods: Set = optionalReads.union(threadLoadMethods).union(["initialize", "account/read", "config/read"])
+    /// The requests that carry a message of the user's.
+    static let messageMethods: Set = [turnStartMethod, steerMethod, queueAddMethod]
     static let turnStartedMethod = "turn/started"
     static let turnCompletedMethod = "turn/completed"
     /// Notifications and requests about an item: they come only while their turn runs.
@@ -82,6 +92,11 @@ extension CodexSession {
         /// The last journaled `turn/start` carried a wider policy than this session's, and
         /// its turn is not known to be over.
         var turnIsWider = false
+        /// The policy the journaled thread load asked for, when it can be read.
+        var loadPolicy: AppliedPolicy?
+        /// The policy Codex ran with when a gap began: it still holds when the same turn
+        /// runs after the gap.
+        var policyBeforeGap: AppliedPolicy?
     }
 
     /// One thing a replay says, at its place in the journal.
@@ -223,9 +238,15 @@ extension CodexSession {
     /// `turn/start` waits for its answer or its turn, so a gap there is the ring's: the turn
     /// that begins is still the user's. A request whose answer the gap holds expires by
     /// itself (`armJournaledExpiry`).
+    ///
+    /// The policy Codex runs with is not known across a gap: a `turn/start` among the missing
+    /// lines may have changed it. It is known again when the same turn runs after the gap
+    /// (`reconcileTurn`), or with the next accepted `turn/start`.
     private func skipped() {
         count("replay-gap")
+        if !restoring.turnUnknown { restoring.policyBeforeGap = appliedPolicy }
         restoring.turnUnknown = true
+        appliedPolicy = nil
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -244,7 +265,7 @@ extension CodexSession {
         case .agentToHost:
             reconcileTurn(record.line, at: record.at)
             received(record.line, at: record.at)
-        case .hostToAgent: wrote(record.line)
+        case .hostToAgent: wrote(record.line, writeId: record.id)
         }
         place(openRequestsAt: record.seq)
         // The turn a journaled `turn/start` carried a wider policy for is over.
@@ -260,12 +281,14 @@ extension CodexSession {
     ///   answer said, and owes no refusal.
     /// - Anything else (`initialized`, a line that is not JSON-RPC) changes nothing. A line
     ///   that is none of Octopod's is counted for the log.
-    private func wrote(_ line: Data) {
+    private func wrote(_ line: Data, writeId: UUID?) {
         switch JSONRPCMessage.decode(line) {
         case .request(.number(let id), let method, let params)?:
             restoring.highestId = max(restoring.highestId, id)
             remember(id, method)
-            if method == Self.turnStartMethod || method == Self.steerMethod { wroteMessage(id, method: method, params: params) }
+            noteExtra(id, method: method, params: params)
+            if Self.messageMethods.contains(method) { wroteMessage(id, method: method, params: params, writeId: writeId) }
+            if Self.threadLoadMethods.contains(method), thread.isEmpty { restoring.loadPolicy = Self.loadPolicy(params) }
             if method == Self.turnStartMethod {
                 awaitingOwnTurn = true
                 restoring.turnIsWider = isWider(params)
@@ -289,8 +312,10 @@ extension CodexSession {
     private func remember(_ id: Int64, _ method: String) {
         if journaled[id] == nil, journaled.count >= Self.maxJournaledRequests, let oldest = journaled.keys.min() {
             journaled[oldest] = nil
+            // What it would have meant is forgotten with it; its answer is then unexpected.
+            if case .queueAdd(let key)? = journaledExtras.removeValue(forKey: oldest) { queueing.remove(key) }
         }
-        let kept = Self.handshakeMethods.contains(method) || method == Self.turnStartMethod || method == Self.steerMethod
+        let kept = Self.handshakeMethods.contains(method) || Self.messageMethods.contains(method) || method == Self.queueDeleteMethod
         journaled[id] = kept ? method : ""
     }
 
@@ -403,6 +428,8 @@ extension CodexSession {
     private func reconcileTurn(_ line: Data, at time: Date) {
         guard restoring.turnUnknown, let named = Self.turnNamed(by: line, thread: mapper.threadId) else { return }
         restoring.turnUnknown = false
+        // The same turn runs as before the gap: so does its policy.
+        if mapper.activeTurnId == named.turn { appliedPolicy = restoring.policyBeforeGap }
         // The turn a `turn/start` was answered with is not the one that runs: it is over.
         if let started = startingTurnId, started != named.turn {
             startingTurnId = nil

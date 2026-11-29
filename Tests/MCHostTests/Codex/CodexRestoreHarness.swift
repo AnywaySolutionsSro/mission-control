@@ -346,6 +346,16 @@ enum CodexLines {
         ]]
     }
 
+    /// From now on the hand transport answers `method` with `result`, and nothing else by itself.
+    static func answerOnly(_ transport: CodexHandTransport, _ method: String, with result: JSONValue) {
+        transport.silence()
+        transport.onWrite { line in
+            guard line["method"]?.stringValue == method, let id = line["id"] else { return nil }
+            transport.feed(["id": id, "result": result])
+            return nil
+        }
+    }
+
     /// The turn events among `events`.
     static func turns(_ events: [AgentEvent]) -> [AgentEvent] {
         events.filter {

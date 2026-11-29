@@ -8,8 +8,9 @@ extension CodexSession {
     /// `metrics` are emitted when the thread's reply is read, `catalog` and `limits` at the
     /// end. A spec that cannot be started from spawns nothing. A transport that attached to
     /// a process that was already running is asked for its replay first: the session is
-    /// then restored from it, nothing is sent, and the live stream is read only after the
-    /// last record. On a later failure the process is stopped before this throws; a process
+    /// then restored from it (no handshake and no message is sent again; see
+    /// `CodexSession+Restore.swift` for what may be), and the live stream is read only after
+    /// the last record. On a later failure the process is stopped before this throws; a process
     /// that was already running is let go of instead (`refuseStart`).
     public func start() async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
@@ -41,6 +42,7 @@ extension CodexSession {
                     await secure(through: late ? nil : pinSeq)
                     // The lists that changed while the journal was written are read again.
                     followWhatChanged()
+                    await holdToPolicy()
                 }
             } else {
                 read(lines)
@@ -108,17 +110,21 @@ extension CodexSession {
     }
 
     /// After a restore from a journal that ends inside the handshake: the reads of a start
-    /// that have no answer yet are read now, and then `catalog` is emitted. A read an
-    /// earlier host wrote is waited for; one nobody wrote is sent. Each is optional, as at
-    /// a live start. Returns false, and does nothing, when the fold already said the catalog.
+    /// that have no answer in the journal are sent now, and then `catalog` is emitted. One
+    /// an earlier host wrote is sent again, not waited for: its answer may never come, and
+    /// each read has the session's request deadline. Each is optional, as at a live start. Returns false, and does nothing, when the fold already said the catalog.
     func completeReads() async -> Bool {
         guard var reads = pendingReads else { return false }
         let wanted: [CodexMethod] = [.accountRateLimitsRead, .modelList, .collaborationModeList, .skillsList(cwd: cwd)]
         // Once the session ended nothing more is asked: no answer would come.
-        for method in wanted where reads[method.name] == nil && phase == .running {
-            let written = journaled.first { $0.value == method.name }?.key
-            let reply = if let written { await journaledAnswer(written) } else { await call(method) }
-            if case .result(let value) = reply { reads[method.name] = value }
+        var asking = true
+        for method in wanted where reads[method.name] == nil && asking {
+            switch await call(method) {
+            case .result(let value): reads[method.name] = value
+            case .error: break
+            // After one that timed out, or when the process is gone, the rest are not sent.
+            case .failed: asking = false
+            }
         }
         pendingReads = nil
         guard phase == .running else { return true }

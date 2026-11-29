@@ -29,9 +29,16 @@ struct CodexRestoreGapTests {
     @Test func aJournalCutInsideARunningTurnRestoresThatTurn() async throws {
         let command = CodexLines.note("item/started", ["item": CodexMapping.command("exec-4"), "threadId": .string(H.thread), "turnId": "turn-7"])
         let (session, transport) = R.make(replay: CodexLines.cut([command]))
+        CodexLines.answerOnly(transport.live, "turn/steer", with: [:])
+        let events = CodexEvents(session.events)
         try await session.start()
+        #expect(await session.currentTurnId == "turn-7")
         #expect(try await session.send(codexInput("more")) == .injected)
-        #expect(transport.written.first?["params"]?["expectedTurnId"] == "turn-7")
+        #expect(transport.written.first { $0["method"] == "turn/steer" }?["params"]?["expectedTurnId"] == "turn-7")
+        // Nobody knows who started that turn or under which policy: it is interrupted, and the user is told.
+        #expect(await codexEventually { transport.written.contains { $0["method"] == "turn/interrupt" } })
+        #expect(transport.written.first { $0["method"] == "turn/interrupt" }?["params"] == ["threadId": .string(H.thread), "turnId": "turn-7"])
+        #expect(await events.wait { $0.contains(.notice(.warning(CodexSession.startedUnderOldMode))) })
     }
 
     @Test func aRequestAfterAGapBringsItsTurn() async throws {
@@ -40,9 +47,10 @@ struct CodexRestoreGapTests {
             "availableDecisions": ["accept", "decline"],
         ]]
         let (session, transport) = R.make(replay: CodexLines.cut([ask]))
+        transport.live.silence()
         try await session.start()
         try await session.answer(AgentRequestID(raw: "4"), with: .allow(scope: .once, switchMode: nil))
-        #expect(transport.written == [["id": 4, "result": ["decision": "accept"]]])
+        #expect(transport.written.filter { $0["method"] == nil } == [["id": 4, "result": ["decision": "accept"]]])
         #expect(await session.currentTurnId == "turn-7")
     }
 
@@ -52,10 +60,11 @@ struct CodexRestoreGapTests {
         let replay = TransportReplay(
             records: kept + [R.record(60, .agentToHost, CodexLines.message("msg-5", "later", turn: "turn-2"))], gaps: [24...59], exit: nil)
         let (session, transport) = R.make(replay: replay)
+        CodexLines.answerOnly(transport.live, "turn/steer", with: [:])
         try await session.start()
         await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(R.approval, with: .deny(message: nil)) }
         #expect(try await session.send(codexInput("more")) == .injected)
-        #expect(transport.written.map { $0["params"]?["expectedTurnId"] } == ["turn-2"])
+        #expect(transport.written.filter { $0["method"] == "turn/steer" }.map { $0["params"]?["expectedTurnId"] } == ["turn-2"])
         let events = try await R.events(replay: replay)
         let closed = try #require(events.firstIndex(of: .approvalCancelled(R.approval)))
         #expect(events[closed...].prefix(3) == [

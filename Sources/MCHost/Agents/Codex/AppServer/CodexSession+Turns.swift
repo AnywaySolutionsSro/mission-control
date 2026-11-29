@@ -32,17 +32,31 @@ extension CodexSession {
         // The message's own id is its write id: a message that is sent again is written once.
         // The start that follows a steer that found no turn is another line, under another id.
         var writeId = input.clientId
+        // A steer whose fate is unknown is written again as it was: into its turn, under its ids.
+        var steer: (turn: String, id: Int64)?
         switch try await resend(input.clientId) {
         case .done(let receipt): return receipt
         case .startAnew: writeId = Self.derivedId("start", clientId, "")
         case .write: break
+        case .retry(let known):
+            writeId = known.writeId
+            switch known.kind {
+            case .queue:
+                try await queue(parts, for: input.clientId, id: known.requestId)
+                return .queued
+            case .start:
+                try await startTurn(parts, clientId: clientId, writeId: writeId, id: known.requestId)
+                return .startedTurn
+            case .steer(let turn): steer = (turn, known.requestId)
+            }
         }
-        if input.queueForNextTurn, currentTurnId != nil {
+        if steer == nil, input.queueForNextTurn, currentTurnId != nil {
             try await queue(parts, for: input.clientId)
             return .queued
         }
-        if let turn = currentTurnId {
-            switch await call(.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId), writeId: writeId) {
+        if let turn = steer?.turn ?? currentTurnId {
+            let method = CodexMethod.turnSteer(threadId: thread, expectedTurnId: turn, input: parts, clientId: clientId)
+            switch await call(method, writeId: writeId, id: steer?.id) {
             case .result: return .injected
             case .failed(let failure): throw failure
             case .error(let code, let message):
@@ -57,7 +71,7 @@ extension CodexSession {
 
     /// `turn/start` with the policy of the mode as it is now and of the folder's trust. An
     /// untrusted folder gets the read-only sandbox whatever the mode (`CodexLaunch.policy`).
-    private func startTurn(_ parts: [CodexInput], clientId: String, writeId: UUID) async throws(AgentFailure) {
+    private func startTurn(_ parts: [CodexInput], clientId: String, writeId: UUID, id: Int64? = nil) async throws(AgentFailure) {
         guard let model else { throw .refused("no model") }
         let policy = CodexLaunch.policy(mode: mode, folderTrusted: trusted)
         let turn = CodexTurnParams(
@@ -65,7 +79,7 @@ extension CodexSession {
             model: model, effort: effort, clientId: clientId)
         awaitingOwnTurn = true
         do {
-            _ = try await request(.turnStart(turn), writeId: writeId)
+            _ = try await request(.turnStart(turn), writeId: writeId, id: id)
         } catch {
             // A line that may still reach the process may still start the user's turn.
             // So may the start of an earlier host that has no answer yet.
@@ -143,17 +157,23 @@ extension CodexSession {
     /// Under a broker the deadline runs from when the line was written: the transport's own
     /// bounds are the write's (`CodexSession+Durable.swift`). `writeId` is the id the line
     /// goes out under there; nil is the one made from the request's id.
-    func call(_ method: CodexMethod, timeout: Duration? = nil, writeId: UUID? = nil) async -> RPCCorrelator.Reply {
-        let id = correlator.next()
+    ///
+    /// A message's line is kept in `resent`, so the message is not written twice when it is
+    /// sent again. `id` is the JSON-RPC id of a line that is written again (`Resend.retry`).
+    func call(_ method: CodexMethod, timeout: Duration? = nil, writeId: UUID? = nil, id given: Int64? = nil) async -> RPCCorrelator.Reply {
+        let id = given ?? correlator.next()
         let wait = Self.seconds(timeout ?? requestTimeout)
         let deadline = durable == nil ? clock().addingTimeInterval(wait) : Date.distantFuture
         guard correlator.open(id, name: method.name, deadline: deadline) else { return .failed(.refused("too many requests")) }
         // Watched from before the write: the deadline covers the write too.
         watch()
+        if let sent = Self.sentMessage(method, requestId: id, writeId: writeId) { resent.wrote(sent.client, sent.message) }
         do {
             try await write(.request(id: .number(id), method), name: method.name, id: writeId)
         } catch {
             correlator.discard(id)
+            // A first write that reached nothing: the message was never written.
+            if given == nil, !mayHaveLanded(error) { resent.forget(id) }
             return .failed(error)
         }
         if durable != nil { correlator.setDeadline(id, clock().addingTimeInterval(wait)) }
@@ -162,8 +182,8 @@ extension CodexSession {
 
     /// `call`, with anything but a result thrown: `timedOut(<method>)`, `refused` with
     /// app-server's error code (never its message), or what the session ended with.
-    func request(_ method: CodexMethod, writeId: UUID? = nil) async throws(AgentFailure) -> JSONValue {
-        switch await call(method, writeId: writeId) {
+    func request(_ method: CodexMethod, writeId: UUID? = nil, id: Int64? = nil) async throws(AgentFailure) -> JSONValue {
+        switch await call(method, writeId: writeId, id: id) {
         case .result(let value): return value
         case .error(let code, _): throw Self.refusal(code)
         case .failed(let failure): throw failure

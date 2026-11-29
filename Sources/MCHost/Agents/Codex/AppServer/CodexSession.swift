@@ -18,7 +18,7 @@ import MCProtocol
 ///   process that stopped reading its input ends the session instead of holding a caller.
 /// - **Bounded.** Events wait in an `AgentEventQueue`; while it is full no line is read.
 /// - **Restore.** Over a transport that attached to a process that was already running,
-///   `start()` sends nothing: it folds the journal (`CodexSession+Restore.swift`).
+///   `start()` does not shake hands: it folds the journal (`CodexSession+Restore.swift`).
 /// - **Under a broker** (`DurableTransport`) the process outlives the host: writes carry
 ///   ids, the session can let go of the process, and an end of the stream without `exited`
 ///   is not an exit (`CodexSession+Durable.swift`).
@@ -144,6 +144,8 @@ public actor CodexSession: AgentSession {
     var resent = CodexSentMessages()
     /// The reads of a start that a fold found answered, while `catalog` waits for the rest.
     var pendingReads: [String: JSONValue]?
+    /// What the requests an earlier host wrote mean once they are answered (`JournaledExtra`).
+    var journaledExtras: [Int64: JournaledExtra] = [:]
     /// `history-incomplete` was raised: it is raised once.
     private var toldIncomplete = false
     /// How many events were emitted so far.
@@ -339,6 +341,7 @@ public actor CodexSession: AgentSession {
     private func answered(_ id: JSONRPCID, _ reply: RPCCorrelator.Reply) {
         guard case .number(let number) = id else { return count("unexpected-response") }
         if let method = correlator.resolve(number, reply) {
+            resent.answered(number, reply)
             if Self.turnStartMethods.contains(method) { turnStartAnswered(reply) }
             if method == Self.queueAddMethod, case .result(let added) = reply { queueAnswered(added) }
             if Self.threadLoadMethods.contains(method), case .result(let opened) = reply { threadLoaded(opened) }

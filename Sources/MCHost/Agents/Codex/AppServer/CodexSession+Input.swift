@@ -127,13 +127,16 @@ extension CodexSession {
     /// The entry carries no policy, so it is refused while the mode's policy is not the one
     /// Codex last got: the turn it starts would run with the old one. A mode change after
     /// it was added takes it back (`takeBackQueue`).
-    func queue(_ parts: [CodexInput], for clientId: UUID) async throws(AgentFailure) {
+    ///
+    /// The line goes out under the message's own id, so a message that is queued again is
+    /// queued once. `id` is the JSON-RPC id of a line that is written again (`Resend.retry`).
+    func queue(_ parts: [CodexInput], for clientId: UUID, id: Int64? = nil) async throws(AgentFailure) {
         let key = clientId.uuidString.lowercased()
         guard appliedPolicy == currentPolicy else { throw .refused(Self.modeChangedMidTurn) }
         guard queued.count + queueing.count < Self.maxQueued else { throw .refused("too many messages queued") }
         queueing.insert(key)
         defer { queueing.remove(key) }
-        _ = try await request(.queueAdd(threadId: thread, clientId: key, input: parts))
+        _ = try await request(.queueAdd(threadId: thread, clientId: key, input: parts), writeId: clientId, id: id)
     }
 
     /// The answer to a `thread/queue/add`, noted when its line is read and not when the
@@ -152,8 +155,9 @@ extension CodexSession {
             queued[key] = QueuedEntry(id: id, client: client, turnsLeft: queued.count + 2)
         }
         publish([.inputState(clientId: client, .queued)])
-        // The mode changed while the add was on its way: the entry is taken back.
-        if appliedPolicy != currentPolicy { Task { await self.takeBackQueue() } }
+        // The mode changed while the add was on its way: the entry is taken back. A fold
+        // writes nothing: after it, `holdToPolicy` takes back what must not run.
+        if appliedPolicy != currentPolicy, !restoring.folding { Task { await self.takeBackQueue() } }
     }
 
     /// Takes back a message that waits in the thread's queue. A message Codex already took

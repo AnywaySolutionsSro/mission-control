@@ -542,12 +542,21 @@ so the session sets no deadline for it; any other transport has `requestTimeout`
 `failure()` set) fails it with `launchFailed("broker")`: nothing is written.
 
 - **No replay** (a fresh launch): the handshake above runs.
-- **A replay:** `fold` restores the session from it. Nothing is written. Then the refusals
-  that are still owed are written (`settle`), and the line pump starts after the last
-  record. The lists the journal says have changed (background terminals, MCP servers,
-  skills) are read again (`followWhatChanged`), as after a live handshake: those are the
-  only requests a restore sends by itself. A replay that holds an exit ends the session,
-  and nothing more is read.
+- **A replay:** `fold` restores the session from it. Nothing is written while it folds:
+  no handshake, no message and no answer. The line pump starts after the last record. A
+  replay that holds an exit ends the session, and nothing more is read.
+
+**What a restore may send**, after the fold and over a live process only:
+
+| Line | When |
+|---|---|
+| a refusal | for a request nobody was shown and the journal holds no answer to (`settle`) |
+| `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list` | the journal ends inside the handshake (`completeReads`) |
+| `thread/backgroundTerminals/list`, `mcpServerStatus/list`, `skills/list` | the journal says the list changed (`followWhatChanged`), as after a live handshake |
+| `thread/queue/delete` | a message waits in the queue under another policy than the spec's (`holdToPolicy`) |
+| `turn/interrupt` | a turn the session did not start runs under another policy than the spec's (`holdToPolicy`) |
+
+It never sends an allow, a message or a second handshake.
 
 **A start that fails** (`refuseStart`):
 
@@ -609,9 +618,10 @@ and in order:
   that answer is missing, they are emitted at the first gap or before the first request
   that is not part of a start, from the reads that were answered.
 - A journal that ends inside the handshake, over a live process: `start()` finishes the
-  reads before it returns (`completeReads`). A read an earlier host wrote is waited for,
-  one nobody wrote is sent, each is optional, and then `catalog` is emitted with the host's
-  time. For a journal alone, or one that holds an exit, `catalog` is emitted at the end of
+  reads before it returns (`completeReads`). Every read without a journaled answer is sent
+  now, also one an earlier host wrote: its answer may never come. Each has the request
+  deadline and is optional; after one that times out the rest are not sent. Then `catalog`
+  is emitted with the host's time. For a journal alone, or one that holds an exit, `catalog` is emitted at the end of
   the fold from what was answered.
 
 A replay without an accepted `initialize` reply, `account/read` reply and thread reply fails
@@ -639,18 +649,38 @@ forgotten). When its answer arrives live it is read, not counted as unexpected: 
 (`expireJournaled`) `requestTimeout` after the restore, on the injected clock, and at once
 when a line was too long to keep. Whoever waits for it then gets `timedOut(<method>)`.
 
-**A message that is sent again.** The fold keeps the last `turn/start` or `turn/steer` of
-each message, by the client's id, with its JSON-RPC id and its answer (`CodexSentMessages`,
-the most recent 256). `send` looks there first (`resend`):
+**A message that is sent again.** The session keeps the last `turn/start`, `turn/steer` or
+`thread/queue/add` of each message, by the client's id, with its JSON-RPC id, its write id
+and its answer (`CodexSentMessages`, the most recent 256). The fold fills it from the
+journal, and every live send adds to it. `send` looks there first (`resend`):
 
 | The journal says | `send` |
 |---|---|
 | nothing of this message | writes it, under the client's id |
-| accepted | returns `startedTurn` or `injected`, and writes nothing |
+| accepted | returns `startedTurn`, `injected` or `queued`, and writes nothing |
 | no answer yet | waits for that answer, then as the other rows |
 | a steer that found no turn, and no start after it | writes the start (or a steer, when a turn runs now) under `derivedId("start", …)`, as the live path does |
 | refused otherwise | throws `refused("rpc error <code>")`, and writes nothing |
-| expired, or lost with the session | throws `timedOut(<method>)` or `notRunning` |
+| no answer, and none is waited for any more (it expired, or a live write may have landed) | writes the same line again, under the JSON-RPC id and the write id it had (`Resend.retry`). A broker that has the first one drops this one, so nothing is doubled; the answer to that id is then waited for as ever |
+
+A wait that ends without an answer throws `timedOut(<method>)`, or `notRunning` when the
+session ended. A live write that reached nothing (a refusal of the broker's) is forgotten:
+the next send is a new line.
+
+**The policy across a restore.** `appliedPolicy`, what Codex last got as the policy to run
+with, is never taken from the launch spec in a fold. It is what the journaled thread load
+asked for, then what each accepted journaled `turn/start` carried (`loadPolicy`,
+`turnPolicy`). A line whose policy is not one Octopod sends leaves it unknown (nil), and so
+does a gap, unless the same turn runs after it. While it is unknown or differs from the
+spec's, the guards of [Turns under an old policy](#turns-under-an-old-policy) hold: a queue
+add and a review are refused, and a turn the session did not start is interrupted. The fold
+itself interrupts and takes back nothing; `holdToPolicy` does that once, after it.
+
+**The queue across a restore.** A journaled `thread/queue/add` with its answer is a message
+that waits in the queue again (`inputState(.queued)`, and Codex's id for the entry), so
+`cancelInput` and the take-back on a mode change work. A journaled `thread/queue/delete`
+that deleted drops it. A message Codex took from the queue starts the user's turn, as live.
+An add without its answer is finished by the answer when it comes live.
 
 While a journaled `turn/start` has no answer, a failed `turn/start` of another message does
 not clear "the next turn is the user's".

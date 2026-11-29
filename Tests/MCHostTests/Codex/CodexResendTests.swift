@@ -91,20 +91,31 @@ struct CodexResendTests {
         #expect(await codexEventually { await !late.journalWaiters.isEmpty })
         clock.set(R.hostTime.addingTimeInterval(31))
         #expect(await sending.value == .timedOut("turn/start"))
-        await #expect(throws: AgentFailure.timedOut("turn/start")) { _ = try await late.send(codexInput("go", id: R.message)) }
         #expect(transport.writes.isEmpty)
         #expect(await late.journaled.isEmpty)
         #expect(!(await late.awaitingOwnTurn))
+        // What became of the message is unknown now. Sent again, the same line goes out
+        // under the ids it had: a broker that has the first one drops this one.
+        let journaledId = try #require(R.replay(Self.midTurn).records[18].id)
+        #expect(try await late.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(transport.writes.map(\.id) == [journaledId])
+        #expect(transport.writes.first?.line["id"] == 9 && transport.writes.first?.line["method"] == "turn/start")
+        // Accepted this time: a third send writes nothing.
+        #expect(try await late.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(transport.writes.count == 1)
         await late.detach()
+        // A line that was too long to keep may have been the answer: unknown at once.
         let dropped = TransportReplay(records: R.head(Self.midTurn, 19), gaps: [], drops: [JournalDrop(seq: 20, bytes: 9_000_000)], exit: nil)
-        let (lost, _) = D.make(replay: dropped)
+        let (lost, again) = D.make(replay: dropped)
         try await lost.start()
-        await #expect(throws: AgentFailure.timedOut("turn/start")) { _ = try await lost.send(codexInput("go", id: R.message)) }
-        // So many requests after it that the start is no longer remembered: nothing to wait for.
+        #expect(try await lost.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(again.writes.map(\.id) == [journaledId] && again.writes.first?.line["id"] == 9)
+        // So many requests after it that the start is no longer waited for: unknown too.
         let many = (0..<CodexSession.maxJournaledRequests).map { R.record(Int64(20 + $0), .hostToAgent, ["id": .number(Double(100 + $0)), "method": "thread/read"]) }
-        let (crowded, _) = D.make(replay: TransportReplay(records: R.head(Self.midTurn, 19) + many, gaps: [], exit: nil))
+        let (crowded, third) = D.make(replay: TransportReplay(records: R.head(Self.midTurn, 19) + many, gaps: [], exit: nil))
         try await crowded.start()
-        await #expect(throws: AgentFailure.timedOut("journaled request")) { _ = try await crowded.send(codexInput("go", id: R.message)) }
+        #expect(try await crowded.send(codexInput("go", id: R.message)) == .startedTurn)
+        #expect(third.writes.first?.line["id"] == 9)
         await crowded.detach()
         // A message that waits when the session lets go is told that.
         let (gone, _) = D.make(replay: unanswered)
@@ -119,18 +130,36 @@ struct CodexResendTests {
     @Test func onlyTheMostRecentMessagesOfAnEarlierHostAreRemembered() {
         var sent = CodexSentMessages()
         let ids = (0...CodexSentMessages.limit).map { _ in UUID() }
-        for (index, id) in ids.enumerated() { sent.wrote(id, requestId: Int64(index), isStart: false) }
+        func line(_ request: Int64, _ kind: CodexSentMessage.Kind, _ id: UUID) -> CodexSentMessage {
+            CodexSentMessage(requestId: request, kind: kind, writeId: id, outcome: nil)
+        }
+        for (index, id) in ids.enumerated() { sent.wrote(id, line(Int64(index), .steer(turn: "turn-1"), id)) }
         #expect(sent.count == CodexSentMessages.limit && sent.message(ids[0]) == nil)
         // The last line written for a message stands, and only its answer counts.
-        sent.wrote(ids[1], requestId: 900, isStart: true)
+        sent.wrote(ids[1], line(900, .start, ids[1]))
         sent.answered(1, .result([:]))
         sent.answered(77, .result([:]))
-        #expect(sent.message(ids[1]) == CodexSentMessage(requestId: 900, isStart: true, outcome: nil))
+        #expect(sent.message(ids[1]) == line(900, .start, ids[1]))
         sent.answered(900, .error(code: -32_600, message: "no active turn"))
         #expect(sent.message(ids[1])?.outcome == .refused(code: -32_600, noTurn: true))
+        // A reply that is no answer leaves what became of the line unknown.
         sent.answered(2, .failed(.notRunning))
-        #expect(sent.message(ids[2])?.outcome == .failed(.notRunning))
+        #expect(sent.message(ids[2])?.outcome == nil)
         #expect(sent.count == CodexSentMessages.limit)
+        // A line that reached nothing is forgotten; one that is not known changes nothing.
+        sent.forget(2)
+        sent.forget(2)
+        #expect(sent.message(ids[2]) == nil && sent.count == CodexSentMessages.limit - 1)
+        #expect(CodexSession.receipt(of: .queue) == .queued && CodexSession.receipt(of: .steer(turn: "t")) == .injected)
+        // A request that carries a message is kept by the client's id; its write id is the
+        // client's unless another is given. One without a client id, or no message, is not kept.
+        let client = ids[3].uuidString.lowercased()
+        let steer = CodexMethod.turnSteer(threadId: "t", expectedTurnId: "turn-1", input: [], clientId: client)
+        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: nil)?.message == line(7, .steer(turn: "turn-1"), ids[3]))
+        #expect(CodexSession.sentMessage(steer, requestId: 7, writeId: ids[4])?.message.writeId == ids[4])
+        #expect(CodexSession.sentMessage(.queueAdd(threadId: "t", clientId: "not-a-uuid", input: []), requestId: 7, writeId: nil) == nil)
+        #expect(CodexSession.sentMessage(.turnSteer(threadId: "t", expectedTurnId: "u", input: [], clientId: nil), requestId: 7, writeId: nil) == nil)
+        #expect(CodexSession.sentMessage(.modelList, requestId: 7, writeId: nil) == nil)
     }
 
     // MARK: A turn with a wider policy

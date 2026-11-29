@@ -1195,8 +1195,10 @@ the engine does not start one yet.
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
 - **Restore:** over a transport that attached to a running process (`ReplayingTransport`),
-  `start()` folds the journal instead of shaking hands and writes nothing. The handshake,
-  the folder's trust, the running turn and the open requests come from the journal. A
+  `start()` folds the journal instead of shaking hands. The handshake, the folder's
+  trust, the policy that runs, the running turn, the queue and the open requests come from
+  the journal. After the fold it may send refusals that are owed, reads of lists, and what
+  holds the process to the spec's policy; never a message or an allow. A
   dropped line or lost lines emit `notice(.warning("history-incomplete"))`. A restore
   that fails lets go of the process; only an API key or a sandbox Octopod never asks for
   stops it.

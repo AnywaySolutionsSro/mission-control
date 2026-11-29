@@ -496,58 +496,63 @@ struct CodexRestoreEdgeTests {
         #expect(limits.first?.observedAt == R.time(19))
     }
 
-    @Test func theCatalogIsSaidAtTheEndWhenTheJournalEndsInTheHandshake() async throws {
-        // The journal ends after the thread's reply and `thread/started`: no read was answered.
+    @Test func theReadsOfAJournalThatEndsInTheHandshakeAreSentAgain() async throws {
+        // Record 11 is the first read, written and not answered. It is not waited for: the
+        // four reads are sent now, each with the session's request deadline.
         let log = CodexLog()
-        // Record 11 is the first read, written and not answered.
         let (session, transport) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil), log: log)
-        transport.live.onWrite { line in
-            // The three reads nobody wrote are sent now; `model/list` is answered in full.
-            guard line["method"] == "model/list", let id = line["id"] else { return nil }
-            transport.live.feed(["id": id, "result": ["data": [["id": "gpt-6.2-astra", "displayName": "Astra"]]]])
-            return nil
-        }
-        let read = CodexEvents(session.events)
-        let starting = Task { try await session.start() }
-        // The start waits for the read the earlier host wrote: no catalog yet.
-        #expect(await codexEventually { await session.pendingReads != nil })
-        #expect(!read.all.contains { if case .catalog = $0 { true } else { false } })
-        transport.live.feed(["id": 5, "result": ["rateLimits": ["primary": ["usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1_800_003_600]]]])
-        try await starting.value
-        #expect(transport.written.map { $0["method"] } == ["model/list", "collaborationMode/list", "skills/list"])
+        try await session.start()
+        #expect(transport.written.map { $0["method"] } == ["account/rateLimits/read", "model/list", "collaborationMode/list", "skills/list"])
+        #expect(transport.written.first?["id"] == 12)
+        // The earlier host's read is answered late: it is not unexpected, and says nothing.
+        transport.live.feed(["id": 5, "result": ["rateLimits": [:]]])
+        #expect(await codexEventually { await session.journaled.isEmpty })
         _ = await session.stop()
-        await read.waitForEnd()
-        let events = read.all
-        // The journaled read's answer was expected. (The one counted is the hand transport's
-        // own second answer to `model/list`.)
-        #expect(log.lines.last?.contains("unexpected-response=1") == true)
+        let events = await R.allEvents(session)
+        #expect(log.lines.last?.contains("unexpected-response") == false)
         let catalogs = events.compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
-        #expect(catalogs.map(\.models.count) == [1] && catalogs.first?.modes == [.rules, .acceptEdits, .bypass])
-        // The limits are the journaled read's answer, read at the host's time.
-        let limits = events.compactMap { if case .limits(let limits) = $0 { limits } else { nil } }
-        #expect(limits.first?.observedAt == R.hostTime)
+        #expect(catalogs.count == 1 && catalogs.first?.modes == [.rules, .acceptEdits, .bypass])
+        #expect(log.lines.contains("codex session s1: ready: trusted folder"))
     }
 
     @Test func aReadThatNeverAnswersDoesNotHoldTheCatalogForever() async throws {
         let clock = CodexSetClock(R.hostTime)
         let transport = CodexReplayedTransport(TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
+        transport.live.silence()
         let session = CodexSession(
             spec: H.spec(), transport: transport, clock: { clock.read() }, requestTimeout: .seconds(30), stopWait: .milliseconds(20), log: { _ in })
         let starting = Task { try await session.start() }
-        #expect(await codexEventually { await session.pendingReads != nil })
-        // The earlier host's read gets the request timeout from the restore on.
+        #expect(await codexEventually { transport.written.count == 1 })
+        // The read times out as any request does, and the others are not sent after it.
         clock.set(R.hostTime.addingTimeInterval(31))
         try await starting.value
-        #expect(await session.journaled.isEmpty)
+        #expect(transport.written.count == 1)
+        #expect(await codexEventually { await session.journaled.isEmpty })
         _ = await session.stop()
         let catalogs = await R.allEvents(session).filter { if case .catalog = $0 { true } else { false } }
         #expect(catalogs.count == 1)
     }
 
+    @Test func aRefusedLateReadLeavesItsPartEmpty() async throws {
+        let (session, transport) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
+        transport.live.silence()
+        transport.live.onWrite { line in
+            guard let id = line["id"], line["method"] != nil else { return nil }
+            transport.live.feed(["id": id, "error": ["code": -32_000, "message": "no"]])
+            return nil
+        }
+        try await session.start()
+        #expect(transport.written.count == 4)
+        _ = await session.stop()
+        let catalogs = await R.allEvents(session).compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
+        #expect(catalogs.count == 1 && catalogs.first?.models.isEmpty == true)
+    }
+
     @Test func aSessionThatIsStoppedWhileItsReadsAreFinishedSaysNoCatalog() async throws {
-        let (session, _) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
+        let (session, transport) = R.make(replay: TransportReplay(records: R.head(Self.midTurn, 11), gaps: [], exit: nil))
+        transport.live.silence()
         let starting = Task { try await session.start() }
-        #expect(await codexEventually { await !session.journalWaiters.isEmpty })
+        #expect(await codexEventually { transport.written.count == 1 })
         _ = await session.stop()
         // The start has nothing left to fail with: the session ended under it.
         try await starting.value
@@ -558,11 +563,8 @@ struct CodexRestoreEdgeTests {
     @Test func theReadsOfAnUntrustedStartAreFinishedLiveToo() async throws {
         // The untrusted journal up to its first read, record 12.
         let log = CodexLog()
-        let (session, transport) = R.make(replay: TransportReplay(records: R.head("codex/journal-idle", 12), gaps: [], exit: nil), folderTrusted: false, log: log)
-        let starting = Task { try await session.start() }
-        #expect(await codexEventually { await !session.journalWaiters.isEmpty })
-        transport.live.feed(["id": 4, "result": [:]])
-        try await starting.value
+        let (session, _) = R.make(replay: TransportReplay(records: R.head("codex/journal-idle", 12), gaps: [], exit: nil), folderTrusted: false, log: log)
+        try await session.start()
         #expect(log.lines.contains("codex session s1: ready: untrusted folder"))
         _ = await session.stop()
         let catalogs = await R.allEvents(session).compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
