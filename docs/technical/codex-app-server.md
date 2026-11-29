@@ -29,7 +29,6 @@ one JSON-RPC 2.0 message without the `jsonrpc` member. The code is in
 | `CodexSession+Turns.swift` | messages, steers, interrupts, settings, and the request plumbing with its deadlines |
 | `CodexSession+Requests.swift` | the answers to app-server's requests |
 | `RPCCorrelator.swift` | Octopod's open requests by id, each with a deadline |
-| `CodexEventQueue.swift` | the bounded queue between the session and the consumer of its events |
 | `CodexTrust.swift` | `CodexTrust`: whether Codex trusts a folder, read from `config/read` or the config's text |
 
 ## Decoding
@@ -242,6 +241,9 @@ its JSON-RPC id: the number, or `s:` and the string.
     verified, so the request is always escalated: no rule and no bypass session allows it.
   - An elicitation's message is passed on as sent, so `ApprovalBroker` can check with
     `FormSchema.carries` that the form says all of it.
+  - A form or page is readable only when the MCP server's name needed no cleaning, is at
+    most 64 characters and is not empty. The name is the first line of the decision's detail
+    (`From: <server>`), so a look-alike name never matches another server's record.
 - **Always escalated:** a command with `additionalPermissions`, a `networkApprovalContext` or a
   kind other than `command`; a patch with `grantRoot`; every permissions request; every MCP
   tool approval.
@@ -459,7 +461,7 @@ request open.
   passed on.
 - A write that fails throws `notRunning`, or `refused("line too long")` for a line the
   transport cannot carry.
-- Before each line the session waits for room in `CodexEventQueue` (4 096 events). A
+- Before each line the session waits for room in `AgentEventQueue` (4 096 events). A
   consumer that does not read therefore stops the reading, and the transport's own bounds
   push back on the process.
 - `stop()` interrupts a running turn, waits at most 5 s for it to end, then stops the
@@ -482,8 +484,8 @@ request open.
 schema and the research note, not recorded from a live run.
 
 The session driver's suites are `CodexSessionStartTests`, `CodexSessionTurnTests`,
-`CodexSessionApprovalTests` and `CodexSessionLifecycleTests`, with `CodexTrustTests`,
-`RPCCorrelatorTests` and `CodexEventQueueTests`. `CodexSessionHarness.swift` holds what they
+`CodexSessionApprovalTests` and `CodexSessionLifecycleTests`, with `CodexTrustTests` and
+`RPCCorrelatorTests`. `CodexSessionHarness.swift` holds what they
 share: a clock moved by hand, a transport that can refuse a write, and a transport driven
 by hand. They replay the `.agentscript` fixtures of the same folder through
 `ScriptedTransport`. A whole start is `handshake` (untrusted) or `handshake-trusted`,

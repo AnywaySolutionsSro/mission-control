@@ -15,9 +15,12 @@ import Testing
         #expect(RawIO.readLine(peer) == "hello")
 
         let lines = channel.lines()
+        #expect(channel.bytesReceived == 0)
         RawIO.send(peer, "a\nb\npartial")
         shutdown(peer, SHUT_WR)
         #expect(try await lines.strings() == ["a", "b"])
+        // The unfinished line's bytes were counted too.
+        #expect(channel.bytesReceived == 11)
         await channel.close()
     }
 

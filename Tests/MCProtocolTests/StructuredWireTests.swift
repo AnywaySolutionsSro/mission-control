@@ -96,6 +96,20 @@ struct StructuredWireTests {
         #expect(asked.plan == "# Plan"); #expect(asked.form == form); #expect(asked.offersSessionScope)
     }
 
+    @Test func aDecisionCarriesItsNotesAndAnOlderHostsHasNone() throws {
+        let record = DecisionRecord(
+            id: Self.uuid, sessionId: "s", requestId: "r", toolName: "Bash", headline: "Bash: make", detail: "make",
+            status: .pending, decidedBy: nil, reason: nil, createdAt: Self.date, decidedAt: nil,
+            notes: ["in background", "timeout 600 s"])
+        #expect(try roundTrip(record) == record)
+        #expect(try json(record).contains(#""notes":["in background","timeout 600 s"]"#))
+        #expect(record.with(question: nil).notes == ["in background", "timeout 600 s"])
+        let old = try decodeLine(DecisionRecord.self, try json(Fixtures.decision).replacingOccurrences(of: #","notes":[]"#, with: ""))
+        #expect(old.notes.isEmpty && old == Fixtures.decision)
+        let odd = try json(Fixtures.decision).replacingOccurrences(of: #""notes":[]"#, with: #""notes":"in background""#)
+        #expect(try decodeLine(DecisionRecord.self, odd).notes.isEmpty)
+    }
+
     @Test func aDecisionFromAnOlderHostHasNoPlanFormOrScopeOffer() throws {
         let old = try decodeLine(DecisionRecord.self, try json(Fixtures.decision)
             .replacingOccurrences(of: #","offersSessionScope":false"#, with: ""))
@@ -191,7 +205,7 @@ struct StructuredWireTests {
         #expect(ProtocolVersion.current == 3)
         #expect(HostFeature.structuredSessions.rawValue == "structuredSessions")
         // Announced only once the engine drives sessions through the structured drivers.
-        #expect(HostFeature.current == [.ping])
+        #expect(HostFeature.current == [.ping, .linkAck])
     }
 
     // MARK: Catalog

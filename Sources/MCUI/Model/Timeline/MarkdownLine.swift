@@ -92,6 +92,8 @@ enum MarkdownLine {
         let mark: Character
         let length: Int
         let language: String?
+        /// The info string after the opening run, trimmed, exactly as parsed.
+        let info: String
 
         /// True when `line` is this fence's closing line.
         func closes(_ line: Substring) -> Bool {
@@ -108,7 +110,7 @@ enum MarkdownLine {
         let length = rest.prefix { $0 == mark }.count
         let info = trimmed(rest.dropFirst(length))
         guard length >= 3, mark == "~" || !info.contains("`") else { return nil }
-        return Fence(indent: indent, mark: mark, length: length, language: language(info))
+        return Fence(indent: indent, mark: mark, length: length, language: language(info), info: info)
     }
 
     /// The info string's first word when it looks like a language name, else nil.

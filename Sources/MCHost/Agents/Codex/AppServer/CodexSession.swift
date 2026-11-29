@@ -14,7 +14,7 @@ import MCProtocol
 ///   itself, except to refuse one that cannot be shown.
 /// - **Requests** of Octopod's each have a deadline on the injected clock. A timeout fails
 ///   that call and never ends the session.
-/// - **Bounded.** Events wait in a `CodexEventQueue`; while it is full no line is read.
+/// - **Bounded.** Events wait in an `AgentEventQueue`; while it is full no line is read.
 ///
 /// Every line of the process is untrusted. Logs name counts and codes, never its text.
 public actor CodexSession: AgentSession {
@@ -48,7 +48,7 @@ public actor CodexSession: AgentSession {
     let requestTimeout: Duration
     let hooksEnabled: Bool
     let log: @Sendable (String) -> Void
-    nonisolated let queue: CodexEventQueue
+    nonisolated let queue: AgentEventQueue
     /// How often the deadlines are checked against the clock.
     let tick: Duration
     /// The folder as Codex is told it: the thread's `cwd`, and where trust is looked up.
@@ -104,7 +104,7 @@ public actor CodexSession: AgentSession {
         model = spec.model
         effort = spec.effort
         mapper = CodexEventMapper(sessionId: spec.sessionId)
-        let queue = CodexEventQueue(limit: Self.maxQueuedEvents)
+        let queue = AgentEventQueue(limit: Self.maxQueuedEvents)
         self.queue = queue
         // A consumer that cancels takes the process with it.
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: {

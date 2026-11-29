@@ -168,9 +168,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// nil means Open only. Only a Bash command qualifies, and only when it reads exactly as
     /// it will run: no hidden characters, short enough never to be cut, and unchanged by
     /// sanitizing. Other tools (MCP, Write, Edit, …) carry input the notification cannot
-    /// show, so they are always reviewed in the window.
+    /// show, so they are always reviewed in the window. So is a command with notes (in the
+    /// background, a timeout, the sandbox off): the notification does not show them.
     static func approvableCommand(_ record: DecisionRecord) -> String? {
-        guard record.toolName == "Bash", !record.detailTruncated else { return nil }
+        guard record.toolName == "Bash", !record.detailTruncated, record.notes.isEmpty else { return nil }
         let revealed = CardText.reveal(record.detail, maxLength: AppModel.Limits.inlineDetail)
         let line = CardText.plain(record.detail, maxLength: AppModel.Limits.inlineDetail)
         guard !record.detail.isEmpty, !revealed.hadHiddenCharacters, !revealed.truncated,
