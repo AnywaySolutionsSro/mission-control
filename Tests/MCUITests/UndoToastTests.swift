@@ -108,10 +108,12 @@ struct UndoToastTests {
 
     // MARK: ⌘Z
 
-    static func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+    static func key(
+        _ characters: String, _ flags: NSEvent.ModifierFlags = .command, keyCode: UInt16 = UndoKeyMonitor.zKeyCode
+    ) throws -> NSEvent {
         try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
-            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 6))
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
     }
 
     @Test func commandZUndoesWhileAnUndoToastShows() throws {
@@ -134,22 +136,50 @@ struct UndoToastTests {
         #expect(model.toast == nil)
     }
 
-    @Test func theMonitorIsInstalledAndRemoved() throws {
-        let model = makeModel()
-        var installed: ((NSEvent) -> NSEvent?)?
-        let token = UndoKeyMonitor.install(for: model) { mask, handler in
-            #expect(mask == .keyDown)
-            installed = handler
-            return "token"
-        }
-        var undone = false
-        model.showUndoToast("held", commit: {}, undo: { undone = true })
-        #expect(try installed?(Self.key("z")) == nil)
-        #expect(undone)
+    @Test func theShellInstallsTheMonitorOnceAndRemovesItOnQuit() throws {
+        let rig = try ShellRig()
+        var environment = rig.environment()
+        var installs = 0
+        var handler: ((NSEvent) -> NSEvent?)?
         var removed: [String] = []
-        UndoKeyMonitor.remove(token) { removed.append($0 as? String ?? "") }
-        UndoKeyMonitor.remove(nil) { _ in removed.append("nil") }
+        environment.installUndoKey = { model in
+            installs += 1
+            return UndoKeyMonitor.install(for: model) { mask, installed in
+                #expect(mask == .keyDown)
+                handler = installed
+                return "token"
+            }
+        }
+        environment.removeUndoKey = { removed.append($0 as? String ?? "?") }
+        let shell = AppShell(environment: environment)
+        #expect(installs == 1)
+        #expect(shell.undoKeyMonitor as? String == "token")
+        // The installed handler drives the shell's model.
+        var undone = false
+        shell.model.showUndoToast("held", commit: {}, undo: { undone = true })
+        #expect(try handler?(Self.key("z")) == nil)
+        #expect(undone)
+        shell.prepareForTermination()
         #expect(removed == ["token"])
+        #expect(shell.undoKeyMonitor == nil)
+        shell.prepareForTermination() // removed once only
+        #expect(removed == ["token"])
+        // The test environment installs nothing by default.
+        #expect(rig.environment().installUndoKey(shell.model) == nil)
+        rig.environment().removeUndoKey("unused")
+    }
+
+    @Test func theZKeyPositionCountsOnAnyLayout() throws {
+        let model = makeModel()
+        model.showUndoToast("held", commit: {}, undo: {})
+        // A Cyrillic layout (or Caps Lock) types something else on the Z key.
+        let cyrillic = try Self.key("я")
+        #expect(UndoKeyMonitor.input(of: cyrillic) == KeyInput(key: "z", modifiers: .command))
+        // Another position typing "z" (Dvorak) counts by its character.
+        let dvorak = try Self.key("z", keyCode: 44)
+        #expect(UndoKeyMonitor.input(of: dvorak) == KeyInput(key: "z", modifiers: .command))
+        #expect(UndoKeyMonitor.handle(cyrillic, model: model) == nil)
+        #expect(model.toast == nil)
     }
 
     @Test func commandZStaysWithTextFieldsAndTheNewSessionPanel() {
@@ -199,6 +229,9 @@ struct UndoToastTests {
         #expect(!AppModel.responderTakesText(nil))
         #expect(!AppModel.responderTakesText(NSView()))
         #expect(AppModel.responderTakesText(NSTextView()))
+        // An input method composing in a view that is not text (the live terminal).
+        #expect(AppModel.responderTakesText(ComposingView(marked: true)))
+        #expect(!AppModel.responderTakesText(ComposingView(marked: false)))
         let web = WKWebView()
         let inside = NSView()
         web.addSubview(inside)
@@ -357,4 +390,27 @@ struct UndoToastTests {
         #expect(capped.count == 2 * AppModel.decidedLimit)
         #expect(capped.filter { $0.decidedBy == .user }.count == AppModel.decidedLimit)
     }
+}
+
+/// A text input client that is not an `NSText`, like the live terminal.
+final class ComposingView: NSView, @MainActor NSTextInputClient {
+    let marked: Bool
+
+    init(marked: Bool) {
+        self.marked = marked
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func hasMarkedText() -> Bool { marked }
+    func insertText(_ string: Any, replacementRange: NSRange) {}
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {}
+    func unmarkText() {}
+    func selectedRange() -> NSRange { NSRange(location: 0, length: 0) }
+    func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect { .zero }
+    func characterIndex(for point: NSPoint) -> Int { 0 }
 }

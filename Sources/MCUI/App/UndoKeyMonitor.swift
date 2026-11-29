@@ -18,17 +18,23 @@ enum UndoKeyMonitor {
         }
     }
 
-    static func remove(_ token: Any?, remove: (Any) -> Void = NSEvent.removeMonitor) {
-        if let token { remove(token) }
-    }
-
     /// Runs the toast's Undo and swallows the key when it is the toast's ⌘Z now; otherwise
     /// returns the key untouched.
     nonisolated static func handle(_ event: NSEvent, model: AppModel?) -> NSEvent? {
-        guard let input = KeyInput(event: event) else { return event }
+        guard let input = input(of: event) else { return event }
         // Local monitors run on the main thread.
         let taken = MainActor.assumeIsolated { take(input, model: model) }
         return taken ? nil : event
+    }
+
+    /// The Z key position (`kVK_ANSI_Z`).
+    nonisolated static let zKeyCode: UInt16 = 6
+
+    /// The key as the model reads it. The Z key position counts as "z" whatever it types,
+    /// so ⌘Z works on non-Latin layouts and with Caps Lock.
+    nonisolated static func input(of event: NSEvent) -> KeyInput? {
+        guard let input = KeyInput(event: event) else { return nil }
+        return event.keyCode == zKeyCode ? KeyInput(key: "z", modifiers: input.modifiers) : input
     }
 
     private static func take(_ input: KeyInput, model: AppModel?) -> Bool {

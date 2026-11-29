@@ -49,10 +49,13 @@ extension AppModel {
         responderTakesText(NSApplication.shared.keyWindow?.firstResponder)
     }
 
-    /// A field's editor or a text view, or anything inside a web view (the Artifacts HTML
+    /// A field's editor or a text view, a text input client composing marked text (an input
+    /// method in the live terminal), or anything inside a web view (the Artifacts HTML
     /// preview), where ⌘Z belongs to the page.
     static func responderTakesText(_ responder: NSResponder?) -> Bool {
         if responder is NSText { return true }
+        // An input method composing (marked text), e.g. in the live terminal.
+        if let client = responder as? NSTextInputClient, client.hasMarkedText() { return true }
         var view = responder as? NSView
         while let current = view {
             if current is WKWebView { return true }
