@@ -12,6 +12,8 @@ enum MacOSUpdateCheck {
     static let arguments = ["--list"]
     /// `softwareupdate` asks Apple's servers, which can be slow.
     static let timeout: TimeInterval = 180
+    /// How often the service runs the check.
+    static let interval: TimeInterval = 86_400
     /// The most updates one run reports.
     static let maxUpdates = 20
 
@@ -38,21 +40,33 @@ enum MacOSUpdateCheck {
     /// `"No new software available."` and any line that is neither a label nor its title
     /// yield nothing.
     static func parse(_ output: String) -> [SuggestionFact] {
+        parseCounting(output).facts
+    }
+
+    /// `parse`, with the number of listed updates that were dropped (a label, title or
+    /// version outside its pattern, a repeated label, a label with no title), for the log.
+    /// Reading stops once `maxUpdates` are kept: what follows is neither kept nor counted.
+    static func parseCounting(_ output: String) -> (facts: [SuggestionFact], dropped: Int) {
         var updates: [Update] = []
+        var labels: Set<String> = []
+        var listed = 0
         var pendingLabel: String?
         for raw in output.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix(labelPrefix) {
+                guard updates.count < maxUpdates else { break }
+                listed += 1
                 pendingLabel = clean(line.dropFirst(labelPrefix.count), as: namePattern)
             } else if line.hasPrefix(titlePrefix), let label = pendingLabel {
                 pendingLabel = nil
-                guard !updates.contains(where: { $0.label == label }),
+                guard !labels.contains(label),
                       let update = update(label: label, line: line.dropFirst(titlePrefix.count))
                 else { continue }
+                labels.insert(label)
                 updates.append(update)
             }
         }
-        return updates.prefix(maxUpdates).map(fact)
+        return (updates.map(fact), listed - updates.count)
     }
 
     /// The update a `Title:` line describes, e.g. `macOS Sequoia 15.7.2, Version: 15.7.2,

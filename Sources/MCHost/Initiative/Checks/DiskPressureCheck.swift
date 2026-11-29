@@ -11,9 +11,9 @@ enum DiskPressureCheck {
     static let subject = "home"
 
     /// The suggestion for `free` bytes of `total` (nil when the system does not say), or nil
-    /// when `free` is at or over `threshold` or the threshold is not positive. Every number
-    /// in it is in whole decimal gigabytes, so the facts, and with them a dismissal, change
-    /// only when a whole gigabyte comes or goes.
+    /// when `free` is at or over `threshold` or the threshold is not positive. Its numbers are
+    /// whole decimal gigabytes; its facts are the urgency band alone (`"soon"`, `"urgent"`),
+    /// so a dismissal returns only when things get materially worse.
     static func fact(free: Int64, total: Int64?, threshold: Int64) -> SuggestionFact? {
         guard threshold > 0, free < threshold else { return nil }
         let urgency: Suggestion.Urgency = free < threshold / 2 ? .urgent : .soon
@@ -23,7 +23,7 @@ enum DiskPressureCheck {
             kind: .diskPressure, subject: subject, projectPath: nil, title: "Only \(freeText) free on the Studio",
             detail: "\(freeText)\(of) free, under the \(gigabytes(threshold)) that sessions and builds need. "
                 + "Review clean-up to free space.",
-            urgency: urgency, facts: freeText, action: .reviewCleanup)
+            urgency: urgency, facts: urgency.rawValue, action: .reviewCleanup)
     }
 
     /// `"9 GB"`: whole decimal gigabytes, rounded down; a negative count reads as 0.

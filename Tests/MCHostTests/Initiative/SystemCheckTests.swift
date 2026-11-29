@@ -28,6 +28,7 @@ private extension Int {
         #expect(MacOSUpdateCheck.executable == "/usr/sbin/softwareupdate")
         #expect(MacOSUpdateCheck.arguments == ["--list"])
         #expect(MacOSUpdateCheck.timeout == 180)
+        #expect(MacOSUpdateCheck.interval == 86_400)
         #expect(!MacOSUpdateCheck.arguments.contains { ["--install", "-i", "--download", "-d", "sudo"].contains($0) })
     }
 
@@ -87,6 +88,8 @@ private extension Int {
             "* Label: Dangling",                                               // a label with no title
         ].joined(separator: "\n")
         let facts = MacOSUpdateCheck.parse(output)
+        #expect(MacOSUpdateCheck.parseCounting(output).dropped == 9)
+        #expect(MacOSUpdateCheck.parseCounting(output).facts == facts)
         #expect(facts.map(\.subject) == ["Spaced Label"])
         #expect(facts.first?.title == "Spaced Title 2.0 is available")
         #expect(facts.first?.facts == "2.0")
@@ -96,6 +99,10 @@ private extension Int {
         let output = (0..<30).map { Self.entry(label: "U\($0)", title: "Update \($0)", version: "1") }.joined()
         #expect(MacOSUpdateCheck.parse(output).count == MacOSUpdateCheck.maxUpdates)
         #expect(MacOSUpdateCheck.maxUpdates == 20)
+        // Reading stops at the cap: what follows is neither kept nor counted as dropped.
+        let hostile = output + String(repeating: "* Label: x\n", count: 1000)
+        #expect(MacOSUpdateCheck.parseCounting(hostile).dropped == 0)
+        #expect(MacOSUpdateCheck.parseCounting(hostile).facts.count == 20)
     }
 
     // MARK: Disk pressure
@@ -113,19 +120,22 @@ private extension Int {
         #expect(disk(free: 9.gb) == SuggestionFact(
             kind: .diskPressure, subject: "home", projectPath: nil, title: "Only 9 GB free on the Studio",
             detail: "9 GB of 1000 GB free, under the 10 GB that sessions and builds need. Review clean-up to free space.",
-            urgency: .soon, facts: "9 GB", action: .reviewCleanup))
+            urgency: .soon, facts: "soon", action: .reviewCleanup))
     }
 
-    @Test func diskFactsChangeOnlyByWholeGigabytes() {
+    /// So a dismissal returns only when things get materially worse, not with every byte.
+    @Test func diskFactsChangeOnlyWithTheUrgencyBand() {
         #expect(disk(free: 9.gb + 1) == disk(free: 9.gb + 999_999_999))
-        #expect(disk(free: 9.gb)?.facts != disk(free: 9.gb - 1)?.facts)
-        #expect(disk(free: 9.gb - 1)?.facts == "8 GB")
+        #expect(disk(free: 9.gb)?.facts == disk(free: 5.gb)?.facts)
+        #expect(disk(free: 9.gb - 1)?.title == "Only 8 GB free on the Studio")
+        #expect(disk(free: 4.gb)?.facts == "urgent")
     }
 
     @Test func anUnknownTotalANegativeFreeAndNoThresholdAreHandled() {
         #expect(disk(free: 3.gb, total: nil)?.detail
             == "3 GB free, under the 10 GB that sessions and builds need. Review clean-up to free space.")
-        #expect(disk(free: -5)?.facts == "0 GB")
+        #expect(disk(free: -5)?.title == "Only 0 GB free on the Studio")
+        #expect(disk(free: -5)?.facts == "urgent")
         #expect(disk(free: -5)?.urgency == .urgent)
         #expect(disk(free: 0, threshold: 0) == nil)
         #expect(disk(free: 0, threshold: -1) == nil)
@@ -139,14 +149,23 @@ private extension Int {
         #expect(CleanupReviewCheck.fact(needsReviewBytes: 2_000_000_000)?.title == "2 GB of leftovers are worth a look")
         #expect(CleanupReviewCheck.fact(needsReviewBytes: 2_000_000_000) == SuggestionFact(
             kind: .cleanupReview, subject: "leftovers", projectPath: nil, title: "2 GB of leftovers are worth a look",
-            detail: "Housekeeping found leftovers it does not remove by itself. Look through them in Housekeeping.",
-            urgency: .info, facts: "2 GB", action: .reviewCleanup))
+            detail: "Housekeeping found 2.0 GB of leftovers it does not remove by itself. Look through them in Housekeeping.",
+            urgency: .info, facts: "1-5 GB", action: .reviewCleanup))
     }
 
     @Test func cleanupSizesAreWholeUnitsAndSmallAmountsAreNotWorthALook() {
-        #expect(CleanupReviewCheck.fact(needsReviewBytes: 2_900_000_000)?.facts == "2 GB")
+        #expect(CleanupReviewCheck.fact(needsReviewBytes: 2_900_000_000)?.title == "2 GB of leftovers are worth a look")
         #expect(CleanupReviewCheck.fact(needsReviewBytes: 320_500_000)?.title == "320 MB of leftovers are worth a look")
         #expect(CleanupReviewCheck.fact(needsReviewBytes: CleanupReviewCheck.minimumBytes) != nil)
         #expect(CleanupReviewCheck.fact(needsReviewBytes: CleanupReviewCheck.minimumBytes - 1) == nil)
+    }
+
+    @Test func cleanupFactsAreCoarseTiersSoADismissalHoldsUntilTheTierChanges() {
+        let tiers: [(Int64, String)] = [
+            (100_000_000, "<1 GB"), (999_999_999, "<1 GB"), (1_000_000_000, "1-5 GB"), (4_999_999_999, "1-5 GB"),
+            (5_000_000_000, "5-20 GB"), (19_999_999_999, "5-20 GB"), (20_000_000_000, "20+ GB"), (900_000_000_000, "20+ GB"),
+        ]
+        for (bytes, tier) in tiers { #expect(CleanupReviewCheck.fact(needsReviewBytes: bytes)?.facts == tier) }
+        #expect(CleanupReviewCheck.fact(needsReviewBytes: 320_600_000)?.detail.contains("321 MB") == true)
     }
 }
