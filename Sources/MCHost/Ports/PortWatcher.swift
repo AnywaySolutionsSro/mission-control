@@ -36,6 +36,7 @@ public actor PortWatcher {
     /// The ids of every session the host knows, for authorizing forwards.
     private let sessions: @Sendable () async -> [String]
     private let signIns: SignInScan?
+    private let logins: @Sendable () async -> [LoginCallback]
     private let interval: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
     private let log: @Sendable (String) -> Void
@@ -58,6 +59,7 @@ public actor PortWatcher {
         resolve: @escaping @Sendable (String) async -> String?,
         sessions: @escaping @Sendable () async -> [String] = { [] },
         signIns: SignInScan? = nil,
+        logins: @escaping @Sendable () async -> [LoginCallback] = { [] },
         interval: Duration = PortWatcher.defaultInterval,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         log: @escaping @Sendable (String) -> Void = { _ in }
@@ -66,6 +68,7 @@ public actor PortWatcher {
         self.resolve = resolve
         self.sessions = sessions
         self.signIns = signIns
+        self.logins = logins
         self.interval = interval
         self.sleep = sleep
         self.log = log
@@ -175,15 +178,17 @@ public actor PortWatcher {
     // MARK: - Forwards (P2)
 
     /// Where a live session listens on `port`, by a scan of every session at most
-    /// `authorizationMaxAge` old; nil for a privileged or invalid port, a port no session
-    /// listens on, or when `maxForwards` are open. An answer takes a lease for `client`.
+    /// `authorizationMaxAge` old, or else where an agent sign-in under way listens on exactly
+    /// its own callback port (`loginListener`); nil for a privileged or invalid port, a port
+    /// neither listens on, or when `maxForwards` are open. An answer takes a lease for `client`.
     public func authorize(port: Int, client: UUID) async -> ListenAddress? {
         guard SessionPort.isValid(port: port) else { return nil }
         guard leases.values.reduce(0, +) < Self.maxForwards else {
             log("host: refused a forward of port \(port): \(Self.maxForwards) forwards are open")
             return nil
         }
-        let listening = await currentPorts().first { $0.port == port }
+        var listening = await currentPorts().first { $0.port == port }
+        if listening == nil { listening = await loginListener(port) }
         // Checked again: other forwards may have been authorized while this one waited.
         guard let listening, leases.values.reduce(0, +) < Self.maxForwards else {
             log("host: refused a forward of port \(port)")
@@ -191,6 +196,16 @@ public actor PortWatcher {
         }
         leases[client, default: 0] += 1
         return listening.address
+    }
+
+    /// The listener on `port` of a sign-in under way whose callback port it is: a fresh scan
+    /// of that sign-in's own processes, so another program on the port never counts.
+    private func loginListener(_ port: Int) async -> SessionPort? {
+        for login in await logins() where login.port == port {
+            let found = (try? await scanner.scan(sessionId: login.owner, tmuxName: login.owner)) ?? []
+            if let match = found.first(where: { $0.port == port }) { return match }
+        }
+        return nil
     }
 
     private func currentPorts() async -> [SessionPort] {
@@ -223,4 +238,17 @@ public actor PortWatcher {
 
     var watchedSessions: Set<String> { Set(watchers.keys) }
     var isRunning: Bool { loop != nil }
+}
+
+/// An agent sign-in under way that waits on a loopback callback (Codex's ChatGPT sign-in):
+/// `owner` names its processes to the scanner, and `port` is the callback port in the
+/// sign-in page the host itself received. Only that port is ever authorized for it.
+public struct LoginCallback: Sendable, Equatable {
+    public let owner: String
+    public let port: Int
+
+    public init(owner: String, port: Int) {
+        self.owner = owner
+        self.port = port
+    }
 }

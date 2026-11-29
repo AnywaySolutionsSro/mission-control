@@ -44,11 +44,11 @@ import Testing
         #expect(await h.engine.handle(.setSessionModel(sessionId: session.id, model: "opus", effort: nil)) == refusal)
         // A trust answer is a typed key.
         #expect(await h.engine.handle(.answerTrustPrompt(sessionId: session.id, trust: true)) == refusal)
-        // The sign-in scan reads every session's screen; the sign-in links read one.
+        // The sign-in scan reads every session's screen; the sign-in links read none (I5).
         let lifecycle = try #require(await h.engine.lifecycle)
         await h.engine.scanForSignInErrors(lifecycle)
         let port = SessionPort(sessionId: session.id, port: 8_976, processName: "node", address: .loopbackV4)
-        _ = await h.engine.signInLinks(sessionId: session.id, tmuxName: session.name, ports: [port])
+        _ = await h.engine.signInLinks(sessionId: session.id, ports: [port])
         // The stall check looks at screens too.
         await h.engine.checkStalledSessions()
         #expect(touched(h) == [])
@@ -63,8 +63,9 @@ import Testing
         let lifecycle = try #require(await h.engine.lifecycle)
         await h.engine.scanForSignInErrors(lifecycle)
         let port = SessionPort(sessionId: session.id, port: 8_976, processName: "node", address: .loopbackV4)
-        _ = await h.engine.signInLinks(sessionId: session.id, tmuxName: session.name, ports: [port])
-        #expect(touched(h).filter { $0.first == "capture-pane" }.count >= 2)
+        _ = await h.engine.signInLinks(sessionId: session.id, ports: [port])
+        // The sign-in scan reads its screen; the sign-in links come from recent output, no pane.
+        #expect(touched(h).filter { $0.first == "capture-pane" }.count == 1)
         // A session nobody has is its handler's to answer.
         #expect(await h.engine.handle(.interrupt(sessionId: "nobody")) == [.error(HostErrorText.unknownSession)])
     }

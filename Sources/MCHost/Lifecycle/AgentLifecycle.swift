@@ -9,10 +9,9 @@ public struct LifecycleTiming: Sendable, Equatable {
     public var exitPoll: Duration
     /// Looks before the agent is replaced anyway.
     public var exitPolls: Int
-    /// Between two looks at a sign-in window.
+    /// Between two looks at Claude's sign-in window.
     public var loginPoll: Duration
-    /// Looks before a sign-in is given up (16 minutes at the standard poll: a Codex
-    /// device code lives 15).
+    /// Looks before Claude's sign-in is given up (16 minutes at the standard poll).
     public var loginPolls: Int
     /// How long the TUI gets to redraw after a key (effort slider).
     public var settle: Duration
@@ -43,7 +42,7 @@ public struct CodexLaunchRequest: Sendable, Equatable {
 }
 
 /// The parts of the host that manage agents rather than sessions: the inventory, the
-/// sign-in window, saved conversations and updates. `HostEngine` runs without them
+/// sign-ins, saved conversations and updates. `HostEngine` runs without them
 /// (tests, and hosts that do not manage agents): lifecycle requests are then refused.
 public struct AgentLifecycle: Sendable {
     let inventory: AgentInventory
@@ -74,17 +73,16 @@ public struct AgentLifecycle: Sendable {
         self.codexLaunch = codexLaunch
     }
 
-    /// The app's wiring: probes through `runner` (bounded per call), sign-in windows on
-    /// the private `LoginCoordinator.server`, updates through `updateRunner`.
+    /// The app's wiring: probes through `runner` (bounded per call), updates through
+    /// `updateRunner`. Claude's sign-in window is the engine's (`openSignInTerminal(_:)`).
     public static func standard(
-        runner: any ProcessRunning, updateRunner: any ProcessRunning, tmuxPath: String, claudePath: String,
+        runner: any ProcessRunning, updateRunner: any ProcessRunning, claudePath: String,
         home: String, searchPath: @escaping @Sendable () async -> String?
     ) -> AgentLifecycle {
-        let tmux = TmuxController(runner: runner, tmux: URL(fileURLWithPath: tmuxPath), server: LoginCoordinator.server)
-        return AgentLifecycle(
+        AgentLifecycle(
             inventory: AgentInventory(
                 runner: runner, environment: .init(home: home, searchPath: searchPath), configured: [.claude: claudePath]),
-            login: LoginCoordinator(tmux: tmux),
+            login: LoginCoordinator(),
             conversations: ConversationIndex(home: home),
             updateRunner: updateRunner,
             home: home,

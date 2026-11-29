@@ -92,7 +92,7 @@ public struct SettingsView: View {
     /// The sign-in Settings → Agents started.
     @ViewBuilder private var signIn: some View {
         if let flow = shell.model.agents.login, flow.origin == .settings {
-            SignInSheet(model: shell.model, flow: flow)
+            SignInSheet(model: shell.model, flow: flow, terminalHost: shell.terminalHost)
         }
     }
 

@@ -161,10 +161,17 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         permissionMode: PermissionMode? = nil, model: String? = nil, effort: String? = nil,
         proof: PresenceProof? = nil)
     /// Signs the host's agent in again; the host answers with `loginPrompt`.
-    case beginLogin(agent: AgentKind)
+    /// Claude's (a terminal on the Studio) needs a presence proof from a laptop
+    /// (`PresenceStatement.signIn`); Codex's needs none.
+    case beginLogin(agent: AgentKind, proof: PresenceProof? = nil)
     /// The code the sign-in page showed (Claude), typed into the host's sign-in.
     case submitLoginCode(agent: AgentKind, code: String)
     case cancelLogin(agent: AgentKind)
+    /// Opens the agent's sign-in in a terminal window on the Studio (Claude only); the host
+    /// answers `signInTerminal` with the window to show. Sent only to a host that announces
+    /// `HostFeature.signInTerminal`.
+    /// From a laptop it needs a presence proof (`PresenceStatement.signIn`).
+    case openSignInTerminal(agent: AgentKind, proof: PresenceProof? = nil)
     /// Updates the agent's CLI and restarts its idle sessions on the new version.
     case updateAgent(agent: AgentKind)
     /// A cheap liveness check; the host answers `pong` with the same nonce. Sent only to a
@@ -316,6 +323,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case loginPrompt(agent: AgentKind, url: String, userCode: String?, expiresAt: Date?)
     case loginCompleted(agent: AgentKind)
     case loginFailed(agent: AgentKind, reason: String)
+    /// The agent's sign-in runs in the tmux window `window` on the Studio; the client shows it
+    /// (`openSignInTerminal`'s answer). The window's name is `login-<agent>`.
+    case signInTerminal(agent: AgentKind, window: String)
     case agentUpdate(agent: AgentKind, phase: AgentUpdatePhase, message: String?)
     /// The answer to `ClientMessage.ping`.
     case pong(nonce: Int64)
