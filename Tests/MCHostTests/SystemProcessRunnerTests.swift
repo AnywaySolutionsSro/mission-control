@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -58,16 +59,16 @@ func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
 /// call still held its process and its three pipes until whatever held the supervisor let
 /// go (the queued deadline, a busy thread's pool), so a host that ran many short commands
 /// at once ran out of descriptors, and `Process.run` then failed with EBADF.
+///
+/// Only this runner's pipes are watched (other tests open and close pipes meanwhile): each
+/// is a `Pipe` it made, and a pipe that is gone has closed its descriptors. The deadline is
+/// an hour, so a run that kept its pipes would keep them far beyond the wait below.
 @Test(.realProcesses) func finishedRunsHoldNoPipes() async throws {
-    func openPipes() -> Int {
-        (0..<Int32(20_000)).filter { descriptor in
-            var info = stat()
-            return fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFIFO
-        }.count
-    }
-    let runner = SystemProcessRunner(timeout: .seconds(3_600))
+    let made = PipeRecorder()
+    let runner = SystemProcessRunner(
+        timeout: .seconds(3_600), killGrace: SystemProcessRunner.defaultKillGrace,
+        outputLimit: SystemProcessRunner.defaultOutputLimit, makePipe: made.make)
     let (workers, each) = (32, 40)
-    let before = openPipes()
     let failures = await withTaskGroup(of: Int.self) { group in
         for _ in 0..<workers {
             group.addTask {
@@ -81,7 +82,24 @@ func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
         return await group.reduce(0, +)
     }
     #expect(failures == 0)
-    // Held, they would be six descriptors a run. (Other tests open pipes of their own
-    // meanwhile, so the bound is one a run and not zero.)
-    #expect(openPipes() - before < workers * each)
+    #expect(made.count == workers * each * 3)
+    // A reader thread lets go of its pipe just after the run returns: wait for that, by polls.
+    #expect(await eventually { made.alive == 0 }, "\(made.alive) pipes still held")
+}
+
+/// Makes pipes for a runner and remembers each one weakly.
+private final class PipeRecorder: Sendable {
+    private struct Entry: @unchecked Sendable { weak var pipe: Pipe? }
+    private let entries = Mutex<[Entry]>([])
+
+    var make: @Sendable () -> Pipe {
+        { [self] in
+            let pipe = Pipe()
+            entries.withLock { $0.append(Entry(pipe: pipe)) }
+            return pipe
+        }
+    }
+
+    var count: Int { entries.withLock { $0.count } }
+    var alive: Int { entries.withLock { $0.filter { $0.pipe != nil }.count } }
 }
