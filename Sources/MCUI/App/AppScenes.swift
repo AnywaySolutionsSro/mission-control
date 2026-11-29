@@ -35,7 +35,7 @@ public struct ShellView: View {
     }
 }
 
-/// The menu bar icon: the octopus mark as a template image (`BrandMark.templateImage()`), so
+/// The menu bar icon: the octopus mark as a template image (`BrandMark.menuBarImage`), so
 /// macOS tints it for the menu bar's appearance, with the pending count in the signal colour.
 public struct MenuBarLabel: View {
     let shell: AppShell
@@ -46,7 +46,7 @@ public struct MenuBarLabel: View {
 
     public var body: some View {
         HStack(spacing: Metrics.xs) {
-            Image(nsImage: BrandMark.templateImage())
+            Image(nsImage: BrandMark.menuBarImage)
             if shell.model.waitingCount > 0 {
                 Text(verbatim: "\(shell.model.waitingCount)")
                     .foregroundStyle(Palette.warning)

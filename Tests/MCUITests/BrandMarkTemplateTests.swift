@@ -49,7 +49,25 @@ struct BrandMarkTemplateTests {
 
     @Test func itIsDrawnInOneColour() {
         let rep = bitmap(BrandMark.templateImage(), side: 100)
-        let ink = rep.colorAt(x: 50, y: 15)?.usingColorSpace(.deviceRGB)
-        #expect(ink?.redComponent == 0 && ink?.greenComponent == 0 && ink?.blueComponent == 0)
+        // Head, between the eyes, and three tentacles: every inked pixel is pure black.
+        for (x, y) in [(50, 15), (50, 30), (25, 40), (41, 80), (59, 80), (14, 85)] {
+            let ink = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+            #expect(ink?.alphaComponent ?? 0 > 0.9, "no ink at \(x),\(y)")
+            #expect(ink?.redComponent == 0 && ink?.greenComponent == 0 && ink?.blueComponent == 0)
+        }
+    }
+
+    @Test func theMenuBarImageIsMadeOnce() {
+        let first = BrandMark.menuBarImage
+        #expect(first === BrandMark.menuBarImage)
+        #expect(first.isTemplate)
+    }
+
+    @Test func itDrawsOffTheMainThread() async {
+        let image = BrandMark.templateImage()
+        let drawn = await Task.detached {
+            image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
+        }.value
+        #expect(drawn)
     }
 }

@@ -61,12 +61,12 @@ Both sockets are Unix sockets with mode 0600. `UnixSocketServer` (`Sources/MCSoc
 
 `Sources/Octopod/OctopodApp.swift` is the `@main` entry point. It declares three scenes: the main window, a menu bar extra and Settings.
 
-The menu bar extra's label is `MenuBarLabel` (`Sources/MCUI/App/AppScenes.swift`): the octopus mark as a template image from `BrandMark.templateImage()` (`Sources/MCUI/Theme/BrandMark+Template.swift`), followed by `AppModel.waitingCount` when it is above zero. A `MenuBarExtra` label renders images and text, not SwiftUI shapes, so the image is drawn from `BrandMark`'s own paths into a 16-point `NSImage` with `isTemplate` set. macOS then tints it for light and dark menu bars and for the highlighted item.
-
 - `AppShell` (`Sources/MCUI/App/AppShell.swift`) holds the phase (`AppShell.Phase`): `choosingRole`, `running(AppRole)` or `failed`. In role `both` it starts the host. Role `host` is started by `HeadlessHost` instead.
 - `AppCoordinator` (`Sources/MCUI/App/AppCoordinator.swift`) owns the connection. `Endpoint` is either the local socket or the Studio through ssh. The protocol is the same either way.
 - `AppModel` (`Sources/MCUI/Model/AppModel.swift` and its extensions) holds what the window shows. It applies `ServerMessage`s and sends `ClientMessage`s.
 - Views are in `Sources/MCUI/Views/`. They format what the model holds.
+
+The menu bar extra's label is `MenuBarLabel` (`Sources/MCUI/App/AppScenes.swift`): the octopus mark as a template image, `BrandMark.menuBarImage`, made once by `BrandMark.templateImage()` (`Sources/MCUI/Theme/BrandMark+Template.swift`), followed by `AppModel.waitingCount` when it is above zero. A `MenuBarExtra` label renders images and text, not SwiftUI shapes, so the image is drawn from `BrandMark`'s own paths into a 16-point `NSImage` with `isTemplate` set. macOS then tints it for light and dark menu bars and for the highlighted item. The drawing handler is `@Sendable`, because AppKit may draw the image off the main thread.
 
 All text from the host is sanitised when the model takes it in (`TextSanitizer`), with the display limits in `AppModel.Limits`.
 
