@@ -24,12 +24,22 @@ public struct AgentLaunchSpec: Sendable, Equatable {
     public let folderTrusted: Bool
     /// Already scrubbed of API keys and of the app's own variables.
     public let environment: [String: String]
+    /// The root of the Git repository the session works in (its project, also when it runs
+    /// in a worktree of it); `nil` outside a repository. For a driver that looks trust up by
+    /// repository. No driver reads it yet.
+    public let gitRoot: URL?
+    /// Codex only: the last policy the session said app-server runs with
+    /// (`AgentEvent.policy`), as the host stored it. A restore uses it when the journal no
+    /// longer says. Nil when the host has none: the policy is then not known.
+    public let lastAppliedPolicy: CodexPolicy?
 
     public init(
         sessionId: String, agent: AgentKind, executable: URL, workingDirectory: URL, conversation: Conversation,
         mode: PermissionMode, model: String?, effort: String?, extraDirectories: [String], folderTrusted: Bool,
-        environment: [String: String]
+        environment: [String: String], gitRoot: URL? = nil, lastAppliedPolicy: CodexPolicy? = nil
     ) {
+        self.gitRoot = gitRoot
+        self.lastAppliedPolicy = lastAppliedPolicy
         self.sessionId = sessionId
         self.agent = agent
         self.executable = executable

@@ -1,0 +1,11 @@
+{
+  "model": "sonnet",
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [
+        {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check.sh"},
+        {"type": "command", "command": "cat ~/outside.txt"}
+      ]}
+    ]
+  }
+}

@@ -125,7 +125,10 @@ extension HostEngine {
             log("host: Codex session \(session.id) started without a usable transcript path")
             return
         }
-        let path = raw.hasPrefix("~/") ? NSHomeDirectory() + raw.dropFirst() : raw
+        // `~/` is the home the host was given; without one the path stays as written and
+        // is not a rollout the timeline accepts.
+        var path = raw
+        if let agentHome, raw.hasPrefix("~/") { path = agentHome + raw.dropFirst() }
         await transcriptMoved(sessionId: session.id, path: path)
     }
 }

@@ -119,7 +119,7 @@ struct ToolStrip: View {
 
     /// The children drawn: the newest `childLimit`, or all of them.
     static func shownChildren(_ parent: ToolCallRow, showsAll: Bool) -> ArraySlice<ToolCallRow> {
-        showsAll ? parent.children[...] : parent.children.suffix(childLimit)
+        showsAll ? ArraySlice(parent.children) : parent.children.suffix(childLimit)
     }
 
     static func hiddenText(_ count: Int) -> String {

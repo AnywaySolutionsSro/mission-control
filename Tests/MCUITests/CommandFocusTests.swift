@@ -56,11 +56,13 @@ struct CommandFocusTests {
         model.togglePalette()
         #expect(model.palette?.returnTo == .search)
         model.closePalette()
+        // Focus returns to search.
         #expect(model.searchFocusToken == token + 1)
         model.setEditing(.search, false)
         model.togglePalette()
         model.closePalette()
-        #expect(model.searchFocusToken == token + 1 && !model.isComposerFocused)
+        // Search was left: the keyboard is back in the composer, and the palette returns there.
+        #expect(model.searchFocusToken == token + 1 && model.isComposerFocused)
     }
 
     // MARK: Backdrop
@@ -101,6 +103,17 @@ struct CommandFocusTests {
         #expect(model.commandBackdrop == nil)
     }
 
+    /// The palette closing over an open sheet leaves the sheet's backdrop as it was.
+    @Test func closingThePaletteOverTheSheetKeepsItsBackdrop() {
+        let model = makeModel()
+        model.perform(.needsArgument(.goal), sessionId: Self.id)
+        model.togglePalette()
+        model.closePalette()
+        #expect(model.palette == nil && model.commandArgument != nil)
+        // Still behind the sheet: it does not linger and fade.
+        #expect(model.commandBackdrop?.lingering == false)
+    }
+
     // MARK: Return
 
     /// ⌘K, Return must never run a command: with no query and the highlight not moved, a
@@ -114,6 +127,21 @@ struct CommandFocusTests {
         model.movePaletteSelection(by: 1)
         model.choosePaletteRow()
         #expect(commands == [.newConversation])
+        // The same for the rows that open the mode and plan surfaces, and for every other
+        // row: nothing is highlighted until the user types or moves.
+        let surfaces = CommandPaletteTests.catalog([
+            CommandPaletteTests.command("mode", "Permission mode", .ui(.mode)),
+            CommandPaletteTests.command("plan", "Plan mode", .ui(.plan)),
+        ])
+        let other = makeModel(catalog: surfaces)
+        other.togglePalette()
+        #expect(other.palette?.showsHighlight == false)
+        other.choosePaletteRow()
+        #expect(other.palette != nil && other.composerMenu == nil)
+        other.setPaletteQuery("mode")
+        #expect(other.palette?.showsHighlight == true)
+        other.choosePaletteRow()
+        #expect(other.palette == nil)
         model.togglePalette()
         model.setPaletteQuery("new")
         model.choosePaletteRow()

@@ -81,7 +81,8 @@ extension BrokerRuntime {
     static func ephemeralPrefixes(of agent: AgentKind) -> [Data] {
         switch agent {
         case .claude: ClaudeLaunch.ephemeralPrefixes
-        case .codex, .unknown: []
+        case .codex: CodexLaunch.ephemeralPrefixes
+        case .unknown: []
         }
     }
 

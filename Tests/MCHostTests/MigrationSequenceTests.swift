@@ -358,6 +358,23 @@ struct MigrationSequenceTests {
         }
     }
 
+    /// Two builds once numbered different steps 18: this one's session reset, and another's
+    /// supervisor table. A database of the other build says "18" and never had its sessions
+    /// reset. It fails loudly instead of running on the terminal engine's schema.
+    @Test func aDatabaseAt18WithoutTheResetIsRefused() throws {
+        try withDatabase("v18-other") { path in
+            do {
+                let raw = try Store(path: path).rawDatabase
+                try beforeDrive(raw)
+                try insertVersion8Rows(raw)
+                try raw.execute("PRAGMA user_version = 18")
+            }
+            #expect(throws: StoreError.invalid(
+                "the database says schema version \(Migrations.all.count), but its sessions were never reset for structured sessions"
+            )) { _ = try Store(path: path) }
+        }
+    }
+
     @Test func aSessionKeepsHowItIsDrivenItsConversationAndItsProcess() throws {
         let store = try Store(path: ":memory:")
         let session = SessionInfo(

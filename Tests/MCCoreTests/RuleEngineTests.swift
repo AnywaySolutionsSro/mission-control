@@ -14,7 +14,7 @@ let gitProject: URL = {
 
 /// Evaluates `command` from the root of a project that has a `.git` directory.
 func bash(_ command: String, policy: Policy = .default) -> RuleOutcome {
-    RuleEngine(policy: policy).evaluate(
+    RuleEngine(policy: policy, home: "/Users/tester").evaluate(
         toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: gitProject, cwd: gitProject
     )
 }
@@ -26,19 +26,19 @@ func quoted(_ s: String) -> String {
 
 @Suite struct RuleEngineToolTests {
     @Test func todoWriteIsAllowed() {
-        #expect(RuleEngine().evaluate(toolName: "TodoWrite", toolInput: .null, projectRoot: anyRoot) == .allow(rule: "read-only-tool"))
+        #expect(RuleEngine(home: "/Users/tester").evaluate(toolName: "TodoWrite", toolInput: .null, projectRoot: anyRoot) == .allow(rule: "read-only-tool"))
     }
 
     /// F6: reads are scoped (see ReadScopeTests); one that names nothing placeable asks.
     @Test(arguments: ["Read", "Glob", "Grep", "LS"])
     func readToolsWithoutAPlaceAreUndecided(_ tool: String) {
-        #expect(RuleEngine().evaluate(toolName: tool, toolInput: .null, projectRoot: anyRoot) == .undecided)
+        #expect(RuleEngine(home: "/Users/tester").evaluate(toolName: tool, toolInput: .null, projectRoot: anyRoot) == .undecided)
     }
 
     @Test(arguments: ["WebFetch", "WebSearch", "Task", "mcp__github__create_issue", "bash", "read"])
     func otherToolsAreUndecided(_ tool: String) {
         let input = JSONValue.object(["command": .string("ls"), "file_path": .string("/tmp/x")])
-        #expect(RuleEngine().evaluate(toolName: tool, toolInput: input, projectRoot: anyRoot) == .undecided)
+        #expect(RuleEngine(home: "/Users/tester").evaluate(toolName: tool, toolInput: input, projectRoot: anyRoot) == .undecided)
     }
 }
 
@@ -209,7 +209,7 @@ func quoted(_ s: String) -> String {
     }
 
     @Test func missingOrInvalidCommandEscalates() {
-        let engine = RuleEngine()
+        let engine = RuleEngine(home: "/Users/tester")
         for input: JSONValue in [.null, .object([:]), .object(["command": .number(1)])] {
             #expect(engine.evaluate(toolName: "Bash", toolInput: input, projectRoot: anyRoot)
                 == .escalate(reason: "unparseable shell"))
@@ -284,7 +284,7 @@ private struct Sandbox {
 
     func edit(_ path: String?, tool: String = "Edit", key: String = "file_path", root: URL? = nil) -> RuleOutcome {
         let input: JSONValue = path.map { .object([key: .string($0)]) } ?? .object([:])
-        return RuleEngine().evaluate(toolName: tool, toolInput: input, projectRoot: root ?? project)
+        return RuleEngine(home: "/Users/tester").evaluate(toolName: tool, toolInput: input, projectRoot: root ?? project)
     }
 
     func remove() {
@@ -397,8 +397,8 @@ private struct Sandbox {
         let box = try Sandbox()
         defer { box.remove() }
         #expect(box.edit(nil) == invalid)
-        #expect(RuleEngine().evaluate(toolName: "Write", toolInput: .object(["file_path": .number(1)]), projectRoot: box.project) == invalid)
-        #expect(RuleEngine().evaluate(toolName: "Write", toolInput: .string("x"), projectRoot: box.project) == invalid)
+        #expect(RuleEngine(home: "/Users/tester").evaluate(toolName: "Write", toolInput: .object(["file_path": .number(1)]), projectRoot: box.project) == invalid)
+        #expect(RuleEngine(home: "/Users/tester").evaluate(toolName: "Write", toolInput: .string("x"), projectRoot: box.project) == invalid)
         #expect(box.edit("src/main.swift") == invalid)
         #expect(box.edit("") == invalid)
         #expect(box.edit("~/x") == invalid)
@@ -412,7 +412,7 @@ private struct Sandbox {
 /// the project root of a project whose `.git` is a real directory or gitfile.
 @Suite struct RuleEngineGitContextTests {
     private func run(_ command: String, root: URL, cwd: URL?) -> RuleOutcome {
-        RuleEngine().evaluate(toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: root, cwd: cwd)
+        RuleEngine(home: "/Users/tester").evaluate(toolName: "Bash", toolInput: .object(["command": .string(command)]), projectRoot: root, cwd: cwd)
     }
 
     @Test func plantedBareRepositoryDoesNotUnlockGitStatus() throws {
@@ -555,7 +555,7 @@ private struct Sandbox {
     private let allowed = RuleOutcome.allow(rule: "git status")
 
     private func status(root: URL) -> RuleOutcome {
-        RuleEngine().evaluate(toolName: "Bash", toolInput: .object(["command": .string("git status")]), projectRoot: root, cwd: root)
+        RuleEngine(home: "/Users/tester").evaluate(toolName: "Bash", toolInput: .object(["command": .string("git status")]), projectRoot: root, cwd: root)
     }
 
     private func writeGitfile(_ target: String, in root: URL) throws {

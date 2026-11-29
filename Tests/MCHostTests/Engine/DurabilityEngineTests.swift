@@ -164,6 +164,7 @@ struct DurabilityEngineTests {
         // The first host recorded the agent's process; a live broker speaks for it.
         try rig.store.saveProcess(DurableRig.agent, executable: "/usr/bin/node", sessionId: id)
         rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        rig.agents.prepare = { $0.replay = [.ready(DurableRig.ready)] }
         _ = try await rig.host()
         #expect(rig.killed.all.isEmpty)
         #expect(rig.brokers.removed.isEmpty)
@@ -404,5 +405,30 @@ struct DurabilityEngineTests {
         _ = try await rig.host(brokered: false)
         #expect(rig.killed.all == ["\(DurableRig.agent.pgid):\(SIGKILL)"])
         #expect(rig.brokers.scans == 0)
+    }
+
+    @Test func aCodexPolicyIsKeptAndHandedBackOnTheNextLaunch() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let policy = CodexPolicy(approval: "on-request", sandbox: "readOnly", network: false, collaboration: "default")
+        let stub = try #require(rig.agents.last(of: id))
+        stub.emit(.policy(policy))
+        #expect(await eventually { (try? rig.store.policy(sessionId: id)) != nil })
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        rig.agents.prepare = { $0.replay = [.ready(DurableRig.ready)] }
+        _ = try await rig.host()
+        #expect(rig.agents.last(of: id)?.spec.lastAppliedPolicy == policy)
+        // Nil forgets it; a stored text that does not read back is no policy.
+        let second = try #require(rig.agents.last(of: id))
+        second.emit(.policy(nil))
+        #expect(await eventually { (try? rig.store.policy(sessionId: id)) == nil })
+        try rig.store.setPolicy("not json", sessionId: id)
+        let third = try await rig.host()
+        #expect(await third.engine.storedPolicy(of: id) == nil)
+        try rig.store.rawDatabase.execute("DROP TABLE session_policies")
+        second.emit(.policy(policy))
+        #expect(await eventually { rig.lines.contains("storing the policy of session \(id) failed") })
     }
 }

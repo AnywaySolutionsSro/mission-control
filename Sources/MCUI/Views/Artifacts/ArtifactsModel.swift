@@ -74,7 +74,7 @@ public final class ArtifactsModel {
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
 
     public init(
-        downloadRoot: URL = ArtifactDownloader.defaultRoot,
+        downloadRoot: URL,
         previewRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent("mc-artifact-previews"),
         timing: ArtifactDownloader.Timing = .init(),
         extractor: any ArchiveExtracting = DittoExtractor(),

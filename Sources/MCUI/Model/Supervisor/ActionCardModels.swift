@@ -36,7 +36,7 @@ public struct NoteProposalModel: Equatable, Sendable {
 
     /// Nil for another action, another project's note, or one with nothing left to save.
     init?(_ action: ThreadAction, projectPath: String) {
-        guard case .saveNote(projectPath, let raw) = action else { return nil }
+        guard case .saveNote(projectPath, let raw, _, _, _) = action else { return nil }
         let result = ActionCardText.paragraphResult(raw, maxBytes: SupervisorNoteLimits.maxBytes)
         let text = result.text
         guard !text.isEmpty else { return nil }

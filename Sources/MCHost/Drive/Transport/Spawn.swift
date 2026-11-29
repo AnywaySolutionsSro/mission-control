@@ -6,12 +6,17 @@ import Foundation
 /// Never a shell. The executable is a path, the arguments an array, and the environment is
 /// the spec's and nothing else.
 enum Spawn {
+    /// A started child: its id and our ends of its three pipes.
+    typealias Child = (pid: Int32, stdin: Int32, stdout: Int32, stderr: Int32)
+
     /// Starts `spec` as the leader of a new process group, with pipes on its stdin, stdout
     /// and stderr and no other descriptor of this process.
     ///
     /// The caller owns the three returned descriptors: `stdin` to write (see
     /// `prepareForWriting`), the other two to read.
-    static func process(_ spec: TransportSpec) throws(TransportFailure) -> (pid: Int32, stdin: Int32, stdout: Int32, stderr: Int32) {
+    static func process(_ spec: TransportSpec) throws(TransportFailure) -> Child {
+        // A test that did not opt in never runs a real process (`RealProcesses`).
+        guard !RealProcesses.refused else { throw .spawnFailed(errno: EPERM) }
         let path = spec.executable.path(percentEncoded: false)
         guard isExecutableFile(path) else { throw .notExecutable(path) }
         let directory = spec.workingDirectory.path(percentEncoded: false)

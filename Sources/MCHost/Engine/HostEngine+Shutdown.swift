@@ -5,6 +5,7 @@ import MCProtocol
 extension HostEngine {
     static let agentGoneReason = "cancelled: the agent is not running"
     static let crashNotice = "The agent stopped unexpectedly."
+    static let crashLoopNotice = "The agent stopped unexpectedly three times within a minute. Octopod will not start it again by itself. Resume the session to try again."
     static let endedMidTurnNotice = "The agent ended during the turn."
     static let endedNotice = "The agent ended. Send a message or resume the session to continue."
     static let lostContactNotice = "Octopod lost contact with the agent. The session can be resumed after the next check."
@@ -15,23 +16,32 @@ extension HostEngine {
     /// registry, its recorded process is forgotten and nothing of the session stays pending.
     ///
     /// - A crash shows the session errored (`SessionReducer`), with a notice that ends with
-    ///   the last line of its stderr, cleaned; the phone hears of it.
+    ///   the last line of its stderr, cleaned; the phone hears of it. The third crash within
+    ///   a minute says instead that the agent is not started again by itself (spec §6.6).
     /// - An agent that ended by itself is interrupted: mid-turn by the reducer, and while
     ///   idle here, so the session reads as needing a resume and never as a live, idle one.
     /// - An agent the host stopped changes nothing: whoever stopped it sets the status.
-    func agentExited(_ exit: AgentExit, was session: SessionInfo, now updated: SessionInfo) async {
-        registry.remove(session.id)
-        expireDecisions(of: session, reason: Self.agentGoneReason)
-        do {
-            try store.saveProcess(nil, executable: nil, sessionId: session.id)
-        } catch {
-            log("host: forgetting the process of session \(session.id) failed: \(error)")
+    ///
+    /// The exit is its own driver's (`generation`): a driver registered by a later launch is
+    /// never removed by it, nor is that launch's recorded process forgotten.
+    func agentExited(
+        _ exit: AgentExit, was session: SessionInfo, now updated: SessionInfo, generation: Int?
+    ) async {
+        let registered = registry.generation(of: session.id)
+        if registered == generation { registry.remove(session.id) }
+        if registered == nil || registered == generation {
+            drive.agentModes[session.id] = nil
+            forgetProcess(of: session.id)
         }
+        expireDecisions(of: session, reason: Self.agentGoneReason)
         switch exit.reason {
         case .requested:
             await flushTimeline(of: session.id)
         case .crashed:
-            await closeTimeline(of: session.id, reason: Self.crashNotice(stderrTail: exit.stderrTail))
+            noteCrash(of: session.id)
+            let looping = isCrashLooping(session.id)
+            await closeTimeline(
+                of: session.id, reason: looping ? Self.crashLoopNotice : Self.crashNotice(stderrTail: exit.stderrTail))
             if !drive.gate.suppressesSideEffects(session.id) { notify(.errored, session: updated) }
         case .endOfStream:
             let midTurn = session.status == .working || session.status == .waitingOnMe
@@ -56,18 +66,21 @@ extension HostEngine {
     /// crash. The session is interrupted, and nothing is started for it until the brokers
     /// were scanned (`DriveState.unreachable`): a second agent on its conversation would
     /// write the same transcript.
-    func lostContact(_ session: SessionInfo) async -> Bool {
+    func lostContact(_ sessionId: String) async -> Bool {
         // With `.gone`, an `exited` that reaches the engine is the journal's own: proof.
         // (Without one in the journal the driver lets go instead: `eventsEnded`.)
-        guard let durable = registry.transport(session.id) as? any DurableTransport,
+        guard let durable = registry.transport(sessionId) as? any DurableTransport,
               let failure = await durable.failure(), failure != .gone
         else { return false }
-        registry.remove(session.id)
-        drive.unreachable.insert(session.id)
-        expireDecisions(of: session, reason: Self.agentGoneReason)
-        await closeTimeline(of: session.id, reason: Self.lostContactNotice)
-        _ = setStatus(of: session.id, to: .interrupted)
-        log("host: lost the broker of session \(session.id) (\(failure)); its agent may still run")
+        registry.remove(sessionId)
+        drive.unreachable.insert(sessionId)
+        log("host: lost the broker of session \(sessionId) (\(failure)); its agent may still run")
+        // Read after the wait, so what is stored is what the session is now.
+        if let session = try? session(sessionId) {
+            expireDecisions(of: session, reason: Self.agentGoneReason)
+            await closeTimeline(of: sessionId, reason: Self.lostContactNotice)
+            _ = setStatus(of: sessionId, to: .interrupted)
+        }
         return true
     }
 

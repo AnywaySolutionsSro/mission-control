@@ -66,3 +66,7 @@ protocol EventCounting: AgentSession {
 extension ClaudeSession: EventCounting {
     var emittedEvents: Int { emitted }
 }
+
+extension CodexSession: EventCounting {
+    var emittedEvents: Int { emitted }
+}

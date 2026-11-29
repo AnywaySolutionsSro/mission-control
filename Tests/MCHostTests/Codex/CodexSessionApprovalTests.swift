@@ -39,7 +39,7 @@ import Testing
         #expect(request.sessionRule == CodexEventMapper.sessionRule)
         #expect(ApprovalBroker.sessionNote(request) == "for the session: this exact command, without asking again")
         try await harness.session.answer(request.id, with: Self.forSession)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "acceptForSession"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "acceptForSession"]])
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         // Codex closing a request Octopod answered withdraws nothing.
         #expect(!harness.events.all.contains(.approvalCancelled(request.id)))
@@ -49,14 +49,14 @@ import Testing
         _ = try await plain.approval()
         await refused(plain, "0", Self.forSession, "session scope was not offered")
         try await plain.session.answer(Self.id("0"), with: Self.once)
-        #expect(plain.written.last == ["id": 0, "result": ["decision": "accept"]])
+        #expect(plain.lastAsked == ["id": 0, "result": ["decision": "accept"]])
         // A list that offers nothing about the session, or no list at all, is not an offer either.
         let silent = try await asked([CodexStep.command(0, decisions: nil)])
         let unoffered = try await silent.approval()
         #expect(unoffered.offersSessionScope == false && unoffered.sessionRule == nil)
         await refused(silent, "0", Self.forSession, "session scope was not offered")
         try await silent.session.answer(Self.id("0"), with: Self.once)
-        #expect(silent.written.last == ["id": 0, "result": ["decision": "accept"]])
+        #expect(silent.lastAsked == ["id": 0, "result": ["decision": "accept"]])
     }
 
     /// Each request that is shown carries a digest of its own, and an answer made for one is
@@ -82,9 +82,9 @@ import Testing
         let harness = try await H.started(["codex/approval-decline"])
         _ = try await harness.session.send(codexInput("touch and remove"))
         try await harness.session.answer(try await harness.approval(0).id, with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "accept"]])
         try await harness.session.answer(try await harness.approval(1).id, with: .deny(message: "not that one"))
-        #expect(harness.written.last == ["id": 1, "result": ["decision": "decline"]])
+        #expect(harness.lastAsked == ["id": 1, "result": ["decision": "decline"]])
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(harness.events.turnEnds == [TurnEnd(outcome: .completed, startedByAgent: false)])
         #expect(!harness.methods.contains("turn/interrupt"))
@@ -99,12 +99,12 @@ import Testing
             for answer in [Self.once, Self.forSession, Self.deny] { await refused(harness, unknown, answer, "unknown request") }
         }
         try await harness.session.answer(Self.id("0"), with: Self.once)
-        await refused(harness, "0", Self.once, "unknown request")
-        await refused(harness, "0", Self.deny, "unknown request")
+        await refused(harness, "0", Self.once, "already answered")
+        await refused(harness, "0", Self.deny, "already answered")
         #expect(harness.written.filter { $0["id"] == 0 && $0["result"] != nil }.count == 1)
         // The other one is still open.
         try await harness.session.answer(Self.id("1"), with: Self.deny)
-        #expect(harness.written.last == ["id": 1, "result": ["decision": "decline"]])
+        #expect(harness.lastAsked == ["id": 1, "result": ["decision": "decline"]])
     }
 
     @Test func aRequestCodexWithdrewCannotBeAnswered() async throws {
@@ -125,7 +125,7 @@ import Testing
         await refused(harness, "0", Self.once, "the request can only be denied")
         await refused(harness, "0", Self.forSession, "the request can only be denied")
         try await harness.session.answer(Self.id("0"), with: Self.deny)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "decline"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "decline"]])
     }
 
     @Test func anAnswerOfAnotherKindDoesNotFit() async throws {
@@ -137,14 +137,14 @@ import Testing
         ]
         for answer in misfits { await refused(harness, "0", answer, "answer does not fit the request") }
         try await harness.session.answer(Self.id("0"), with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "accept"]])
     }
 
     @Test func aRequestWithATextIdIsAnsweredUnderThatId() async throws {
         let harness = try await asked([CodexStep.command("req-7")])
         #expect(try await harness.approval().id == Self.id("s:req-7"))
         try await harness.session.answer(Self.id("s:req-7"), with: Self.once)
-        #expect(harness.written.last == ["id": "req-7", "result": ["decision": "accept"]])
+        #expect(harness.lastAsked == ["id": "req-7", "result": ["decision": "accept"]])
     }
 
     @Test func noAnswerCanCarryAnAmendment() async throws {
@@ -164,7 +164,7 @@ import Testing
         #expect(request.readable); #expect(request.offersSessionScope == false)
         await refused(harness, "0", Self.forSession, "answer does not fit the request")
         try await harness.session.answer(request.id, with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "accept"]])
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
         // A patch that was not seen can only be declined.
         let patch = CodexStep.ask(0, "item/fileChange/requestApproval", ["threadId": .string(H.thread), "turnId": "turn-1", "itemId": "patch-9"])
@@ -172,7 +172,7 @@ import Testing
         #expect(try await unseen.approval().readable == false)
         await refused(unseen, "0", Self.once, "the request can only be denied")
         try await unseen.session.answer(Self.id("0"), with: Self.deny)
-        #expect(unseen.written.last == ["id": 0, "result": ["decision": "decline"]])
+        #expect(unseen.lastAsked == ["id": 0, "result": ["decision": "decline"]])
     }
 
     @Test func morePermissionsAreGrantedAsAskedForTheTurnOrNotAtAll() async throws {
@@ -187,15 +187,15 @@ import Testing
         #expect(request.alwaysEscalate)
         await refused(harness, "0", Self.forSession, "answer does not fit the request")
         try await harness.session.answer(Self.id("0"), with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["permissions": ["network": ["enabled": true]], "scope": "turn"]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["permissions": ["network": ["enabled": true]], "scope": "turn"]])
         try await harness.session.answer(Self.id("1"), with: Self.deny)
-        #expect(harness.written.last == ["id": 1, "result": ["permissions": [:], "scope": "turn"]])
+        #expect(harness.lastAsked == ["id": 1, "result": ["permissions": [:], "scope": "turn"]])
         // One that was not shown in full, or that asks for something that is not a profile, grants nothing.
         _ = try await harness.approval(3)
         await refused(harness, "2", Self.once, "the request can only be denied")
         await refused(harness, "3", Self.once, "the request can only be denied")
         try await harness.session.answer(Self.id("3"), with: Self.deny)
-        #expect(harness.written.last == ["id": 3, "result": ["permissions": [:], "scope": "turn"]])
+        #expect(harness.lastAsked == ["id": 3, "result": ["permissions": [:], "scope": "turn"]])
     }
 
     // MARK: Questions
@@ -210,7 +210,7 @@ import Testing
         }
         #expect(prompt.items.map(\.id) == ["indentation", "passphrase"])
         try await harness.session.answer(request.id, with: .answers([QuestionAnswer(selected: [1]), QuestionAnswer(selected: [], other: "hunter2")]))
-        #expect(harness.written.last == ["id": 4, "result": ["answers": ["indentation": ["answers": ["Tabs"]], "passphrase": ["answers": ["hunter2"]]]]])
+        #expect(harness.lastAsked == ["id": 4, "result": ["answers": ["indentation": ["answers": ["Tabs"]], "passphrase": ["answers": ["hunter2"]]]]])
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
 
@@ -221,7 +221,7 @@ import Testing
         // A secret goes as typed, spaces and all; the option's label goes as Codex wrote it.
         let secret = "  hunter2  two\twords "
         try await harness.session.answer(request.id, with: .answers([QuestionAnswer(selected: [0]), QuestionAnswer(selected: [], other: secret)]))
-        #expect(harness.written.last?["result"]?["answers"] == [
+        #expect(harness.lastAsked?["result"]?["answers"] == [
             "indentation": ["answers": ["Spaces (Recommended)"]], "passphrase": ["answers": [.string(secret)]],
         ])
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
@@ -264,16 +264,16 @@ import Testing
         await refused(harness, "0", .form(accepted: true, values: [:]), "answer does not fit the request")
         // Typed text is taken where Codex allows it, and where there is nothing to pick from.
         try await harness.session.answer(Self.id("0"), with: .answers([pick, QuestionAnswer(selected: [], other: " my\u{1B}[31m own\n"), typed]))
-        #expect(harness.written.last == ["id": 0, "result": ["answers": ["a": ["answers": ["Yes"]], "b": ["answers": ["my own"]], "c": ["answers": ["mine"]]]]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["answers": ["a": ["answers": ["Yes"]], "b": ["answers": ["my own"]], "c": ["answers": ["mine"]]]]])
     }
 
     @Test func aSkippedOrDeniedQuestionAnswersNothing() async throws {
         let harness = try await asked([Self.questions(0, [Self.question("a")]), Self.questions(1, [Self.question("a")])])
         _ = try await harness.approval(1)
         try await harness.session.answer(Self.id("0"), with: .skipQuestion)
-        #expect(harness.written.last == ["id": 0, "result": ["answers": [:]]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["answers": [:]]])
         try await harness.session.answer(Self.id("1"), with: Self.deny)
-        #expect(harness.written.last == ["id": 1, "result": ["answers": [:]]])
+        #expect(harness.lastAsked == ["id": 1, "result": ["answers": [:]]])
     }
 
     @Test func questionsThatCannotAllBeAnsweredCanOnlyBeSkipped() async throws {
@@ -308,7 +308,7 @@ import Testing
         }
         await refused(harness, "3", Self.once, "answer does not fit the request")
         try await harness.session.answer(form.id, with: .form(accepted: true, values: ["animal": "cat"]))
-        #expect(harness.written.last == ["id": 3, "result": ["action": "accept", "content": ["animal": "cat"], "_meta": .null]])
+        #expect(harness.lastAsked == ["id": 3, "result": ["action": "accept", "content": ["animal": "cat"], "_meta": .null]])
         let tool = try await harness.approval(1)
         #expect(tool.kind == .tool(name: "mcp__node_repl__js", input: [
             "message": "Allow the node_repl MCP server to run tool \"js\"?", "arguments": ["code": "nodeRepl.write(6*7)"],
@@ -317,7 +317,7 @@ import Testing
         await refused(harness, "5", Self.forSession, "answer does not fit the request")
         await refused(harness, "5", .form(accepted: true, values: [:]), "answer does not fit the request")
         try await harness.session.answer(tool.id, with: Self.once)
-        #expect(harness.written.last == ["id": 5, "result": ["action": "accept", "content": .null, "_meta": .null]])
+        #expect(harness.lastAsked == ["id": 5, "result": ["action": "accept", "content": .null, "_meta": .null]])
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(harness.transport.inner.unmetExpectations.isEmpty)
     }
@@ -411,7 +411,7 @@ import Testing
         #expect(request.readable)
         #expect(request.kind == .tool(name: "mcp__zoo__js", input: ["message": .string(String(repeating: "a", count: limit - 96)), "arguments": [:]]))
         try await harness.session.answer(request.id, with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["action": "accept", "content": .null, "_meta": .null]])
+        #expect(harness.lastAsked == ["id": 0, "result": ["action": "accept", "content": .null, "_meta": .null]])
     }
 
     // MARK: Requests that are not shown
@@ -465,13 +465,17 @@ import Testing
     }
 
     @Test func aRefusalTheTransportCanNeverCarryIsDroppedAndCounted() async throws {
-        let (session, transport, _, log) = try await CodexHandTransport.started()
+        let (session, transport, events, log) = try await CodexHandTransport.started()
         transport.onWrite { $0["id"] == 6 && $0["error"] != nil ? .lineTooLong(bytes: 9 << 20) : nil }
         transport.feed(Self.toolCall(6))
         transport.feed(Self.toolCall(7))
         #expect(await codexEventually { transport.written.contains { $0["id"] == 7 && $0["error"] != nil } })
         #expect(!transport.written.contains { $0["id"] == 6 && $0["error"] != nil })
         #expect(await codexEventually { await session.unsentReplies.isEmpty })
+        // The request that got no answer is told; the one that got its "no" has its answer.
+        #expect(events.notices.count { $0 == .warning(CodexSession.unanswerableRequestWarning) } == 1)
+        #expect(await session.answeredRequests == [Self.id("7")])
+        await refused(CodexHarness(session: session, transport: CodexRefusingTransport(AgentScript(steps: [])), clock: CodexClock(), log: log, events: events), "7", Self.deny, "already answered")
         _ = await session.stop()
         let summary = try #require(log.lines.last)
         #expect(summary.contains("refusal-dropped=1")); #expect(summary.contains("refused-request=1"))
@@ -487,7 +491,8 @@ import Testing
         #expect(await events.wait { $0.contains(.turnStarted(id: "turn-1")) })
         #expect(await session.failure == nil)
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(transport.stopCalls == 1)
         await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
     }
@@ -504,7 +509,8 @@ import Testing
         #expect(await session.failure == nil)
         transport.feed(Self.toolCall(CodexSession.maxUnsentReplies))
         await events.waitForEnd()
-        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning)])
+        // The hand transport's exit says two lines were lost: that is told too.
+        #expect(events.notices == [.warning(CodexSession.unresponsiveWarning), .warning(CodexSession.incompleteHistoryWarning)])
         #expect(transport.stopCalls == 1)
         #expect(!transport.written.contains { $0["error"] != nil })
         await #expect(throws: AgentFailure.timedOut("write")) { _ = try await session.send(codexInput("go")) }
@@ -526,8 +532,8 @@ import Testing
         // The same answer then goes through, once.
         harness.transport.refuse(nil)
         try await harness.session.answer(request.id, with: Self.once)
-        #expect(harness.written.last == ["id": 0, "result": ["decision": "accept"]])
-        await refused(harness, "0", Self.once, "unknown request")
+        #expect(harness.lastAsked == ["id": 0, "result": ["decision": "accept"]])
+        await refused(harness, "0", Self.once, "already answered")
         await harness.events.wait { $0.contains { if case .turnEnded = $0 { true } else { false } } }
         #expect(!harness.events.all.contains(.approvalCancelled(request.id)))
         #expect(harness.transport.inner.unmetExpectations.isEmpty)

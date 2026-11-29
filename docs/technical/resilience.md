@@ -29,24 +29,42 @@ The Studio runs unattended. This page covers what happens when the host, the app
 10. The maintenance loop, keep-awake and auto-resume start.
 11. The login item is enabled, or disabled when the relaunch agent starts the app instead.
 
-`HostRuntime.stop` marks the run clean, stops the control server, removes its socket and stops every session's agent. See [What the engine does when the host stops](#what-the-engine-does-when-the-host-stops).
+`HostRuntime.stop` marks the run clean, stops the control server, removes its socket and lets go of every session's agent: an agent under a broker runs on. See [What the engine does when the host stops](#what-the-engine-does-when-the-host-stops).
 
 ### What the engine does at start
 
 `HostEngine.start(after:)` (`Sources/MCHost/Engine/HostEngine.swift`) runs before any client can start a session:
 
 1. `tmux.relock()`: the locked tmux configuration is applied to a running server.
-2. `reapOrphans`: agents an earlier run left running are killed. See [Orphaned agents](#orphaned-agents).
-3. `recoverSessions(after:)`: pending decisions expire, and sessions that were mid-turn are marked interrupted.
-4. `sweepWorktrees`, `removeOrphanSettings`, `sweepAttachmentsIfDue`, `pruneDecisions`.
+2. `reattachSessions(after:)` (`Sources/MCHost/Engine/HostEngine+Reattach.swift`): the brokers are scanned and each session is re-attached, collected or left cold. See [Re-attaching at start](#re-attaching-at-start).
+3. `sweepWorktrees`, `removeOrphanSettings`, `sweepAttachmentsIfDue`, `pruneDecisions`.
 
-No agent is started here. A session's agent starts when the session is next used (`HostEngine.ensureRunning`), or at once with `ResilienceConfig.autoResume`.
+No agent is launched here. Agents that outlived the last run are re-attached. A cold session's agent starts when the session is next used (`HostEngine.ensureRunning`), or at once with `ResilienceConfig.autoResume`.
+
+### Re-attaching at start
+
+With a runtime that has brokers (`AgentRuntime.broker`, see [session-broker.md](session-broker.md#the-engines-side)), `reattachSessions` sorts what `BrokerRuntime.scan` finds (`HostEngine.plan`):
+
+| Scan entry | Session stored | What happens |
+|---|---|---|
+| `live` | yes | Attached and restored (`reattach`, `ensureRunning(use: .attach)`). Its decisions are settled by the restore. |
+| `live` | no | Stopped (`stopStray`): attached, `stop`, and the folder deleted only once `exited` came with no `failure()`. |
+| `dead` | yes | `agentAlive` is reaped by identity (`reapAgent`), the journal is read through the restore path (`collect`), the session becomes `interrupted` with a notice, and the folder is deleted. |
+| `incompatible` | yes | Drained (`drain`): `SIGTERM` by the broker's verified identity, a wait until it lets go of its folder, then a new scan, read as `dead`. |
+| `unreachable`, `invalid` | yes | Left alone (`leaveUnreachable`): nothing is started, its decisions expire, it shows `interrupted` with a notice. |
+| anything but `dead` | no | Kept from housekeeping (`DriveState.brokerOnly`). |
+
+A stored session no entry speaks for is cold, as after a reboot: `recoverSessions(after:keeping:)` interrupts it if it was mid-turn and expires its decisions. Recorded processes are reaped only for sessions no broker entry speaks for (`reapOrphans(except:)`). The start waits for a housekeeping run, and housekeeping does not start while this runs (`DriveState.reattaching`).
+
+Without brokers every stored session is cold, as before.
 
 ### What the engine does when the host stops
 
 `HostRuntime.stop()` (`Sources/MCUI/App/HostRuntime.swift`) marks the run clean, closes the control socket and starts `HostEngine.shutdownSessions(within:)` (`Sources/MCHost/Engine/HostEngine+Shutdown.swift`).
 
-- Every live agent is stopped, all at the same time.
+- The app waits for it before it quits: `AppShell.prepareToQuit` calls `AppCoordinator.stopHostSessions` (`HostRuntime.stopSessions`) while `applicationShouldTerminate` holds the quit (`.terminateLater`).
+- `HostRuntime.start()` waits for a shutdown that is still running before it starts a host again.
+- Every live agent is let go of, all at the same time (`release`): an agent under a broker is detached (`DurableSession.detach`) and runs on; any other is stopped. `HostEngine.detachSessions()` does the same.
 - It returns when all have stopped or the limit (10 s) has passed, whichever is first.
 - From its first line on nothing is started. A launch that is under way stops its own agent.
 - `HostRuntime.sessionsStopped()` waits for it. `HeadlessHost.run` calls it before the process exits.
@@ -57,14 +75,18 @@ A session that was mid-turn is not changed at the quit. The next start marks it 
 
 A host that crashes leaves its agents running. `OrphanReaper` (`Sources/MCHost/Engine/OrphanReaper.swift`) kills them at the next start.
 
-- `HostEngine.recordProcess` stores each agent's `ProcessIdentity` after its handshake: pid, process group and start time, and the path of the program as the kernel names it then (`OrphanReaper.Probe.executable`). A process whose program cannot be read is not recorded.
-- `OrphanReaper.matches` requires all of: the pid runs; it started at the recorded time; it runs the recorded program; it is in the recorded group. A pid that another program got since fails the start time.
+- `HostEngine.recordProcess` stores each agent's `ProcessIdentity` after its handshake: pid, process group and start time, and the path of the program as the kernel names it then (`OrphanReaper.Probe.executable`). A process that cannot be recorded fails the launch and is stopped.
+- `OrphanReaper.matches` requires all of: the pid runs; it started at the recorded time; it runs the recorded program; it leads its own process group (`pgid == pid`), as every agent the host spawns does. A pid that another program got since fails the start time.
 - Start times are compared as whole microseconds (`OrphanReaper.microseconds`). A date that is not finite, negative or out of range equals nothing. A transport that could not read the start time records its own clock instead, which never equals the kernel's value, so such a process is never killed.
 - A pid or group of 0 or 1, and the host's own process group, are never targets.
 - A match gets `SIGKILL` for its whole group.
+- `OrphanReaper.reapAgents` kills the agent a dead broker left (`BrokerScan.dead`'s `agentAlive`). It checks pid, group leadership and start time again, but not the program: the broker recorded the path it started.
 - After the reap, every recorded process is forgotten. `agentExited` also forgets a process when its agent exits.
 
-A descendant of an agent that made its own session (`setsid`) is in another group. It is not reached and keeps running.
+Two cases keep running, as they would after a terminal closed:
+
+- a descendant of an agent that made its own session (`setsid`): it is in another group;
+- the members of a group whose leader (the agent) is already gone: with no leader the pid cannot be checked, and a group's number alone identifies nothing.
 
 `OrphanReaper.Probe.live` reads the system (`proc_pidinfo`, `proc_pidpath`, `getpgid`, `killpg`). `HostRuntime` passes it. An engine built without a probe gets `Probe.none`, which finds no process and kills nothing.
 
@@ -87,8 +109,8 @@ A descendant of an agent that made its own session (`setsid`) is in another grou
 At start no stored session has an agent: a quit stops them, and a crash leaves at most orphans, which were just reaped. `HostEngine.recoverSessions` (`Sources/MCHost/Resilience/HostEngine+Recovery.swift`) therefore does two things.
 
 - Every pending decision expires with the reason `session interrupted by a restart`, whatever session it was for. Approvals are asked again after a resume.
-- A session that was `working` or `waitingOnMe` becomes `interrupted`. Its conversation gets a notice that says whether Octopod or the Studio restarted (`HostEngine.restartNotice`).
-- Every other session keeps its status. It has no agent until it is next used.
+- A session that was `working` or `waitingOnMe` becomes `interrupted`. Its conversation is read from disk first (`seedColdHistory`), then gets a notice that says whether Octopod or the Studio restarted (`HostEngine.restartNotice`).
+- Every other session keeps its status. It has no agent until it is next used, and its conversation is read from disk when a client first watches it.
 
 The `RestartCause` only chooses the notice and the log line.
 
@@ -101,13 +123,14 @@ The `RestartCause` only chooses the notice and the log line.
 - `LaunchRecord` (`Sources/MCHost/Resilience/LaunchRecord.swift`) holds what a launch repeats: the agent conversation, model, effort and working directory. It lives in the session's own row and is never sent to clients.
 - Nothing is re-sent to the agent. The agent's handshake (`ready`) makes the session `idle`.
 - A second resume while the first is under way waits for the same launch. The agent is spawned once.
-- The conversation so far is read from the driver (`AgentSession.history`) and replaces what the timeline holds, before any live event. A driver without history leaves the timeline as it is.
+- Resume clears the session's crash count. Three crashes within a minute stop every other start of its agent (spec §6.6).
+- A conversation that is not in the timeline yet is read from the driver (`AgentSession.history`), before any live event. One that was already read from disk is kept as it is.
 
 With `ResilienceConfig.autoResume` on, `SessionRecovery.resumeAll` resumes every interrupted session at host start, one after the other.
 
 ## Pending decisions across a restart
 
-A pending decision belongs to a request of a live agent process. No process survives a restart, so `recoverSessions` expires every pending decision at start. Nothing re-attaches to one.
+A pending decision of a cold, dead or unreachable session expires at start. A re-attached session keeps its decisions: the restore settles them (`settleRestore`, see [session-broker.md](session-broker.md#the-engines-side)).
 
 The update prompt on a host tells the user how many decisions are pending (`UpdateNotice.pendingDecisions`). See [updates.md](updates.md).
 

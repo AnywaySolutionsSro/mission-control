@@ -35,7 +35,7 @@ private func waitForCapture(_ controller: TmuxController, name: String, containi
     return text
 }
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func tmuxLifecycle() async throws {
     try await withPrivateServer { controller, _ in
         #expect(try await controller.list().isEmpty)
@@ -55,7 +55,7 @@ func tmuxLifecycle() async throws {
     }
 }
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func tmuxFailureSurfacesAsError() async throws {
     try await withPrivateServer { controller, _ in
         try await controller.start(name: "x", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
@@ -68,7 +68,7 @@ func tmuxFailureSurfacesAsError() async throws {
     }
 }
 
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func privateServerCleanupRunsOnFailure() async throws {
     struct Boom: Error {}
     let captured = Box()
@@ -91,7 +91,7 @@ private final class Box: @unchecked Sendable {
 
 /// Several lines reach the pane through `load-buffer` (stdin) and `paste-buffer`, and the
 /// buffer is gone afterwards; the pane's screen reads back without history.
-@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
+@Test(.realProcesses, .enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
 func tmuxPastesSeveralLines() async throws {
     try await withPrivateServer { _, server in
         let runner = SystemProcessRunner()

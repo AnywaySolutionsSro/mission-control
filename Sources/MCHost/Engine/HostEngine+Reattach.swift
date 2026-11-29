@@ -93,12 +93,27 @@ extension HostEngine {
     func reattach(_ session: SessionInfo) async {
         do throws(AgentFailure) {
             _ = try await ensureRunning(session, use: .attach)
+            // The start-up ends with the session settled: its cards are its own again.
+            await withCheckedContinuation { settled in
+                if drive.gate.suppressesSideEffects(session.id) {
+                    drive.settleWaiters[session.id, default: []].append(settled)
+                } else {
+                    settled.resume()
+                }
+            }
         } catch {
             log("host: re-attaching session \(session.id) failed (\(error.logWord))")
             if registry.session(session.id) == nil, !drive.unreachable.contains(session.id) {
                 await leaveUnreachable(session.id, notice: Self.notReattachedNotice)
             }
         }
+    }
+
+    /// The session's events are live again (its replay ended, or it is gone): whoever
+    /// waits for its restore goes on.
+    func endGate(of sessionId: String) {
+        drive.gate.end(sessionId)
+        for waiter in drive.settleWaiters.removeValue(forKey: sessionId) ?? [] { waiter.resume() }
     }
 
     // MARK: Dead brokers
@@ -131,7 +146,7 @@ extension HostEngine {
         guard drive.collecting.remove(sessionId) != nil else { return }
         registry.remove(sessionId)
         drive.unreachable.remove(sessionId)
-        drive.gate.end(sessionId)
+        endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         if let session = try? session(sessionId) {
             expireDecisions(of: session, reason: Self.agentGoneReason)

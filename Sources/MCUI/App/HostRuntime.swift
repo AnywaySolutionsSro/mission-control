@@ -4,8 +4,6 @@ import MCHost
 import MCProtocol
 
 public enum HostRuntimeError: Error, Equatable, Sendable {
-    /// No longer thrown: sessions are driven without `mc-hook`. Kept until the hook relay goes.
-    case hookMissing
     /// Another Octopod already hosts from this folder; nothing was touched.
     case alreadyRunning
     /// Starting failed; the message is safe to show.
@@ -13,7 +11,6 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .hookMissing: "mc-hook is missing next to the app."
         case .alreadyRunning: "Octopod is already hosting on this Mac."
         case .failed(let message): message
         }
@@ -21,8 +18,8 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 }
 
 /// The host inside the app (roles `host` and `both`): the engine, which drives each
-/// session's agent under a broker of its own that outlives the app, and its control socket
-/// for the UI (and the laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
+/// session's agent as a process of its own, and its control socket for the UI (and the
+/// laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
 @MainActor
 public final class HostRuntime {
     public let paths: HostPaths
@@ -40,6 +37,8 @@ public final class HostRuntime {
     private let keys: any APIKeyProvider
     private let powerAssertions: any PowerAssertions
     private let bootTime: @Sendable () -> Date?
+    private let agentRuntime: AgentRuntime
+    private let orphanProbe: OrphanReaper.Probe
     let runsInitiative: Bool
     private var servers: (control: ControlServer, lock: HostLock, engine: HostEngine)?
     /// Stopping the agents after the last `stop()`; `sessionsStopped()` waits for it.
@@ -62,24 +61,33 @@ public final class HostRuntime {
     /// host (`standard`) ever reads the Keychain. `runsInitiative` lets the supervisor run its
     /// initiative checks (brew, npm, pnpm, pip, softwareupdate) in `<root>/initiative`; off
     /// unless asked, so no test or e2e run starts them.
+    ///
+    /// Nothing here has a default that reaches the real system: the tmux server, the home,
+    /// the process runners, the network, the Keychain, the login shell, power assertions,
+    /// the agent runtime and the process probe are all named by the caller. The app's own
+    /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
         paths: HostPaths,
         hookBinary: URL?,
-        tmuxServer: String = TerminalCommand.tmuxServer,
-        home: String = NSHomeDirectory(),
-        runner: any ProcessRunning = SystemProcessRunner(),
-        updateRunner: any ProcessRunning = SystemProcessRunner(timeout: .seconds(600)),
-        http: any HTTPPosting = URLSessionPoster(),
-        replies: any NtfyStreaming = URLSessionNtfyStream(),
-        secrets: any PhoneSecretStoring = KeychainSecretStore(),
-        loginItem: LoginItem? = nil,
-        loginPath: LoginShellPath? = LoginShellPath.live(),
-        keys: any APIKeyProvider = NoAPIKey(),
-        powerAssertions: any PowerAssertions = IOKitPowerAssertions(),
-        bootTime: @escaping @Sendable () -> Date? = { RunMarker.kernelBootTime() },
+        tmuxServer: String,
+        home: String,
+        runner: any ProcessRunning,
+        updateRunner: any ProcessRunning,
+        http: any HTTPPosting,
+        replies: any NtfyStreaming,
+        secrets: any PhoneSecretStoring,
+        loginItem: LoginItem?,
+        loginPath: LoginShellPath?,
+        keys: any APIKeyProvider,
+        powerAssertions: any PowerAssertions,
+        bootTime: @escaping @Sendable () -> Date?,
+        agentRuntime: AgentRuntime,
+        orphanProbe: OrphanReaper.Probe,
         runsInitiative: Bool = false,
         log: (@Sendable (String) -> Void)? = nil
     ) {
+        self.agentRuntime = agentRuntime
+        self.orphanProbe = orphanProbe
         self.runsInitiative = runsInitiative
         self.keys = keys
         self.powerAssertions = powerAssertions
@@ -125,6 +133,10 @@ public final class HostRuntime {
     /// Does nothing when already running.
     public func start() async throws(HostRuntimeError) {
         guard servers == nil else { return }
+        // A stop that is still ending the last run's agents finishes first: two hosts never
+        // drive one session.
+        await sessionShutdown?.value
+        sessionShutdown = nil
         let resilience: ResilienceConfig
         do {
             try paths.prepare()
@@ -132,7 +144,7 @@ public final class HostRuntime {
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
             if let hookBinary { installRelay(nextTo: hookBinary) }
-            let (engine, config) = try makeEngine(keepAwake: resilience.keepAwake)
+            let (engine, config) = try makeEngine()
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
@@ -234,7 +246,7 @@ public final class HostRuntime {
 
     /// The engine and the config it was made from (phone approvals and the health monitor
     /// read it).
-    private func makeEngine(keepAwake: Bool) throws -> (HostEngine, HostConfig) {
+    private func makeEngine() throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
@@ -257,12 +269,14 @@ public final class HostRuntime {
             app: .reading { link.engine },
             runner: runner,
             log: log,
-            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil
+            initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
+            // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
+            home: home
         )
         self.supervisor = supervisor
         let engine = HostEngine(
             store: store,
-            rules: RuleEngine(),
+            rules: RuleEngine(home: home),
             tmux: TmuxController(
                 runner: runner, tmux: URL(fileURLWithPath: config.tmuxPath), server: tmuxServer,
                 appEnvironment: ProcessInfo.processInfo.environment, scrubsServerEnvironment: true,
@@ -280,37 +294,40 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
-            runtime: Self.agentRuntime(
-                dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, keepAwake: keepAwake, log: log),
-            orphanProbe: .live
+            home: home,
+            runtime: Self.prepared(agentRuntime, dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, log: log),
+            orphanProbe: orphanProbe
         )
         link.engine = engine
         return (engine, config)
     }
 
     /// The app's build, which names its broker program's installed copy.
-    static var appBuild: String {
+    public static var appBuild: String {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
     }
 
-    /// How the engine runs agents. With the broker program (`octopod-agentd`) beside
-    /// `mc-hook` and installed into `<root>/bin`, every agent runs under a broker of its
-    /// own and outlives the app (spec §6a). Without it (a build that lacks it, or an
-    /// install that failed), agents run as the app's own processes, and the log says so.
-    static func agentRuntime(
-        dataRoot: URL, nextTo hook: URL?, build: String, keepAwake: Bool, log: @escaping @Sendable (String) -> Void
+    /// The runtime the engine gets. One with brokers needs the broker program
+    /// (`octopod-agentd`, beside `mc-hook`) installed into `<root>/bin` first; when it is
+    /// missing or cannot be installed, agents run as the app's own processes instead, and
+    /// the log says so. A runtime without brokers is used as it is.
+    static func prepared(
+        _ runtime: AgentRuntime, dataRoot: URL, nextTo hook: URL?, build: String, log: @Sendable (String) -> Void
     ) -> AgentRuntime {
+        guard runtime.broker != nil else { return runtime }
+        var direct = runtime
+        direct.broker = nil
         guard let bundled = hook?.deletingLastPathComponent().appendingPathComponent(BrokerArguments.program) else {
             log("host: no broker program; agents run as the app's own processes")
-            return .live(log: log)
+            return direct
         }
         do {
             try BrokerLauncher(paths: BrokerPaths(dataRoot: dataRoot)).install(bundled: bundled, build: build)
+            return runtime
         } catch {
             log("host: could not install the broker program (\(error)); agents run as the app's own processes")
-            return .live(log: log)
+            return direct
         }
-        return .brokered(dataRoot: dataRoot, build: build, keepAwake: keepAwake, log: log)
     }
 
     /// "Approve from phone" when the config turns it on and its Keychain secret is usable.
@@ -348,6 +365,18 @@ public final class HostRuntime {
         await sessionShutdown?.value
     }
 
+    /// Stops every session's agent and waits for it (at most the engine's limit). The app
+    /// calls it before it quits, while it can still wait; `stop()` then finds it done.
+    public func stopSessions() async {
+        beginSessionShutdown()
+        await sessionShutdown?.value
+    }
+
+    private func beginSessionShutdown() {
+        guard sessionShutdown == nil, let engine = servers?.engine else { return }
+        sessionShutdown = Task { await engine.shutdownSessions() }
+    }
+
     /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
     /// the run as cleanly ended, and begins letting go of every session's agent
     /// (`HostEngine.shutdownSessions`: an agent under a broker is detached and runs on, any
@@ -369,9 +398,9 @@ public final class HostRuntime {
         let keepAwake = keepAwake
         Task { await keepAwake?.setBusy(false) }
         servers?.control.stop()
+        beginSessionShutdown()
         if let engine = servers?.engine {
             Task { await engine.setPhone(nil) }
-            sessionShutdown = Task { await engine.shutdownSessions() }
         }
         servers = nil
     }

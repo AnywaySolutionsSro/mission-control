@@ -273,6 +273,7 @@ extension HostEngine {
     /// Every pending decision the session had before that nothing holds now expires: its
     /// request is closed ("unknown request" and "already answered" alike).
     func settleRestore(of sessionId: String) async {
+        defer { endGate(of: sessionId) }
         let requests = drive.replayed.removeValue(forKey: sessionId) ?? []
         guard let driver = registry.session(sessionId), let durable = driver as? any DurableSession else { return }
         let before = ((try? store.pendingDecisions()) ?? []).filter { $0.sessionId == sessionId }.map(\.id)

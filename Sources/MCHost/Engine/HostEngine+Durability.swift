@@ -62,11 +62,11 @@ extension HostEngine {
     /// a driver the engine let go of (quit, drop) ended as asked; a journal that was read to
     /// its end (`collect`) is finished; any other ended because its broker was lost, so what
     /// the agent does is not known: the session waits for a scan.
-    func eventsEnded(of sessionId: String, driver: any AgentSession) async {
+    func eventsEnded(of sessionId: String, generation: Int) async {
         if drive.collecting.contains(sessionId) { return await finishCollect(sessionId) }
-        guard let current = registry.session(sessionId), current as AnyObject === driver as AnyObject else { return }
+        guard registry.generation(of: sessionId) == generation else { return }
         registry.remove(sessionId)
-        drive.gate.end(sessionId)
+        endGate(of: sessionId)
         drive.unreachable.insert(sessionId)
         if let session = try? session(sessionId) {
             expireDecisions(of: session, reason: Self.agentGoneReason)
@@ -93,6 +93,26 @@ extension HostEngine {
             guard !broker.isHeld(sessionId) else { return }
             _ = broker.removeFolder(sessionId)
         }
+    }
+
+    // MARK: The policy
+
+    /// Keeps the policy a Codex session last reported (nil forgets it), so a restore from a
+    /// journal that was cut is handed it back (`AgentLaunchSpec.lastAppliedPolicy`).
+    func keepPolicy(_ policy: CodexPolicy?, of sessionId: String) {
+        do {
+            let text = try policy.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+            try store.setPolicy(text, sessionId: sessionId)
+        } catch {
+            log("host: storing the policy of session \(sessionId) failed: \(error)")
+        }
+    }
+
+    /// The policy stored for the session; nil when there is none or it does not read back
+    /// (the policy is then not known, which a driver treats as such).
+    func storedPolicy(of sessionId: String) -> CodexPolicy? {
+        guard let text = try? store.policy(sessionId: sessionId) else { return nil }
+        return try? JSONDecoder().decode(CodexPolicy.self, from: Data(text.utf8))
     }
 
     // MARK: The journal
@@ -204,6 +224,26 @@ extension HostEngine {
             _ = setStatus(of: sessionId, to: .interrupted)
         }
         await closeTimeline(of: sessionId, reason: notice)
+    }
+
+    // MARK: Starting
+
+    /// How a driver gets its transport: under a broker when the runtime has brokers, else
+    /// as a process of the host's own. The engine keeps what was made (`box`).
+    func transportMaker(
+        for session: SessionInfo, use: BrokerRuntime.Use, box: TransportBox
+    ) -> @Sendable (TransportSpec) -> any AgentTransport {
+        let (id, agent) = (session.id, session.agent)
+        guard let broker = runtime.broker else {
+            let makeTransport = runtime.makeTransport
+            return { box.keep(makeTransport($0)) }
+        }
+        return { box.keep(broker.transport(id, agent, use, $0)) }
+    }
+
+    static func howStarted(_ use: BrokerRuntime.Use, _ conversation: AgentLaunchSpec.Conversation) -> String {
+        guard use == .launch else { return "re-attached" }
+        return conversation.isNew ? "new conversation" : "resumed"
     }
 
     // MARK: A start that failed

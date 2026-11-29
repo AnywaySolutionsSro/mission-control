@@ -37,6 +37,9 @@ public struct SupervisorAppAccess: Sendable {
     /// Whether other heavy work runs now (a housekeeping scan or clean-up): the initiative
     /// checks wait for it.
     public var heavyWork: @Sendable () async -> Bool = { false }
+    /// The agents' CLIs as the inventory last saw them (version, usable, signed in); none
+    /// before the first check.
+    public var agents: @Sendable () async -> [AgentStatus] = { [] }
 
     public init(
         usage: @escaping @Sendable () async -> SubscriptionUsage? = { nil },
@@ -130,6 +133,12 @@ struct SupervisorSelfReads: Sendable {
     var budget: @Sendable () async -> SupervisorBudget?
     /// The suggestions feed of a project, or (nil) everything, with the count left out.
     var suggestions: @Sendable (_ projectPath: String?) async -> (items: [Suggestion], more: Int)
+    /// The board: a project's goals with their plans, or (nil) every goal's. None until a board exists.
+    var board: @Sendable (_ projectPath: String?) async -> [GoalWithSteps] = { _ in [] }
+    /// An agent's last known catalog (its commands, models and modes); nil when none is known.
+    var catalog: @Sendable (_ agent: AgentKind) async -> SessionCatalog? = { _ in nil }
+    /// The saved notes of a project, or (nil) the global ones, oldest first.
+    var notes: @Sendable (_ projectPath: String?) async -> [SupervisorNote] = { _ in [] }
 
     init(
         ideas: @escaping @Sendable (_ projectPath: String) async -> [(idea: SupervisorIdea, dismissReason: String?)] = { _ in [] },

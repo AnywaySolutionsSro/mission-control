@@ -72,7 +72,7 @@ public actor HostEngine {
     /// Session worktrees and the Git panel (`HostEngine+Git`).
     let git: GitService
     /// Computes a session's changes for the review (`HostEngine+Review`).
-    let review = ChangeReview()
+    let review: ChangeReview
     /// Where the review's file text is read: never on this actor.
     var reviewReads = BlockingReads(label: "MCHost.review-reads")
     let dialogTiming: DialogTiming
@@ -95,7 +95,7 @@ public actor HostEngine {
     /// Checks laptops' presence proofs and remembers the ones used (`HostEngine+Presence`).
     var presence = PresenceGate()
     /// Session artifacts (`HostEngine+Artifacts`).
-    var artifacts = ArtifactService()
+    var artifacts: ArtifactService
     /// Composer attachments (`HostEngine+Attachments`), made on first use.
     var attachments: AttachmentService?
     /// Each session's background work as its agent last reported it (`HostEngine+DriveEvents`);
@@ -119,8 +119,14 @@ public actor HostEngine {
     let newSessionId: @Sendable () -> String
     /// AI leftovers on the Studio's disk (`HostEngine+Housekeeping`).
     var housekeeping = HousekeepingState()
-    /// The home folder `~` in project sources means (tests point it elsewhere).
-    var projectHome = FileManager.default.homeDirectoryForCurrentUser.path
+    /// The home folder `~` in project sources means: the home the host was given, else
+    /// `noHome`. Never looked up here.
+    var projectHome: String
+    /// The home of an engine built without one: an empty folder nobody can write to.
+    static let noHome = "/var/empty"
+    /// The home folder the agents keep their conversations under (`~/.claude`, `~/.codex`),
+    /// as the host was given it. `nil`: none is read (an engine built without one).
+    let agentHome: String?
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
@@ -141,12 +147,18 @@ public actor HostEngine {
         supervisor: SupervisorService? = nil,
         lifecycle: AgentLifecycle? = nil,
         git: GitService? = nil,
+        review: ChangeReview? = nil,
+        home: String? = nil,
         runtime: AgentRuntime = .unavailable,
         agentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
         orphanProbe: OrphanReaper.Probe = .none,
         newSessionId: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.lifecycle = lifecycle
+        self.review = review ?? ChangeReview()
+        self.agentHome = home
+        self.projectHome = home ?? Self.noHome
+        self.artifacts = ArtifactService(.live(home: home ?? Self.noHome))
         self.runtime = runtime
         self.agentEnvironment = agentEnvironment
         self.orphanProbe = orphanProbe

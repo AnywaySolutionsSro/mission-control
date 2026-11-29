@@ -126,7 +126,9 @@ struct StreamingViewTests {
 
     @MainActor @Observable final class Conversation {
         var rows: [TimelineRow]
-        var isFollowing = true
+        /// The list's own reports drive it, as the model's store does.
+        var follower = TailFollower()
+        var isFollowing: Bool { follower.isFollowing }
 
         init(_ rows: [TimelineRow]) {
             self.rows = rows
@@ -140,8 +142,9 @@ struct StreamingViewTests {
             ConversationList(
                 rows: conversation.rows, hasEarlier: false,
                 follow: TailFollowInput(
-                    isFollowing: conversation.isFollowing, unseenCount: 0,
-                    onUserScroll: { conversation.isFollowing = $0 }, onJumpToLatest: {}),
+                    follower: conversation.follower,
+                    onScroll: { conversation.follower = conversation.follower.scrolled(distanceFromBottom: $0, byUser: $1) },
+                    onJumpToLatest: {}),
                 onShowEarlier: {}
             )
             .frame(width: 600, height: 500)

@@ -24,12 +24,24 @@ public struct SupervisorNote: Codable, Sendable, Hashable, Identifiable {
     /// One paragraph, at most `SupervisorNoteLimits.maxBytes` bytes once cleaned by the host.
     public let text: String
     public let createdAt: Date
+    /// What kind of thing it remembers. Absent from an older host and from a note saved without one.
+    public let kind: MemoryKind?
+    /// Why a decision was taken. Absent like `kind`.
+    public let reason: String?
+    /// Whose runs are shown it. Absent (an older host, an older note) means its project's.
+    public let scope: MemoryScope?
 
-    public init(id: UUID, projectPath: String, text: String, createdAt: Date) {
+    public init(
+        id: UUID, projectPath: String, text: String, createdAt: Date, kind: MemoryKind? = nil, reason: String? = nil,
+        scope: MemoryScope? = nil
+    ) {
         self.id = id
         self.projectPath = projectPath
         self.text = text
         self.createdAt = createdAt
+        self.kind = kind
+        self.reason = reason
+        self.scope = scope
     }
 }
 

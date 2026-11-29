@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// G9: the exact argument vectors, branch names and the tools they run.
-struct GitCommandTests {
+@Suite(.realProcesses) struct GitCommandTests {
     @Test func everyCommandIsExactlyThis() {
         #expect(GitCommands.status == ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])
         #expect(GitCommands.log == ["log", "-n", "10", "--no-color", "--format=%h%x1f%s%x1f%an%x1f%ct%x1e"])

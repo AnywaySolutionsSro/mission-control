@@ -3,9 +3,9 @@
 > This area is being rebuilt. The tmux engine is replaced by structured drivers and a durable
 > per-session broker; see `docs/superpowers/specs/2026-11-29-structured-sessions-design.md`
 > (§6a and §7a). Today the code holds the journal, the wire types, the paths, the replay
-> contract, the broker process `octopod-agentd`, and the host's side: `BrokerTransport`, the
-> launcher and the scanner. Nothing in the app starts a broker yet: `HostEngine` does not use
-> the host's side so far.
+> contract, the broker process `octopod-agentd`, the host's side (`BrokerTransport`, the
+> launcher and the scanner) and the engine's side: `HostEngine` launches, re-attaches,
+> collects and detaches brokers ([The engine's side](#the-engines-side)).
 
 The broker's code is in `Sources/MCHost/Broker/`. It is protocol-agnostic: it never parses an
 agent's line. The only thing it looks at is whether a line starts with a given prefix.
@@ -60,6 +60,11 @@ A `JournalRecord` is `{seq, dir, at, id?, line}`. `seq` starts at 1 and grows by
 milliseconds since 1970, and `JournalRecord.init` rounds to the millisecond, so a record read
 back equals the one that was journaled. `id` is the write's id. `line` is the agent's bytes,
 Base64 in JSON, so any byte sequence survives.
+
+`CodexSession` restores itself from a replay; see
+[codex-app-server.md](codex-app-server.md#restore). What the engine passes a Codex session's
+broker (the ephemeral prefixes, when to checkpoint, and where the handshake to pin ends) is in
+`Sources/MCHost/Agents/Codex/AppServer/CodexLaunch+Broker.swift`.
 
 ## Journal
 
@@ -591,7 +596,8 @@ wait ends after `timeout` (15 s) on the injected `BrokerClock`; the program is t
 and a driver that knows it runs behind a broker can use `write(_:id:)`, `position()`,
 `failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps`, `degradation` and `detach()`.
 What `ClaudeSession` does with them is in
-[session-engine-structured.md](session-engine-structured.md#under-a-broker).
+[session-engine-structured.md](session-engine-structured.md#under-a-broker), and what
+`CodexSession` does in [codex-app-server.md](codex-app-server.md#under-a-broker).
 `BrokerAttachment` is the actor behind it. One task reads the connection; every other method
 is a call into the actor.
 
@@ -817,6 +823,64 @@ A `dead` entry carries the journal read from disk (`JournalReader.read`, nil whe
 holds none) and `agentAlive`: the agent's `ProcessIdentity` from `meta.json` when a process
 with that pid, group and start time still runs (`BrokerScanner.isRunning`). A pid that was
 given to another program does not match.
+
+## The engine's side
+
+`HostEngine` reaches brokers through `AgentRuntime.broker`, a `BrokerRuntime`
+(`Sources/MCHost/Drive/AgentRuntime+Broker.swift`). `BrokerRuntime.live` makes a
+`BrokerTransport` per session (`launch` with `BrokerArguments` and the agent's ephemeral
+prefixes, or `attach`), scans with `BrokerScanner`, sends `SIGTERM` only to a broker that still
+is the process its `meta.json` names (`BrokerScanner.isRunning`), and deletes a session's
+folder only when it is a private folder of this user. The app builds it with
+`AgentRuntime.brokered`; `HostRuntime.prepared` installs the program first and falls back to
+agents of the app's own when it cannot.
+
+### Launch, attach and the replay gate
+
+`HostEngine.spawn(_:use:)` (`HostEngine+Drive.swift`) gives the driver a transport through
+`transportMaker`. For `attach`:
+
+- `ReplayGate` (`Sources/MCHost/Engine/ReplayGate.swift`) marks the session's events as a
+  replay before `start()`. After `start()` returns, the driver's `EventCounting.emittedEvents`
+  says how many events the restore queued; the gate ends with the last of them (`pumped`).
+  Events emitted live in that moment count as replay: the gate errs towards quiet.
+- While gated, events rebuild the timeline and the session's state and do nothing else: no
+  push or notification (`turnEnded`, `agentExited`), no expiry on a finished turn (`commit`),
+  and a request is kept in `DriveState.replayed` instead of being asked.
+- When the gate ends, `settleRestore` (`HostEngine+Approvals.swift`) meets each kept request
+  that the driver still has open (`openRequests`, not `answeredRequests`) with its stored
+  decision, found by the agent's request id and digest (`DecisionRequestLink`, never
+  `DecisionRecord.requestId`): a pending one is held again under the same record; a resolved
+  one gets its answer written once (`redelivery`: never more than `ApprovalBroker.answer`
+  gives with no scope, form or mode switch; a secret answer, a form and an expired record
+  are a "no"); a request with none is asked anew without a push. Every other pending
+  decision the session had expires (`closedOnRestoreReason`).
+
+### Failures and ends
+
+- **A start that failed** (`startFailed`, `HostEngine+Durability.swift`): a launch failure
+  that may have left a broker running (anything but invalid arguments, a secret or a missing
+  program) scans; a broker found `live` is attached (adopted), never launched again. `busy`
+  shows the session in use by another Octopod; any other broker failure leaves it unreachable.
+- **Events that end without `exited`** (`eventsEnded`): the broker was lost. The session is
+  interrupted, nothing is started for it (`DriveState.unreachable`), and the broker is looked
+  at again (`recheckBroker`): `live` attaches on the next start, `dead` reaps `agentAlive` by
+  identity and collects the journal, nothing clears it, anything else keeps it held.
+- **`exited`** is proof, also from a gone broker's journal (`lostContact` ignores `.gone`).
+  The broker's folder is deleted once nothing holds it (`removeFolderWhenFree`); a new broker
+  for the session waits for that.
+- **A stop** (`stopAgent`) is proven only when the transport reports no `failure()`
+  (`confirmStopped`); otherwise the folder is kept from housekeeping.
+- **After a turn ends**, `checkpointIfAtRest` asks the driver to cut the journal
+  (`DurableSession.checkpoint`, which refuses while anything is open or untaken). The drivers
+  pin their own handshake.
+- **The quit** (`shutdownSessions`, `detachSessions`) detaches every durable agent.
+- **A Codex session's policy** (`AgentEvent.policy`) is stored as it is reported
+  (`keepPolicy`, `Store.setPolicy`) and handed back on every launch and attach
+  (`AgentLaunchSpec.lastAppliedPolicy`), so a session restored from a cut journal keeps it.
+
+Not done here: the terminal hand-off's wait for the broker's `final` (I4's `TerminalHandoff`
+is not in this tree yet).
 
 ## Tests
 

@@ -167,6 +167,8 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     var endsAfterReplay = false
     /// `answer` never returns: the host dies before the answer is written.
     var holdsAnswers = false
+    /// `answer` fails with this.
+    var answerRefusal: AgentFailure?
 
     init(spec: AgentLaunchSpec, makeTransport: @escaping @Sendable (TransportSpec) -> any AgentTransport) {
         self.spec = spec
@@ -221,6 +223,7 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
             try? await Task.sleep(for: .seconds(3_600))
             throw .notRunning
         }
+        if let answerRefusal { throw answerRefusal }
         let taken = lock.withLock { () -> Bool in
             guard open.contains(id) else { return false }
             open.removeAll { $0 == id }
@@ -336,7 +339,7 @@ final class DurableRig: @unchecked Sendable {
         if brokered { runtime.broker = brokers.runtime }
         let (clock, ids, home) = (clock, ids, base.appendingPathComponent("home").path)
         let engine = HostEngine(
-            store: store, rules: RuleEngine(),
+            store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }), paths: paths, config: config,
             hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, log: lines.sink, timeline: timeline,

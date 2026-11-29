@@ -6,7 +6,7 @@ import Testing
 /// R1 security review, G5-1: an attached tmux client (the forced command of the app's SSH
 /// key attaches one) must not be a shell. The app's server runs without a prefix key or
 /// any key binding.
-@Suite struct TmuxLockdownTests {
+@Suite(.realProcesses) struct TmuxLockdownTests {
     private func scratch() throws -> HostPaths {
         let root = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lock-" + UUID().uuidString.prefix(8))
         let paths = HostPaths(root: root)

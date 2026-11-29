@@ -50,15 +50,16 @@ The session header shows the name, the status, the agent and the permission mode
 
 Switch sessions without the mouse:
 
-- ⌘] and ⌘[: next and previous session in the same project;
-- ⌃Tab: the next session that needs you, in any project;
+- ⌃Tab and ⌃⇧Tab (or ⌘] and ⌘[): next and previous session, in the sidebar's order, wrapping. From a project page they open that project's first or last session;
+- ⌥⌘1 to ⌥⌘9: the first to ninth session in the sidebar's order;
+- ⌘Return: the session's oldest approval, or the next session that needs you;
 - the chevron beside the name lists the project's other sessions.
 
 The button at the left of the header hides or shows the sessions list.
 
 ## Interrupt
 
-**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". The Escape key in Octopod never interrupts.
+**Interrupt** (⌘.) stops the agent's current turn; the session stays. It is on the Now card. Octopod sends the agent an Escape key and shows "Interrupt sent to NAME". Escape also interrupts, as in the agent's own terminal: with nothing open to close and the keyboard in the composer or on the conversation, Escape interrupts a working agent. Escape first closes whatever is open (a list, the palette, a sheet, a question bar). On an approval card it only leaves the card.
 
 ## Banners
 
@@ -137,10 +138,18 @@ Running sessions keep the agent build they started with. When a newer Claude Cod
 
 Sessions that were running show **Interrupted by a restart**, and a banner offers to resume them. See [After the Studio restarts](health-and-housekeeping.md#after-the-studio-restarts).
 
-This also applies when Octopod on the Studio quits, crashes or is updated: quitting stops every session's agent.
+When Octopod on the Studio quits, crashes or is updated, sessions keep running: each agent runs under a small helper process that outlives the app. When Octopod starts again, it finds them and picks up where they are.
 
-- A session whose agent was in the middle of a turn shows **Interrupted**. Its conversation ends with a note that says whether Octopod or the Studio restarted. Approvals that were waiting are closed; the agent asks again after you resume.
-- A session that was waiting for you keeps its status. Its agent starts again when you next use the session.
+- A turn that ran on while Octopod was away shows everything it did, in order, once. You get no phone pushes for what happened meanwhile.
+- An approval that was waiting is still the same card, waiting for you. Answering it works once.
+- If you decided an approval just before Octopod went away and the agent never got the answer, the agent gets it now.
+- If the helper process itself stopped, the session shows **Interrupted**, with a note, and keeps the conversation up to that point. **Resume** continues it.
+- If Octopod cannot reach a session's agent, or another Octopod is using it, the session shows **Interrupted** with a note saying so, and Octopod starts nothing for it. **Resume** looks again.
+
+After the Studio itself restarts, agents are gone:
+
+- A session whose agent was in the middle of a turn shows **Interrupted**. Its conversation is still there, and ends with a note that says the Studio restarted. Approvals that were waiting are closed; the agent asks again after you resume.
+- A session that was waiting for you keeps its status and its conversation. Its agent starts again when you next use the session.
 
 ## When an agent stops by itself
 
@@ -148,6 +157,8 @@ This also applies when Octopod on the Studio quits, crashes or is updated: quitt
 - **The agent ended:** the session shows **Interrupted**, with a note in the conversation. Press **Resume** to carry on.
 
 In both cases approvals that were waiting are closed.
+
+If the agent crashes three times within a minute, the conversation says so and Octopod stops starting it by itself. **Resume** tries again.
 
 ## When the laptop is offline
 

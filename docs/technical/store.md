@@ -135,6 +135,8 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - A record's `request_id` is unique. For a request of a structured session it is the decision's own id, because the agents' request ids repeat.
 - `decided_by` is stored as text: `user`, `phone`, or `rule:<name>` (`Store.encode`).
 - `Store.decision(id:)` reads one record (`Store+Drive.swift`).
+- `decision_requests` (`Store+Durable.swift`) links a decision to the agent's own request id and digest (`DecisionRequestLink`). `HostEngine.ask` saves it with the record; a link that cannot be saved denies the request. `requestLinks(sessionId:)` reads at most `Store.maxRequestLinks`, newest decision first. `pruneRequestLinks` forgets links whose decision is gone.
+- `session_policies` keeps one policy text per session (`setPolicy`, `policy(sessionId:)`), at most `Store.maxPolicyBytes`; a longer one is not kept.
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
 ## Migrations
@@ -146,6 +148,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 1. It reads `user_version`.
 2. It throws if the database is newer than the code (`database schema version N is newer than M`).
 3. It applies each later group in its own transaction and sets `user_version` at the end of that transaction.
+4. `Migrations.checkSchema` checks that `sessions` has the `drive` column, and throws `StoreError.invalid` otherwise. Two builds once numbered different steps 18 (the session reset here, a supervisor table there), so a database can say "18" without ever having had its sessions reset. The store refuses it instead of running on the terminal engine's schema.
 
 | Version | Adds |
 |---|---|
@@ -168,10 +171,11 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 17 | `supervisor_suggestions`, `supervisor_suggestion_mutes` (`SuggestionStore.schema`) |
 | 18 | The reset for structured sessions (`Store.driveMigration`, `Store+Drive.swift`) |
 | 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
+| 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`) |
 
 ### What version 18 does
 
-Version 18 is not additive. Sessions of the tmux engine have no process a driver could attach to, so they are dropped, not converted. Their conversations stay on disk and can be resumed from the Resume list.
+Version 18 is not additive. Sessions of the tmux engine have no process a driver could attach to, so they are dropped, not converted. Their conversations stay on disk and can be resumed from the Resume list, which starts a driven session on the chosen conversation (`HostEngine.resumeConversation`).
 
 - `sessions` is dropped and created again with the columns above. `transcript_path` and `hooks_seen` are gone.
 - `session_launch` is dropped. Its columns moved into `sessions`.
@@ -206,7 +210,7 @@ These follow from the code as it is:
 | `ntfy` | `NtfyConfig`: `server`, `topic`, `enabled`, `kinds` |
 | `claudePath`, `tmuxPath` | Absolute paths, resolved at first run |
 | `codexPath` | Optional. Filled in once a `codex` executable exists |
-| `supervisor` | `SupervisorConfig`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay` |
+| `supervisor` | `SupervisorConfig`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, `brain` (`apiOnly` when absent or unknown; nothing reads it yet) |
 | `defaultAgent`, `claudeDefaults`, `codexDefaults` | What New Session preselects |
 | `phone` | `PhoneApprovalsConfig`: `enabled`, `replyTopic`, `delaySeconds` |
 | `housekeeping` | `HousekeepingConfig`: `cleansAutomatically` |

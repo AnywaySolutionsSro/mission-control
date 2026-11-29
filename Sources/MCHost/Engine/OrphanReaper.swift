@@ -9,8 +9,10 @@ import Foundation
 /// belongs to) the recorded process group. A pid that was reused by another program fails
 /// at least the start time. The whole group is killed, so the agent's own children go too.
 ///
-/// A descendant that made its own session (`setsid`) is in another group and is not
-/// reached: it is left running, as it would be after a terminal closed.
+/// Two cases are left running, as they would be after a terminal closed:
+/// - a descendant that made its own session (`setsid`): it is in another group;
+/// - the members of a group whose leader (the agent) is gone: with no leader the pid
+///   cannot be checked, and the group's number alone identifies nothing.
 public enum OrphanReaper {
     /// How processes are read and killed: the system's in the app, tables in tests.
     public struct Probe: Sendable {
@@ -55,8 +57,8 @@ public enum OrphanReaper {
 
     /// The agents that dead brokers left running (`BrokerScan.dead`'s `agentAlive`): each
     /// group is killed only when its leader still is the process the broker's `meta.json`
-    /// named, checked once more at this moment (pid, start time and group). The program is
-    /// not compared: the broker recorded the path it started, which the kernel may name
+    /// named, checked once more at this moment (`matches(_:probe:)`). The program is not
+    /// compared: the broker recorded the path it started, which the kernel may name
     /// otherwise (a script, a link). Returns the ids of the sessions whose agent was killed.
     @discardableResult
     static func reapAgents(
@@ -71,17 +73,18 @@ public enum OrphanReaper {
         return killed
     }
 
-    /// Every field agrees with the live process. A pid or group of 0 or 1 names the caller's
-    /// own group or `launchd`'s, and the host's own group is never a target either.
+    /// Every field agrees with the live process (`matches(_:probe:)`), and so does its program.
     static func matches(_ identity: ProcessIdentity, executable: String, probe: Probe) -> Bool {
         guard !executable.isEmpty, matches(identity, probe: probe) else { return false }
         return probe.executable(identity.pid) == executable
     }
 
-    /// Pid, group and start time agree with the live process, and neither id names more
-    /// than one agent's group.
+    /// Pid, group and start time agree with the live process, and the process leads its own
+    /// group, as every agent the host or a broker spawns does: a group the agent merely
+    /// belongs to is somebody else's. A pid or group of 0 or 1 names the caller's own group
+    /// or `launchd`'s, and the host's own group is never a target either.
     static func matches(_ identity: ProcessIdentity, probe: Probe) -> Bool {
-        guard identity.pid > 1, identity.pgid > 1, identity.pgid != getpgrp(),
+        guard identity.pid > 1, identity.pgid == identity.pid, identity.pgid != getpgrp(),
               let recorded = microseconds(identity.startedAt),
               let started = probe.startTime(identity.pid).flatMap(microseconds), started == recorded
         else { return false }
@@ -115,7 +118,8 @@ extension OrphanReaper.Probe {
             return group > 0 ? group : nil
         },
         killGroup: { group, signal in
-            guard group > 1 else { return }
+            // Never from a test that did not opt in (`RealProcesses`).
+            guard group > 1, !RealProcesses.refused else { return }
             _ = killpg(group, signal)
         })
 }

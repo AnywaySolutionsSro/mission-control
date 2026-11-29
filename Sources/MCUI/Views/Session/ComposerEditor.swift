@@ -27,6 +27,8 @@ import SwiftUI
 struct ComposerEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
+    /// In a session fading out after a switch (`SessionLeaving`): never asks for the keyboard.
+    @Environment(\.sessionIsLeaving) var isLeaving
     var isEnabled = true
     var caretRequest = 0
     var caret: ComposerCaret?
@@ -65,7 +67,8 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.drawChips(chips)
         coordinator.textView.isEditable = isEnabled
         coordinator.textView.onPasteboard = onPasteboard
-        coordinator.applyFocusRequest(isFocused && isEnabled)
+        // A session fading out after a switch never takes the keyboard from the new one.
+        coordinator.applyFocusRequest(isFocused && isEnabled && !isLeaving)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -232,7 +235,7 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
             textView.window?.selectPreviousKeyView(nil)
         case .up, .down:
             return recall(command == .up ? .previous : .next)
-        case .newline:
+        case .newline, .right:
             return false
         }
         return true

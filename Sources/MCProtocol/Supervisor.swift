@@ -159,23 +159,36 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     /// A git action (push, draft pull request, worktree removal) on `target`. The click opens
     /// the Git panel's own preview; nothing runs until the user confirms that.
     case gitAction(target: GitTarget, action: GitAction)
-    /// A note for `projectPath`, saved only if the user saves it.
-    case saveNote(projectPath: String, text: String)
+    /// A note for `projectPath`, saved only if the user saves it. `kind`, `reason` (why a
+    /// decision was taken) and `scope` are absent from an older host and left out when nil.
+    case saveNote(projectPath: String, text: String, kind: MemoryKind? = nil, reason: String? = nil, scope: MemoryScope? = nil)
     /// A control of one session (interrupt, compact, model, stop a task, resume), sent only
     /// when the user clicks. `reason` is the supervisor's own words, shown as its opinion.
     case sessionControl(sessionId: String, control: SessionControl, reason: String)
     /// A pending approval request put in front of the user, with the supervisor's suggestion
     /// (none, or a verdict) and its reason. The decision stays the user's.
     case reviewDecision(decisionId: UUID, suggestion: Verdict?, reason: String)
+    /// A plan for a goal, saved to the board only if the user saves it.
+    case savePlan(PlanDraft)
+    /// A session described in full (`SessionBrief`), started only by the user.
+    case startBrief(SessionBrief)
+    /// One to `BoardLimits.batch` sessions for steps that do not depend on each other; the
+    /// user picks which start.
+    case startBriefs([SessionBrief])
+    /// Retire a note the user saved, or replace its text, once the user confirms.
+    case retireNote(noteId: UUID, reason: String, replacement: String?)
+    /// A standing grant, given only by the user.
+    case giveGrant(GrantDraft)
     case unknown
 
-    private enum Case: String, CodingKey {
+    fileprivate enum Case: String, CodingKey {
         case startSession, chooseProjectLogo, replyToSession, cleanUp, gitAction, saveNote, sessionControl, reviewDecision
+        case savePlan, startBrief, startBriefs, retireNote, giveGrant
     }
 
-    private enum Fields: String, CodingKey {
+    fileprivate enum Fields: String, CodingKey {
         case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
-        case suggestion
+        case suggestion, draft, brief, briefs, noteId, replacement, grant, kind, scope
     }
 
     public init(from decoder: any Decoder) throws {
@@ -205,9 +218,7 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 target: try fields.decode(GitTarget.self, forKey: .target),
                 action: try fields.decode(GitAction.self, forKey: .action))
         case .saveNote:
-            self = .saveNote(
-                projectPath: try fields.decode(String.self, forKey: .projectPath),
-                text: try fields.decode(String.self, forKey: .text))
+            self = try Self.saveNote(fields)
         case .sessionControl:
             self = .sessionControl(
                 sessionId: try fields.decode(String.self, forKey: .sessionId),
@@ -218,6 +229,16 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 decisionId: try fields.decode(UUID.self, forKey: .decisionId),
                 suggestion: try fields.decodeIfPresent(Verdict.self, forKey: .suggestion),
                 reason: try fields.decode(String.self, forKey: .reason))
+        case .savePlan:
+            self = .savePlan(try fields.decode(PlanDraft.self, forKey: .draft))
+        case .startBrief:
+            self = .startBrief(try fields.decode(SessionBrief.self, forKey: .brief))
+        case .startBriefs:
+            self = try Self.batch(fields)
+        case .retireNote:
+            self = try Self.retireNote(fields)
+        case .giveGrant:
+            self = .giveGrant(try fields.decode(GrantDraft.self, forKey: .grant))
         }
     }
 
@@ -243,10 +264,13 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .gitAction)
             try fields.encode(target, forKey: .target)
             try fields.encode(action, forKey: .action)
-        case .saveNote(let projectPath, let text):
+        case .saveNote(let projectPath, let text, let kind, let reason, let scope):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .saveNote)
             try fields.encode(projectPath, forKey: .projectPath)
             try fields.encode(text, forKey: .text)
+            try fields.encodeIfPresent(kind, forKey: .kind)
+            try fields.encodeIfPresent(reason, forKey: .reason)
+            try fields.encodeIfPresent(scope, forKey: .scope)
         case .sessionControl(let sessionId, let control, let reason):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionControl)
             try fields.encode(sessionId, forKey: .sessionId)
@@ -257,10 +281,68 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             try fields.encode(decisionId, forKey: .decisionId)
             try fields.encodeIfPresent(suggestion, forKey: .suggestion)
             try fields.encode(reason, forKey: .reason)
+        case .savePlan(let draft):
+            try Self.write(draft, .draft, in: .savePlan, to: &container)
+        case .startBrief(let brief):
+            try Self.write(brief, .brief, in: .startBrief, to: &container)
+        case .startBriefs(let briefs):
+            try Self.write(briefs, .briefs, in: .startBriefs, to: &container)
+        case .retireNote(let noteId, let reason, let replacement):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .retireNote)
+            try fields.encode(noteId, forKey: .noteId)
+            try fields.encode(reason, forKey: .reason)
+            try fields.encodeIfPresent(replacement, forKey: .replacement)
+        case .giveGrant(let grant):
+            try Self.write(grant, .grant, in: .giveGrant, to: &container)
         case .unknown:
             throw EncodingError.invalidValue(
                 self, .init(codingPath: encoder.codingPath, debugDescription: "an unknown action is never sent"))
         }
+    }
+}
+
+/// The assistant's actions (`SupervisorAssistant.swift`) on the wire.
+extension ThreadAction {
+    /// A batch: one to `BoardLimits.batch` briefs. Any other number does not decode.
+    fileprivate static func batch(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let briefs = try fields.decode([SessionBrief].self, forKey: .briefs)
+        guard (1...BoardLimits.batch).contains(briefs.count) else {
+            throw DecodingError.dataCorruptedError(forKey: .briefs, in: fields, debugDescription: "not one to four briefs")
+        }
+        return .startBriefs(briefs)
+    }
+
+    /// A reason of at most `BoardLimits.noteBytes` bytes and a replacement of 1 to
+    /// `SupervisorNoteLimits.maxBytes`; anything longer does not decode.
+    fileprivate static func retireNote(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let reason = try fields.decode(String.self, forKey: .reason)
+        let replacement = try fields.decodeIfPresent(String.self, forKey: .replacement)
+        guard reason.utf8.count <= BoardLimits.noteBytes,
+              AssistantLimits.isOptionalText(replacement, maxBytes: SupervisorNoteLimits.maxBytes) else {
+            throw DecodingError.dataCorruptedError(forKey: .reason, in: fields, debugDescription: "a retirement outside its limits")
+        }
+        return .retireNote(noteId: try fields.decode(UUID.self, forKey: .noteId), reason: reason, replacement: replacement)
+    }
+
+    /// A note with its optional kind, reason and scope. A reason over `BoardLimits.noteBytes`
+    /// bytes does not decode.
+    fileprivate static func saveNote(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let reason = try fields.decodeIfPresent(String.self, forKey: .reason)
+        guard (reason?.utf8.count ?? 0) <= BoardLimits.noteBytes else {
+            throw DecodingError.dataCorruptedError(forKey: .reason, in: fields, debugDescription: "a reason over its limit")
+        }
+        return .saveNote(
+            projectPath: try fields.decode(String.self, forKey: .projectPath), text: try fields.decode(String.self, forKey: .text),
+            kind: try fields.decodeIfPresent(MemoryKind.self, forKey: .kind), reason: reason,
+            scope: try fields.decodeIfPresent(MemoryScope.self, forKey: .scope))
+    }
+
+    /// Writes `{"<kind>":{"<field>":value}}`.
+    fileprivate static func write<Value: Encodable>(
+        _ value: Value, _ field: Fields, in kind: Case, to container: inout KeyedEncodingContainer<Case>
+    ) throws {
+        var fields = container.nestedContainer(keyedBy: Fields.self, forKey: kind)
+        try fields.encode(value, forKey: field)
     }
 }
 

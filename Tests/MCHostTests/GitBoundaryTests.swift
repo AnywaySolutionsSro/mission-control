@@ -6,7 +6,7 @@ import Testing
 /// GH1, review round 1: the boundaries that do not depend on knowing what a repository's
 /// config says. Each test first shows the vector live with plain git, then that the host's
 /// git is not affected. Real git, temporary repositories.
-struct GitBoundaryTests {
+@Suite(.realProcesses) struct GitBoundaryTests {
     /// A fixture, a program that leaves `marker` behind when anything starts it, and the
     /// host's git on a real runner.
     struct Rig {

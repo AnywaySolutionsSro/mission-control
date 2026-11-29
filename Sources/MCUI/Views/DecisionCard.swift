@@ -79,13 +79,18 @@ struct DecisionCard: View {
             .padding(.vertical, Metrics.cardPadding + Metrics.xs)
     }
 
+    /// The catalog's key for `intent`, on the selected card only: the keys act on that one.
+    func key(_ intent: KeyIntent) -> String? {
+        isSelected ? ShortcutCatalog.hint(for: intent) : nil
+    }
+
     private var actions: some View {
         HStack(spacing: Metrics.sm + 2) {
             Group {
                 approveOrOpen
-                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: "D") }
+                Button(action: deny) { PillLabel(title: "Deny", symbol: "xmark", key: key(.approvalDeny)) }
                     .buttonStyle(PillStyle(kind: .deny))
-                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: "R") }
+                Button(action: reply) { PillLabel(title: "Reply", symbol: nil, key: key(.reply)) }
                     .buttonStyle(PillStyle(kind: .quiet))
             }
             .disabled(!canDecide)
@@ -107,9 +112,9 @@ struct DecisionCard: View {
             Button(action: openLiveView) { PillLabel(title: Self.reviewTitle, symbol: "text.viewfinder", key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
         } else if model.canApprove(card), model.offersSessionScope(card.id) {
-            ScopeControl(approveOnce: approve, approveForSession: approveForSession)
+            ScopeControl(approveOnce: approve, approveForSession: approveForSession, showsKeys: isSelected)
         } else if model.canApprove(card) {
-            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: "A") }
+            Button(action: approve) { PillLabel(title: "Approve", symbol: "checkmark", key: key(.approvalAllow)) }
                 .buttonStyle(PillStyle(kind: .approve))
         } else if !card.hostTruncated {
             Button(action: openFullCommand) { PillLabel(title: "Open full command", symbol: "text.magnifyingglass", key: nil) }

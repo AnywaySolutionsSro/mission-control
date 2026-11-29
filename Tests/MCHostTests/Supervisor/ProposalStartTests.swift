@@ -108,12 +108,12 @@ import Testing
             projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), http: FakeHTTP(),
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in })
         let engine = HostEngine(
-            store: harness.store, rules: RuleEngine(),
+            store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor,
+            clock: { harness.clock.now }, supervisor: supervisor, git: .none(hostRoot: harness.paths.root), review: .none,
             runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
-            agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] })
+            agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)
         let ledger = SupervisorStore(store: harness.store)
         let message = UUID()
         try ledger.insert(Self.proposal(message, path: harness.projectPath, idea: nil), runId: nil)

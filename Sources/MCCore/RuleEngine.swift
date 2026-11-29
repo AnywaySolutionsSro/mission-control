@@ -35,7 +35,7 @@ public struct RuleEngine: Sendable {
     private let scanNames: Set<String>
     private let anywherePatterns: [CommandPattern]
 
-    public init(policy: Policy = .default, home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
+    public init(policy: Policy = .default, home: String) {
         self.policy = policy
         self.home = home
         scanNames = Set(policy.escalateCommands.compactMap { $0.argv.first?.lowercased() })

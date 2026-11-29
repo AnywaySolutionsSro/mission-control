@@ -138,7 +138,7 @@ enum BudgetPolicy {
         switch state {
         case .notConfigured, .stopped:
             return .refuse(reason!)
-        case .limited where origin == .scheduled:
+        case .limited where !origin.isAttended:
             return .refuse(reason!)
         case .limited, .active:
             let hardStop = inputs.config.effectiveHardStopUSD!

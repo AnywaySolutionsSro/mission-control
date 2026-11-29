@@ -15,7 +15,8 @@ struct DraftKeeping {
     init(model: AppModel, sessionId: String) {
         selection = model.storedSelection(for: sessionId)
         selectionMoved = { model.setDraftSelection($0, for: sessionId) }
-        recall = { model.recallPrompt($0, in: sessionId) }
+        // Through the key router (`AppModel.recallByKey`): the editor has checked the caret's edge.
+        recall = { model.recallByKey($0, in: sessionId) }
         isRecalled = { model.isShowingRecalled($0, in: sessionId) }
     }
 }
