@@ -46,8 +46,11 @@ Work sessions never use the API key. They run on the user's agent subscriptions.
 | `dismissIdea(id:reason:)` | Marks the idea dismissed. The client hides the idea at once and sends this only when its Undo toast goes (`AppModel+Undo.swift`). Until the host lists it as dismissed, `ProjectPageStore.dismissing` keeps the card (and whether it was under discussion), so a `projectState` or `ideaUpdated` push cannot bring it back. Undo restores it and its discussion; so does a failed send (offline at commit, or `AppModel.sendFailed`), with "Not connected to the Studio: the idea was not dismissed." |
 | `dismissProposal(messageId:projectPath:)` | Records a thread proposal as dismissed, so it is never startable |
 | `sendThreadMessage(projectPath:text:ideaId:)` | Stores the message and starts a chat run |
+| `addSupervisorNote(projectPath:text:)` | Saves a note for the project ([Notes](#notes)). A text over 500 bytes is refused with "a note is at most 500 bytes" before the store is asked (`SupervisorService.longNoteRefusal`) |
+| `deleteSupervisorNote(projectPath:id:)` | Deletes one of the project's notes ([Notes](#notes)) |
 | `openSupervisor`, `closeSupervisor` | Subscribes to or leaves the global thread. Answered with `supervisorThread` and the budget |
 | `sendSupervisorMessage(text:context:)` | A message to the global thread, with what the user was looking at |
+| `openSuggestions`, `closeSuggestions`, `dismissSuggestion(id:)`, `snoozeSuggestion(id:days:)`, `muteSuggestions(kind:subject:muted:)`, `runSuggestedUpdate(id:facts:proof:)`, `openSoftwareUpdate(proof:)` | The suggestions feed: see [Acting on a suggestion](#acting-on-a-suggestion) |
 
 Later updates reach subscribed clients through their `ClientOutbox`: `projectSummary`, `ideaUpdated`, `threadMessage`, `supervisorBudget`.
 
@@ -677,7 +680,7 @@ The host checks the target again when the click asks for a preview (`HostEngine.
 
 ### Note tools
 
-`Tools/NoteTools.swift`, group `notes`. No tools in this group yet.
+`Tools/NoteTools.swift`, group `notes`. It holds no tools: `propose_note` is the memory group's ([Memory tools](#memory-tools)).
 
 ### Session read tools
 
@@ -867,7 +870,7 @@ The gate guards these buttons:
 - `ProposalCard` (`Views/Project/StartSessionViews.swift`) on `prompt`, and `IdeaCard` (`Views/Project/ProjectSupervisorColumn.swift`) on `startPrompt`, which is what their starts send. The idea card draws `startPrompt` in its well (an idea without a proposed prompt starts with its title and rationale, so the well shows those). `StartSessionButton.canStart` disables Start (Dismiss stays). The picker is drawn only with the gate open.
 - `StartSessionPicker` lays its mode pills out on one row where they fit, and on two (`StartSessionPicker.rows`) in a narrower column, through `ViewThatFits`.
 - A start carries the prompt the gate approved (`FullTextGate.approvedText`). `StartSessionPicker` and `StartModePill` hold it, and `StartKeys` passes it to `AppModel.handleStartKey(_:target:approvedPrompt:)`, which takes only Escape while it is nil. `AppModel.startFromSupervisor(_:mode:approvedPrompt:)` (`Model/Project/AppModel+ProjectPage.swift`) compares it with the live `ProjectPageStore.startRequest` prompt. When they differ (the message was replaced while the picker was open), nothing is sent, the picker closes, and a toast says "This prompt changed after you read it. Read it again, then start."
-- `NoteCard` and compact's instructions in `SessionControlCard` draw through it too, ready for their buttons.
+- `NoteCard` draws through it too; compact's instructions in `SessionControlCard` do, ready for its button.
 
 ### The v2 cards
 
@@ -878,7 +881,7 @@ The gate guards these buttons:
 
 `CardFact` draws one line and truncates in the middle. Only facts the button does not send go in it (names, statuses, labels). A card that gets a button (S6, S9 and later) must not put it beside a truncating `CardFact` whose text the action depends on; such text goes through `ExpandableText` and the gate.
 
-`NoteCard` and `SessionControlCard` are inert in this build (spec §8.6). They show a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
+`SessionControlCard` is inert in this build (spec §8.6). It shows a chip, the facts and "Open this in a newer Octopod" where the button will be. The facts come from the client's own state, sanitized: the session's name and status (`SessionRowModel`), or "Session ended".
 
 #### Decision review
 
@@ -955,7 +958,15 @@ Short facts the user saved for one project. `SupervisorNotesStore` (`Sources/MCH
 - Runs do not use it: they read the notes with their kinds and dates through `memoryPart` ([Notes in the prompt](#notes-in-the-prompt)), which throws, so a run whose notes cannot be read fails with "store failure" before any request.
 - `addNote(_:projectPath:)` and `deleteNote(_:projectPath:)` accept only a project the host lists. On success they return nothing and push `projectState` to the project's subscribers (`pushState`, shared with the runs). Errors: "unknown project", "empty note", "this project already has 20 notes", "that note is already saved", "unknown note" (delete) and "store failure". A change that was kept but whose state cannot be read also returns "store failure".
 
-No client message reaches these methods yet: there is no user-visible behaviour.
+### Notes on the wire and on the page
+
+- **Messages.** `ClientMessage.addSupervisorNote(projectPath:text:)` and `deleteSupervisorNote(projectPath:id:)` (`Sources/MCProtocol/Messages.swift`) join the supervisor line of `HostEngine.handle`; `SupervisorService.handle` calls `addNote` and `deleteNote`. Neither needs a presence proof: a laptop may send both. `addNote` saves through the kinds-aware `add(_:kind:reason:scope:source:id:at:)` as a project `fact` with no reason, so a text that `looksSecret` is refused with "that looks like a secret" (`SupervisorService.message(for: MemoryFailure)`), whoever sends it. A structured error for either names the project's path (and the deleted id) in its subject (`Sources/MCProtocol/HostError+Requests.swift`).
+- **The page's list.** `ProjectPageStore.notes` (`ProjectNoteModel`, `Sources/MCUI/Model/Supervisor/AppModel+SupervisorNotes.swift`) holds the notes of the last `projectState` for this project: at most 20, each one line cleaned by `SupervisorText.line`; a note empty once cleaned is left out. Nothing is added or removed before the host's next state.
+- **Requests.** `AppModel.addNote(_:)` (the list's field) trims the text and sends `addSupervisorNote`. `AppModel.saveProposedNote(messageId:)` (the card) sends the card's text unchanged. `AppModel.deleteNote(_:)` sends `deleteSupervisorNote` for a note the page lists. Nothing is sent while disconnected, for an empty text or one over 500 bytes, or when `ProjectPageStore.noteBlock(_:)` blocks it.
+- **`noteBlock`.** `.saved` when the page lists the same note (whitespace runs as one space, ignoring case, as the store compares); `.saving` while this page sent it and the host has not answered (`ProjectPageStore.savingNotes`, so a double-click sends once); `.full` when the host sent 20 notes (`noteCount`, which counts a note the client does not list because it is empty once cleaned). Its `label` is "Saving…", "Saved" or "20 notes is the limit". `savingNotes` empties on the project's next `projectState`, on an `addSupervisorNote` error naming this project (`AppModel.applyHostError`), and on any error from an older host.
+- **The field clears on send.** `NoteField` empties as soon as `addNote` sends; a refused note's text is not kept (the error shows as a toast).
+- **`NoteCard`** (`Views/Supervisor/Cards/NoteCard.swift`) shows "Proposed note", the text through `ExpandableText` and the full-text gate, and **Save note**. Save is enabled only while the gate allows it and `AppModel.canSaveNote` holds; the click checks that the page's live proposal still has this text. When `noteBlock` blocks the text, the card shows its label as a chip instead of the button. A note proposed with `scope: global` shows a "Global" chip and "Open this in a newer Octopod": this build saves project notes only. `NoteProposalModel.isGlobal` says which.
+- **`ProjectNotes`** (`Views/Project/ProjectNotes.swift`) sits at the top of `ProjectSupervisorColumn`, above Ideas: "Notes" with "n of 20", each note with a Delete button (`ProjectNoteRow`), and `NoteField`, "Add a note…" with **Add** (Return adds too; the field empties once the note is sent). The field reports `TextInput.noteText` while it has the keyboard. With 20 notes the field gives way to "20 notes is the limit".
 
 ## The global thread
 
@@ -1207,7 +1218,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 - **`propose_note`** takes `text`, and optionally `kind` (`fact` by default), `reason` and `scope` (`project` by default). It refuses a missing text, a text or reason over 500 bytes (checked before any other work), a text empty once cleaned, a text or reason that is state ("that is state, not memory") or a secret ("that looks like a secret"), a kind or scope this version does not know (never defaulted), a decision without a reason ("a decision needs its reason"), a project note outside a project thread, a note its scope already has (ignoring case), and a scope with 20 notes. It returns `.saveNote` with the thread's project path, the cleaned text and reason, the kind and the scope.
 - **`propose_note_retire`** takes `noteId`, `reason` and an optional `replacement`. The id must be a UUID of a note `SupervisorSelfReads.notes` returns for the thread's project or for the global scope; anything else is "unknown note". The reason is required ("give the reason"); the replacement is checked like a note's text, and one empty once cleaned is none. It returns `.retireNote`.
-- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id.
+- Guidance: propose a note only when the user asks to remember something; global only for what holds in every project; never a commit, session id or branch state; retire a wrong or old note by its id. It ends with "The note is saved only if the user saves it."
 
 ### The memory prompt part
 
@@ -1293,7 +1304,7 @@ The tools read the board through `SupervisorSelfReads.board` and the catalogs th
 
 ## Suggestions
 
-The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state and the `list_suggestions` tool. The messages that open the whole feed or act on an item (G6), the UI (G7) and the environment and agent-CLI checks (G8) come in later tasks.
+The supervisor's quiet feed (spec §17): outdated packages, agent and macOS updates, disk pressure, environment problems, clean-up to review and ideas. Host checks produce the items with no model. What exists now is the model, the store, the schedule, the checks, the service's loop, the feed in a project's state, the `list_suggestions` tool and the messages that open the whole feed and act on an item ([Acting on a suggestion](#acting-on-a-suggestion)). The app does not show the feed yet (task G7); the environment and agent-CLI checks come in task G8.
 
 ### Model
 
@@ -1384,7 +1395,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
   - a pinned formula (`brew upgrade` would not touch it);
   - the agent CLIs: any name whose last `/` part, with any `@…` suffix removed, is `codex` or `claude-code` (`PackageEntry.isAgentCLI`), so `@openai/codex`, `openai/tap/codex` and `codex@0.172` too. The agent inventory reports those, and a Codex beyond the supported minor must be a warning, never a nudge (ruling R37).
 - **The suggestion.** Kinds `brewFormula`, `brewCask`, `npmGlobal`, `pnpmGlobal` and `pipUser`; urgency `info`. The subject is the name, and the title is "Update <name>". The detail is "<installed> → <target> (<source>)", and the facts are `<installed>-><target>`. For a formula, the installed version is the last one brew lists.
-- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first (later task G6).
+- **What is never run.** A check never runs `install`, `upgrade`, `add` or `sudo`. A test asserts it for every check's arguments. A cask's command is only shown for the user to copy (ruling R36). The `runUpdate` command is run only after the user's click, re-checked first ([Acting on a suggestion](#acting-on-a-suggestion)).
 - **Tests** use a fake runner only (`CheckRunner` in `Tests/MCHostTests/Initiative/PackageCheckTests.swift`), with fixtures in `Tests/MCHostTests/Fixtures/initiative/`. No test runs brew, npm, pnpm or python.
 
 ### Checks: macOS, disk and clean-up
@@ -1442,11 +1453,12 @@ Three checks in `Sources/MCHost/Initiative/Checks/` turn the machine's own state
 
 `SupervisorService.suggestions(projectPath:)` is the feed: a project's items when a path is given, everything otherwise.
 
-- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or every project's. At most the 50 newest are read; the rest are counted. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (by UUID) or all of them.
+- It reads `SuggestionStore.visible(now:projectPath:)` and adds the ideas with status `new`: the project's (`SupervisorStore.openIdeas`), or every project's. At most the 50 newest are read; the rest are counted. An idea is an item of kind `idea` with subject and facts its UUID, id `idea:<UUID>`, urgency `info`, its title and rationale as title and detail, action `openIdea(id)` and first-seen date its creation date. A mute of kind `idea` hides one idea (its UUID as subject), a project's ideas (the project's exact path as subject) or all of them; a snoozed idea is hidden until its snooze ends.
 - Every title and detail is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters) and cut to 200 and 1000 bytes. The order is urgent, then soon, then the oldest, ties by id; at most 50 (`SuggestionStore.maxShown`), with the count of the rest.
 - An unreadable store, mutes included, gives an empty feed and logs `supervisor: cannot read the suggestions: …`.
 - `ProjectSupervisorState.suggestions` (`Sources/MCProtocol/Supervisor.swift`) carries the project's feed, at most 50 (`maxSuggestions`). It is absent from older hosts and reads as none; a malformed item is left out.
 - After each tick, `pushChangedFeeds()` sends `projectState` to the subscribers of each open project whose feed differs from the one they were last sent, building each feed once. What was sent (`InitiativeState.sentFeeds`) is recorded only where a state is sent: the `openProject` reply, `pushState` and `pushChangedFeeds`. Another project's subscribers get nothing.
+- The same call sends the whole feed (`homeFeed()`: `suggestions` with the mutes) to the clients that opened it (`openSuggestions`), when it differs from what they were last sent (`sentHome`).
 - Project items are matched by their exact `projectPath`. A check that reports project items (G8's environment check) must give the project's path exactly as the host lists it.
 
 ### Scheduled ideas
@@ -1460,7 +1472,7 @@ The supervisor proposes ideas for active projects by itself (spec §17.2, ruling
   2. No scheduled run in flight (`SupervisorStore.scheduledRunsInFlight`, `running` ledger rows with origin `scheduled`): one scheduled run at a time.
   3. The day's scheduled spending (`SupervisorStore.scheduledSpend(since:)`, reserved plus charged of `scheduled` runs started since the start of the day in the service's calendar) plus one run's cap ($0.30) fits under `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50; `hasRoom`). A spending that is not a finite, non-negative number leaves no room.
   4. Per listed project (at most 512), skipping one the supervisor is busy with and one whose next look (`InitiativeState.nextLook`) has not come: no ideas run of any origin started in the last 24 hours (`SupervisorStore.lastIdeasRun`). On-demand ideas count, so an **Ask for ideas** defers the scheduled one by a day. A failed run counts too: the 24 hours are its backoff.
-  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. **The project-level mute and snooze have no writer yet** (G7 adds them); today only the kind-wide mute can be set.
+  5. Per project, the feed's state (`ideasPaused`, reading `SuggestionStore`'s tables): no project starts while ideas are muted as a kind (an `idea` mute with an empty subject), and a project is skipped when an `idea` mute has its exact path as subject or an `idea` item with its exact `project_path` is snoozed past now. A mute of one idea (its UUID as subject) does not pause the project. A paused project is not read with git and spends nothing. The wire can set both: `muteSuggestions(kind: idea, subject: <path>)`, and `snoozeSuggestion` of one of the project's ideas, which pauses the whole project while it lasts. The app's buttons for them come with the feed's UI (G7).
 - **Facts.** Only projects past gate 5 are read with git: one `log -n 1 --no-color --format=%H %ct` through `HardenedGit` (`scheduledProbe`) on the service's runner. In the app that is `SystemProcessRunner`, with its 10-second timeout and output cap. The output (first 256 bytes) must be exactly a full object id and a commit time from 0 to 2^40 seconds; anything else, or a failed git, gives no HEAD and no commit time. The last activity is the later of that commit time and the latest `lastActivity` of the project's sessions, matched by the exact `projectPath` string (sessions that cannot be read count as none); a time after now is left out.
 - **Next look.** A project read and found not due (no HEAD, unchanged, inactive) is not read again for `ScheduledIdeasPolicy.lookAgainAfter` (1 hour). The times live in memory and are dropped for projects no longer listed.
 - **Policy.** `ScheduledIdeasPolicy.due` keeps a project whose HEAD is known and differs from `SupervisorStore.lastIdeasHead`, that had no ideas run for `minInterval` (24 hours; a run in the future counts as recent) and whose last activity is at most `activeWithin` (7 days) old and not after now. Unknown values are never due. The order is least recently run first (never run first), ties by path.
@@ -1471,6 +1483,35 @@ The supervisor proposes ideas for active projects by itself (spec §17.2, ruling
 - **A stuck run.** A `running` scheduled row that no task of this host runs (its end could not be written) blocks gate 2. While scheduled ideas are on and the state is `active`, the budget's reason says so (`SupervisorService.stuckScheduledReason`), shown under **This period** in Settings. The next start settles it (`abandonInFlight`).
 - **Worst case.** One run at a time, each at most $0.30, admitted only while the day's total plus $0.30 is at most $1.50: at most $1.50 a day of scheduled work, about $45 a month.
 - An unreadable ledger or feed is logged (`supervisor: scheduled ideas cannot read their records: …`) and starts nothing.
+
+### Acting on a suggestion
+
+Every action is one message the user's click sends; the host never acts on an item by itself (`Sources/MCHost/Supervisor/SupervisorService+Initiative.swift`, `Sources/MCHost/Initiative/UpdateRunner.swift`). `HostEngine.handle` passes these messages to `SupervisorService.handleSuggestions`.
+
+| Message | Effect | Refusals |
+|---|---|---|
+| `openSuggestions` | Subscribes the client (key `SupervisorService.suggestionsKey`). Answered with `suggestions(items:more:mutes:)`: the whole feed and the mutes (at most 200, `maxMutesSent`) | none |
+| `closeSuggestions` | Unsubscribes | none |
+| `dismissSuggestion(id:)` | `SuggestionStore.dismiss`. An idea (`idea:<UUID>`) is dismissed in the ledger, as `dismissIdea` | `suggestion id too long` over 512 bytes; `unknown suggestion`: no reported item has the id |
+| `snoozeSuggestion(id:days:)` | `SuggestionStore.snooze` until now plus `days`. An idea gets a row of its own in `supervisor_suggestions` (kind `idea`, `reported` 0, `snoozed_until`), which the feed and `ideasPaused` read; it is never an item by itself, and the store forgets it 7 days after. Snoozing one idea also pauses the scheduled ideas of its whole project while the snooze lasts (`ideasPaused`, as G4 designed): the pause is per project, not per idea | `suggestion id too long`; `snooze is 1 day or 1 week` for any `days` but 1 or 7; `unknown suggestion` |
+| `muteSuggestions(kind:subject:muted:)` | `mute` or `unmute`; a nil subject is the whole kind. At most 200 mutes exist (`maxMutesSent`), so every one can be listed | `unknown kind` for `unknown`; `invalid subject` for an empty one, one over 512 bytes (`maxMuteSubjectBytes`), or one with a line break or a hidden character; `unmute something first` for a new mute past 200 |
+| `runSuggestedUpdate(id:facts:proof:)` | Starts the update; answered with `updateProgress(running)`. `facts` are the item's facts as its card showed them | see below |
+| `openSoftwareUpdate(proof:)` | Runs `/usr/bin/open` with exactly `x-apple.systempreferences:com.apple.Software-Update-Settings.extension` (`UpdateRunner.softwareUpdateURL`) on the Studio, through the checks' runner. Nothing is installed | `Software Update could not be opened` when `open` fails |
+
+After a dismissal, snooze or mute, `pushChangedFeeds()` sends every feed that changed: `suggestions` to the clients that opened the whole feed, `projectState` to each open project's. A store that cannot be read or written is answered with the store failure and logged. A host that runs no checks (no `initiativeFolder`) answers both update messages with `updates are not available on this host`. Any other message routed to `handleSuggestions` is answered `not a suggestions message`.
+
+**An update** (spec §17.4, ruling R38). From a laptop, `runSuggestedUpdate` and `openSoftwareUpdate` need a presence proof (`HostEngine+Presence.swift`; `PresenceStatement.runUpdate(suggestionId:facts:)`, signed over the id and the facts the card showed, and `.openSoftwareUpdate`).
+
+1. `startUpdate` answers `error` without touching the row's state for an id over 512 bytes (`suggestion id too long`), another update in flight (`another update is running`) and an unreadable store. It refuses, with `updateProgress(refused(…))` and nothing run: an id that names no item a check reports (`no such suggestion`), a cask (`a cask is updated by hand: copy its command`), a macOS update (`macOS updates are installed from Software Update`), any other kind, or a kind none of the service's checks covers (`this suggestion has no update to run`), and stored facts that are not the `facts` sent (`the versions changed; the list was refreshed`: a check changed the item after the card was drawn). From the store it takes only the kind, subject, facts and the action the card showed.
+2. `UpdateRunner.run` takes the gate (`UpdateGate`: one update at a time) and runs the kind's check again (`RecordingCheck` over the check, on the checks' runner). It refuses when the check cannot run (`the package manager is no longer installed; …`, `the versions could not be checked again: <reason>`), or when the fresh result no longer reports the package with the same facts (`the versions changed; the list was refreshed`). So an update runs only when the fresh, the sent and the stored facts are the same.
+3. The command comes from the host's own table, `UpdatePlan`, never from the store or the wire: the kind's tool from `ToolLocator`, then `BrewCheck.upgrade`, `NpmCheck.install`, `PnpmCheck.add` or `PipCheck.upgrade` with the name and the target version of the fresh facts (`<installed>-><target>`). It refuses (`Octopod does not update this package`):
+   - a name that fails `PackageName.parse` for its manager again, an agent CLI (`codex`, `claude-code`), a name ending `.tgz`, `.tar.gz`, `.tar`, `.zip`, `.whl` or `.rb`, and a Homebrew name with a slash other than the full `owner/tap/name` form, so no tool reads it as a file;
+   - for npm, pnpm and pip, whose command pins the version, a target that is not exact: one that does not start with a digit (`latest`, `next`) or has a wildcard part (`x`, `X`, `*`, as in `1.x`).
+4. The command must equal the card's `runUpdate(command:)` exactly; otherwise nothing runs (`the command changed; the list was refreshed`). So what runs is what the user saw.
+5. It runs through the update runner (`UpdateRunner.standard`): a `CheckProcessRunner` with the checks' folder, fixed environment and process groups, a 15-minute timeout (`UpdateRunner.timeout`) and a 16 MiB output cap. Before each update the folder is emptied again (`CheckEnvironment.prepare`, `prepareFolder`), so nothing a package or an earlier run left there (a `setup.py`, an `.npmrc`) is in reach of pip or npm; a folder that cannot be used refuses (`the updates' folder cannot be used`). No shell, no `sudo`, no chained command; a timeout or a quit kills the whole process group. `PNPM_HOME` is not passed (the fixed environment holds only proxies): a pnpm whose global folder needs it fails, and the log says why.
+6. The log is live (`LiveLog`, `Sources/MCHost/Initiative/UpdateLiveLog.swift`). `CheckProcessRunner.run(_:_:stdin:onOutput:)` (`StreamingProcessRunning`) hands each chunk of stdout and stderr over as it is read, so the two are merged in the order they arrive; each pipe's unfinished line waits for its end (or 8 KiB). Each line is cleaned (`TextSanitizer.plain`: escape sequences, control, bidi and hidden characters; a carriage return ends a line; at most 2 000 characters) and its tokens hidden (`ConfigRedactor.hideTokens`), and only the last whole lines within 64 KiB (`maxLogBytes`) are kept, after `$ <tool> <arguments>`. The tail goes to the requesting client and to every client that opened the feed as `updateProgress(running, logTail:)`, first with the command alone, then at most every 250 ms (`logInterval`) while output arrives.
+7. The end: `succeeded` (status 0), `failed(status:)` with the exit status, 124 after the timeout, 126 when it printed too much or could not run to its end. The last message carries the whole log. pip `--user` under a Homebrew Python can fail with "externally-managed-environment" (PEP 668): that is shown as the failure it is; `--break-system-packages` is never added.
+8. The feed takes what the re-check found: the check's kinds are replaced with its facts, without the package just updated when it succeeded. A re-check that found the tool gone empties them; one that failed changes nothing. The feeds that changed go out.
 
 ### Suggestion tools
 

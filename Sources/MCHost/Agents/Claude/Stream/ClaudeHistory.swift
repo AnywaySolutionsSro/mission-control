@@ -43,11 +43,13 @@ enum ClaudeHistory {
         betweenLooks()
         var parser = ClaudeTranscriptParser()
         var collected = Collected()
+        var texts = StreamTextIds()
         // A `reset` (the file was replaced between the two looks at it) comes before any line
         // of this one read, so there is nothing to take back.
         _ = tailer.poll { event in
             guard case .line(let line) = event else { return }
-            for item in parser.consume(line: line) { collected.add(item) }
+            let message = assistantMessageId(line)
+            for item in parser.consume(line: line) { collected.add(texts.named(item, message: message)) }
         }
         return Array(collected.items.suffix(maxItems))
     }
@@ -76,6 +78,35 @@ enum ClaudeHistory {
             return [TimelineItem(id: forkNoticeId, at: now, kind: .notice(text: forkNoticeText))]
         }
         return Array(items[...index])
+    }
+
+    /// The `message.id` of an `assistant` record (`msg_…`), bounded; nil for any other line.
+    static func assistantMessageId(_ line: Substring) -> String? {
+        guard line.contains(#""assistant""#),
+              let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              record["type"] as? String == "assistant",
+              let message = record["message"] as? [String: Any], let id = message["id"] as? String,
+              (1...StreamTextIds.maxIdBytes).contains(id.utf8.count), !id.contains(":")
+        else { return nil }
+        return id
+    }
+
+    /// Names an assistant text item as the live stream names it (`<message id>:t<n>`, the
+    /// n-th text block of that message, as `ClaudeEventMapper` counts them), so a restored
+    /// session's replay and its history name the same text the same way. A record without
+    /// a message id keeps the transcript's own id.
+    struct StreamTextIds {
+        static let maxIdBytes = 128
+        /// The most messages counted; past it, text keeps the transcript's id.
+        static let maxMessages = 8_192
+        private var counts: [String: Int] = [:]
+
+        mutating func named(_ item: TimelineItem, message: String?) -> TimelineItem {
+            guard case .assistantText = item.kind, let message else { return item }
+            guard let place = counts[message] ?? (counts.count < Self.maxMessages ? 0 : nil) else { return item }
+            counts[message] = place + 1
+            return TimelineItem(id: "\(message):t\(place)", at: item.at, kind: item.kind)
+        }
     }
 
     /// Items by id: a later item with a known id replaces the earlier one where it stands.

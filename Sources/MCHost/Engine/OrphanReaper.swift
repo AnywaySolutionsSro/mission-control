@@ -55,16 +55,40 @@ public enum OrphanReaper {
         return killed
     }
 
-    /// Every field agrees with the live process, and the process leads its own group, as
-    /// every agent the host spawns does: a group the agent merely belongs to is somebody
-    /// else's. A pid or group of 0 or 1 names the caller's own group or `launchd`'s, and the
-    /// host's own group is never a target either.
+    /// The agents that dead brokers left running (`BrokerScan.dead`'s `agentAlive`): each
+    /// group is killed only when its leader still is the process the broker's `meta.json`
+    /// named, checked once more at this moment (`matches(_:probe:)`). The program is not
+    /// compared: the broker recorded the path it started, which the kernel may name
+    /// otherwise (a script, a link). Returns the ids of the sessions whose agent was killed.
+    @discardableResult
+    static func reapAgents(
+        _ found: [(sessionId: String, identity: ProcessIdentity)], probe: Probe, log: @Sendable (String) -> Void
+    ) -> [String] {
+        var killed: [String] = []
+        for entry in found where matches(entry.identity, probe: probe) {
+            probe.killGroup(entry.identity.pgid, SIGKILL)
+            killed.append(entry.sessionId)
+            log("host: killed the agent a dead broker left for session \(entry.sessionId) (process group \(entry.identity.pgid))")
+        }
+        return killed
+    }
+
+    /// Every field agrees with the live process (`matches(_:probe:)`), and so does its program.
     static func matches(_ identity: ProcessIdentity, executable: String, probe: Probe) -> Bool {
-        guard identity.pid > 1, identity.pgid == identity.pid, identity.pgid != getpgrp(), !executable.isEmpty,
+        guard !executable.isEmpty, matches(identity, probe: probe) else { return false }
+        return probe.executable(identity.pid) == executable
+    }
+
+    /// Pid, group and start time agree with the live process, and the process leads its own
+    /// group, as every agent the host or a broker spawns does: a group the agent merely
+    /// belongs to is somebody else's. A pid or group of 0 or 1 names the caller's own group
+    /// or `launchd`'s, and the host's own group is never a target either.
+    static func matches(_ identity: ProcessIdentity, probe: Probe) -> Bool {
+        guard identity.pid > 1, identity.pgid == identity.pid, identity.pgid != getpgrp(),
               let recorded = microseconds(identity.startedAt),
               let started = probe.startTime(identity.pid).flatMap(microseconds), started == recorded
         else { return false }
-        return probe.executable(identity.pid) == executable && probe.pgid(identity.pid) == identity.pgid
+        return probe.pgid(identity.pid) == identity.pgid
     }
 
     /// `date` in whole microseconds since 1970; `nil` when it is not a time a process can

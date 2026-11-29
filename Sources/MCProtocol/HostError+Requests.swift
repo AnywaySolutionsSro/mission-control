@@ -38,7 +38,8 @@ extension ClientMessage {
              .resumeConversation(let path, _, _, _, _, _, _), .gitStatus(.project(let path)),
              .previewGitAction(.project(let path), _), .fetchProjectLogo(let path), .findProjectLogos(let path),
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
-             .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _):
+             .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
+             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _):
             path
         default:
             nil
@@ -51,7 +52,7 @@ extension ClientMessage {
              .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
              .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
-             .searchFiles(_, _, let id), .cancelInput(_, let id), .runHookTest(let id, _):
+             .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _):
             id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
             id
@@ -89,4 +90,5 @@ public enum RequestName {
     public static let fetchProjectLogo = "fetchProjectLogo"
     public static let addProjectSource = "addProjectSource"
     public static let removeProjectSource = "removeProjectSource"
+    public static let addSupervisorNote = "addSupervisorNote"
 }

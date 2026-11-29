@@ -17,7 +17,7 @@ enum MemoryTools {
         guidance: "Only when the user asks you to remember something, call \(proposeNote) with one short fact, preference "
             + "or decision (a decision with its reason); scope global only for what holds in every project. Never a commit, "
             + "session id or branch state: that is state, not memory, and is refused. When a saved note is wrong or old, "
-            + "call \(proposeRetire) with its id.")
+            + "call \(proposeRetire) with its id. The note is saved only if the user saves it.")
 
     static let all: [SupervisorTool] = [
         SupervisorTool(

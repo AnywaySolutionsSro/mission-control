@@ -55,7 +55,9 @@ extension HostEngine {
         case .listProjects:
             return [.projects(scanProjects())]
         case .openProject, .closeProject, .refreshProjectSummary, .requestIdeas, .acceptIdea, .dismissIdea, .dismissProposal,
-             .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
+             .sendThreadMessage, .openSupervisor, .closeSupervisor, .sendSupervisorMessage, .addSupervisorNote,
+             .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
+             .runSuggestedUpdate, .openSoftwareUpdate:
             guard let supervisor else { return [.error("supervisor not available")] }
             return await supervisor.handle(message, client: client)
         case .runHookTest(let messageId, let proof):
@@ -64,7 +66,7 @@ extension HostEngine {
             return await supervisor.runHookTest(messageId, with: await hookTestRunner(), client: client)
         case .fetchProjectLogo, .findProjectLogos, .setProjectLogo:
             return await handleLogos(message)
-        case .scanLeftovers, .cleanUpLeftovers:
+        case .scanLeftovers, .cleanUpLeftovers, .restoreCleanup, .purgeCleanup:
             return await handleHousekeeping(message)
         case .listProjectSources, .previewProjectSource, .browseDirectory, .addProjectSource, .removeProjectSource:
             return await handleSources(message)

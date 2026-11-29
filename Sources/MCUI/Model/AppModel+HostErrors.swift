@@ -37,6 +37,9 @@ extension AppModel {
         if subject.answers(RequestName.runHookTest), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
             supervisorPanel.noteHookTestFailed(id)
         }
+        if subject.answers(RequestName.addSupervisorNote) {
+            projectPage?.noteSaveFailed(path: subject.path)
+        }
         if subject.request == nil, error.code == .failed, let path = subject.path {
             // A project's supervisor run that failed after its request was answered.
             projectPage?.noteRunFailure(path: path, error.message)
@@ -69,6 +72,8 @@ extension AppModel {
         revertModeChanges(namedIn: text)
         supervisorPanel.noteError()
         supervisorPanel.noteHookTestsFailed()
+        housekeepingRequestFailed()
+        projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.
         guard !logos.noteError(text) else { return }

@@ -232,16 +232,16 @@ public actor HostEngine {
     /// The supervisor's switch and limits as last loaded (they change on `reconfigure`).
     public var supervisorConfig: SupervisorConfig { config.supervisor }
 
-    /// Runs before any client can start a session. Kills the agents an earlier run left
-    /// behind (`reapOrphans`), marks the sessions whose turn that run cut short as
-    /// interrupted and expires every pending decision (`recoverSessions`): no process is
-    /// left that could be answered. No agent is started here; a session's agent starts on
-    /// its first input or a resume (`ensureRunning`). Then the housekeeping: worktrees and
-    /// settings files nobody owns, old attachments and old resolved decisions.
+    /// Runs before any client can start a session. Finds the agents that outlived the last
+    /// run under their brokers and re-attaches to them, collects what dead brokers left,
+    /// kills the agents a crashed run left without one, and marks every other session whose
+    /// turn that run cut short as interrupted (`reattachSessions`). No agent is started
+    /// here; a cold session's agent starts on its first input or a resume
+    /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
+    /// old attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
         await tmux.relock()
-        reapOrphans()
-        try await recoverSessions(after: cause)
+        try await reattachSessions(after: cause)
         await sweepWorktrees()
         removeOrphanSettings()
         await sweepAttachmentsIfDue()

@@ -1,8 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// The right column: the supervisor's ideas, then the thread, with the composer below.
-/// Until the supervisor is set up it explains where to do that instead. It is never
+/// The right column: the project's notes, the supervisor's ideas, then the thread, with the
+/// composer below. Until the supervisor is set up it explains where to do that instead. It is never
 /// narrower than `CardTextLayout.minColumnWidth`, the width the cards' text is measured at.
 struct ProjectSupervisorColumn: View {
     let model: AppModel
@@ -19,6 +19,7 @@ struct ProjectSupervisorColumn: View {
             VStack(spacing: Metrics.md) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.lg) {
+                        ProjectNotes(model: model, page: page)
                         ideasSection
                         ProjectThreadView(model: model, page: page)
                     }

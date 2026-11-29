@@ -58,6 +58,14 @@ public enum PresenceStatement: Equatable, Sendable {
     /// `hookTest(messageId:agent:event:source:command:sample:projectFile:)`); the host builds
     /// it again from the test it stored, so a proof for other content never fits.
     case hookTest(messageId: UUID, detailHash: String)
+    /// Deleting the item of cleanup record `id` from the Studio's Trash for good
+    /// (`ClientMessage.purgeCleanup`): it cannot be undone.
+    case purgeCleanup(id: UUID)
+    /// Running the update of suggestion `suggestionId` with the `facts` its card showed
+    /// (`ClientMessage.runSuggestedUpdate`): a proof for one version never fits another.
+    case runUpdate(suggestionId: String, facts: String)
+    /// Opening Software Update on the Studio (`ClientMessage.openSoftwareUpdate`).
+    case openSoftwareUpdate
 
     static let version = "mc-presence-1"
 
@@ -124,6 +132,9 @@ public enum PresenceStatement: Equatable, Sendable {
         case .returnFromTerminal(let sessionId): ["terminal-return", Self.hash(sessionId)]
         case .setMode(let sessionId, let mode): ["mode", mode.rawValue, Self.hash(sessionId)]
         case .hookTest(let messageId, let detailHash): ["hook-test", messageId.uuidString.lowercased(), detailHash]
+        case .purgeCleanup(let id): ["cleanup-purge", id.uuidString.lowercased()]
+        case .runUpdate(let suggestionId, let facts): ["update", Self.hash(suggestionId), Self.hash(facts)]
+        case .openSoftwareUpdate: ["software-update"]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
