@@ -276,6 +276,9 @@ extension HostEngine {
     /// often), and starts the run as a task of its own. Nothing happens while the store
     /// cannot say which sessions there are.
     func housekeepIfDue() async {
+        // Never beside the start-up's own collection of broker journals; the schedule is not
+        // asked meanwhile, so the next tick decides as if this one had not come.
+        guard !drive.reattaching else { return }
         let now = clock()
         followIntervalSetting(at: now)
         guard var schedule = housekeeping.schedule, let sessions = try? store.sessions() else { return }
@@ -298,8 +301,7 @@ extension HostEngine {
             housekeeping.nextCheckAt = Self.nextCheck(after: decision, at: now)
         }
         housekeeping.schedule = schedule
-        // Never beside the start-up's own collection of broker journals.
-        guard case .run(let mode) = decision, !drive.reattaching else { return }
+        guard case .run(let mode) = decision else { return }
         let priority: TaskPriority = mode == .background ? .background : .utility
         let run: HousekeepingResult.Mode = mode == .lowDisk ? .lowDisk : .scheduled
         housekeeping.running = Task(priority: priority) { [weak self] in await self?.runHousekeeping(mode: run, priority: priority) }

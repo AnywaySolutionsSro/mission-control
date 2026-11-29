@@ -105,7 +105,14 @@ extension HostEngine {
     func reattach(_ session: SessionInfo) async {
         do throws(AgentFailure) {
             _ = try await ensureRunning(session, use: .attach)
-            // The start-up ends with the session settled: its cards are its own again.
+            // The start-up ends with the session settled (its cards are its own again), or
+            // after `settleLimit`: one slow restore does not hold every other session back.
+            let limit = drive.settleLimit
+            let timer = Task {
+                try? await Task.sleep(for: limit)
+                guard !Task.isCancelled else { return }
+                await self.stopWaitingForSettle(of: session.id)
+            }
             await withCheckedContinuation { settled in
                 if drive.gate.suppressesSideEffects(session.id) {
                     drive.settleWaiters[session.id, default: []].append(settled)
@@ -113,12 +120,25 @@ extension HostEngine {
                     settled.resume()
                 }
             }
+            timer.cancel()
         } catch {
             log("host: re-attaching session \(session.id) failed (\(error.logWord))")
             if registry.session(session.id) == nil, !drive.unreachable.contains(session.id) {
                 await leaveUnreachable(session.id, notice: Self.notReattachedNotice)
             }
         }
+    }
+
+    /// The start-up stops waiting for the session's restore; the restore goes on.
+    func stopWaitingForSettle(of sessionId: String) {
+        guard let waiters = drive.settleWaiters.removeValue(forKey: sessionId) else { return }
+        log("host: the restore of session \(sessionId) is not settled yet; the start goes on")
+        for waiter in waiters { waiter.resume() }
+    }
+
+    // Test hook.
+    func useSettleLimit(_ limit: Duration) {
+        drive.settleLimit = limit
     }
 
     /// The session's events are live again (its replay ended, or it is gone): whoever

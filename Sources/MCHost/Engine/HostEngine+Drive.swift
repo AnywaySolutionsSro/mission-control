@@ -61,6 +61,8 @@ struct DriveState {
     var reattaching = false
     /// Sessions whose stop is being proven (`stopAgent`): their folder stays until it is.
     var proving: Set<String> = []
+    /// How long the start-up waits for one re-attached session's restore to be settled.
+    var settleLimit: Duration = .seconds(30)
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
 }

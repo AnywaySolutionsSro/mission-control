@@ -88,9 +88,11 @@ extension HostEngine {
         let delta = SessionReducer.reduce(
             event, session: session, hasPendingDecision: hasPendingDecision(sessionId), knownConversationId: nil)
         let updated = commit(delta, to: session)
-        if delta.needsLogin == true { await signInRequired(of: session.agent) }
+        // A replayed sign-in state is history: what the agent says live decides it.
+        let replaying = drive.gate.suppressesSideEffects(sessionId)
+        if delta.needsLogin == true, !replaying { await signInRequired(of: session.agent) }
         switch event {
-        case .ready: await signedIn(updated)
+        case .ready where !replaying: await signedIn(updated)
         case .approval(let request) where drive.gate.suppressesSideEffects(sessionId):
             replayedRequest(request, of: sessionId)
         case .approval(let request): await approvalArrived(request, session: updated)

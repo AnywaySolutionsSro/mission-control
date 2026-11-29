@@ -256,7 +256,8 @@ extension HostEngine {
             switch await recheckBroker(of: session.id) {
             case .attach: return try await spawn(session, use: .attach)
             case .collect: await collect(session)
-            case .clear, .unreachable: break
+            case .unreachable: await leaveUnreachable(session.id, notice: Self.unreachableNotice)
+            case .clear: break
             }
             throw error
         case .busy:

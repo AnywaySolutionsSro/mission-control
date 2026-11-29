@@ -77,6 +77,9 @@ final class FakeBrokers: @unchecked Sendable {
     var straysHang = false
     /// The agent process the next transports name.
     var process: ProcessIdentity? = DurableRig.process
+    /// Runs at each pause of a wait for a broker to let go (`BrokerRuntime.sleep`).
+    var onSleep: (@Sendable () -> Void)?
+    private(set) var sleeps = 0
 
     var entries: [BrokerScan] {
         get { lock.withLock { found } }
@@ -134,7 +137,15 @@ final class FakeBrokers: @unchecked Sendable {
                     return true
                 }
             },
-            sleep: { _ in await Task.yield() }, drainLimit: .milliseconds(5), drainPoll: .milliseconds(1))
+            sleep: { [self] _ in
+                let hook = lock.withLock { () -> (@Sendable () -> Void)? in
+                    sleeps += 1
+                    return onSleep
+                }
+                hook?()
+                await Task.yield()
+            },
+            drainLimit: .milliseconds(5), drainPoll: .milliseconds(1))
     }
 
     static func meta(_ id: String, broker: ProcessIdentity = DurableRig.broker, agent: ProcessIdentity? = DurableRig.agent) -> BrokerMeta {
@@ -182,6 +193,8 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
     var answerRefusal: AgentFailure?
     /// Runs when the engine asks for the open requests (once): a test emits events then.
     var onOpenRequests: (@Sendable () -> Void)?
+    /// How long the engine's question for the open requests takes.
+    var openRequestsDelay: Duration = .milliseconds(50)
 
     init(spec: AgentLaunchSpec, makeTransport: @escaping @Sendable (TransportSpec) -> any AgentTransport) {
         self.spec = spec
@@ -277,7 +290,7 @@ final class DurableStub: DurableSession, EventCounting, @unchecked Sendable {
             }
             hook?()
             // Lets the pump take what the hook emitted while the engine waits here.
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: openRequestsDelay)
             return lock.withLock { open }
         }
     }
@@ -331,6 +344,8 @@ final class DurableRig: @unchecked Sendable {
     let killed = KillLog()
     let lines = DriveLog()
     private let ids = IdCounter()
+    /// The engine the last `host` call made, from before its start.
+    let latest = Mutex<HostEngine?>(nil)
 
     init() throws {
         base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-dur-" + UUID().uuidString.prefix(8))
@@ -363,7 +378,7 @@ final class DurableRig: @unchecked Sendable {
     let survivesKill = RigFlag()
 
     /// A host on the shared store, started after `cause` (a crash unless said otherwise).
-    func host(after cause: RestartCause = .hostCrash, brokered: Bool = true) async throws -> Host {
+    func host(after cause: RestartCause = .hostCrash, brokered: Bool = true, settleLimit: Duration? = nil) async throws -> Host {
         let timeline = DriveScripts.timeline()
         var runtime = AgentRuntime(
             makeTransport: { _ in NoTransport() }, makeSession: { [agents] spec, make in agents.driver(spec, make) },
@@ -377,6 +392,8 @@ final class DurableRig: @unchecked Sendable {
             hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, log: lines.sink, timeline: timeline,
             runtime: runtime, agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin"] }, orphanProbe: probe,
             newSessionId: { ids.next() })
+        if let settleLimit { await engine.useSettleLimit(settleLimit) }
+        latest.withLock { $0 = engine }
         try await engine.start(after: cause)
         return Host(engine: engine, timeline: timeline)
     }

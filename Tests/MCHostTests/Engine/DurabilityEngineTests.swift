@@ -89,17 +89,29 @@ struct DurabilityEngineTests {
         #expect(await eventually { rig.brokers.removed == [id] })
     }
 
+    @Test func aFolderIsDeletedOnlyOnceItsBrokerLetsGoOfIt() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        rig.brokers.hold(id)
+        // The broker writes its final journal and ends during the third pause.
+        rig.brokers.onSleep = { if rig.brokers.sleeps == 3 { rig.brokers.release(id) } }
+        try #require(rig.agents.last(of: id)).emit(.exited(crashed))
+        #expect(await eventually { rig.brokers.removed == [id] })
+        #expect(rig.brokers.sleeps >= 3)
+    }
+
     @Test func aFolderStillHeldAfterTheWaitIsLeftForHousekeeping() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }
         let first = try await rig.host()
         let id = try await rig.startSession(on: first)
         rig.brokers.hold(id)
-        let stub = try #require(rig.agents.last(of: id))
-        stub.emit(.exited(crashed))
-        #expect(await eventually { rig.status(id) == .errored })
-        #expect(await eventually { rig.lines.contains("exited (crashed)") })
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(rig.agents.last(of: id)).emit(.exited(crashed))
+        // The wait runs out (5 pauses of 1 ms against a 5 ms limit) with the folder still held.
+        #expect(await eventually { rig.brokers.sleeps >= 5 })
+        await first.engine.brokerEnded(of: id)
         #expect(rig.brokers.removed.isEmpty)
     }
 
@@ -437,19 +449,6 @@ struct DurabilityEngineTests {
         second.emit(.policy(policy))
         #expect(await eventually { rig.lines.contains("storing the policy of session \(id) failed") })
     }
-    @Test func housekeepingDoesNotRunBesideTheStartUpCollection() async throws {
-        let rig = try DurableRig()
-        defer { rig.cleanup() }
-        let host = try await rig.host()
-        await host.engine.useHousekeeping(
-            probe: LoadProbe(loadPerCore: { 0.1 }, thermalIsCalm: { true }), volume: { _ in (1_000_000, 900_000) })
-        await host.engine.configureHousekeeping(home: rig.base.path)
-        rig.clock.advance(by: 86_400)
-        await host.engine.housekeepIfDue()
-        await host.engine.housekeepingRunEnded()
-        #expect(await host.engine.lastReport() != nil)
-    }
-
     @Test func endingASessionWhoseStopIsNotProvenKeepsIt() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }
@@ -528,6 +527,86 @@ struct DurabilityEngineTests {
         rig.survivesKill.set()
         let again = try await rig.host()
         #expect(await again.engine.currentScanner().liveSessionIds?.contains(gone) == true)
+    }
+    @Test func aRestoreThatDoesNotSettleInTimeDoesNotHoldTheStart() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready)]
+            stub.openRequestsDelay = .seconds(5)
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let started = ContinuousClock.now
+        _ = try await rig.host(settleLimit: .milliseconds(20))
+        #expect(ContinuousClock.now - started < .seconds(4))
+        #expect(rig.lines.contains("is not settled yet"))
+    }
+
+    @Test func aReplayedSignInStateIsHistory() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        rig.agents.prepare = { $0.replay = [.ready(DurableRig.ready), .notice(.authRequired)] }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let second = try await rig.host()
+        #expect(await second.engine.lifecycleRuntime.needsLogin.isEmpty)
+        // Live, the same notice flags the agent.
+        try #require(rig.agents.last(of: id)).emit(.notice(.authRequired))
+        #expect(await eventually { await second.engine.lifecycleRuntime.needsLogin.contains(id) })
+    }
+
+    @Test func housekeepingDoesNotRunBesideTheStartUpCollection() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        let ticked = RigFlag()
+        rig.agents.prepare = { stub in
+            stub.replay = [.ready(DurableRig.ready)]
+            stub.openRequestsDelay = .seconds(2)
+            // While the start-up settles this restore, a housekeeping tick comes.
+            stub.onOpenRequests = {
+                Task {
+                    guard let engine = rig.latest.withLock({ $0 }) else { return }
+                    await engine.useHousekeeping(
+                        probe: LoadProbe(loadPerCore: { 0.1 }, thermalIsCalm: { true }), volume: { _ in (1_000_000, 900_000) })
+                    await engine.configureHousekeeping(home: rig.base.path)
+                    rig.clock.advance(by: 86_400)
+                    await engine.housekeepIfDue()
+                    ticked.set()
+                }
+            }
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let second = try await rig.host()
+        #expect(await eventually { ticked.value })
+        // It did not run beside the start-up: no report, nothing running.
+        #expect(await second.engine.lastReport() == nil)
+        // The next tick, after the start, runs it.
+        rig.clock.advance(by: 86_400)
+        await second.engine.housekeepIfDue()
+        await second.engine.housekeepingRunEnded()
+        #expect(await second.engine.lastReport() != nil)
+    }
+    @Test func aLaunchWhoseBrokerCannotBeReachedKeepsItsSessionAndSaysSo() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = DriveScripts.sessionId(1)
+        rig.agents.prepare = { stub in
+            stub.startFailure = .launchFailed("broker")
+            stub.transportFailure = .launch(.timedOut)
+            rig.brokers.entries = [.unreachable(sessionId: id, meta: nil)]
+        }
+        let reply = await first.engine.handle(.startSession(projectPath: rig.project, prompt: nil, permissionMode: .rules, agent: .claude))
+        #expect(reply != [])
+        // Its agent may run: the session stays, unreachable, and says why.
+        #expect(rig.status(id) == .interrupted)
+        #expect(await first.engine.isUnreachable(id))
+        #expect(await rig.timelineIds(id, on: first).last?.hasPrefix(LiveTimeline.noticePrefix) == true)
     }
 }
 
