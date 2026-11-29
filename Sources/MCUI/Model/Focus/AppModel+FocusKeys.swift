@@ -58,6 +58,9 @@ extension AppModel {
         case .approvalDeny: approveByKey(.deny)
         case .approvalAllowForSession: approveByKey(.allowForSession)
         case .showShortcuts: toggleShortcuts()
+        case .stopAgent: stopSelectedAgent()
+        case .armStopAll: armStopAll()
+        case .stopAllAgents: requestStopAll()
         default: nil
         }
     }
@@ -119,10 +122,11 @@ extension AppModel {
         focusState.armedPlan == id
     }
 
-    /// Return on what asks: the armed plan is approved (in the mode the session has),
+    /// Return on what asks: the Agents view (its row, or "Stop all?"), the armed plan is approved (in the mode the session has),
     /// "Allow everything?" is confirmed (with an empty composer), Esc Esc's rewind is sent. Each is checked again by
     /// the action it calls. False when nothing asks.
     private func confirmByKey() -> Bool {
+        if confirmAgentsByKey() { return true }
         if let plan = focusState.armedPlan, decidableCard?.id == plan, focus.current == .approval(plan) {
             focusState.armedPlan = nil
             approvePlan(id: plan, acceptingEdits: false)

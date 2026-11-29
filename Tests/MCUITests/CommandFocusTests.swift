@@ -158,7 +158,8 @@ struct CommandFocusTests {
         model.setPaletteQuery("new")
         model.choosePaletteRow()
         model.togglePalette()
-        model.choosePaletteRow(at: 0)
+        // Row 0 is the Agents row; row 1 is the catalog's first.
+        model.choosePaletteRow(at: 1)
         #expect(commands == [.newConversation, .newConversation, .newConversation])
     }
 
@@ -168,7 +169,8 @@ struct CommandFocusTests {
         model.togglePalette()
         model.setPaletteQuery("help")
         model.choosePaletteRow()
-        #expect(model.palette?.query == "" && model.palette?.rows.count == 1)
+        // Its own row and the Agents row.
+        #expect(model.palette?.query == "" && model.palette?.rows.count == 2)
     }
 
     // MARK: Rows
@@ -200,7 +202,8 @@ struct CommandFocusTests {
         let many = (0..<70).map { CommandPaletteTests.command("cmd\($0)") }
         let model = makeModel(catalog: CommandPaletteTests.catalog(many))
         model.togglePalette()
-        #expect(model.palette?.rows.count == PaletteState.rowLimit && model.palette?.hidden == 20)
+        // 70 commands and the Agents row.
+        #expect(model.palette?.rows.count == PaletteState.rowLimit && model.palette?.hidden == 21)
     }
 
     @Test func aSessionThatGoesTakesItsPaletteRowsAndAnswers() {
