@@ -4,7 +4,8 @@ import Foundation
 public struct JournalLimits: Sendable, Equatable {
     /// A segment file is closed once it holds this much.
     public var segmentBytes = 4 << 20
-    /// The cap on records a restore needs. At the cap an append is refused, never made room for.
+    /// The cap on records a restore needs. At the cap an append is refused, never made room
+    /// for. A write to the agent may pass it by one `segmentBytes`: see `Journal.append`.
     public var essentialBytes = 64 << 20
     /// The ring for records the next complete message repeats. Its oldest are dropped first.
     public var ephemeralBytes = 8 << 20
@@ -20,13 +21,21 @@ public struct JournalLimits: Sendable, Equatable {
 }
 
 public enum JournalFailure: Error, Equatable, Sendable {
-    /// The essential cap is reached. Nothing was dropped to make room.
+    /// The essential cap is reached, or the sequence numbers are used up. Nothing was
+    /// dropped to make room.
     case full
     case io(errno: Int32)
     /// The folder is not a private directory of this user.
     case insecureDirectory
-    /// The journal's files cannot be trusted, or it cannot take this entry.
-    case corrupt(String)
+    /// The line is longer than `maxLineBytes`.
+    case lineTooLarge(bytes: Int)
+    /// The agent's exit is journaled: nothing comes after it.
+    case finished
+    /// The files cannot be trusted from this sequence number on: a record there is corrupt,
+    /// or there is more on disk than a journal may hold.
+    case damaged(seq: Int64)
+    /// A write with this id is already journaled, at this sequence number.
+    case duplicateWrite(seq: Int64)
 }
 
 /// One session's journal: every line from and to the agent, numbered, in a private folder.
@@ -42,7 +51,9 @@ public enum JournalFailure: Error, Equatable, Sendable {
 /// - `pinned-<N>.jsonl`: a copy of records 1 to N, the handshake, which no checkpoint drops.
 ///
 /// Sizes are the bytes on disk, where an agent line is Base64: about 4/3 of the line.
-public struct Journal: Sendable {
+///
+/// A journal cannot be copied: two copies would give the same number to different records.
+public struct Journal: ~Copyable, Sendable {
     /// The version of the files' format, for `BrokerMeta.journalVersion`.
     public static let formatVersion = 1
     /// How many write ids are remembered; the oldest are forgotten first.
@@ -54,7 +65,8 @@ public struct Journal: Sendable {
     private let files: any JournalFiles
     private let clock: @Sendable () -> Date
 
-    /// The segments that hold records, oldest first, and at most one empty one (see `placeMark`).
+    /// The segments, oldest first. One without records is a mark (see `placeMark`) or a file
+    /// whose only write failed; a checkpoint removes those that nothing needs.
     private var segments: [JournalSegment]
     /// The segment of each stream that still takes records.
     private var active: [JournalStream: JournalFileName] = [:]
@@ -74,7 +86,7 @@ public struct Journal: Sendable {
 
     /// Opens the journal in `directory`, making the folder (0700) when it is missing, and
     /// goes on after the last number an earlier owner gave out. Throws `.insecureDirectory`
-    /// for a folder that others can enter, and `.corrupt` for a journal with a damaged record:
+    /// for a folder that others can enter, and `.damaged` for a journal with a corrupt record:
     /// numbers after it may have been delivered, so none may be given out again.
     public init(
         directory: URL, limits: JournalLimits, ephemeralPrefixes: [Data], files: any JournalFiles, clock: @escaping @Sendable () -> Date
@@ -84,7 +96,7 @@ public struct Journal: Sendable {
         let scan = try JournalScan.read(
             directory: directory, names: names, files: files, limits: limits, budget: JournalScan.budget(limits), tolerant: false
         )
-        if let seq = scan.corruptAt { throw .corrupt("the journal is damaged at seq \(seq)") }
+        if let seq = scan.corruptAt { throw .damaged(seq: seq) }
         self.directory = directory
         self.limits = limits
         self.ephemeralPrefixes = ephemeralPrefixes.filter { !$0.isEmpty }
@@ -102,6 +114,10 @@ public struct Journal: Sendable {
         lastSeq = scan.maxSeq
         exit = scan.exit?.exit
         for record in scan.records { remember(record.id, at: record.seq) }
+        // Left over from an earlier owner: files with nothing in them that no longer say
+        // where the numbers stand, and pinned copies a newer one replaced.
+        for name in scan.empties where name.stream == .pinned || name.seq <= lastSeq { try? files.remove(url(name)) }
+        removeStalePinned()
     }
 
     /// The oldest record still kept; `lastSeq + 1` when none is.
@@ -119,22 +135,27 @@ public struct Journal: Sendable {
         segments.filter { $0.file.stream == .ephemeral }.reduce(0) { $0 + $1.bytes }
     }
 
-    /// The seq a write with this id was journaled at. The caller asks before it appends a
-    /// write, and answers a repeat with that seq instead of writing it twice.
+    /// The seq a write with this id was journaled at. The newest `maxWriteIds` are known.
     public func contains(writeId: UUID) -> Int64? {
         writeIds[writeId]
     }
 
-    /// Journals one line and returns its record. Throws `.full` at the essential cap,
-    /// `.io` when the disk refuses, and `.corrupt` for a line over `maxLineBytes` or after
-    /// `finish`. A throw leaves `lastSeq` and every earlier record as they were.
+    /// Journals one line and returns its record. A throw leaves `lastSeq` and every earlier
+    /// record as they were:
+    /// - `.full` at the essential cap. A write to the agent (`.hostToAgent`) may pass the cap
+    ///   by up to one `segmentBytes`, so an interrupt or an approval answer still gets through
+    ///   when the agent's output has filled the journal;
+    /// - `.duplicateWrite` for a write id that is already journaled: nothing is written twice;
+    /// - `.io` when the disk refuses, `.lineTooLarge` over `maxLineBytes`, `.finished` after `finish`.
     public mutating func append(_ direction: JournalRecord.Direction, line: Data, id: UUID?) throws(JournalFailure) -> JournalRecord {
-        guard exit == nil else { throw .corrupt("the journal is finished") }
-        guard line.count <= limits.maxLineBytes else { throw .corrupt("a line of \(line.count) bytes is over the limit") }
+        guard exit == nil else { throw .finished }
+        // The last number is left for the exit.
+        guard lastSeq + 1 < JournalFileName.maxSeq else { throw .full }
+        if let id, let seq = writeIds[id] { throw .duplicateWrite(seq: seq) }
         let record = JournalRecord(seq: lastSeq + 1, direction: direction, at: clock(), id: id, line: line)
         let stream = stream(of: record)
         let data = try encoded(.record(record))
-        if stream == .essential, essentialBytes + data.count > limits.essentialBytes { throw .full }
+        if stream == .essential, essentialBytes + data.count > limits.essentialBytes + reserve(for: direction) { throw .full }
         try write(data, seq: record.seq, to: stream)
         lastSeq = record.seq
         remember(id, at: record.seq)
@@ -143,24 +164,29 @@ public struct Journal: Sendable {
     }
 
     /// Journals how the agent ended, as the last entry. It is written even at the essential
-    /// cap. A second call changes nothing.
+    /// cap. Its `stderrTail` is cut to 16 KiB, so the entry always fits. A second call changes nothing.
     public mutating func finish(_ exit: AgentExit) throws(JournalFailure) {
         guard self.exit == nil else { return }
+        let kept = AgentExit(
+            status: exit.status, signal: exit.signal, reason: exit.reason,
+            stderrTail: String(decoding: exit.stderrTail.utf8.prefix(AgentExit.maxStderrTail), as: UTF8.self)
+        )
         let seq = lastSeq + 1
-        try write(try encoded(.exit(exit, seq: seq, at: clock())), seq: seq, to: .essential)
+        try write(try encoded(.exit(kept, seq: seq, at: clock())), seq: seq, to: .essential)
         lastSeq = seq
-        self.exit = exit
+        self.exit = kept
     }
 
     /// Every kept record after `seq` (all of them for nil), oldest first, and the numbers
-    /// up to `lastSeq` that are gone. Throws `.corrupt` rather than serve a damaged journal.
+    /// up to `lastSeq` that are gone. Throws `.damaged` rather than serve a journal with a
+    /// corrupt record or with more on disk than it may hold.
     public func records(after seq: Int64?) throws(JournalFailure) -> (records: [JournalRecord], gaps: [ClosedRange<Int64>]) {
-        let after = max(seq ?? 0, 0)
+        let after = min(max(seq ?? 0, 0), lastSeq)
         let names = (pinned + segments).filter { $0.last > after }.map(\.file)
         let scan = try JournalScan.read(
             directory: directory, names: names, files: files, limits: limits, budget: JournalScan.budget(limits), tolerant: false
         )
-        if let damaged = scan.corruptAt { throw .corrupt("the journal is damaged at seq \(damaged)") }
+        if let damaged = scan.corruptAt { throw .damaged(seq: damaged) }
         return scan.replay(after: after, through: lastSeq)
     }
 
@@ -189,7 +215,7 @@ public struct Journal: Sendable {
         var kept: [JournalSegment] = []
         var dropped: [[ClosedRange<Int64>]] = []
         for segment in segments {
-            guard marked || segment.last < lastSeq, segment.last <= seq, segment.file.seq > protected, !segment.runs.isEmpty,
+            guard isDroppable(segment, through: seq, marked: marked, protected: protected),
                   (try? files.remove(url(segment.file))) != nil
             else {
                 kept.append(segment)
@@ -199,7 +225,24 @@ public struct Journal: Sendable {
         }
         segments = kept
         active = active.filter { entry in kept.contains { $0.file == entry.value } }
+        removeStalePinned()
         return SeqRanges.clipped(SeqRanges.merged(dropped), above: pinCopied)
+    }
+
+    /// A segment with records goes when all of them are at or before `seq`, unless it holds
+    /// pinned records without a copy, or the last record without a mark. A file without
+    /// records goes once a later number exists: its name no longer says anything.
+    private func isDroppable(_ segment: JournalSegment, through seq: Int64, marked: Bool, protected: Int64) -> Bool {
+        guard !segment.runs.isEmpty else { return segment.file.seq <= lastSeq }
+        guard marked || segment.last < lastSeq else { return false }
+        return segment.last <= seq && segment.file.seq > protected
+    }
+
+    /// Removes the pinned copies that a complete, newer one has replaced.
+    private mutating func removeStalePinned() {
+        let current = pinThrough
+        guard pinCopied == current else { return }
+        pinned = pinned.filter { $0.file.seq == current || (try? files.remove(url($0.file))) == nil }
     }
 
     /// Before the segment with the last record is dropped, an empty segment named after the
@@ -227,11 +270,11 @@ public struct Journal: Sendable {
         guard let lines = try? records.map({ record throws(JournalFailure) in try encoded(.record(record)) }),
               (try? files.create(url(target))) != nil, (try? files.append(Data(lines.joined()), to: url(target))) != nil
         else { return }
-        for old in pinned where old.file != target { try? files.remove(url(old.file)) }
         var runs: [ClosedRange<Int64>] = []
         for record in records { SeqRanges.append(record.seq, to: &runs) }
-        pinned = [JournalSegment(file: target, runs: runs, bytes: lines.reduce(0) { $0 + $1.count })]
+        pinned = pinned.filter { $0.file != target } + [JournalSegment(file: target, runs: runs, bytes: lines.reduce(0) { $0 + $1.count })]
         pinCopied = through
+        removeStalePinned()
     }
 
     /// Drops the oldest ephemeral segments while the ring is over its size. The segment
@@ -258,12 +301,19 @@ public struct Journal: Sendable {
         return .ephemeral
     }
 
+    /// How far a record of this direction may pass the essential cap. The agent's output
+    /// stops at the cap; what the host writes to the agent has one segment more.
+    private func reserve(for direction: JournalRecord.Direction) -> Int {
+        guard direction == .hostToAgent else { return 0 }
+        return limits.segmentBytes
+    }
+
+    /// The entry as a line of the journal. An exit always fits: its text is cut before.
     private func encoded(_ entry: JournalEntry) throws(JournalFailure) -> Data {
-        do {
-            return try BrokerLine.encode(entry, maxBytes: BrokerLine.maxBytes(lineBytes: limits.maxLineBytes))
-        } catch {
-            throw .corrupt("an entry is too large to journal")
-        }
+        guard entry.lineBytes <= limits.maxLineBytes,
+              let data = try? BrokerLine.encode(entry, maxBytes: BrokerLine.maxBytes(lineBytes: limits.maxLineBytes))
+        else { throw .lineTooLarge(bytes: entry.lineBytes) }
+        return data
     }
 
     /// Appends one encoded entry to its stream's segment, opening a new segment when the
@@ -275,7 +325,6 @@ public struct Journal: Sendable {
             try files.append(data, to: url(segments[index].file))
         } catch {
             active[stream] = nil
-            segments.removeAll { $0.runs.isEmpty }
             throw error
         }
         SeqRanges.append(seq, to: &segments[index].runs)
@@ -290,6 +339,8 @@ public struct Journal: Sendable {
         }
         let file = JournalFileName(stream: stream, seq: seq)
         try files.create(url(file))
+        // A file of this name whose only write failed is now empty again, and this one.
+        segments.removeAll { $0.file == file }
         segments.append(JournalSegment(file: file, runs: [], bytes: 0))
         active[stream] = file
         return segments.count - 1

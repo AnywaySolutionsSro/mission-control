@@ -80,7 +80,7 @@ public protocol ReplayingTransport: AgentTransport {
 
 /// An exit is journaled and sent between broker and host. An unknown `reason` does not decode.
 extension AgentExit: Codable {
-    /// The longest `stderrTail` kept when decoding, in characters.
+    /// The longest `stderrTail` kept: in bytes when journaled, in characters when decoded.
     static let maxStderrTail = 16_384
 
     enum CodingKeys: String, CodingKey {

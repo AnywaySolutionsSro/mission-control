@@ -212,9 +212,64 @@ import Testing
         fixture.files.failRemoves(with: nil)
         // The older copy could not be removed: it is read again, and each record still comes once.
         #expect(try fixture.names(.pinned).count == 2)
-        let reopened = try fixture.make()
-        #expect(try reopened.records(after: nil).records.map(\.seq) == [1, 2, 3, 4, 5, 6])
         #expect(try journal.records(after: nil).records.map(\.seq) == [1, 2, 3, 4, 5, 6])
+        // The next checkpoint removes it.
+        #expect(journal.checkpoint(through: 0).isEmpty)
+        #expect(try fixture.names(.pinned) == ["pinned-0000000000000000004.jsonl"])
+        #expect(try journal.records(after: nil).records.map(\.seq) == [1, 2, 3, 4, 5, 6])
+    }
+
+    @Test func leftoversOfAnEarlierOwnerAreRemovedOnOpening() throws {
+        defer { fixture.temp.cleanUp() }
+        var journal = try fixture.filled(6)
+        journal.pin(through: 2)
+        fixture.files.failRemoves(with: EPERM)
+        journal.pin(through: 4)                                  // leaves the older copy behind
+        fixture.files.failRemoves(with: nil)
+        let stale = ["journal-0000000000000000004.jsonl", "stream-0000000000000000002.jsonl", "pinned-0000000000000000003.jsonl"]
+        for name in stale { try Data().write(to: fixture.file(name)) }
+        try Data("{\"half".utf8).write(to: fixture.file("journal-0000000000000000006.jsonl"))
+        try Data().write(to: fixture.file("journal-0000000000000000007.jsonl"))       // says: six are used
+        let reopened = try fixture.make()
+        #expect(try fixture.names() == [
+            "journal-0000000000000000001.jsonl", "journal-0000000000000000003.jsonl", "journal-0000000000000000005.jsonl",
+            "journal-0000000000000000007.jsonl", "pinned-0000000000000000004.jsonl",
+        ])
+        #expect(reopened.lastSeq == 6)
+        #expect(try reopened.records(after: nil).records.map(\.seq) == [1, 2, 3, 4, 5, 6])
+    }
+
+    @Test func aMarkNothingNeedsAnyMoreIsRemoved() throws {
+        defer { fixture.temp.cleanUp() }
+        var journal = try fixture.make(ephemeralPrefixes: [Self.streamPrefix])
+        _ = try journal.append(.agentToHost, line: Self.assistantMessage, id: nil)
+        #expect(journal.checkpoint(through: 1) == [1...1])
+        #expect(try fixture.names() == ["journal-0000000000000000002.jsonl"])
+        // The next record goes to the other stream, so the mark stays empty and says nothing new.
+        _ = try journal.append(.agentToHost, line: Self.streamEvent(60), id: nil)
+        fixture.files.failRemoves(with: EPERM)
+        #expect(journal.checkpoint(through: 0).isEmpty)
+        #expect(try fixture.names().count == 2)
+        fixture.files.failRemoves(with: nil)
+        #expect(journal.checkpoint(through: 0).isEmpty)
+        #expect(try fixture.names() == ["stream-0000000000000000002.jsonl"])
+        #expect(try journal.append(.agentToHost, line: Self.assistantMessage, id: nil).seq == 3)
+        #expect(try fixture.make().lastSeq == 3)
+    }
+
+    @Test func aFileWhoseOnlyWriteFailedIsRemovedOnceItSaysNothing() throws {
+        defer { fixture.temp.cleanUp() }
+        var journal = try fixture.make(ephemeralPrefixes: [Self.streamPrefix])
+        fixture.files.failAppends(with: ENOSPC)
+        fixture.files.tearAppends(after: 10)
+        #expect(throws: JournalFailure.io(errno: ENOSPC)) { try journal.append(.agentToHost, line: Self.assistantMessage, id: nil) }
+        fixture.files.failAppends(with: nil)
+        #expect(journal.checkpoint(through: 0).isEmpty)          // still the proof that no number is used
+        #expect(try fixture.names() == ["journal-0000000000000000001.jsonl"])
+        _ = try journal.append(.agentToHost, line: Self.streamEvent(60), id: nil)
+        #expect(journal.checkpoint(through: 0).isEmpty)
+        #expect(try fixture.names() == ["stream-0000000000000000001.jsonl"])
+        #expect(try journal.records(after: nil).records.map(\.seq) == [1])
     }
 
     @Test func ephemeralRecordsAreDroppedFirstAndLeaveAGap() throws {

@@ -36,8 +36,8 @@ Base64 in JSON, so any byte sequence survives.
 
 ## Journal
 
-One `Journal` belongs to one session. It lives in a folder of its own, mode 0700; its files are
-0600. `Journal.init` makes the folder when it is missing and throws `.insecureDirectory` when
+One `Journal` belongs to one session. It is `~Copyable`: two copies would give the same number
+to different records. It lives in a folder of its own, mode 0700; its files are 0600. `Journal.init` makes the folder when it is missing and throws `.insecureDirectory` when
 the folder is a link, belongs to another user or can be entered by others.
 
 Files, all JSON Lines:
@@ -60,16 +60,24 @@ caller delivers the line only after that.
   with one of the `ephemeralPrefixes`. Everything else is **essential**.
 - At `essentialBytes` (64 MiB on disk, the pinned copy included) an essential append throws
   `.full`. Nothing is dropped to make room.
+- A write to the agent (`.hostToAgent`) may pass that cap by up to one `segmentBytes`. So an
+  interrupt or an approval answer still gets through when the agent's output has filled the
+  journal. Past the reserve it throws `.full` too.
 - The ephemeral ring holds `ephemeralBytes` (8 MiB). After an ephemeral append its oldest
   segments are removed while it is over that size. The segment being written stays.
-- A line over `maxLineBytes` (8 MiB) throws `.corrupt`.
+- A line over `maxLineBytes` (8 MiB) throws `.lineTooLarge(bytes:)`.
+- A write id that is already journaled throws `.duplicateWrite(seq:)` with the number it was
+  journaled at. Nothing is written twice.
+- Sequence numbers end at `JournalFileName.maxSeq` (2^53). The last one is kept for the exit;
+  before it, `append` throws `.full`.
 - A failed write throws `.io(errno:)`. The number is not used up: the next record gets it. The
   segment may now end in half a line, so the journal never writes to it again. The next record
   starts a new file.
 - `contains(writeId:)` returns the number a write id was journaled at. The journal remembers
-  the newest 16 384 ids. The caller asks before it appends a write.
+  the newest 16 384 ids.
 - `finish(_:)` writes the `AgentExit` as the last entry, with a number of its own. It is
-  written even at the cap. After it, `append` throws and `checkpoint` drops nothing.
+  written even at the cap, and its `stderrTail` is cut to 16 KiB so the entry always fits.
+  After it, `append` throws `.finished` and `checkpoint` drops nothing.
 
 Sizes are bytes on disk. A line is Base64 there, so it takes about 4/3 of its length.
 
@@ -88,6 +96,9 @@ It does not survive a power loss, which ends the agent too.
 - Before the segment with the last record goes, the journal makes an empty
   `journal-<lastSeq + 1>.jsonl`. Its name is how a journal opened later knows the last number.
   When that file cannot be made, the segment with the last record stays.
+- A checkpoint also removes what nothing needs any more: an empty file once a later number
+  exists, and a pinned copy that a complete, newer one replaced. `Journal.init` removes the
+  same leftovers of an earlier owner.
 
 ### Reading
 
@@ -106,12 +117,15 @@ Both use `JournalScan`:
 - A complete line is **corrupt** when it does not decode, when its number is not above the one
   before it or is below the number in the file's name, or when its line is over the limit.
 - A corrupt line in a segment ends the replay at that number: later records are not returned
-  and are reported as a gap. `Journal.records` and `Journal.init` throw `.corrupt` instead,
-  so a live broker never serves or continues a damaged journal.
+  and are reported as a gap. `Journal.records` and `Journal.init` throw `.damaged(seq:)`
+  instead, so a live broker never serves or continues a damaged journal.
 - A corrupt pinned copy only loses its own records.
-- A file is opened with `O_NOFOLLOW` and must be a regular file of this user. In
+- A file is opened with `O_NOFOLLOW` and must be a regular file of this user, when it is
+  read and when it is created. In
   `JournalReader`, a segment that cannot be read counts as corrupt from its first number.
-- A scan reads at most `JournalScan.budget(limits)` bytes.
+- A scan reads at most `JournalScan.budget(limits)` bytes. `JournalReader` stops there. A
+  `Journal` throws `.damaged(seq:)` when its files hold more.
+- `records(after:)` accepts any number: one above `lastSeq` returns nothing.
 
 ## Wire between host and broker
 
@@ -134,8 +148,8 @@ key, the message's name, and its fields inside:
 - An object without a known name decodes as `.unknown`, and so does an unknown
   `BrokerDegradation`. Unknown fields are ignored.
 - A known message with a missing or invalid field does not decode, and neither does an object
-  with two known names. Numbers are checked: sequence numbers are not negative, a `gap` is a
-  range, `graceMs` is 0 to 600 000, a build name is 1 to 64 of `A-Z a-z 0-9 . _ + -`, and a
+  with two known names. Numbers are checked: sequence numbers are not negative and not above
+  `JournalFileName.maxSeq`, a `gap` is a range, `graceMs` is 0 to 600 000, a build name is 1 to 64 of `A-Z a-z 0-9 . _ + -`, and a
   `welcome` names a UUID.
 - `BrokerLine` frames the lines. It follows `LineCodec`'s rules (UTF-8, no byte-order mark, no
   NUL) with a bound the caller sets: `BrokerLine.maxBytes(lineBytes:)` is the Base64 length of

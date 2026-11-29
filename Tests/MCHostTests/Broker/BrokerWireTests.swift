@@ -68,7 +68,8 @@ import Testing
             "[]", "7", #"{"ping":{},"pin":{"seq":1}}"#, #"{"hello":{"build":"dev"}}"#, #"{"hello":{"protocols":[1],"build":"../x"}}"#,
             #"{"hello":{"protocols":[1],"build":"dev","afterSeq":-1}}"#, #"{"write":{"id":"nope","line":""}}"#,
             #"{"write":{"id":"0E8A2C1D-AAAA-BBBB-CCCC-1234567890AB","line":"***"}}"#, #"{"checkpoint":{"seq":-2}}"#,
-            #"{"pin":{}}"#, #"{"pin":{"seq":-1}}"#, #"{"stop":{"graceMs":-1}}"#, #"{"stop":{"graceMs":600001}}"#, #"{"ping":7}"#,
+            #"{"pin":{}}"#, #"{"pin":{"seq":-1}}"#, #"{"pin":{"seq":9223372036854775807}}"#, #"{"checkpoint":{"seq":9007199254740993}}"#,
+            #"{"hello":{"protocols":[1],"build":"dev","afterSeq":9223372036854775807}}"#, #"{"hello":{"protocols":[1],"build":"dev","afterSeq":"3"}}"#, #"{"stop":{"graceMs":-1}}"#, #"{"stop":{"graceMs":600001}}"#, #"{"ping":7}"#,
             #"{"hello":{"protocols":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"build":"dev"}}"#,
         ]
         for json in host {
@@ -76,7 +77,10 @@ import Testing
         }
         let broker = [
             #"{"busy":{},"pong":{}}"#, #"{"welcome":{"protocol":1}}"#, #"{"record":{"seq":1,"dir":"up","at":0,"line":""}}"#,
-            #"{"gap":{"from":5,"to":4}}"#, #"{"record":{"seq":0,"dir":"in","at":0,"line":""}}"#, #"{"gap":{"from":0,"to":4}}"#, #"{"written":{"id":"0E8A2C1D-AAAA-BBBB-CCCC-1234567890AB","seq":0}}"#,
+            #"{"gap":{"from":5,"to":4}}"#, #"{"gap":{"from":5,"to":9223372036854775807}}"#,
+            #"{"written":{"id":"0E8A2C1D-AAAA-BBBB-CCCC-1234567890AB","seq":9223372036854775807}}"#,
+            #"{"record":{"seq":9223372036854775807,"dir":"in","at":0,"line":""}}"#,
+            #"{"exited":{"exit":{"reason":"crashed","stderrTail":""},"seq":9223372036854775807}}"#, #"{"record":{"seq":0,"dir":"in","at":0,"line":""}}"#, #"{"gap":{"from":0,"to":4}}"#, #"{"written":{"id":"0E8A2C1D-AAAA-BBBB-CCCC-1234567890AB","seq":0}}"#,
             #"{"exited":{"exit":{"reason":"vanished","stderrTail":""},"seq":3}}"#, #"{"exited":{"exit":{"reason":"crashed","stderrTail":""}}}"#,
             #"{"unsupported":{"protocols":"1"}}"#, #"{"refused":{"id":"0E8A2C1D-AAAA-BBBB-CCCC-1234567890AB"}}"#, #"{"degraded":{}}"#,
             #"{"welcome":{"protocol":1,"build":"a b","sessionId":"0e8a2c1d-aaaa-bbbb-cccc-1234567890ab","firstSeq":1,"lastSeq":0,"agentRunning":true}}"#,
@@ -86,6 +90,14 @@ import Testing
         for json in broker {
             #expect(throws: BrokerLineError.malformed, "\(json)") { try decode(BrokerToHost.self, json) }
         }
+    }
+
+    @Test func theLargestSequenceNumberStillReads() throws {
+        let top = JournalFileName.maxSeq
+        #expect(try decode(HostToBroker.self, #"{"pin":{"seq":\#(top)}}"#) == .pin(seq: top))
+        #expect(try decode(HostToBroker.self, #"{"checkpoint":{"seq":0}}"#) == .checkpoint(seq: 0))
+        #expect(try decode(HostToBroker.self, #"{"hello":{"protocols":[1],"build":"dev","afterSeq":\#(top)}}"#) == .hello(protocols: [1], build: "dev", afterSeq: top))
+        #expect(try decode(BrokerToHost.self, #"{"gap":{"from":\#(top),"to":\#(top)}}"#) == .gap(from: top, to: top))
     }
 
     @Test func longTextFromTheOtherSideIsCut() throws {

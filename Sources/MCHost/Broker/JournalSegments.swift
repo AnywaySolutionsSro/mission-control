@@ -8,7 +8,8 @@ public protocol JournalFiles: Sendable {
     func prepare(_ directory: URL) throws(JournalFailure)
     /// The names in `directory`.
     func list(_ directory: URL) throws(JournalFailure) -> [String]
-    /// Makes `file` empty, mode 0600, whether it existed or not. Never follows a link.
+    /// Makes `file` an empty regular file of this user, mode 0600, whether it existed or
+    /// not. Never follows a link.
     func create(_ file: URL) throws(JournalFailure)
     /// Appends all of `data` to an existing file. A failure may leave part of it written.
     func append(_ data: Data, to file: URL) throws(JournalFailure)
@@ -51,11 +52,14 @@ public struct SystemJournalFiles: JournalFiles {
     }
 
     public func create(_ file: URL) throws(JournalFailure) {
-        let fd = open(file.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw .io(errno: errno) }
+        defer { close(fd) }
         // The mode given to `open` only applies to a new file, and only under the umask.
-        _ = fchmod(fd, 0o600)
-        close(fd)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), fchmod(fd, 0o600) == 0 else {
+            throw .io(errno: EFTYPE)
+        }
     }
 
     public func append(_ data: Data, to file: URL) throws(JournalFailure) {

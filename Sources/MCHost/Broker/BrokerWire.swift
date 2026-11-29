@@ -139,6 +139,13 @@ enum BrokerWire {
         return (key, container)
     }
 
+    /// A sequence number in `least...JournalFileName.maxSeq`: no journal goes beyond it.
+    static func seq(_ fields: Fields, _ key: BrokerWireField = .seq, least: Int64, in decoder: any Decoder) throws -> Int64 {
+        let seq = try fields.decode(Int64.self, forKey: key)
+        try require(seq >= least && seq <= JournalFileName.maxSeq, "not a seq", in: decoder)
+        return seq
+    }
+
     static func require(_ holds: Bool, _ rule: String, in decoder: any Decoder) throws {
         guard holds else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: rule))
@@ -178,8 +185,8 @@ public enum HostToBroker: Codable, Sendable, Equatable {
         switch key {
         case .hello: self = try Self.decodeHello(fields, decoder)
         case .write: self = .write(id: try fields.decode(UUID.self, forKey: .id), line: try fields.decode(Data.self, forKey: .line))
-        case .checkpoint: self = .checkpoint(seq: try Self.seq(fields, decoder))
-        case .pin: self = .pin(seq: try Self.seq(fields, decoder))
+        case .checkpoint: self = .checkpoint(seq: try BrokerWire.seq(fields, least: 0, in: decoder))
+        case .pin: self = .pin(seq: try BrokerWire.seq(fields, least: 0, in: decoder))
         case .closeInput: self = .closeInput
         case .stop:
             let graceMs = try fields.decode(Int.self, forKey: .graceMs)
@@ -193,17 +200,10 @@ public enum HostToBroker: Codable, Sendable, Equatable {
     private static func decodeHello(_ fields: BrokerWire.Fields, _ decoder: any Decoder) throws -> HostToBroker {
         let protocols = try fields.decode([Int].self, forKey: .protocols)
         let build = try fields.decode(String.self, forKey: .build)
-        let afterSeq = try fields.decodeIfPresent(Int64.self, forKey: .afterSeq)
         try BrokerWire.require(protocols.count <= BrokerProtocol.maxOffered, "too many protocols", in: decoder)
         try BrokerWire.require(BrokerProtocol.isBuild(build), "not a build name", in: decoder)
-        try BrokerWire.require(afterSeq.map { $0 >= 0 } != false, "negative seq", in: decoder)
-        return .hello(protocols: protocols, build: build, afterSeq: afterSeq)
-    }
-
-    private static func seq(_ fields: BrokerWire.Fields, _ decoder: any Decoder) throws -> Int64 {
-        let seq = try fields.decode(Int64.self, forKey: .seq)
-        try BrokerWire.require(seq >= 0, "negative seq", in: decoder)
-        return seq
+        guard fields.contains(.afterSeq) else { return .hello(protocols: protocols, build: build, afterSeq: nil) }
+        return .hello(protocols: protocols, build: build, afterSeq: try BrokerWire.seq(fields, .afterSeq, least: 0, in: decoder))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -264,7 +264,7 @@ public enum BrokerToHost: Codable, Sendable, Equatable {
             self = .welcome(welcome)
         case .record:
             let record = try container.decode(JournalRecord.self, forKey: .record)
-            try BrokerWire.require(record.seq >= 1, "not a seq", in: decoder)
+            try BrokerWire.require(record.seq >= 1 && record.seq <= JournalFileName.maxSeq, "not a seq", in: decoder)
             self = .record(record)
         default: self = try Self.plain(key, try container.nestedContainer(keyedBy: BrokerWireField.self, forKey: key), decoder)
         }
@@ -276,25 +276,18 @@ public enum BrokerToHost: Codable, Sendable, Equatable {
         case .busy: return .busy
         case .unsupported: return .unsupported(protocols: Array(try fields.decode([Int].self, forKey: .protocols).prefix(BrokerProtocol.maxOffered)))
         case .gap:
-            let (from, to) = (try fields.decode(Int64.self, forKey: .from), try fields.decode(Int64.self, forKey: .to))
-            try BrokerWire.require(from >= 1 && to >= from, "not a range", in: decoder)
-            return .gap(from: from, to: to)
-        case .written: return .written(id: try fields.decode(UUID.self, forKey: .id), seq: try seq(fields, decoder))
+            let from = try BrokerWire.seq(fields, .from, least: 1, in: decoder)
+            return .gap(from: from, to: try BrokerWire.seq(fields, .to, least: from, in: decoder))
+        case .written: return .written(id: try fields.decode(UUID.self, forKey: .id), seq: try BrokerWire.seq(fields, least: 1, in: decoder))
         case .refused:
             let reason = try fields.decode(String.self, forKey: .reason)
             return .refused(id: try fields.decode(UUID.self, forKey: .id), reason: String(reason.prefix(BrokerProtocol.maxReasonLength)))
         case .degraded: return .degraded(reason: try fields.decode(BrokerDegradation.self, forKey: .reason))
         case .recovered: return .recovered
-        case .exited: return .exited(try fields.decode(AgentExit.self, forKey: .exit), seq: try seq(fields, decoder))
+        case .exited: return .exited(try fields.decode(AgentExit.self, forKey: .exit), seq: try BrokerWire.seq(fields, least: 1, in: decoder))
         case .pong: return .pong
         default: return .unknown
         }
-    }
-
-    private static func seq(_ fields: BrokerWire.Fields, _ decoder: any Decoder) throws -> Int64 {
-        let seq = try fields.decode(Int64.self, forKey: .seq)
-        try BrokerWire.require(seq >= 1, "not a seq", in: decoder)
-        return seq
     }
 
     public func encode(to encoder: any Encoder) throws {

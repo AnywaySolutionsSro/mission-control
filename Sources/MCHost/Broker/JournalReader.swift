@@ -115,32 +115,39 @@ struct JournalScan: Sendable {
     var maxSeq: Int64 = 0
     /// The files that hold at least one entry.
     var segments: [JournalSegment] = []
+    /// The files that hold no entry and no corrupt line: nothing, or half a line.
+    var empties: [JournalFileName] = []
 
     /// The most bytes a scan reads: twice what the limits let a journal hold (a pinned copy
-    /// repeats records), and room for the two entries that may overshoot.
+    /// repeats records; host writes have a reserve of one segment), and room for the two
+    /// entries that may overshoot.
     static func budget(_ limits: JournalLimits) -> Int {
-        2 * (limits.essentialBytes + limits.ephemeralBytes) + 2 * BrokerLine.maxBytes(lineBytes: limits.maxLineBytes)
+        2 * (limits.essentialBytes + limits.segmentBytes + limits.ephemeralBytes) + 2 * BrokerLine.maxBytes(lineBytes: limits.maxLineBytes)
     }
 
-    /// Reads `names` in `directory`, oldest first, until `budget` bytes are read. A file that
-    /// cannot be read throws, unless `tolerant`: then it counts as corrupt from its first
-    /// record. A corrupt pinned copy only loses its own records, which the segments repeat
-    /// until a checkpoint drops them.
+    /// Reads `names` in `directory`, oldest first, up to `budget` bytes. A file that cannot
+    /// be read, or that does not fit the budget, throws (`.io`, `.damaged`) unless
+    /// `tolerant`: then an unreadable file counts as corrupt from its first record, and
+    /// reading stops at the budget. A corrupt pinned copy only loses its own records, which
+    /// the segments repeat until a checkpoint drops them.
     static func read(
         directory: URL, names: [JournalFileName], files: any JournalFiles, limits: JournalLimits, budget: Int, tolerant: Bool
     ) throws(JournalFailure) -> JournalScan {
         var scan = JournalScan()
-        var remaining = budget
+        var remaining = max(budget, 0)
         for name in names.sorted(by: { ($0.seq, $0.stream.rawValue) < ($1.seq, $1.stream.rawValue) }) {
             scan.maxSeq = max(scan.maxSeq, name.issued)
-            let data: Data
+            let read: Data
             do {
-                data = try files.read(directory.appendingPathComponent(name.name, isDirectory: false), limit: remaining)
+                // One byte more than is left, to tell a file that fits from one that does not.
+                read = try files.read(directory.appendingPathComponent(name.name, isDirectory: false), limit: remaining + 1)
             } catch {
                 guard tolerant else { throw error }
                 scan.noteCorrupt(name, at: name.floor)
                 continue
             }
+            if read.count > remaining, !tolerant { throw .damaged(seq: name.floor) }
+            let data = read.prefix(remaining)
             remaining -= data.count
             scan.add(JournalFileScan.parse(data, floor: name.floor, limits: limits), from: name)
         }
@@ -154,6 +161,8 @@ struct JournalScan: Sendable {
         if !file.runs.isEmpty {
             segments.append(JournalSegment(file: name, runs: file.runs, bytes: file.bytes))
             maxSeq = max(maxSeq, file.next - 1)
+        } else if !file.corrupt {
+            empties.append(name)
         }
         if file.corrupt { noteCorrupt(name, at: file.next) }
     }

@@ -176,8 +176,18 @@ import Testing
         #expect(scan.records.map(\.seq) == Array(1...9))       // the oldest come first; the tenth is cut in half
         // The last file's name still says that 48 records came before it.
         #expect(scan.replay(after: 0, through: scan.maxSeq).gaps == [10...48])
+        // A live journal does not take a part for the whole: it refuses.
+        #expect(throws: JournalFailure.damaged(seq: 9)) {
+            try JournalScan.read(
+                directory: fixture.directory, names: names, files: SystemJournalFiles(), limits: .init(), budget: 1_000, tolerant: false
+            )
+        }
+        let none = try JournalScan.read(
+            directory: fixture.directory, names: names, files: SystemJournalFiles(), limits: .init(), budget: -5, tolerant: true
+        )
+        #expect(none.records.isEmpty)
         let small = JournalLimits(segmentBytes: 256, essentialBytes: 200, ephemeralBytes: 100, maxLineBytes: 100)
-        #expect(JournalScan.budget(small) == 2 * 300 + 2 * BrokerLine.maxBytes(lineBytes: 100))
+        #expect(JournalScan.budget(small) == 2 * 556 + 2 * BrokerLine.maxBytes(lineBytes: 100))
     }
 
     @Test func journalFileNamesAreStrict() {

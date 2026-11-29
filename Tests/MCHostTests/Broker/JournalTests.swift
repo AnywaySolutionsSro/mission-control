@@ -178,10 +178,15 @@ struct JournalFixture {
         let first = try journal.append(.hostToAgent, line: answer, id: writeId)
         #expect(journal.contains(writeId: writeId) == first.seq)
         #expect(journal.contains(writeId: UUID()) == nil)
-        // A caller that appends it again anyway does not move where it was first journaled.
-        _ = try journal.append(.hostToAgent, line: answer, id: writeId)
-        #expect(journal.contains(writeId: writeId) == 2)
-        #expect(try fixture.make().contains(writeId: writeId) == 2)
+        // The same write again is refused and nothing is written: the agent gets one answer.
+        #expect(throws: JournalFailure.duplicateWrite(seq: 2)) { try journal.append(.hostToAgent, line: answer, id: writeId) }
+        #expect(throws: JournalFailure.duplicateWrite(seq: 2)) { try journal.append(.hostToAgent, line: Data("other".utf8), id: writeId) }
+        #expect(journal.lastSeq == 2)
+        #expect(try journal.records(after: nil).records.count == 2)
+        var reopened = try fixture.make()
+        #expect(reopened.contains(writeId: writeId) == 2)
+        #expect(throws: JournalFailure.duplicateWrite(seq: 2)) { try reopened.append(.hostToAgent, line: answer, id: writeId) }
+        #expect(try reopened.append(.hostToAgent, line: answer, id: UUID()).seq == 3)
     }
 
     @Test func onlyTheNewestWriteIdsAreRemembered() throws {
@@ -205,10 +210,65 @@ struct JournalFixture {
         #expect(kept.records.map(\.seq) == Array(1...journal.lastSeq))
         #expect(journal.essentialBytes <= 1_000)
         #expect(journal.lastSeq > 1)
-        // A host write is essential too, and the exit is always journaled.
-        #expect(throws: JournalFailure.full) { try journal.append(.hostToAgent, line: JournalFixture.line(100), id: UUID()) }
-        try journal.finish(JournalFixture.crashed)
+        try journal.finish(JournalFixture.crashed)             // the exit is always journaled
         #expect(journal.exit == JournalFixture.crashed)
+    }
+
+    @Test func aFullJournalStillTakesWhatTheHostWritesUpToAReserve() throws {
+        defer { fixture.temp.cleanUp() }
+        let limits = JournalLimits(segmentBytes: 512, essentialBytes: 1_000)
+        var journal = try fixture.make(limits: limits)
+        #expect(throws: JournalFailure.full) {
+            for _ in 0..<100 { _ = try journal.append(.agentToHost, line: JournalFixture.line(100), id: nil) }
+        }
+        let atTheCap = journal.lastSeq
+        // An interrupt and an approval answer get through; the agent's output still does not.
+        var accepted = 0
+        #expect(throws: JournalFailure.full) {
+            for _ in 0..<100 {
+                _ = try journal.append(.hostToAgent, line: JournalFixture.line(100), id: UUID())
+                accepted += 1
+            }
+        }
+        #expect(accepted >= 2)
+        #expect(journal.essentialBytes > 1_000)
+        #expect(journal.essentialBytes <= 1_000 + 512)          // the reserve is one segment, no more
+        #expect(throws: JournalFailure.full) { try journal.append(.agentToHost, line: Data(), id: nil) }
+        let all = try journal.records(after: nil)
+        #expect(all.records.map(\.seq) == Array(1...(atTheCap + Int64(accepted))))
+        #expect(all.gaps.isEmpty)
+        #expect(try fixture.make(limits: limits).lastSeq == journal.lastSeq)
+    }
+
+    @Test func theNumbersEndBeforeTheyCanOverflow() throws {
+        defer { fixture.temp.cleanUp() }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        // An empty file named so says that every number below it is used.
+        try Data().write(to: fixture.file(JournalFileName(stream: .essential, seq: JournalFileName.maxSeq - 1).name))
+        var journal = try fixture.make()
+        #expect(journal.lastSeq == JournalFileName.maxSeq - 2)
+        #expect(try journal.append(.agentToHost, line: Data(), id: nil).seq == JournalFileName.maxSeq - 1)
+        #expect(throws: JournalFailure.full) { try journal.append(.hostToAgent, line: Data(), id: nil) }
+        try journal.finish(JournalFixture.crashed)             // the last number is the exit's
+        #expect(journal.lastSeq == JournalFileName.maxSeq)
+        #expect(JournalReader.read(directory: fixture.directory, limits: .init())?.exit == JournalFixture.crashed)
+    }
+
+    @Test func anyNumberCanBeAskedFor() throws {
+        defer { fixture.temp.cleanUp() }
+        var journal = try fixture.filled(6)
+        let beyond: [Int64] = [.max, .max - 1, 7, 6]
+        for after in beyond {
+            let rest = try journal.records(after: after)
+            #expect(rest.records.isEmpty)
+            #expect(rest.gaps.isEmpty)
+        }
+        #expect(try journal.records(after: .min).records.count == 6)
+        journal.pin(through: .min)
+        journal.pin(through: .max)
+        #expect(journal.checkpoint(through: .min).isEmpty)
+        #expect(journal.checkpoint(through: .max).isEmpty)       // everything is pinned
+        #expect(try journal.records(after: nil).records.count == 6)
     }
 
     @Test func aFullDiskFailsTheAppendAndLeavesTheJournalReadable() throws {
@@ -257,7 +317,7 @@ struct JournalFixture {
     @Test func aLineOverTheLimitIsRefused() throws {
         defer { fixture.temp.cleanUp() }
         var journal = try fixture.make(limits: .init(maxLineBytes: 64))
-        #expect(throws: JournalFailure.corrupt("a line of 65 bytes is over the limit")) {
+        #expect(throws: JournalFailure.lineTooLarge(bytes: 65)) {
             try journal.append(.agentToHost, line: JournalFixture.line(65), id: nil)
         }
         #expect(try journal.append(.agentToHost, line: JournalFixture.line(64), id: nil).seq == 1)
@@ -269,7 +329,7 @@ struct JournalFixture {
         #expect(journal.exit == nil)
         try journal.finish(JournalFixture.crashed)
         #expect(journal.lastSeq == 3)
-        #expect(throws: JournalFailure.corrupt("the journal is finished")) { try journal.append(.agentToHost, line: Data(), id: nil) }
+        #expect(throws: JournalFailure.finished) { try journal.append(.agentToHost, line: Data(), id: nil) }
         try journal.finish(AgentExit(status: 0, signal: nil, reason: .requested, stderrTail: ""))
         #expect(journal.exit == JournalFixture.crashed)
         let all = try journal.records(after: nil)
@@ -279,15 +339,13 @@ struct JournalFixture {
         var reopened = try fixture.make()
         #expect(reopened.exit == JournalFixture.crashed)
         #expect(reopened.lastSeq == 3)
-        #expect(throws: JournalFailure.corrupt("the journal is finished")) { try reopened.append(.agentToHost, line: Data(), id: nil) }
+        #expect(throws: JournalFailure.finished) { try reopened.append(.agentToHost, line: Data(), id: nil) }
     }
 
     @Test func anExitThatCannotBeWrittenIsNotRecorded() throws {
         defer { fixture.temp.cleanUp() }
         var journal = try fixture.make(limits: .init(maxLineBytes: 0))
         for _ in 0..<2 { _ = try journal.append(.agentToHost, line: Data(), id: nil) }
-        let endless = AgentExit(status: 1, signal: nil, reason: .crashed, stderrTail: String(repeating: "e", count: BrokerLine.envelopeBytes))
-        #expect(throws: JournalFailure.corrupt("an entry is too large to journal")) { try journal.finish(endless) }
         fixture.files.failAppends(with: ENOSPC)
         #expect(throws: JournalFailure.io(errno: ENOSPC)) { try journal.finish(JournalFixture.crashed) }
         #expect(journal.exit == nil)
@@ -297,14 +355,25 @@ struct JournalFixture {
         #expect(journal.lastSeq == 3)
     }
 
+    @Test func anEndlessStderrTailIsCutSoTheExitAlwaysFits() throws {
+        defer { fixture.temp.cleanUp() }
+        var journal = try fixture.make(limits: .init(maxLineBytes: 0))
+        // The worst text for JSON: every byte becomes six, and one character is many bytes.
+        let endless = String(repeating: "\u{1}", count: 200_000) + "e" + String(repeating: "\u{301}", count: 200_000)
+        try journal.finish(AgentExit(status: 1, signal: nil, reason: .crashed, stderrTail: endless))
+        #expect(journal.exit?.stderrTail.utf8.count == AgentExit.maxStderrTail)
+        #expect(JournalReader.read(directory: fixture.directory, limits: .init(maxLineBytes: 0))?.exit == journal.exit)
+        #expect(try fixture.make(limits: .init(maxLineBytes: 0)).exit == journal.exit)
+    }
+
     @Test func aDamagedJournalIsNeverServedOrContinued() throws {
         defer { fixture.temp.cleanUp() }
         let journal = try fixture.filled(6)
         let second = fixture.file(try fixture.names(.essential)[1])
         let content = try Data(contentsOf: second)
         try (Data("garbage\n".utf8) + content).write(to: second)
-        #expect(throws: JournalFailure.corrupt("the journal is damaged at seq 3")) { try journal.records(after: nil) }
-        #expect(throws: JournalFailure.corrupt("the journal is damaged at seq 3")) { try fixture.make() }
+        #expect(throws: JournalFailure.damaged(seq: 3)) { try journal.records(after: nil) }
+        #expect(throws: JournalFailure.damaged(seq: 3)) { try fixture.make() }
     }
 
     @Test func aSegmentThatCannotBeReadFailsTheReplay() throws {
@@ -421,6 +490,8 @@ struct JournalFixture {
         #expect(throws: JournalFailure.io(errno: ELOOP)) { try files.append(Data("x".utf8), to: link) }
         #expect(throws: JournalFailure.io(errno: ELOOP)) { try files.create(link) }
         #expect(throws: JournalFailure.io(errno: EFTYPE)) { try files.read(temp.url, limit: 10) }
+        #expect(throws: JournalFailure.io(errno: EFTYPE)) { try files.create(URL(fileURLWithPath: "/dev/null")) }
+        #expect(throws: JournalFailure.io(errno: EISDIR)) { try files.create(temp.url) }
         #expect(try Data(contentsOf: target) == Data("secret".utf8))
     }
 
