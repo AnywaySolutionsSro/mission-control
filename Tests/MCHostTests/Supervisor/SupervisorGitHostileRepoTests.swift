@@ -39,15 +39,17 @@ import Testing
     @discardableResult
     static func git(_ repo: URL, _ args: [String]) async throws -> ProcessResult {
         let result = try await SystemProcessRunner().run(
-            HardenedSupervisorGit.git, ["-C", repo.path, "-c", "protocol.file.allow=always"] + args, stdin: nil)
+            GitTools.systemGit, ["-C", repo.path, "-c", "protocol.file.allow=always"] + args, stdin: nil)
         #expect(result.status == 0, "git \(args): \(String(decoding: result.stderr, as: UTF8.self))")
         return result
     }
 
-    /// A git with only `GitHardening`, as the host ran it before the facade's guards.
+    /// A git with no pager and no fsmonitor and nothing else: what a vector is shown live with.
     @discardableResult
     static func unguarded(_ repo: URL, _ args: [String]) async throws -> ProcessResult {
-        try await SystemProcessRunner().run(GitHardening.env, ProjectContextGatherer.gitArguments(repo: repo, args), stdin: nil)
+        try await SystemProcessRunner().run(
+            GitTools.systemGit, ["-C", repo.path, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat"] + args,
+            stdin: nil)
     }
 
     static func text(_ result: ProcessResult) -> String {
@@ -410,7 +412,7 @@ import Testing
         // Inherited from the host's environment: `env -u` removes it.
         try FileManager.default.removeItem(at: alternates)
         let inherited = InheritingRunner(variable: "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + victim.appendingPathComponent(".git/objects").path)
-        let plain = try await inherited.run(GitHardening.env, ProjectContextGatherer.gitArguments(repo: lab.root, ["show", stolen + ":f.txt"]), stdin: nil)
+        let plain = try await inherited.run(GitTools.systemGit, ["-C", lab.root.path, "show", stolen + ":f.txt"], stdin: nil)
         #expect(Self.text(plain).contains("VICTIM-SECRET"))
         let reader = HardenedSupervisorGit(runner: inherited)
         #expect(await reader.read(Request(subcommand: .show, revisions: [stolen + ":f.txt"]), in: lab.root) == .failure(Request.failed))

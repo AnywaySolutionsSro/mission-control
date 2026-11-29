@@ -124,8 +124,19 @@ extension AppModel {
     /// session opens by itself when it appears (`openIfJustStarted`). It is named as the
     /// picker's Name field says (the idea's title unless edited); a name the host would
     /// refuse starts it unnamed.
-    public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode) {
+    ///
+    /// `approvedPrompt` is the prompt the card's `FullTextGate` showed in full. When the live
+    /// prompt is no longer exactly that, UTF-8 for UTF-8 (the message was replaced while the
+    /// picker was open), a sanitizer limit changed it, or its layout verdict
+    /// (`CardLayoutStore`) is not `.fits`, nothing starts: the picker closes and a toast
+    /// says why.
+    public func startFromSupervisor(_ target: StartTarget, mode: PermissionMode, approvedPrompt: String) {
         guard connection == .connected, let page = projectPage, let request = page.startRequest(target) else { return }
+        if let refusal = Self.startRefusal(target, prompt: request.prompt, approvedPrompt: approvedPrompt, in: page) {
+            cancelStartPicker()
+            showToast(.conflict, refusal)
+            return
+        }
         let title = (try? SessionTitle.check(page.startName).get()) ?? nil
         editingFields.remove(.startName)
         newSessionPermissionMode = mode
@@ -141,13 +152,39 @@ extension AppModel {
         page.markStarted(target)
     }
 
+    /// Why the live `prompt` can't be started from the card that approved `approvedPrompt`;
+    /// nil when it can.
+    static func startRefusal(_ target: StartTarget, prompt: String, approvedPrompt: String, in page: ProjectPageStore) -> String? {
+        guard prompt.utf8.elementsEqual(approvedPrompt.utf8) else { return changedPromptMessage }
+        guard isIntact(target, in: page) else { return cutPromptMessage }
+        return CardLayoutStore.shared.verdict(for: prompt) == .fits ? nil : layoutPromptMessage
+    }
+
+    /// What a start refused because its prompt can't be shown whole on a card says.
+    static let layoutPromptMessage = "This prompt can't be started: it can't be shown whole on a card."
+
+    /// What a start refused because its prompt lost characters to the sanitizer says.
+    static let cutPromptMessage = "This prompt can't be started: some of its characters were removed."
+
+    /// No sanitizer limit changed the target's prompt (`SupervisorText.multilineResult`).
+    static func isIntact(_ target: StartTarget, in page: ProjectPageStore) -> Bool {
+        switch target {
+        case .idea(let id): page.idea(id)?.startPromptIntact == true
+        case .message(let id): page.thread.first { $0.id == id }?.proposal?.intact == true
+        }
+    }
+
+    /// What a start refused because its prompt changed after it was shown says.
+    static let changedPromptMessage = "This prompt changed after you read it. Read it again, then start."
+
     /// Keys on a focused idea card or proposal: `s` opens the picker, then `1`–`3` pick a
-    /// mode and Escape closes it. Anything else is not the card's.
-    public func handleStartKey(_ input: KeyInput, target: StartTarget) -> Bool {
+    /// mode and Escape closes it. Anything else is not the card's. With no `approvedPrompt`
+    /// (the card has not shown all of it) only Escape is taken.
+    public func handleStartKey(_ input: KeyInput, target: StartTarget, approvedPrompt: String?) -> Bool {
         // Typing the session's name in the picker: its letters and digits are the name's.
         guard input.modifiers.isEmpty, !editingFields.contains(.startName), let page = projectPage else { return false }
         guard page.startPicker == target else {
-            guard input.key == "s" else { return false }
+            guard input.key == "s", approvedPrompt != nil else { return false }
             openStartPicker(target)
             return page.startPicker == target
         }
@@ -155,10 +192,11 @@ extension AppModel {
             cancelStartPicker()
             return true
         }
-        guard let digit = input.key.wholeNumberValue, PermissionModeStyle.startModes.indices.contains(digit - 1) else {
+        guard let approvedPrompt, let digit = input.key.wholeNumberValue,
+              PermissionModeStyle.startModes.indices.contains(digit - 1) else {
             return false
         }
-        startFromSupervisor(target, mode: PermissionModeStyle.startModes[digit - 1])
+        startFromSupervisor(target, mode: PermissionModeStyle.startModes[digit - 1], approvedPrompt: approvedPrompt)
         return true
     }
 

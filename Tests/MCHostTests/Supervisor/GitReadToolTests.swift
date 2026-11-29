@@ -148,11 +148,15 @@ import Testing
         _ = await Self.call("git_branches", .object([:]), context)
         _ = await Self.call("git_log", .object([:]), context)
         let root = URL(fileURLWithPath: context.files?.root ?? "")
-        let prefix = [GitHardening.env.path] + HardenedSupervisorGit.argv(root, [])
         #expect(!runner.recorded.isEmpty)
-        #expect(runner.recorded.allSatisfy { $0.starts(with: prefix) })
-        #expect(prefix.contains("/usr/bin/git") && prefix.contains(root.path) && prefix.contains("--no-pager"))
-        #expect(prefix.starts(with: [GitHardening.env.path]) && GitHardening.options.allSatisfy(prefix.contains))
+        // GH1: each goes through `HardenedGit`: in the sandbox, from the root, pinned to it.
+        for call in runner.recorded {
+            #expect(call[0] == GitHardening.sandbox.path && call[1] == "-p" && call[3] == GitHardening.env.path)
+            #expect(Array(call[4...5]) == ["-C", root.path] && call.contains("--no-pager"))
+            #expect(call.contains("--work-tree=" + root.path) && call.contains { $0.hasPrefix("GIT_CEILING_DIRECTORIES=") })
+            #expect(GitHardening.overrides.allSatisfy(call.contains))
+            #expect(!call.contains("/usr/bin/git"))
+        }
     }
 
     @Test func aWorktreeIsMatchedToTheSessionThatWorksThere() async {

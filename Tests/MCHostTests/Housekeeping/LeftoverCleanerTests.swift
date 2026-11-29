@@ -214,6 +214,8 @@ import Testing
         let calls = Mutex<[[String]]>([])
 
         func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+            // What `HardenedGit` asks first is answered as for any fake, and not recorded.
+            if let answer = GitPreflight.answer(args) { return answer }
             calls.withLock { $0.append(args) }
             return ProcessResult(status: 0, stdout: Data(), stderr: Data())
         }
@@ -247,16 +249,18 @@ import Testing
         }
         #expect(item(found, clean)?.cleanupClass == "needsReview")
         // Git itself, asked the way the cleaner asks, refuses the worktree with the untracked file.
-        let asked = try await f.runner.git(LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: untracked), in: f.repo)
+        let asked = try await f.runner.git(GitCommands.worktreeRemove(path: untracked), in: f.repo, touching: [untracked])
         #expect(asked.status != 0 && FileManager.default.fileExists(atPath: untracked + "/notes.txt"))
         // And that is how the cleaner asks.
         let recorder = RecordingGit()
         let cleaner = LeftoverCleaner(git: GitRunner(runner: recorder, tools: GitTools(git: GitFixture.git, gh: nil)), trash: { _ in nil }) { scanner }
         #expect(await cleaner.remove(try #require(found.first { $0.item.path == clean })) == .removed(.removedByGit, trashPath: nil))
         let removal = try #require(recorder.calls.withLock { $0 }.first { $0.contains("remove") })
-        #expect(removal.suffix(9) == [
-            "-c", "status.showUntrackedFiles=all", "-c", "core.trustctime=true", "-c", "core.checkStat=default", "worktree", "remove", clean,
-        ])
+        // GH1: the overrides are those of every git the host runs, in the sandbox.
+        #expect(removal.suffix(3) == ["worktree", "remove", clean] && removal.first == "-p")
+        for override in ["status.showUntrackedFiles=all", "core.trustctime=true", "core.checkStat=default"] {
+            #expect(removal.contains(override), "\(override)")
+        }
 
         // A listing that does not come back clean leaves the worktree not clean, and it is
         // asked for with the hardened git, in that worktree.
@@ -269,7 +273,8 @@ import Testing
         let blind = await unlisted.scan(projects: [f.repo]).found
         #expect(item(blind, clean)?.cleanupClass == "never" && item(blind, clean)?.note == "has uncommitted or untracked changes")
         let listing = try #require(listed.withLock { $0 }.first { $0.contains(clean) })
-        #expect(listing.prefix(3) == ["/usr/bin/env", "-C", clean] && listing.suffix(3) == ["ls-files", "-v", "-z"])
+        #expect(listing.prefix(2) == ["/usr/bin/sandbox-exec", "-p"] && listing[3...5] == ["/usr/bin/env", "-C", clean])
+        #expect(listing.suffix(3) == ["ls-files", "-v", "-z"])
         #expect(listing.contains("core.hooksPath=/dev/null") && listing.contains("GIT_OPTIONAL_LOCKS=0"))
     }
 
@@ -294,7 +299,7 @@ import Testing
         let found = await f.scanner().scan(projects: [f.repo]).found
         #expect(item(found, tree)?.cleanupClass == "never" && item(found, tree)?.note == "has uncommitted or untracked changes")
         // Git, asked the way the cleaner asks, refuses to remove it.
-        let asked = try await f.runner.git(LeftoverScanner.cleanOptions + GitCommands.worktreeRemove(path: tree), in: f.repo)
+        let asked = try await f.runner.git(GitCommands.worktreeRemove(path: tree), in: f.repo, touching: [tree])
         #expect(asked.status != 0 && FileManager.default.fileExists(atPath: file))
     }
 

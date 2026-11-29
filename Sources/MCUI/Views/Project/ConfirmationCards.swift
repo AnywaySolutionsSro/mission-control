@@ -29,11 +29,17 @@ struct LogoProposalCard: View {
 }
 
 /// A message the supervisor proposes to send to a session: the session, the exact text,
-/// and Send.
+/// and Send. A long text must be opened ("Show all") before Send is enabled.
 struct ReplyProposalCard: View {
     let model: AppModel
     let messageId: UUID
     let proposal: ReplyProposalModel
+    /// The text the user opened with "Show all"; Send counts it only while it is this text.
+    @State private var openedText: String?
+
+    private var gate: FullTextGate {
+        FullTextGate.opened(proposal.text, openedText: openedText, intact: proposal.intact)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm + 2) {
@@ -44,14 +50,7 @@ struct ReplyProposalCard: View {
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
             }
-            Text(verbatim: proposal.text)
-                .font(Typography.monoSmall)
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(8)
-                .padding(Metrics.sm + 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-                .help("What is sent to the session, as if you typed it there")
+            ExpandableText(gate: gate, help: "What is sent to the session, as if you typed it there", expand: expand)
             if model.projectPage?.started.contains(.message(messageId)) == true {
                 Chip(text: "Sent", tone: .success, symbol: "checkmark")
             } else {
@@ -59,7 +58,7 @@ struct ReplyProposalCard: View {
                     PillLabel(title: "Send to session", symbol: "paperplane.fill", key: nil)
                 }
                 .buttonStyle(PillStyle(kind: .primary))
-                .disabled(!Self.canSend(proposal, in: model))
+                .disabled(!Self.canSend(proposal, in: model, gate: gate))
                 .help("Send this text to the session now")
             }
         }
@@ -73,11 +72,20 @@ struct ReplyProposalCard: View {
         model.projectPageSessions.first { $0.id == proposal.sessionId }?.name ?? "session ended"
     }
 
-    static func canSend(_ proposal: ReplyProposalModel, in model: AppModel) -> Bool {
-        model.connection == .connected && model.projectPageSessions.contains { $0.id == proposal.sessionId }
+    /// Connected, the session still listed, and all of the text drawn.
+    static func canSend(_ proposal: ReplyProposalModel, in model: AppModel, gate: FullTextGate) -> Bool {
+        gate.text.utf8.elementsEqual(proposal.text.utf8) && gate.allowsAction && proposal.intact
+            && model.connection == .connected && model.projectPageSessions.contains { $0.id == proposal.sessionId }
     }
 
+    /// Sends only what this card drew: the page's live proposal must still be this one.
     func send() {
+        guard Self.canSend(proposal, in: model, gate: gate), let live = model.projectPage?.replyProposal(messageId),
+              live.sessionId == proposal.sessionId, live.text.utf8.elementsEqual(proposal.text.utf8) else { return }
         model.sendProposedReply(messageId: messageId)
+    }
+
+    func expand() {
+        openedText = proposal.text
     }
 }

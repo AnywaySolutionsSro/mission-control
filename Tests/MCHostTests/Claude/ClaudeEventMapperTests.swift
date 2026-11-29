@@ -30,7 +30,8 @@ struct ClaudeEventMapperTests {
             .textDelta(itemId: "msg_000000000000000000000001:t0", text: "started"),
             H.call(tool),
             H.call(tool, detail: "hi", status: .succeeded, durationMs: 0),
-            H.metrics(0.007916010000000001),
+            // The last request's tokens over the model's window.
+            H.metrics(0.007916010000000001, context: 49_614.0 / 1_000_000 * 100),
             H.ended(.completed),
         ])
         #expect(mapper.lastCwd == "/tmp/octopod-fixture/work")
@@ -149,21 +150,21 @@ struct ClaudeEventMapperTests {
             .textDelta(itemId: reply, text: "i"),
             .item(TimelineItem(id: reply, at: t0, kind: .assistantText(text: "hi"))),
             .limits(AgentLimits(windows: [week], rejected: false, observedAt: t0)),
-            H.metrics(0.009821600000000002),
+            H.metrics(0.009821600000000002, context: 49_103.0 / 1_000_000 * 100),
             H.ended(.completed),
         ])
     }
 
     @Test func aSessionThatAnnouncedReadyIsNotAnnouncedAgain() {
         var mapper = H.mapper()
-        mapper.readyAnnounced(model: "claude-opus-5-5")
+        mapper.readyAnnounced(model: "claude-opus-5-5", conversation: H.conversation)
         // The first init then reports only what differs from the handshake.
         #expect(mapper.map(H.initLine(), at: t0) == [.turnStarted(id: nil), H.metrics(nil), .mcp([])])
         var same = H.mapper()
-        same.readyAnnounced(model: "claude-haiku-5-5")
+        same.readyAnnounced(model: "claude-haiku-5-5", conversation: H.conversation)
         #expect(same.map(H.initLine(), at: t0) == [.turnStarted(id: nil), .mcp([])])
         var unnamed = H.mapper()
-        unnamed.readyAnnounced(model: "not a model")
+        unnamed.readyAnnounced(model: "not a model", conversation: H.conversation)
         #expect(unnamed.map(H.initLine(), at: t0) == [.turnStarted(id: nil), H.metrics(nil), .mcp([])])
     }
 

@@ -53,3 +53,35 @@ func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
         try await SystemProcessRunner().run(URL(fileURLWithPath: executable), args, stdin: nil)
     }
 }
+
+/// GH1: a call that is over keeps nothing open. Before, the supervisor of a finished
+/// call still held its process and its three pipes until whatever held the supervisor let
+/// go (the queued deadline, a busy thread's pool), so a host that ran many short commands
+/// at once ran out of descriptors, and `Process.run` then failed with EBADF.
+@Test func finishedRunsHoldNoPipes() async throws {
+    func openPipes() -> Int {
+        (0..<Int32(20_000)).filter { descriptor in
+            var info = stat()
+            return fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFIFO
+        }.count
+    }
+    let runner = SystemProcessRunner(timeout: .seconds(3_600))
+    let (workers, each) = (32, 40)
+    let before = openPipes()
+    let failures = await withTaskGroup(of: Int.self) { group in
+        for _ in 0..<workers {
+            group.addTask {
+                var failed = 0
+                for _ in 0..<each where (try? await runner.run(URL(fileURLWithPath: "/usr/bin/true"), [], stdin: nil))?.status != 0 {
+                    failed += 1
+                }
+                return failed
+            }
+        }
+        return await group.reduce(0, +)
+    }
+    #expect(failures == 0)
+    // Held, they would be six descriptors a run. (Other tests open pipes of their own
+    // meanwhile, so the bound is one a run and not zero.)
+    #expect(openPipes() - before < workers * each)
+}

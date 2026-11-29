@@ -56,9 +56,13 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let contextLabel: String?
     /// Leftovers the supervisor proposes to remove, for the user to confirm.
     public let cleanup: CleanupProposalModel?
+    /// A session control or request review it proposes (the panel's v2 cards).
+    public let actions: ActionProposals
 
     init(_ message: ThreadMessage) {
-        cleanup = message.role == .supervisor ? message.action.flatMap(CleanupProposalModel.init) : nil
+        let action = message.role == .supervisor ? message.action : nil
+        cleanup = action.flatMap(CleanupProposalModel.init)
+        actions = ActionProposals(action, projectPath: message.projectPath)
         id = message.id
         role = message.role
         body = SupervisorText.multiline(message.body, maxLength: SupervisorText.Limits.message)

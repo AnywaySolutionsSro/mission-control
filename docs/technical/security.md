@@ -23,7 +23,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Phone approvals | `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope` | [presence-and-phone.md](presence-and-phone.md#approve-from-phone) |
 | Trust questions are the user's | `HostEngine+Trust.swift`, `DialogWatcher` | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
 | tmux clients cannot run commands | `TmuxLockdown` | [session-engine-tmux.md](session-engine-tmux.md#lockdown) |
-| Git never runs a repository's programs | `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md) |
+| Git never runs a repository's programs or reads outside it | `HardenedGit`, `GitInstall` (the sandbox profile), `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md#hardening) |
 | Files served to a client stay in scope | `ArtifactScope`, `ReviewFileReader`, `PathGuard`, `SensitiveNames` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md), [git-and-review.md](git-and-review.md) |
 | Uploads are checked and re-encoded | `AttachmentService`, `AttachmentImage` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#attachments) |
 | Only a live session's port is forwarded | `PortWatcher.authorize`, `RelayForward` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#ports) |
@@ -109,10 +109,19 @@ The working agreement asks for security first. When a change touches any of thes
 - the decision flow and `PresenceGate`;
 - `Sources/MCRelayKit/` and `AuthorizedKeyLine`;
 - `PhoneScope` and `PhoneTokenSigner`;
-- `GitHardening`;
+- `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
+
+## Known gaps
+
+- **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
+- **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
+
+Every other git the host starts on this Mac, and GitHub's `gh` with every git it starts, runs in a sandbox that lets it start only git's own programs (for gh, also itself and the keychain's `security`).
+
+See [git-and-review.md](git-and-review.md#what-is-not-closed).
 
 ## Reporting
 
