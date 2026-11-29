@@ -10,10 +10,10 @@ import MCProtocol
 ///   reached an agent is answered `dropped`, then with the error that says why. A write that
 ///   timed out is the one exception (below).
 /// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`). The repeating
-///   connection takes the message over: a send still under way answers it too, and the
-///   agent's later word about the message goes there.
+///   connection is bound to the message too: a send still under way answers it as well (a
+///   repeat with no connection waits for that answer), and so does the agent's later word.
 /// - What the agent later says about a message (`AgentEvent.inputState`) goes to the
-///   connection that sent it (or repeated it last), and to no other.
+///   open connections that sent or repeated it, and to no other.
 /// - A write that timed out may still have landed: it is answered "may not have been sent",
 ///   never "dropped", so nothing invites a blind resend.
 extension HostEngine {
@@ -52,7 +52,9 @@ extension HostEngine {
         // whatever became of the session since.
         if let clientId = message.clientId,
            let repeated = compose.inputs.repeatAnswer(clientId, sessionId: message.sessionId, client: client) {
-            return answer(repeated, to: message, clientId: clientId)
+            // Without a connection to answer later, the repeat waits for the first send's answer.
+            guard repeated == .underWay, client == nil else { return answer(repeated, to: message, clientId: clientId) }
+            return await withCheckedContinuation { compose.repeatWaiters[clientId, default: []].append($0) }
         }
         let found: SessionInfo?
         do {
@@ -66,7 +68,7 @@ extension HostEngine {
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
         compose.inputs.track(input.clientId, sessionId: session.id, client: client)
         let replies = await deliver(input, to: session, answering: message.clientId != nil)
-        forwardToRepeater(input.clientId, replies, sentBy: client)
+        forwardToRepeaters(input.clientId, replies, sentBy: client)
         return replies
     }
 
@@ -86,7 +88,7 @@ extension HostEngine {
     }
 
     /// The answer to a repeated `clientId`. A send still under way answers when it returns
-    /// (`forwardToRepeater`). One whose write timed out is acknowledged as waiting, never as
+    /// (`forwardToRepeaters`). One whose write timed out is acknowledged as waiting, never as
     /// dropped: it may have landed, and the agent's own word about it follows if it did.
     private func answer(_ repeated: RecentInputs.Repeat, to message: Outgoing, clientId: UUID) -> [ServerMessage] {
         switch repeated {
@@ -97,11 +99,13 @@ extension HostEngine {
         }
     }
 
-    /// A client repeated the message while its send was under way: the send's answer goes
-    /// to that client too, as the repeat's own answer.
-    private func forwardToRepeater(_ clientId: UUID, _ replies: [ServerMessage], sentBy client: ClientOutbox?) {
-        guard let repeater = compose.inputs[clientId]?.client, repeater !== client else { return }
-        replies.forEach { _ = repeater.send($0) }
+    /// Repeats that came while the send was under way get its answer as their own: each
+    /// other connection bound to the message, and each repeat waiting without one.
+    private func forwardToRepeaters(_ clientId: UUID, _ replies: [ServerMessage], sentBy client: ClientOutbox?) {
+        for repeater in compose.inputs[clientId]?.clients ?? [] where repeater !== client {
+            replies.forEach { repeater.send($0) }
+        }
+        compose.repeatWaiters.removeValue(forKey: clientId)?.forEach { $0.resume(returning: replies) }
     }
 
     /// Hands the message to the session's agent, started first when it has none.
@@ -206,11 +210,12 @@ extension HostEngine {
         }
     }
 
-    /// The agent's word about a message: kept, and sent to the connection that sent it.
+    /// The agent's word about a message: kept, and sent to the connections bound to it.
     func inputStateArrived(_ clientId: UUID, _ state: InputState, of sessionId: String) {
         guard let sent = compose.inputs[clientId], sent.sessionId == sessionId else { return }
         compose.inputs.note(clientId, state)
-        sent.client?.send(.inputState(sessionId: sessionId, clientId: clientId, state: compose.inputs.state(of: clientId, or: state)))
+        let answer = ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: compose.inputs.state(of: clientId, or: state))
+        sent.clients.forEach { $0.send(answer) }
     }
 
     // MARK: Interrupting

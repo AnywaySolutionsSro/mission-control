@@ -34,6 +34,10 @@ struct OfflineViewTests {
 
     @Test func theWindowWhileOfflineWithACache() {
         let model = Self.queued()
+        // The drop has lasted past the chip's delay: "Reconnecting…" shows over the content.
+        model.link.droppedAt = Fixtures.now.addingTimeInterval(-LinkMemory.chipDelay)
+        model.refreshReconnectChip()
+        #expect(model.reconnectChip == .reconnecting)
         assertAppearances(
             of: ViewSnapshotTests.pinned(model, ViewSnapshotTests.studio).environment(\.timeZone, Self.utc),
             size: SnapshotSize.window, named: "offline-window")

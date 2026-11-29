@@ -7,6 +7,8 @@ import MCProtocol
 struct ComposeState {
     /// Messages whose `clientId` the engine remembers (`RecentInputs`).
     var inputs = RecentInputs()
+    /// Repeats without a connection of their own, waiting for the first send's answer.
+    var repeatWaiters: [UUID: [CheckedContinuation<[ServerMessage], Never>]] = [:]
 
     /// Each session's catalog as last announced (`HostEngine+Catalog`).
     var catalogs: [String: SessionCatalog] = [:]

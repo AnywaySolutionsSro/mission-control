@@ -144,11 +144,16 @@ link state it keeps between events is `LinkMemory` (`AppModel.link`).
   1. the queued verdicts (`OfflineQueue`), each still checked against the snapshot;
   2. every `SentInput` without an answer (`state == nil`, not being taken back), again under
      its own `clientId`. It may have been lost in the dead pipe, or its answer may have
-     been. This happens only when `LinkMemory.confirmsInputs` is true: the Studio announced
-     `HostFeature.confirmsInput` or answered an `inputState` on some link. The flag is kept
-     across drops and changes only when a link announces a non-empty feature set. A Studio
+     been. This happens only when `LinkMemory.confirmsInputs` is true. `noteStudioConfirms()`
+     learns it from every non-empty feature announcement (`apply(hostFeatures:)`, which comes
+     after the snapshot and may be the last thing an idle Studio sends), from every
+     `inputState` answered (`applyInputState`), and at each catch-up. It is kept across drops;
+     an empty set (a link that ended) changes nothing. A Studio
      that does not confirm is never sent a repeat; the chip then says "Not confirmed".
-  3. the held messages, oldest first, through `deliver` (chip and echo appear then).
+  3. the held messages, oldest first, through `deliver` (chip and echo appear then). Held
+     messages to a session now open in a terminal are not sent: they go with an info note
+     (`inTerminalMessage(_:)`), here and whenever the queue is pruned, never as a dropped
+     chip and an error.
   It runs once per link (`LinkMemory.caughtUp`). Until it has run, `holdsSends` is true and
   new messages are held too, so nothing overtakes what waited.
 - **Exactly once.** The host acknowledges a repeated `clientId` and never gives it to the
@@ -164,9 +169,15 @@ link state it keeps between events is `LinkMemory` (`AppModel.link`).
   `refreshReconnectChip()` after `LinkMemory.chipDelay` (1 s); `tick()` calls it too. Once the
   drop has lasted that long, `AppModel.reconnectChip` is `.reconnecting` and `RootView`
   draws `ReconnectChipView` as an overlay at the top of the content, so nothing moves.
-  `linkRestored()` removes it at `.connected`, with no toast. The big `ConnectionBanner` is
+  `linkRestored()` removes it at `.connected`, with no toast. While the link is back but
+  held messages still wait for the snapshot, the chip is `.syncing` ("Syncing…"); the
+  catch-up removes it, and a new drop replaces it with the drop's own late chip. The big `ConnectionBanner` is
   shown only before the first live link of the run and for a `failed` link
   (`showsConnectionBanner`).
+- **Touch ID across a drop.** A signed approval whose Touch ID finished after the link
+  dropped is neither queued (its proof would be stale) nor sent without its proof: the card
+  stays and the toast `reconfirmMessage` asks to approve again once the Studio is back
+  (`AppModel+Intents.swift`).
 - **Other waits end.** `linkLost()` also clears `ProjectSourcesModel.pendingRemoval` and
   `queuedAdd`: their answer will not come on the old link.
 - **Tests.** `Tests/MCUITests/Support/FlakyHost.swift` plays a Studio behind a link that

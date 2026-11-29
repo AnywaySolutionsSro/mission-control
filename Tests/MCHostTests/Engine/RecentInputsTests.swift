@@ -51,15 +51,43 @@ import Testing
         let id = try await h.start()
         let agent = try #require(drivers.last)
         agent.receipt = .queued
-        let (old, new) = (ClientOutbox(), ClientOutbox())
+        let (old, new, other) = (ClientOutbox(), ClientOutbox(), ClientOutbox())
         let c = UUID()
         let queued = ServerMessage.inputState(sessionId: id, clientId: c, state: .queued)
         #expect(await send(h, id, "x", clientId: c, client: old) == [queued])
+        // The old link closed: the new one takes the message over.
+        old.finish()
+        #expect(old.isClosed)
         #expect(await send(h, id, "x", clientId: c, client: new) == [queued])
+        // A third, still open beside it, is bound as well: neither loses the agent's word.
+        #expect(await send(h, id, "x", clientId: c, client: other) == [queued])
+        #expect(await send(h, id, "x", clientId: c, client: other) == [queued])
         agent.emit(.inputState(clientId: c, .delivered))
         #expect(await eventually { await h.engine.inputState(of: c) == .delivered })
-        #expect(await received(new) == [.inputState(sessionId: id, clientId: c, state: .delivered)])
+        let delivered = ServerMessage.inputState(sessionId: id, clientId: c, state: .delivered)
+        #expect(await received(new) == [delivered])
+        #expect(await received(other) == [delivered])
         #expect(await received(old).isEmpty)
+        #expect(agent.calls.inputs.count == 1)
+    }
+
+    @Test func aRepeatWithoutAConnectionWaitsForTheAnswer() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let agent = try #require(drivers.last)
+        let gate = AsyncStream<Void>.makeStream()
+        agent.sendGate = { for await _ in gate.stream { return } }
+        let c = UUID()
+        let first = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { agent.calls.inputs.count == 1 })
+        let repeated = Task { await send(h, id, "x", clientId: c) }
+        #expect(await eventually { await h.engine.repeatWaiterCount(c) == 1 })
+        gate.continuation.yield()
+        let delivered = [ServerMessage.inputState(sessionId: id, clientId: c, state: .delivered)]
+        #expect(await first.value == delivered)
+        #expect(await repeated.value == delivered)
+        #expect(agent.calls.inputs.count == 1)
     }
 
     @Test func aRepeatIsAnsweredFromMemoryWhateverBecameOfTheSession() async throws {
@@ -150,11 +178,19 @@ import Testing
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: new) == nil)
         inputs.track(c, sessionId: "s", client: old)
         #expect(inputs.repeatAnswer(c, sessionId: "other", client: new) == .otherSession)
-        #expect(inputs[c]?.client === old)
+        #expect(inputs[c]?.clients.map(\.id) == [old.id])
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: nil) == .underWay)
-        #expect(inputs[c]?.client === old)
+        #expect(inputs[c]?.clients.map(\.id) == [old.id])
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: new) == .underWay)
-        #expect(inputs[c]?.client === new)
+        #expect(inputs[c]?.clients.map(\.id) == [old.id, new.id])
+        old.finish()
+        #expect(inputs.repeatAnswer(c, sessionId: "s", client: new) == .underWay)
+        #expect(inputs[c]?.clients.map(\.id) == [new.id])
+        // At most `maxClients` stay, the newest.
+        let many = (0..<(RecentInputs.maxClients + 2)).map { _ in ClientOutbox() }
+        many.forEach { _ = inputs.repeatAnswer(c, sessionId: "s", client: $0) }
+        #expect(inputs[c]?.clients.map(\.id) == many.suffix(RecentInputs.maxClients).map(\.id))
+        inputs.track(UUID(), sessionId: "s", client: nil)
         inputs.noteUncertain(c)
         #expect(inputs.repeatAnswer(c, sessionId: "s", client: nil) == .uncertain)
         inputs.note(c, .queued)

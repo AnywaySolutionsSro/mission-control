@@ -3,23 +3,27 @@ import MCProtocol
 
 /// The messages whose `clientId` the engine remembers (`HostEngine+Compose`), so that a
 /// message is given to its agent once however often a client sends it, and so that what
-/// the agent later says about it reaches the client that last asked.
+/// the agent later says about it reaches the clients that asked.
 ///
 /// A client sends a message again under the same `clientId` when it never heard an answer:
 /// the link dropped after the send (spec §7a row 3). The repeat is acknowledged and never
-/// sent again. It also moves the message to the repeating connection (`rebind`): the old
-/// connection is usually gone, and the agent's later word must reach the new one.
+/// sent again. The repeating connection is bound to the message too (`bind`): connections
+/// that are closed are let go, and one still open keeps hearing about it, so the agent's
+/// later word reaches the new link without being taken from a live one.
 ///
 /// Bounded: at most `maxTracked` messages, the oldest forgotten half at a time, so tracking
 /// stays linear however many messages are sent.
 struct RecentInputs {
     static let maxTracked = 4_096
+    /// Connections bound to one message at most; past it the oldest is let go.
+    static let maxClients = 4
 
     /// One message a client sent.
     struct Entry {
         let sessionId: String
-        /// The connection that sent it (or repeated it last): the agent's word goes there.
-        var client: ClientOutbox?
+        /// The open connections that sent or repeated it, oldest first: the agent's word goes
+        /// to each.
+        var clients: [ClientOutbox]
         /// What became of it, as far as the engine knows; nil while unknown.
         var state: InputState?
         /// Its send to the agent is under way: the answer to that send is still to come.
@@ -52,7 +56,7 @@ struct RecentInputs {
     /// Remembers a new message whose send is starting. An id already tracked is left as it is.
     mutating func track(_ clientId: UUID, sessionId: String, client: ClientOutbox?) {
         guard entries[clientId] == nil else { return }
-        entries[clientId] = Entry(sessionId: sessionId, client: client, state: nil, isSending: true)
+        entries[clientId] = Entry(sessionId: sessionId, clients: client.map { [$0] } ?? [], state: nil, isSending: true)
         order.append(clientId)
         guard order.count - head > Self.maxTracked else { return }
         let cut = head + Self.maxTracked / 2
@@ -65,17 +69,24 @@ struct RecentInputs {
     }
 
     /// What a repeat of `clientId` for `sessionId` gets, or nil when the id is new. A repeat
-    /// from a live connection (`client` not nil) takes the message over: the agent's later
-    /// word about it goes there from now on.
+    /// from a connection (`client` not nil) binds it to the message as well (`bind`).
     mutating func repeatAnswer(_ clientId: UUID, sessionId: String, client: ClientOutbox?) -> Repeat? {
         guard var entry = entries[clientId] else { return nil }
         guard entry.sessionId == sessionId else { return .otherSession }
         if let client {
-            entry.client = client
+            entry.clients = Self.bind(client, to: entry.clients)
             entries[clientId] = entry
         }
         if let state = entry.state { return .known(state) }
         return entry.isSending ? .underWay : .uncertain
+    }
+
+    /// `clients` with `client` last: closed connections go, one already bound stays where it
+    /// is, and at most `maxClients` are kept.
+    static func bind(_ client: ClientOutbox, to clients: [ClientOutbox]) -> [ClientOutbox] {
+        let open = clients.filter { !$0.isClosed }
+        guard !open.contains(where: { $0 === client }) else { return open }
+        return Array((open + [client]).suffix(maxClients))
     }
 
     /// Records what became of a tracked message; its send is over. A message that was

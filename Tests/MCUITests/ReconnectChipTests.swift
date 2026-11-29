@@ -31,6 +31,34 @@ struct ReconnectChipTests {
         #expect(model.focus.current == focusBefore)
     }
 
+    @Test func connectedWithoutASnapshotSaysSyncingWhileMessagesWait() {
+        let host = FlakyHost()
+        let model = host.model
+        // Back without anything waiting: no chip.
+        host.drop()
+        model.apply(.connected)
+        #expect(model.reconnectChip == nil)
+        host.restore()
+        host.drop()
+        host.type("held")
+        model.apply(.connected)
+        #expect(model.reconnectChip == .syncing)
+        // A message typed now waits too, and says so.
+        model.setComposerDraft("more", for: FlakyHost.session)
+        model.sendComposer()
+        #expect(model.reconnectChip == .syncing)
+        // Down again: the drop's own chip, late as ever.
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.reconnectChip == nil)
+        host.advance(LinkMemory.chipDelay)
+        #expect(model.reconnectChip == .reconnecting)
+        host.restore()
+        #expect(model.reconnectChip == nil)
+        #expect(host.agentUserLines == ["held", "more"])
+        #expect(ReconnectChipView.text(for: .syncing) == "Syncing…")
+        #expect(ReconnectChipView.text(for: .reconnecting) == "Reconnecting…")
+    }
+
     @Test func aBlipShowsNothing() {
         let host = FlakyHost()
         host.drop()
@@ -92,7 +120,12 @@ struct ReconnectChipTests {
     // MARK: Snapshots
 
     @Test func reconnectChip() {
-        let view = Canvas(alignment: .top) { ReconnectChipView(chip: .reconnecting) }
+        let view = Canvas(alignment: .top) {
+            VStack(spacing: 0) {
+                ReconnectChipView(chip: .reconnecting)
+                ReconnectChipView(chip: .syncing)
+            }
+        }
         assertAppearances(of: view, size: CGSize(width: 360, height: 90), named: "reconnect-chip")
         #expect(ReconnectChipView.text == "Reconnecting…")
     }

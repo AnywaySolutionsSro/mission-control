@@ -1,21 +1,28 @@
 import MCProtocol
 import SwiftUI
 
-/// The link's quiet sign while it is down (spec §7a row 3): a small capsule over the top of
-/// the content, so it never moves what is under it. It appears a second into a drop
-/// (`AppModel.reconnectChip`) and goes, without a word, when the link is back.
+/// The link's quiet sign (spec §7a row 3): a small capsule over the top of the content, so
+/// it never moves what is under it. It appears a second into a drop
+/// (`AppModel.reconnectChip`), says "Syncing…" while held messages wait for the catch-up,
+/// and goes, without a word, once the link is back and caught up.
 struct ReconnectChipView: View {
     let chip: ReconnectChip?
 
     static let text = "Reconnecting…"
+    static let syncingText = "Syncing…"
     static let help = "The Studio is out of reach. Keep typing: messages wait and go in order once it is back."
+    static let syncingHelp = "The Studio is back. Waiting messages go as soon as it has sent its state."
+
+    static func text(for chip: ReconnectChip) -> String {
+        chip == .syncing ? syncingText : text
+    }
 
     var body: some View {
-        if chip != nil {
+        if let chip {
             HStack(spacing: Metrics.sm) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 10, weight: .semibold))
-                Text(verbatim: Self.text)
+                Text(verbatim: Self.text(for: chip))
                     .font(Typography.small)
             }
             .foregroundStyle(Palette.textSecondary)
@@ -25,9 +32,9 @@ struct ReconnectChipView: View {
             .background(Layers.panel, in: Capsule())
             .flatLayer(Capsule(), fill: Palette.neutralSoft, stroke: Palette.strokeStrong)
             .padding(.top, Metrics.sm)
-            .help(Self.help)
+            .help(chip == .syncing ? Self.syncingHelp : Self.help)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: Self.text))
+            .accessibilityLabel(Text(verbatim: Self.text(for: chip)))
             .allowsHitTesting(false)
         }
     }

@@ -108,6 +108,47 @@ import Testing
         #expect(host.model.pendingInputs(for: session).isEmpty)
     }
 
+    @Test func anIdleStudiosFeaturesAloneTeachThatItConfirms() throws {
+        // The features come after the snapshot and nothing follows them: no event, no
+        // answer. That alone must tell the client a repeat is safe.
+        let host = FlakyHost()
+        host.drop()
+        host.restore()
+        host.loseNextSend()
+        host.type("x")
+        let id = try #require(host.model.pendingInputs(for: session).first?.id)
+        host.restore()
+        #expect(clientIds(host.sent.all).filter { $0 == id }.count == 2)
+        #expect(host.agentUserLines == ["x"])
+    }
+
+    @Test func heldSendsToASessionNowInATerminalGoWithANote() {
+        let host = FlakyHost(sessions: [Fixtures.sessions[0].with(drive: .terminal)] + Fixtures.sessions.dropFirst())
+        host.drop()
+        host.model.sendText(sessionId: session, text: "one")
+        host.model.sendText(sessionId: session, text: "two")
+        host.restore()
+        #expect(texts(host.sent.all).isEmpty)
+        #expect(host.model.heldSends.isEmpty)
+        #expect(host.model.toast?.kind == .info)
+        #expect(host.model.toast?.message == "2 waiting messages were not sent: their sessions are open in a terminal.")
+        #expect(AppModel.inTerminalMessage([HeldSend(id: UUID(), sessionId: session, text: "x", heldAt: Fixtures.now)])
+            == "Not sent: “x” (the session is open in a terminal).")
+    }
+
+    @Test func aSignedApprovalConfirmedAfterTheDropIsNotSentUnsigned() async throws {
+        let host = FlakyHost(pending: Fixtures.decisions)
+        let signer = DroppingSigner { host.drop() }
+        host.model.presenceSigner = signer
+        let record = try #require(Fixtures.decisions.first { AppLock.isDangerous($0) })
+        host.model.decide(id: record.id, verdict: .allow)
+        #expect(await until { host.model.toast != nil })
+        #expect(host.model.toast?.message == AppModel.reconfirmMessage)
+        #expect(host.model.queuedActions.isEmpty)
+        #expect(!host.sent.all.contains { if case .decide = $0 { true } else { false } })
+        #expect(host.model.pending.contains { $0.id == record.id })
+    }
+
     @Test func aMessageWhoseAnswerWasLostIsNotTakenTwice() throws {
         let host = FlakyHost()
         host.loseNextAnswer()
@@ -185,5 +226,20 @@ import Testing
         host.restore()
         #expect(host.sent.all.filter { $0 == .decide(id: Fixtures.id(1), verdict: .allow, message: nil) }.count == 2)
         #expect(host.model.pending.contains { $0.id == Fixtures.id(1) })
+    }
+}
+
+/// Signs, but the link drops while the person confirms with Touch ID.
+final class DroppingSigner: PresenceSigning, @unchecked Sendable {
+    let hasKey = true
+    private let whileConfirming: @MainActor @Sendable () -> Void
+
+    init(whileConfirming: @escaping @MainActor @Sendable () -> Void) {
+        self.whileConfirming = whileConfirming
+    }
+
+    func sign(_ statement: PresenceStatement, reason: String) async -> PresenceProof? {
+        await whileConfirming()
+        return PresenceProof(signedAt: Fixtures.now, signature: Data([1, 2, 3]))
     }
 }

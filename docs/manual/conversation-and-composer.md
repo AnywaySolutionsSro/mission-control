@@ -69,11 +69,12 @@ The composer reads **Disconnected** only when the connection has failed for good
 
 When the laptop loses the Studio (the lid closes, Wi-Fi changes, the network drops):
 
-- Nothing shows for the first second. If the link is still down after that, a small **Reconnecting…** chip appears at the top of the window. It goes away by itself when the Studio is back. Nothing else moves, and where you are typing and reading stays put.
+- Nothing shows for the first second. If the link is still down after that, a small **Reconnecting…** chip appears at the top of the window. It goes away by itself when the Studio is back. If messages are still waiting at that moment, it says **Syncing…** until they have gone. Nothing else moves, and where you are typing and reading stays put.
 - You keep typing. Return still sends: the message waits above the composer with **Waiting for the Studio** and a **Cancel** button. **Cancel** puts its text back into the composer.
 - When the Studio is back, your waiting messages go in the order you sent them, after any approvals you gave meanwhile. A message you sent just before the link dropped, which the Studio never confirmed, goes again; the Studio takes each message only once, so nothing is typed twice. A Studio that doesn't confirm messages is never sent one twice: that message shows **Not confirmed** instead.
 - At most 50 messages can wait. The next one is refused with "Too many messages are waiting for the Studio", and stays in the composer.
-- Waiting messages don't expire. A message for a session that ended meanwhile is not sent, and a note says so.
+- Waiting messages don't expire. A message for a session that ended meanwhile, or that is now open in a terminal, is not sent, and a note says so.
+- An approval you confirm with Touch ID is not kept for later: if the link drops while you confirm, Octopod says "Not approved: the connection dropped while you confirmed. Approve again once the Studio is back."
 - The conversation catches up with what you missed: no message is lost or shown twice. If you were reading further up, you stay there.
 
 ![The composer](../../Tests/MCUITests/__Snapshots__/ComposerSnapshotTests/multiLineDraftWithModelAndContext.composer-multiline-light.png)

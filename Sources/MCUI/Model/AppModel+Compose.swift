@@ -167,6 +167,7 @@ extension AppModel {
         // Only the live link's answers count: one arriving as the link drops is not trusted.
         guard connection == .connected else { return }
         hostConfirmsInputs = true
+        link.confirmsInputs = true
         guard let input = sentInputs.input(clientId, in: sessionId) else { return }
         guard input.isTakingBack, state == .dropped else {
             sentInputs = sentInputs.applying(state, clientId: clientId, in: sessionId)

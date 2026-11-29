@@ -2,10 +2,12 @@ import Foundation
 import MCClient
 import MCProtocol
 
-/// The link's one quiet sign while it is down (spec §7a row 3): nothing for the first
-/// `LinkMemory.chipDelay`, so a blip never shows; then "Reconnecting…" until it is back.
+/// The link's one quiet sign (spec §7a row 3): nothing for the first
+/// `LinkMemory.chipDelay` of a drop, so a blip never shows; then "Reconnecting…" until it is
+/// back. "Syncing…" while the link is back but held messages still wait for the snapshot.
 public enum ReconnectChip: Equatable, Sendable {
     case reconnecting
+    case syncing
 }
 
 /// What the model keeps about the link between its events (`AppModel+Offline`).
@@ -109,6 +111,10 @@ extension AppModel {
             return false
         }
         heldSends = more
+        // Back, but not caught up yet: say why the message waits.
+        if connection == .connected {
+            reconnectChip = .syncing
+        }
         return true
     }
 
@@ -167,6 +173,12 @@ extension AppModel {
             heldSends = keptSends
             showToast(.conflict, Self.droppedMessage(droppedSends))
         }
+        // A session handed to a terminal takes no message from here: a note, not an error.
+        let (sendable, inTerminal) = heldSends.pruned { !isInTerminal($0) }
+        if !inTerminal.isEmpty {
+            heldSends = sendable
+            showToast(.info, Self.inTerminalMessage(inTerminal))
+        }
         let (kept, dropped) = queue.pruned(isPending: isPending, hasSession: hasSession)
         guard !dropped.isEmpty else { return }
         queue = kept
@@ -184,6 +196,12 @@ extension AppModel {
         dropped.count == 1
             ? "Not sent: " + dropped[0].label + " (no longer possible)."
             : "\(dropped.count) queued actions were no longer possible and were not sent."
+    }
+
+    static func inTerminalMessage(_ dropped: [HeldSend]) -> String {
+        dropped.count == 1
+            ? "Not sent: “" + CardText.plain(dropped[0].text, maxLength: Limits.summary) + "” (the session is open in a terminal)."
+            : "\(dropped.count) waiting messages were not sent: their sessions are open in a terminal."
     }
 
     static func droppedMessage(_ dropped: [HeldSend]) -> String {
@@ -209,7 +227,11 @@ extension AppModel {
         }
         guard !link.caughtUp else { return }
         link.caughtUp = true
+        if reconnectChip == .syncing {
+            reconnectChip = nil
+        }
         resendUnconfirmed()
+        pruneQueue()
         let held = heldSends.items
         guard !held.isEmpty else { return }
         heldSends = HeldSends()
@@ -219,8 +241,10 @@ extension AppModel {
         }
     }
 
-    /// Learns, from this link, whether the Studio takes a repeated `clientId` once.
-    private func noteStudioConfirms() {
+    /// Learns whether the Studio takes a repeated `clientId` once: from every non-empty
+    /// feature announcement (`apply(hostFeatures:)`), every `inputState` it answers, and each
+    /// catch-up.
+    func noteStudioConfirms() {
         let confirms = hostConfirmsInputs || hostFeatures.contains(.confirmsInput)
         // An empty set is no word at all (a link that just ended announces nothing).
         guard confirms || !hostFeatures.isEmpty, link.confirmsInputs != confirms else { return }
@@ -239,12 +263,14 @@ extension AppModel {
         }
     }
 
-    /// The link is live again: the chip goes at once, without a word.
+    /// The link is live again: the chip goes at once, without a word, unless held messages
+    /// still wait for the catch-up ("Syncing…").
     func linkRestored() {
         link.wasLive = true
         link.droppedAt = nil
-        if reconnectChip != nil {
-            reconnectChip = nil
+        let chip: ReconnectChip? = link.caughtUp || heldSends.isEmpty ? nil : .syncing
+        if reconnectChip != chip {
+            reconnectChip = chip
         }
     }
 
@@ -270,6 +296,10 @@ extension AppModel {
             return
         }
         guard link.droppedAt == nil else { return }
+        // Down again before the catch-up: "Syncing…" gives way to the drop's own chip.
+        if reconnectChip == .syncing {
+            reconnectChip = nil
+        }
         link.droppedAt = clock()
         link.schedule(LinkMemory.chipDelay) { [weak self] in self?.refreshReconnectChip() }
     }

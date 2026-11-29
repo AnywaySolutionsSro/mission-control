@@ -77,6 +77,8 @@ final class FlakyHost {
         watching = nil
         lost += inbox
         inbox = []
+        // As `HostConnection` does: an ended link announces no features.
+        model.apply(hostFeatures: [])
         model.apply(.reconnecting(attempt: 1))
     }
 

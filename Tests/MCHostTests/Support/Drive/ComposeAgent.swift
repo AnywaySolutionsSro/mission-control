@@ -170,6 +170,11 @@ extension HostEngine {
     func inputState(of clientId: UUID) -> InputState? {
         compose.inputs[clientId]?.state
     }
+
+    /// Repeats of `clientId` waiting, without a connection, for the first send's answer.
+    func repeatWaiterCount(_ clientId: UUID) -> Int {
+        compose.repeatWaiters[clientId]?.count ?? 0
+    }
 }
 
 extension HostEngine {

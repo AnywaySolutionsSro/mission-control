@@ -1770,10 +1770,10 @@ The client messages of a structured session reach its driver through these files
 3. A blank message without mentions is "empty message".
 4. A `clientId` the engine already tracks is a repeat (a client resending after its link dropped, spec §7a row 3). It is never sent again, whatever became of the session since (`RecentInputs.repeatAnswer`):
    - a known state is answered with that `inputState`;
-   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeater`);
+   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeaters`); a repeat without a connection waits for that answer (`ComposeState.repeatWaiters`);
    - a send whose write timed out is acknowledged as `queued`;
    - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
-   A repeat from a connection makes that connection the message's: the agent's later word about it goes there.
+   A repeat from a connection binds that connection to the message (`RecentInputs.bind`): closed outboxes (`ClientOutbox.isClosed`) are let go, open ones stay bound, at most 4. The agent's later word goes to each.
 5. Then the session: a store failure, an unknown session, or a session open in a terminal ("this conversation is open in a terminal") refuses it.
 6. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
 7. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
@@ -1789,7 +1789,7 @@ Every refusal of a message with a `clientId` before it reached an agent (steps 1
 
 ### Input states, taking back and interrupting
 
-- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it last, and to no other (`inputStateArrived`).
+- `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it and is still open, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
 - `interrupt` first goes through I4's `paneInterruptReply` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
 - Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`, the counterpart of the pane handlers' `paneRefusal(for:)`.
