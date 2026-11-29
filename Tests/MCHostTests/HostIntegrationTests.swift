@@ -67,7 +67,8 @@ private func withRig(_ body: (Rig) async throws -> Void) async throws {
     let config = HostConfig(
         projectRoots: [base.appendingPathComponent("projects").path],
         ntfy: NtfyConfig(topic: "mc-unused", enabled: false),
-        claudePath: agent.path, tmuxPath: tmuxPath)
+        claudePath: agent.path, tmuxPath: tmuxPath
+    ).addingProjects([demo.path])
 
     try await withPrivateServer { tmux, _ in
         let engine = HostEngine(

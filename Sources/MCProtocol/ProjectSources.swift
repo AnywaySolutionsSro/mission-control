@@ -1,7 +1,8 @@
 import Foundation
 
-/// Where the host looks for projects (W4-ROOTS): a folder whose git repositories become
-/// projects, or a single repository that is one project itself.
+/// An entry of the host's project list (W4-ROOTS, P1): a folder whose repositories the host
+/// suggests as projects, or one project the user added explicitly. Only explicit projects
+/// are projects: sessions, the supervisor, the project page and git accept nothing else.
 public enum ProjectSourceKind: String, Codable, Sendable, Hashable, CaseIterable {
     case folder, project
 
@@ -13,7 +14,12 @@ public enum ProjectSourceKind: String, Codable, Sendable, Hashable, CaseIterable
 
 /// The bounds every peer applies to project sources.
 public enum ProjectSourceLimits {
+    /// Folder sources, at most.
     public static let maxSources = 32
+    /// Explicit projects, at most.
+    public static let maxProjects = 200
+    /// Suggestions all sources together offer, at most (P1).
+    public static let maxSuggestions = 200
     public static let maxPathBytes = 1_024
     /// A folder's repositories are looked for this many levels down at most.
     public static let depths: ClosedRange<Int> = 1...2
@@ -54,20 +60,39 @@ public struct ProjectSource: Codable, Sendable, Hashable {
 /// A source as the host last scanned it.
 public struct ProjectSourceStatus: Codable, Sendable, Hashable, Identifiable {
     public let source: ProjectSource
-    /// Projects the source yields.
+    /// A folder: the suggestions it offers; an explicit project: 1, or 0 when it is gone.
     public let projectCount: Int
     /// Of those, how many another source listed first (each project is listed once).
     public let sharedCount: Int
     /// Why it yields nothing it could (unreadable, gone, on a network volume), if so.
     public let problem: String?
+    /// A folder's suggestions (P1): repositories in it that are not projects yet, sorted, at
+    /// most `ProjectSourceLimits.maxSuggestions`. Absent from a host that predates them.
+    public let suggestions: [ProjectInfo]
 
     public var id: String { source.path }
 
-    public init(source: ProjectSource, projectCount: Int, sharedCount: Int = 0, problem: String? = nil) {
+    public init(
+        source: ProjectSource, projectCount: Int, sharedCount: Int = 0, problem: String? = nil,
+        suggestions: [ProjectInfo] = []
+    ) {
         self.source = source
         self.projectCount = projectCount
         self.sharedCount = sharedCount
         self.problem = problem
+        self.suggestions = Array(suggestions.prefix(ProjectSourceLimits.maxSuggestions))
+    }
+
+    private enum CodingKeys: String, CodingKey { case source, projectCount, sharedCount, problem, suggestions }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            source: try container.decode(ProjectSource.self, forKey: .source),
+            projectCount: try container.decode(Int.self, forKey: .projectCount),
+            sharedCount: try container.decodeIfPresent(Int.self, forKey: .sharedCount) ?? 0,
+            problem: try container.decodeIfPresent(String.self, forKey: .problem),
+            suggestions: try container.decodeIfPresent([ProjectInfo].self, forKey: .suggestions) ?? [])
     }
 }
 

@@ -71,14 +71,17 @@ struct NtfyCard: View {
 
 // MARK: - Projects
 
-/// Where projects come from (both Macs), housekeeping (the Studio only) and worktrees.
+/// The projects, what the sources suggest, and the sources (both Macs, P1), housekeeping
+/// (the Studio only) and worktrees.
 struct ProjectSettingsPage: View {
     let host: HostSettings?
     let model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xl) {
-            SettingsHeader(title: "Projects", subtitle: "Where the Studio finds the projects you can start sessions in.")
+            SettingsHeader(title: "Projects", subtitle: "The projects you start sessions in, and the folders that suggest more.")
+            ProjectListCard(model: model)
+            ProjectSuggestionsCard(model: model)
             ProjectSourcesCard(model: model, host: host)
             if let host {
                 HostSettingsGate(host: host) { draft in

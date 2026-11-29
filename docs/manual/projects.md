@@ -1,51 +1,86 @@
 # Projects and project sources
 
-A **project** is a folder on the Studio that sessions run in. A **project source** tells the Studio where to find projects. You manage sources in **Settings › Projects › Project sources**, on the Studio or on the laptop. They are saved on the Studio as soon as you add or remove one.
+A **project** is a folder on the Studio that sessions run in. Only the projects you add are projects: the sidebar, New session, the project page, Git and the supervisor know no others.
 
-On a new Studio there is one source, `~/code`: every folder directly inside it is a project.
+A **project source** is a folder that holds projects, such as `~/code`. The Studio looks inside your sources and **suggests** the git repositories it finds there. A suggestion becomes a project only when you add it.
 
-![Settings › Projects](../../Tests/MCUITests/__Snapshots__/SettingsViewTests/projects.settings-projects-light.png)
+You manage all three in **Settings › Projects**, on the Studio or on the laptop. Every change is saved on the Studio at once.
 
-## Kinds of source
+![Settings › Projects](../../Tests/MCUITests/__Snapshots__/ProjectSourcesUITests/theProjectsPageOnALaptop.settings-projects-client-light.png)
 
-| Kind | What becomes a project |
-|---|---|
-| **Folder of projects** | Each folder inside it, one or two levels deep, git repository or not. |
-| **Single project** | The folder itself. |
+## Add a project
 
-Each source's row shows its kind and what it found, for example "Folder of projects · 2 levels · 12 projects (1 also in another source)", or the problem that stops it.
+There are two ways:
 
-## Add a source
+- **From a suggestion.** In **Settings › Projects › Suggestions**, press **Add** on its row. From the keyboard: move with the arrow keys (or `j` and `k`) and press Return (or `a`). The row below then moves up under the keyboard, so you can add several in a row.
+- **By its path.** Press **+** beside **Projects** in the sidebar (or **Add project…** in New session). Settings opens with the path field ready. Type a folder inside one of your sources, for example `~/code/api`. The preview says "This would add the project api." Press **Add Project**.
 
-1. Press **Add Project Source…**. The **Add project source…** buttons in the sidebar and in New session open the same place.
-2. Type the folder in **Path on the Studio** (for example `~/code`), or press **Choose…**. While you type, the field suggests folders that exist there.
-3. Pick the kind: **Detect**, **Folder of projects** or **Single project**. For a folder of projects, pick **1 level** or **2 levels**.
-   - **Detect** treats a folder that is a git repository, or has no subfolders, as a single project, and anything else as a folder of projects.
-4. Read the preview line, for example "This would add 5 projects: api, web, …", or "No folders there yet: this would add no projects."
-5. Press **Add Source**.
+Beside the sidebar's **+**, a quiet "3 suggestions" shows while your sources suggest anything. It opens the Suggestions list with the keyboard on it.
 
-To add your home folder itself, turn on **Use my whole home folder**: "Every folder directly in your home folder becomes a project." The Studio refuses your home folder without that switch.
+From the laptop, each add asks for Touch ID (see [Touch ID confirmations](connecting-the-laptop.md#touch-id-confirmations)).
 
-From the laptop, adding or removing a source asks for Touch ID (see [Touch ID confirmations](connecting-the-laptop.md#touch-id-confirmations)).
+### What is never suggested
 
-### What can't be a source
+- A **git worktree** of another project: a folder whose `.git` is a file pointing into another repository's `worktrees` folder.
+- A folder that mostly holds such worktrees, for example a folder of checkouts like `octopod-wt`, and anything inside it.
+- Octopod's own session worktrees.
+- A folder without a git repository: nothing marks it as a project. You can still add it by its path.
+- A project you already added.
+
+### What can't be added as a project
 
 The Studio refuses, with a message that says why:
+
+- a folder outside every project source: "Projects come from inside a project source: add the folder that holds it first.";
+- a git worktree: "That's a git worktree of another project: add the project itself.";
+- your home folder;
+- a project that is already in the list;
+- more than 200 projects;
+- a settings file that would grow past what the Studio reads: "The Studio's settings file is full: remove a project or source, or use shorter paths.";
+- anything a source can't be (see below).
+
+## Remove a project
+
+Press the minus button on its row in **Projects**. It only leaves the list: its folder and files are not touched. Once the Studio confirms it, a bar offers **Undo** for six seconds, which adds it back. ⌘Z presses Undo too, except while you type in the path field (there it undoes your typing).
+
+A project outside every source (one added before this version) can't be added back from here. Its row first says "Outside your sources: removing it can't be undone here." Press **Remove** to confirm, or **Keep**.
+
+Your sessions in a removed project are still yours: they keep running and stay in the sidebar, and you can still restart them, and they resume after the Studio restarts. Only new sessions need a listed project, including one started from a past conversation.
+
+## Project sources
+
+Each source's row shows what it suggests, for example "Folder · 2 levels · 12 suggestions (1 also in another source)", "Folder · Nothing new to suggest", or the problem that stops it.
+
+### Add a source
+
+1. Press **Add Source or Project…**.
+2. Type the folder in **Path on the Studio** (for example `~/code`), or press **Choose…**. While you type, the field suggests folders that exist there.
+3. Pick the kind: **Detect**, **Folder of projects** or **Project**. For a folder of projects, pick **1 level** or **2 levels**. With 2 levels, a folder that isn't a repository is looked inside for more.
+   - **Detect** treats a git repository, or a folder without subfolders, as a project, and anything else as a folder of projects.
+4. Read the preview line, for example "This would suggest 5 projects: api, web, …", or "No repositories there yet: nothing to suggest."
+5. Press **Add Source**.
+
+To add your home folder itself, turn on **Use my whole home folder**. The Studio refuses your home folder without that switch.
+
+### What can't be a source
 
 - a relative path, or one with "." or "..";
 - hidden folders, the whole disk, and system folders such as `/System`, `/Library`, `/Applications`, `/usr`, `/Users` or `/tmp`;
 - a link (add the folder it points to), a file, a folder owned by another user, a folder on a network volume;
-- your home folder as a single project (only as a folder of projects);
 - a folder that is already a source;
 - more than 32 sources.
 
-## Remove a source
+### Remove a source
 
-Press the minus button on its row (**Remove this source**). It is removed at once, without a confirmation.
+Press the minus button on its row (**Remove this source**). Its suggestions go away. The projects you added from it stay.
+
+## After the update to explicit projects
+
+The first time the Studio starts with this version, it keeps as projects the folders you have worked in: those with sessions, supervisor ideas or a supervisor thread. Every other folder becomes a suggestion. A git worktree never becomes a project.
 
 ## Projects without git
 
-A project doesn't need to be a git repository. Without one, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
+A project doesn't need to be a git repository. Add it by its path and pick **Project** as its kind: **Detect** only treats a folder without git as a project when it has no subfolders. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
 
 ## Where projects appear
 

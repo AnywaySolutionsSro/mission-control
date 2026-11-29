@@ -12,7 +12,7 @@ Press ⌘N, **New session** in the window, or **File › New Session**. The New 
 
 Work through the steps. Return moves on; Tab and Shift-Tab move between steps; ⌘Return starts from any step.
 
-1. **Project**: pick it with the arrow keys (or `j` and `k`), or type the start of its name to jump to it. With no projects yet, the panel offers **Add project source…**.
+1. **Project**: pick it with the arrow keys (or `j` and `k`), or type the start of its name to jump to it. With no projects yet, the panel offers **Add project…**.
 2. **Agent**: Claude or Codex, with ← → or `1`–`2`. This step appears only when both are installed.
 3. **Permissions**: **Rules engine**, **Accept edits** or **Allow everything**, with ← → or `1`–`3`. See [Permission modes](approvals.md#permission-modes).
 4. **Name** (optional): reach it with Tab or a click; Return from Permissions skips it.

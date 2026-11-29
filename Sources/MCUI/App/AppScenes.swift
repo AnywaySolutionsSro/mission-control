@@ -221,6 +221,6 @@ struct CommandActions {
 
     private func perform(_ intent: KeyIntent) {
         guard isRunning, !shell.lock.isLocked else { return }
-        _ = shell.model.perform(intent)
+        _ = shell.model.perform(intent, isCommandChord: true)
     }
 }
