@@ -31,17 +31,18 @@ public struct GitActionProposalModel: Equatable, Sendable {
 public struct NoteProposalModel: Equatable, Sendable {
     public let projectPath: String
     public let text: String
-    /// `text` kept every scalar it shows (`SupervisorText.isIntact`); else never saved.
+    /// No sanitizer limit changed `text`; else it is never saved.
     public let intact: Bool
 
     /// Nil for another action, another project's note, or one with nothing left to save.
     init?(_ action: ThreadAction, projectPath: String) {
         guard case .saveNote(projectPath, let raw) = action else { return nil }
-        let text = ActionCardText.paragraph(raw, maxBytes: SupervisorNoteLimits.maxBytes)
+        let result = ActionCardText.paragraphResult(raw, maxBytes: SupervisorNoteLimits.maxBytes)
+        let text = result.text
         guard !text.isEmpty else { return nil }
         self.projectPath = projectPath
         self.text = text
-        intact = SupervisorText.isIntact(raw, maxLength: SupervisorNoteLimits.maxBytes)
+        intact = !result.capped
     }
 }
 
@@ -58,10 +59,10 @@ public struct SessionControlProposalModel: Equatable, Sendable {
     init?(_ action: ThreadAction) {
         guard case .sessionControl(let sessionId, let raw, let reason) = action,
               ActionCardText.isCleanId(sessionId),
-              let control = ActionCardText.cleaned(raw) else { return nil }
+              let (control, intact) = ActionCardText.cleaned(raw) else { return nil }
         self.sessionId = sessionId
         self.control = control
-        intact = ActionCardText.instructions(of: raw).map { SupervisorText.isIntact($0, maxLength: SupervisorText.Limits.prompt) } ?? true
+        self.intact = intact
         self.reason = ActionCardText.paragraph(reason, maxBytes: ActionCardLimits.reasonBytes)
     }
 }
@@ -105,7 +106,13 @@ enum ActionCardText {
     /// Multi-line text sanitized (`SupervisorText.multiline`) and cut to `maxBytes` UTF-8
     /// bytes on a Character boundary, ending in `…` when the cut removed anything.
     static func paragraph(_ raw: String, maxBytes: Int) -> String {
-        cut(SupervisorText.multiline(raw, maxLength: maxBytes), maxBytes: maxBytes)
+        paragraphResult(raw, maxBytes: maxBytes).text
+    }
+
+    /// `paragraph`, with whether a sanitizer limit changed it, from the same pass.
+    static func paragraphResult(_ raw: String, maxBytes: Int) -> (text: String, capped: Bool) {
+        let result = SupervisorText.multilineResult(raw, maxLength: maxBytes)
+        return (cut(result.text, maxBytes: maxBytes), result.capped)
     }
 
     static func cut(_ text: String, maxBytes: Int) -> String {
@@ -126,7 +133,8 @@ enum ActionCardText {
     /// sanitizing (compared with an uncut sanitize, so a cut is never mistaken for a match).
     static func isClean(_ value: String, maxBytes: Int) -> Bool {
         let bytes = value.utf8.count
-        return bytes > 0 && bytes <= maxBytes && TextSanitizer.plain(value, maxLength: bytes + 1).utf8.elementsEqual(value.utf8)
+        let result = TextSanitizer.plainResult(value, maxLength: bytes + 1)
+        return bytes > 0 && bytes <= maxBytes && !result.capped && result.text.utf8.elementsEqual(value.utf8)
     }
 
     static func isCleanId(_ id: String) -> Bool {
@@ -140,27 +148,23 @@ enum ActionCardText {
         }
     }
 
-    /// Compact's raw instructions, if any.
-    static func instructions(of control: SessionControl) -> String? {
-        guard case .compact(let instructions?) = control else { return nil }
-        return instructions
-    }
-
-    /// The control with its instructions sanitized (empty becomes none); nil when an id or a
-    /// name is not clean, or a model change changes nothing.
-    static func cleaned(_ control: SessionControl) -> SessionControl? {
+    /// The control with its instructions sanitized (empty becomes none), and whether no
+    /// sanitizer limit changed them; nil when an id or a name is not clean, or a model change
+    /// changes nothing.
+    static func cleaned(_ control: SessionControl) -> (SessionControl, intact: Bool)? {
         switch control {
         case .interrupt, .resume:
-            return control
+            return (control, true)
         case .compact(let instructions):
-            let text = instructions.map { SupervisorText.multiline($0, maxLength: SupervisorText.Limits.prompt) }
-            return .compact(instructions: text?.isEmpty == false ? text : nil)
+            let result = instructions.map { SupervisorText.multilineResult($0, maxLength: SupervisorText.Limits.prompt) }
+            let text = result.flatMap { $0.text.isEmpty ? nil : $0.text }
+            return (.compact(instructions: text), result?.capped != true)
         case .setModel(let model, let effort):
             guard model != nil || effort != nil,
                   [model, effort].allSatisfy({ $0.map(isCleanId) ?? true }) else { return nil }
-            return control
+            return (control, true)
         case .stopTask(let id):
-            return isCleanId(id) ? control : nil
+            return isCleanId(id) ? (control, true) : nil
         }
     }
 }

@@ -65,9 +65,9 @@ public enum FormSchema {
         var fields: [FormField] = []
         for key in properties.keys.sorted() {
             guard isPlain(key, maxLength: maxKey), let property = properties[key], let kind = kind(of: property) else { return nil }
-            // A title that would have to be cut is not shown at all: the form is declined.
-            let title = property["title"]?.stringValue.map(cleaned) ?? ""
-            guard fitsWhole(title, maxLength: maxLabel) else { return nil }
+            // A title that would have to be cut or capped is not shown at all: the form is declined.
+            let raw = property["title"]?.stringValue
+            guard let title = raw.map(cleaned) ?? "", fitsWhole(title, maxLength: maxLabel) else { return nil }
             fields.append(FormField(key: key, label: title.isEmpty ? key : title, kind: kind, required: required.contains(key)))
         }
         return fields
@@ -111,20 +111,24 @@ public enum FormSchema {
         return .choice(choices)
     }
 
-    /// `text` made plain and not cut at all, however long: what it would say in full.
-    private static func cleaned(_ text: String) -> String {
-        TextSanitizer.plain(text, maxLength: text.utf8.count + 1)
+    /// `text` made plain and not cut at all, however long: what it would say in full. Nil
+    /// when a limit had to change it (`SanitizedText.capped`): then it is never whole.
+    private static func cleaned(_ text: String) -> String? {
+        let result = TextSanitizer.plainResult(text, maxLength: text.utf8.count + 1)
+        return result.capped ? nil : result.text
     }
 
     /// `text`, already plain, is shown whole within `maxLength`: `TextSanitizer` cuts at
     /// that many characters and also at four times as many bytes, and neither cut happens.
     private static func fitsWhole(_ text: String, maxLength: Int) -> Bool {
-        TextSanitizer.plain(text, maxLength: maxLength) == text
+        TextSanitizer.plain(text, maxLength: maxLength).utf8.elementsEqual(text.utf8)
     }
 
-    /// Not empty, and unchanged by cleaning: what the user reads is what is sent.
+    /// Not empty, and unchanged by cleaning, UTF-8 for UTF-8 and with no limit applied: what
+    /// the user reads is what is sent.
     private static func isPlain(_ text: String, maxLength: Int) -> Bool {
-        !text.isEmpty && text.count <= maxLength && TextSanitizer.plain(text, maxLength: maxLength) == text
+        let result = TextSanitizer.plainResult(text, maxLength: maxLength)
+        return !text.isEmpty && text.count <= maxLength && !result.capped && result.text.utf8.elementsEqual(text.utf8)
     }
 
     /// An `http` or `https` address with a host and no user part (`https://bank@evil` reads
@@ -164,9 +168,15 @@ public enum FormSchema {
     /// not what the server asked. A message longer than `maxMessage` is cut in the form, so
     /// the user would not read all of it: that is not carried either. The form's message is
     /// compared with the request's cleaned and not cut at all, so a cut by characters and a
-    /// cut by bytes both show.
+    /// cut by bytes both show. A message a limit had to change (`SanitizedText.capped`) is
+    /// never carried. Texts are compared as UTF-8.
     public static func carries(_ prompt: FormPrompt, message: String, url: String?) -> Bool {
-        prompt.url == url && prompt.message == cleaned(message)
+        guard let whole = cleaned(message), prompt.message.utf8.elementsEqual(whole.utf8) else { return false }
+        switch (prompt.url, url) {
+        case (nil, nil): return true
+        case (let shown?, let asked?): return shown.utf8.elementsEqual(asked.utf8)
+        default: return false
+        }
     }
 
     /// `values` when they fit `prompt`'s fields: no name the form did not show, every

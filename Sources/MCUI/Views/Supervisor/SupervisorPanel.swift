@@ -78,7 +78,8 @@ struct SupervisorPanel: View {
             }
         }
         .padding(Metrics.lg)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Never narrower than the cards' text is measured at (`CardTextLayout`).
+        .frame(minWidth: CardTextLayout.minPanelWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // Floating, opaque: the content must not show through. Docked, a flat layer like Home's cards.
         .flatLayer(
             RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous),

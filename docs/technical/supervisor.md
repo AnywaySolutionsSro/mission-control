@@ -418,14 +418,16 @@ The client draws a supervisor message's proposal as a card under it (spec §8). 
 
 - A text needs opening when it has more than `collapsedLines` (8) lines or `collapsedBytes` (600) UTF-8 bytes. Any `Character.isNewline` ends a line.
 - Collapsed, the card draws the first 8 lines cut to 600 bytes on a Character boundary, which is always a strict prefix.
-- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen` and `intact`: an allow-list, not a guess from layout.
-- `intact` comes from the card model (`SupervisorText.isIntact`, through `TextSanitizer.hasOverlongClusters`). It is false when sanitizing dropped scalars to bound a Character. Such a text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- `isOpen` is true exactly when `shownText` is all of `text`. `allowsAction` needs `isOpen`, `intact` and `fitsLayout`: an allow-list.
+- `intact` comes from the card model: `SupervisorText.multilineResult` returns the sanitizer's `capped` flag from the pass that made the text. A capped text is shown with "Some characters were removed from this text, so it can't be sent." and its action stays disabled, also after "Show all". `AppModel.startFromSupervisor` checks it again.
+- `fitsLayout` comes from `CardTextLayout` (`Model/Supervisor/CardTextLayout.swift`), the authority on layout. It lays the exact text out with CoreText, in the font `ExpandableText` draws with, at `minTextWidth`: the text width of the narrowest card (`minCardWidth`, 220 points). The text fits when the laid-out range covers all of it and every line's typographic width and ink stay within the width (1 point of tolerance). Results are cached by the SHA-256 of the UTF-8 and the width. A text that does not fit says "Part of this text can't be shown on a card, so it can't be sent."
+- No card is laid out narrower than it is measured: `ProjectSupervisorColumn` has `minColumnWidth` and `SupervisorPanel` has `minPanelWidth`. The narrowest window (960 points) still leaves the column that much.
 - Opened, approved and live texts are compared as UTF-8 (`utf8.elementsEqual`), never with `String ==`, which treats canonically equivalent texts as equal.
 - `FullTextGate.opened(_:openedText:)` keeps the text the user opened, not a flag. A message replaced by another is collapsed again.
 
 `Views/Supervisor/Cards/ExpandableText.swift` draws `shownText` with `Text(verbatim:)`, never as Markdown and with no line limit, plus "Show all (N lines)".
 
-What is guaranteed: when a gated button is enabled, the card has drawn every Character of the text it sends, verbatim, wrapping as the text view wraps. The sanitizer removed the glue that stops wrapping and bounded every Character, so no line runs past the well's edge. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads through the real `ReplyProposalCard` and `IdeaCard` and checks this. What is not guaranteed: that the user reads it, or that a glyph looks unlike another (look-alike letters stay).
+What is guaranteed: when a gated button is enabled, CoreText laid all of the text out within the narrowest card's width, no line wider than it, and the card draws that text verbatim at that width or wider. `Tests/MCUITests/FullTextRenderTests.swift` renders hostile payloads (glue, viramas after Latin letters, native stacks, escapes, huge clusters, wide glyphs) through `ExpandableText` with `ImageRenderer` and compares the ink in the well with the text drawn unwrapped. What is not guaranteed: that the user reads it, that a glyph looks unlike another (look-alike letters stay), or that SwiftUI shapes a script exactly as CoreText does where that test has no payload for it.
 
 The gate guards these buttons:
 

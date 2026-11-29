@@ -2,12 +2,17 @@ import MCProtocol
 import SwiftUI
 
 /// The right column: the supervisor's ideas, then the thread, with the composer below.
-/// Until the supervisor is set up it explains where to do that instead.
+/// Until the supervisor is set up it explains where to do that instead. It is never
+/// narrower than `CardTextLayout.minColumnWidth`, the width the cards' text is measured at.
 struct ProjectSupervisorColumn: View {
     let model: AppModel
     let page: ProjectPageStore
 
     var body: some View {
+        content.frame(minWidth: CardTextLayout.minColumnWidth)
+    }
+
+    @ViewBuilder private var content: some View {
         if page.isNotConfigured {
             SupervisorNotConfigured()
         } else {

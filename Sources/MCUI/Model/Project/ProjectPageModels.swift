@@ -26,7 +26,8 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
     public let createdAt: Date
     /// What "Start session" starts with: the proposed prompt, else the title and rationale.
     public let startPrompt: String
-    /// `startPrompt` kept every scalar it shows (`SupervisorText.isIntact`); else never started.
+    /// No sanitizer limit changed `startPrompt` (`SupervisorText.multilineResult`); else it
+    /// is never started.
     public let startPromptIntact: Bool
     /// The session the host recorded as started from this idea: never startable again.
     public let started: ProposalStart?
@@ -41,14 +42,12 @@ public struct IdeaCardModel: Identifiable, Equatable, Sendable {
         createdAt = idea.createdAt
         started = idea.started
         let limit = SupervisorText.Limits.prompt
-        let proposed = idea.proposedPrompt.flatMap { raw in
-            let text = SupervisorText.multiline(raw, maxLength: limit)
-            return text.isEmpty ? nil : (text, raw)
-        }
-        let fallback = idea.title + "\n\n" + idea.rationale
-        let source = proposed?.1 ?? fallback
-        startPrompt = proposed?.0 ?? SupervisorText.multiline(fallback, maxLength: limit)
-        startPromptIntact = SupervisorText.isIntact(source, maxLength: limit)
+        let proposed = idea.proposedPrompt
+            .map { SupervisorText.multilineResult($0, maxLength: limit) }
+            .flatMap { $0.text.isEmpty ? nil : $0 }
+        let start = proposed ?? SupervisorText.multilineResult(idea.title + "\n\n" + idea.rationale, maxLength: limit)
+        startPrompt = start.text
+        startPromptIntact = !start.capped
     }
 
     /// Newest first; equal times keep a stable order.
@@ -111,17 +110,17 @@ public struct LogoProposalModel: Equatable, Sendable {
 public struct ReplyProposalModel: Equatable, Sendable {
     public let sessionId: String
     public let text: String
-    /// `text` kept every scalar it shows (`SupervisorText.isIntact`); else never sent.
+    /// No sanitizer limit changed `text` (`SupervisorText.multilineResult`); else never sent.
     public let intact: Bool
 
     /// Nil for another action, or one with nothing to send.
     init?(_ action: ThreadAction) {
         guard case .replyToSession(let sessionId, let raw) = action else { return nil }
-        let text = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
-        guard !text.isEmpty else { return nil }
+        let result = SupervisorText.multilineResult(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !result.text.isEmpty else { return nil }
         self.sessionId = sessionId
-        self.text = text
-        intact = SupervisorText.isIntact(raw, maxLength: SupervisorText.Limits.prompt)
+        text = result.text
+        intact = !result.capped
     }
 }
 
@@ -130,17 +129,17 @@ public struct ReplyProposalModel: Equatable, Sendable {
 public struct SessionProposalModel: Equatable, Sendable {
     public let ideaId: UUID?
     public let prompt: String
-    /// `prompt` kept every scalar it shows (`SupervisorText.isIntact`); else never started.
+    /// No sanitizer limit changed `prompt` (`SupervisorText.multilineResult`); else never started.
     public let intact: Bool
 
     /// Nil for an action that is not a session, or one with nothing to start.
     init?(_ action: ThreadAction) {
         guard case .startSession(let ideaId, let raw) = action else { return nil }
-        let prompt = SupervisorText.multiline(raw, maxLength: SupervisorText.Limits.prompt)
-        guard !prompt.isEmpty else { return nil }
+        let result = SupervisorText.multilineResult(raw, maxLength: SupervisorText.Limits.prompt)
+        guard !result.text.isEmpty else { return nil }
         self.ideaId = ideaId
-        self.prompt = prompt
-        intact = SupervisorText.isIntact(raw, maxLength: SupervisorText.Limits.prompt)
+        prompt = result.text
+        intact = !result.capped
     }
 }
 

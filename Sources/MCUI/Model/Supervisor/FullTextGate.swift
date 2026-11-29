@@ -7,10 +7,11 @@ import Foundation
 /// The gate is an allow-list. `allowsAction` needs both:
 /// - `isOpen`, which is true exactly when `shownText` is all of `text` (compared as UTF-8),
 ///   so a card that draws `shownText` verbatim (never as Markdown) has drawn all it sends;
-/// - `intact`: sanitizing did not drop scalars to bound a Character
-///   (`TextSanitizer.hasOverlongClusters`). Such a text is shown, but never sent.
-/// Every Character of a sanitized text has at most `TextSanitizer.maxScalarsPerCharacter`
-/// scalars and no default-ignorable glue, so a text view can wrap it at any Character.
+/// - `intact`: no sanitizer limit changed the text (`SanitizedText.capped`, from the pass
+///   that made it). Such a text is shown, but never sent;
+/// - `fitsLayout`: CoreText lays the whole text out with the card's font at the narrowest
+///   card width, no line wider than it (`CardTextLayout`). The layout, not a text rule,
+///   decides; a text that does not fit is shown, but never sent.
 /// A line is ended by any Character that `isNewline` (so `\r\n`, U+2028 and the like count);
 /// one trailing line break ends the last line rather than starting a new one.
 public struct FullTextGate: Equatable, Sendable {
@@ -23,14 +24,17 @@ public struct FullTextGate: Equatable, Sendable {
     /// More lines or bytes than the collapsed limits.
     public let needsExpanding: Bool
     public private(set) var expanded = false
-    /// The sanitizer kept every scalar it would show (see above); false refuses the action.
+    /// No sanitizer limit changed the text (see above); false refuses the action.
     public let intact: Bool
+    /// The whole text lays out within the narrowest card (see above); false refuses the action.
+    public let fitsLayout: Bool
     /// What a collapsed card draws: a strict prefix of `text` whenever `needsExpanding`.
     private let collapsedText: String
 
     public init(_ text: String, intact: Bool) {
         self.text = text
         self.intact = intact
+        fitsLayout = intact && CardTextLayout.fits(text)
         lineCount = Self.lines(in: text)
         needsExpanding = lineCount > Self.collapsedLines || text.utf8.count > Self.collapsedBytes
         collapsedText = needsExpanding ? Self.collapse(text) : text
@@ -52,8 +56,19 @@ public struct FullTextGate: Equatable, Sendable {
     }
 
     public var allowsAction: Bool {
-        isOpen && intact
+        isOpen && intact && fitsLayout
     }
+
+    /// Why a whole text can never be sent, for the card to say; nil when it can be.
+    public var refusal: String? {
+        if !intact {
+            return Self.cappedRefusal
+        }
+        return fitsLayout ? nil : Self.layoutRefusal
+    }
+
+    static let cappedRefusal = "Some characters were removed from this text, so it can't be sent."
+    static let layoutRefusal = "Part of this text can't be shown on a card, so it can't be sent."
 
     /// The text an action may send: `text` once it is all drawn, else nil.
     public var approvedText: String? {

@@ -1,12 +1,32 @@
+/// Text sanitized for display, with what the sanitizer had to change to show it.
+public struct SanitizedText: Sendable, Equatable {
+    public let text: String
+    /// A limit changed what the input meant to show: a scalar past a per-base limit was
+    /// dropped (`ScalarFilter`), or a Character over its bound was replaced with U+FFFD.
+    /// Dropping hidden scalars and escape sequences is not a cap. An action must not treat
+    /// a capped text as the text it was given.
+    public let capped: Bool
+    /// `text` was cut to the length limit and ends with `…`.
+    public let truncated: Bool
+
+    public init(text: String, capped: Bool, truncated: Bool) {
+        self.text = text
+        self.capped = capped
+        self.truncated = truncated
+    }
+}
+
 /// Bounds grapheme clusters, so one Character can never draw as a long unbreakable run
-/// (190 conjoining jamo, a base with hundreds of spacing marks, a run of Prepend scalars)
-/// that a text view clips at its edge instead of wrapping.
+/// (190 conjoining jamo, a base with hundreds of marks, a run of Prepend scalars) that a
+/// text view clips at its edge instead of wrapping.
 extension TextSanitizer {
-    /// Scalars one Character keeps; further scalars are dropped (`plain`, `multiline`) or
-    /// shown as `\u{XXXX}` tokens (`reveal`).
+    /// Scalars one Character may have. A longer Character is replaced whole (U+FFFD in
+    /// `plain` and `multiline`, its scalars as `\u{XXXX}` tokens in `reveal`), so the cut
+    /// never merges what is left with a neighbour: sanitizing twice changes nothing more.
     public static let maxScalarsPerCharacter = 8
-    /// Prepend scalars (Grapheme_Cluster_Break=Prepend) one Character keeps.
+    /// Prepend scalars (Grapheme_Cluster_Break=Prepend) one Character may have.
     static let maxPrependPerCharacter = 1
+    static let replacementCharacter = "\u{FFFD}"
 
     /// Grapheme_Cluster_Break=Prepend (Unicode 15.1).
     private static let prependRanges: [ClosedRange<UInt32>] = [
@@ -19,43 +39,27 @@ extension TextSanitizer {
         prependRanges.contains { $0.contains(scalar.value) }
     }
 
-    /// True when sanitizing `s` would drop scalars to bound a Character: the text the user
-    /// would see is not the text that was given, so an action on it must not count it as whole.
-    public static func hasOverlongClusters(_ s: String) -> Bool {
-        var filter = ScalarFilter()
-        var kept = String.UnicodeScalarView()
-        for scalar in s.unicodeScalars where filter.classify(scalar) != .hidden {
-            kept.append(scalar)
-        }
-        return bounded(String(kept), overflow: { _ in "" }).changed
+    static func isOverlong(_ character: Character) -> Bool {
+        let scalars = character.unicodeScalars
+        return scalars.count > maxScalarsPerCharacter || scalars.filter(isPrepend).count > maxPrependPerCharacter
     }
 
-    /// `s` with every Character cut to `maxScalarsPerCharacter` scalars and
-    /// `maxPrependPerCharacter` Prepend scalars; each removed scalar is replaced by
-    /// `overflow(scalar)`.
-    static func bounded(_ s: String, overflow: (Unicode.Scalar) -> String) -> (text: String, changed: Bool) {
+    /// `s` with every overlong Character replaced by `replacement(character)`.
+    static func bounded(_ s: String, replacement: (Character) -> String) -> (text: String, changed: Bool) {
+        // ASCII Characters have at most two scalars (CR LF) and no Prepend: nothing to bound,
+        // and no grapheme breaking to pay for on every streamed delta.
+        if s.utf8.allSatisfy({ $0 < 0x80 }) {
+            return (s, false)
+        }
         var output = ""
         var changed = false
         for character in s {
-            let scalars = character.unicodeScalars
-            guard scalars.count > maxScalarsPerCharacter || scalars.filter(isPrepend).count > maxPrependPerCharacter else {
+            if isOverlong(character) {
+                output += replacement(character)
+                changed = true
+            } else {
                 output.append(character)
-                continue
             }
-            changed = true
-            var kept = String.UnicodeScalarView()
-            var spill = ""
-            var prepends = 0
-            for scalar in scalars {
-                let prepend = isPrepend(scalar)
-                if kept.count < maxScalarsPerCharacter, !prepend || prepends < maxPrependPerCharacter {
-                    kept.append(scalar)
-                    prepends += prepend ? 1 : 0
-                } else {
-                    spill += overflow(scalar)
-                }
-            }
-            output += String(kept) + spill
         }
         return (output, changed)
     }
