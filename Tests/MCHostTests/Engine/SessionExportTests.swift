@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// "Export": the conversation as Markdown inside the session's own checkout.
-@Suite struct SessionExportTests {
+@Suite(.timeLimit(.minutes(1))) struct SessionExportTests {
     private static let at = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func item(_ id: String, _ kind: TimelineItem.Kind) -> TimelineItem {
@@ -80,6 +80,12 @@ import Testing
         #expect(SessionExport.write("x", name: "a.md", checkout: base.path) == .failure(.folder))
         try FileManager.default.removeItem(at: base.appendingPathComponent(".octopod/exports"))
         #expect(SessionExport.write("x", name: "a.md", checkout: base.path) == .success(".octopod/exports/a.md"))
+        let ignore = base.appendingPathComponent(".octopod/.gitignore")
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "*\n")
+        // An existing one is kept as it is.
+        try Data("keep\n".utf8).write(to: ignore)
+        #expect(SessionExport.write("y", name: "c.md", checkout: base.path) == .success(".octopod/exports/c.md"))
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "keep\n")
         #expect(SessionExport.write("x", name: "a.md", checkout: base.path) == .failure(.write))
         #expect(SessionExport.write("x", name: "b.md", checkout: base.path, bytes: { _, _ in false }) == .failure(.write))
         #expect(!SessionExport.writeAll(-1, Data("x".utf8)))

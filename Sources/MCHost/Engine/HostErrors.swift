@@ -111,6 +111,8 @@ extension HostErrorCode {
         HostEngine.slowDown: .busy,
         HostEngine.mayNotHaveBeenSent: .failed,
         HostEngine.exportFailed: .failed,
+        HostEngine.codexForkUnavailable: .unavailable,
+        HostEngine.onceOnlyNotice: .unsupported,
         HostEngine.noTerminalSignIn: .invalid,
         "tmux failed": .failed,
         "could not resume the conversation": .failed,
