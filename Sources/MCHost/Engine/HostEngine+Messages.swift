@@ -130,6 +130,10 @@ extension HostEngine {
             return await cancelInput(clientId, in: sessionId)
         case .endLingeringSessions(let ids, _):
             return await endLingeringSessions(ids)
+        case .retryLingeringCheck:
+            return await retryLingeringCheck()
+        case .skipLingeringCheck:
+            return await skipLingeringCheck()
         case .applyConfigChange, .undoConfigChange:
             return await handleConfigChange(message)
         }

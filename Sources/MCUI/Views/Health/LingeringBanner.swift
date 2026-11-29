@@ -16,12 +16,17 @@ struct LingeringBanner: View {
 
     var body: some View {
         let store = model.lingering
-        if !store.sessions.isEmpty {
+        if store.isShown {
             VStack(alignment: .leading, spacing: Metrics.md) {
-                header(store)
-                VStack(spacing: Metrics.xxs) {
-                    ForEach(store.sessions.prefix(Self.maxRows)) { item in
-                        LingeringRow(model: model, item: item)
+                if store.checkFailed {
+                    LingeringCheckRow(model: model)
+                }
+                if !store.sessions.isEmpty {
+                    header(store)
+                    VStack(spacing: Metrics.xxs) {
+                        ForEach(store.sessions.prefix(Self.maxRows)) { item in
+                            LingeringRow(model: model, item: item)
+                        }
                     }
                 }
                 if store.sessions.count > Self.maxRows {
@@ -111,6 +116,48 @@ struct LingeringRow: View {
         case .agent: "Codex no longer trusts this folder, so Octopod cannot take its agent over"
         case .terminal: ["Terminal", item.cwd].compactMap { $0 }.joined(separator: " · ")
         case .unknown: "Shown by a newer Studio"
+        }
+    }
+}
+
+/// The check for terminal sessions from before the update keeps failing: nothing is resumed
+/// until it succeeds (Retry) or the user continues without it.
+struct LingeringCheckRow: View {
+    static let title = "Octopod can't check for terminal sessions from before the update (tmux failed)"
+    static let detail = "Until it can, no conversation is resumed. Continuing without checking may run a conversation twice if an old terminal still runs it."
+
+    let model: AppModel
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Metrics.md) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.warning)
+                .frame(width: 32, height: 32)
+                .background(Palette.signalSoft, in: Circle())
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                Text(verbatim: Self.title)
+                    .font(Typography.title)
+                    .foregroundStyle(Palette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: Self.detail)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Metrics.md)
+            Button(action: model.retryLingeringCheck) {
+                PillLabel(title: "Retry", symbol: "arrow.clockwise", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .primary))
+            .fixedSize()
+            .disabled(!model.canDecideLingeringCheck)
+            Button(action: model.skipLingeringCheck) {
+                PillLabel(title: "Continue without checking", symbol: nil, key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+            .disabled(!model.canDecideLingeringCheck)
         }
     }
 }

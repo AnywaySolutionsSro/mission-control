@@ -322,6 +322,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// presence proof for exactly these ids (`PresenceStatement.endLingering`): it ends
     /// running processes.
     case endLingeringSessions(ids: [String], proof: PresenceProof? = nil)
+    /// The banner's Retry while the host cannot check for terminal sessions from before the
+    /// update: it lists again now; answered with `lingeringCheckFailed` and the list.
+    case retryLingeringCheck
+    /// The banner's "Continue without checking": the host resumes conversations without
+    /// knowing whether an old terminal runs them. From a laptop it needs a presence proof
+    /// (`PresenceStatement.skipLingeringCheck`).
+    case skipLingeringCheck(proof: PresenceProof? = nil)
     // The supervisor's suggestions feed (spec §17.3, §17.4). Nothing here acts by itself:
     // each is the user's click.
     /// Subscribes this client to the whole feed (Home); answered with `suggestions`, and
@@ -448,6 +455,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// (`LingeringSession`): to a client after its snapshot when there are any, and to every
     /// client when the list changes. An empty list means there are none.
     case lingeringSessions([LingeringSession])
+    /// True while the host's listing of terminal sessions from before the update has failed
+    /// again and again and no conversation is resumed: the banner offers Retry and "Continue
+    /// without checking". Sent after the snapshot while true, and to every client on a change.
+    case lingeringCheckFailed(Bool)
     /// What became of the config change of message `messageId`: after an apply or an undo,
     /// and with the global thread for every change applied before.
     case configChangeState(messageId: UUID, state: ConfigChangeState)

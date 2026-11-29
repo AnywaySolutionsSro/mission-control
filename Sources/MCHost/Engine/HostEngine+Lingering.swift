@@ -14,6 +14,10 @@ struct LingeringState {
     var checked = true
     /// The last listing failed: the reconcile tick lists again.
     var unlisted = false
+    /// Listings that failed one after the other.
+    var failures = 0
+    /// Clients were told the check is stuck (`lingeringCheckFailed`).
+    var stuck = false
     /// Sessions whose conversation a listed TUI may run too, with that TUI's name: they are
     /// held (`conflictRefusal`) until it leaves the list.
     var conflicts: [String: String] = [:]
@@ -106,11 +110,14 @@ extension HostEngine {
         } catch {
             lingering.unlisted = true
             log("host: listing the terminal sessions failed: \(error)")
+            await listingFailed()
             return
         }
         let signIns = Set([AgentKind.claude, .codex].map(LoginCoordinator.windowName))
         lingering.unlisted = false
         lingering.checked = true
+        lingering.failures = 0
+        setStuck(false)
         lingering.terminals = LingeringTerminals.find(in: panes, excluding: handedOff.union(signIns), probe: orphanProbe)
         await markConflicts()
         publishLingering()

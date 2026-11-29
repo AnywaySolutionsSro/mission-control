@@ -18,6 +18,15 @@ struct LingeringSessionsProtocolTests {
         let proven = ClientMessage.endLingeringSessions(
             ids: ["terminal:demo-1"], proof: PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1, 2])))
         #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(proven)) == proven)
+        for message in [ClientMessage.retryLingeringCheck, .skipLingeringCheck(), .skipLingeringCheck(proof: PresenceProof(signedAt: Date(timeIntervalSince1970: 1), signature: Data([3])))] {
+            #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(message)) == message)
+        }
+        for failed in [true, false] {
+            let state = ServerMessage.lingeringCheckFailed(failed)
+            #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(state)) == state)
+        }
+        let skip = PresenceStatement.skipLingeringCheck.message(signedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(String(decoding: skip, as: UTF8.self) == "mc-presence-1|lingering-skip|1800000000")
     }
 
     @Test func aProofOfAnEndFitsOnlyItsIds() {

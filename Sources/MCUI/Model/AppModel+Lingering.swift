@@ -6,6 +6,14 @@ public struct LingeringStore: Equatable, Sendable {
     public internal(set) var sessions: [LingeringSession] = []
     /// Ids whose End was sent: their buttons wait for the host's next list.
     public internal(set) var ending: Set<String> = []
+    /// The Studio cannot check for terminal sessions from before the update, and resumes
+    /// nothing until a check succeeds or the user continues without it.
+    public internal(set) var checkFailed = false
+    /// A Retry or a "Continue without checking" was sent and not answered yet.
+    public internal(set) var deciding = false
+
+    /// Whether the banner shows.
+    public var isShown: Bool { !sessions.isEmpty || checkFailed }
 
     /// Terminal sessions from before the update.
     public var terminals: [LingeringSession] { sessions.filter { $0.kind == .terminal } }
@@ -20,7 +28,38 @@ public struct LingeringStore: Equatable, Sendable {
 /// each item again before it ends it.
 extension AppModel {
     func applyLingering(_ list: [LingeringSession]) {
-        lingering = LingeringStore(sessions: LingeringSession.bounded(list), ending: [])
+        lingering.sessions = LingeringSession.bounded(list)
+        lingering.ending = []
+    }
+
+    func applyLingeringCheck(failed: Bool) {
+        lingering.checkFailed = failed
+        lingering.deciding = false
+    }
+
+    /// Whether Retry or "Continue without checking" may be pressed now.
+    public var canDecideLingeringCheck: Bool {
+        connection == .connected && lingering.checkFailed && !lingering.deciding
+    }
+
+    /// The banner's Retry: the Studio looks again now.
+    public func retryLingeringCheck() {
+        guard canDecideLingeringCheck else { return }
+        lingering.deciding = true
+        onSend(.retryLingeringCheck)
+    }
+
+    static let skipCheckReason = "resume conversations without checking for old terminal sessions"
+
+    /// The banner's "Continue without checking": proven first from a laptop (Touch ID);
+    /// declining sends nothing.
+    public func skipLingeringCheck() {
+        guard canDecideLingeringCheck else { return }
+        lingering.deciding = true
+        let declined: @MainActor () -> Void = { [weak self] in self?.lingering.deciding = false }
+        sendProven(.skipLingeringCheck, reason: Self.skipCheckReason, declined: declined) { proof in
+            .skipLingeringCheck(proof: proof)
+        }
     }
 
     /// Whether End may be pressed for `item` now.

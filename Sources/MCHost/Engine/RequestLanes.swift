@@ -143,7 +143,7 @@ extension ClientMessage {
              .listChanges, .fileDiff, .readFile,
              .listArtifacts, .pinArtifact, .unpinArtifact, .readArtifactChunk, .readDownloadChunk, .releaseArtifactDownload,
              .beginAttachment, .attachmentChunk, .endAttachment, .cancelAttachment,
-             .scanLeftovers, .cleanUpLeftovers, .restoreCleanup, .purgeCleanup, .endLingeringSessions,
+             .scanLeftovers, .cleanUpLeftovers, .restoreCleanup, .purgeCleanup, .endLingeringSessions, .retryLingeringCheck, .skipLingeringCheck,
              .fetchProjectLogo, .findProjectLogos, .setProjectLogo,
              .listProjects, .listConversations,
              .listProjectSources, .previewProjectSource, .browseDirectory, .addProjectSource, .removeProjectSource:

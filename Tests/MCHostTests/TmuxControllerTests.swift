@@ -283,36 +283,48 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
 }
 
 @Test func theServersSocketIsWhereTmuxPutsIt() {
+    let tail = "/tmux-\(getuid())/mc-fake"
     let plain = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake")
-    #expect(plain.socketPath == "/tmp/tmux-\(getuid())/mc-fake")
+    #expect(plain.socketPaths == ["/tmp" + tail])
     let moved = TmuxController(
         runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": "/var/x"])
-    #expect(moved.socketPath == "/var/x/tmux-\(getuid())/mc-fake")
-    let empty = TmuxController(
-        runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": ""])
-    #expect(empty.socketPath == plain.socketPath)
-    // Nothing is looked at by default: the server counts as there.
+    #expect(moved.socketPaths == ["/var/x" + tail, "/tmp" + tail])
+    for folder in ["", "/tmp"] {
+        let same = TmuxController(
+            runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", appEnvironment: ["TMUX_TMPDIR": folder])
+        #expect(same.socketPaths == plain.socketPaths)
+    }
+    // Nothing is looked at by default: a server counts as running.
     #expect(!plain.serverIsAbsent())
-    let asked = Mutex<[String]>([])
-    let files = TmuxFiles(isExecutable: { path in asked.withLock { $0.append(path) }; return true }, exists: { path in
-        asked.withLock { $0.append(path) }
-        return false
-    })
-    let looked = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake", files: files)
-    #expect(looked.serverIsAbsent())
-    #expect(asked.withLock { $0 } == ["/opt/t/tmux", plain.socketPath])
 }
 
-/// The real disk's answer, asked only about files of a test's own temporary folder.
-@Test func theSystemLooksAtTheDisk() throws {
-    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mc-tmuxfiles-" + UUID().uuidString)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let program = folder.appendingPathComponent("tmux")
-    try Data("#!/bin/sh\n".utf8).write(to: program)
-    #expect(!TmuxFiles.system.isExecutable(program.path))
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-    #expect(TmuxFiles.system.isExecutable(program.path))
-    #expect(TmuxFiles.system.exists(program.path))
-    #expect(!TmuxFiles.system.exists(folder.appendingPathComponent("mc-fake").path))
+@Test func aServerIsAbsentOnlyWhenNoSocketTakesAConnection() {
+    let asked = Mutex<[String]>([])
+    func controller(_ states: [String: TmuxSocketState]) -> TmuxController {
+        TmuxController(
+            runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake",
+            appEnvironment: ["TMUX_TMPDIR": "/var/x"],
+            socket: TmuxSocketProbe { path in
+                asked.withLock { $0.append(path) }
+                return states[path.hasPrefix("/var/x") ? "moved" : "tmp"] ?? .absent
+            })
+    }
+    #expect(controller([:]).serverIsAbsent())
+    #expect(asked.withLock { $0.count } == 2)
+    #expect(!controller(["moved": .live]).serverIsAbsent())
+    #expect(!controller(["tmp": .unknown]).serverIsAbsent())
+}
+
+@Test func aConnectionsAnswerIsReadAsAState() throws {
+    #expect(TmuxSocketProbe.classify((0, 0)) == .live)
+    #expect(TmuxSocketProbe.classify((-1, ENOENT)) == .absent)
+    #expect(TmuxSocketProbe.classify((-1, ECONNREFUSED)) == .absent)
+    #expect(TmuxSocketProbe.classify((-1, EACCES)) == .unknown)
+    // A path nothing is at, in a test's own temporary folder: no server is reached.
+    let nowhere = NSTemporaryDirectory() + "mc-sock-" + UUID().uuidString
+    #expect(TmuxSocketProbe.connectResult(to: nowhere) == (-1, ENOENT))
+    #expect(TmuxSocketProbe.system.state(nowhere) == .absent)
+    let long = "/" + String(repeating: "a", count: 200)
+    #expect(TmuxSocketProbe.connectResult(to: long) == (-1, ENAMETOOLONG))
+    #expect(TmuxSocketProbe.assumeLive.state(nowhere) == .live)
 }

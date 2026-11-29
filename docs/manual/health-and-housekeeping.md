@@ -154,7 +154,9 @@ Before structured sessions, Octopod ran each session's agent in a terminal on th
 
 Each row shows the agent, the terminal's name and the folder it runs in. A terminal's agent can switch to any conversation of its folder, so while one runs, no conversation of that agent in that folder is resumed in Octopod (if Octopod can't tell the folder, none of that agent at all). A resume says "This conversation is still open in the terminal session <name> from before the update. End it first." Sessions you start new keep working.
 
-Right after Octopod starts, until it has looked for such terminals, a resume, and a message to a session Octopod picked up again at start, say "Octopod is still checking for terminal sessions from before the update. Try again in a moment." On a Studio without tmux, or where its terminal server isn't running, there is nothing to look for and nothing waits.
+Right after Octopod starts, until it has looked for such terminals, a resume, and a message to a session Octopod picked up again at start, say "Octopod is still checking for terminal sessions from before the update. Try again in a moment." When Octopod's terminal server isn't running on the Studio, there is nothing to look for and nothing waits.
+
+If the look keeps failing, the banner says "Octopod can't check for terminal sessions from before the update (tmux failed)", and sessions that wait for it show a note. Press **Retry** to look again, or **Continue without checking** to resume conversations anyway (from the laptop, after Touch ID). Continuing may run a conversation twice if an old terminal still runs it.
 
 A session you started new since Octopod last started is held only by a terminal that names its conversation. If you switch an old terminal to that conversation with `/resume`, Octopod notices only after it restarts.
 

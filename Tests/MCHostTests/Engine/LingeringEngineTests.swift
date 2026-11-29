@@ -295,18 +295,77 @@ struct LingeringEngineTests {
         _ = try await t.engine.ensureRunning(session)
     }
 
-    @Test(arguments: [
-        TmuxFiles(isExecutable: { _ in false }, exists: { _ in true }),
-        TmuxFiles(isExecutable: { _ in true }, exists: { _ in false }),
-    ])
-    func aMissingTmuxOrAnAbsentServerIsAnEmptyListing(files: TmuxFiles) async throws {
-        // tmux cannot answer at all (no program, or no server socket): nothing can run there.
-        let t = try await HandoffHarness(tmuxFiles: files, before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
+    @Test func aServerWhoseSocketIsGoneOrStaleIsAnEmptyListing() async throws {
+        // No file at either socket path, or a file nothing listens on: no server runs.
+        let t = try await HandoffHarness(tmuxSocket: TmuxSocketProbe { _ in .absent }, before: { tmux, _ in
+            tmux.set { $0.failing = ["list-panes"] }
+        })
         let session = try await t.started()
         await t.engine.stopAgent(of: session.id)
         await t.engine.forgetFreshConversations()
         _ = try await t.engine.ensureRunning(session)
         #expect(await OldTerminal.ids(t.engine).isEmpty)
+    }
+
+    @Test(arguments: [TmuxSocketState.live, .unknown])
+    func aServerThatMayRunKeepsCheckingWhateverItsProgram(state: TmuxSocketState) async throws {
+        // tmux's program may be gone, but a server answers (or may) on its socket.
+        let t = try await HandoffHarness(tmuxSocket: TmuxSocketProbe { _ in state }, before: { tmux, _ in
+            tmux.set { $0.failing = ["list-panes"] }
+        })
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        await #expect(throws: AgentFailure.refused(HostEngine.lingeringCheckingCode)) { _ = try await t.engine.ensureRunning(session) }
+    }
+
+    @Test func aCheckThatKeepsFailingIsShownAndRetryEndsIt() async throws {
+        let t = try await HandoffHarness(before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
+        let session = try await t.started()
+        await t.engine.forgetFreshConversations()
+        let events = StreamRecorder(await t.engine.subscribe(from: nil))
+        defer { events.cancel() }
+        // The start failed once; two failed ticks make three.
+        try await t.engine.reconcileSessions()
+        #expect(!events.messages.contains(.lingeringCheckFailed(true)))
+        try await t.engine.reconcileSessions()
+        #expect(await eventually { events.messages.contains(.lingeringCheckFailed(true)) })
+        // The session that waits for the check says why.
+        #expect(await eventually {
+            await t.h.timelineItems(session.id).contains { $0.kind == .notice(text: HostEngine.lingeringStuckNotice()) }
+        })
+        // A new client is told at once.
+        let late = StreamRecorder(await t.engine.subscribe(from: nil))
+        defer { late.cancel() }
+        #expect(await eventually { late.messages.contains(.lingeringCheckFailed(true)) })
+        // Retry while tmux still fails: still stuck. Once it answers: free.
+        #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(true), .lingeringSessions([])])
+        t.tmux.set { $0.failing = [] }
+        #expect(await t.engine.handle(.retryLingeringCheck) == [.lingeringCheckFailed(false), .lingeringSessions([])])
+        #expect(await eventually { events.messages.last == .lingeringCheckFailed(false) })
+        await t.engine.stopAgent(of: session.id)
+        _ = try await t.engine.ensureRunning(session)
+    }
+
+    @Test func continuingWithoutCheckingNeedsPresenceFromALaptopAndIsLogged() async throws {
+        let log = DriveLog()
+        let t = try await HandoffHarness(log: LogSink(write: log.sink), before: { tmux, _ in tmux.set { $0.failing = ["list-panes"] } })
+        let session = try await t.started()
+        await t.engine.stopAgent(of: session.id)
+        await t.engine.forgetFreshConversations()
+        let laptop = ClientOutbox()
+        laptop.setPresence(.remote(key: nil))
+        let refused = await t.engine.handle(.skipLingeringCheck(), client: laptop)
+        #expect(refused.count == 1 && refused != [.lingeringCheckFailed(false)])
+        await #expect(throws: AgentFailure.refused(HostEngine.lingeringCheckingCode)) { _ = try await t.engine.ensureRunning(session) }
+        #expect(await t.engine.handle(.skipLingeringCheck()) == [.lingeringCheckFailed(false)])
+        #expect(log.contains("continue without checking"))
+        _ = try await t.engine.ensureRunning(session)
+        // A second one changes nothing and logs nothing more.
+        #expect(await t.engine.handle(.skipLingeringCheck()) == [.lingeringCheckFailed(false)])
+        #expect(log.all.filter { $0.contains("continue without checking") }.count == 1)
+        #expect(await t.engine.presenceStatement(for: .skipLingeringCheck())?.0 == .skipLingeringCheck)
+        #expect(ClientMessage.retryLingeringCheck.isSlowRequest && ClientMessage.skipLingeringCheck().isSlowRequest)
     }
 
     @Test func retiringAHeldSessionClearsItsMark() async throws {

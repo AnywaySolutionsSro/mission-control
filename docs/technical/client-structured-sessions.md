@@ -963,6 +963,10 @@ At most four rows, then "and N more".
   A row of a kind this client does not know is shown and never ended.
 - An End's id stays in `LingeringStore.ending`, and its button disabled, until the host's next
   list (its reply carries one). Nothing is sent while the link is down.
+- `lingeringCheckFailed(true)` sets `LingeringStore.checkFailed`: the banner shows
+  `LingeringCheckRow` ("Octopod can't check for terminal sessions from before the update (tmux
+  failed)") with **Retry** (`retryLingeringCheck`) and **Continue without checking**
+  (`skipLingeringCheck`, through `sendProven`). Both wait (`deciding`) for the host's answer.
 
 ## Panels
 

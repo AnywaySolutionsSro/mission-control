@@ -55,6 +55,8 @@ extension HostEngine {
         case .endLingeringSessions(let ids, let proof):
             // It ends running processes: a laptop proves it for exactly these ids.
             return (.endLingering(ids: ids), proof)
+        case .skipLingeringCheck(let proof):
+            return (.skipLingeringCheck, proof)
         case .purgeCleanup(let id, let proof):
             // Deleting from the Trash for good cannot be undone; a restore needs no proof.
             return (.purgeCleanup(id: id), proof)

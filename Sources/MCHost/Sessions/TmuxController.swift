@@ -31,23 +31,6 @@ public enum TmuxKey: String, Sendable, Equatable {
     public static let sendNow: [TmuxKey] = [.ctrlX, .ctrlS]
 }
 
-/// How the files a tmux server needs are looked at: tmux's program, and the server's socket.
-public struct TmuxFiles: Sendable {
-    public var isExecutable: @Sendable (String) -> Bool
-    public var exists: @Sendable (String) -> Bool
-
-    public init(isExecutable: @escaping @Sendable (String) -> Bool, exists: @escaping @Sendable (String) -> Bool) {
-        self.isExecutable = isExecutable
-        self.exists = exists
-    }
-
-    /// Looks at nothing and says both are there: a server that fails is then a failure.
-    public static let assumePresent = TmuxFiles(isExecutable: { _ in true }, exists: { _ in true })
-    /// The real disk. Only the host's runtime names it.
-    public static let system = TmuxFiles(
-        isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }, exists: { FileManager.default.fileExists(atPath: $0) })
-}
-
 /// Drives one dedicated tmux server. Every call is an argument array.
 ///
 /// Everything that types into a pane (text, interrupts, dialog answers) runs through one
@@ -71,8 +54,8 @@ public struct TmuxController: Sendable {
     /// The configuration the server runs with instead of the user's (`TmuxLockdown`); nil
     /// leaves tmux its own (tests, and the private sign-in server).
     private let lockedConfig: URL?
-    /// Where tmux's program and the server's socket are looked for (`serverIsAbsent`).
-    private let files: TmuxFiles
+    /// How the server's socket is looked at (`serverIsAbsent`).
+    private let socket: TmuxSocketProbe
 
     public init(
         runner: ProcessRunning,
@@ -85,9 +68,9 @@ public struct TmuxController: Sendable {
         appEnvironment: [String: String] = [:],
         scrubsServerEnvironment: Bool = false,
         lockedConfig: URL? = nil,
-        files: TmuxFiles = .assumePresent
+        socket: TmuxSocketProbe = .assumeLive
     ) {
-        self.files = files
+        self.socket = socket
         self.lockedConfig = lockedConfig
         self.appEnvironment = appEnvironment
         self.scrubsServerEnvironment = scrubsServerEnvironment
@@ -322,17 +305,20 @@ public struct TmuxController: Sendable {
         return id.hasPrefix("$") && (1...12).contains(digits.count) && digits.allSatisfy { (zero...nine).contains($0) }
     }
 
-    /// Where this server's socket is: `$TMUX_TMPDIR` of the app's environment (or `/tmp`),
-    /// then `tmux-<uid>/<server>`, as tmux itself puts it.
-    public var socketPath: String {
-        let folder = appEnvironment["TMUX_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        return folder + "/tmux-\(getuid())/" + server
+    /// Where this server's socket may be: under `$TMUX_TMPDIR` of the app's environment when
+    /// it names a folder, and under `/tmp`, each `tmux-<uid>/<server>`, as tmux puts it.
+    public var socketPaths: [String] {
+        let tail = "/tmux-\(getuid())/" + server
+        let moved = appEnvironment["TMUX_TMPDIR"].flatMap { $0.isEmpty || $0 == "/tmp" ? nil : $0 + tail }
+        return (moved.map { [$0] } ?? []) + ["/tmp" + tail]
     }
 
-    /// No tmux can be running this server: tmux's program is not an executable file, or the
-    /// server's socket is not there.
+    /// No tmux server can be running: at none of `socketPaths` does a socket take a
+    /// connection (none is there, or each refuses: a stale file). Any other answer, a
+    /// connection or an error that says nothing, means a server may run. tmux's program is
+    /// not looked at.
     public func serverIsAbsent() -> Bool {
-        !files.isExecutable(tmux.path) || !files.exists(socketPath)
+        socketPaths.allSatisfy { socket.state($0) == .absent }
     }
 
     /// What a listing printed; empty when no server runs.

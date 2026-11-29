@@ -351,6 +351,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 | `openInTerminal(sessionId:interrupt:proof:)` | Hand the conversation to the agent's terminal UI |
 | `returnFromTerminal(sessionId:proof:)` | End the terminal hand-off |
 | `cancelInput(sessionId:clientId:)` | Take back a message the agent has not taken yet |
+| `retryLingeringCheck`, `skipLingeringCheck(proof:)` | The banner's Retry and "Continue without checking" while the host cannot check for old terminal sessions; the second from a laptop with a presence proof |
 | `endLingeringSessions(ids:proof:)` | End the listed agents that run without Octopod (the banner's End and End all); sent only to a host that listed them. From a laptop with a presence proof for exactly these ids |
 
 | `ServerMessage` | Meaning |
@@ -359,6 +360,7 @@ The whole feed travels as `suggestions(items:more:mutes:)`: at most 50 `Suggesti
 | `fileMatches(sessionId:requestId:items:)` | The answer to `searchFiles` |
 | `commandOutput(sessionId:command:output:)` | The answer to `runCommand` |
 | `inputState(sessionId:clientId:state:)` | What became of a sent message |
+| `lingeringCheckFailed(Bool)` | True while the host's check for old terminal sessions has failed again and again and nothing is resumed; after the snapshot while true, and to every client on a change |
 | `lingeringSessions([LingeringSession])` | The agents that run on the Studio without Octopod (`Sources/MCProtocol/LingeringSessions.swift`): terminal sessions from before the update, and agents the host cannot take over. Sent after the snapshot when not empty, and to every client when it changes. Ids are at most 160 bytes, names and folders are cleaned by `TextSanitizer`, a conversation id that is not a UUID is dropped, and a kind a client does not know decodes as `unknown` (shown, never ended). At most 64 |
 
 The Agents view adds no message. It reads `SessionInfo.backgroundTasks` and the conversation's

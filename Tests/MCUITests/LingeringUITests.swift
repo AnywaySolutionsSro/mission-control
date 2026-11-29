@@ -70,6 +70,48 @@ enum LingeringFixtures {
         #expect(signer.signed.last == .endLingering(ids: ids) && proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
     }
 
+    @Test func aStuckCheckOffersRetryAndContinueOnce() async {
+        let model = LingeringFixtures.model([])
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        #expect(!model.lingering.isShown && !model.canDecideLingeringCheck)
+        model.retryLingeringCheck()
+        model.skipLingeringCheck()
+        #expect(sent.all.isEmpty)
+        model.apply(.lingeringCheckFailed(true))
+        #expect(model.lingering.isShown && model.canDecideLingeringCheck)
+        LingeringCheckRow(model: model).model.retryLingeringCheck()
+        model.skipLingeringCheck()
+        #expect(sent.all == [.retryLingeringCheck])
+        model.apply(.lingeringCheckFailed(true))
+        model.skipLingeringCheck()
+        #expect(sent.all.last == .skipLingeringCheck(proof: nil))
+        model.apply(.lingeringCheckFailed(false))
+        #expect(!model.lingering.isShown)
+        // A snapshot forgets it until the Studio says it again.
+        model.apply(.lingeringCheckFailed(true))
+        model.apply(.event(seq: 3, .snapshot(sessions: Fixtures.sessions, pending: [])))
+        #expect(!model.lingering.checkFailed)
+    }
+
+    @Test func aLaptopProvesItContinuesWithoutChecking() async {
+        let model = LingeringFixtures.model([])
+        model.apply(.lingeringCheckFailed(true))
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        signer.declines = true
+        model.skipLingeringCheck()
+        #expect(await waitUntil { !model.lingering.deciding })
+        #expect(sent.all.isEmpty && signer.signed == [.skipLingeringCheck])
+        signer.declines = false
+        model.skipLingeringCheck()
+        #expect(await waitUntil { !sent.all.isEmpty })
+        guard case .skipLingeringCheck(let proof?)? = sent.all.first else { Issue.record("no proof: \(sent.all)"); return }
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
     @Test func nothingIsEndedWhileOffline() {
         let model = LingeringFixtures.model([LingeringFixtures.terminal(1)], connection: .reconnecting(attempt: 1))
         let sent = SentMessages()
@@ -131,6 +173,14 @@ struct LingeringSnapshotTests {
         assertAppearances(
             of: RootView(model: model, terminalHost: nil, sidebar: SidebarLayout(isPinned: true)), size: SnapshotSize.window,
             named: "lingering-window")
+    }
+
+    @Test func bannerWhileTheCheckIsStuck() {
+        let model = LingeringFixtures.model([LingeringFixtures.terminal(1)])
+        model.apply(.lingeringCheckFailed(true))
+        assertAppearances(
+            of: LingeringBanner(model: model).frame(width: 860, height: 300, alignment: .top).background(Palette.canvas),
+            size: CGSize(width: 860, height: 300), named: "lingering-banner-stuck")
     }
 
     @Test func noBannerWithNothingListed() {
