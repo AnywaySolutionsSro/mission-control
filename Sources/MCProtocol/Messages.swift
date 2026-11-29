@@ -51,7 +51,9 @@ public struct HookReply: Codable, Sendable {
 /// one cannot read: the client then asks the user to update instead of reconnecting.
 public enum ProtocolVersion {
     /// 2: `DecidedBy.phone`.
-    public static let current = 2
+    /// 3: structured sessions (`SessionCatalog`, `SessionCommand`, `PermissionMode.plan`,
+    /// `TimelineItem.Kind.notice`).
+    public static let current = 3
 }
 
 public enum HostEvent: Codable, Sendable, Hashable {
@@ -79,7 +81,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case hello(cursor: Int64?, protocolVersion: Int? = ProtocolVersion.current)
     /// `proof`: W4-SEC2 presence proof (`Presence.swift`), required by the host from a laptop
     /// for approving a request the rules escalated. `nil` from a client that predates it.
-    case decide(id: UUID, verdict: Verdict, message: String?, proof: PresenceProof? = nil)
+    /// `scope`, `form` and `switchMode` are `nil` from a client that predates them. `scope`:
+    /// how far an allow reaches, honoured only when the record offers it. `form`: the values
+    /// of `DecisionRecord.form`'s fields, by key. `switchMode`: the mode to continue in when
+    /// approving a plan.
+    case decide(
+        id: UUID, verdict: Verdict, message: String?, proof: PresenceProof? = nil, scope: DecisionScope? = nil,
+        form: [String: JSONValue]? = nil, switchMode: PermissionMode? = nil)
     /// Answers a pending question (`DecisionRecord.question`): one answer per question, or
     /// `nil` to skip it (Claude carries on without an answer). A host that predates it
     /// answers with an error.
@@ -102,7 +110,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// error, and otherwise with the session's `sessionUpdated`. A host that predates it
     /// skips the line.
     case renameSession(sessionId: String, title: String?)
-    case sendText(sessionId: String, text: String)
+    /// `clientId`, `mentions` and `queue` are `nil` from a client that predates them.
+    /// `clientId`: the client's id for this message, which `inputState` and `cancelInput`
+    /// name. `mentions`: what the text names with `@`. `queue`: true holds it for the next
+    /// turn instead of handing it to the running one.
+    case sendText(
+        sessionId: String, text: String, clientId: UUID? = nil, mentions: [Mention]? = nil, queue: Bool? = nil)
     /// "Send now": Claude Code sends its queued messages, and `text` (empty: none) with
     /// them, without waiting for the current step. Other agents get an ordinary send. A host
     /// that predates it answers with an error and types nothing.
@@ -248,6 +261,23 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         proof: PresenceProof? = nil)
     /// Removes a source; from a laptop it needs a presence proof too.
     case removeProjectSource(path: String, proof: PresenceProof? = nil)
+    // Structured sessions (protocol version 3). A host that predates them skips these lines.
+    /// Runs a native command on the session's agent; answered with `commandOutput` or an
+    /// error. From a laptop, the commands the host names sensitive need a presence proof.
+    case runCommand(sessionId: String, command: SessionCommand, proof: PresenceProof? = nil)
+    /// Switches the session's permission mode; answered with its `sessionUpdated`. From a
+    /// laptop, switching to `bypass` needs a presence proof.
+    case setSessionMode(sessionId: String, mode: PermissionMode, proof: PresenceProof? = nil)
+    /// The agent's own file search, for the `@` picker; answered with `fileMatches` naming
+    /// the same `requestId`.
+    case searchFiles(sessionId: String, query: String, requestId: UUID)
+    /// Hands the conversation to the agent's TUI in a terminal. Refused while a turn runs
+    /// unless `interrupt` is true (the user confirmed). From a laptop it needs a presence proof.
+    case openInTerminal(sessionId: String, interrupt: Bool, proof: PresenceProof? = nil)
+    /// Ends the terminal hand-off: the host closes the terminal and drives the conversation again.
+    case returnFromTerminal(sessionId: String)
+    /// Takes back a message the agent has not taken yet (`InputState.queued`).
+    case cancelInput(sessionId: String, clientId: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -323,6 +353,16 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectSources([ProjectSourceStatus])
     case projectSourcePreview(ProjectSourcePreview)
     case directoryListing(DirectoryListing)
+    // Structured sessions (protocol version 3). An older client skips these lines.
+    /// What a session offers (commands, agents, models, modes, MCP servers): to every client,
+    /// when the session's agent is ready and whenever the catalog changes.
+    case sessionCatalog(SessionCatalog)
+    /// The answer to `searchFiles`, best match first.
+    case fileMatches(sessionId: String, requestId: UUID, items: [FileMatch])
+    /// The answer to `runCommand`, to the requesting client only.
+    case commandOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput)
+    /// What became of the message a client sent with this `clientId`.
+    case inputState(sessionId: String, clientId: UUID, state: InputState)
 }
 
 // MARK: - HostEvent coding

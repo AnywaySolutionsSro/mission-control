@@ -72,7 +72,7 @@ struct StartFromSupervisorTests {
 
     // MARK: The idea card flow
 
-    @Test(arguments: PermissionMode.allCases)
+    @Test(arguments: PermissionModeStyle.startModes)
     func pickingAModeStartsTheIdeaInItsProjectAtOnce(mode: PermissionMode) {
         let model = opened()
         let page = model.projectPage!
@@ -250,7 +250,9 @@ struct StartFromSupervisorTests {
         #expect(sent.all.first == .startSession(
             projectPath: F.path, prompt: F.ideas[0].proposedPrompt, permissionMode: .acceptEdits,
             origin: StartOrigin(messageId: nil, ideaId: Fixtures.id(101)), title: "Cover the reconnect path with an end-to-end test"))
-        #expect(PermissionMode.allCases.map(StartModePill.key) == ["1", "2", "3"])
+        #expect(PermissionModeStyle.startModes.map(StartModePill.key) == ["1", "2", "3"])
+        // A mode the pickers do not offer has no key.
+        #expect(StartModePill.key(.plan) == nil)
     }
 }
 

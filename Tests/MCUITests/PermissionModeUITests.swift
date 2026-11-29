@@ -78,8 +78,39 @@ struct PermissionModeUITests {
         #expect(PermissionModeStyle.of(.bypass).badge == "bypass")
         #expect(PermissionModeStyle.of(.bypass).tone == .danger)
         #expect(PermissionModeStyle.of(.bypass).warning == "No approvals: the agent can run any command, push, delete.")
+        #expect(PermissionModeStyle.of(.plan).badge == "plan")
+        #expect(PermissionModeStyle.of(.plan).tone == .accent)
         #expect(PermissionMode.allCases.map { PermissionModeStyle.of($0).title }
-            == ["Rules engine", "Accept edits", "Allow everything"])
+            == ["Rules engine", "Accept edits", "Plan", "Allow everything"])
         #expect(PermissionMode.allCases.filter { PermissionModeStyle.of($0).warning != nil } == [.bypass])
+    }
+
+    /// Plan mode needs a structured session to keep it, so the pickers do not offer it yet.
+    @Test func aNewSessionStartsInOneOfThreeModes() {
+        #expect(PermissionModeStyle.startModes == [.rules, .acceptEdits, .bypass])
+        let model = AppModel(now: Fixtures.now)
+        model.newSessionPermissionMode = .acceptEdits
+        model.movePermissionMode(by: 1)
+        #expect(model.newSessionPermissionMode == .bypass)
+        model.movePermissionMode(by: -2)
+        #expect(model.newSessionPermissionMode == .rules)
+    }
+
+    /// Structured sessions (protocol version 3): nothing shows their messages yet, and
+    /// receiving one changes nothing.
+    @Test func theStructuredSessionMessagesAreIgnoredForNow() {
+        let model = AppModel(now: Fixtures.now)
+        let id = UUID()
+        let messages: [ServerMessage] = [
+            .sessionCatalog(SessionCatalog(sessionId: "s", commands: [], agents: [], models: [], modes: [.rules], mcp: [])),
+            .fileMatches(sessionId: "s", requestId: id, items: [FileMatch(path: "a.swift", isDirectory: false)]),
+            .commandOutput(sessionId: "s", command: .status, output: .text("ok")),
+            .inputState(sessionId: "s", clientId: id, state: .delivered),
+        ]
+        for message in messages {
+            model.apply(message)
+        }
+        #expect(model.toast == nil)
+        #expect(model.sessions.isEmpty)
     }
 }

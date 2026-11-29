@@ -9,6 +9,7 @@ enum ClaudeCommand {
         switch mode {
         case .rules: "default"
         case .acceptEdits: "acceptEdits"
+        case .plan: "plan"
         case .bypass: "bypassPermissions"
         }
     }
