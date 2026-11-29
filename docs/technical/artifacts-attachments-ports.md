@@ -46,6 +46,7 @@ Every candidate, and every read, goes through `ArtifactScope` (`Sources/MCCore/A
 - Only regular files and bundle directories are served.
 - The size is at most 2 GiB (`ArtifactLimits.maxDownloadBytes`).
 - The file that is read is identified again by device and inode. What was checked is what gets read.
+- A read that fails (`pread` answers an error) is refused like a changed file. It is never served as an empty chunk.
 
 An artifact is named by its id, and the id must be in the session's listing.
 

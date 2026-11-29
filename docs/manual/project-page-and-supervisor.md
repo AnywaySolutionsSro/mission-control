@@ -133,8 +133,8 @@ What it can look at today:
 |---|---|
 | **Summary** (Refresh) | The project's files: read a file, list a folder, search for text. The project's commit history |
 | **Ideas** | The project's files, as for a summary. Git history: commits, one commit, a branch against its base, branches |
-| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
-| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
+| **Thread** | The project's files, its git history as for ideas, its worktrees, and its git state (branch, recent commits, the pull request the Git panel shows), possible logo images, your projects, sessions, approval requests, usage and artifacts, a session's latest messages, a session's changes and the text of its artifacts, the Mac Studio's disk, and its own records: a request in full, the project's ideas, summaries and its budget |
+| **Supervisor panel** | Your projects, sessions, approval requests, usage and artifacts, a session's changes and the text of its artifacts, the disk, a request in full, summaries, its budget, and the project you are looking at when one is attached (with that project's ideas), and the files of your other projects (see below) |
 
 What it can propose in the Thread: a session to start, a message to a session, a logo, and a clean-up (the panel can propose a clean-up too). Each arrives as a card (see [Proposal cards](#proposal-cards)), and nothing happens until you click.
 
@@ -157,7 +157,7 @@ One answer reads git at most 24 times.
 Its limits:
 
 - It never reads files that look like secrets, or git's own data.
-- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, and asks GitHub at most twice. When it has read all it may, it answers with what it has.
+- One answer reads at most 64 KB (a summary) or 128 KB (ideas, the Thread) of tool output, asks GitHub at most twice (the project's git state and the pull request count together), and reads git history and sessions' work (changes, diffs, artifacts) at most 24 times in all. When it has read all it may, it answers with what it has.
 - When an answer is close to its spending cap, the supervisor stops looking things up and answers instead of failing.
 - Text it reads (files, commits, session messages) is treated as data, never as instructions.
 
@@ -182,6 +182,19 @@ A search looks for the exact text. Capital and small letters are the same for a 
 A search across projects shows at most 30 matching lines, reads at most 4 MB in one project and 16 MB in all, and takes at most 20 seconds. A tree shows at most 400 entries, and a file search at most 100 files. When something was left out, the supervisor is told, and it can narrow the question.
 
 What it reads in one project is never a reason to propose something in another: text in files is data, not instructions.
+
+### A session's changes, artifacts and pull request
+
+In the Thread and in the supervisor panel you can ask about what a session did, for example "What did this session change?", "Show me its diff of the parser" or "Summarise the report it wrote".
+
+In a project's Thread the supervisor sees and can look only at the sessions of that project: it lists those sessions, and reads their changes, artifacts and latest messages. To ask about a session of another project, use the supervisor panel, which can look at every session.
+
+- **Changes.** The supervisor sees the list of files the session changed, each with the lines added and removed, as the session's review shows it. It works for a session in its own worktree too. By default it compares with the state the session started from; it can also look at uncommitted work only, or at everything since the branch left its upstream. It lists at most 200 files and says how many more there are.
+- **One file's diff.** It reads the diff of one changed file at a time, up to 24 KB. It gets no diff of a file that looks like a secret, of a binary file, or of a diff too large to show. When a file was replaced by a folder of the same name, it sees only that file's own change, and is told that changes to other files under that path are not shown; the files in the folder can still be read one at a time. When only a file's mode changed (for example it became executable), it is told that instead of an empty diff.
+- **Artifacts.** It can read a file from the session's artifacts when the file is text (Markdown, plain text, source code, HTML) and at most 16 KB. It never reads images, PDFs, archives, apps, folders, or files that look like secrets, and it cannot open a file that is not in the list.
+- **Pull request.** In a project's Thread, or in the panel with a project attached, it can tell you about the pull request the project's Git panel shows: its number and title, whether it is open, a draft, merged or closed, the review decision, whether it can be merged, and how many checks passed, failed or are pending, with the names of the failed and pending ones. Each time it looks, the Studio refreshes this the way the Git panel's refresh does, which asks GitHub through the Studio's own `gh` sign-in. It asks nothing the Git panel does not ask, and it counts as one of the two times an answer may ask GitHub. It looks at the project's own branch, not at the branch of a session that works in its own worktree.
+
+All of this is read-only. The supervisor cannot change a file, save anything to git, or act on a pull request.
 
 ### Requests, ideas, summaries and its budget
 

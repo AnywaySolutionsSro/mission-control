@@ -198,6 +198,8 @@ All cases of `ServerMessage`.
 | Attachments | `attachmentProgress`, `attachmentStored`, `attachmentError` |
 | Housekeeping | `housekeeping`, `housekeepingResult` |
 
+`FileDiff` has an optional `note`: a sentence from the host about what it left out of a diff it does show. It is absent when nothing was left out, and an older peer ignores it.
+
 Three kinds of delivery exist:
 
 - **Reply:** to the requesting connection, from `HostEngine.handle`.
