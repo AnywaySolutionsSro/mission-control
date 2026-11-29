@@ -122,15 +122,15 @@ import Testing
         await s.h.engine.housekeepIfDue()
         #expect(reports() == 1)
 
-        // Switched on: the next day's scan removes the automatic classes (the build folder of
-        // an idle project and the week-old scratchpad), and says so.
+        // Switched on: the next day's scan removes the safest class (the build folder of an
+        // idle project), not the scratchpad, and says so.
         var config = s.h.config
         config.housekeeping = HousekeepingConfig(cleansAutomatically: true)
         await s.h.engine.reconfigure(config, notifier: nil)
         s.h.clock.advance(by: HostEngine.housekeepingInterval)
         await s.h.engine.housekeepIfDue()
         #expect(!FileManager.default.fileExists(atPath: s.build))
-        #expect(!FileManager.default.fileExists(atPath: s.scratchpad))
+        #expect(FileManager.default.fileExists(atPath: s.scratchpad))
         @Sendable func results() -> [HousekeepingResult] {
             stream.messages.compactMap { message -> HousekeepingResult? in
                 if case .housekeepingResult(let result) = message { return result }
@@ -138,7 +138,7 @@ import Testing
             }
         }
         #expect(await eventually { results().count == 1 })
-        #expect(results().first?.automatic == true && results().first?.cleaned == [s.build, s.scratchpad])
+        #expect(results().first?.automatic == true && results().first?.cleaned == [s.build])
         // Nothing left in that class the day after: a scan, and no result is announced.
         let before = reports()
         s.h.clock.advance(by: HostEngine.housekeepingInterval)

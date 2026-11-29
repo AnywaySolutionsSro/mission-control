@@ -131,4 +131,39 @@ private extension HousekeepingSchedule.Conditions {
             #expect(s.decide(at: dueAt, calm, lowDiskBytes: low) == .wait(until: dueAt + used))
         }
     }
+
+    @Test func delaysThatMakeNoSenseAreReplaced() {
+        var odd = HousekeepingSchedule.Settings()
+        odd.startDelay = -1
+        odd.afterSession = .nan
+        odd.recheck = 0
+        odd.longestWait = .infinity
+        var s = HousekeepingSchedule(startedAt: t0, settings: odd)
+        #expect(s == HousekeepingSchedule(startedAt: t0, settings: HousekeepingSchedule.Settings(recheck: 60)))
+        // Never a busy loop: a busy Studio is asked again in a minute at the soonest.
+        #expect(s.decide(at: dueAt - 1, busy, lowDiskBytes: low) == .wait(until: dueAt))
+        #expect(s.decide(at: dueAt, busy, lowDiskBytes: low) == .wait(until: dueAt + 60))
+        #expect(s.decide(at: dueAt + 12 * 3600, busy, lowDiskBytes: low) == .run(.background))
+        s.finished(at: dueAt)
+        s.sessionsChanged(from: 1, to: 0, at: dueAt)
+        #expect(s.decide(at: dueAt, calm, lowDiskBytes: low) == .wait(until: dueAt + 300))
+
+        var long = HousekeepingSchedule.Settings()
+        long.recheck = .nan
+        long.startDelay = 8 * 86_400
+        long.longestWait = 3600
+        long.afterSession = 0
+        var kept = HousekeepingSchedule(startedAt: t0, settings: long)
+        #expect(kept.decide(at: dueAt, busy, lowDiskBytes: low) == .wait(until: dueAt + 60))
+        #expect(kept.decide(at: dueAt + 3600, busy, lowDiskBytes: low) == .run(.background))
+        long.recheck = 1e12
+        var slow = HousekeepingSchedule(startedAt: t0, settings: long)
+        #expect(slow.decide(at: dueAt, busy, lowDiskBytes: low) == .wait(until: dueAt + 24 * 3600))
+        // Sensible values are kept as they are.
+        var own = HousekeepingSchedule.Settings()
+        own.startDelay = 0
+        own.recheck = 120
+        var asked = HousekeepingSchedule(startedAt: t0, settings: own)
+        #expect(asked.decide(at: t0, busy, lowDiskBytes: low) == .wait(until: t0 + 120))
+    }
 }

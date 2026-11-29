@@ -18,7 +18,7 @@ private extension WorktreeFacts {
 
     @Test func anEndedCleanMergedPushedAppWorktreeIsAutomatic() {
         #expect(CleanupClass.worktree(good).0 == .appWorktree)
-        #expect(CleanupClass.worktree(good).note == "clean, merged into main and pushed, its session ended")
+        #expect(CleanupClass.worktree(good).note == "clean, merged into main and pushed, its session ended; files git ignores in it are deleted with it")
     }
 
     @Test func eachMissingFactKeepsAWorktreeOut() {
@@ -53,7 +53,7 @@ private extension WorktreeFacts {
     @Test func aRepositoryWithoutARemoteNeedsNoRemoteBranch() {
         #expect(CleanupClass.worktree(good.with(\.hasRemote, false).with(\.isOnRemote, false)).0 == .appWorktree)
         #expect(CleanupClass.worktree(good.with(\.hasRemote, false).with(\.isOnRemote, false)).note
-            == "clean, merged into main, its session ended")
+            == "clean, merged into main, its session ended; files git ignores in it are deleted with it")
     }
 
     @Test func buildFoldersAreClassedByWhoseCheckoutAndHowQuiet() {
@@ -72,13 +72,20 @@ private extension WorktreeFacts {
             == "git does not ignore it: it may hold source")
     }
 
-    @Test func aScratchpadCountsWhenAWeekOldOwnedAndItsProjectIsQuiet() {
+    @Test func aScratchpadCountsWhenAWeekOldOwnedKnownAndItsProjectIsQuiet() {
         let week: TimeInterval = 7 * 86_400
-        #expect(CleanupClass.scratchpad(projectIsLive: false, age: week, ownedByUser: true).0 == .scratchpad)
-        #expect(CleanupClass.scratchpad(projectIsLive: true, age: week, ownedByUser: true) == (.never, "a session runs in its project"))
-        #expect(CleanupClass.scratchpad(projectIsLive: false, age: week - 1, ownedByUser: true) == (.never, "used in the last week"))
-        #expect(CleanupClass.scratchpad(projectIsLive: false, age: .nan, ownedByUser: true).0 == .never)
-        #expect(CleanupClass.scratchpad(projectIsLive: false, age: week, ownedByUser: false) == (.never, "not owned by you"))
+        func classed(live: Bool = false, known: Bool = true, age: TimeInterval = week, owned: Bool = true) -> (CleanupClass, note: String) {
+            CleanupClass.scratchpad(projectIsLive: live, projectIsKnown: known, age: age, ownedByUser: owned)
+        }
+        #expect(classed().0 == .scratchpad)
+        #expect(classed(live: true) == (.never, "a session runs in its project"))
+        #expect(classed(age: week - 1) == (.never, "used in the last week"))
+        #expect(classed(age: .nan).0 == .never)
+        #expect(classed(owned: false) == (.never, "not owned by you"))
+        // A session the host did not run (a `claude` in a terminal): a click, never automatic.
+        #expect(classed(known: false) == (.needsReview, "a week old, of a session Octopod did not run"))
+        #expect(classed(live: true, known: false).0 == .never && classed(known: false, age: week - 1).0 == .never)
+        #expect(classed(known: false, owned: false).0 == .never)
     }
 
     @Test func removalFollowsTheClass() {

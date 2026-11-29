@@ -168,7 +168,10 @@ struct LeftoverFixture {
 
         let found = await f.scanner().scan(projects: []).found
         #expect(found.map(\.item.path).sorted() == [f.scratch + "/-Users-me-code-other/s-2", mine + "/s-1"])
-        #expect(found.allSatisfy { $0.item.isSafe && $0.item.isAutomatic && $0.item.kind == .scratchpad })
+        #expect(found.allSatisfy { $0.item.isSafe && $0.item.kind == .scratchpad })
+        // Of a project the host knows: automatic. Of any other: the user's click.
+        #expect(item(found, mine + "/s-1")?.isAutomatic == true)
+        #expect(item(found, f.scratch + "/-Users-me-code-other/s-2")?.isAutomatic == false)
         let young = await f.scanner(age: 86_400).scan(projects: []).found
         #expect(young.allSatisfy { !$0.item.isSafe && $0.item.note == "used in the last week" })
         let busy = await f.scanner(live: [f.repo]).scan(projects: []).found
@@ -281,7 +284,7 @@ struct LeftoverFixture {
             }
         }
         let found = await f.scanner(excluded: [f.repo]).scan(projects: [f.repo]).found
-        #expect(item(found, f.scratch + "/-somewhere-else/s-2")?.cleanupClass == "scratchpad")
+        #expect(item(found, f.scratch + "/-somewhere-else/s-2")?.cleanupClass == "needsReview")
         // Only the worktree's folder is excluded: the project's own build folder is not.
         let narrow = await f.scanner(excluded: [tree]).scan(projects: [f.repo]).found
         #expect(item(narrow, tree)?.cleanupClass == "never" && item(narrow, tree + "/.build")?.cleanupClass == "never")
@@ -314,7 +317,7 @@ struct LeftoverFixture {
         found = await scan()
         let pushed = try #require(item(found, ended))
         #expect(pushed.cleanupClass == "appWorktree" && pushed.isSafe && pushed.isAutomatic)
-        #expect(pushed.note == "clean, merged into main and pushed, its session ended")
+        #expect(pushed.note == "clean, merged into main and pushed, its session ended; files git ignores in it are deleted with it")
         // Not the app's, or not one whose session ended: the user's click.
         #expect(item(found, unlisted)?.cleanupClass == "needsReview" && item(found, own)?.cleanupClass == "needsReview")
         #expect(item(found, own)?.isAutomatic == false)
@@ -334,7 +337,7 @@ struct LeftoverFixture {
         try f.fixture.git(["remote", "remove", "origin"])
         found = await scan()
         #expect(item(found, ended)?.cleanupClass == "appWorktree")
-        #expect(item(found, ended)?.note == "clean, merged into main, its session ended")
+        #expect(item(found, ended)?.note == "clean, merged into main, its session ended; files git ignores in it are deleted with it")
     }
 
     @Test func aScratchpadOfAnEndedSessionAWeekOldIsNowAutomatic() async throws {
@@ -387,6 +390,10 @@ struct LeftoverFixture {
         #expect(!narrow.isExcluded(scratchProject: "-Users-me-code-apple") && !narrow.isExcluded(scratchProject: "-Users-me-code"))
         // How long a folder has been quiet: by itself and what is directly in it; unknown is "not at all".
         #expect(plain.quietTime(of: f.repo + "/missing") == 0)
+        // A project that only holds an excluded folder is not itself excluded; the folder that holds it is kept.
+        let inner = scanner([f.repo], excluded: [f.repo + "/.build/keep"])
+        #expect(inner.isExcluded(f.repo + "/.build") && inner.isExcluded(f.repo) && !inner.isInExclusion(f.repo))
+        #expect(inner.isInExclusion(f.repo + "/.build/keep/deeper") && !inner.isExcluded(f.repo + "/dist"))
         #expect(scanner([f.repo]).quietTime(of: f.repo + "/.build") < 60)
     }
 
@@ -427,6 +434,126 @@ struct LeftoverFixture {
         #expect(try JSONDecoder().decode(HousekeepingItem.self, from: try JSONEncoder().encode(classed)) == classed)
         #expect(Leftover(item: classed).with(bytes: 9).item.cleanupClass == "scratchpad")
         #expect(!String(decoding: try JSONEncoder().encode(plain), as: UTF8.self).contains("cleanupClass"))
+    }
+
+    @Test func anExclusionInsideACandidateProtectsTheCandidate() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        try f.push()
+        let tree = try f.addAppWorktree("ended")
+        try f.folder(f.repo + "/node_modules/kept")
+        try f.folder(f.repo + "/.build")
+        try f.folder(tree + "/notes")
+        let pad = f.scratch + "/" + LeftoverScanner.escaped(f.repo) + "/s-1"
+        try f.folder(pad + "/kept")
+        try f.fixture.git(["add", "."], in: tree)
+        try f.fixture.git(["commit", "-q", "-m", "notes"], in: tree)
+        try f.fixture.git(["merge", "-q", "ended"])
+        try f.push()
+        let open = await f.scanner(app: [tree]).scan(projects: [f.repo]).found
+        #expect(item(open, f.repo + "/node_modules")?.cleanupClass == "buildFolder" && item(open, tree)?.cleanupClass == "appWorktree")
+        #expect(item(open, pad)?.cleanupClass == "scratchpad")
+
+        let excluded = [f.repo + "/node_modules/kept", tree + "/notes", pad + "/kept/deeper"]
+        let found = await f.scanner(app: [tree], excluded: excluded).scan(projects: [f.repo]).found
+        for path in [f.repo + "/node_modules", tree, pad] {
+            let kept = try #require(item(found, path), "\(path)")
+            #expect(kept.cleanupClass == "never" && !kept.isSafe && kept.note == "under a folder housekeeping is told never to touch")
+        }
+        // What neither holds nor lies in an excluded folder is as before.
+        #expect(item(found, f.repo + "/.build")?.cleanupClass == "buildFolder")
+    }
+
+    @Test func onlyAScratchpadOfAFolderTheHostKnowsIsAutomatic() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        let tree = try f.addAppWorktree("ended")
+        // Claude Code names the folder per UTF-16 unit: an emoji is two dashes, an accent written apart its own.
+        #expect(LeftoverScanner.escaped("/Users/me/code/mission_control") == "-Users-me-code-mission-control")
+        #expect(LeftoverScanner.escaped("/a/🎉b") == "-a---b" && LeftoverScanner.escaped("/a/e\u{301}") == "-a-e-")
+        #expect(LeftoverScanner.escaped("/a/\u{e9}Z9") == "-a--Z9" && LeftoverScanner.escaped("/a/👨‍👩‍👧") == "-a---------")
+        let party = f.base + "/proj-🎉"
+        let accent = f.base + "/cafe\u{301}"
+        let pads = [f.repo, tree, party, accent].map { f.scratch + "/" + LeftoverScanner.escaped($0) + "/s-1" }
+        // Names that only look like a known folder's: per grapheme, a longer one, a shorter one, a terminal session's.
+        let strangers = [
+            LeftoverScanner.escaped(f.base) + "-proj--", LeftoverScanner.escaped(f.repo) + "-sub", String(LeftoverScanner.escaped(f.repo).dropLast()),
+            "-Users-me-notes",
+        ].map { f.scratch + "/" + $0 + "/s-1" }
+        for pad in pads + strangers { try f.folder(pad) }
+        let scope = DiskScope(home: f.base, projects: [f.repo, party, accent], appSupport: f.fixture.hostRoot.path, scratchRoot: f.scratch)
+        func scan(live: [String] = []) async -> [Leftover] {
+            await LeftoverScanner(
+                git: f.runner, scope: scope, liveDirectories: live, now: Date().addingTimeInterval(30 * 86_400), deadline: .distantFuture,
+                appWorktrees: [tree]
+            ).scan(projects: []).found
+        }
+        let found = await scan()
+        for pad in pads { #expect(item(found, pad)?.cleanupClass == "scratchpad", "\(pad)") }
+        for pad in strangers {
+            let other = try #require(item(found, pad), "\(pad)")
+            #expect(other.cleanupClass == "needsReview" && other.isSafe && !other.isAutomatic, "\(pad)")
+            #expect(other.note == "a week old, of a session Octopod did not run")
+        }
+        // A session's folder is known too, and while it runs its scratchpads are never touched:
+        // by the folder as given or where it really is.
+        try FileManager.default.createSymbolicLink(atPath: f.base + "/alias", withDestinationPath: f.repo)
+        let viaLink = await scan(live: [f.base + "/alias"])
+        #expect(item(viaLink, pads[0])?.note == "a session runs in its project")
+        #expect(f.scanner(live: [f.base + "/alias"]).isLive(f.repo))
+        let sessions = await scan(live: ["/Users/me/notes"])
+        #expect(item(sessions, strangers[3])?.cleanupClass == "never")
+
+        // A path too long for a whole name: Claude Code cuts it and adds a hash. A live one is
+        // still held back by how its name starts; it is never called known.
+        let long = "/" + String(repeating: "long-folder/", count: 20)
+        let cut = String(LeftoverScanner.escaped(long).prefix(200)) + "-1a2b3c"
+        try f.folder(f.scratch + "/" + cut + "/s-1")
+        #expect(LeftoverScanner.names(cut, long) && !LeftoverScanner.names(cut, long.replacingOccurrences(of: "long", with: "wide")))
+        #expect(LeftoverScanner.names("-a-b", "/a/b") && !LeftoverScanner.names("-a-b-c", "/a/b"))
+        #expect(item(await scan(), f.scratch + "/" + cut + "/s-1")?.cleanupClass == "needsReview")
+        #expect(item(await scan(live: [long]), f.scratch + "/" + cut + "/s-1")?.cleanupClass == "never")
+    }
+
+    @Test func aScratchpadIsAWeekOldOnlyWhenNothingAnywhereInItIsNewer() async throws {
+        let f = try LeftoverFixture()
+        defer { f.cleanup() }
+        let pad = f.scratch + "/" + LeftoverScanner.escaped(f.repo) + "/s-1"
+        try f.folder(pad + "/a/b/c")
+        let day: TimeInterval = 86_400
+        func backdate(_ path: String, days: Double) throws {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-days * day)], ofItemAtPath: path)
+        }
+        for path in [pad + "/a/b/c/blob", pad + "/a/b/c", pad + "/a/b", pad + "/a", pad] { try backdate(path, days: 30) }
+        let now = Date()
+        let old = try #require(LeftoverScanner.age(of: pad, at: now))
+        #expect(old > 29 * day && old < 31 * day)
+        func scanned() async -> HousekeepingItem? { item(await f.scanner(age: 0).scan(projects: []).found, pad) }
+        #expect(await scanned()?.cleanupClass == "scratchpad")
+
+        // One file deep inside, written yesterday: the folder and its top entries still look old.
+        try backdate(pad + "/a/b/c/blob", days: 1)
+        let recent = try #require(LeftoverScanner.age(of: pad, at: now))
+        #expect(recent < 2 * day)
+        #expect(await scanned()?.cleanupClass == "never")
+        #expect(await scanned()?.note == "used in the last week")
+        // A link is dated by itself, never by what it leads to, and nothing is read through it.
+        try backdate(pad + "/a/b/c/blob", days: 30)
+        try f.folder(f.outside.path + "/fresh")
+        try FileManager.default.createSymbolicLink(atPath: pad + "/a/link", withDestinationPath: f.outside.path + "/fresh")
+        try backdate(pad + "/a", days: 30)
+        #expect(try #require(LeftoverScanner.age(of: pad, at: now)) < day)   // the link itself is new
+        #expect(try #require(LeftoverScanner.age(of: pad, at: now.addingTimeInterval(30 * day))) > 29 * day)
+
+        // Too deep or too many to walk, unreadable, or gone: unknown, which reads as not quiet.
+        #expect(LeftoverScanner.age(of: pad, at: now, maxDepth: 2) == nil && LeftoverScanner.age(of: pad, at: now, maxDepth: 4) != nil)
+        #expect(LeftoverScanner.age(of: pad, at: now, maxEntries: 3) == nil)
+        #expect(LeftoverScanner.age(of: pad + "/missing", at: now) == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: pad + "/a/b")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: pad + "/a/b") }
+        #expect(LeftoverScanner.age(of: pad, at: now) == nil)
+        let unread = try #require(item(await f.scanner().scan(projects: []).found, pad))
+        #expect(unread.cleanupClass == "never" && !unread.isSafe && unread.note == "too large or unreadable to check for recent changes")
     }
 
     // MARK: Cleaning

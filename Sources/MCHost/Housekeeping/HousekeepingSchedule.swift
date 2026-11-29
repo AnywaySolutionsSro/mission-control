@@ -13,7 +13,9 @@ import Foundation
 /// - One run at a time: after `.run` nothing else starts until `finished(at:)`.
 struct HousekeepingSchedule: Equatable, Sendable {
     struct Settings: Equatable, Sendable {
-        /// Between regular runs; kept within `intervalRange`.
+        /// Between regular runs; kept within `intervalRange`. The others are kept sane too:
+        /// `recheck` is at least `shortestRecheck`, and a delay that is negative, not a
+        /// number or over `longestDelay` is replaced by its standard value.
         var interval: TimeInterval = 6 * 3600
         var startDelay: TimeInterval = 600
         var afterSession: TimeInterval = 300
@@ -49,9 +51,17 @@ struct HousekeepingSchedule: Equatable, Sendable {
     static let quietLoadPerCore = 0.7
     /// A low-disk run does not follow another run sooner than this.
     static let lowDiskPause: TimeInterval = 3600
+    /// A busy Studio is not asked again sooner than this, whatever the settings say.
+    static let shortestRecheck: TimeInterval = 60
+    static let longestDelay: TimeInterval = 7 * 86_400
     static let lowDiskFloorBytes: Int64 = 10_000_000_000
     /// Low disk is under one part in this many of the volume (5%), when that is more than the floor.
     static let lowDiskDivisor: Int64 = 20
+
+    /// A delay as given when it is a time from now to a week ahead, else the standard one.
+    private static func sane(_ delay: TimeInterval, or standard: TimeInterval) -> TimeInterval {
+        (0...longestDelay).contains(delay) ? delay : standard
+    }
 
     private let settings: Settings
     private var dueAt: Date
@@ -61,10 +71,15 @@ struct HousekeepingSchedule: Equatable, Sendable {
     private var queuedAt: Date?
 
     init(startedAt: Date, settings: Settings = Settings()) {
+        let standard = Settings()
         var kept = settings
         // (A value that is not a number fails the comparison and reads as the shortest.)
         kept.interval = settings.interval >= Self.intervalRange.lowerBound
             ? min(settings.interval, Self.intervalRange.upperBound) : Self.intervalRange.lowerBound
+        kept.recheck = settings.recheck >= Self.shortestRecheck ? min(settings.recheck, Self.intervalRange.upperBound) : Self.shortestRecheck
+        kept.startDelay = Self.sane(settings.startDelay, or: standard.startDelay)
+        kept.afterSession = Self.sane(settings.afterSession, or: standard.afterSession)
+        kept.longestWait = Self.sane(settings.longestWait, or: standard.longestWait)
         self.settings = kept
         dueAt = startedAt.addingTimeInterval(kept.startDelay)
     }

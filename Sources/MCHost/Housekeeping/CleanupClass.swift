@@ -72,6 +72,9 @@ struct WorktreeFacts: Equatable, Sendable {
 
 extension CleanupClass {
     static let outsideNote = "outside the folders housekeeping may touch"
+    static let recentScratchNote = "used in the last week"
+    /// `git worktree remove` takes the files git ignores along: said wherever an app worktree is offered or logged.
+    static let appWorktreeLoss = "; files git ignores in it are deleted with it"
     /// A worktree or an app worktree's build folder is left alone for this long after a change.
     static let dayQuiet: TimeInterval = 86_400
     /// A project's build folder, or a scratchpad, for this long.
@@ -85,9 +88,12 @@ extension CleanupClass {
         if !facts.isClean { return (.never, "has uncommitted or untracked changes") }
         guard let merged = facts.mergedInto else { return (.never, "its commits are in no other branch") }
         if facts.isAppMade, !facts.sessionEnded { return (.never, "its session has not ended") }
+        // Ruled: merged locally but not on the remote is for review, not `never`: the commits
+        // are in a local branch that stays, so removing the worktree loses nothing.
         if facts.hasRemote, !facts.isOnRemote { return (.needsReview, "clean, merged into \(merged) here, but not pushed") }
         if !facts.isAppMade { return (.needsReview, "clean, merged into \(merged), no session uses it") }
-        return (.appWorktree, "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended")
+        let state = "clean, merged into \(merged)\(facts.hasRemote ? " and pushed" : ""), its session ended"
+        return (.appWorktree, state + appWorktreeLoss)
     }
 
     /// `quiet` is how long nothing at the top of the checkout changed.
@@ -103,11 +109,16 @@ extension CleanupClass {
         return (inAppWorktree ? .appBuildFolder : .buildFolder, note)
     }
 
-    /// `age` is how long nothing in the scratchpad changed.
-    static func scratchpad(projectIsLive: Bool, age: TimeInterval, ownedByUser: Bool) -> (CleanupClass, note: String) {
+    /// `age` is how long nothing anywhere in the scratchpad changed. `projectIsKnown`: its
+    /// name is exactly that of a project, session folder or app worktree the host knows;
+    /// any other scratchpad (a `claude` run in a terminal) is never automatic.
+    static func scratchpad(
+        projectIsLive: Bool, projectIsKnown: Bool, age: TimeInterval, ownedByUser: Bool
+    ) -> (CleanupClass, note: String) {
         if !ownedByUser { return (.never, "not owned by you") }
         if projectIsLive { return (.never, "a session runs in its project") }
-        guard age >= weekQuiet else { return (.never, "used in the last week") }
+        guard age >= weekQuiet else { return (.never, recentScratchNote) }
+        guard projectIsKnown else { return (.needsReview, "a week old, of a session Octopod did not run") }
         return (.scratchpad, "a scratch folder of a session that ended over a week ago")
     }
 }
