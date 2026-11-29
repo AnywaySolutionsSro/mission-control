@@ -115,12 +115,13 @@ extension HostEngine {
             return (scanned.found, totals, scanned.complete, caches)
         }.value
         let volume = housekeeping.volume(home)
+        let logged = cleanups()
         let review = found.filter { $0.cleanupClass == .needsReview }.reduce(Int64(0)) { $0 + $1.item.bytes }
         let report = HousekeepingWire.fitted(HousekeepingReport(
             scannedAt: clock(), volumeTotalBytes: volume?.total, volumeFreeBytes: volume?.free,
             items: found.prefix(HousekeepingReport.maxItems).map { HousekeepingWire.item($0.item) }, totals: totals, isComplete: complete,
-            lastCleanup: housekeeping.lastCleanup, recentCleanups: cleanups().prefix(Self.reportedCleanups).map { $0.shown(home: home) },
-            needsReviewBytes: review))
+            lastCleanup: housekeeping.lastCleanup, recentCleanups: logged.prefix(Self.reportedCleanups).map { $0.shown(home: home) },
+            needsReviewBytes: review, cleanupCount: logged.count))
         housekeeping.report = report
         broadcast(.housekeeping(report))
         return (report, found + caches)
@@ -182,7 +183,8 @@ extension HostEngine {
         do {
             try cleanupLog.append([CleanupRecord(
                 at: clock(), path: item.path, bytes: item.bytes, cleanupClass: leftover.cleanupClass.rawValue, outcome: outcome,
-                trashPath: trashPath, note: item.note, automatic: automatic)], now: clock())
+                trashPath: trashPath, note: item.note, automatic: automatic, restorable: outcome == .trashed && trashPath != nil,
+                mergedInto: outcome == .removedByGit ? leftover.mergedInto : nil)], now: clock())
             return true
         } catch {
             // The one removal the cleanup log does not hold is named here instead: its class, a

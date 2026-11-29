@@ -104,10 +104,16 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
     /// records a report carries (never stored in the log); absent from older hosts, where a
     /// client shows `path`.
     public let displayPath: String?
+    /// The host says a restore could move it back: it went to the Trash, the Trash path is
+    /// kept, and the original path is whole (not cut to the log's limit). Absent (nil) from
+    /// older hosts, which a client reads as not restorable.
+    public let restorable: Bool?
+    /// For a worktree git removed: the branch that holds its commits. Absent from older hosts.
+    public let mergedInto: String?
 
     public init(
         id: UUID = UUID(), at: Date, path: String, bytes: Int64, cleanupClass: String, outcome: Outcome, trashPath: String? = nil,
-        note: String, automatic: Bool, displayPath: String? = nil
+        note: String, automatic: Bool, displayPath: String? = nil, restorable: Bool? = nil, mergedInto: String? = nil
     ) {
         self.id = id
         self.at = at
@@ -119,16 +125,23 @@ public struct CleanupRecord: Codable, Sendable, Hashable, Identifiable {
         self.note = note
         self.automatic = automatic
         self.displayPath = displayPath
+        self.restorable = restorable
+        self.mergedInto = mergedInto
     }
 
     /// This record with `displayPath`: `path` with `home` (that folder only, not one that
     /// starts alike) shortened to "~". Unchanged when `home` is not an absolute folder.
     public func shown(home: String) -> CleanupRecord {
         guard home.hasPrefix("/"), home.count > 1 else { return self }
-        let display = path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-        return CleanupRecord(
+        return with(displayPath: path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
+    }
+
+    /// This record with the host-set fields replaced (nil keeps what it has, except `displayPath`).
+    public func with(displayPath: String?, restorable: Bool? = nil, mergedInto: String? = nil) -> CleanupRecord {
+        CleanupRecord(
             id: id, at: at, path: path, bytes: bytes, cleanupClass: cleanupClass, outcome: outcome, trashPath: trashPath, note: note,
-            automatic: automatic, displayPath: display)
+            automatic: automatic, displayPath: displayPath, restorable: restorable ?? self.restorable,
+            mergedInto: mergedInto ?? self.mergedInto)
     }
 }
 
@@ -198,8 +211,9 @@ public struct HousekeepingResult: Codable, Sendable, Hashable {
         // (Never fewer than are listed, whatever a peer says.)
         cleanedCount = max(try container.decodeIfPresent(Int.self, forKey: .cleanedCount) ?? 0, cleaned.count)
         failedCount = max(try container.decodeIfPresent(Int.self, forKey: .failedCount) ?? 0, failed.count)
-        mode = try container.decodeIfPresent(Mode.self, forKey: .mode)
-        classCounts = try container.decodeIfPresent([String: Int].self, forKey: .classCounts)
+        // (Newer fields: one a peer sends malformed reads as absent; the result still reads.)
+        mode = (try? container.decodeIfPresent(Mode.self, forKey: .mode)) ?? nil
+        classCounts = (try? container.decodeIfPresent([String: Int].self, forKey: .classCounts)) ?? nil
     }
 }
 
@@ -221,11 +235,14 @@ public struct HousekeepingReport: Codable, Sendable, Hashable {
     /// What the scan found that is safe but not housekeeping's to take by itself (class
     /// `needsReview`), over every item found, listed or not. 0 from older hosts.
     public let needsReviewBytes: Int64
+    /// How many records the host's log holds (30 days, at most 200), however many
+    /// `recentCleanups` carries. Nil from older hosts.
+    public let cleanupCount: Int?
 
     public init(
         scannedAt: Date, volumeTotalBytes: Int64?, volumeFreeBytes: Int64?, items: [HousekeepingItem],
         totals: [HousekeepingTotal], isComplete: Bool, lastCleanup: HousekeepingResult?,
-        recentCleanups: [CleanupRecord] = [], needsReviewBytes: Int64 = 0
+        recentCleanups: [CleanupRecord] = [], needsReviewBytes: Int64 = 0, cleanupCount: Int? = nil
     ) {
         self.scannedAt = scannedAt
         self.volumeTotalBytes = volumeTotalBytes
@@ -236,6 +253,7 @@ public struct HousekeepingReport: Codable, Sendable, Hashable {
         self.lastCleanup = lastCleanup
         self.recentCleanups = recentCleanups
         self.needsReviewBytes = needsReviewBytes
+        self.cleanupCount = cleanupCount
     }
 
     public init(from decoder: any Decoder) throws {
@@ -249,6 +267,7 @@ public struct HousekeepingReport: Codable, Sendable, Hashable {
         lastCleanup = try container.decodeIfPresent(HousekeepingResult.self, forKey: .lastCleanup)
         recentCleanups = try container.decodeIfPresent([CleanupRecord].self, forKey: .recentCleanups) ?? []
         needsReviewBytes = try container.decodeIfPresent(Int64.self, forKey: .needsReviewBytes) ?? 0
+        cleanupCount = (try? container.decodeIfPresent(Int.self, forKey: .cleanupCount)) ?? nil
     }
 
     /// What removing every safe item would free.

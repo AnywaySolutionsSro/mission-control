@@ -38,6 +38,15 @@ enum HousekeepingWire {
         return head + SupervisorText.bounded(path, maxBytes: maxPathBytes - head.utf8.count)
     }
 
+    /// `path` cut to at most `maxBytes` bytes keeping its last component, so a cut path still
+    /// says what it was: `<start>…/<leaf>` (the leaf itself cut to half the budget). A path
+    /// that fits is returned whole.
+    static func cutKeepingLeaf(_ path: String, maxBytes: Int) -> String {
+        guard path.utf8.count > maxBytes else { return path }
+        let leaf = "/" + SupervisorText.bounded((path as NSString).lastPathComponent, maxBytes: maxBytes / 2)
+        return SupervisorText.bounded(path, maxBytes: maxBytes - leaf.utf8.count) + leaf
+    }
+
     /// The first 12 hex digits of the SHA-256 of a path: enough to tell two paths apart.
     static func pathHash(_ path: String) -> String {
         String(SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
@@ -69,7 +78,8 @@ enum HousekeepingWire {
             fitted = HousekeepingReport(
                 scannedAt: report.scannedAt, volumeTotalBytes: report.volumeTotalBytes, volumeFreeBytes: report.volumeFreeBytes,
                 items: items, totals: report.totals, isComplete: false, lastCleanup: report.lastCleanup,
-                recentCleanups: Array(records.prefix(records.count / 2)), needsReviewBytes: report.needsReviewBytes)
+                recentCleanups: Array(records.prefix(records.count / 2)), needsReviewBytes: report.needsReviewBytes,
+                cleanupCount: report.cleanupCount)
         }
         return fitted
     }

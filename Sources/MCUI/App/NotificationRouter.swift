@@ -145,10 +145,10 @@ public final class NotificationRouter: NSObject, UNUserNotificationCenterDelegat
     /// passive notification, with no sound and nothing to answer. A run that removed
     /// nothing, and a clean-up the user clicked, are not.
     func postAutomaticCleanup(_ result: HousekeepingResult) async {
-        guard let center, result.automatic, isEnabled(), HousekeepingSummary.summary(result) != nil else { return }
+        guard let center, result.automatic, isEnabled(), let body = HousekeepingSummary.sentence(result) else { return }
         let content = UNMutableNotificationContent()
         content.title = Self.title
-        content.body = HousekeepingSummary.toast(result)
+        content.body = body
         content.threadIdentifier = Self.housekeepingThread
         content.interruptionLevel = .passive
         do {

@@ -6,24 +6,25 @@ import SwiftUI
 struct RecentCleanupsView: View {
     let recent: RecentCleanupsModel
     let now: Date
-    /// Off where the card around it already says "Recent cleanups" (Settings).
-    var showsHeading = true
+    /// Settings: every row received, under a card that already says "Recent cleanups".
+    var showsAll = false
 
     var body: some View {
+        let rows = showsAll ? recent.allRows : Array(recent.rows)
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            if showsHeading {
+            if !showsAll {
                 Text("Recent cleanups")
                     .font(Typography.small.weight(.semibold))
                     .foregroundStyle(Palette.textSecondary)
             }
             if let worth = recent.worthALook {
-                WorthALookRow(worth: worth)
+                WorthALookRow(worth: worth, now: now)
             }
-            ForEach(recent.rows) { row in
+            ForEach(rows) { row in
                 CleanupRow(row: row, now: now)
             }
-            if recent.more > 0 {
-                Text(verbatim: "and \(recent.more) more in the last 30 days")
+            if let more = recent.more(shown: rows.count) {
+                Text(verbatim: more)
                     .font(Typography.small)
                     .foregroundStyle(Palette.textTertiary)
             }
@@ -73,6 +74,7 @@ struct CleanupRow: View {
 /// What the latest scan found safe but left for the user: one entry, with its size.
 struct WorthALookRow: View {
     let worth: WorthALookModel
+    let now: Date
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
@@ -83,7 +85,7 @@ struct WorthALookRow: View {
                 Text(verbatim: worth.title)
                     .font(Typography.small.weight(.semibold))
                     .foregroundStyle(Palette.textPrimary)
-                Text(verbatim: worth.detail)
+                Text(verbatim: worth.detail + " Found by the scan " + Age.format(from: worth.day, to: now) + " ago.")
                     .font(Typography.small)
                     .foregroundStyle(Palette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -104,16 +106,15 @@ struct RecentCleanupsSettingsCard: View {
     var body: some View {
         SettingsCard(title: "Recent cleanups") {
             if let recent = model.housekeeping.card?.recent, !recent.isEmpty {
-                RecentCleanupsView(recent: recent, now: model.now, showsHeading: false)
+                RecentCleanupsView(recent: recent, now: model.now, showsAll: true)
             } else {
-                SettingsNote(symbol: "clock", text: Self.emptyNote(hasScan: model.housekeeping.card != nil))
+                SettingsNote(symbol: "clock", text: Self.emptyNote(model.housekeeping.card?.recent))
             }
         }
     }
 
-    static func emptyNote(hasScan: Bool) -> String {
-        hasScan
-            ? "Nothing was removed in the last 30 days."
-            : "Shows after the Studio’s next scan. Press Scan now on the Dashboard to see it sooner."
+    /// Before the first scan, says when the list shows; after it, `RecentCleanupsModel.emptyNote`.
+    static func emptyNote(_ recent: RecentCleanupsModel?) -> String {
+        recent?.emptyNote ?? "Shows after the Studio’s next scan. Press Scan now on the Dashboard to see it sooner."
     }
 }
