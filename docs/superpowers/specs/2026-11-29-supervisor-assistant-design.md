@@ -697,3 +697,12 @@ Each: what, why, cost if wrong.
 3. **The brain's model and effort** (AR9), and the window thresholds (50% / 70%).
 4. **User hooks in the brain** (AR12): load them (default) or not.
 5. **Briefing times**, and whether briefings exist at all.
+
+## 16. The owner's decisions (2026-11-29)
+
+These settle §15 and override any part of this spec that conflicts with them.
+
+1. **Brain: API key only.** The Supervisor keeps running on its own metered key, capped at $200 (warn at 160, stop at 190). The subscription session brain (`SessionBrain`, its launch line, and the window-share budget) is **out of scope**: tasks A0, A9 and A10 are dropped, and A11 shrinks to budget routing, Settings and streaming on the API brain. `OctopodMCPServer` (A8) is built only if another feature needs it. Otherwise it is dropped too. Every assistant capability must work within the API caps, so prefer Haiku where it is enough and use prompt caching.
+2. **Grants: yes,** within the limits of §7: created only by the owner, nothing granted by default, revocable, time-boxed, visible and audited, and never covering approval of a session's tool use. This amends binding rule 6 for owner-created grants only, so A16 is unblocked. The `CLAUDE.md` wording is the owner's to update.
+3. **No user hooks in the brain.** This is moot with the API brain, and it stays the rule if a session brain is ever added.
+4. **Briefings: daily at about 08:00 and weekly on Monday morning,** each as one quiet feed card that can be dismissed with one key. Both can be turned off in Settings.
