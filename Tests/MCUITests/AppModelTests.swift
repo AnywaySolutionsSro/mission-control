@@ -63,7 +63,27 @@ struct AppModelTests {
         }
         #expect(model.decided.count == AppModel.decidedLimit)
         #expect(model.decided.first?.headline == "h\(AppModel.decidedLimit + 4)")
-        #expect(model.decidedRows.first?.decidedBy == "you")
+        // The user decided every one: the feed lists none of them.
+        #expect(model.decidedRows.isEmpty)
+    }
+
+    @Test func decidedForYouListsOnlyRuleAndHostDecisions() {
+        let model = makeModel(pending: [])
+        let byRule = Fixtures.resolved(Fixtures.decision(201, session: "s-7f3a", headline: "rule", detail: "d", age: 4), .allowed, by: .rule("git"))
+        let byUser = Fixtures.resolved(Fixtures.decision(202, session: "s-7f3a", headline: "user", detail: "d", age: 3), .denied, by: .user)
+        let byPhone = Fixtures.resolved(Fixtures.decision(203, session: "s-7f3a", headline: "phone", detail: "d", age: 2), .allowed, by: .phone)
+        let base = Fixtures.decision(204, session: "s-7f3a", headline: "expired", detail: "d", age: 1)
+        let expired = DecisionRecord(
+            id: base.id, sessionId: base.sessionId, requestId: base.requestId, toolName: "Bash",
+            headline: "expired", detail: "d", status: .expired, decidedBy: nil, reason: nil,
+            createdAt: base.createdAt, decidedAt: nil)
+        for (n, record) in [byRule, byUser, byPhone, expired].enumerated() {
+            model.apply(.event(seq: Int64(n + 2), .decisionResolved(record)))
+        }
+        #expect(model.decided.count == 4)
+        #expect(model.decidedRows.map(\.headline) == ["expired", "rule"])
+        #expect(DecidedRowModel(byUser).decidedBy == "you")
+        #expect(DecidedRowModel(byPhone).decidedBy == "you · phone")
     }
 
     @Test func pendingResolutionRestoresTheCard() {
@@ -237,7 +257,7 @@ struct AppModelTests {
         let winner = Fixtures.resolved(Fixtures.decisions[0], .denied)
         model.apply(.event(seq: 2, .decisionResolved(winner)))
         #expect(model.decided.first == winner)
-        #expect(model.decidedRows.first?.status == .denied)
+        #expect(model.decidedRows.isEmpty)
         #expect(model.toast?.kind == .conflict)
         #expect(model.toast?.message == "“Push to main” was already denied elsewhere.")
     }
@@ -264,14 +284,28 @@ struct AppModelTests {
         model.dismissToast()
         #expect(model.toast == nil)
         model.apply(.error("y"))
-        await model.autoDismissToast(after: .milliseconds(1))
+        let first = model.toast?.id ?? UUID()
+        await model.autoDismissToast(id: first, after: .milliseconds(1))
         #expect(model.toast == nil)
+    }
+
+    @Test func autoDismissNeverClearsANewerOrAnUndoToast() async {
+        let model = makeModel()
+        model.apply(.error("old"))
+        let old = model.toast?.id ?? UUID()
+        model.apply(.error("new"))
+        await model.autoDismissToast(id: old, after: .milliseconds(1))
+        #expect(model.toast?.message == "new")
+        model.showUndoToast("held", commit: {}, undo: {})
+        await model.autoDismissToast(id: model.toast?.id ?? UUID(), after: .milliseconds(1))
+        #expect(model.toast?.canUndo == true)
     }
 
     @Test func autoDismissStopsWhenCancelled() async {
         let model = makeModel()
         model.apply(.error("y"))
-        let task = Task { await model.autoDismissToast(after: .seconds(60)) }
+        let id = model.toast?.id ?? UUID()
+        let task = Task { await model.autoDismissToast(id: id, after: .seconds(60)) }
         task.cancel()
         await task.value
         #expect(model.toast != nil)

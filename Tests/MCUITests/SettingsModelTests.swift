@@ -217,7 +217,9 @@ final class HostSettingsRig {
 
     init() throws {
         root = try HostRoot()
-        settings = HostSettings(url: root.paths.config, home: "/Users/me") { [unowned self] in
+        settings = HostSettings(url: root.paths.config, home: "/Users/me") { [weak self] in
+            // Held weakly: a reload that lands after the rig is gone must not trap.
+            guard let self else { return false }
             reloads += 1
             return reloadResult
         }

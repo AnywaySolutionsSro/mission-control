@@ -95,10 +95,10 @@ struct PermissionModeSegment: View {
                 Text(verbatim: style.title)
                     .font(Typography.secondary.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
-                    // Four modes share the row: a long title shrinks a little before it is cut.
-                    .minimumScaleFactor(0.8)
-                    .allowsTightening(true)
             }
+            // Four modes share the row: each keeps its whole title, and the room left over
+            // is shared out.
+            .fixedSize()
             .foregroundStyle(isSelected ? style.tone.foreground : Palette.textSecondary)
             .frame(maxWidth: .infinity)
             .frame(height: 28)

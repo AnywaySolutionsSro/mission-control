@@ -1,18 +1,22 @@
 import Foundation
 import MCProtocol
 import MCSocket
+import Synchronization
 @testable import MCHost
 
 struct ReadTimeout: Error {}
 
 /// The next line decoded as `T`, `nil` at end of stream. On timeout the connection is
-/// closed (which unblocks the read) and `ReadTimeout` is thrown.
+/// closed (which unblocks the read) and `ReadTimeout` is thrown: `nil` always means the
+/// peer ended the stream, never that this side gave up. The timeout only ends a read that
+/// would hang, so it is generous; nothing waits for it when the peer answers.
 func readMessage<T: Decodable & Sendable>(
     _ type: T.Type,
     from connection: LineConnection,
-    timeout: Duration = .seconds(10)
+    timeout: Duration = .seconds(120)
 ) async throws -> T? {
-    try await withThrowingTaskGroup(of: T?.self) { group in
+    let timedOut = Mutex(false)
+    return try await withThrowingTaskGroup(of: T?.self) { group in
         group.addTask {
             guard let line = try await connection.readLine() else { return nil }
             return try LineCodec.decode(T.self, from: line)
@@ -20,18 +24,22 @@ func readMessage<T: Decodable & Sendable>(
         group.addTask {
             // Cancelled (the read finished first) means no timeout.
             try await Task.sleep(for: timeout)
+            // Marked before the close: the read it unblocks may finish first.
+            timedOut.withLock { $0 = true }
             await connection.close()
             throw ReadTimeout()
         }
         defer { group.cancelAll() }
-        return try await group.next() ?? nil
+        let message = try await group.next() ?? nil
+        if timedOut.withLock({ $0 }) { throw ReadTimeout() }
+        return message
     }
 }
 
 /// Reads server messages until one matches, returning it (and failing on end of stream).
 func readUntil(
     _ connection: LineConnection,
-    timeout: Duration = .seconds(10),
+    timeout: Duration = .seconds(120),
     _ matches: (ServerMessage) -> Bool
 ) async throws -> ServerMessage {
     while true {

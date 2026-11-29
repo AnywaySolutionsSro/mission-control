@@ -44,7 +44,7 @@ A presence proof shows that a person was at the laptop when a sensitive request 
 | `answerTrustPrompt` with `trust: true` | `trust(sessionId:)` |
 | `openInTerminal` (the client signs it; the host's check comes with the hand-off) | `openInTerminal(sessionId:)`, signed as `terminal\|<sha256 of the id>` |
 | `addProjectSource` | `addSource(path:kind:depth:)` |
-| `removeProjectSource` | `removeSource(path:)` |
+| `removeProjectSource` | `removeSource(path:)`. The client signs at the click (`AppModel.prove`), then holds the signed message behind its Undo toast: `AppModel.defaultUndoLifetime` (8 s), paused while hovered, and never more than `defaultUndoMaxLife` (30 s) in all, so it is sent well inside the proof's two minutes |
 
 These need no proof: a deny, an approval of a request that is only `not covered by rules`, an answer to a question, and a session in `rules` mode.
 

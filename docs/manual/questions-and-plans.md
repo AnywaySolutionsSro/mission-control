@@ -6,7 +6,7 @@
 
 Claude Code sometimes stops to ask you something, with a few options to pick from. Octopod shows that as a **question card**: in the Inbox, on Home under **Needs you**, in the menu bar (**Answer**) and inline in the conversation.
 
-The card is headed **Claude asks · 40s** (how long it has waited), then each question:
+The card is headed with the session's agent and how long it has waited, for example **Claude asks · 40s** or **Codex asks · 40s**, then each question:
 
 - an optional header chip, then the question;
 - up to four options, each with an optional description; the one Claude suggests is tagged **Recommended**;
@@ -25,7 +25,7 @@ Typing in **Other…** replaces the pick of a single-choice question.
 
 Questions are answered live only. While the link is down the card shows **offline · answer when connected**, and nothing is queued.
 
-In the conversation the question stays as an exchange: **Claude asked**, the question and your answer, or **Skipped** or **No answer**.
+In the conversation the question stays as an exchange: **Claude asked** (or the session's other agent), the question and your answer, or **Skipped** or **No answer**.
 
 ## Plans
 

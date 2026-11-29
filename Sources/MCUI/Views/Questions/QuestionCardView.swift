@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// A question Claude asks (`AskUserQuestion`), wherever decisions show: "Claude asks · 40s",
+/// A question the agent asks (`AskUserQuestion`), wherever decisions show: "Claude asks · 40s",
 /// then each question with its header chip and its options as flat buttons, an "Other…"
 /// field, and Submit / Skip. One single-choice question is answered by a click; otherwise
 /// Submit sends every answer at once. `1`–`4` pick in the active section, Escape skips.
@@ -38,15 +38,20 @@ struct QuestionCardView: View {
         .contentShape(shape)
         .onTapGesture(perform: select)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: question)))
+        .accessibilityLabel(Text(verbatim: Self.accessibilityLabel(for: question, agent: agent)))
     }
 
-    static func accessibilityLabel(for question: QuestionCardModel) -> String {
-        "Claude asks: " + question.title
+    /// The session's agent, named in the header ("Codex asks · 40s").
+    private var agent: AgentKind {
+        model.agent(ofSession: card.sessionId)
     }
 
-    static func waitingText(since: Date, now: Date) -> String {
-        "Claude asks · " + Age.format(from: since, to: now)
+    static func accessibilityLabel(for question: QuestionCardModel, agent: AgentKind) -> String {
+        AgentBadge.subject(for: agent) + " asks: " + question.title
+    }
+
+    static func waitingText(since: Date, now: Date, agent: AgentKind) -> String {
+        AgentBadge.subject(for: agent) + " asks · " + Age.format(from: since, to: now)
     }
 
     private var header: some View {
@@ -54,7 +59,7 @@ struct QuestionCardView: View {
             Image(systemName: "questionmark.bubble")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.accent)
-            Text(verbatim: Self.waitingText(since: card.createdAt, now: model.now))
+            Text(verbatim: Self.waitingText(since: card.createdAt, now: model.now, agent: agent))
                 .font(Typography.small.weight(.semibold))
                 .foregroundStyle(Palette.textSecondary)
             if showsSource {

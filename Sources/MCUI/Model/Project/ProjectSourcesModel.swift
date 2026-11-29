@@ -14,6 +14,16 @@ public final class ProjectSourcesModel {
 
     /// As the Studio last scanned them; nil until it answers.
     public private(set) var statuses: [ProjectSourceStatus]?
+    /// Sources removed here that the Studio still lists: held behind an Undo toast, or sent.
+    public private(set) var hiddenPaths: Set<String> = []
+    /// Removals sent and not yet answered by a list without them or an error, which puts
+    /// them back.
+    private(set) var removalsInFlight: Set<String> = []
+
+    /// The folder sources Settings lists: the Studio's, less those just removed here.
+    public var shownFolderSources: [ProjectSourceStatus] {
+        folderSources.filter { !hiddenPaths.contains($0.source.path) }
+    }
     public private(set) var isAdding = false
     public var draftPath = ProjectSourcesModel.initialPath {
         didSet { draftChanged() }
@@ -165,6 +175,19 @@ public final class ProjectSourcesModel {
         return (path, preview.kind, preview.depth, preview.needsConfirmation && confirmsHome)
     }
 
+    func hide(_ path: String) {
+        hiddenPaths.insert(path)
+    }
+
+    func unhide(_ path: String) {
+        hiddenPaths.remove(path)
+    }
+
+    /// A removal went to the Studio; its answer is the new list, or an error.
+    func removalSent(_ path: String) {
+        removalsInFlight.insert(path)
+    }
+
     func submitFailed(_ message: String) {
         isSubmitting = false
         submitError = message
@@ -177,6 +200,11 @@ public final class ProjectSourcesModel {
         switch message {
         case .projectSources(let list):
             statuses = list
+            // A removed source the Studio no longer lists is done: nothing left to hide or
+            // wait for. One it still lists (a list sent for another reason) stays pending.
+            let listed = Set(list.map(\.source.path))
+            hiddenPaths.formIntersection(listed)
+            removalsInFlight.formIntersection(listed)
             derive(list)
             if isSubmitting { cancelAdding() }
             submitError = nil
@@ -190,8 +218,16 @@ public final class ProjectSourcesModel {
         return true
     }
 
-    /// An error while an add was in flight is its refusal; true when it was taken.
+    /// An error while a project add or removal, or a source add, was in flight is its
+    /// refusal; true when it was taken. An error while a source removal from an Undo toast is
+    /// in flight puts that source back with the reason; on its own it is not taken, as it may
+    /// be about something else, so it still shows.
     func noteError(_ text: String) -> Bool {
+        if !removalsInFlight.isEmpty {
+            hiddenPaths.subtract(removalsInFlight)
+            removalsInFlight = []
+            submitError = text
+        }
         if addingProject != nil {
             addingProject = nil
             projectError = text
@@ -205,6 +241,13 @@ public final class ProjectSourcesModel {
         guard isSubmitting else { return false }
         submitFailed(text)
         return true
+    }
+
+    /// A removal could not be written to the Studio: its source comes back with `reason`.
+    func removalFailed(_ path: String, reason: String) {
+        removalsInFlight.remove(path)
+        hiddenPaths.remove(path)
+        submitFailed(reason)
     }
 
     // MARK: Asking the Studio

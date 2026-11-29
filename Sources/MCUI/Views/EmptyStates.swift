@@ -72,6 +72,6 @@ enum EmptyStates {
     static let nothingDecided = EmptyStateView(
         symbol: "checkmark.seal",
         title: "Nothing decided for you yet",
-        message: "When rules or the supervisor decide a request, it shows up here with the reason."
+        message: "When a rule decides a request, or one expires unanswered, it shows up here with the reason. What you decide yourself is not listed."
     )
 }

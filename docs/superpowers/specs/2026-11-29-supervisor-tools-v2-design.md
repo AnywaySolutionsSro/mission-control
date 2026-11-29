@@ -151,7 +151,7 @@ validated path. Each call spends one of the run's 24 subprocesses (§9.2).
 | `supervisor_budget` | Its own spending: state, cap, spent, period and the reason for the state | none | < 1 KiB | C, panel | low | **build (S5)** |
 | `studio_health` | CPU, memory pressure, disk, thermal state, load per session | none | ≤ 3 KiB; ≤ 20 sessions | C, panel | low | **build (S12, after I5)** |
 | `session_ports` | What a session's processes listen on | `sessionId?` | port, process name, address; ≤ 60 lines | C, panel | medium (process names) | **build (S12, after I5)** |
-| Notes in context (no tool) | Standing facts the user saved for a project (§7) | — | ≤ 20 notes, ≤ 4 KiB, fenced, in every run's prompt | S I C | high (see §7) | **build (S7)** |
+| Notes in context (no tool) | Standing facts the user saved for a project (§7) | — | ≤ 20 notes; the note lines ≤ 4 KiB, the oldest left out first with a line saying so; fenced, in every run's prompt | S I C | high (see §7) | **build (S7)** |
 | `check_rule` | "Would this command be allowed, and why?" against the rules engine | `tool`, `command` | verdict and reason | — | low | later: after I2, when `ApprovalBroker` is the one caller of the rules |
 | `read_host_log` | Why a session crashed | — | — | — | — | later: logs are redacted but broad; needs a per-session filter first |
 | `list_project_sources`, settings reads | — | — | — | — | — | rejected: private paths and settings with no use to a project question |
@@ -247,6 +247,13 @@ supervisor has no path that writes a note. `deleteSupervisorNote` removes one.
 
 **How a note is used.** Every run of the project gets the notes in its prompt, inside the
 fence, labelled "notes the user saved". The system prompt says they are context, not orders.
+The note lines take at most 4 KiB: when they do not all fit, the oldest are left out first and
+the block's first line says how many. A run whose notes cannot be read fails with "store
+failure" instead of going ahead without them.
+
+**Errors.** Adding or deleting a note answers with one of: "empty note", "this project already
+has 20 notes", "that note is already saved", "unknown note" (delete), "unknown project",
+"store failure".
 
 **Why this shape.** Memory is the one place where prompt injection can persist: text in a
 repository that talks the model into "remembering" an instruction would otherwise steer every
@@ -256,7 +263,7 @@ trusted more than that.
 
 **Storage without a numbered migration.** `Store/Migrations.swift` belongs to task I1 of the
 structured plan, which appends its own step. `SupervisorNotesStore` therefore creates its
-table with `CREATE TABLE IF NOT EXISTS` when the service starts (ruling R6).
+table with `CREATE TABLE IF NOT EXISTS` before every read and write (ruling R6).
 
 ## 8. Cards
 

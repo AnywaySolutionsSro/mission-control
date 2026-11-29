@@ -19,8 +19,18 @@ extension AppModel {
     func sendProven(
         _ statement: PresenceStatement, reason: String, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
+        prove(statement, reason: reason) { [weak self] proof in
+            self?.onSend(make(proof))
+        }
+    }
+
+    /// Runs `body` with a proof of `statement`: signed when this Mac has a key, nil without
+    /// one. Nothing runs when the person declined.
+    func prove(
+        _ statement: PresenceStatement, reason: String, _ body: @escaping @MainActor (PresenceProof?) -> Void
+    ) {
         guard let signer = presenceSigner, signer.hasKey else {
-            onSend(make(nil))
+            body(nil)
             return
         }
         Task {
@@ -28,7 +38,7 @@ extension AppModel {
                 showToast(.error, Self.presenceRefusedMessage)
                 return
             }
-            onSend(make(proof))
+            body(proof)
         }
     }
 

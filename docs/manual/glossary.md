@@ -22,7 +22,7 @@
 
 **Dangerous request.** A request the rules always send to you, such as a push, a delete, reading a secret, or anything outside the project.
 
-**Decided for you.** The area listing recent decisions, by a rule, by you, or by you from the phone.
+**Decided for you.** The area listing recent decisions made without you: by a rule, or by the host when a request expired.
 
 **Host.** The part of Octopod on the Studio that runs sessions, applies the rules and keeps decisions.
 

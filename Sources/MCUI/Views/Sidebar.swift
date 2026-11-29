@@ -133,7 +133,7 @@ struct Sidebar: View {
         case .home: 0
         case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
-        case .decided: model.decided.count
+        case .decided: model.decidedRows.count
         case .dashboard: 0
         }
     }
