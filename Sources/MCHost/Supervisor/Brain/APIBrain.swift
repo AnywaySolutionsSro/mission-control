@@ -3,50 +3,53 @@ import MCProtocol
 import Synchronization
 
 /// The brain on the Anthropic API key: today's `SupervisorAgent`, unchanged, behind the seam.
-/// Every request still passes `gate` (the run's reservation in the ledger) before it is sent
-/// and is settled after. The key itself is read by the agent from its `APIKeyProvider`, for
-/// each run, and goes nowhere but the request's `x-api-key` header.
+/// Every request still passes the turn's gate (the run's reservation in the ledger) before it
+/// is sent and is settled after. The key itself is read by the agent from its
+/// `APIKeyProvider`, for each run, and goes nowhere but the request's `x-api-key` header.
 ///
-/// It remembers the latest turn of each thread, which is the one `cancel` stops: the service
-/// runs one turn per thread at a time.
+/// One `APIBrain` serves the service for its life. It remembers the turn in flight of each
+/// thread, which is the one `cancel` stops; the service runs one turn per thread at a time.
 struct APIBrain: SupervisorBrain {
     let agent: SupervisorAgent
-    let gate: SupervisorSpendGate
     private let turns = Turns()
 
-    init(agent: SupervisorAgent, gate: SupervisorSpendGate) {
+    init(agent: SupervisorAgent) {
         self.agent = agent
-        self.gate = gate
     }
 
     /// Runs the agent once. Its answer becomes `.proposal` (if it proposed), `.ideas` (an
     /// ideas turn), then `.finished` with what the turn's requests were charged; an error
-    /// becomes one `.failed`. No text deltas or activity: the agent does not stream. A turn
-    /// nobody reads any more is cancelled.
+    /// becomes one `.failed`. No text deltas or activity: the agent does not stream. The last
+    /// event is sent after the agent returned, so after every request was settled. A turn
+    /// nobody reads any more is cancelled; its request is still settled, by the agent.
     func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent> {
         AsyncStream { continuation in
-            let task = Task {
+            let id = UUID()
+            let task = turns.start(id, for: input.thread) {
                 let charged = Mutex(0.0)
-                let metered = SupervisorSpendGate(reserve: gate.reserve) { reserved, cost, usage in
+                let metered = SupervisorSpendGate(reserve: input.gate.reserve) { reserved, cost, usage in
                     charged.withLock { $0 += cost }
-                    await gate.settle(reserved, cost, usage)
+                    await input.gate.settle(reserved, cost, usage)
                 }
                 let result = await agent.run(SupervisorTask(input), gate: metered)
+                turns.finish(id, for: input.thread)
                 for event in Self.events(result, usage: .dollars(charged.withLock { $0 })) {
                     continuation.yield(event)
                 }
                 continuation.finish()
             }
-            turns.set(task, for: input.thread)
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    /// Cancels the thread's turn. A request in flight is cut; the agent settles it as possibly
-    /// billed and the turn ends with `.failed`.
+    /// Cancels the thread's turn in flight. A request in flight is cut; the agent settles it
+    /// as possibly billed and the turn then ends with `.failed`.
     func cancel(thread: ThreadKey) async {
         turns.cancel(thread)
     }
+
+    /// Threads with a turn in flight.
+    var threadsInFlight: Set<ThreadKey> { turns.threads }
 
     /// The events of one agent result, in order.
     static func events(_ result: Result<SupervisorAnswer, SupervisorAgentError>, usage: BrainUsage) -> [BrainEvent] {
@@ -60,17 +63,30 @@ struct APIBrain: SupervisorBrain {
         }
     }
 
-    /// The latest turn of each thread, so it can be cancelled.
+    /// The turn in flight of each thread, so it can be cancelled. A turn is entered before
+    /// its task can end and leaves when its agent returns, unless a newer turn took its place.
     private final class Turns: Sendable {
-        private let tasks = Mutex<[ThreadKey: Task<Void, Never>]>([:])
+        private let tasks = Mutex<[ThreadKey: (id: UUID, task: Task<Void, Never>)]>([:])
 
-        func set(_ task: Task<Void, Never>, for thread: ThreadKey) {
-            tasks.withLock { $0[thread] = task }
+        func start(_ id: UUID, for thread: ThreadKey, _ body: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+            tasks.withLock { tasks in
+                let task = Task { await body() }
+                tasks[thread] = (id, task)
+                return task
+            }
+        }
+
+        func finish(_ id: UUID, for thread: ThreadKey) {
+            tasks.withLock { tasks in
+                if tasks[thread]?.id == id { tasks[thread] = nil }
+            }
         }
 
         func cancel(_ thread: ThreadKey) {
-            tasks.withLock { $0[thread] }?.cancel()
+            tasks.withLock { $0[thread]?.task }?.cancel()
         }
+
+        var threads: Set<ThreadKey> { tasks.withLock { Set($0.keys) } }
     }
 }
 

@@ -42,6 +42,8 @@ import Testing
         .giveGrant(grant),
         .giveGrant(GrantDraft(scope: .messageOwnSessions(maxPerHour: 12), projectPath: "/tmp/demo", durationSeconds: 60)!),
         .giveGrant(GrantDraft(scope: .controlOwnSessions, projectPath: "/tmp/demo", durationSeconds: 28_800)!),
+        .saveNote(projectPath: "/tmp/demo", text: "We chose SQLite.", kind: .decision, reason: "No server to run.", scope: .global),
+        .saveNote(projectPath: "/tmp/demo", text: "Tabs, not spaces.", kind: .preference),
     ]
 
     static func encode<Value: Encodable>(_ value: Value) throws -> Data {
@@ -79,7 +81,7 @@ import Testing
         let names = try Self.samples.map { action in
             try #require(try Self.decode([String: JSONValue].self, Self.encode(action)).keys.first)
         }
-        #expect(Set(names) == ["savePlan", "startBrief", "startBriefs", "retireNote", "giveGrant"])
+        #expect(Set(names) == ["savePlan", "startBrief", "startBriefs", "retireNote", "giveGrant", "saveNote"])
     }
 
     @Test func anOlderClientReadsANewActionAsUnknown() throws {
@@ -106,6 +108,45 @@ import Testing
         #expect(throws: DecodingError.self) { try Self.decode(ThreadAction.self, #"{"startBriefs":{"briefs":[]}}"#) }
     }
 
+    @Test func aNoteWithoutItsNewFieldsIsSentAndReadAsBefore() throws {
+        let plain = ThreadAction.saveNote(projectPath: "/p", text: "Fridays")
+        let fields = try #require(try Self.decode([String: [String: JSONValue]].self, Self.encode(plain))["saveNote"])
+        #expect(Set(fields.keys) == ["projectPath", "text"])
+        #expect(try Self.decode(ThreadAction.self, #"{"saveNote":{"projectPath":"/p","text":"Fridays"}}"#) == plain)
+        guard case .saveNote(_, _, let kind, let reason, let scope) = plain else { return }
+        #expect(kind == nil && reason == nil && scope == nil)
+        // A kind or a scope from a newer host is read as the plainest one; the note still arrives.
+        let newer = #"{"saveNote":{"projectPath":"/p","text":"Fridays","kind":"rumour","scope":"galaxy"}}"#
+        #expect(try Self.decode(ThreadAction.self, newer) == .saveNote(projectPath: "/p", text: "Fridays", kind: .fact, scope: .project))
+        let long = String(repeating: "r", count: BoardLimits.noteBytes + 1)
+        #expect(throws: DecodingError.self) {
+            try Self.decode(ThreadAction.self, #"{"saveNote":{"projectPath":"/p","text":"t","reason":"\#(long)"}}"#)
+        }
+    }
+
+    @Test func aStoredNoteCarriesItsKindReasonAndScopeWhenItHasThem() throws {
+        let old = #"{"id":"00000000-0000-0000-0000-000000000001","projectPath":"/p","text":"Fridays","createdAt":0}"#
+        let read = try Self.decode(SupervisorNote.self, old)
+        #expect(read.kind == nil && read.reason == nil && read.scope == nil && read.text == "Fridays")
+        #expect(read == SupervisorNote(id: Self.id(1), projectPath: "/p", text: "Fridays", createdAt: Date(timeIntervalSinceReferenceDate: 0)))
+        let full = SupervisorNote(
+            id: Self.id(2), projectPath: "/p", text: "SQLite", createdAt: Self.at, kind: .decision, reason: "No server.", scope: .global)
+        #expect(try Self.decode(SupervisorNote.self, Self.encode(full)) == full)
+        #expect(MemoryScope.allCases.map(\.rawValue) == ["project", "global"])
+    }
+
+    @Test func aRetirementStaysInsideANotesBounds() throws {
+        func json(reason: String, replacement: String) -> String {
+            #"{"retireNote":{"noteId":"00000000-0000-0000-0000-000000000009","reason":"\#(reason)","replacement":"\#(replacement)"}}"#
+        }
+        #expect(try Self.decode(ThreadAction.self, json(reason: "", replacement: "new"))
+            == .retireNote(noteId: Self.id(9), reason: "", replacement: "new"))
+        let long = String(repeating: "x", count: 501)
+        #expect(throws: DecodingError.self) { try Self.decode(ThreadAction.self, json(reason: long, replacement: "new")) }
+        #expect(throws: DecodingError.self) { try Self.decode(ThreadAction.self, json(reason: "r", replacement: long)) }
+        #expect(throws: DecodingError.self) { try Self.decode(ThreadAction.self, json(reason: "r", replacement: "")) }
+    }
+
     // MARK: - Briefs
 
     @Test func aBriefNeverDecodesAnUnsafeMode() throws {
@@ -125,6 +166,37 @@ import Testing
             #expect((brief != nil) == (mode == .plan || mode == .rules))
         }
         #expect(SessionBrief.allowedModes == [.plan, .rules])
+    }
+
+    @Test func aBriefStaysInsideItsBounds() throws {
+        func brief(title: String = "t", prompt: String = "p", agent: AgentKind? = nil, model: String? = nil, effort: String? = nil) -> SessionBrief? {
+            SessionBrief(
+                title: title, prompt: prompt, workflow: .free, agent: agent, model: model, effort: effort, mode: .plan,
+                isolation: .worktree, stepId: nil)
+        }
+        #expect(brief(title: String(repeating: "t", count: 80), prompt: String(repeating: "p", count: 8_192)) != nil)
+        #expect(brief(title: String(repeating: "t", count: 81)) == nil)
+        #expect(brief(title: "") == nil)
+        #expect(brief(prompt: String(repeating: "p", count: 8_193)) == nil)
+        #expect(brief(prompt: "") == nil)
+        #expect(brief(title: String(repeating: "é", count: 41)) == nil)
+        #expect(brief(agent: .claude) != nil && brief(agent: .codex) != nil)
+        #expect(brief(agent: .unknown) == nil)
+        #expect(brief(model: String(repeating: "m", count: 128), effort: "high") != nil)
+        #expect(brief(model: String(repeating: "m", count: 129)) == nil)
+        #expect(brief(model: "") == nil)
+        #expect(brief(effort: String(repeating: "e", count: 129)) == nil)
+        #expect(brief(effort: "") == nil)
+        // The same on the wire: a 9 KiB prompt or an agent this version does not know is no brief.
+        let long = String(repeating: "p", count: 9 << 10)
+        #expect(throws: DecodingError.self) {
+            try Self.decode(SessionBrief.self, #"{"title":"t","prompt":"\#(long)","workflow":"plan","mode":"plan","isolation":"worktree"}"#)
+        }
+        #expect(throws: DecodingError.self) {
+            try Self.decode(SessionBrief.self, #"{"title":"t","prompt":"p","workflow":"plan","agent":"gemini","mode":"plan","isolation":"worktree"}"#)
+        }
+        let codex = #"{"title":"t","prompt":"p","workflow":"plan","agent":"codex","mode":"plan","isolation":"worktree"}"#
+        #expect(try Self.decode(SessionBrief.self, codex).agent == .codex)
     }
 
     @Test func aBriefNeverGuessesItsIsolation() throws {
@@ -177,6 +249,100 @@ import Testing
         #expect(DelegationWorkflow.allCases.map(\.rawValue) == ["brainstorm", "plan", "implement", "review", "debug", "research", "free"])
         #expect(MemoryKind.allCases.map(\.rawValue) == ["fact", "preference", "decision"])
         #expect(throws: DecodingError.self) { try Self.decode(DerivedStatus.self, #""approved""#) }
+        #expect(ManualStatus.allCases == GoalStep.ManualStatus.allCases)
+        let board = GoalWithSteps(goal: goal, steps: [step])
+        #expect(try Self.decode(GoalWithSteps.self, Self.encode(board)) == board)
+        #expect(board.id == goal.id)
+    }
+
+    @Test func aGoalCarriesThePlanRevisionADraftIsBasedOn() throws {
+        let goal = Goal(id: Self.id(1), title: "Ship", projectPath: nil, status: .active, follows: false, createdAt: Self.at, revision: 4)
+        #expect(try Self.decode(Goal.self, Self.encode(goal)).revision == 4)
+        #expect(Goal(id: Self.id(1), title: "Ship", projectPath: nil, status: .active, follows: false, createdAt: Self.at).revision == 0)
+        let json = String(decoding: try Self.encode(goal), as: UTF8.self)
+        #expect(json.contains(#""revision":4"#))
+        // A peer that does not send it reads as never saved; a negative one is no goal.
+        #expect(try Self.decode(Goal.self, json.replacingOccurrences(of: #""revision":4"#, with: #""x":4"#)).revision == 0)
+        #expect(throws: DecodingError.self) { try Self.decode(Goal.self, json.replacingOccurrences(of: #""revision":4"#, with: #""revision":-1"#)) }
+        #expect(Self.draft.baseRevision == goal.revision)
+    }
+
+    @Test func whatIsOnlyShownIsReadLeniently() throws {
+        let goal = Goal(id: Self.id(1), title: "Ship", projectPath: "/tmp/demo", status: .active, follows: true, createdAt: Self.at)
+        let goalJSON = String(decoding: try Self.encode(goal), as: UTF8.self)
+        #expect(try Self.decode(Goal.self, goalJSON.replacingOccurrences(of: #""active""#, with: #""archived""#)).status == .paused)
+        let step = GoalStep(
+            id: Self.id(2), goalId: goal.id, order: 0, title: "Build", note: "n", workflow: .implement, dependsOn: [],
+            manual: .done, sessionId: "s1", derived: .running)
+        let stepJSON = String(decoding: try Self.encode(step), as: UTF8.self)
+        #expect(try Self.decode(GoalStep.self, stepJSON.replacingOccurrences(of: #""done""#, with: #""blocked""#)).manual == .todo)
+        #expect(try Self.decode(GoalStep.self, stepJSON.replacingOccurrences(of: #""running""#, with: #""paused""#)).derived == nil)
+        #expect(try Self.decode(MemoryKind.self, #""rumour""#) == .fact)
+        #expect(try Self.decode(SupervisorProposal.State.self, #""archived""#) == .stale)
+        // What shapes a session stays strict.
+        #expect(throws: DecodingError.self) {
+            try Self.decode(GoalStep.self, stepJSON.replacingOccurrences(of: #""implement""#, with: #""improvise""#))
+        }
+    }
+
+    @Test func theBoardTypesStayInsideTheirBounds() throws {
+        func goal(_ title: String, path: String? = nil, revision: Int = 0) -> Goal {
+            Goal(id: Self.id(1), title: title, projectPath: path, status: .active, follows: false, createdAt: Self.at, revision: revision)
+        }
+        func step(_ title: String = "t", note: String? = nil, session: String? = nil, order: Int = 0, dependsOn: [UUID] = [], goal: Int = 1) -> GoalStep {
+            GoalStep(
+                id: Self.id(2), goalId: Self.id(goal), order: order, title: title, note: note, workflow: .free, dependsOn: dependsOn,
+                manual: .todo, sessionId: session, derived: nil)
+        }
+        func refused<Value: Codable>(_ value: Value) -> Bool {
+            (try? Self.decode(Value.self, Self.encode(value))) == nil
+        }
+        let long = String(repeating: "x", count: 121)
+        #expect(goal(String(repeating: "x", count: 120), path: "/p").isWithinLimits && !refused(goal("ok", path: "/p")))
+        for bad in [goal(long), goal(""), goal("ok", path: ""), goal("ok", path: String(repeating: "p", count: 4_097)), goal("ok", revision: -1)] {
+            #expect(!bad.isWithinLimits && refused(bad))
+        }
+        #expect(step(note: String(repeating: "n", count: 500), session: "s1", dependsOn: [Self.id(3)]).isWithinLimits && !refused(step()))
+        for bad in [
+            step(long), step(""), step(note: String(repeating: "n", count: 501)), step(note: ""),
+            step(session: String(repeating: "s", count: 129)), step(session: ""), step(order: -1),
+            step(dependsOn: [Self.id(2)]), step(dependsOn: (100..<141).map(Self.id)),
+        ] {
+            #expect(!bad.isWithinLimits && refused(bad))
+        }
+        let full = GoalWithSteps(goal: goal("ok"), steps: Array(repeating: step(), count: 40))
+        #expect(full.isWithinLimits && !refused(full))
+        for bad in [
+            GoalWithSteps(goal: goal("ok"), steps: Array(repeating: step(), count: 41)),
+            GoalWithSteps(goal: goal("ok"), steps: [step(goal: 9)]),
+        ] {
+            #expect(!bad.isWithinLimits && refused(bad))
+        }
+    }
+
+    @Test func aPlanDraftDependsOnlyOnItsOwnOtherSteps() throws {
+        func draft(_ steps: [DraftStep], title: String = "g", path: String? = nil, base: Int? = nil) -> PlanDraft {
+            PlanDraft(goalId: nil, goalTitle: title, projectPath: path, steps: steps, baseRevision: base)
+        }
+        func step(_ dependsOn: [Int] = [], title: String = "s", note: String? = nil) -> DraftStep {
+            DraftStep(title: title, note: note, workflow: .free, dependsOn: dependsOn)
+        }
+        func refused(_ draft: PlanDraft) -> Bool {
+            (try? Self.decode(PlanDraft.self, Self.encode(draft))) == nil
+        }
+        #expect(draft([step(), step([0]), step([0, 1])], path: "/p", base: 0).isWithinLimits)
+        #expect(draft([step([1]), step()]).isWithinLimits)
+        for bad in [
+            draft([step([0])]), draft([step(), step([2])]), draft([step(), step([-1])]), draft([step(), step([0, 0])]),
+            draft([step([.max])]), draft([step()], title: ""), draft([step()], title: String(repeating: "g", count: 121)),
+            draft([step()], path: ""), draft([step()], base: -1), draft([step(title: "")]),
+            draft([step(title: String(repeating: "s", count: 121))]), draft([step(note: String(repeating: "n", count: 501))]),
+        ] {
+            #expect(!bad.isWithinLimits && refused(bad))
+        }
+        // A plan too long to save is no action at all.
+        let action = String(decoding: try Self.encode(ThreadAction.savePlan(draft([step(), step([2])]))), as: UTF8.self)
+        #expect(throws: DecodingError.self) { try Self.decode(ThreadAction.self, action) }
     }
 
     @Test func theLimitsAreTheSpecs() {
@@ -202,6 +368,38 @@ import Testing
         let byUser = open.with(state: .done, doneBy: .user)
         #expect(try Self.decode(SupervisorProposal.self, Self.encode(byUser)).doneBy == .user)
         #expect(SupervisorProposal.State.allCases.map(\.rawValue) == ["open", "done", "dismissed", "stale"])
+        #expect(open.with(state: .dismissed) == open.with(state: .dismissed, doneBy: nil))
+        #expect(SupervisorProposal(id: Self.id(1), messageId: Self.id(2), action: .startBrief(Self.brief()), state: .open) == open)
+    }
+
+    @Test func whoCarriedAProposalOutHasOneWireForm() throws {
+        typealias Actor = SupervisorProposal.Actor
+        #expect(String(decoding: try Self.encode(Actor.user), as: UTF8.self) == #"{"user":{}}"#)
+        #expect(String(decoding: try Self.encode(Actor.grant(Self.id(5))), as: UTF8.self)
+            == #"{"grant":{"id":"00000000-0000-0000-0000-000000000005"}}"#)
+        for actor in [Actor.user, .grant(Self.id(5))] {
+            #expect(try Self.decode(Actor.self, Self.encode(actor)) == actor)
+        }
+        for hostile in [
+            "{}", #"{"grant":{}}"#, #"{"grant":{"id":"not-a-uuid"}}"#, #"{"grant":{"_0":"00000000-0000-0000-0000-000000000005"}}"#,
+            #"{"model":{}}"#, #"{"user":{},"grant":{"id":"00000000-0000-0000-0000-000000000005"}}"#, #""user""#,
+        ] {
+            #expect(throws: DecodingError.self) { try Self.decode(Actor.self, hostile) }
+        }
+    }
+
+    @Test func aProposalThisVersionCannotReadIsStale() throws {
+        let unknown = SupervisorProposal(id: Self.id(1), messageId: Self.id(2), action: .unknown, state: .open, doneBy: nil)
+        #expect(unknown.state == .stale)
+        #expect(unknown.with(state: .open).state == .stale && unknown.with(state: .done, doneBy: .user).state == .stale)
+        let head = #"{"id":"00000000-0000-0000-0000-000000000001","messageId":"00000000-0000-0000-0000-000000000002","state":"open""#
+        // An action from a newer host, one that asks for more than it may, and none at all.
+        for action in [#","action":{"fromTheFuture":{}}"#, #","action":{"startBrief":{"brief":{"mode":"bypass"}}}"#, ""] {
+            let read = try Self.decode(SupervisorProposal.self, head + action + "}")
+            #expect(read.action == .unknown && read.state == .stale && read.doneBy == nil)
+        }
+        let known = try Self.decode(SupervisorProposal.self, head + #","action":{"saveNote":{"projectPath":"/p","text":"t"}}}"#)
+        #expect(known.state == .open && known.action == .saveNote(projectPath: "/p", text: "t"))
     }
 
     @Test func aStartOriginWithoutAProposalIdStillDecodes() throws {
@@ -242,6 +440,7 @@ import Testing
         #expect(draft(.controlOwnSessions, seconds: 28_801) == nil)
         #expect(draft(.controlOwnSessions, seconds: .max) == nil)
         #expect(draft(.controlOwnSessions, path: "") == nil)
+        #expect(draft(.controlOwnSessions, path: String(repeating: "p", count: 4_097)) == nil)
         #expect(SupervisorGrant.Limits.defaultDurationSeconds == 7_200)
     }
 

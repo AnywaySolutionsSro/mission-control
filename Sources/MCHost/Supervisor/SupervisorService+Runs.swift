@@ -117,8 +117,8 @@ extension SupervisorService {
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin)
-        switch await BrainEvent.answer(of: brain(gate).turn(turn)) {
+        let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
+        switch await BrainEvent.answer(of: brain.turn(turn)) {
         case .failure(let failure):
             return await note(failure)
         case .success(let answer):
@@ -214,6 +214,11 @@ extension SupervisorService {
             summary: { path in await self.recordedSummary(projectPath: path) },
             budget: { await self.budget() },
             suggestions: { await self.suggestions(projectPath: $0) })
+        // Global notes do not exist yet: a nil project has none.
+        task.reads.notes = { path in
+            guard let path else { return [] }
+            return await self.notes(projectPath: path)
+        }
         task.home = NSHomeDirectory()
         return task
     }

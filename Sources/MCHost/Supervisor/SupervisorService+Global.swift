@@ -148,8 +148,8 @@ extension SupervisorService {
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        let brainTurn = BrainTurn(task, thread: turn.kind == .doctor ? .doctor : .global, origin: run.origin)
-        switch await BrainEvent.answer(of: brain(gate).turn(brainTurn)) {
+        let brainTurn = BrainTurn(task, thread: turn.kind == .doctor ? .doctor : .global, origin: run.origin, gate: gate)
+        switch await BrainEvent.answer(of: brain.turn(brainTurn)) {
         case .failure(let failure):
             return await note(failure)
         case .success(let answer):

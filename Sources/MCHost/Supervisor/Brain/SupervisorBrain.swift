@@ -3,18 +3,23 @@ import MCProtocol
 
 /// The seam between the Supervisor and whatever model process answers for it ("the brain").
 /// `SupervisorService` owns threads, storage, proposals and the budget; a brain only turns
-/// one prompt into events. A brain cannot act: the only thing it is handed besides text is a
-/// `ToolContext`, whose tools read or propose and nothing else.
+/// one prompt into events. A brain cannot act: the only things it is handed besides text are
+/// a `ToolContext`, whose tools read or propose and nothing else, and the run's spend gate.
+///
+/// One brain serves a service for its whole life, one turn per thread at a time.
 protocol SupervisorBrain: Sendable {
     /// One turn: the prompt in, a stream of events out. The stream ends after `.finished` or
     /// `.failed`; ending without either is a failure (`BrainEvent.answer`).
+    ///
+    /// A brain that spends money sends its last event only after every request of the turn is
+    /// settled through `input.gate`. So a reader that reads to the end may finish the run.
+    /// A reader that stops early gets no such promise, which is why the service never does:
+    /// it stops a turn only through `cancel(thread:)`.
     func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent>
-    /// Stops the turn in flight for `thread`, if any.
+    /// Stops the turn in flight for `thread`, if any. The turn still ends with its own last
+    /// event (`.failed`, or `.finished` when it had already answered), after settling.
     func cancel(thread: ThreadKey) async
 }
-
-/// The brain the service uses for one run, given that run's spend gate.
-typealias BrainSource = @Sendable (SupervisorSpendGate) -> any SupervisorBrain
 
 /// Which conversation a turn belongs to.
 enum ThreadKey: Hashable, Sendable {
@@ -45,6 +50,9 @@ struct BrainTurn: Sendable {
     let prompt: BrainPrompt
     /// Everything the turn's tool calls may see.
     let tools: ToolContext
+    /// The run's budget: every request that costs money is reserved here before it is sent
+    /// and settled after. It belongs to this turn's run only.
+    let gate: SupervisorSpendGate
 }
 
 /// What a tool call is doing, for an activity line. Never the tool's output.
@@ -111,10 +119,10 @@ extension BrainEvent {
 
 extension BrainTurn {
     /// The turn that asks what `task` asks, with the tools `task` gives.
-    init(_ task: SupervisorTask, thread: ThreadKey, origin: SupervisorRunOrigin) {
+    init(_ task: SupervisorTask, thread: ThreadKey, origin: SupervisorRunOrigin, gate: SupervisorSpendGate) {
         self.init(
             thread: thread, kind: task.kind, origin: origin,
-            prompt: BrainPrompt(system: task.system, user: task.user, fence: task.fence), tools: task.toolContext)
+            prompt: BrainPrompt(system: task.system, user: task.user, fence: task.fence), tools: task.toolContext, gate: gate)
     }
 }
 

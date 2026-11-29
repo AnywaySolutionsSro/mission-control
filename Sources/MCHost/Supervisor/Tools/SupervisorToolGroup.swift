@@ -51,6 +51,7 @@ extension SupervisorTools {
         case .ideas: 8 << 10
         case .chat: 20 << 10
         case .doctor: 12 << 10
+        case .briefing: 8 << 10
         }
     }
 

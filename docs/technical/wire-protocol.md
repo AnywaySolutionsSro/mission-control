@@ -267,7 +267,7 @@ Three kinds of delivery exist:
 - `Verdict`: `allow`, `deny`.
 - `ProjectInfo`: `name`, `path`, `logoHash`, `hasGit`.
 
-Other payload types sit in the file named after their area: `Artifacts.swift`, `Attachments.swift`, `Git.swift`, `Review.swift`, `Health.swift`, `Housekeeping.swift`, `Lifecycle.swift`, `Ports.swift`, `SignIn.swift`, `Supervisor.swift`, `SupervisorActions.swift`, `SupervisorAssistant.swift`, `SupervisorContext.swift`, `Timeline.swift`, `Questions.swift`, `ProjectSources.swift`, `ProjectLogos.swift`, `Presence.swift`, `ClientDevice.swift`.
+Other payload types sit in the file named after their area: `Artifacts.swift`, `Attachments.swift`, `Git.swift`, `Review.swift`, `Health.swift`, `Housekeeping.swift`, `Lifecycle.swift`, `Ports.swift`, `SignIn.swift`, `Supervisor.swift`, `SupervisorActions.swift`, `SupervisorAssistant.swift`, `SupervisorBoard.swift`, `SupervisorGrants.swift`, `SupervisorContext.swift`, `Timeline.swift`, `Questions.swift`, `ProjectSources.swift`, `ProjectLogos.swift`, `Presence.swift`, `ClientDevice.swift`.
 
 ## Supervisor actions and notes
 
@@ -280,7 +280,7 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `replyToSession` | `sessionId`, `text` | v1 |
 | `cleanUp` | `items` | v1 |
 | `gitAction` | `target` (`GitTarget`), `action` (`GitAction`) | supervisor tools v2 |
-| `saveNote` | `projectPath`, `text` | supervisor tools v2 |
+| `saveNote` | `projectPath`, `text`, `kind?` (`MemoryKind`), `reason?`, `scope?` (`MemoryScope`); the last three are left out when nil | supervisor tools v2; the optional fields with the supervisor assistant |
 | `sessionControl` | `sessionId`, `control` (`SessionControl`), `reason` | supervisor tools v2 |
 | `reviewDecision` | `decisionId`, `suggestion?` (`Verdict`, left out when none), `reason` | supervisor tools v2 |
 | `savePlan` | `draft` (`PlanDraft`) | supervisor assistant |
@@ -289,7 +289,7 @@ Other payload types sit in the file named after their area: `Artifacts.swift`, `
 | `retireNote` | `noteId`, `reason`, `replacement?` | supervisor assistant |
 | `giveGrant` | `grant` (`GrantDraft`) | supervisor assistant |
 
-The host does not send the last five yet. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift` and described in [supervisor.md](supervisor.md#the-assistants-contracts).
+The host does not send the last five yet, nor a note's optional fields. Their payload types are in `Sources/MCProtocol/SupervisorAssistant.swift`, `SupervisorBoard.swift` and `SupervisorGrants.swift`, and described in [supervisor.md](supervisor.md#the-assistants-contracts).
 
 `SessionControl` (`Sources/MCProtocol/SupervisorActions.swift`) is `interrupt`, `compact(instructions?)`, `setModel(model?, effort?)`, `stopTask(id)` or `resume`, encoded the same way (`{"interrupt":{}}`, `{"stopTask":{"id":"…"}}`).
 
@@ -297,11 +297,13 @@ An older or newer peer:
 
 - an action case this version does not know decodes as `.unknown`, and `ThreadMessage` reads it as no action;
 - a known case with a control, git action or verdict this version does not know, or with a missing field, fails to decode, and the message also reads as having no action. The message itself always arrives.
-- an assistant case fails to decode the same way when it asks for more than it may: a brief whose `mode` is not `plan` or `rules`, a brief with an unknown `isolation`, a batch that is empty or holds more than 4 briefs, a plan of more than 40 steps, or a grant outside `SupervisorGrant.Limits`.
+- an assistant case fails to decode the same way when it asks for more than it may: a brief whose `mode` is not `plan` or `rules`, a brief with an unknown `isolation` or agent, a text that is empty or over its bound (`BoardLimits`), a batch that is empty or holds more than 4 briefs, a plan of more than 40 steps or with a step that depends on itself or on a position outside the plan, a retirement whose reason or replacement is over a note's 500 bytes, or a grant outside `SupervisorGrant.Limits`. A `saveNote` with a reason over 500 bytes fails too; an unknown `kind` or `scope` reads as `fact` or `project`.
+
+`SupervisorProposal.doneBy` (`SupervisorProposal.Actor`) is `{"user":{}}` or `{"grant":{"id":"<uuid>"}}`. Any other shape, a second key or a missing `id` fails to decode. No message carries a `SupervisorProposal` yet.
 
 `StartOrigin` (`Sources/MCProtocol/ProposalStarts.swift`) has an optional `proposalId` beside `messageId` and `ideaId`. It is left out when nil, an older client does not send it, and the host does not read it yet.
 
-`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
+`ProjectSupervisorState.notes` lists the project's saved notes (`SupervisorNote`: `id`, `projectPath`, `text`, `createdAt`, and optional `kind`, `reason` and `scope`, which no host sends yet), oldest first. A state from an older host has no `notes` field; it, and a `notes` that is not a list, decode as no notes. One malformed note is left out and the others are kept. `SupervisorNoteLimits` bounds them: 20 notes per project, 500 bytes each.
 
 `ProjectSupervisorState.suggestions` lists the project's suggestions feed (`Suggestion`, see [supervisor.md](supervisor.md#the-feed)) in feed order, at most 50 (`ProjectSupervisorState.maxSuggestions`). A state from an older host has no `suggestions` field; it, and a `suggestions` that is not a list, decode as none. One malformed item is left out and the others are kept.
 

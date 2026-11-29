@@ -159,8 +159,9 @@ public enum ThreadAction: Codable, Sendable, Hashable {
     /// A git action (push, draft pull request, worktree removal) on `target`. The click opens
     /// the Git panel's own preview; nothing runs until the user confirms that.
     case gitAction(target: GitTarget, action: GitAction)
-    /// A note for `projectPath`, saved only if the user saves it.
-    case saveNote(projectPath: String, text: String)
+    /// A note for `projectPath`, saved only if the user saves it. `kind`, `reason` (why a
+    /// decision was taken) and `scope` are absent from an older host and left out when nil.
+    case saveNote(projectPath: String, text: String, kind: MemoryKind? = nil, reason: String? = nil, scope: MemoryScope? = nil)
     /// A control of one session (interrupt, compact, model, stop a task, resume), sent only
     /// when the user clicks. `reason` is the supervisor's own words, shown as its opinion.
     case sessionControl(sessionId: String, control: SessionControl, reason: String)
@@ -187,7 +188,7 @@ public enum ThreadAction: Codable, Sendable, Hashable {
 
     fileprivate enum Fields: String, CodingKey {
         case ideaId, prompt, projectPath, candidates, sessionId, text, items, target, action, control, reason, decisionId
-        case suggestion, draft, brief, briefs, noteId, replacement, grant
+        case suggestion, draft, brief, briefs, noteId, replacement, grant, kind, scope
     }
 
     public init(from decoder: any Decoder) throws {
@@ -217,9 +218,7 @@ public enum ThreadAction: Codable, Sendable, Hashable {
                 target: try fields.decode(GitTarget.self, forKey: .target),
                 action: try fields.decode(GitAction.self, forKey: .action))
         case .saveNote:
-            self = .saveNote(
-                projectPath: try fields.decode(String.self, forKey: .projectPath),
-                text: try fields.decode(String.self, forKey: .text))
+            self = try Self.saveNote(fields)
         case .sessionControl:
             self = .sessionControl(
                 sessionId: try fields.decode(String.self, forKey: .sessionId),
@@ -265,10 +264,13 @@ public enum ThreadAction: Codable, Sendable, Hashable {
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .gitAction)
             try fields.encode(target, forKey: .target)
             try fields.encode(action, forKey: .action)
-        case .saveNote(let projectPath, let text):
+        case .saveNote(let projectPath, let text, let kind, let reason, let scope):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .saveNote)
             try fields.encode(projectPath, forKey: .projectPath)
             try fields.encode(text, forKey: .text)
+            try fields.encodeIfPresent(kind, forKey: .kind)
+            try fields.encodeIfPresent(reason, forKey: .reason)
+            try fields.encodeIfPresent(scope, forKey: .scope)
         case .sessionControl(let sessionId, let control, let reason):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .sessionControl)
             try fields.encode(sessionId, forKey: .sessionId)
@@ -310,10 +312,29 @@ extension ThreadAction {
         return .startBriefs(briefs)
     }
 
+    /// A reason of at most `BoardLimits.noteBytes` bytes and a replacement of 1 to
+    /// `SupervisorNoteLimits.maxBytes`; anything longer does not decode.
     fileprivate static func retireNote(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
-        .retireNote(
-            noteId: try fields.decode(UUID.self, forKey: .noteId), reason: try fields.decode(String.self, forKey: .reason),
-            replacement: try fields.decodeIfPresent(String.self, forKey: .replacement))
+        let reason = try fields.decode(String.self, forKey: .reason)
+        let replacement = try fields.decodeIfPresent(String.self, forKey: .replacement)
+        guard reason.utf8.count <= BoardLimits.noteBytes,
+              AssistantLimits.isOptionalText(replacement, maxBytes: SupervisorNoteLimits.maxBytes) else {
+            throw DecodingError.dataCorruptedError(forKey: .reason, in: fields, debugDescription: "a retirement outside its limits")
+        }
+        return .retireNote(noteId: try fields.decode(UUID.self, forKey: .noteId), reason: reason, replacement: replacement)
+    }
+
+    /// A note with its optional kind, reason and scope. A reason over `BoardLimits.noteBytes`
+    /// bytes does not decode.
+    fileprivate static func saveNote(_ fields: KeyedDecodingContainer<Fields>) throws -> ThreadAction {
+        let reason = try fields.decodeIfPresent(String.self, forKey: .reason)
+        guard (reason?.utf8.count ?? 0) <= BoardLimits.noteBytes else {
+            throw DecodingError.dataCorruptedError(forKey: .reason, in: fields, debugDescription: "a reason over its limit")
+        }
+        return .saveNote(
+            projectPath: try fields.decode(String.self, forKey: .projectPath), text: try fields.decode(String.self, forKey: .text),
+            kind: try fields.decodeIfPresent(MemoryKind.self, forKey: .kind), reason: reason,
+            scope: try fields.decodeIfPresent(MemoryScope.self, forKey: .scope))
     }
 
     /// Writes `{"<kind>":{"<field>":value}}`.

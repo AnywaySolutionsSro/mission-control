@@ -62,7 +62,9 @@ All three are pinned to an exact version.
 | `StudioHealth`, `SessionLoad`, `CodexLimits`, `SubscriptionUsage` | `Health.swift`, `SubscriptionUsage.swift` |
 | `HousekeepingReport`, `HousekeepingItem`, `HousekeepingResult` | `Housekeeping.swift` |
 | `SupervisorIdea`, `ThreadMessage`, `ThreadAction`, `SupervisorBudget`, `SupervisorContext`, `StartOrigin` | `Supervisor.swift`, `SupervisorContext.swift`, `ProposalStarts.swift` |
-| `Goal`, `GoalStep`, `PlanDraft`, `SessionBrief`, `DelegationWorkflow`, `MemoryKind`, `SupervisorGrant`, `GrantDraft`, `BrainChoice`, `SupervisorProposal`, `BoardLimits` | `SupervisorAssistant.swift` |
+| `SessionBrief`, `DelegationWorkflow`, `ManualStatus`, `DerivedStatus`, `MemoryKind`, `MemoryScope`, `BrainChoice`, `SupervisorProposal`, `BoardLimits` | `SupervisorAssistant.swift` |
+| `Goal`, `GoalStep`, `GoalWithSteps`, `PlanDraft`, `DraftStep` | `SupervisorBoard.swift` |
+| `SupervisorGrant`, `GrantDraft` | `SupervisorGrants.swift` |
 | `AgentStatus`, `ConversationSummary`, `SessionLifecycleState` | `Lifecycle.swift` |
 | `AttentionKind`, `AttentionCoalescer` | `Attention.swift` |
 | `ProjectSource`, `ProjectSourceStatus`, `ProjectLogo` | `ProjectSources.swift`, `ProjectLogos.swift` |

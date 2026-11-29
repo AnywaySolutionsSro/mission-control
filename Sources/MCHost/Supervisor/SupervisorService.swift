@@ -26,9 +26,10 @@ public actor SupervisorService {
 
     let ledger: SupervisorStore
     let sessions: Store
-    /// The brain that answers a run, given the run's spend gate (`Brain/SupervisorBrain.swift`).
-    /// Today always an `APIBrain` over the Anthropic client; the service reads only its events.
-    let brain: BrainSource
+    /// The brain that answers every run (`Brain/SupervisorBrain.swift`): one for the service's
+    /// life, so `stopTurn` reaches a turn in flight. Today an `APIBrain` over the Anthropic
+    /// client; the service reads only its events.
+    let brain: any SupervisorBrain
     let keys: any APIKeyProvider
     let gatherer: ProjectContextGatherer
     let projects: @Sendable () async -> [ProjectInfo]?
@@ -80,12 +81,12 @@ public actor SupervisorService {
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
-        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil, brain: BrainSource? = nil
+        log: @escaping @Sendable (String) -> Void, initiative setup: InitiativeSetup? = nil,
+        brain: (any SupervisorBrain)? = nil
     ) {
         ledger = SupervisorStore(store: store)
         sessions = store
-        let agent = SupervisorAgent(client: AnthropicClient(http: http), keys: keys)
-        self.brain = brain ?? { gate in APIBrain(agent: agent, gate: gate) }
+        self.brain = brain ?? APIBrain(agent: SupervisorAgent(client: AnthropicClient(http: http), keys: keys))
         self.keys = keys
         gatherer = ProjectContextGatherer(runner: runner)
         self.projects = projects
@@ -204,14 +205,15 @@ public actor SupervisorService {
         case .chooseProjectLogo(_, let candidates): candidates.reduce(0) { $0 + $1.relativePath.utf8.count + $1.thumbnail.count * 4 / 3 }
         case .replyToSession(_, let text): text.utf8.count
         case .cleanUp(let items): items.reduce(0) { $0 + $1.path.utf8.count * 2 + $1.note.utf8.count + 96 }
-        case .saveNote(let projectPath, let text): projectPath.utf8.count + text.utf8.count
+        case .saveNote(let projectPath, let text, _, let reason, _):
+            projectPath.utf8.count + text.utf8.count + (reason?.utf8.count ?? 0)
         case .sessionControl(let sessionId, let control, let reason): sessionId.utf8.count + reason.utf8.count + bytes(of: control)
         case .reviewDecision(_, _, let reason): reason.utf8.count + 64
         case .gitAction(.session(let id), _): id.utf8.count + 64
         case .gitAction(.project(let path), _): path.utf8.count + 64
         case .savePlan(let draft):
             draft.steps.reduce(draft.goalTitle.utf8.count + (draft.projectPath?.utf8.count ?? 0)) {
-                $0 + $1.title.utf8.count + ($1.note?.utf8.count ?? 0) + stepOverheadBytes
+                $0 + $1.title.utf8.count + ($1.note?.utf8.count ?? 0) + $1.dependsOn.count * dependencyBytes + stepOverheadBytes
             }
         case .startBrief(let brief): bytes(of: brief)
         case .startBriefs(let briefs): briefs.reduce(0) { $0 + bytes(of: $1) }
@@ -221,8 +223,10 @@ public actor SupervisorService {
         }
     }
 
-    /// Room for a draft step's ids, workflow, dependencies and keys.
-    static let stepOverheadBytes = 96
+    /// Room for a draft step's id (a UUID in quotes), its workflow and its five keys.
+    static let stepOverheadBytes = 128
+    /// Room for one dependency of a draft step: a position of at most two digits and a comma.
+    static let dependencyBytes = 3
     /// Room for a brief's (or a grant's) ids, names and keys.
     static let briefOverheadBytes = 192
 
@@ -366,6 +370,18 @@ public actor SupervisorService {
 
     static func fingerprint(_ key: String) -> String {
         SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - Stopping a turn
+
+    /// Stops the turn in flight for `thread`, if any. This is the only way the service stops
+    /// a turn: it asks the brain, which ends the turn with `.failed` once its request is
+    /// settled, and the run then finishes as any failed run does. The service never cancels
+    /// the task that reads a turn's events: a stream cut on the reading side ends as "stopped
+    /// before it answered" at once, and the run would be finished before its last request
+    /// was settled in the ledger.
+    func stopTurn(thread: ThreadKey) async {
+        await brain.cancel(thread: thread)
     }
 
     // MARK: - Test hooks
