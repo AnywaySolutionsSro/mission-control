@@ -229,12 +229,15 @@ extension CodexMethod {
         ])
     }
 
-    private static func review(_ target: ReviewTarget) -> JSONValue {
+    /// Nil for a target this version cannot read: the request then has no target and Codex
+    /// refuses it, rather than reviewing something the user did not pick.
+    private static func review(_ target: ReviewTarget) -> JSONValue? {
         switch target {
         case .uncommitted: obj(["type": .string("uncommittedChanges")])
         case .baseBranch(let branch): obj(["type": .string("baseBranch"), "branch": .string(branch)])
         case .commit(let sha): obj(["type": .string("commit"), "sha": .string(sha)])
         case .custom(let text): obj(["type": .string("custom"), "instructions": .string(text)])
+        case .unknown: nil
         }
     }
 }

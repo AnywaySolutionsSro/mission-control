@@ -138,6 +138,10 @@ struct CodexMethodTests {
         }
     }
 
+    @Test func anUnreadableReviewTargetIsNeverGuessed() {
+        #expect(CodexMethod.reviewStart(threadId: "t", .unknown).params() == ["threadId": "t", "delivery": "inline"])
+    }
+
     @Test func theSmallMethodsCarryTheirArguments() {
         let cases: [(CodexMethod, JSONValue)] = [
             (.threadRevert(id: "t", beforeTurnId: "u"), ["threadId": "t", "beforeTurnId": "u"]),
