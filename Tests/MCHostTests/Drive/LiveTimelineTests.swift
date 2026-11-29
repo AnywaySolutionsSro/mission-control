@@ -207,25 +207,17 @@ struct LiveTimelineTests {
     // MARK: Fix round 1
 
     @Test func manySmallDeltasCostLinearTime() {
-        /// One run of `count` one-byte deltas into one stream.
-        func once(_ count: Int) -> Duration {
-            var live = LiveTimeline()
-            return ContinuousClock().measure {
-                for index in 0..<count {
-                    _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
-                }
-            }
+        // 128 Ki one-byte deltas into one stream. Text grown in place is moved only when its
+        // storage fills, each time to a larger one: about as many bytes as it holds in all.
+        // A copy of the text on every delta would move some 8 billion.
+        let count = 128 << 10
+        var live = LiveTimeline()
+        for index in 0..<count {
+            _ = live.apply(.textDelta(itemId: "m1", text: "a"), at: index == 0 ? t0 : t0 + 0.01)
         }
-        // 32 Ki against 128 Ki deltas, interleaved and the fastest of five each: linear work
-        // takes about 4 times as long, copying the text on every delta about 16 times. The bound
-        // of 8 leaves room for a busy machine.
-        let count = 32 << 10
-        var single = Duration.seconds(3_600), quadruple = Duration.seconds(3_600)
-        for _ in 0..<5 {
-            single = min(single, once(count))
-            quadruple = min(quadruple, once(4 * count))
-        }
-        #expect(quadruple < single * 8, "\(count) deltas took \(single), \(4 * count) took \(quadruple)")
+        #expect(live.rawBytes == count)
+        #expect(live.rawBytesCopied > 0)  // (The storage did fill: moves are seen.)
+        #expect(live.rawBytesCopied <= 4 * count, "\(count) deltas moved \(live.rawBytesCopied) bytes")
     }
 
     @Test func aCutBeforeAWideGraphemeClusterIsStillACut() throws {
