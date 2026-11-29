@@ -14,7 +14,7 @@ private let shURL = URL(fileURLWithPath: "/bin/sh")
 private let hour = "3600"
 private let stoppedEarly: Duration = .seconds(600)
 
-@Test(.timeLimit(.minutes(15))) func runKillsChildAtDeadline() async {
+@Test(.realProcesses, .timeLimit(.minutes(15))) func runKillsChildAtDeadline() async {
     let runner = SystemProcessRunner(timeout: .milliseconds(300))
     let start = ContinuousClock.now
     await #expect(throws: ProcessRunnerError.timedOut) {
@@ -26,7 +26,7 @@ private let stoppedEarly: Duration = .seconds(600)
     #expect(elapsed < stoppedEarly)
 }
 
-@Test(.timeLimit(.minutes(15))) func runEscalatesToKillWhenChildIgnoresTerm() async {
+@Test(.realProcesses, .timeLimit(.minutes(15))) func runEscalatesToKillWhenChildIgnoresTerm() async {
     // A deadline long enough that /bin/sh has run `trap '' TERM` before SIGTERM arrives,
     // even on a busy machine; otherwise TERM could end the child before the trap is set.
     let runner = SystemProcessRunner(timeout: .seconds(2), killGrace: .seconds(1))
@@ -40,7 +40,7 @@ private let stoppedEarly: Duration = .seconds(600)
     #expect(ContinuousClock.now - start >= .seconds(3))
 }
 
-@Test(.timeLimit(.minutes(15))) func runTerminatesChildOnCancellation() async throws {
+@Test(.realProcesses, .timeLimit(.minutes(15))) func runTerminatesChildOnCancellation() async throws {
     let runner = SystemProcessRunner(timeout: .seconds(3_600))
     let start = ContinuousClock.now
     let task = Task { try await runner.run(sleepURL, [hour], stdin: nil) }
@@ -50,7 +50,7 @@ private let stoppedEarly: Duration = .seconds(600)
     #expect(ContinuousClock.now - start < stoppedEarly)
 }
 
-@Test(.timeLimit(.minutes(15))) func runStopsPromptlyIfAlreadyCancelled() async {
+@Test(.realProcesses, .timeLimit(.minutes(15))) func runStopsPromptlyIfAlreadyCancelled() async {
     let runner = SystemProcessRunner(timeout: .seconds(3_600))
     let start = ContinuousClock.now
     let task = Task {
@@ -61,7 +61,7 @@ private let stoppedEarly: Duration = .seconds(600)
     #expect(ContinuousClock.now - start < stoppedEarly)
 }
 
-@Test(arguments: ["yes", "yes >&2"])
+@Test(.realProcesses, arguments: ["yes", "yes >&2"])
 func runCapsOutput(script: String) async {
     let runner = SystemProcessRunner(timeout: .seconds(20), outputLimit: 1000)
     await #expect(throws: ProcessRunnerError.outputTooLarge) {
@@ -69,7 +69,7 @@ func runCapsOutput(script: String) async {
     }
 }
 
-@Test func runAllowsOutputAtTheLimit() async throws {
+@Test(.realProcesses) func runAllowsOutputAtTheLimit() async throws {
     let runner = SystemProcessRunner(outputLimit: 4)
     let result = try await runner.run(URL(fileURLWithPath: "/bin/echo"), ["abc"], stdin: nil)
     #expect(result.stdout == Data("abc\n".utf8))

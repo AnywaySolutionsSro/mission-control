@@ -102,7 +102,7 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 | `Engine/` | `HostEngine`, `ControlServer`, `HookIntake`, `ClientOutbox`, `DecisionWaiters`, `HostPaths`, `HostConfig`, `HostLock`, `PresenceGate`, `RelayPeerCheck`, `NewDeviceLimiter`, `Headline`, `HealthWatch`, `DataFolderMigration` |
 | `Store/` | `Store`, `SQLiteDatabase`, `Migrations` |
 | `Sessions/` | `TmuxController`, `TmuxLockdown`, `KeystrokeQueue`, `DialogWatcher`, `DialogTable`, `ClaudeCommand`, `CodexCommand`, `WorkerSettings`, `ProjectScanner`, `ProjectSourceGuard`, `SessionNaming` |
-| `Timeline/` | `TimelineService`, `TranscriptTailer`, `TimelineStore`, `BackgroundTaskWatch`, `ClaudeTranscriptPath`, `CodexRolloutPath` |
+| `Timeline/` | `TimelineService`, `TranscriptTailer`, `TimelineStore`, `ClaudeTranscriptPath`, `CodexRolloutPath` |
 | `Agents/` | `TimelineParser`, `ClaudeTranscriptParser`, `CodexRolloutParser` and their helpers |
 | `Lifecycle/` | `AgentLifecycle`, `AgentInventory`, `ModelCatalog`, `LaunchFlags`, `LoginCoordinator`, `ConversationIndex` |
 | `Resilience/` | `RunMarker`, `LaunchRecord`, `ResumeCommand`, `KeepAwake`, `RelaunchAgent`, `ReadinessProbe`, `ResilienceConfig` |

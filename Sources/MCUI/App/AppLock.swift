@@ -261,11 +261,9 @@ public enum ActivityMonitor {
 
     public typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
 
-    /// Calls `note` for each such event, which is passed on untouched.
-    public static func install(
-        _ note: @escaping @MainActor () -> Void,
-        add: AddMonitor = { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) }
-    ) {
+    /// Calls `note` for each such event, which is passed on untouched. `add` installs the
+    /// monitor: the app passes AppKit's local event monitor.
+    public static func install(_ note: @escaping @MainActor () -> Void, add: AddMonitor) {
         _ = add(events) { event in
             MainActor.assumeIsolated { note() }
             return event

@@ -244,9 +244,9 @@ struct AuthorizedKeysInstallerTests {
         #expect(AuthorizedKeysInstaller.key(ofLine: "") == nil)
     }
 
-    @Test func theStandardInstallerIsTheUsersOwnFolder() {
-        // Only the path is read here: nothing is written outside temporary folders.
-        #expect(AuthorizedKeysInstaller.standard().file.path == NSHomeDirectory() + "/.ssh/authorized_keys")
-        #expect(AuthorizedKeysInstaller.standard().backupPath().contains("authorized_keys.mc-backup-"))
+    @Test func theStandardInstallerIsTheSSHFolderOfTheGivenHome() {
+        let standard = AuthorizedKeysInstaller.standard(home: URL(fileURLWithPath: "/Users/tester"))
+        #expect(standard.file.path == "/Users/tester/.ssh/authorized_keys")
+        #expect(standard.backupPath().contains("authorized_keys.mc-backup-"))
     }
 }

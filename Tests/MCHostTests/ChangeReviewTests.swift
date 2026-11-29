@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// `ChangeReview` against real temporary repositories (and a fake git for failures).
-@Suite struct ChangeReviewTests {
+@Suite(.realProcesses) struct ChangeReviewTests {
     let review = ChangeReview()
     let reader = ReviewFileReader(home: "/nonexistent-home")
 

@@ -5,7 +5,7 @@ import Testing
 @testable import MCHost
 
 /// The engine serving the review: change lists, file diffs, file chunks, start commits.
-@Suite struct HostEngineReviewTests {
+@Suite(.realProcesses) struct HostEngineReviewTests {
     /// The harness's `demo` project as a real repository with one commit.
     static func repository(_ h: EngineHarness) throws -> GitRepo {
         try FileManager.default.removeItem(atPath: h.projectPath + "/.git")
@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func listsDiffsAndReadsASessionsChanges() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try Self.repository(h)
             try h.addSession()
             try repo.write("a.txt", "one\nTWO\n")
@@ -38,7 +38,7 @@ import Testing
     }
 
     @Test func theReviewPanelShowsAFilesOwnPatchAndSaysWhatItLeftOut() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try Self.repository(h)
             try repo.write("conf", "one\ntwo\n")
             try repo.commitAll()
@@ -63,7 +63,7 @@ import Testing
     }
 
     @Test func errorsComeBackInTheAnswer() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try h.addSession()
             let replies = await h.engine.handle(.listChanges(sessionId: "s-1", base: .sessionStart))
             #expect(replies == [.changes(ChangeList(
@@ -74,7 +74,7 @@ import Testing
     }
 
     @Test func emptyRepositoriesSayEmpty() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             try FileManager.default.removeItem(atPath: h.projectPath + "/.git")
             let repo = try GitRepo(at: URL(fileURLWithPath: h.projectPath))
             try repo.write("a.txt", "x\n")
@@ -86,7 +86,7 @@ import Testing
     }
 
     @Test func oversizedDiffAnswersAreCut() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try Self.repository(h)
             try h.addSession()
             // Control characters become 8-character tokens: the answer outgrows its budget.
@@ -98,7 +98,7 @@ import Testing
     }
 
     @Test func unknownSessionsAndStoreFailures() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             #expect(await h.engine.handle(.listChanges(sessionId: "nope", base: .head)) == [.error("unknown session")])
             #expect(await h.engine.handle(.readFile(sessionId: "nope", path: "a", startLine: 1)) == [.error("unknown session")])
             try h.store.rawDatabase.execute("DROP TABLE sessions")
@@ -108,7 +108,7 @@ import Testing
     }
 
     @Test func startingASessionRecordsItsStartCommitAndRetiringForgetsIt() async throws {
-        try await withHarness { h in
+        try await withHarness(realGit: true) { h in
             let repo = try Self.repository(h)
             let recorder = await h.subscribe()
             _ = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil))
@@ -131,7 +131,7 @@ import Testing
 
     @Test func aStartCommitThatCannotBeStoredIsLogged() async throws {
         let logged = Mutex<[String]>([])
-        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } })
+        let h = try EngineHarness(log: { line in logged.withLock { $0.append(line) } }, git: { EngineHarness.realGit($0) }, review: ChangeReview())
         defer { h.cleanup() }
         _ = try Self.repository(h)
         try Data("in the way".utf8).write(to: h.paths.root.appendingPathComponent("review"))

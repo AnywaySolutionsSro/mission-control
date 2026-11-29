@@ -55,7 +55,7 @@ public struct TmuxController: Sendable {
     public init(
         runner: ProcessRunning,
         tmux: URL,
-        server: String = "mission-control",
+        server: String,
         enterDelay: Duration = TmuxController.defaultEnterDelay,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         bufferName: @escaping @Sendable () -> String = { "mc-" + UUID().uuidString.lowercased() },

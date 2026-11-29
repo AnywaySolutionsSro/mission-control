@@ -120,7 +120,8 @@ extension HostEngine {
             return
         }
         let now = clock()
-        for session in sessions {
+        // A driven session has no screen to look at.
+        for session in sessions where session.drive == nil {
             guard session.agent != .codex else {
                 await lookForCodexDialog(in: session)
                 continue
@@ -181,10 +182,13 @@ extension HostEngine {
     /// its first hook and while a trust question waits (the terminal can always answer it,
     /// and a client that predates the card still learns where to look).
     func flagged(_ session: SessionInfo) -> SessionInfo {
+        let shown = session.with(backgroundTasks: backgroundTasks[session.id])
+            .with(restriction: drive.restrictions[session.id])
+        // A driven session has no screen: it never needs its terminal and shows no trust question.
+        guard session.drive == nil else { return shown }
         let trust = dialogState.trust[session.id]
         let needsUser = needsTerminal.contains(session.id) || awaitsCodexHook(session) || trust != nil
-        return session.with(needsTerminal: needsUser ? true : nil).with(trustPrompt: trust)
-            .with(backgroundTasks: backgroundTasks[session.id])
+        return shown.with(needsTerminal: needsUser ? true : nil).with(trustPrompt: trust)
     }
 
     func isKnown(_ sessionId: String) -> Bool {

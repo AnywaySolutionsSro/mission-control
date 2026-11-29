@@ -4,7 +4,7 @@ import Testing
 @testable import MCHost
 
 /// The git tools as the registry offers and runs them.
-@Suite struct GitReadToolTests {
+@Suite(.realProcesses) struct GitReadToolTests {
     static let names = ["git_log", "git_show", "git_diff", "git_branches", "git_worktrees"]
     static let registry = SupervisorTools.registry
 

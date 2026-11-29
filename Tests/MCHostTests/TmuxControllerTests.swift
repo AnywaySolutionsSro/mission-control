@@ -243,3 +243,11 @@ func captureClampsLineCount(lines: Int, expected: String) async throws {
         try await makeController(runner).capture(name: "s1", lines: 5)
     }
 }
+
+/// tmux gives a new pane the PATH of the process that asked for it, whatever `-e PATH=`
+/// says, so a session's PATH is set again in front of its command.
+@Test func aSessionsPathIsSetInFrontOfItsCommand() async {
+    let controller = makeController(FakeProcessRunner())
+    #expect(await controller.scrubPrefix(env: ["PATH": "/login/bin:/usr/bin"]) == ["/usr/bin/env", "PATH=/login/bin:/usr/bin"])
+    #expect(await controller.scrubPrefix(env: [:]).isEmpty)
+}

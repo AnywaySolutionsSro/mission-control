@@ -134,9 +134,12 @@ enum Migrations {
         Store.titlesMigration,
         // 17: the supervisor's suggestions feed and its mutes (`SuggestionStore`).
         SuggestionStore.schema,
-        // The HEAD each project's last successful ideas run saw (`SupervisorStore`). It goes
-        // after the structured-sessions migration (`Store.driveMigration`, 18) once both are
-        // merged, as 19; until then it is 18. `IF NOT EXISTS` keeps it safe in either order.
+        // 18: structured sessions (spec R12). The session tables are reset: `sessions` is made
+        // again with what a driven session needs, `session_launch` goes (its columns moved
+        // into `sessions`), pending decisions expire, and decisions keep what an approval
+        // card shows (`Store+Drive`).
+        Store.driveMigration,
+        // 19: the HEAD each project's last successful ideas run saw (`SupervisorStore`).
         SupervisorStore.ideasHeadsMigration,
     ]
 
@@ -182,6 +185,18 @@ enum Migrations {
                 // PRAGMA cannot take bound parameters; the value is a trusted integer.
                 try database.execute("PRAGMA user_version = \(offset + 1)")
             }
+        }
+        try checkSchema(of: database)
+    }
+
+    /// The version number alone is not proof. Two builds once gave version 18 to different
+    /// steps (the session reset, and a supervisor table): a database of the other one says
+    /// "18" and still has the sessions of the terminal engine. The store refuses it rather
+    /// than run on a schema it does not have.
+    static func checkSchema(of database: SQLiteDatabase) throws {
+        let columns = try database.query("SELECT name FROM pragma_table_info('sessions')") { try $0.text(0) }
+        guard columns.contains("drive") else {
+            throw StoreError.invalid("the database says schema version \(all.count), but its sessions were never reset for structured sessions")
         }
     }
 }

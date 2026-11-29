@@ -5,7 +5,7 @@ import Testing
 
 /// Housekeeping in the engine on a client's request: scans, and cleans only what is named
 /// and safe by the scanner's rules. Scheduled runs: `AutomaticHousekeepingEngineTests`.
-@Suite struct HostEngineHousekeepingTests {
+@Suite(.realProcesses) struct HostEngineHousekeepingTests {
     /// The harness's project as a real repository that ignores `.build`, with one in it, and
     /// an old scratchpad; housekeeping pointed at the harness's folders, the Trash a folder.
     struct Setup {
@@ -15,7 +15,7 @@ import Testing
         let scratchpad: String
 
         init(configured: Bool = true) async throws {
-            h = try EngineHarness()
+            h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview())
             trashed = h.base.appendingPathComponent("trashed")
             build = h.projectPath + "/.build"
             let scratch = h.base.appendingPathComponent("scratch").path
@@ -125,7 +125,7 @@ import Testing
     }
 
     @Test func theSwitchIsOnUntilTurnedOffAndSurvivesTheConfigFile() throws {
-        let h = try EngineHarness()
+        let h = try EngineHarness(git: { EngineHarness.realGit($0) }, review: ChangeReview())
         defer { h.cleanup() }
         #expect(h.config.housekeeping == nil && h.config.effectiveHousekeeping.cleansAutomatically)
         #expect(HousekeepingConfig().cleansAutomatically)

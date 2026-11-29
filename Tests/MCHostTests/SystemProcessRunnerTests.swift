@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MCHost
 
-@Test func runCapturesStdoutAndPassesArgsLiterally() async throws {
+@Test(.realProcesses) func runCapturesStdoutAndPassesArgsLiterally() async throws {
     let result = try await SystemProcessRunner().run(
         URL(fileURLWithPath: "/bin/echo"), ["a;b", "$(id)", "-n"], stdin: nil
     )
@@ -11,12 +11,12 @@ import Testing
     #expect(result.stderr.isEmpty)
 }
 
-@Test func runFeedsStdin() async throws {
+@Test(.realProcesses) func runFeedsStdin() async throws {
     let result = try await SystemProcessRunner().run(URL(fileURLWithPath: "/bin/cat"), [], stdin: Data("hello".utf8))
     #expect(String(decoding: result.stdout, as: UTF8.self) == "hello")
 }
 
-@Test func runReportsStatusAndStderr() async throws {
+@Test(.realProcesses) func runReportsStatusAndStderr() async throws {
     let result = try await SystemProcessRunner().run(
         URL(fileURLWithPath: "/bin/sh"), ["-c", "echo oops >&2; exit 3"], stdin: nil
     )
@@ -24,14 +24,14 @@ import Testing
     #expect(String(decoding: result.stderr, as: UTF8.self) == "oops\n")
 }
 
-@Test func runToleratesChildThatIgnoresLargeStdin() async throws {
+@Test(.realProcesses) func runToleratesChildThatIgnoresLargeStdin() async throws {
     let result = try await SystemProcessRunner().run(
         URL(fileURLWithPath: "/usr/bin/true"), [], stdin: Data(repeating: 0x41, count: 4 << 20)
     )
     #expect(result.status == 0)
 }
 
-@Test func runThrowsWhenExecutableMissing() async {
+@Test(.realProcesses) func runThrowsWhenExecutableMissing() async {
     await #expect(throws: (any Error).self) {
         try await SystemProcessRunner().run(URL(fileURLWithPath: "/nonexistent/binary"), [], stdin: nil)
     }
@@ -58,7 +58,7 @@ func runRefusesNULBeforeLaunching(executable: String, args: [String]) async {
 /// call still held its process and its three pipes until whatever held the supervisor let
 /// go (the queued deadline, a busy thread's pool), so a host that ran many short commands
 /// at once ran out of descriptors, and `Process.run` then failed with EBADF.
-@Test func finishedRunsHoldNoPipes() async throws {
+@Test(.realProcesses) func finishedRunsHoldNoPipes() async throws {
     func openPipes() -> Int {
         (0..<Int32(20_000)).filter { descriptor in
             var info = stat()

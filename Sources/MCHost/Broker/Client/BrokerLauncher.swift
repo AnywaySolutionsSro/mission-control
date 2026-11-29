@@ -183,6 +183,8 @@ public struct BrokerLauncher: Sendable {
         private func start(_ request: BrokerLaunchRequest) -> TransportFailure? {
             state.withLock { state in
                 guard !state.cancelled else { return fail(.spawnFailed(errno: ECANCELED)) }
+                // A test that did not opt in never runs a real process (`RealProcesses`).
+                guard !RealProcesses.refused else { return fail(.spawnFailed(errno: EPERM)) }
                 guard (try? process.run()) != nil else { return fail(.notExecutable(request.executable.path)) }
                 state.launched = true
                 return nil
