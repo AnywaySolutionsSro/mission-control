@@ -32,12 +32,14 @@ extension HostEngine {
             await flushTimeline(of: session.id)
         case .crashed:
             await closeTimeline(of: session.id, reason: Self.crashNotice(stderrTail: exit.stderrTail))
-            notify(.errored, session: updated)
+            if !drive.gate.suppressesSideEffects(session.id) { notify(.errored, session: updated) }
         case .endOfStream:
             let midTurn = session.status == .working || session.status == .waitingOnMe
             await closeTimeline(of: session.id, reason: midTurn ? Self.endedMidTurnNotice : Self.endedNotice)
             if session.status == .idle { _ = setStatus(of: session.id, to: .interrupted) }
         }
+        // A journal that is being collected is deleted by its collection.
+        if !drive.collecting.contains(session.id) { removeFolderWhenFree(of: session.id) }
         log("host: the agent of session \(session.id) exited (\(exit.reason.rawValue))")
     }
 
@@ -55,8 +57,10 @@ extension HostEngine {
     /// were scanned (`DriveState.unreachable`): a second agent on its conversation would
     /// write the same transcript.
     func lostContact(_ session: SessionInfo) async -> Bool {
+        // With `.gone`, an `exited` that reaches the engine is the journal's own: proof.
+        // (Without one in the journal the driver lets go instead: `eventsEnded`.)
         guard let durable = registry.transport(session.id) as? any DurableTransport,
-              let failure = await durable.failure()
+              let failure = await durable.failure(), failure != .gone
         else { return false }
         registry.remove(session.id)
         drive.unreachable.insert(session.id)
@@ -69,18 +73,20 @@ extension HostEngine {
 
     // MARK: Quitting
 
-    /// Stops every agent, all at once, and returns when they have stopped or `limit` has
-    /// passed, whichever is first. From its first line on nothing is started any more. A
-    /// launch that is under way stops its agent when it sees that. An agent that outlives
-    /// the limit is found and killed by the next run (`reapOrphans`).
+    /// The quit (spec §6.2): every agent is let go of, all at once (`release`: a durable one
+    /// is detached and runs on under its broker, any other is stopped), and this returns
+    /// when that is done or `limit` has passed, whichever is first. From its first line on
+    /// nothing is started any more. A launch that is under way lets go of its agent when it
+    /// sees that. An agent of the host's own that outlives the limit is found and killed by
+    /// the next run (`reapOrphans`).
     public func shutdownSessions(within limit: Duration = .seconds(10)) async {
         drive.stopping = true
         let drivers = registry.liveIds.sorted().compactMap { registry.remove($0)?.0 }
-        guard !drivers.isEmpty else { return log("host: stopped 0 agents for the quit") }
-        let stops = drivers.map { driver in Task { _ = await driver.stop() } }
+        guard !drivers.isEmpty else { return log("host: let go of 0 agents for the quit") }
+        let releases = drivers.map { driver in Task { await self.release(driver) } }
         let (finished, signal) = AsyncStream<Void>.makeStream()
         let all = Task {
-            for stop in stops { await stop.value }
+            for release in releases { await release.value }
             signal.yield()
         }
         let timer = Task {
@@ -90,6 +96,6 @@ extension HostEngine {
         for await _ in finished { break }
         all.cancel()
         timer.cancel()
-        log("host: stopped \(drivers.count) agents for the quit")
+        log("host: let go of \(drivers.count) agents for the quit")
     }
 }

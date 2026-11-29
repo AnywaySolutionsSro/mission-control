@@ -18,11 +18,11 @@ import Testing
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 19
+    static let last: Int64 = 20
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "clients", "decision_questions",
         "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
-        "supervisor_ideas_heads",
+        "supervisor_ideas_heads", "decision_requests", "session_policies",
     ]
 
     @Test func theSequenceOnlyEverGrows() {

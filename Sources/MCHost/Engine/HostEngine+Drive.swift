@@ -25,6 +25,24 @@ struct DriveState {
     var unreachable: Set<String> = []
     /// The host is quitting: nothing is started any more.
     var stopping = false
+    /// Restored sessions whose events are still a replay (`ReplayGate`).
+    var gate = ReplayGate()
+    /// The requests a restored session's replay showed, by session, until the restore is
+    /// settled (`settleRestore`): the newest per request id, in the order they came.
+    var replayed: [String: [ApprovalRequest]] = [:]
+    /// Sessions whose broker's journal is being read to its end (`collect`): their events
+    /// end with the agent, which is gone.
+    var collecting: Set<String> = []
+    /// Who waits for a collection to end (`collect`).
+    var collectWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// The deletion of a session's broker folder after its agent ended: a new broker for
+    /// the session waits for it (a launch needs a folder without a journal).
+    var folderRemovals: [String: Task<Void, Never>] = [:]
+    /// Sessions the host knows only from a broker scan (none is stored for them), and
+    /// stored sessions whose broker could not be stopped: housekeeping keeps their folders.
+    var brokerOnly: Set<String> = []
+    /// The start-up scan and collection run: housekeeping waits for it.
+    var reattaching = false
 }
 
 /// The transport a driver was made over. The runtime hands the engine a driver, not its
@@ -59,59 +77,99 @@ extension HostEngine {
     ///
     /// Refused for a session that is open in a terminal, whose agent may still run
     /// unreachable, or whose conversation another live session holds; and while the host quits.
-    func ensureRunning(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
+    func ensureRunning(_ session: SessionInfo, use: BrokerRuntime.Use = .launch) async throws(AgentFailure) -> any AgentSession {
         if let live = registry.session(session.id) { return live }
         let launch: DriveState.Launch
         if let underway = drive.starting[session.id] {
             launch = underway
         } else {
-            launch = Task { await self.launch(session) }
+            launch = Task { await self.launch(session, use: use) }
             drive.starting[session.id] = launch
         }
         return try await launch.value.get()
     }
 
-    private func launch(_ session: SessionInfo) async -> Result<any AgentSession, AgentFailure> {
+    private func launch(_ session: SessionInfo, use: BrokerRuntime.Use) async -> Result<any AgentSession, AgentFailure> {
         defer { drive.starting[session.id] = nil }
         do throws(AgentFailure) {
-            return .success(try await spawn(session))
+            return .success(try await spawn(session, use: use))
         } catch {
             log("host: starting the agent of session \(session.id) failed (\(error.logWord))")
             return .failure(error)
         }
     }
 
-    private func spawn(_ session: SessionInfo) async throws(AgentFailure) -> any AgentSession {
+    /// Starts the session's agent: under a new broker (`launch`), or by attaching to the
+    /// broker that runs it (`attach`, a restore: its events are a replay until the gate
+    /// ends). A session whose broker was lost is scanned first (`recheckBroker`).
+    func spawn(_ session: SessionInfo, use: BrokerRuntime.Use) async throws(AgentFailure) -> any AgentSession {
         guard !drive.stopping else { throw .refused(Self.stoppingCode) }
         // I4 adds the terminal's side of the invariant (tmux has no window for the session).
         guard session.drive != .terminal else { throw .refused(Self.inTerminalCode) }
+        if drive.unreachable.contains(session.id), use == .launch {
+            switch await recheckBroker(of: session.id) {
+            // Found running again: it is attached, never launched a second time.
+            case .attach: return try await spawn(session, use: .attach)
+            case .collect: await collect(session)
+            case .clear, .unreachable: break
+            }
+        }
         guard !drive.unreachable.contains(session.id) else { throw .refused(Self.unreachableCode) }
         if let draining = drive.draining.removeValue(forKey: session.id) { await draining.value }
+        if let removal = drive.folderRemovals.removeValue(forKey: session.id) { await removal.value }
         let conversation = try launchConversation(of: session)
         let spec = try await launchSpec(for: session, conversation: conversation)
         let box = TransportBox()
-        let makeTransport = runtime.makeTransport
-        guard let driver = runtime.makeSession(spec, { box.keep(makeTransport($0)) }) else {
+        guard let driver = runtime.makeSession(spec, transportMaker(for: session, use: use, box: box)) else {
             throw .unsupported("no driver")
         }
-        try await driver.start()
+        if use == .attach { drive.gate.begin(session.id) }
+        do throws(AgentFailure) {
+            try await driver.start()
+        } catch {
+            drive.gate.end(session.id)
+            return try await startFailed(error, session: session, use: use, transport: box.transport)
+        }
         await recordProcess(of: session.id, transport: box.transport)
         await seedHistory(of: session, from: driver, conversation: conversation)
+        let replayed = use == .attach ? await (driver as? any EventCounting)?.emittedEvents ?? 0 : 0
         // The waits above let other work in: the session may have been ended, or the host quit.
         guard isKnown(session.id), !drive.stopping else {
-            _ = await driver.stop()
+            drive.gate.end(session.id)
+            // A quitting host leaves the agent to its broker; an ended session's agent ends.
+            if drive.stopping { await release(driver) } else { _ = await driver.stop() }
             throw .refused(Self.sessionEndedCode)
         }
         let (id, events) = (session.id, driver.events)
         let pump = Task {
-            for await event in events { await self.handle(event, from: id) }
+            for await event in events { await self.pumped(event, from: id) }
+            await self.eventsEnded(of: id, driver: driver)
         }
         // Never refused: this launch is the only one for the session (`ensureRunning`), and
         // it began because the session had no live agent.
         try? registry.insert(driver, pump: pump, transport: box.transport, for: id)
         drive.driven.insert(id)
-        log("host: the agent of session \(id) runs (\(conversation.isNew ? "new conversation" : "resumed"))")
+        log("host: the agent of session \(id) runs (\(Self.howStarted(use, conversation)))")
+        if drive.gate.expect(id, events: replayed) { await settleRestore(of: id) }
         return driver
+    }
+
+    /// How a driver gets its transport: under a broker when the runtime has brokers, else
+    /// as a process of the host's own. The engine keeps what was made (`box`).
+    private func transportMaker(
+        for session: SessionInfo, use: BrokerRuntime.Use, box: TransportBox
+    ) -> @Sendable (TransportSpec) -> any AgentTransport {
+        let (id, agent) = (session.id, session.agent)
+        guard let broker = runtime.broker else {
+            let makeTransport = runtime.makeTransport
+            return { box.keep(makeTransport($0)) }
+        }
+        return { box.keep(broker.transport(id, agent, use, $0)) }
+    }
+
+    static func howStarted(_ use: BrokerRuntime.Use, _ conversation: AgentLaunchSpec.Conversation) -> String {
+        guard use == .launch else { return "re-attached" }
+        return conversation.isNew ? "new conversation" : "resumed"
     }
 
     /// The conversation a launch continues: the session's stored one, else a new one with
@@ -235,9 +293,11 @@ extension HostEngine {
     /// the process ended. Never called from the session's own pump, which it waits for.
     func stopAgent(of sessionId: String) async {
         if let underway = drive.starting[sessionId] { _ = await underway.value }
+        let transport = registry.transport(sessionId)
         guard let (driver, pump) = registry.remove(sessionId) else { return }
         _ = await driver.stop()
         await pump.value
+        await confirmStopped(sessionId, transport: transport)
     }
 
     /// Lets go of the session's agent from inside its own pump: it is no longer the
@@ -256,6 +316,9 @@ extension HostEngine {
         drive.draining[sessionId] = nil
         drive.restrictions[sessionId] = nil
         drive.unreachable.remove(sessionId)
+        drive.gate.end(sessionId)
+        drive.replayed[sessionId] = nil
+        drive.collecting.remove(sessionId)
         backgroundTasks[sessionId] = nil
         _ = pending.cancelAll(sessionId: sessionId)
     }

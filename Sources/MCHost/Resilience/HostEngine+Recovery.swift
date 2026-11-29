@@ -45,10 +45,11 @@ extension HostEngine: SessionResumer {
 
     /// Kills the agents an earlier run left running (`OrphanReaper`: only a process that
     /// still matches everything recorded for it), then forgets every recorded process: none
-    /// of them belongs to this run.
-    func reapOrphans() {
+    /// of them belongs to this run. The sessions in `claimed` are left alone: a broker
+    /// speaks for their agent, which outlives the host by design (`reattachSessions`).
+    func reapOrphans(except claimed: Set<String> = []) {
         do {
-            let recorded = try store.recordedProcesses()
+            let recorded = try store.recordedProcesses().filter { !claimed.contains($0.sessionId) }
             OrphanReaper.reap(recorded, probe: orphanProbe, log: log)
             for entry in recorded {
                 try store.saveProcess(nil, executable: nil, sessionId: entry.sessionId)
@@ -58,17 +59,19 @@ extension HostEngine: SessionResumer {
         }
     }
 
-    /// At start no stored session has an agent: quitting stops them, and a crash leaves at
-    /// most orphans, which were just reaped. So every pending decision expires, whatever
-    /// session it was for (nothing waits on it; approvals are asked again), and a session that was mid-turn is
-    /// interrupted, with a notice in its conversation. Every other session keeps its
-    /// status and gets its agent back when it is next used (`ensureRunning`).
-    func recoverSessions(after cause: RestartCause) async throws {
-        for decision in try store.pendingDecisions() {
+    /// At start a stored session has no agent unless a live broker runs it (`keeping`):
+    /// quitting without brokers stops agents, a crash leaves at most orphans (just reaped),
+    /// and a reboot ends everything. So every pending decision of another session expires
+    /// (nothing waits on it; approvals are asked again), and such a session that was
+    /// mid-turn is interrupted, with a notice in its conversation. Every other session keeps
+    /// its status and gets its agent back when it is next used (`ensureRunning`). The
+    /// decisions of a kept session are settled by its restore (`settleRestore`).
+    func recoverSessions(after cause: RestartCause, keeping kept: Set<String> = []) async throws {
+        for decision in try store.pendingDecisions() where !kept.contains(decision.sessionId) {
             try store.expire(id: decision.id, at: clock(), reason: Self.interruptedReason)
             if let expired = try store.decision(id: decision.id) { try emit(.decisionResolved(expired)) }
         }
-        for session in try store.sessions() where Self.midTurn.contains(session.status) {
+        for session in try store.sessions() where Self.midTurn.contains(session.status) && !kept.contains(session.id) {
             try transition(session, to: .interrupted)
             await closeTimeline(of: session.id, reason: Self.restartNotice(cause))
             log("host: session \(session.id) was interrupted (\(cause.rawValue)); it can be resumed")

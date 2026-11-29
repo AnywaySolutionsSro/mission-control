@@ -8,7 +8,8 @@ import MCProtocol
 /// `SessionReducer` into the stored `SessionInfo`. Every text of the agent's is untrusted:
 /// nothing here logs it, and what is shown passes `LiveTimeline` or `TextSanitizer`.
 ///
-/// A request of the agent's goes to `HostEngine+Approvals`. Not served here yet: `catalog`,
+/// A request of the agent's goes to `HostEngine+Approvals`; a replayed one waits for the
+/// restore to settle (`settleRestore`). Not served here yet: `catalog`,
 /// `inputState` and `mcp` (the composer and command wiring).
 extension HostEngine {
     static let turnEndedReason = "cancelled: the turn ended"
@@ -18,7 +19,17 @@ extension HostEngine {
     /// How long streamed text may wait before it is stored (`LiveTimeline.flushInterval`).
     static let flushDelay: Duration = .milliseconds(50)
 
+    /// One event as the session's pump hands it over: handled, and counted against a
+    /// restore's replay (`ReplayGate`). The last event of the replay settles the restore.
+    func pumped(_ event: AgentEvent, from sessionId: String) async {
+        await handle(event, from: sessionId)
+        if drive.gate.handled(sessionId) { await settleRestore(of: sessionId) }
+    }
+
     /// One event of the driver of `sessionId`. An event of a session that is gone is dropped.
+    /// While the session's events are a replay (`ReplayGate`) they rebuild its timeline and
+    /// state and cause nothing else: a request is kept for the restore to settle, and no
+    /// push, notification or decision follows.
     ///
     /// What the event changes about the session is read, decided and stored without a
     /// suspension in between, so nothing a client does meanwhile is overwritten by an older
@@ -48,6 +59,7 @@ extension HostEngine {
         case .turnStarted:
             keepConversation(of: sessionId)
         case .approvalCancelled(let id):
+            drive.replayed[sessionId]?.removeAll { $0.id == id }
             // Before the reducer: with nothing pending any more the session works again.
             if let decision = pending.cancel(id, sessionId: sessionId) {
                 expireDecision(decision, reason: Self.withdrawnReason)
@@ -67,8 +79,12 @@ extension HostEngine {
         if delta.needsLogin == true { await signInRequired(of: session.agent) }
         switch event {
         case .ready: await signedIn(updated)
+        case .approval(let request) where drive.gate.suppressesSideEffects(sessionId):
+            replayedRequest(request, of: sessionId)
         case .approval(let request): await approvalArrived(request, session: updated)
-        case .turnEnded(let end): await turnEnded(end, updated)
+        case .turnEnded(let end):
+            await turnEnded(end, updated)
+            await checkpointIfAtRest(sessionId)
         case .exited(let exit): await agentExited(exit, was: session, now: updated)
         default: break
         }
@@ -133,7 +149,10 @@ extension HostEngine {
                 log("host: updating session \(session.id) failed: \(error)")
             }
         }
-        if delta.finishedTurn { expireDecisions(of: session, reason: Self.turnEndedReason) }
+        // A replayed turn's end is history: the decisions it ended were settled back then.
+        if delta.finishedTurn, !drive.gate.suppressesSideEffects(session.id) {
+            expireDecisions(of: session, reason: Self.turnEndedReason)
+        }
         return updated
     }
 
@@ -172,16 +191,17 @@ extension HostEngine {
     /// unless work goes on in the background (the agent then continues by itself), and of a
     /// failed one by its kind. The failure's own text is the agent's and is not shown here.
     private func turnEnded(_ end: TurnEnd, _ session: SessionInfo) async {
+        let quiet = drive.gate.suppressesSideEffects(session.id)
         switch end.outcome {
         case .completed:
             await flushTimeline(of: session.id)
             await signedIn(session)
-            if !hasBackgroundWork(session.id) { notify(.finished, session: session) }
+            if !hasBackgroundWork(session.id), !quiet { notify(.finished, session: session) }
         case .interrupted:
             await closeTimeline(of: session.id, reason: Self.interruptedNotice)
         case .failed(let kind, _):
             await closeTimeline(of: session.id, reason: Self.failureNotice(kind))
-            notify(Self.attention(for: kind), session: session)
+            if !quiet { notify(Self.attention(for: kind), session: session) }
         }
     }
 

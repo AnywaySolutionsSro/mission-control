@@ -21,8 +21,8 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 }
 
 /// The host inside the app (roles `host` and `both`): the engine, which drives each
-/// session's agent as a process of its own, and its control socket for the UI (and the
-/// laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
+/// session's agent under a broker of its own that outlives the app, and its control socket
+/// for the UI (and the laptop, through ssh). Only a Unix socket in the 0700 host folder; nothing listens on TCP.
 @MainActor
 public final class HostRuntime {
     public let paths: HostPaths
@@ -132,7 +132,7 @@ public final class HostRuntime {
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
             if let hookBinary { installRelay(nextTo: hookBinary) }
-            let (engine, config) = try makeEngine()
+            let (engine, config) = try makeEngine(keepAwake: resilience.keepAwake)
             let cause = marker.previousCause()
             try await engine.start(after: cause)
             await engine.setPhone(makePhone(config))
@@ -234,7 +234,7 @@ public final class HostRuntime {
 
     /// The engine and the config it was made from (phone approvals and the health monitor
     /// read it).
-    private func makeEngine() throws -> (HostEngine, HostConfig) {
+    private func makeEngine(keepAwake: Bool) throws -> (HostEngine, HostConfig) {
         let config = try HostConfig.loadOrCreate(at: paths.config, home: home)
         // Read once, in the background: the first session waits for it, startup does not.
         let log = log
@@ -280,11 +280,37 @@ public final class HostRuntime {
             lifecycle: .standard(
                 runner: runner, updateRunner: updateRunner, tmuxPath: config.tmuxPath, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
-            runtime: .live(log: log),
+            runtime: Self.agentRuntime(
+                dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, keepAwake: keepAwake, log: log),
             orphanProbe: .live
         )
         link.engine = engine
         return (engine, config)
+    }
+
+    /// The app's build, which names its broker program's installed copy.
+    static var appBuild: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
+    }
+
+    /// How the engine runs agents. With the broker program (`octopod-agentd`) beside
+    /// `mc-hook` and installed into `<root>/bin`, every agent runs under a broker of its
+    /// own and outlives the app (spec §6a). Without it (a build that lacks it, or an
+    /// install that failed), agents run as the app's own processes, and the log says so.
+    static func agentRuntime(
+        dataRoot: URL, nextTo hook: URL?, build: String, keepAwake: Bool, log: @escaping @Sendable (String) -> Void
+    ) -> AgentRuntime {
+        guard let bundled = hook?.deletingLastPathComponent().appendingPathComponent(BrokerArguments.program) else {
+            log("host: no broker program; agents run as the app's own processes")
+            return .live(log: log)
+        }
+        do {
+            try BrokerLauncher(paths: BrokerPaths(dataRoot: dataRoot)).install(bundled: bundled, build: build)
+        } catch {
+            log("host: could not install the broker program (\(error)); agents run as the app's own processes")
+            return .live(log: log)
+        }
+        return .brokered(dataRoot: dataRoot, build: build, keepAwake: keepAwake, log: log)
     }
 
     /// "Approve from phone" when the config turns it on and its Keychain secret is usable.
@@ -323,8 +349,9 @@ public final class HostRuntime {
     }
 
     /// Stops maintenance and keeping awake, closes the socket and removes its file, marks
-    /// the run as cleanly ended, and begins stopping every session's agent
-    /// (`HostEngine.shutdownSessions`; `sessionsStopped()` waits for it).
+    /// the run as cleanly ended, and begins letting go of every session's agent
+    /// (`HostEngine.shutdownSessions`: an agent under a broker is detached and runs on, any
+    /// other is stopped; `sessionsStopped()` waits for it).
     public func stop() {
         if servers != nil {
             do {

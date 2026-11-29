@@ -119,7 +119,8 @@ extension HostEngine {
     func currentScanner() -> LeftoverScanner {
         let stored = try? store.sessions()
         let sessions = stored ?? []
-        let ids = Set(sessions.map(\.id))
+        // With the sessions only a broker scan knows of: their journals are never leftovers.
+        let ids = Set(sessions.map(\.id)).union(drive.brokerOnly)
         let records = git.registry.all
         let ended = records.filter { $0.ended && !ids.contains($0.sessionId) }.map(\.path)
         let settings = config.effectiveHousekeeping
@@ -297,7 +298,8 @@ extension HostEngine {
             housekeeping.nextCheckAt = Self.nextCheck(after: decision, at: now)
         }
         housekeeping.schedule = schedule
-        guard case .run(let mode) = decision else { return }
+        // Never beside the start-up's own collection of broker journals.
+        guard case .run(let mode) = decision, !drive.reattaching else { return }
         let priority: TaskPriority = mode == .background ? .background : .utility
         let run: HousekeepingResult.Mode = mode == .lowDisk ? .lowDisk : .scheduled
         housekeeping.running = Task(priority: priority) { [weak self] in await self?.runHousekeeping(mode: run, priority: priority) }
