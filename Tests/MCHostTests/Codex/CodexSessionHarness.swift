@@ -145,6 +145,13 @@ struct CodexHarness {
     static let thread = AgentScript.defaultVariables["SESSION"] ?? ""
     static let cwd = AgentScript.defaultVariables["CWD"] ?? ""
     static let executable = "/opt/codex/bin/codex"
+    /// The lists a session reads again by itself: after a turn that ran a command, when an
+    /// MCP sign-in completed, and after a restore.
+    static let listRereads: Set = ["thread/backgroundTerminals/list", "mcpServerStatus/list"]
+
+    static func isListReread(_ line: JSONValue) -> Bool {
+        line["method"]?.stringValue.map(listRereads.contains) ?? false
+    }
     /// The scripted folder does not exist on disk: mentions are named under it without a
     /// look at the file. `CodexAttachmentsTests` checks the real reader against a real folder.
     static let namedOnly = CodexFiles(mentions: { mentions, folder in
@@ -166,6 +173,10 @@ struct CodexHarness {
     let events: CodexEvents
 
     var written: [JSONValue] { transport.inner.written }
+    /// The last line written, not counting the lists the session reads again by itself
+    /// (`CodexHarness.isListReread`). A test that checks what an action wrote reads this:
+    /// such a read can be written right after the action, in a task of its own.
+    var lastAsked: JSONValue? { written.last { !Self.isListReread($0) } }
     var methods: [String?] { written.map { $0["method"]?.stringValue } }
     /// True while the session wrote nothing but its (trusted) start.
     var wroteOnlyTheStart: Bool { written.count == Self.trustedStartLines }
@@ -314,6 +325,8 @@ final class CodexHandTransport: AgentTransport, @unchecked Sendable {
     }
 
     var written: [JSONValue] { lock.withLock { lines } }
+    /// The last line written that is not a list the session reads again by itself.
+    var lastAsked: JSONValue? { written.last { !CodexHarness.isListReread($0) } }
     var stopCalls: Int { lock.withLock { stops } }
 
     /// Runs before a line is written; a failure it returns fails that write.

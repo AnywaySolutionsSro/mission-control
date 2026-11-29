@@ -88,10 +88,10 @@ enum CodexRestore {
     static let approval = AgentRequestID(raw: "0")
 
     /// The lists a session reads again once it is restored, when the journal says they changed.
-    static let rereads: Set = ["thread/backgroundTerminals/list", "mcpServerStatus/list"]
+    static let rereads = CodexHarness.listRereads
 
     static func isReread(_ line: JSONValue) -> Bool {
-        line["method"]?.stringValue.map(rereads.contains) ?? false
+        CodexHarness.isListReread(line)
     }
 
     /// When the record numbered `seq` was journaled.

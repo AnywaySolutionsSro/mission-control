@@ -462,8 +462,8 @@ import Testing
         let harness = H.make([], then: steps, folderTrusted: false)
         try await harness.session.start()
         _ = try await harness.session.send(codexInput("go"))
-        #expect(harness.written.last?["params"]?["effort"] == nil)
-        #expect(harness.written.last?["params"]?["collaborationMode"]?["settings"] == ["model": "gpt-6.2-astra"])
+        #expect(harness.lastAsked?["params"]?["effort"] == nil)
+        #expect(harness.lastAsked?["params"]?["collaborationMode"]?["settings"] == ["model": "gpt-6.2-astra"])
     }
 
     @Test func aRefusedHandshakeRequestFailsTheStart() async {

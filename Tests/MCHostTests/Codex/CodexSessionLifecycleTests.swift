@@ -103,8 +103,8 @@ import Testing
         let harness = try await H.started(["codex/interrupt"])
         _ = try await harness.session.send(codexInput("sleep"))
         let exit = await harness.session.stop()
-        #expect(harness.written.last?["method"] == "turn/interrupt")
-        #expect(harness.written.last?["params"] == ["threadId": .string(H.thread), "turnId": "turn-1"])
+        #expect(harness.lastAsked?["method"] == "turn/interrupt")
+        #expect(harness.lastAsked?["params"] == ["threadId": .string(H.thread), "turnId": "turn-1"])
         await harness.events.waitForEnd()
         // The turn ended by itself, before the process was stopped.
         #expect(harness.events.all.suffix(2) == [.turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(exit)])
