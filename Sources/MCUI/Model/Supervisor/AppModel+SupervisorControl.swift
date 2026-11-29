@@ -43,7 +43,7 @@ extension AppModel {
               proposal.intact, controlAvailability(proposal) == .ready else { return }
         controlledProposals.insert(messageId)
         guard hostFeatures.contains(.runsProposedControls) else { return send(proposal) }
-        onSend(.recordProposalControl(messageId: messageId, projectPath: thread))
+        claim(proposal, messageId: messageId, thread: thread, signing: controlStatement(proposal))
     }
 
     /// The card was sent: by this client in this run, or by any client as the host recorded.
@@ -58,7 +58,7 @@ extension AppModel {
 
     /// The proposal and the thread it is in: the open project's path, or the panel's
     /// `ThreadMessage.globalThread`.
-    private func controlThread(_ messageId: UUID) -> (proposal: SessionControlProposalModel, thread: String)? {
+    func controlThread(_ messageId: UUID) -> (proposal: SessionControlProposalModel, thread: String)? {
         if let page = projectPage, let proposal = page.thread.first(where: { $0.id == messageId })?.actions.sessionControl {
             return (proposal, page.projectPath)
         }

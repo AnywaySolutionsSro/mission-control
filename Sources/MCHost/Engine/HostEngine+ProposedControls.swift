@@ -10,7 +10,8 @@ import MCProtocol
 extension HostEngine {
     /// `perform` runs the claimed request; nil (always, outside tests) is `handle`.
     func runProposedControl(
-        _ messageId: UUID, projectPath: String, client: ClientOutbox?,
+        _ messageId: UUID, projectPath: String, carrying carried: ClaimedControl.Carried = ClaimedControl.Carried(),
+        client: ClientOutbox?,
         perform: (@Sendable (ClientMessage) async -> [ServerMessage])? = nil
     ) async -> [ServerMessage] {
         guard let supervisor else { return [.error("supervisor not available")] }
@@ -21,9 +22,9 @@ extension HostEngine {
         }
         let replies: [ServerMessage]
         if let perform {
-            replies = await perform(claimed.request)
+            replies = await perform(claimed.request(carried))
         } else {
-            replies = await handle(claimed.request, client: client)
+            replies = await handle(claimed.request(carried), client: client)
         }
         if replies.contains(where: Self.isRefusal) {
             await supervisor.releaseControl(messageId, projectPath: projectPath)

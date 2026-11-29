@@ -39,7 +39,7 @@ extension AppModel {
         }
         if subject.answers(RequestName.recordProposalControl), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
             // Claimed by another client, or refused: the card follows the host's record again.
-            controlledProposals.remove(id)
+            controlClaimFailed(id, CardText.plain(error.message, maxLength: Limits.toast))
         }
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)

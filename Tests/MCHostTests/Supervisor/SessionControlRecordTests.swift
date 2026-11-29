@@ -8,10 +8,12 @@ import Testing
 /// A session control card pressed on a client: the host claims the message once, across
 /// clients, and only the claim runs the control, as the control's own request.
 @Suite(.timeLimit(.minutes(1))) struct SessionControlRecordTests {
-    static func control(_ id: UUID, path: String, role: ThreadMessage.Role = .supervisor) -> ThreadMessage {
+    static func control(
+        _ id: UUID, path: String, role: ThreadMessage.Role = .supervisor, _ control: SessionControl = .interrupt
+    ) -> ThreadMessage {
         ThreadMessage(
             id: id, projectPath: path, role: role, body: "Here.", at: ProposalStartTests.at, ideaId: nil,
-            action: .sessionControl(sessionId: "s-1", control: .interrupt, reason: "stuck"))
+            action: .sessionControl(sessionId: "s-1", control: control, reason: "stuck"))
     }
 
     /// An engine with the service `h` as its supervisor, on a harness's fakes.
@@ -90,12 +92,48 @@ import Testing
     }
 
     @Test func eachControlIsItsOwnRequest() {
-        func request(_ control: SessionControl) -> ClientMessage { ClaimedControl(sessionId: "s", control: control).request }
+        func request(_ control: SessionControl) -> ClientMessage { ClaimedControl(sessionId: "s", control: control).request() }
         #expect(request(.interrupt) == .interrupt(sessionId: "s"))
         #expect(request(.compact(instructions: "k")) == .runCommand(sessionId: "s", command: .compact(instructions: "k")))
         #expect(request(.setModel(model: "opus", effort: nil)) == .setSessionModel(sessionId: "s", model: "opus", effort: nil))
         #expect(request(.stopTask(id: "t1")) == .runCommand(sessionId: "s", command: .stopTask(id: "t1")))
         #expect(request(.resume) == .resumeSession(sessionId: "s"))
+        // The client's proof and request id go into the requests that carry them.
+        let proof = PresenceProof(signedAt: ProposalStartTests.at, signature: Data([1, 2, 3]))
+        let carried = ClaimedControl.Carried(proof: proof, requestId: UUID())
+        #expect(ClaimedControl(sessionId: "s", control: .stopTask(id: "t1")).request(carried)
+            == .runCommand(sessionId: "s", command: .stopTask(id: "t1"), proof: proof, requestId: carried.requestId))
+        #expect(ClaimedControl(sessionId: "s", control: .compact(instructions: nil)).request(carried)
+            == .runCommand(sessionId: "s", command: .compact(instructions: nil), proof: proof, requestId: carried.requestId))
+        #expect(ClaimedControl(sessionId: "s", control: .interrupt).request(carried) == .interrupt(sessionId: "s"))
+    }
+
+    /// A control whose own request needs presence (a command the host's table asks a proof
+    /// for: any command of a session whose agent it cannot tell) needs it through the claim
+    /// too: a laptop without a proof is refused and the claim is given back; with the proof
+    /// of the control's own statement, the request passes the presence check.
+    @Test func aRemoteClaimNeedsTheControlsOwnProof() async throws {
+        try await withService { h in
+            let harness = try EngineHarness()
+            defer { harness.cleanup() }
+            try harness.addSession(id: "s-1", status: .idle, agent: .unknown)
+            let engine = Self.engine(h, harness)
+            let ledger = SupervisorStore(store: h.store)
+            let id = UUID()
+            try ledger.insert(Self.control(id, path: h.path, .compact(instructions: nil)), runId: nil)
+            let laptop = LaptopKey()
+            let client = ClientOutbox()
+            client.setFeatures(ClientFeature.current)
+            client.setPresence(.remote(key: laptop.raw))
+            let missing = [ServerMessage.error(PresenceGate.Refusal.missing.message)]
+            #expect(await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path), client: client) == missing)
+            #expect(try ledger.message(id: id, projectPath: h.path)?.started == nil)
+            let statement = PresenceStatement.command(sessionId: "s-1", command: .compact(instructions: nil))
+            let proof = try laptop.proof(statement, at: harness.clock.now)
+            let replies = await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path, proof: proof), client: client)
+            let refusals: [PresenceGate.Refusal] = [.notEnrolled, .missing, .stale, .invalid, .replayed]
+            #expect(!replies.contains { reply in refusals.contains { reply == .error($0.message) } })
+        }
     }
 
     // MARK: Through the engine

@@ -58,16 +58,28 @@ struct ClaimedControl: Sendable, Equatable {
     let sessionId: String
     let control: SessionControl
 
-    /// The client request the control is, so the engine runs it through the same checks as a
-    /// client's own: `interrupt`, `runCommand(.compact)`, `setSessionModel`,
-    /// `runCommand(.stopTask)` or `resumeSession`.
-    var request: ClientMessage {
+    /// What the client's `recordProposalControl` carries for the control's own request.
+    struct Carried: Sendable, Equatable {
+        var proof: PresenceProof?
+        var requestId: UUID?
+    }
+
+    /// The client request the control is, with the client's proof and request id, so the engine
+    /// runs it through the same checks as a client's own: `interrupt`, `runCommand(.compact)`,
+    /// `setSessionModel`, `runCommand(.stopTask)` or `resumeSession`. A request without a proof
+    /// field (`interrupt`, `setSessionModel`; `resumeSession` until it has one) needs none.
+    func request(_ carried: Carried = Carried()) -> ClientMessage {
         switch control {
-        case .interrupt: .interrupt(sessionId: sessionId)
-        case .compact(let instructions): .runCommand(sessionId: sessionId, command: .compact(instructions: instructions))
-        case .setModel(let model, let effort): .setSessionModel(sessionId: sessionId, model: model, effort: effort)
-        case .stopTask(let id): .runCommand(sessionId: sessionId, command: .stopTask(id: id))
-        case .resume: .resumeSession(sessionId: sessionId)
+        case .interrupt:
+            .interrupt(sessionId: sessionId)
+        case .compact(let instructions):
+            .runCommand(sessionId: sessionId, command: .compact(instructions: instructions), proof: carried.proof, requestId: carried.requestId)
+        case .setModel(let model, let effort):
+            .setSessionModel(sessionId: sessionId, model: model, effort: effort)
+        case .stopTask(let id):
+            .runCommand(sessionId: sessionId, command: .stopTask(id: id), proof: carried.proof, requestId: carried.requestId)
+        case .resume:
+            .resumeSession(sessionId: sessionId)
         }
     }
 }

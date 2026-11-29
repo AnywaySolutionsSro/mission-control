@@ -225,6 +225,64 @@ struct SessionControlCardTests {
         #expect(SessionControlCard.state(proposal, messageId: id, in: model) == .ready)
     }
 
+    /// A claim shows what the control's own intent shows (switching, stopping), carries a
+    /// stop's request id, and is undone when the host refuses it.
+    @Test func aClaimShowsTheControlAndARefusalUndoesIt() throws {
+        model.apply(hostFeatures: [.runsProposedControls])
+        let change = post(1, F.idle, .setModel(model: "opus", effort: nil))
+        model.runProposedControl(messageId: change)
+        let row = try #require(model.sessionRows.first { $0.id == F.idle })
+        #expect(model.lifecycle(for: row).isSwitching)
+        let stop = post(2, F.working, .stopTask(id: "t1"))
+        model.runProposedControl(messageId: stop)
+        #expect(model.agentsView.isAwaiting("t1", in: F.working))
+        guard case .recordProposalControl(stop, ThreadMessage.globalThread, nil, let requestId?)? = sent.all.last else {
+            Issue.record("expected a claim with a request id, got \(sent.all)")
+            return
+        }
+        #expect(model.agentsView.pending[F.working]?.first?.requestId == requestId)
+        for id in [change, stop] {
+            let subject = ClientMessage.recordProposalControl(messageId: id, projectPath: ThreadMessage.globalThread).errorSubject
+            model.apply(.failure(HostError(.failed, message: "that session is busy", subject: subject)))
+        }
+        #expect(!model.lifecycle(for: row).isSwitching)
+        #expect(!model.agentsView.isAwaiting("t1", in: F.working))
+        // A refusal for a message no longer listed only frees the card.
+        model.controlClaimFailed(UUID(), "gone")
+        // The other controls show nothing of their own.
+        let interrupt = post(3, F.working, .interrupt)
+        model.runProposedControl(messageId: interrupt)
+        model.controlClaimFailed(interrupt, "no")
+        #expect(SessionControlCard.state(F.proposal(.interrupt, session: F.working), messageId: interrupt, in: model) == .ready)
+    }
+
+    /// A control whose own request signs a statement signs the claim with it, through the same
+    /// path; declined, nothing is sent and the card can be pressed again.
+    @Test(.timeLimit(.minutes(1))) func aClaimIsSignedLikeTheControlsOwnRequest() async throws {
+        #expect(model.controlStatement(F.proposal(.compact(instructions: nil), session: F.working)) == nil)
+        #expect(model.controlStatement(F.proposal(.stopTask(id: "t1"), session: F.working)) == nil)
+        #expect(model.controlStatement(F.proposal(.resume, session: F.interrupted)) == nil)
+        let signer = FakePresenceSigner()
+        model.presenceSigner = signer
+        let id = post(1, F.working, .compact(instructions: nil))
+        let proposal = try #require(model.controlProposal(id))
+        let statement = PresenceStatement.command(sessionId: F.working, command: .compact(instructions: nil))
+        signer.declines = true
+        model.controlledProposals.insert(id)
+        model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
+        #expect(await until { !model.controlledProposals.contains(id) })
+        #expect(sent.all.isEmpty)
+        signer.declines = false
+        model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
+        #expect(await until { !sent.all.isEmpty })
+        guard case .recordProposalControl(id, ThreadMessage.globalThread, let proof?, nil)? = sent.all.last else {
+            Issue.record("expected a signed claim, got \(sent.all)")
+            return
+        }
+        #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(signer.signed == [statement, statement])
+    }
+
     /// "Once" is the host's: a card it recorded as sent stays sent after a relaunch, on another
     /// client and after a reconnect, in the panel and in a project's thread.
     @Test func theHostRecordsTheCardAsSent() throws {
