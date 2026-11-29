@@ -85,6 +85,7 @@ extension SupervisorService {
         pushState(run.projectPath)
         await broadcastBudget()
         runs[run.id] = nil
+        cancelUnwatchedReviewCounts()
     }
 
     /// Nil on success, else why the run produced nothing.

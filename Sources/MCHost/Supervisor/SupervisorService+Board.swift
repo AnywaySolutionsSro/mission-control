@@ -39,6 +39,7 @@ extension SupervisorService {
             }
         default:
             subscribers[Self.boardKey]?[client?.id ?? UUID()] = nil
+            cancelUnwatchedReviewCounts()
             return []
         }
     }

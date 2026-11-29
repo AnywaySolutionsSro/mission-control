@@ -676,6 +676,56 @@ extension ServerMessage {
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aColdBoardCountsThreeAtATimeAndClosingItCancelsThem() async throws {
+        try await withProposalRig { r in
+            let plan = try r.goal(steps: 12)
+            for (index, step) in plan.steps.enumerated() {
+                try r.board.link(step: step.id, sessionId: "s-\(index)")
+                try r.store.upsert(SessionInfo(id: "s-\(index)", name: "s", projectPath: r.path, status: .done,
+                                               lastActivity: r.clock.now, task: nil))
+            }
+            // A closed goal's finished sessions are not counted.
+            let closed = try r.goal(steps: 1)
+            try r.board.link(step: closed.steps[0].id, sessionId: "s-closed")
+            try r.store.upsert(SessionInfo(id: "s-closed", name: "s", projectPath: r.path, status: .done,
+                                           lastActivity: r.clock.now, task: nil))
+            try r.board.setGoal(closed.goal.id, status: .done, follows: nil)
+            let state = SupervisorLogs.Box<(held: Bool, running: Int, most: Int, started: Int)>((true, 0, 0, 0))
+            var app = SupervisorAppAccess()
+            app.changes = { id, _ in
+                state.withLock { $0.running += 1; $0.started += 1; $0.most = max($0.most, $0.running) }
+                while state.withLock({ $0.held }) { await Task.yield() }
+                state.withLock { $0.running -= 1 }
+                return ChangeList(sessionId: id, base: .sessionStart, baseCommit: "a", files: [], totalFiles: 0, error: nil)
+            }
+            let service = SupervisorService(
+                store: r.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { [r.project.info] },
+                timeline: { _ in [] }, app: app, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { r.clock.now },
+                calendar: TestCalendar.utc, log: { _ in })
+            let board = OutboxRecorder()
+            defer { board.stop() }
+            _ = await service.handle(.openBoard, client: board.outbox)
+            #expect(await eventually { state.withLock { $0.started } == SupervisorService.maxReviewCountsInFlight })
+            #expect(await service.reviewQueue.count == 12 - SupervisorService.maxReviewCountsInFlight)
+            // The closed goal's step reads finished with no count.
+            #expect(await board.waitFor { $0.contains { if case .boardState(let goals) = $0 { goals.last?.steps.first?.derived == .finished } else { false } } })
+            // The last board client leaves: queued counts are dropped, running ones cancelled.
+            #expect(await service.handle(.closeBoard, client: board.outbox) == [])
+            #expect(await service.reviewQueue.isEmpty)
+            #expect(await service.reviewTasks.isEmpty)
+            state.withLock { $0.held = false }
+            #expect(await eventually { state.withLock { $0.running } == 0 })
+            await service.waitForReviewCounts()
+            let seen = state.withLock { $0 }
+            #expect(seen.most <= SupervisorService.maxReviewCountsInFlight)
+            #expect(seen.started == SupervisorService.maxReviewCountsInFlight)
+            #expect(await service.reviewCounts.count == 0)
+            // A client still on the board, or a run in flight, keeps them; stopping cancels them.
+            await service.cancelUnwatchedReviewCounts()
+            service.stopInitiative()
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func reviewCountsDropTheLeastRecentlyUsedOne() {
         var counts = ReviewCounts()
         let at = Date(timeIntervalSince1970: 0)

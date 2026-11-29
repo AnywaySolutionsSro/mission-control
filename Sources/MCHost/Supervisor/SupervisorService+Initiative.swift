@@ -18,9 +18,11 @@ extension SupervisorService {
         return InitiativeState(runner: runner, schedule: runner.schedule(startedAt: now, lastRuns: saved))
     }
 
-    /// Ends the loop and kills every check process still running (at quit).
+    /// Ends the loop and kills every check process still running, and cancels the board's
+    /// review counts (at quit).
     public nonisolated func stopInitiative() {
         initiativeLoop.stop()
+        Task { await self.cancelReviewCounts() }
     }
 
     /// One tick: the check due next (if the Studio's state allows it), then, when the Studio

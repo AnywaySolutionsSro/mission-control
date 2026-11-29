@@ -58,8 +58,11 @@ public actor SupervisorService {
     var lastBudget: SupervisorBudget?
     /// What each finished session left to review, as last counted (`SupervisorService+Review`).
     var reviewCounts = ReviewCounts()
-    /// The review counts in flight, per session.
+    /// The review counts in flight, per session, and those waiting their turn.
     var reviewTasks: [String: Task<Void, Never>] = [:]
+    var reviewQueue: [SessionInfo] = []
+    /// Raised by `cancelReviewCounts`, so a count started before it is not kept.
+    var reviewGeneration = 0
     /// The initiative checks' schedule and the feeds last sent.
     var initiative: InitiativeState
     nonisolated let initiativeLoop: InitiativeLoop
@@ -147,6 +150,7 @@ public actor SupervisorService {
 
     deinit {
         initiativeLoop.stop()
+        for task in reviewTasks.values { task.cancel() }
     }
 
     /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
@@ -382,6 +386,7 @@ public actor SupervisorService {
         for path in subscribers.keys {
             subscribers[path]?[clientId] = nil
         }
+        cancelUnwatchedReviewCounts()
     }
 
     func broadcast(_ message: ServerMessage, to path: String) {

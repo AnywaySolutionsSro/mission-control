@@ -130,6 +130,7 @@ extension SupervisorService {
         busy.remove(Self.globalKey)
         await broadcastBudget()
         runs[run.id] = nil
+        cancelUnwatchedReviewCounts()
     }
 
     /// Nil on success, else why the run produced nothing.
