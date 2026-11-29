@@ -109,6 +109,14 @@ struct ClaudeEventMapperTests {
         }
     }
 
+    @Test func theExitKeepsHowManyLinesTheTransportLost() {
+        var mapper = H.mapper()
+        let exit = AgentExit(status: 1, signal: nil, reason: .crashed, stderrTail: "\u{1B}[31mboom", lost: 4)
+        #expect(mapper.processEnded(exit, at: t0) == [
+            .exited(AgentExit(status: 1, signal: nil, reason: .crashed, stderrTail: "boom", lost: 4)),
+        ])
+    }
+
     @Test func theRecordedIdScanCatchesARealLookingId() {
         for leak in ["toolu_01A9bCdEfGhIjKlMnOpQrStU", "msg_01XyZ7abcDEF89ghiJKL0mnoP", #"{"id":"req_011CabcdEFGH2345ijklMNOP"}"#] {
             #expect(leak.range(of: Self.recordedId, options: .regularExpression) != nil, "\(leak)")
@@ -127,7 +135,7 @@ struct ClaudeEventMapperTests {
         }
         let reply = "msg_000000000000000000000101:t0"
         // The recorded reset is before the test's clock, so it is left out.
-        let week = try #require(UsageWindow(usedPercent: 78, resetsAt: nil, windowMinutes: 10_080, observedAt: t0))
+        let week = try #require(UsageWindow(usedPercent: 80, resetsAt: nil, windowMinutes: 10_080, observedAt: t0))
         #expect(events == [
             .inputState(clientId: sent, .queued),
             .inputState(clientId: sent, .delivered),

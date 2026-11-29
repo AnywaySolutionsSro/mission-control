@@ -234,6 +234,9 @@ its JSON-RPC id: the number, or `s:` and the string.
     verified, so the request is always escalated: no rule and no bypass session allows it.
   - An elicitation's message is passed on as sent, so `ApprovalBroker` can check with
     `FormSchema.carries` that the form says all of it.
+  - A form or page is readable only when the MCP server's name needed no cleaning, is at
+    most 64 characters and is not empty. The name is the first line of the decision's detail
+    (`From: <server>`), so a look-alike name never matches another server's record.
 - **Always escalated:** a command with `additionalPermissions`, a `networkApprovalContext` or a
   kind other than `command`; a patch with `grantRoot`; every permissions request; every MCP
   tool approval.

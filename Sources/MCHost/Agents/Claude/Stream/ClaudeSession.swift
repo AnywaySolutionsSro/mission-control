@@ -12,7 +12,9 @@ import MCProtocol
 /// - **Approvals** go out only as the answer to a request the live process sent and that is
 ///   still open, once (`ClaudeSession+Approvals.swift`).
 /// - **Requests** of Octopod's each have a deadline on the injected clock. A timeout fails
-///   that call and never ends the session.
+///   that call and never ends the session. The clock must move.
+/// - **Writes and `stop()`** are bounded in real time too (`writeTimeout`, `stopWait`): a
+///   process that stopped reading its input cannot hold a call or the shutdown.
 /// - **Bounded.** Events wait in an `AgentEventQueue`; while it is full no line is read.
 ///
 /// Every line of the process is untrusted. Logs name ids, counts and codes, never its text.
@@ -27,9 +29,7 @@ public actor ClaudeSession: AgentSession {
     /// `account.apiProvider` of a login with Anthropic itself.
     static let firstPartyProvider = "firstParty"
     static let bypassModeValue = ClaudeLaunch.modeValue(.bypass)
-    /// How long `stop()` waits for an interrupted turn to end, and what it gives the process
-    /// to exit after its input closed.
-    static let stopWait: Duration = .seconds(5)
+    /// What `stop()` gives the process to exit after its input closed.
     static let stopGrace: Duration = .seconds(5)
     /// Events that may wait for the consumer before the session stops reading lines.
     static let maxQueuedEvents = 4_096
@@ -51,6 +51,11 @@ public actor ClaudeSession: AgentSession {
     let transport: any AgentTransport
     let clock: @Sendable () -> Date
     let requestTimeout: Duration
+    /// The longest one line may take to be written, in real time.
+    let writeTimeout: Duration
+    /// How long `stop()` waits for an interrupted turn to end: on the injected clock and in
+    /// real time, whichever is over first.
+    let stopWait: Duration
     let log: @Sendable (String) -> Void
     nonisolated let queue: AgentEventQueue
     let sent: ClaudeSentMessages
@@ -69,20 +74,26 @@ public actor ClaudeSession: AgentSession {
     var awaitingTurn = false
     var watchdog: Task<Void, Never>?
     private var sawInit = false
+    /// Why the `initialize` reply was not accepted.
+    private var handshakeRefusal: AgentFailure?
     private var exit: AgentExit?
     private var pump: Task<Void, Never>?
     private var stopping: Task<AgentExit, Never>?
     private var counts: [String: Int] = [:]
 
-    /// `clock` is what request deadlines are measured on. `log` gets ids, counts and codes.
+    /// `clock` is what request deadlines are measured on: it must move (a real clock, or one
+    /// that does not count system sleep). `log` gets ids, counts and codes.
     public init(
         spec: AgentLaunchSpec, transport: any AgentTransport, clock: @escaping @Sendable () -> Date,
-        requestTimeout: Duration = .seconds(30), log: @escaping @Sendable (String) -> Void
+        requestTimeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10), stopWait: Duration = .seconds(5),
+        log: @escaping @Sendable (String) -> Void
     ) {
         self.spec = spec
         self.transport = transport
         self.clock = clock
         self.requestTimeout = requestTimeout
+        self.writeTimeout = writeTimeout
+        self.stopWait = stopWait
         self.log = log
         tick = min(max(requestTimeout / 8, Self.minTick), Self.maxTick)
         let queue = AgentEventQueue(limit: Self.maxQueuedEvents)
@@ -90,11 +101,11 @@ public actor ClaudeSession: AgentSession {
         self.queue = queue
         self.sent = sent
         mapper = ClaudeEventMapper(sessionId: spec.sessionId) { sent.contains($0) }
-        // A consumer that cancels takes the process with it.
-        events = AsyncStream(unfolding: { await queue.next() }, onCancel: {
-            queue.abandon()
-            Task { _ = await transport.stop(grace: Self.stopGrace) }
-        })
+        events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.abandon() })
+        // A consumer that cancels takes the process with it, through the one shutdown.
+        queue.whenAbandoned { [weak self] in
+            Task { await self?.halt(interruptFirst: false, grace: Self.stopGrace) }
+        }
     }
 
     /// A session over a transport made for `spec`: the launch line of `ClaudeLaunch`, and an
@@ -130,17 +141,14 @@ public actor ClaudeSession: AgentSession {
             throw .launchFailed("spawn")
         }
         pump = Task { await self.run(lines) }
-        let shaken: Handshake
         do {
-            shaken = try await handshake()
+            try await handshake()
         } catch {
             if error == .apiKeyInUse { failure = error }
             note("handshake failed: \(Self.code(of: error))")
             await halt(interruptFirst: false, grace: .zero)
             throw error
         }
-        phase = .running
-        announce(shaken)
     }
 
     /// An `initialize` reply that passed every check.
@@ -150,25 +158,40 @@ public actor ClaudeSession: AgentSession {
         let mode: PermissionMode
     }
 
-    /// `initialize` and what its reply must say. The checks run in this order: the reply is
-    /// readable, the version is supported, the account is a subscription, the mode is one
-    /// the launch could have produced.
-    private func handshake() async throws(AgentFailure) -> Handshake {
-        let raw: JSONValue
+    /// Sends `initialize` and waits for the reading task to have judged the reply.
+    private func handshake() async throws(AgentFailure) {
         do {
-            raw = try await control(.initialize)
+            _ = try await control(.initialize)
         } catch {
             throw failure ?? .handshakeFailed(Self.code(of: error))
         }
-        guard phase == .starting, let reply = ClaudeInitializeReply(raw) else { throw .handshakeFailed("unreadable reply") }
+        if let handshakeRefusal { throw handshakeRefusal }
+    }
+
+    /// The `initialize` reply, judged where it is read: `ready` and `catalog` go out before
+    /// anything the process writes after it. A reply that fails a check is kept for `start()`.
+    private func shake(_ raw: JSONValue) {
+        do throws(AgentFailure) {
+            let shaken = try Self.checked(raw, launched: spec.mode)
+            phase = .running
+            announce(shaken)
+        } catch {
+            handshakeRefusal = error
+        }
+    }
+
+    /// What the reply must say, in this order: it is readable, the version is supported, the
+    /// account is a subscription, the mode is one the launch could have produced.
+    private static func checked(_ raw: JSONValue, launched: PermissionMode) throws(AgentFailure) -> Handshake {
+        guard let reply = ClaudeInitializeReply(raw) else { throw .handshakeFailed("unreadable reply") }
         guard let version = reply.version.flatMap(AgentVersion.parse) else {
-            throw .versionUnsupported(found: Self.unknownVersion, supported: Self.supportedVersions)
+            throw .versionUnsupported(found: unknownVersion, supported: supportedVersions)
         }
         guard version >= ClaudeLaunch.minimumVersion else {
-            throw .versionUnsupported(found: version.description, supported: Self.supportedVersions)
+            throw .versionUnsupported(found: version.description, supported: supportedVersions)
         }
-        guard reply.apiProvider == Self.firstPartyProvider, reply.subscription != nil else { throw .apiKeyInUse }
-        guard let mode = Self.mode(reply.permissionMode, launched: spec.mode) else {
+        guard reply.apiProvider == firstPartyProvider, reply.subscription != nil else { throw .apiKeyInUse }
+        guard let mode = mode(reply.permissionMode, launched: launched) else {
             throw .handshakeFailed("unexpected permission mode")
         }
         return Handshake(reply: reply, version: version, mode: mode)
@@ -212,7 +235,7 @@ public actor ClaudeSession: AgentSession {
         for await event in lines {
             await queue.room()
             switch event {
-            case .line(let data): await received(data)
+            case .line(let data): received(data)
             case .oversizedLine(let bytes):
                 count("oversized")
                 emit([.notice(.oversizedLine(max(0, bytes)))])
@@ -223,14 +246,14 @@ public actor ClaudeSession: AgentSession {
         ended(Self.lostExit)
     }
 
-    private func received(_ data: Data) async {
+    private func received(_ data: Data) {
         guard let inbound = ClaudeInbound.decode(data) else { return count("undecodable") }
         // A session stopped for cause shows nothing more of its process.
         guard failure == nil else { return }
         let now = clock()
         switch inbound {
         case .controlResponse(let id, let result): answered(id, result)
-        case .controlRequest(let id, let request): await asked(id, request, at: now)
+        case .controlRequest(let id, let request): asked(id, request, at: now)
         case .controlCancel(let id):
             open[id] = nil
             emit(mapper.map(inbound, at: now))
@@ -248,6 +271,8 @@ public actor ClaudeSession: AgentSession {
 
     /// The answer to one of Octopod's requests. A refusal carries the CLI's code only.
     private func answered(_ id: String, _ result: Result<JSONValue, ClaudeControlError>) {
+        // The only request sent before the session runs is `initialize`.
+        if phase == .starting, case .success(let raw) = result { shake(raw) }
         let reply: ControlCorrelator.Reply = switch result {
         case .success(let value): .success(value)
         case .failure(let error): .failure(.refused(error.code ?? "error"))
@@ -290,14 +315,15 @@ public actor ClaudeSession: AgentSession {
     // MARK: Stop
 
     /// Interrupts a running turn and waits at most `stopWait` for it to end, then stops the
-    /// process with `stopGrace`. Safe to call at any time and more than once.
+    /// process with `stopGrace`. Safe to call at any time and more than once. Nothing in it
+    /// waits on the process without a bound in real time.
     public func stop() async -> AgentExit {
         await halt(interruptFirst: true, grace: Self.stopGrace)
     }
 
     /// One shutdown, whoever asks: later callers get the same exit.
     @discardableResult
-    private func halt(interruptFirst: Bool, grace: Duration) async -> AgentExit {
+    func halt(interruptFirst: Bool, grace: Duration) async -> AgentExit {
         if let stopping { return await stopping.value }
         let task = Task { await self.shutDown(interruptFirst: interruptFirst, grace: grace) }
         stopping = task
@@ -305,14 +331,18 @@ public actor ClaudeSession: AgentSession {
     }
 
     private func shutDown(interruptFirst: Bool, grace: Duration) async -> AgentExit {
+        // From here on a consumer that is behind no longer holds the reading back, so the
+        // interrupted turn's `result` is read even when nobody takes events.
+        queue.drain()
         if interruptFirst, phase == .running, mapper.turnIsRunning {
-            let deadline = clock().addingTimeInterval(Self.seconds(Self.stopWait))
-            _ = try? await control(.interrupt, timeout: Self.stopWait)
-            while phase == .running, mapper.turnIsRunning, clock() < deadline {
+            // The interrupt goes out in its own task: its write and its answer are not waited for.
+            Task { _ = try? await self.control(.interrupt, timeout: self.stopWait) }
+            let deadline = clock().addingTimeInterval(Self.seconds(stopWait))
+            let realDeadline = ContinuousClock.now + stopWait
+            while phase == .running, mapper.turnIsRunning, clock() < deadline, ContinuousClock.now < realDeadline {
                 try? await Task.sleep(for: tick)
             }
         }
-        queue.drain()
         let reported = await transport.stop(grace: grace)
         // The pump delivers `exited` when the transport's stream ends.
         await pump?.value
@@ -326,7 +356,8 @@ public actor ClaudeSession: AgentSession {
         if let exit { return exit }
         let cleaned = AgentExit(
             status: reported.status, signal: reported.signal, reason: reported.reason,
-            stderrTail: TextSanitizer.multiline(reported.stderrTail, maxBytes: ClaudeEventMapper.maxStderrBytes))
+            stderrTail: TextSanitizer.multiline(reported.stderrTail, maxBytes: ClaudeEventMapper.maxStderrBytes),
+            lost: reported.lost)
         exit = cleaned
         phase = .ended
         open = [:]
@@ -386,11 +417,21 @@ final class ClaudeSentMessages: @unchecked Sendable {
     private var order: [UUID] = []
     private var ids: Set<UUID> = []
 
-    func insert(_ id: UUID) {
+    /// False when the id was there already.
+    @discardableResult
+    func insert(_ id: UUID) -> Bool {
         lock.withLock {
-            guard ids.insert(id).inserted else { return }
+            guard ids.insert(id).inserted else { return false }
             order.append(id)
             if order.count > Self.limit { ids.remove(order.removeFirst()) }
+            return true
+        }
+    }
+
+    func remove(_ id: UUID) {
+        lock.withLock {
+            guard ids.remove(id) != nil else { return }
+            order.removeAll { $0 == id }
         }
     }
 

@@ -96,4 +96,28 @@ struct AgentEventQueueTests {
         waiting.abandon()
         #expect(await reader.value == nil)
     }
+
+    @Test func abandoningRunsItsHandlerOnce() {
+        let queue = AgentEventQueue(limit: 8)
+        let calls = SessionLog()
+        queue.whenAbandoned { calls.add("abandoned") }
+        queue.abandon()
+        queue.abandon()
+        #expect(calls.lines == ["abandoned"])
+        // Without a handler there is nothing to run.
+        AgentEventQueue(limit: 8).abandon()
+    }
+
+    @Test func boundedWorkReturnsTheValueOrStopsWaiting() async {
+        let quick = await BoundedWork.run(within: .seconds(30)) { 7 }
+        guard case .finished(7) = quick else { Issue.record("the value was expected"); return }
+        // Work that never ends, even when cancelled: the caller is released by the bound alone.
+        let started = ContinuousClock.now
+        let stuck = await BoundedWork.run(within: .milliseconds(30)) { () -> Int in
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            return 1
+        }
+        guard case .late = stuck else { Issue.record("late was expected"); return }
+        #expect(ContinuousClock.now - started < .seconds(10))
+    }
 }

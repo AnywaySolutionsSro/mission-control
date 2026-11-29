@@ -92,6 +92,94 @@ struct ApprovalBrokerTests {
         }
     }
 
+    // MARK: What a Bash call asks beyond its command
+
+    private func bash(_ more: [String: JSONValue], command: String = "git status") -> ApprovalRequest.Kind {
+        .tool(name: "Bash", input: .object(["command": .string(command)].merging(more) { _, new in new }))
+    }
+
+    @Test func whatChangesHowACommandRunsIsOnTheCard() {
+        defer { box.remove() }
+        let push = "git push --force"
+        #expect(box.asked(bash(["run_in_background": true], command: push))?.detail == "git push --force\n· in background")
+        #expect(box.asked(bash(["timeout": 600_000], command: push))?.detail == "git push --force\n· timeout 600000 ms")
+        #expect(box.asked(bash(["dangerouslyDisableSandbox": true], command: push))?.detail == "git push --force\n· sandbox disabled")
+        let all = box.asked(bash(
+            ["run_in_background": true, "timeout": 1_500.5, "dangerouslyDisableSandbox": true, "description": "Push"], command: push))
+        #expect(all?.detail == "git push --force\n· in background\n· timeout 1500.5 ms\n· sandbox disabled")
+        #expect(all?.denyOnly == false)
+        // The defaults say nothing; a value of the wrong kind is shown as written.
+        let quiet = box.asked(bash(["run_in_background": false, "dangerouslyDisableSandbox": false, "timeout": .null], command: push))
+        #expect(quiet?.detail == push)
+        let odd = box.asked(bash(["run_in_background": "yes", "timeout": "soon", "dangerouslyDisableSandbox": 1], command: push))
+        #expect(odd?.detail == "git push --force\n· run_in_background: \"yes\"\n· timeout \"soon\" ms\n· dangerouslyDisableSandbox: 1")
+    }
+
+    @Test func aBashMemberTheCardDoesNotShowIsDenyOnlyEvenWhenARuleWouldAllow() throws {
+        defer { box.remove() }
+        try FileManager.default.createDirectory(atPath: box.root + "/.git", withIntermediateDirectories: true)
+        #expect(box.dispose(bash([:]), cwd: box.root) == .answer(BrokerFixtures.once, rule: "git status"))
+        #expect(box.dispose(bash(["description": "Status", "timeout": 5_000]), cwd: box.root) == .answer(BrokerFixtures.once, rule: "git status"))
+        for extra in ["env", "shell", "sandbox", "Timeout"] {
+            let draft = box.asked(bash([extra: "x"]), cwd: box.root)
+            #expect(draft?.denyOnly == true, "\(extra)")
+            #expect(draft?.ruleReason == ApprovalBroker.unreadableReason)
+            #expect(draft?.offersSessionScope == false)
+        }
+        // A user's allow of such a request sends nothing.
+        let request = ApprovalAnswerTests.request(bash(["env": "x"]), offers: true)
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(), request: request, scope: .session) == nil)
+        // Other tools show their whole input, so nothing of theirs is unseen.
+        #expect(Headline.showsWholeInput(toolName: "Write", input: ["file_path": "/a", "anything": 1]))
+        #expect(Headline.showsWholeInput(toolName: "Bash", input: ["anything": 1]))
+        #expect(Headline.detail(toolName: "Bash", input: ["anything": 1]).text == #"{"anything":1}"#)
+    }
+
+    @Test func aCommandOutsideTheSandboxIsAskedWhateverTheRulesSay() throws {
+        defer { box.remove() }
+        try FileManager.default.createDirectory(atPath: box.root + "/.git", withIntermediateDirectories: true)
+        for flag in [JSONValue.bool(true), "true", 1] {
+            let draft = box.asked(bash(["dangerouslyDisableSandbox": flag]), cwd: box.root, offersSessionScope: true)
+            #expect(draft?.ruleReason == ApprovalBroker.sandboxReason, "\(flag)")
+            #expect(draft?.denyOnly == false)
+            #expect(draft?.detail.hasPrefix("git status\n· ") == true)
+        }
+        #expect(box.dispose(bash(["dangerouslyDisableSandbox": false]), cwd: box.root) == .answer(BrokerFixtures.once, rule: "git status"))
+        // The phone's allow and "for this session" never apply to it (the driver marks it).
+        let request = ApprovalAnswerTests.request(bash(["dangerouslyDisableSandbox": true]), offers: true, escalate: true)
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(by: .phone), request: request) == nil)
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(), request: request, scope: .session) == BrokerFixtures.once)
+    }
+
+    @Test func aCodexFormNamesItsServerAndACleanedNameIsDenyOnly() {
+        defer { box.remove() }
+        // As the Codex mapper makes them: the name cleaned for the card, the raw message.
+        var mapper = CodexEventMapper(sessionId: "s1")
+        func asked(_ server: String) -> ApprovalRequest? {
+            let params: JSONValue = ["threadId": "thr-1", "serverName": .string(server), "mode": "form", "message": "Which animal?"]
+            let events = mapper.requested(id: .string("r-\(server.count)"), method: "mcpServer/elicitation/request", params: params)
+            guard case .approval(let request)? = events.first else { return nil }
+            return request
+        }
+        let plain = asked("zoo")
+        #expect(plain?.readable == true)
+        let shown = plain.map(ApprovalBroker.shown)
+        #expect(shown?.detail == "From: zoo\nWhich animal?")
+        #expect(shown?.denyOnly == false)
+        let record = DecisionRecord(
+            id: UUID(), sessionId: "s1", requestId: "r-3", toolName: ApprovalBroker.formTool, headline: "h",
+            detail: "From: zoo\nWhich animal?", status: .allowed, decidedBy: .user, reason: nil, createdAt: ApprovalAnswerTests.date,
+            decidedAt: ApprovalAnswerTests.date, ruleReason: nil, detailTruncated: false, question: nil)
+        #expect(plain.map { ApprovalBroker.answer(for: record, request: $0, scope: nil, form: nil, switchMode: nil) } == .form(accepted: true, values: [:]))
+        for name in ["z\u{202E}oo", "zoo\u{1B}[31m", String(repeating: "z", count: FormSchema.maxKey + 1), "", " "] {
+            let request = asked(name)
+            #expect(request?.readable == false, "\(name.count)")
+            #expect(request.map(ApprovalBroker.shown)?.denyOnly == true)
+            // The record of the plain server never allows the look-alike.
+            #expect(request.map { ApprovalBroker.answer(for: record, request: $0, scope: nil, form: nil, switchMode: nil) } == .some(nil))
+        }
+    }
+
     /// The brief names this rule "read inside project"; the rules engine's own name for it is
     /// `read-only-tool`, and the broker passes the engine's name through unchanged.
     @Test func aRuleAllowAnswersAtOnce() {

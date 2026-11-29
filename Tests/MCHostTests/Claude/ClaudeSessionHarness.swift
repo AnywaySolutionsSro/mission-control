@@ -62,10 +62,14 @@ final class RefusingTransport: AgentTransport, @unchecked Sendable {
 }
 
 /// A transport whose output the test writes by hand, and whose stream can end without `exited`.
+/// Once `block()` was called a write does not return until `stop`, as with a process that no
+/// longer reads its input.
 final class HandTransport: AgentTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [JSONValue] = []
     private var stops = 0
+    private var blocked = false
+    private var stuck: [CheckedContinuation<Void, Never>] = []
     private let stream: AsyncStream<TransportEvent>
     let output: AsyncStream<TransportEvent>.Continuation
 
@@ -78,15 +82,40 @@ final class HandTransport: AgentTransport, @unchecked Sendable {
 
     func start() throws(TransportFailure) -> AsyncStream<TransportEvent> { stream }
 
+    /// Writes started and not finished.
+    var stuckWrites: Int { lock.withLock { stuck.count } }
+
+    func block() {
+        lock.withLock { blocked = true }
+    }
+
+    /// One line of output, as the process would write it.
+    func send(_ json: String) {
+        output.yield(.line(Data(json.utf8)))
+    }
+
     func write(_ line: Data) async throws(TransportFailure) {
         let value = (try? JSONDecoder().decode(JSONValue.self, from: line)) ?? .null
-        lock.withLock { lines.append(value) }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let isBlocked = lock.withLock { () -> Bool in
+                if blocked { stuck.append(waiter) } else { lines.append(value) }
+                return blocked
+            }
+            if !isBlocked { waiter.resume() }
+        }
+        if lock.withLock({ blocked }) { throw .notRunning }
     }
 
     func closeInput() async {}
 
     func stop(grace: Duration) async -> AgentExit {
-        lock.withLock { stops += 1 }
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            stops += 1
+            defer { stuck = [] }
+            return stuck
+        }
+        for waiter in waiting { waiter.resume() }
+        output.yield(.exited(ScriptedTransport.requestedExit))
         output.finish()
         return ScriptedTransport.requestedExit
     }
@@ -143,10 +172,30 @@ enum SessionHarness {
 
     static func session(
         _ transport: any AgentTransport, spec: AgentLaunchSpec = spec(), clock: SessionClock = SessionClock(),
-        timeout: Duration = .seconds(30), log: SessionLog = SessionLog()
+        timeout: Duration = .seconds(30), writeTimeout: Duration = .seconds(10), stopWait: Duration = .seconds(5),
+        log: SessionLog = SessionLog()
     ) -> ClaudeSession {
-        ClaudeSession(spec: spec, transport: transport, clock: { clock.read() }, requestTimeout: timeout, log: { log.add($0) })
+        ClaudeSession(
+            spec: spec, transport: transport, clock: { clock.read() }, requestTimeout: timeout, writeTimeout: writeTimeout,
+            stopWait: stopWait, log: { log.add($0) })
     }
+
+    /// A session over a hand-driven transport, started: the test answers `initialize` itself.
+    static func started(
+        _ transport: HandTransport, clock: SessionClock = SessionClock(), writeTimeout: Duration = .milliseconds(40),
+        stopWait: Duration = .milliseconds(60), log: SessionLog = SessionLog()
+    ) async throws -> ClaudeSession {
+        let session = session(transport, clock: clock, writeTimeout: writeTimeout, stopWait: stopWait, log: log)
+        let starting = Task { try await session.start() }
+        await eventually("initialize") { transport.written.count == 1 }
+        let id = transport.written.first?["request_id"]?.stringValue ?? ""
+        transport.send(#"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":\#(reply)}}"#)
+        try await starting.value
+        return session
+    }
+
+    /// A bare `system/init` line of the scripted conversation, for a hand-driven transport.
+    static let handInit = #"{"type":"system","subtype":"init","session_id":"\#(sid)","permissionMode":"default","apiKeySource":"none","mcp_servers":[]}"#
 
     /// A script that answers `initialize` with `reply` and goes on with `steps`.
     static func script(reply: String = reply, _ steps: [String] = []) -> AgentScript {

@@ -158,9 +158,10 @@ line, and it never throws.
 - `line(requestId:)` returns one JSON line. `ClaudeJSONWriter` writes it with sorted keys and
   every control character escaped, so the line never holds a newline. It cannot fail.
 - Effort is set with `apply_flag_settings {settings:{effortLevel}}`.
-- An allow sends back only the permission suggestions whose destination is `session`. A
-  suggestion that sets the mode to `bypassPermissions` is never sent: bypass is a mode the user
-  picks.
+- An allow sends back only the permission suggestions of type `addRules` whose destination
+  is `session` (`isEchoable`). That is what "for this session" says on the card. A suggestion
+  for a settings file, a mode switch (bypass among them), added folders or removed rules is
+  never sent.
 - `refuse(requestId:)` answers a request of the CLI's with `subtype: "error"` and Octopod's
   own fixed text. It is how the session turns down a request it does not handle.
 - `update_settings` and `mcp_set_servers` are not cases.
@@ -239,17 +240,25 @@ be shown in full, so it can only be denied.
 - `AskUserQuestion` is `.question`, readable when `QuestionPrompt.parse` reads it.
 - `ExitPlanMode` is `.plan` with the cleaned plan text. It is readable when the plan is not
   empty, is at most 64 KiB, and the input has no member other than `plan` and `planFilePath`.
-  Approving sends the whole input back, so a member the card does not show (`allowedPrompts`)
-  makes the plan deny-only.
+  A member the card does not show (`allowedPrompts`) makes the plan deny-only.
+  `planFilePath` is the CLI's note of where it saved the plan: it is tolerated, not shown,
+  and never sent back.
 - Any other tool is `.tool` with its input as sent. It is readable only when its name needed
-  no cleaning, because a cleaned name could match a rule written for another tool.
-- `offersSessionScope` is true for a readable tool request with a suggestion whose destination
-  is `session` and that does not set the mode to `bypassPermissions` (`ClaudeOutbound.isEchoable`,
-  the same test the allow uses).
+  no cleaning, because a cleaned name could match a rule written for another tool, and when
+  the card accounts for every member of its input (`Headline.showsWholeInput`): an allow
+  sends the input back whole. For Bash the known members are `command`, `description`,
+  `timeout`, `run_in_background` and `dangerouslyDisableSandbox`; any other makes the
+  request deny-only.
+- A Bash request whose `dangerouslyDisableSandbox` is anything but absent, null or `false`
+  is `alwaysEscalate`: no rule and no phone allows it, and it is never offered for the session.
+- `offersSessionScope` is true for a readable tool request, not always-escalate, with an
+  `addRules` suggestion whose destination is `session` (`ClaudeOutbound.isEchoable`, the same
+  test the allow uses). In the recorded prompts Claude's session suggestions switch the mode
+  or add folders, so they are not offered.
 - An elicitation's form is built by `FormSchema.prompt(message:schema:url:)` and by nothing
   else, so the mapper and the approval broker read a schema the same way (see
-  [Forms](#forms-formschema)). In `url` mode the form has the page and no fields, and a
-  schema sent along is ignored. A schema or page `FormSchema` refuses gives no form.
+  [Forms](#forms-formschema)). No mode, or `form`, is a form. In `url` mode the form has the
+  page and no fields, and a schema sent along is ignored. Any other mode gives no form. A schema or page `FormSchema` refuses gives no form.
 - The request carries the server's message as sent, not cleaned, so the broker can compare
   it with the form's (`FormSchema.carries`). A message over 16 KiB is carried cut and
   cleaned instead, with no form.
@@ -293,8 +302,10 @@ no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODE
 
 ### Start and the handshake
 
-`start()` spawns the process, sends `initialize` and waits for the reply. The checks run in
-this order, and a failure stops the process (`stop(grace: 0)`) before `start()` throws:
+`start()` spawns the process, sends `initialize` and waits for the reply. The reply is judged
+by the task that reads the lines, so `ready` and `catalog` go out before anything the process
+writes after it. The checks run in this order, and a failure stops the process
+(`stop(grace: 0)`) before `start()` throws:
 
 | Check | Failure |
 |---|---|
@@ -329,8 +340,15 @@ Each `system/init` is checked before the mapper sees it:
 
 A session that fails one is stopped for good. The init is not mapped, nothing the process
 writes afterwards is shown, every waiting request fails, the process is stopped with no
-grace, and every later call throws the same failure. The first init comes after the first
-`user` line, so this check runs before any tool does.
+grace, and every later call throws the same failure.
+
+**The API-key window.** The CLI writes its first `system/init` only after the first `user`
+line. So when the `initialize` reply looked like a subscription and the init then names an
+API key, that one message has already been written, and the CLI may have begun a model
+request with it before the process is killed. The session cannot close this window from the
+stream: no recorded control request names the key source before the first message. What it
+does guarantee is that nothing of that turn is shown, no request of it is answered and no
+further message is sent.
 
 ### Lines
 
@@ -343,10 +361,12 @@ handles it on the actor.
   No `control_response` is read then either, so a request of Octopod's can time out while
   the consumer is behind. `stop()` lifts the wait, so what the transport still holds is read
   to its end.
-- A consumer that cancels abandons the queue and stops the transport.
+- A consumer that cancels abandons the queue, and the session then runs its one shutdown
+  (the same as `stop()`, without the interrupt).
 - A `control_response` goes to the request that waits for it (`ControlCorrelator`). One
   that matches no open request is counted.
-- A `control_request` goes to the approval path (below).
+- A `control_request` goes to the approval path (below). A refusal is written from a task
+  of its own, so a process that does not read its input cannot stop the reading of its output.
 - An oversized line is `notice(.oversizedLine)`.
 - Everything else goes to the mapper.
 - A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
@@ -390,6 +410,12 @@ have no answer yet. Ids are `octopod_<n>`.
 - A refusal by the CLI is `refused(<error_code>)`, or `refused("error")` without a code.
 - A line the transport refuses as too long is `refused("line too long")`. Any other write
   failure is `notRunning`.
+- Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
+  injected clock does: a process that stopped reading its input blocks the transport's
+  write. A write not done in time is `timedOut("write")`; the line may still be written
+  later. A message whose write failed or timed out is not counted as sent.
+- The injected clock must move. With a clock that stands still no request expires; writes
+  and `stop()` are still bounded, in real time. `AgentRuntime.clock` says the same.
 
 ### Approvals
 
@@ -406,14 +432,15 @@ have no answer yet. Ids are `octopod_<n>`.
 `answer(_:with:)` writes only for a request that is open in the session and in the mapper
 and has no answer being written. Anything else throws `refused("unknown request")` and
 writes nothing: an id the process never sent, an answered one, one the CLI withdrew. The
-request is closed only after its line was written; a failed write leaves it open.
+request is closed only after its line was written; a failed write leaves it open. A write
+that timed out may still land, so that request takes no second answer.
 
 | Request | Answer | Line |
 |---|---|---|
-| tool | `allow(.once)` | `allow` with the tool's own input as `updatedInput`, unchanged |
-| tool | `allow(.session)` | the same, plus the CLI's session-scoped suggestions as `updatedPermissions`; refused when the request did not offer session scope |
+| tool | `allow(.once)` | `allow` with the tool's own input as `updatedInput`, unchanged. Every member of it is on the card (see the mapper) |
+| tool | `allow(.session)` | the same, plus the CLI's session-scoped `addRules` suggestions as `updatedPermissions`; refused when the request did not offer session scope |
 | tool, plan | `deny(message)` | `deny` with the note, cleaned and cut to 4 KiB, or "The user denied this request." |
-| plan | `allow(.once, switchMode:)` | `allow` whose `updatedInput` holds only `plan` and `planFilePath`; then `set_permission_mode` when a mode was chosen (`rules` or `acceptEdits` only) |
+| plan | `allow(.once, switchMode:)` | `allow` whose `updatedInput` holds only `plan`; then `set_permission_mode` when a mode was chosen (`rules` or `acceptEdits` only) |
 | question | `answers` | `allow` with the input plus `answers` (`QuestionPrompt.updatedInput`), after `QuestionPrompt.validated` |
 | question | `skipQuestion`, `deny` | `deny` with "The user skipped the question" |
 | elicitation | `form(accepted: true, values)` | `accept`, with `content` when the form has fields, after `FormSchema.validated` |
@@ -433,11 +460,15 @@ request is closed only after its line was written; a failed write leaves it open
 `stop()` runs one shutdown, whoever calls it and however often; later callers get the same
 exit.
 
-1. If a turn runs, it sends `interrupt` and waits until the turn ends, at most 5 s on the
-   injected clock for both together.
-2. It calls `transport.stop(grace: 5 s)` once.
-3. It waits for the reading task to deliver `exited`, and returns the exit with its stderr
-   tail cleaned.
+1. It lifts the event queue's hold on reading, so the end of the turn is read even when the
+   consumer is behind.
+2. If a turn runs, it sends `interrupt` from a task of its own and waits until the turn
+   ends: at most `stopWait` (5 s) on the injected clock and in real time, whichever is over
+   first. Neither the interrupt's write nor its answer is waited for.
+3. It calls `transport.stop(grace: 5 s)` once. That also releases a write the process was
+   not reading.
+4. It waits for the reading task to deliver `exited`, and returns the exit with its stderr
+   tail cleaned and the transport's count of lost lines (`AgentExit.lost`).
 
 A session stopped before `start()` emits `exited` and can no longer be started.
 
@@ -624,8 +655,14 @@ Details that matter:
 - **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
   the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
   and only for a tool whose name starts with `mcp__`.
-- **Order of the tool checks:** unreadable, then `alwaysEscalate`, then Codex bypass, then the
-  rules. An unreadable or always-escalate request is asked even when a rule would allow it.
+- **Order of the tool checks:** unreadable, then `alwaysEscalate`, then a Bash call that asks
+  to run outside the sandbox (`Headline.disablesSandbox`, reason "asks to run outside the
+  sandbox"), then Codex bypass, then the rules. Each of the first three is asked even when a
+  rule would allow it.
+- **What a Bash card shows.** `Headline.detail` gives the command and then one line for each
+  member that changes how it runs: `· in background`, `· timeout <n> ms`, `· sandbox
+  disabled`. A value of the wrong kind is shown as written. The record an allow must match
+  holds those lines.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only
@@ -635,6 +672,7 @@ Details that matter:
     `TextSanitizer.plain` (a name with hidden characters would be shown as another tool than
     the one that runs);
   - the detail or the plan was cut to `Headline.maxDetailBytes`;
+  - a Bash input has a member the card does not account for (`Headline.showsWholeInput`);
   - a question could not be parsed;
   - a form is not one `FormSchema.prompt` could have made (`isShownInFull`), or its message
     or page differ from the request's own (`carries`).

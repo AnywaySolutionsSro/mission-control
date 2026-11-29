@@ -19,9 +19,15 @@ final class AgentEventQueue: @unchecked Sendable {
     private var finished = false
     private var draining = false
     private var abandoned = false
+    private var onAbandon: (@Sendable () -> Void)?
 
     init(limit: Int) {
         self.limit = limit
+    }
+
+    /// What `abandon` runs, once: the driver stops its agent when nobody listens any more.
+    func whenAbandoned(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { onAbandon = handler }
     }
 
     /// Events waiting for the consumer.
@@ -78,13 +84,16 @@ final class AgentEventQueue: @unchecked Sendable {
 
     /// The consumer stopped listening: what waits and everything that still comes is dropped.
     func abandon() {
-        lock.withLock {
+        let handler = lock.withLock { () -> (@Sendable () -> Void)? in
             abandoned = true
             events = []
             head = 0
             wakeWriters()
             wakeReaders()
+            defer { onAbandon = nil }
+            return onAbandon
         }
+        handler?()
     }
 
     /// The next event, or nil once the queue finished and is empty, or was abandoned.
@@ -126,5 +135,49 @@ final class AgentEventQueue: @unchecked Sendable {
     private func wakeReaders() {
         for reader in readers { reader.resume(returning: nil) }
         readers = []
+    }
+}
+
+/// Runs work that may never finish, and stops waiting for it after a bound in real time.
+enum BoundedWork {
+    enum Outcome<Value: Sendable>: Sendable {
+        case finished(Value)
+        /// Not finished within the bound. The work goes on in its own task.
+        case late
+    }
+
+    /// Resumes one continuation, once: with the work's value or with `late`, whichever is first.
+    private final class Gate<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiter: CheckedContinuation<Outcome<Value>, Never>?
+
+        init(_ waiter: CheckedContinuation<Outcome<Value>, Never>) {
+            self.waiter = waiter
+        }
+
+        func open(_ outcome: Outcome<Value>) {
+            let waiting = lock.withLock { () -> CheckedContinuation<Outcome<Value>, Never>? in
+                defer { waiter = nil }
+                return waiter
+            }
+            waiting?.resume(returning: outcome)
+        }
+    }
+
+    /// `work`'s value, or `late` once `limit` of real time has passed. The caller is never
+    /// held longer than `limit`, even by work that ignores cancellation.
+    static func run<Value: Sendable>(within limit: Duration, _ work: @escaping @Sendable () async -> Value) async -> Outcome<Value> {
+        await withCheckedContinuation { continuation in
+            let gate = Gate(continuation)
+            let timer = Task {
+                // Cancelled when the work finished first: then there is nothing to say.
+                guard (try? await Task.sleep(for: limit)) != nil else { return }
+                gate.open(.late)
+            }
+            Task {
+                gate.open(.finished(await work()))
+                timer.cancel()
+            }
+        }
     }
 }

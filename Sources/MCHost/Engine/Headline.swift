@@ -16,6 +16,12 @@ public enum Headline {
         "Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
     ]
 
+    /// The members of a Bash input the card accounts for. `description` is the agent's note
+    /// and changes nothing that runs; the other three are shown when they are set.
+    static let bashMembers: Set<String> = ["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]
+    static let backgroundNote = "· in background"
+    static let unsandboxedNote = "· sandbox disabled"
+
     /// The detail shown on a card and whether it was cut to `maxDetailBytes`.
     public struct Detail: Equatable, Sendable {
         public let text: String
@@ -61,12 +67,14 @@ public enum Headline {
         TextSanitizer.plain(project + " · " + toolName + " needs you", maxLength: maxLength)
     }
 
-    /// The Bash command; for an edit tool "Path: <resolved target>" on its own line, then
-    /// each other input field; otherwise the tool input as compact JSON. Cut to `maxDetailBytes`.
+    /// The Bash command, then one line for each member that changes how it runs (in the
+    /// background, a timeout, the sandbox off); for an edit tool "Path: <resolved target>" on
+    /// its own line, then each other input field; otherwise the tool input as compact JSON.
+    /// Cut to `maxDetailBytes`.
     public static func detail(toolName: String, input: JSONValue) -> Detail {
         let text: String
         if toolName == "Bash", let command = input["command"]?.stringValue {
-            text = command
+            text = ([command] + bashNotes(input)).joined(separator: "\n")
         } else if let field = editTargets[toolName] {
             text = editDetail(input, pathField: field)
         } else {
@@ -74,6 +82,41 @@ public enum Headline {
         }
         let cut = truncate(text, maxBytes: maxDetailBytes)
         return Detail(text: cut, truncated: cut != text)
+    }
+
+    /// One line per Bash member that changes how the command runs. `false` and absent are the
+    /// defaults and say nothing; any other value is shown, as written when it is not `true`.
+    private static func bashNotes(_ input: JSONValue) -> [String] {
+        var notes: [String] = []
+        if let background = set(input["run_in_background"]) {
+            notes.append(background == .bool(true) ? backgroundNote : "· run_in_background: " + compactJSON(background))
+        }
+        if let timeout = input["timeout"], timeout != .null {
+            notes.append("· timeout " + compactJSON(timeout) + " ms")
+        }
+        if let unsandboxed = set(input["dangerouslyDisableSandbox"]) {
+            notes.append(unsandboxed == .bool(true) ? unsandboxedNote : "· dangerouslyDisableSandbox: " + compactJSON(unsandboxed))
+        }
+        return notes
+    }
+
+    /// A flag's value unless it is absent, null or `false`.
+    private static func set(_ flag: JSONValue?) -> JSONValue? {
+        flag == .null || flag == .bool(false) ? nil : flag
+    }
+
+    /// False when the input holds a member the detail neither shows nor accounts for: an
+    /// allow would send it back unseen, so such a request can only be denied. Only Bash has
+    /// such members: every other detail shows the whole input.
+    public static func showsWholeInput(toolName: String, input: JSONValue) -> Bool {
+        guard toolName == "Bash", case .object(let members) = input, members["command"]?.stringValue != nil else { return true }
+        return members.keys.allSatisfy(bashMembers.contains)
+    }
+
+    /// True for a Bash call that asks to run outside the sandbox (anything but an absent,
+    /// null or `false` flag): never a rule's to allow.
+    public static func disablesSandbox(toolName: String, input: JSONValue) -> Bool {
+        toolName == "Bash" && set(input["dangerouslyDisableSandbox"]) != nil
     }
 
     /// "Path: …", then every other field in key order: a string as `key:` and its text on

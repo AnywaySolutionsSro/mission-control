@@ -40,7 +40,7 @@ extension ClaudeSession {
     /// - an id that is already open is denied, and the request shown under that id is
     ///   withdrawn (what the user reads may no longer be what the CLI asks);
     /// - past the mapper's bound on open requests, the new one is denied.
-    func asked(_ id: String, _ request: ClaudeControlRequest, at now: Date) async {
+    func asked(_ id: String, _ request: ClaudeControlRequest, at now: Date) {
         let events = mapper.map(.controlRequest(id: id, request), at: now)
         if case .approval(let shown)? = events.first {
             open[id] = OpenRequest(shown: shown, suggestions: Self.suggestions(of: request))
@@ -51,7 +51,10 @@ extension ClaudeSession {
         var told = mapper.withdraw(id)
         if case .other = request { told.append(.notice(.warning(Self.unsupportedRequestWarning))) }
         emit(told)
-        try? await write(Self.refusal(of: request, id: id))
+        // Written from its own task: a process that does not read its input must not stop
+        // the reading of its output.
+        let refusal = Self.refusal(of: request, id: id)
+        Task { try? await self.write(refusal) }
     }
 
     private static func suggestions(of request: ClaudeControlRequest) -> [JSONValue] {
@@ -78,9 +81,16 @@ extension ClaudeSession {
         }
         let reply = try Self.reply(to: request, id: id.raw, with: answer)
         answering.insert(id.raw)
-        defer { answering.remove(id.raw) }
-        // A failed write leaves the request open: the process is gone, and its end withdraws it.
-        try await write(reply.message)
+        do {
+            try await write(reply.message)
+        } catch {
+            // A failed write leaves the request open: the process is gone, and its end
+            // withdraws it. A write that only timed out may still land, so that request
+            // takes no second answer.
+            if error != .timedOut(Self.writeStep) { answering.remove(id.raw) }
+            throw error
+        }
+        answering.remove(id.raw)
         open[id.raw] = nil
         mapper.resolved(id)
         if let mode = reply.switchMode { await switchMode(to: mode) }
@@ -136,13 +146,13 @@ extension ClaudeSession {
         return .allow(requestId: id, updatedInput: input, sessionSuggestions: request.suggestions)
     }
 
-    /// A plan's approval grants what the card showed and nothing else: the input goes back
-    /// with the members the card shows only, and a plan that had any other is deny-only.
+    /// A plan's approval grants what the card showed and nothing else: only the plan's text
+    /// goes back, and a plan with a member outside `planMembers` is deny-only.
     private static func approval(_ id: String, plan raw: JSONValue, switchingTo mode: PermissionMode?, _ shown: ApprovalRequest)
         throws(AgentFailure) -> Reply {
         guard shown.readable, case .object(let members) = raw else { throw .refused(denyOnly) }
         guard mode.map(planSwitchModes.contains) ?? true else { throw .refused("mode switch not allowed") }
-        let granted = members.filter { ClaudeEventMapper.planMembers.contains($0.key) }
+        let granted = members.filter { $0.key == ClaudeEventMapper.planText }
         return Reply(
             message: .allow(requestId: id, updatedInput: .object(granted), sessionSuggestions: []), switchMode: mode)
     }

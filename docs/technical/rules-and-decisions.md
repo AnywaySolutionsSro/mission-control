@@ -148,7 +148,7 @@ The same file-identity rules guard other features:
 1. **Re-attach.** If a decision with this `requestId` exists, the request re-attaches to it. The session and the tool name must match. A resolved decision is answered at once. A pending one waits again.
 2. **Question.** If the tool is `AskUserQuestion`, the request becomes a question. See below.
 3. **Evaluate.** `rules.evaluate` runs with the session's checkout root and the `cwd` from the payload.
-4. **Record.** A `DecisionRecord` is built. `Headline.make` writes the one-line headline (at most 120 characters). `Headline.detail` writes the detail, cut to 16 384 bytes (`Headline.maxDetailBytes`). A cut detail sets `detailTruncated`.
+4. **Record.** A `DecisionRecord` is built. `Headline.make` writes the one-line headline (at most 120 characters). `Headline.detail` writes the detail, cut to 16 384 bytes (`Headline.maxDetailBytes`). For Bash it is the command, then one line for each member that changes how it runs (`· in background`, `· timeout <n> ms`, `· sandbox disabled`). A cut detail sets `detailTruncated`.
 5. **Allowed by rule.** The record is stored as `allowed` with `decidedBy: .rule(name)`. `decisionResolved` is emitted. The agent gets an allow.
 6. **Needs the user.** The record is stored as `pending` with `ruleReason`: the escalate reason, or `not covered by rules` (`HostEngine.undecidedReason`). `decisionCreated` is emitted, the session becomes `waitingOnMe`, and the phone is told. The request then waits.
 

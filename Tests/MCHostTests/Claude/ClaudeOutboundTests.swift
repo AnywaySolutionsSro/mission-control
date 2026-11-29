@@ -29,7 +29,7 @@ extension ClaudeOutbound {
 /// that is not a case cannot be sent; §7.2's banned requests are not cases.
 struct ClaudeOutboundTests {
     static let session = JSONValue.object([
-        "type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("session"),
+        "type": .string("addRules"), "behavior": .string("allow"), "destination": .string("session"),
     ])
     static let suggestions: [JSONValue] = [
         session,
@@ -41,6 +41,9 @@ struct ClaudeOutboundTests {
         .object(["destination": .number(1)]),
         .string("session"),
         .object(["type": .string("setMode"), "mode": .string("bypassPermissions"), "destination": .string("session")]),
+        .object(["type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("session")]),
+        .object(["type": .string("addDirectories"), "directories": .array([.string("/")]), "destination": .string("session")]),
+        .object(["type": .string("removeRules"), "destination": .string("session")]),
     ]
 
     static func text(_ message: ClaudeOutbound, _ requestId: String = "req_1") -> String {

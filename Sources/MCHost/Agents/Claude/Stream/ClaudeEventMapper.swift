@@ -126,7 +126,8 @@ struct ClaudeEventMapper: Sendable {
         }
         turnIsRunning = false
         let tail = TextSanitizer.multiline(exit.stderrTail, maxBytes: Self.maxStderrBytes)
-        return events + [.exited(AgentExit(status: exit.status, signal: exit.signal, reason: exit.reason, stderrTail: tail))]
+        return events + [.exited(AgentExit(
+            status: exit.status, signal: exit.signal, reason: exit.reason, stderrTail: tail, lost: exit.lost))]
     }
 
     // MARK: Turns

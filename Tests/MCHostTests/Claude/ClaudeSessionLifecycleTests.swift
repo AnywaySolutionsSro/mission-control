@@ -78,6 +78,60 @@ struct ClaudeSessionLifecycleTests {
         #expect(transport.stopCalls == 1)
     }
 
+    @Test func stoppingIsNotHeldByAProcessThatReadsNothing() async throws {
+        // The clock stands still and the interrupt's write never returns: real time bounds both.
+        let transport = HandTransport()
+        let session = try await H.started(transport)
+        _ = try await session.send(H.input("go"))
+        transport.send(H.handInit)
+        _ = await H.events(session, until: H.isTurnStart)
+        transport.block()
+        #expect(await session.stop() == ScriptedTransport.requestedExit)
+        #expect(transport.stopCalls == 1)
+        #expect(await H.allEvents(session).suffix(2) == [
+            .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(ScriptedTransport.requestedExit),
+        ])
+    }
+
+    @Test func stoppingReadsTheTurnsEndEvenWhenNobodyTakesEvents() async throws {
+        // The queue is full and nobody reads it: stop must still see the interrupted turn end.
+        let flood = Array(repeating: #"{"oversized":9}"#, count: ClaudeSession.maxQueuedEvents + 50)
+        let script = H.script([H.expectUser, H.initLine()] + flood + interruptReply)
+        let (session, transport) = H.make(script)
+        try await session.start()
+        _ = try await session.send(H.input("go"))
+        await H.eventually("the session stops reading") { session.queue.waitingWriters == 1 }
+        _ = await session.stop()
+        #expect(transport.unmetExpectations.isEmpty)
+        #expect(await H.allEvents(session).filter(H.isTurnEnd) == [.turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false))])
+    }
+
+    @Test func aWriteThatDoesNotReturnTimesOutAndTheMessageIsNotCountedAsSent() async throws {
+        let transport = HandTransport()
+        let log = SessionLog()
+        let session = try await H.started(transport, log: log)
+        transport.block()
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("go")) }
+        #expect(await !session.sent.contains(H.first))
+        #expect(await !session.awaitingTurn)
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.apply(.model("opus")) }
+        #expect(await session.correlator.isEmpty)
+        #expect(log.lines.contains("claude session s1: write timed out: user"))
+        _ = await session.stop()
+    }
+
+    @Test func theLinesTheTransportLostAreReportedWithTheExit() async throws {
+        let transport = HandTransport()
+        let session = try await H.started(transport)
+        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "\u{1B}[1mbye", lost: 3)
+        transport.output.yield(.exited(exit))
+        transport.output.finish()
+        let cleaned = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "bye", lost: 3)
+        #expect(await H.allEvents(session).last == .exited(cleaned))
+        #expect(await session.stop() == cleaned)
+        #expect(await session.stop().lost == 3)
+    }
+
     @Test func aSessionStoppedBeforeItStartedNeverStarts() async {
         let (session, transport) = H.make(H.script())
         #expect(await session.stop() == ScriptedTransport.requestedExit)

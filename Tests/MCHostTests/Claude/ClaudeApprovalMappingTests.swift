@@ -101,13 +101,41 @@ struct ClaudeApprovalMappingTests {
     }
 
     @Test func aSessionSuggestionOffersSessionScopeAndASettingsOneDoesNot() {
-        let session = #"[{"type":"addRules","destination":"localSettings"},{"type":"setMode","mode":"acceptEdits","destination":"session"}]"#
+        let session = #"[{"type":"addRules","destination":"localSettings"},{"type":"addRules","destination":"session"}]"#
         let settings = #"[{"type":"addRules","destination":"userSettings"},{"type":"addRules","destination":"localSettings"}]"#
-        let bypass = #"[{"type":"setMode","mode":"bypassPermissions","destination":"session"}]"#
         #expect(asked(Self.canUseTool("Write", suggestions: session))?.offersSessionScope == true)
         #expect(asked(Self.canUseTool("Write", suggestions: settings))?.offersSessionScope == false)
-        // Bypass is a mode the user picks, never an approval's side effect.
-        #expect(asked(Self.canUseTool("Write", suggestions: bypass))?.offersSessionScope == false)
+        // "For this session" adds rules and nothing else: a mode switch, more folders or
+        // removed rules are not what the card says, so they are never an offer.
+        for other in ["setMode\",\"mode\":\"acceptEdits", "setMode\",\"mode\":\"bypassPermissions", "addDirectories", "removeRules", "replaceRules"] {
+            let suggestions = #"[{"type":"\#(other)","destination":"session"}]"#
+            #expect(asked(Self.canUseTool("Write", suggestions: suggestions))?.offersSessionScope == false, "\(other)")
+        }
+    }
+
+    @Test func aBashMemberTheCardDoesNotShowMakesTheRequestDenyOnly() {
+        let shown = #"{"command":"make","description":"Build","timeout":600000,"run_in_background":true}"#
+        #expect(asked(Self.canUseTool("Bash", shown))?.readable == true)
+        #expect(asked(Self.canUseTool("Bash", shown))?.alwaysEscalate == false)
+        for extra in [#""env":{"A":"1"}"#, #""sandbox":false"#, #""shell":"/bin/zsh""#, #""Timeout":1"#] {
+            #expect(asked(Self.canUseTool("Bash", #"{"command":"make",\#(extra)}"#))?.readable == false, "\(extra)")
+        }
+    }
+
+    @Test func aCommandOutsideTheSandboxIsNeverARulesToAllow() {
+        let session = #"[{"type":"addRules","destination":"session"}]"#
+        for flag in ["true", #""yes""#, "1"] {
+            let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
+            #expect(request?.alwaysEscalate == true, "\(flag)")
+            #expect(request?.offersSessionScope == false)
+            #expect(request?.readable == true)
+        }
+        for flag in ["false", "null"] {
+            let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
+            #expect(request?.alwaysEscalate == false && request?.offersSessionScope == true, "\(flag)")
+        }
+        // Another tool's member of that name is that tool's own business, and is shown as JSON.
+        #expect(asked(Self.canUseTool("Write", #"{"dangerouslyDisableSandbox":true}"#))?.alwaysEscalate == false)
     }
 
     @Test func theRecordedRequestsMap() throws {
@@ -118,7 +146,9 @@ struct ClaudeApprovalMappingTests {
         let requests = events.compactMap { event in
             if case .approval(let request) = event { request } else { nil }
         }
-        #expect(requests.map(\.offersSessionScope) == [true, true, false, false, false, false])
+        // The recorded session suggestions switch the mode or add folders: none adds rules, so
+        // none is offered as "for this session".
+        #expect(requests.map(\.offersSessionScope) == [false, false, false, false, false, false])
         #expect(requests.map(\.readable) == [true, true, true, true, true, true])
         #expect(events.contains(.approvalCancelled(AgentRequestID(raw: "00000000-0000-4000-8000-000000000011"))))
         #expect(events.count == 7)
@@ -282,6 +312,11 @@ struct ClaudeApprovalMappingTests {
         #expect(page == FormPrompt(message: "Sign in", fields: [], url: "https://example.com/auth?state=1"))
         #expect(url == "https://example.com/auth?state=1" && readable == true)
         #expect(form(#""mode":"url","url":"HTTP://localhost:8080/cb""#).2 == true)
+        // A mode Octopod does not know is neither a form nor a page.
+        let unknown = asked(Self.elicitation(#""mode":"voice","requested_schema":{"type":"object","properties":{}}"#))
+        #expect(unknown?.kind == .elicitation(server: "github", message: "Sign in", form: nil, url: nil))
+        #expect(unknown?.readable == false)
+        #expect(form(#""mode":"form""#).2 == true)
         // A page never takes fields from a schema sent along.
         let both = form(#""mode":"url","url":"https://example.com/","requested_schema":{"type":"object","properties":{"a":{"type":"string"}}}"#)
         #expect(both.0?.fields == [])

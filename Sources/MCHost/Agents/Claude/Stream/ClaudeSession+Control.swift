@@ -6,6 +6,8 @@ import MCProtocol
 /// has a deadline.
 extension ClaudeSession {
     static let maxInputBytes = 1 << 20
+    /// `timedOut`'s text for a line that was not written in time.
+    static let writeStep = "write"
     static let maxThinkingTokens = 1_000_000
     static let maxCatalogEntries = 512
     static let maxAliases = 8
@@ -24,12 +26,14 @@ extension ClaudeSession {
         guard !input.text.isEmpty, input.text.utf8.count <= Self.maxInputBytes else { throw .refused("message size") }
         let wasAwaiting = awaitingTurn
         let working = mapper.turnIsRunning || wasAwaiting
-        sent.insert(input.clientId)
+        let isNew = sent.insert(input.clientId)
         awaitingTurn = !mapper.turnIsRunning
         do {
             try await write(.user(uuid: input.clientId, text: input.text, images: []))
         } catch {
+            // Not sent: nothing the process says about that id is this message's.
             awaitingTurn = wasAwaiting
+            if isNew { sent.remove(input.clientId) }
             throw error
         }
         return working ? .injected : .startedTurn
@@ -107,15 +111,32 @@ extension ClaudeSession {
         return try reply.get()
     }
 
-    /// Writes one line. A line the transport cannot carry is `refused`; any other failure
-    /// means the process is not there.
+    /// Writes one line, waiting at most `writeTimeout` of real time: a process that stopped
+    /// reading its input blocks the transport's write, and must not block the caller. A
+    /// line the transport cannot carry is `refused`, one that was not written in time is
+    /// `timedOut("write")` (it may still be written later), and any other failure means the
+    /// process is not there.
     func write(_ message: ClaudeOutbound, requestId: String = "") async throws(AgentFailure) {
-        do {
-            try await transport.write(message.line(requestId: requestId))
-        } catch {
+        let line = message.line(requestId: requestId)
+        let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
+            do throws(TransportFailure) {
+                try await transport.write(line)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        switch outcome {
+        case .finished(nil): return
+        case .finished(.lineTooLong?):
             note("write failed: \(message.name)")
-            if case .lineTooLong = error { throw .refused("line too long") }
+            throw .refused("line too long")
+        case .finished:
+            note("write failed: \(message.name)")
             throw .notRunning
+        case .late:
+            note("write timed out: \(message.name)")
+            throw .timedOut(Self.writeStep)
         }
     }
 

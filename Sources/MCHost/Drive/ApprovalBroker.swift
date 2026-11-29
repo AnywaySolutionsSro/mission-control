@@ -60,6 +60,8 @@ public enum ApprovalBroker {
     public static let unsupportedFormRule = "form not supported"
     /// `ruleReason` of a request that is never the rules' to allow (Codex asking for more permissions).
     public static let escalationReason = "asks for more permissions"
+    /// `ruleReason` of a command that asks to run outside the sandbox: never a rule's to allow.
+    public static let sandboxReason = "asks to run outside the sandbox"
     /// `ruleReason` of a request the app cannot decode or show in full.
     public static let unreadableReason = "a request the app cannot show in full"
     public static let planReason = "the plan needs your approval"
@@ -101,7 +103,8 @@ public enum ApprovalBroker {
             let named = plain == name && !name.isEmpty
             return Shown(
                 toolName: label, detail: detail.text, detailTruncated: detail.truncated,
-                denyOnly: !request.readable || !named || detail.truncated)
+                denyOnly: !request.readable || !named || detail.truncated
+                    || !Headline.showsWholeInput(toolName: name, input: input))
         case .question(let prompt, let raw):
             guard request.readable, let prompt else {
                 let detail = Headline.detail(toolName: QuestionLimits.toolName, input: raw)
@@ -150,6 +153,7 @@ public enum ApprovalBroker {
             let headline = Headline.make(toolName: shown.toolName, input: input, project: project)
             guard !shown.denyOnly else { return ask(unreadableReason, headline: headline) }
             guard !request.alwaysEscalate else { return ask(escalationReason, headline: headline) }
+            guard !Headline.disablesSandbox(toolName: name, input: input) else { return ask(sandboxReason, headline: headline) }
             if bypassAllows(name, in: session) { return .answer(.allow(scope: .once, switchMode: nil), rule: bypassRule) }
             let cwd = request.cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             switch rules.evaluate(toolName: name, toolInput: input, projectRoot: checkout, cwd: cwd) {

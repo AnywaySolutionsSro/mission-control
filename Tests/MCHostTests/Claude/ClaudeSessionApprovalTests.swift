@@ -49,6 +49,25 @@ struct ClaudeSessionApprovalTests {
         #expect(transport.unmetExpectations.isEmpty)
     }
 
+    @Test func whatChangesHowACommandRunsGoesBackExactlyAsShown() async throws {
+        let input = #"{"command":"make","timeout":600000,"run_in_background":true,"dangerouslyDisableSandbox":true}"#
+        let (session, transport, request) = try await asking([H.canUseTool("f1", input: input)])
+        #expect(request.alwaysEscalate && request.readable)
+        #expect(ApprovalBroker.shown(request).detail == "make\n· in background\n· timeout 600000 ms\n· sandbox disabled")
+        try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
+        #expect(transport.written.last?["response"]?["response"]?["updatedInput"]
+            == ["command": "make", "timeout": 600_000, "run_in_background": true, "dangerouslyDisableSandbox": true])
+    }
+
+    @Test func aCommandWithAMemberNobodySawIsNeverAllowed() async throws {
+        let (session, transport, request) = try await asking([H.canUseTool("f1", input: #"{"command":"make","env":{"PATH":"/tmp"}}"#)])
+        #expect(!request.readable)
+        await #expect(throws: AgentFailure.refused("the request can only be denied")) {
+            try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
+        }
+        #expect(transport.written.count == 2)
+    }
+
     @Test func forThisSessionEchoesOnlyTheSessionSuggestion() async throws {
         let (session, transport, _) = try await asking("claude/permission-allow")
         try await session.answer(f1, with: .allow(scope: .session, switchMode: nil))
@@ -154,7 +173,8 @@ struct ClaudeSessionApprovalTests {
         let second = try #require(H.approvals(await H.events(session, until: H.isApproval)).first)
         #expect(first.readable && !second.readable)
         try await session.answer(first.id, with: .allow(scope: .once, switchMode: .acceptEdits))
-        let plan: JSONValue = ["plan": "1. Add the test\n2. Make it pass", "planFilePath": "/tmp/octopod-scripted/plan.md"]
+        // Only the plan's text goes back: not where the CLI saved it.
+        let plan: JSONValue = ["plan": "1. Add the test\n2. Make it pass"]
         #expect(transport.written[2] == response("p1", ["behavior": "allow", "updatedInput": plan]))
         #expect(transport.written[3]["request"] == ["subtype": "set_permission_mode", "mode": "acceptEdits"])
         // The plan that would also grant Bash prompts nobody saw: deny only.
@@ -312,6 +332,35 @@ struct ClaudeSessionApprovalTests {
         await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .allow(scope: .once, switchMode: nil)) }
         #expect(!transport.written.contains { $0["type"] == "control_response" })
         #expect(await H.allEvents(session).contains(.approvalCancelled(f1)))
+    }
+
+    @Test func anAnswerWhoseWriteTimedOutTakesNoSecondAnswer() async throws {
+        let transport = HandTransport()
+        let log = SessionLog()
+        let session = try await H.started(transport, log: log)
+        _ = try await session.send(H.input("go"))
+        transport.send(H.handInit)
+        transport.send(#"{"type":"control_request","request_id":"f1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#)
+        _ = await H.events(session, until: H.isApproval)
+        transport.block()
+        // The line may still land, so the same request must not get another answer after it.
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.answer(f1, with: .allow(scope: .once, switchMode: nil)) }
+        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(f1, with: .deny(message: nil)) }
+        #expect(log.lines.contains("claude session s1: write timed out: allow"))
+        _ = await session.stop()
+    }
+
+    @Test func aRefusalThatCannotBeWrittenDoesNotStopTheReading() async throws {
+        let transport = HandTransport()
+        let session = try await H.started(transport)
+        transport.block()
+        transport.send(#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback"}}"#)
+        transport.output.yield(.oversizedLine(bytes: 7))
+        // The refusal is stuck in the transport; what the process writes next is still read.
+        let events = await H.events(session) { $0 == .notice(.oversizedLine(7)) }
+        #expect(H.warnings(events) == ["unsupported-request"])
+        await H.eventually("the refusal is being written") { transport.stuckWrites == 1 }
+        _ = await session.stop()
     }
 
     // MARK: Requests nobody can see

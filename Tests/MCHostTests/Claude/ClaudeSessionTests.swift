@@ -304,6 +304,8 @@ struct ClaudeSessionTests {
         let session = H.session(transport, log: log)
         try await session.start()
         await #expect(throws: AgentFailure.refused("line too long")) { try await session.send(H.input("too long")) }
+        // Not sent: the id is not one of this session's messages.
+        #expect(await !session.sent.contains(H.first))
         #expect(try await session.send(H.input("fits", id: H.second)) == .startedTurn)
         #expect(log.lines.contains("claude session s1: write failed: user"))
         #expect(transport.inner.unmetExpectations.isEmpty)
@@ -327,7 +329,11 @@ struct ClaudeSessionTests {
     @Test func onlyTheLatestMessagesAreRemembered() {
         let sent = ClaudeSentMessages()
         let ids = (0...ClaudeSentMessages.limit).map { _ in UUID() }
-        for id in ids + [ids[5]] { sent.insert(id) }
+        for id in ids { #expect(sent.insert(id)) }
+        #expect(!sent.insert(ids[5]))
+        sent.remove(ids[7])
+        sent.remove(ids[7])
+        #expect(!sent.contains(ids[7]))
         #expect(!sent.contains(ids[0]))
         #expect(sent.contains(ids[1]) && sent.contains(ids[5]) && sent.contains(ids[ClaudeSentMessages.limit]))
     }
