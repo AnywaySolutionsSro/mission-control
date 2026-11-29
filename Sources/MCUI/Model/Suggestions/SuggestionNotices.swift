@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MCProtocol
 import Observation
@@ -11,7 +12,7 @@ struct SuggestionNoticeLedger: Codable, Equatable, Sendable {
     static let itemMemory: TimeInterval = 30 * 24 * 60 * 60
     static let maxItems = 256
 
-    /// When each item (`id|facts`) was first seen urgent.
+    /// When each item (`key(_:)`: its id and facts, hashed) was first seen urgent.
     var items: [String: Date] = [:]
     /// When each kind last notified.
     var kinds: [String: Date] = [:]
@@ -23,7 +24,7 @@ struct SuggestionNoticeLedger: Codable, Equatable, Sendable {
         forget(before: now)
         var admitted: [Suggestion] = []
         for item in suggestions.prefix(SuggestionsStore.maxItems) where item.urgency == .urgent {
-            let key = item.id + "|" + item.facts
+            let key = Self.key(item)
             guard items[key] == nil else { continue }
             items[key] = now
             let kind = item.kind.rawValue
@@ -33,6 +34,12 @@ struct SuggestionNoticeLedger: Codable, Equatable, Sendable {
         }
         trim()
         return admitted
+    }
+
+    /// An item's key: a SHA-256 of its id and facts, so a stored key is 64 characters
+    /// whatever the wire sent.
+    static func key(_ item: Suggestion) -> String {
+        SHA256.hash(data: Data((item.id + "\u{0}" + item.facts).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Drops items older than `itemMemory`, and any date in the future (a clock set back).

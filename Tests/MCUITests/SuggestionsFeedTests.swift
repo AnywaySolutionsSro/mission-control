@@ -84,7 +84,7 @@ struct SuggestionsFeedTests {
         model.apply(.suggestions(items: [S.rg, S.npm, S.docker], more: 0, mutes: []))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("octopod-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        model.suggestions.pasteboard = pasteboard
+        model.suggestions.copy = SuggestionPasteboard(pasteboard: pasteboard).write
         let view = SuggestionsFeed(model: model, store: model.suggestions)
         view.take(S.npm.id)
         #expect(model.suggestions.selection == S.npm.id)

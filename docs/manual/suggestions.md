@@ -36,9 +36,10 @@ The **⋯** menu on each row has **Snooze for a Day**, **Snooze for a Week**, **
 
 - **Dismiss** hides the row. It comes back only when its facts change: a newer version, a different problem.
 - **Snooze** hides it for a day or a week. Snoozing an idea also pauses the supervisor's own ideas for that project while the snooze lasts.
+- **Ideas are snoozed and muted from Home's Suggestions**, on the idea's row (`s`, `S`, or the **⋯** menu). The project page's idea cards have only **Dismiss**.
 - **Don't suggest this again** stops suggestions about that package (or that project's ideas). **Don't suggest any …** stops the whole kind. Muting ideas as a kind stops the supervisor's own ideas for every project.
 
-Rows leave at once. If the Studio refuses (for example the item is already gone), the row comes back. Mutes are listed in **Settings › Supervisor › Suggestions**, where **Suggest Again** undoes each one.
+Rows leave at once. If the Studio refuses (for example the item is already gone), the rows that request hid come back; others stay hidden. Mutes are listed in **Settings › Supervisor › Suggestions**, where **Suggest Again** undoes each one.
 
 ## The keyboard
 
@@ -54,19 +55,23 @@ Click a row to give the list the keyboard. Then:
 | `S` (⇧S) | Snooze for a week |
 | Escape | Put a shown command away; pressed again, leave the list |
 
-After a dismissal or snooze, the next row takes the keyboard. Keys held with ⌘, ⌥ or ⌃ still go to the window. Moving needs no connection; acting waits for the Studio.
+After a dismissal or snooze, the next row takes the keyboard. When the last row leaves (yours or the Studio's update of the list), the window takes the keyboard back. Keys held with ⌘, ⌥ or ⌃ still go to the window. Moving needs no connection; acting waits for the Studio.
+
+Clicking a suggestion's notification opens Home with the keyboard on its row.
 
 ## What an update does
 
 Only Homebrew formulae and global npm, pnpm and pip (`--user`) packages can be updated from a row.
 
-- **Before it runs**, the row shows the exact command. It runs on the Studio as you, without an administrator password. The package's own install scripts run too, as they would in Terminal: npm and pnpm lifecycle scripts, a pip build, a Homebrew formula.
+- **Before it runs**, the row shows the exact command. If the list changes that row while it is shown (newer versions, another command), the command is put away and nothing is sent: press Return again to see the new one. It runs on the Studio as you, without an administrator password. The package's own install scripts run too, as they would in Terminal: npm and pnpm lifecycle scripts, a pip build, a Homebrew formula.
 - **On a laptop**, **Run Update** and **Open Software Update** ask for Touch ID first when this Mac has an approval key. If you cancel, nothing is sent.
 - **The Studio checks again.** It looks at the package's versions again and runs nothing if they changed since the row was drawn: the row then says "Not run: the versions changed; the list was refreshed".
 - **One at a time.** While one update runs, another row's **Run Update** says "Not run: another update is running". The running row keeps its log.
 - **The log** streams into the row: the newest lines in a box that does not grow. **Show all N lines** opens the last 200 lines.
 - **The end** is a chip: **Updated**, **Failed · exit status N**, **Stopped after 15 minutes**, or **Not run:** and the reason. An updated package leaves the list; its row stays until you dismiss it (`d`), so you can read the result.
 - If the link drops while an update runs, the row says "Link lost: it may still be running on the Studio".
+- If the Studio does not answer within a minute of sending, the row offers its **Update…** again.
+- **Open Software Update** is sent once; pressing it again within 5 seconds does nothing.
 
 ## Notifications
 

@@ -503,7 +503,7 @@ public final class AppModel {
         case .suggestions(let items, let more, let mutes):
             suggestions.apply(items: items, more: more, mutes: mutes)
         case .updateProgress(let id, let state, let logTail):
-            suggestions.applyProgress(id: id, state: state, logTail: logTail)
+            applySuggestionProgress(id: id, state: state, logTail: logTail)
         case .pong, .ports, .forwardAuthorized, .signInLinks:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
@@ -778,6 +778,7 @@ public final class AppModel {
         pruneQueue()
         rebuildAttention()
         trimTimelines()
+        suggestionsTick()
     }
 
     /// Advances `now` every `interval` until the task is cancelled.
@@ -785,19 +786,5 @@ public final class AppModel {
         while (try? await Task.sleep(for: interval)) != nil {
             tick()
         }
-    }
-}
-
-/// A verdict sent to the host and not yet confirmed, with the record it was given on.
-struct InFlightVerdict: Equatable {
-    let record: DecisionRecord
-    let verdict: Verdict
-    let message: String?
-    /// A plain verdict that may be re-sent as it is (see `removeOptimistically`).
-    let resendable: Bool
-    var resent = false
-
-    func resending() -> InFlightVerdict {
-        InFlightVerdict(record: record, verdict: verdict, message: message, resendable: resendable, resent: true)
     }
 }

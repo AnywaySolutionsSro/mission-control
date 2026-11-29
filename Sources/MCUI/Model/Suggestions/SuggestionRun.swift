@@ -18,10 +18,17 @@ public struct SuggestionRun: Equatable, Sendable {
     public let phase: Phase
     /// The last lines of the log, cleaned (`SuggestionLog.lines`).
     public let log: [String]
+    /// When a `starting` run was sent (`SuggestionsStore.expireStarts`).
+    let startedAt: Date?
 
     public init(phase: Phase, log: [String] = []) {
+        self.init(phase: phase, log: log, startedAt: nil)
+    }
+
+    init(phase: Phase, log: [String] = [], startedAt: Date?) {
         self.phase = phase
         self.log = log
+        self.startedAt = startedAt
     }
 
     init(_ state: UpdateState, logTail: String) {
@@ -32,6 +39,7 @@ public struct SuggestionRun: Equatable, Sendable {
         case .refused(let reason): phase = .refused(CardText.plain(reason, maxLength: SuggestionLog.reasonLength))
         }
         log = SuggestionLog.lines(logTail)
+        startedAt = nil
     }
 
     public var isActive: Bool { phase == .starting || phase == .running }

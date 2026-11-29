@@ -1,5 +1,37 @@
+import AppKit
 import MCProtocol
 import SwiftUI
+
+extension SuggestionKey {
+    /// Nil for any other key, and for any key held with ⌘, ⌥ or ⌃: those stay the window's.
+    public init?(_ input: KeyInput) {
+        let modifiers = input.modifiers
+        if input.key == "S", modifiers == .shift || modifiers.isEmpty {
+            self = .snoozeWeek
+            return
+        }
+        guard modifiers.isEmpty else { return nil }
+        switch input.key {
+        case "j", KeyEquivalent.downArrow.character: self = .down
+        case "k", KeyEquivalent.upArrow.character: self = .up
+        case KeyEquivalent.return.character: self = .act
+        case "d": self = .dismiss
+        case "s": self = .snoozeDay
+        default: return nil
+        }
+    }
+}
+
+/// Where a cask's command is copied: the general pasteboard in the app, a named one in tests.
+struct SuggestionPasteboard {
+    let pasteboard: NSPasteboard
+
+    @MainActor
+    func write(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+}
 
 /// The supervisor's quiet suggestions (spec §17.3): one row each, urgent first, "N more"
 /// under them. Nothing here takes the keyboard by itself. A click on a row puts it in the
@@ -45,6 +77,14 @@ struct SuggestionsFeed: View {
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(phases: .down, action: handle)
+        // The store and the list agree on the keyboard: a click or Escape here tells the
+        // store, and the store's word (its last row left, a notification's row) moves it here.
+        .onChange(of: focused) { _, has in store.keyboardChanged(has) }
+        .onChange(of: store.hasKeyboard, initial: true) { _, has in
+            if focused != has { focused = has }
+        }
+        // The window took the keyboard back: the list lets go too, never half-focused.
+        .onChange(of: model.blurToken) { focused = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Suggestions")
     }

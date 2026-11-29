@@ -106,7 +106,7 @@ The supervisor also proposes ideas without being asked, so you find a few fresh 
 - **If a run fails**, it tries again the next day. If one could not finish cleanly, **This period** in Settings says "Scheduled ideas are paused: a scheduled run did not finish cleanly. Restarting Octopod clears it."
 - **What it does.** Only proposes. Its ideas look like the ones you ask for and wait for you; nothing starts until you click.
 - **Turning it off.** Turn off **Suggest ideas on a schedule** in Settings › Supervisor (it is on by default). A run already working stops before its next step. Ideas you ask for with **Ask for ideas** still work. It also stops when **Run the supervisor** is off or no key is stored.
-- **Muting.** If you mute ideas in the suggestions (**Don't suggest any ideas**), the supervisor has no ideas by itself at all, and spends nothing on them. **Don't suggest ideas for this project** on one of a project's ideas stops them for that project only, and snoozing one of its ideas pauses them while the snooze lasts. See [Suggestions](suggestions.md).
+- **Muting.** If you mute ideas in the suggestions (**Don't suggest any ideas**), the supervisor has no ideas by itself at all, and spends nothing on them. **Don't suggest ideas for this project** on one of a project's ideas stops them for that project only, and snoozing one of its ideas pauses them while the snooze lasts. Both are on the idea's row in Home's **Suggestions**, not on the project page. See [Suggestions](suggestions.md).
 
 ## Thread
 

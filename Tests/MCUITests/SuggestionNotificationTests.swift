@@ -117,8 +117,10 @@ struct SuggestionNotificationTests {
             _ = ledger.admit(many, now: Fixtures.now.addingTimeInterval(TimeInterval(batch)))
         }
         #expect(ledger.items.count == SuggestionNoticeLedger.maxItems)
-        #expect(ledger.items.keys.filter { $0.hasPrefix("macOSUpdate:macOS 5.") }.count == 50, "the newest are kept")
-        #expect(ledger.items.keys.filter { $0.hasPrefix("macOSUpdate:macOS 0.") }.count == 6)
+        let keys = Set(ledger.items.keys)
+        #expect((0..<50).allSatisfy { keys.contains(SuggestionNoticeLedger.key(urgentMacOS("5.\($0)"))) }, "the newest are kept")
+        #expect((0..<50).filter { keys.contains(SuggestionNoticeLedger.key(urgentMacOS("0.\($0)"))) }.count == 6)
+        #expect(keys.allSatisfy { $0.count == 64 }, "a key is a hash, whatever the facts")
         // A clock set back forgets dates in the future; a month later the items are forgotten.
         _ = ledger.admit([], now: Fixtures.ago(86_400))
         #expect(ledger.items.isEmpty && ledger.kinds.isEmpty)

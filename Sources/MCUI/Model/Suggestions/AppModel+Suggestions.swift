@@ -9,9 +9,29 @@ extension AppModel {
     static let updateReason = "update a package on the Studio"
     static let softwareUpdateReason = "open Software Update on the Studio"
 
-    /// Gives the feed what it opens (the Doctor, an idea, the clean-up).
+    /// Gives the feed what it opens (the Doctor, an idea, the clean-up), the pasteboard, the
+    /// clock, and the window's keyboard for when its last row leaves.
     func wireSuggestions() {
-        suggestions.open = { [weak self] row in self?.openSuggestion(row) }
+        wire(suggestions)
+        suggestions.copy = SuggestionPasteboard(pasteboard: .general).write
+    }
+
+    private func wire(_ feed: SuggestionsStore) {
+        feed.open = { [weak self] row in self?.openSuggestion(row) }
+        feed.onKeyboardLeft = { [weak self] in self?.blurToken += 1 }
+        feed.clock = clock
+    }
+
+    /// An update's progress, to whichever feed shows its row.
+    func applySuggestionProgress(id: String, state: UpdateState, logTail: String) {
+        suggestions.applyProgress(id: id, state: state, logTail: logTail)
+        projectFeed?.applyProgress(id: id, state: state, logTail: logTail)
+    }
+
+    /// The clock's tick: updates sent and never answered are let go.
+    func suggestionsTick() {
+        suggestions.expireStarts()
+        projectFeed?.expireStarts()
     }
 
     /// The open project page's feed, while it is about that page's project.
@@ -33,8 +53,8 @@ extension AppModel {
 
     private func makeProjectFeed(_ path: String) -> SuggestionsStore {
         let feed = SuggestionsStore(projectPath: path)
-        feed.open = suggestions.open
-        feed.pasteboard = suggestions.pasteboard
+        wire(feed)
+        feed.copy = suggestions.copy
         suggestions.project = feed
         return feed
     }
@@ -113,6 +133,9 @@ extension AppModel {
     public func showSuggestion(_ id: String) {
         show(.home)
         suggestions.select(id)
+        if suggestions.selection == id {
+            suggestions.takeKeyboard()
+        }
     }
 
     // MARK: Sending
@@ -120,12 +143,14 @@ extension AppModel {
     private func send(suggestion message: ClientMessage, from store: SuggestionsStore) {
         switch message {
         case .runSuggestedUpdate(let id, let facts, _):
-            sendProven(.runUpdate(suggestionId: id, facts: facts), reason: Self.updateReason,
-                       declined: { [weak store] in store?.cancelStart(id) }) { proof in
-                .runSuggestedUpdate(id: id, facts: facts, proof: proof)
+            prove(.runUpdate(suggestionId: id, facts: facts), reason: Self.updateReason,
+                  declined: { [weak store] in store?.cancelStart(id) }) { [weak self, weak store] proof in
+                store?.noteSent(id)
+                self?.onSend(.runSuggestedUpdate(id: id, facts: facts, proof: proof))
             }
         case .openSoftwareUpdate:
-            sendProven(.openSoftwareUpdate, reason: Self.softwareUpdateReason) { .openSoftwareUpdate(proof: $0) }
+            sendProven(.openSoftwareUpdate, reason: Self.softwareUpdateReason,
+                       declined: { [weak store] in store?.cancelSoftwareUpdate() }) { .openSoftwareUpdate(proof: $0) }
         case .updateAgent(let agent, _):
             guard agents.updates[agent]?.phase != .started else { return }
             agents.markUpdating(agent)

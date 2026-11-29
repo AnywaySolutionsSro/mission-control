@@ -1,31 +1,12 @@
-import AppKit
 import Foundation
 import MCProtocol
 import Observation
-import SwiftUI
 
 /// A key the feed takes while it has the keyboard (spec §17.3): `j`/↓ and `k`/↑ move,
-/// Return acts, `d` dismisses, `s` snoozes for a day and `S` for a week.
+/// Return acts, `d` dismisses, `s` snoozes for a day and `S` for a week. Read from the
+/// keyboard in `SuggestionsFeed.swift`.
 public enum SuggestionKey: Hashable, Sendable {
     case down, up, act, dismiss, snoozeDay, snoozeWeek
-
-    /// Nil for any other key, and for any key held with ⌘, ⌥ or ⌃: those stay the window's.
-    public init?(_ input: KeyInput) {
-        let modifiers = input.modifiers
-        if input.key == "S", modifiers == .shift || modifiers.isEmpty {
-            self = .snoozeWeek
-            return
-        }
-        guard modifiers.isEmpty else { return nil }
-        switch input.key {
-        case "j", KeyEquivalent.downArrow.character: self = .down
-        case "k", KeyEquivalent.upArrow.character: self = .up
-        case KeyEquivalent.return.character: self = .act
-        case "d": self = .dismiss
-        case "s": self = .snoozeDay
-        default: return nil
-        }
-    }
 }
 
 /// The supervisor's suggestions feed as the app shows it (spec §17.3): the host's items,
@@ -44,7 +25,14 @@ public final class SuggestionsStore {
     static let maxRuns = 64
     /// The wire name of `runSuggestedUpdate` (`ClientMessage.requestName`).
     static let runRequest = "runSuggestedUpdate"
-    static let hidingRequests: Set<String> = ["dismissSuggestion", "snoozeSuggestion", "muteSuggestions"]
+    static let dismissRequest = "dismissSuggestion"
+    static let snoozeRequest = "snoozeSuggestion"
+    static let muteRequest = "muteSuggestions"
+    static let softwareUpdateRequest = "openSoftwareUpdate"
+    /// A sent update with no answer after this long is let go (`expireStarts`).
+    static let startTimeout: TimeInterval = 60
+    /// Open Software Update is not sent again within this long of the last one.
+    static let softwareUpdateInterval: TimeInterval = 5
     /// The host's text for an update refused because another one runs.
     static let busyText = "another update is running"
 
@@ -61,6 +49,9 @@ public final class SuggestionsStore {
     public var selection: String?
     /// The row whose exact command (or agent update) is shown, waiting for a second Return.
     public internal(set) var armed: String?
+    /// The list has the keyboard (its view says so). When its last row leaves, the window
+    /// takes the keyboard back (`onKeyboardLeft`), so it is never left nowhere.
+    public internal(set) var hasKeyboard = false
     /// Each update's progress by item id.
     public internal(set) var runs: [String: SuggestionRun] = [:]
     /// The row whose command was just copied.
@@ -76,12 +67,20 @@ public final class SuggestionsStore {
     @ObservationIgnored var isFollowed = false
     /// The host's last items, before anything was hidden here.
     @ObservationIgnored var hostItems: [Suggestion] = []
-    /// Dismissed, snoozed or muted here: hidden until the host's feed leaves them out.
-    @ObservationIgnored var hiding: Set<String> = []
-    /// Where a copied command goes (tests use a pasteboard of their own).
-    @ObservationIgnored var pasteboard: NSPasteboard = .general
+    /// Dismissed, snoozed or muted here, with the request that did it: hidden until the
+    /// host's feed leaves them out, or until that request is refused.
+    @ObservationIgnored var hiding: [String: String] = [:]
+    /// The armed row as it was shown: the second Return sends it only while it is unchanged.
+    @ObservationIgnored var armedRow: SuggestionRowModel?
+    /// When Open Software Update was last sent, until it is answered or refused.
+    @ObservationIgnored var softwareUpdateSentAt: Date?
+    /// Puts a command on the pasteboard (`SuggestionPasteboard`; tests use their own).
+    @ObservationIgnored var copy: @MainActor (String) -> Void = { _ in }
     /// Opens what a row points at: the Doctor, an idea, the clean-up (`AppModel+Suggestions`).
     @ObservationIgnored var open: @MainActor (SuggestionRowModel) -> Void = { _ in }
+    /// The list's last row left while it had the keyboard: the window takes it back.
+    @ObservationIgnored var onKeyboardLeft: @MainActor () -> Void = {}
+    @ObservationIgnored var clock: @Sendable () -> Date = { Date() }
 
     public init(projectPath: String? = nil) {
         self.projectPath = projectPath
@@ -106,7 +105,8 @@ public final class SuggestionsStore {
             (1...Self.maxIdBytes).contains(item.id.utf8.count) && seen.insert(item.id).inserted
         }
         hostItems = valid
-        hiding.formIntersection(seen)
+        hiding = hiding.filter { seen.contains($0.key) }
+        expireStarts()
         more = min(max(newMore, 0), 1_000_000)
         mutes = Array(newMutes.prefix(Self.maxMutes))
         muteRows = mutes.map(SuggestionMuteRow.init)
@@ -137,8 +137,12 @@ public final class SuggestionsStore {
                 runs[id] = SuggestionRun(phase: .refused(reason))
             }
         }
-        if let request, Self.hidingRequests.contains(request), !hiding.isEmpty {
-            hiding = []
+        if request == Self.softwareUpdateRequest {
+            softwareUpdateSentAt = nil
+        }
+        // Only the rows that request hid come back.
+        if let request, hiding.values.contains(request) {
+            hiding = hiding.filter { $0.value != request }
             rebuild()
         }
     }
@@ -149,15 +153,49 @@ public final class SuggestionsStore {
         runs[id] = nil
     }
 
+    /// The update left this Mac (after Touch ID): its wait for an answer starts now.
+    func noteSent(_ id: String) {
+        guard runs[id]?.phase == .starting else { return }
+        runs[id] = SuggestionRun(phase: .starting, startedAt: clock())
+    }
+
+    /// An update sent and never answered within `startTimeout` is let go: its row offers it
+    /// again. A later answer still shows. Checked on every feed and every clock tick.
+    func expireStarts() {
+        let now = clock()
+        for (id, run) in runs where run.phase == .starting {
+            guard let started = run.startedAt, !(now.timeIntervalSince(started) < Self.startTimeout) else { continue }
+            runs[id] = nil
+        }
+        if let sent = softwareUpdateSentAt, !(now.timeIntervalSince(sent) < Self.softwareUpdateInterval) {
+            softwareUpdateSentAt = nil
+        }
+    }
+
+    /// The person declined Touch ID for Open Software Update: it may be asked again.
+    func cancelSoftwareUpdate() {
+        softwareUpdateSentAt = nil
+    }
+
+    /// What the list's view reports: it has the keyboard, or lost it.
+    public func keyboardChanged(_ has: Bool) {
+        hasKeyboard = has
+    }
+
+    /// Asks the list's view to take the keyboard (a notification's click on its row).
+    func takeKeyboard() {
+        hasKeyboard = !rows.isEmpty
+    }
+
     /// The link dropped: what was waiting or running can no longer be followed. The rows stay
     /// (the card does not jump) until the host's feed comes again.
     func linkLost() {
         for (id, run) in runs where run.isActive {
             runs[id] = SuggestionRun(phase: .lost, log: run.log)
         }
-        armed = nil
+        setArmed(nil)
         if !hiding.isEmpty {
-            hiding = []
+            hiding = [:]
             rebuild()
         }
     }
@@ -175,7 +213,7 @@ public final class SuggestionsStore {
 
     public func select(_ id: String) {
         guard rows.contains(where: { $0.id == id }) else { return }
-        if armed != id { armed = nil }
+        if armed != id { setArmed(nil) }
         if copied != id { copied = nil }
         selection = id
     }
@@ -191,37 +229,38 @@ public final class SuggestionsStore {
             move(-1)
             return nil
         case .act: return act()
-        case .dismiss: return remove { .dismissSuggestion(id: $0.id) }
-        case .snoozeDay: return remove { .snoozeSuggestion(id: $0.id, days: 1) }
-        case .snoozeWeek: return remove { .snoozeSuggestion(id: $0.id, days: 7) }
+        case .dismiss: return remove(Self.dismissRequest) { .dismissSuggestion(id: $0.id) }
+        case .snoozeDay: return remove(Self.snoozeRequest) { .snoozeSuggestion(id: $0.id, days: 1) }
+        case .snoozeWeek: return remove(Self.snoozeRequest) { .snoozeSuggestion(id: $0.id, days: 7) }
         }
     }
 
     /// Return on the selected row. An update first shows its exact command and what runs;
-    /// the second Return sends it, once, and never while another update is under way.
+    /// the second Return sends what was shown (`armedRow`), once, and never while another
+    /// update is under way.
     func act() -> ClientMessage? {
         guard let row = selectedRow else { return nil }
         switch row.action {
         case .run:
             guard runs[row.id]?.isActive != true else { return nil }
-            guard armed == row.id else { return arm(row) }
-            armed = nil
+            guard let shown = takeArmed(row) else { return nil }
             guard !runs.values.contains(where: \.isActive) else {
                 runs[row.id] = SuggestionRun(phase: .refused(Self.busyText))
                 return nil
             }
-            runs[row.id] = SuggestionRun(phase: .starting)
-            return .runSuggestedUpdate(id: row.id, facts: row.facts)
+            runs[row.id] = SuggestionRun(phase: .starting, startedAt: clock())
+            return .runSuggestedUpdate(id: shown.id, facts: shown.facts)
         case .agent(let agent):
-            guard armed == row.id else { return arm(row) }
-            armed = nil
-            return .updateAgent(agent: agent, facts: row.facts)
+            guard let shown = takeArmed(row) else { return nil }
+            return .updateAgent(agent: agent, facts: shown.facts)
         case .copy(let command):
-            pasteboard.clearContents()
-            pasteboard.setString(command, forType: .string)
+            copy(command)
             copied = row.id
             return nil
         case .softwareUpdate:
+            expireStarts()
+            guard softwareUpdateSentAt == nil else { return nil }
+            softwareUpdateSentAt = clock()
             return .openSoftwareUpdate()
         case .cleanup, .doctor, .idea:
             open(row)
@@ -231,26 +270,36 @@ public final class SuggestionsStore {
         }
     }
 
-    /// Shows the row's command (Escape or a move puts it away).
-    private func arm(_ row: SuggestionRowModel) -> ClientMessage? {
-        armed = row.id
-        return nil
+    /// The first Return shows the row (and returns nil); the second returns the row as it was
+    /// shown and puts it away.
+    private func takeArmed(_ row: SuggestionRowModel) -> SuggestionRowModel? {
+        guard armed == row.id, let shown = armedRow, shown == row else {
+            setArmed(row)
+            return nil
+        }
+        setArmed(nil)
+        return shown
+    }
+
+    private func setArmed(_ row: SuggestionRowModel?) {
+        armed = row?.id
+        armedRow = row
     }
 
     /// Puts a shown command away; false when none was shown.
     public func disarm() -> Bool {
         guard armed != nil else { return false }
-        armed = nil
+        setArmed(nil)
         return true
     }
 
     /// The selected row leaves at once and the next one takes the keyboard. A row kept only
     /// for its result leaves here alone: the host no longer has it.
-    private func remove(_ message: (SuggestionRowModel) -> ClientMessage) -> ClientMessage? {
+    private func remove(_ request: String, _ message: (SuggestionRowModel) -> ClientMessage) -> ClientMessage? {
         guard let row = selectedRow else { return nil }
         let isHosts = hostItems.contains { $0.id == row.id }
         if isHosts {
-            hiding.insert(row.id)
+            hiding[row.id] = request
         }
         runs[row.id] = nil
         rebuild()
@@ -263,7 +312,7 @@ public final class SuggestionsStore {
         let subject = wholeKind ? nil : row.muteSubject
         guard wholeKind || subject != nil else { return nil }
         for item in hostItems where item.kind == row.kind && (wholeKind || SuggestionRowModel(item).muteSubject == subject) {
-            hiding.insert(item.id)
+            hiding[item.id] = Self.muteRequest
             runs[item.id] = nil
         }
         rebuild()
@@ -276,7 +325,7 @@ public final class SuggestionsStore {
     /// ended at their place, and the keyboard on the same row or the one that took its place.
     func rebuild() {
         let oldIndex = rows.firstIndex { $0.id == selection }
-        let shown = hostItems.filter { !hiding.contains($0.id) }
+        let shown = hostItems.filter { hiding[$0.id] == nil }
         let shownIds = Set(shown.map(\.id))
         var merged = shown
         for (index, item) in items.enumerated() where !shownIds.contains(item.id) && runs[item.id]?.result != nil {
@@ -284,7 +333,13 @@ public final class SuggestionsStore {
         }
         items = merged
         rows = merged.map(SuggestionRowModel.init)
-        if armed.map({ id in !rows.contains { $0.id == id } }) == true { armed = nil }
+        // A shown command whose row went or changed (other facts, another command) is put
+        // away: the second Return must send exactly what the person saw.
+        if let shown = armedRow, rows.first(where: { $0.id == shown.id }) != shown { setArmed(nil) }
+        if rows.isEmpty, hasKeyboard {
+            hasKeyboard = false
+            onKeyboardLeft()
+        }
         guard !rows.contains(where: { $0.id == selection }) else { return }
         selection = rows.isEmpty ? nil : rows[min(oldIndex ?? 0, rows.count - 1)].id
     }

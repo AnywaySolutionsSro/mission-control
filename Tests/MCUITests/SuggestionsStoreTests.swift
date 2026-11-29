@@ -311,7 +311,7 @@ struct SuggestionsStoreTests {
         let model = makeModel(signer: signer)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("octopod-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        model.suggestions.pasteboard = pasteboard
+        model.suggestions.copy = SuggestionPasteboard(pasteboard: pasteboard).write
         model.apply(.suggestions(items: [S.docker, S.macOS], more: 0, mutes: []))
         model.handleSuggestionKey(.act, in: model.suggestions)
         #expect(pasteboard.string(forType: .string) == "brew upgrade --cask docker")
@@ -417,10 +417,10 @@ struct SuggestionsStoreTests {
         #expect(model.suggestions.runs[S.rg.id]?.result == "Not run: another update is running")
         model.apply(.error("x"))
         #expect(model.suggestions.runs[S.rg.id]?.result == "Not run: another update is running")
-        #expect(SuggestionsStore.hidingRequests == Set([
-            ClientMessage.dismissSuggestion(id: "").requestName, ClientMessage.snoozeSuggestion(id: "", days: 1).requestName,
-            ClientMessage.muteSuggestions(kind: .idea, subject: nil, muted: true).requestName,
-        ]))
+        #expect(SuggestionsStore.dismissRequest == ClientMessage.dismissSuggestion(id: "").requestName)
+        #expect(SuggestionsStore.snoozeRequest == ClientMessage.snoozeSuggestion(id: "", days: 1).requestName)
+        #expect(SuggestionsStore.muteRequest == ClientMessage.muteSuggestions(kind: .idea, subject: nil, muted: true).requestName)
+        #expect(SuggestionsStore.softwareUpdateRequest == ClientMessage.openSoftwareUpdate().requestName)
     }
 
     @Test func aNewSuggestionChangesOnlyTheBadge() throws {

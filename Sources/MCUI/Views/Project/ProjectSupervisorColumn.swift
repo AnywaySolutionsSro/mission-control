@@ -207,4 +207,3 @@ struct IdeaCard: View {
         openedText = idea.startPrompt
     }
 }
-
