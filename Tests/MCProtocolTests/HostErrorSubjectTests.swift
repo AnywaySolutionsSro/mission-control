@@ -81,4 +81,32 @@ struct HostErrorSubjectTests {
         #expect(ClientMessage.interrupt(sessionId: long).errorSubject.sessionId == nil)
         #expect(ClientMessage.interrupt(sessionId: "").errorSubject.sessionId == nil)
     }
+
+    // MARK: U12: the request id
+
+    @Test func aCommandsErrorCarriesItsRequestId() {
+        let subject = ClientMessage.runCommand(sessionId: "s", command: .stopTask(id: "t"), requestId: id).errorSubject
+        #expect(subject.requestId == id)
+        #expect(subject.itemId == "stopTask")
+        #expect(ClientMessage.runCommand(sessionId: "s", command: .context).errorSubject.requestId == nil)
+        #expect(ClientMessage.interrupt(sessionId: "s").errorSubject.requestId == nil)
+    }
+
+    @Test func theRequestIdRoundTripsAndIsOmittedWhenNone() throws {
+        let subject = HostErrorSubject(request: "runCommand", sessionId: "s", itemId: "stopTask", requestId: id)
+        let data = try LineCodec.encode(subject)
+        #expect(try LineCodec.decode(HostErrorSubject.self, from: data.dropLast()) == subject)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""requestId":"00000000-0000-0000-0000-000000000001""#))
+        let bare = String(decoding: try LineCodec.encode(HostErrorSubject(request: "ping")), as: UTF8.self)
+        #expect(!bare.contains("requestId"))
+    }
+
+    @Test func aRequestIdThatIsNotAUUIDTargetsNothing() throws {
+        for raw in [#""nope""#, "7", #""""#, #""\#(String(repeating: "a", count: 300))""#] {
+            let json = #"{"request":"runCommand","sessionId":"s","requestId":"# + raw + "}"
+            let subject = try LineCodec.decode(HostErrorSubject.self, from: Data(json.utf8))
+            #expect(subject.requestId == nil)
+            #expect(subject.sessionId == "s")
+        }
+    }
 }

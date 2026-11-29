@@ -14,7 +14,14 @@ enum Spawn {
     ///
     /// The caller owns the three returned descriptors: `stdin` to write (see
     /// `prepareForWriting`), the other two to read.
-    static func process(_ spec: TransportSpec) throws(TransportFailure) -> Child {
+    ///
+    /// A `background` child starts suspended and runs its first instruction only once it is
+    /// at background priority (`lowerPriority`), so nothing it forks starts at normal priority.
+    /// Darwin's spawn attributes have no nice value. A child whose priority cannot be set is
+    /// killed and collected, and the call fails.
+    static func process(
+        _ spec: TransportSpec, background: Bool = false, lowerPriority: (pid_t) -> Int32 = Spawn.lowerPriority
+    ) throws(TransportFailure) -> Child {
         // A test that did not opt in never runs a real process (`RealProcesses`).
         guard !RealProcesses.refused else { throw .spawnFailed(errno: EPERM) }
         let path = spec.executable.path(percentEncoded: false)
@@ -42,13 +49,14 @@ enum Spawn {
         var attributes: posix_spawnattr_t?
         try check(posix_spawnattr_init(&attributes))
         defer { posix_spawnattr_destroy(&attributes) }
-        try configure(&attributes)
+        try configure(&attributes, suspended: background)
 
         let argv = arguments.map { strdup($0) } + [nil]
         let envp = environment.map { strdup($0) } + [nil]
         defer { (argv + envp).forEach { free($0) } }
         var pid: pid_t = 0
         try check(posix_spawn(&pid, path, &actions, &attributes, argv, envp))
+        if background { try resume(pid, lowerPriority) }
 
         kept = [input.write, output.read, errors.read]
         return (pid, input.write, output.read, errors.read)
@@ -87,8 +95,9 @@ enum Spawn {
     }
 
     /// Its own process group, so the whole tree can be signalled; nothing inherited but 0, 1
-    /// and 2; and no signal ignored or blocked just because this process ignores or blocks it.
-    private static func configure(_ attributes: inout posix_spawnattr_t?) throws(TransportFailure) {
+    /// and 2; no signal ignored or blocked just because this process ignores or blocks it; and,
+    /// when `suspended`, stopped before its first instruction.
+    private static func configure(_ attributes: inout posix_spawnattr_t?, suspended: Bool) throws(TransportFailure) {
         try check(posix_spawnattr_setpgroup(&attributes, 0))
         var none = sigset_t()
         var all = sigset_t()
@@ -97,7 +106,34 @@ enum Spawn {
         try check(posix_spawnattr_setsigmask(&attributes, &none))
         try check(posix_spawnattr_setsigdefault(&attributes, &all))
         let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+            | (suspended ? POSIX_SPAWN_START_SUSPENDED : 0)
         try check(posix_spawnattr_setflags(&attributes, Int16(flags)))
+    }
+
+    /// The nice value of a background child, unless this process already runs nicer: an
+    /// unprivileged process cannot give a child a lower one than its own.
+    static let backgroundNice: Int32 = 10
+
+    /// Puts the suspended child `pid` at `backgroundNice` in the Darwin background band, then
+    /// lets it run. Returns 0, or the error number of the call that failed.
+    static func lowerPriority(_ pid: pid_t) -> Int32 {
+        let nice = max(backgroundNice, getpriority(PRIO_PROCESS, 0))
+        guard setpriority(PRIO_PROCESS, id_t(pid), nice) == 0,
+              setpriority(PRIO_DARWIN_PROCESS, id_t(pid), PRIO_DARWIN_BG) == 0,
+              kill(pid, SIGCONT) == 0
+        else { return errno }
+        return 0
+    }
+
+    /// Lowers the suspended child's priority and lets it run; fails closed, killing and
+    /// collecting a child that could not be lowered, so it never runs at normal priority.
+    private static func resume(_ pid: pid_t, _ lowerPriority: (pid_t) -> Int32) throws(TransportFailure) {
+        let code = lowerPriority(pid)
+        guard code == 0 else {
+            kill(pid, SIGKILL)
+            _ = reap(pid)
+            throw .spawnFailed(errno: code)
+        }
     }
 
     /// A regular file this user may execute. A folder passes `access` too, so the type is checked.

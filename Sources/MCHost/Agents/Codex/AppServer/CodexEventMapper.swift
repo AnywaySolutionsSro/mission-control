@@ -16,8 +16,9 @@ import MCProtocol
 ///   then closed as failed) or the newcomer is not kept.
 ///
 /// Only this session's thread is shown: once `threadOpened` named it, a notification that
-/// names another thread (a subagent's) is skipped. A request is surfaced whatever thread it
-/// names, because nothing else would answer it.
+/// names another thread (a subagent's) is skipped, except a spawned subagent's token report,
+/// which shows on its spawn call. A request is surfaced whatever thread it names, because
+/// nothing else would answer it.
 ///
 /// A turn runs from `turn/started` to `turn/completed`. When a turn or the process ends,
 /// every tool call still running is closed as failed and every open request is withdrawn.
@@ -27,6 +28,8 @@ struct CodexEventMapper: Sendable {
     static let maxPatches = 64
     static let maxOpenRequests = 64
     static let maxServers = 128
+    /// Subagent threads whose spawn call is remembered, for their token reports.
+    static let maxSpawnedAgents = 64
     static let maxDelivered = 256
     static let maxFailureLength = 300
     static let maxWarningLength = 300
@@ -70,6 +73,8 @@ struct CodexEventMapper: Sendable {
     var patches = CodexRecentTable<Patch>(limit: maxPatches)
     var plans = CodexRecentTable<PlanStream>(limit: maxPlanStreams)
     var delivered = CodexRecentTable<Bool>(limit: maxDelivered)
+    /// By subagent thread: the `spawnAgent` call that started it (`CodexSpawn`).
+    var spawned = CodexRecentTable<CodexSpawn>(limit: maxSpawnedAgents)
     var open: [OpenRequest] = []
     /// Refusals the session has not written yet (`takeReplies`).
     var replies: [JSONRPCMessage] = []
@@ -153,7 +158,9 @@ struct CodexEventMapper: Sendable {
 
     private mutating func notification(_ method: String, _ params: JSONValue, at now: Date) -> [AgentEvent] {
         if method == "serverRequest/resolved" { return resolved(params) }
-        guard concernsThisThread(params) else { return [] }
+        guard concernsThisThread(params) else {
+            return method == "thread/tokenUsage/updated" ? subagentTokens(params) : []
+        }
         switch method {
         case "turn/started": return turnStarted(params)
         case "turn/completed": return turnCompleted(params, at: now)

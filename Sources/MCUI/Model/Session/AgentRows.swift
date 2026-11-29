@@ -52,15 +52,35 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     public let kind: Kind
     public let title: String
     public let state: State
-    /// When it started, or for a task when this client first saw it; nil for the main agent.
+    /// When it started: the host's time, or for a task from an older host when this client
+    /// first saw it; nil for the main agent.
     public let startedAt: Date?
     /// How long it ran, or has run until the row was built.
     public let elapsed: TimeInterval?
     /// Calls the subagent made, kept or only counted.
     public let steps: Int?
+    /// The tokens it used, as the host last reported; nil when it reported none.
+    public let tokens: Int?
     public let opening: Opening
     public let stop: Stopping?
     public let stopNote: StopNote?
+
+    init(
+        id: String, kind: Kind, title: String, state: State, startedAt: Date?, elapsed: TimeInterval?, steps: Int?,
+        tokens: Int? = nil, opening: Opening, stop: Stopping?, stopNote: StopNote?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.state = state
+        self.startedAt = startedAt
+        self.elapsed = elapsed
+        self.steps = steps
+        self.tokens = TokenCount.valid(tokens)
+        self.opening = opening
+        self.stop = stop
+        self.stopNote = stopNote
+    }
 
     public var isRunning: Bool {
         state == .running
@@ -70,7 +90,7 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
     var withoutStop: AgentRow {
         AgentRow(
             id: id, kind: kind, title: title, state: state, startedAt: startedAt, elapsed: elapsed, steps: steps,
-            opening: opening, stop: nil, stopNote: stopNote)
+            tokens: tokens, opening: opening, stop: nil, stopNote: stopNote)
     }
 
     // MARK: Text
@@ -114,6 +134,19 @@ public struct AgentRow: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// "850 tokens", "12.3k tokens", "1.2M tokens"; nil when none was reported.
+    public var tokensText: String? {
+        tokens.map(Self.tokens)
+    }
+
+    static func tokens(_ count: Int) -> String {
+        // Compared after rounding to one decimal, so 999 950 reads "1.0M", never "1000.0k".
+        let thousands = (Double(count) / 100).rounded() / 10
+        if count < 1_000 { return count == 1 ? "1 token" : "\(count) tokens" }
+        if thousands < 1_000 { return String(format: "%.1fk tokens", thousands) }
+        return String(format: "%.1fM tokens", (Double(count) / 100_000).rounded() / 10)
+    }
+
     /// "4 s", "3 min 20 s", "1 h 5 min".
     public static func duration(_ seconds: TimeInterval) -> String {
         let total = seconds.isFinite ? Int(min(max(seconds, 0), 360_000_000)) : 0
@@ -150,13 +183,22 @@ public enum AgentRows {
     }
 
     /// The main agent first, then its subagents, then its background tasks, each oldest first.
-    /// Without `canStop` no row has a stop.
+    /// A subagent run in the background is one row: its task, matched to the call that
+    /// launched it by tool-use id (from a host that names it), with the call's steps; the task
+    /// can be stopped alone. Without `canStop` no row has a stop.
     public static func rows(session: SessionInfo, from sources: Sources) -> [AgentRow] {
         let canInterrupt = SessionRowModel(session).canInterrupt
         let shells = sources.tasks.filter { $0.isLive && $0.kind == .shell }.count
+        // Only an agent task stands for a subagent; a shell launched by a call is its own row.
+        let launched = Set(sources.tasks.filter { $0.kind == .agent }.compactMap(\.toolUseId))
+        let launchers = Dictionary(
+            sources.calls.filter { launched.contains($0.call.id) }.map { ($0.call.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = [main(session, shells: shells, canInterrupt: canInterrupt)]
-            + sources.calls.map { subagent($0, now: sources.now, canInterrupt: canInterrupt) }
-            + sources.tasks.map { task($0, agent: session.agent, stops: sources.stops, now: sources.now) }
+            + sources.calls.filter { !launched.contains($0.call.id) }.map { subagent($0, now: sources.now, canInterrupt: canInterrupt) }
+            + sources.tasks.map { record in
+                task(record, agent: session.agent, stops: sources.stops, now: sources.now,
+                     launcher: record.toolUseId.flatMap { launchers[$0] })
+            }
         return sources.canStop ? rows : rows.map(\.withoutStop)
     }
 
@@ -192,12 +234,16 @@ public enum AgentRows {
         let title = CardText.plain(call.summary, maxLength: AgentRow.titleLimit)
         return AgentRow(
             id: "call:" + agent.itemId, kind: .subagent, title: title.isEmpty ? call.name : title, state: state,
-            startedAt: agent.at, elapsed: elapsed.map { max(0, $0) }, steps: call.stepCount - 1,
+            startedAt: agent.at, elapsed: elapsed.map { max(0, $0) }, steps: call.stepCount - 1, tokens: call.tokens,
             opening: .capsule(stripId: agent.stripId, itemId: agent.itemId),
             stop: state == .running && canInterrupt ? .interrupt : nil, stopNote: nil)
     }
 
-    static func task(_ record: AgentTaskRecord, agent: AgentKind, stops: [AgentStopRecord], now: Date) -> AgentRow {
+    /// A background task's row; `launcher` is the subagent call that launched it, whose steps
+    /// it shows.
+    static func task(
+        _ record: AgentTaskRecord, agent: AgentKind, stops: [AgentStopRecord], now: Date, launcher: AgentCall? = nil
+    ) -> AgentRow {
         let stop = stops.last { $0.taskId == record.id }
         let state: AgentRow.State = record.isLive ? .running : (stop?.outcome == .stopped ? .stopped : .done)
         let note: AgentRow.StopNote? = switch stop?.outcome {
@@ -207,8 +253,8 @@ public enum AgentRows {
         }
         return AgentRow(
             id: "task:" + record.id, kind: .task(record.kind), title: record.summary, state: state,
-            startedAt: record.firstSeen, elapsed: max(0, (record.endedAt ?? now).timeIntervalSince(record.firstSeen)),
-            steps: nil,
+            startedAt: record.startedAt, elapsed: max(0, (record.endedAt ?? now).timeIntervalSince(record.startedAt)),
+            steps: launcher.map { $0.call.stepCount - 1 }, tokens: record.tokens,
             // Only Claude reads a task's output back; Codex reports none.
             opening: agent == .claude ? .output(taskId: record.id) : .none,
             stop: record.isLive && note != .stopping ? .task(record.id) : nil, stopNote: note)

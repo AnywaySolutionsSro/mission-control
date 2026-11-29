@@ -15,6 +15,8 @@ struct PendingCall: Sendable {
     let parentToolUseId: String?
     /// For a `Bash` call: whether `summary` is its whole command.
     let summaryIsWhole: Bool?
+    /// A subagent's call: the tokens its subagent used, as last reported.
+    var tokens: Int?
 
     func item(
         id: String, status: ToolCall.Status, detail: String? = nil, durationMs: Int? = nil,
@@ -23,7 +25,7 @@ struct PendingCall: Sendable {
         .item(TimelineItem(id: id, at: startedAt, kind: .toolCall(ToolCall(
             toolUseId: id, name: name, summary: summary, detail: detail, status: status, durationMs: durationMs,
             filePath: filePath, linesAdded: lines?.added, linesRemoved: lines?.removed, question: answered ?? question,
-            parentToolUseId: parentToolUseId, userModified: userModified, summaryIsWhole: summaryIsWhole))))
+            parentToolUseId: parentToolUseId, userModified: userModified, summaryIsWhole: summaryIsWhole, tokens: tokens))))
     }
 }
 
@@ -124,7 +126,7 @@ extension ClaudeEventMapper {
             filePath: ClaudeToolSummary.filePath(toolName: name, input: fields), kind: kind,
             question: name == QuestionLimits.toolName ? QuestionPrompt.parse(toolInput: input) : nil,
             parentToolUseId: message.parentToolUseId,
-            summaryIsWhole: ClaudeToolSummary.summaryIsWhole(toolName: name, input: fields, summary: summary))
+            summaryIsWhole: ClaudeToolSummary.summaryIsWhole(toolName: name, input: fields, summary: summary), tokens: nil)
         calls.set(id, call)
         switch kind {
         case .call: return [call.item(id: id, status: .running)]
@@ -146,9 +148,10 @@ extension ClaudeEventMapper {
     }
 
     private mutating func finish(_ id: String, content: JSONValue, failed: Bool, fields: Any?, at now: Date) -> [AgentEvent] {
-        guard let call = calls.remove(id) else { return [] }
+        guard var call = calls.remove(id) else { return [] }
         switch call.kind {
         case .call:
+            call.tokens = Self.resultTokens(of: call, fields: fields) ?? call.tokens
             // A skipped question fails; its answers come with a result that did not.
             let question = failed ? nil : call.question.map { ClaudeQuestion.answered($0, toolUseResult: fields) }
             return [call.item(
@@ -211,6 +214,12 @@ struct RecentMap<Value: Sendable>: Sendable {
         if keys.count > limit {
             values[keys.removeFirst()] = nil
         }
+    }
+
+    var count: Int { keys.count }
+
+    func value(_ key: String) -> Value? {
+        values[key]
     }
 
     /// Forgets every entry `isKept` refuses.

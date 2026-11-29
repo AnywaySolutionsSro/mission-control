@@ -43,15 +43,13 @@ enum DelegationTools {
     static let all: [SupervisorTool] = [
         SupervisorTool(
             name: proposeSession,
-            description: "Propose one session for the user to start, only when they ask for one. Give a brief (prompt, "
-                + "workflow, mode, and stepId for a plan step), or ideaId to carry out an open idea. The user sees a card; "
-                + "nothing starts until they click.",
+            description: "Propose one session for the user to start: a brief, or ideaId to carry out an open idea.",
             inputSchema: SupervisorTool.schema(briefProperties.merging(["ideaId": SupervisorTool.string("An open idea's id")]) { $1 }),
             kinds: [.chat], needsProject: true, handler: .propose(proposeOne(_:_:))),
         SupervisorTool(
             name: proposeSessions,
-            description: "Propose two to four sessions at once, one per step of one plan, when the steps do not depend on "
-                + "each other and the user asks to start them. Each brief needs its stepId. The user ticks which to start.",
+            description: "Propose two to four sessions, one per independent step of one plan, when the user asks to start "
+                + "them. Each brief needs its stepId. The user ticks which to start.",
             inputSchema: SupervisorTool.schema(["briefs": .object([
                 "type": .string("array"), "minItems": .number(2), "maxItems": .number(Double(BoardLimits.batch)),
                 "items": SupervisorTool.schema(briefProperties, required: ["prompt", "stepId"]),
@@ -59,16 +57,18 @@ enum DelegationTools {
             kinds: [.chat], needsProject: true, handler: .propose(proposeBatch(_:_:))),
     ]
 
+    /// The brief's fields. The guidance says what the plain ones hold (a title, a model or effort
+    /// from the agent's catalog), so their definitions repeat no description.
     static let briefProperties: [String: JSONValue] = [
-        "title": SupervisorTool.string("One line; default: the prompt's first line"),
+        "title": SupervisorTool.string,
         "prompt": .object(["type": .string("string"), "maxLength": .number(Double(BoardLimits.promptBytes))]),
         "workflow": enumeration(DelegationWorkflow.allCases.map(\.rawValue)),
         "agent": enumeration([AgentKind.claude.rawValue, AgentKind.codex.rawValue]),
-        "model": SupervisorTool.string("From the agent's catalog"),
-        "effort": SupervisorTool.string("From the model's catalog"),
+        "model": SupervisorTool.string,
+        "effort": SupervisorTool.string,
         "mode": enumeration(SessionBrief.allowedModes.map(\.rawValue).sorted()),
         "isolation": enumeration(SessionIsolation.allCases.map(\.rawValue)),
-        "stepId": SupervisorTool.string("A step of this project's plan"),
+        "stepId": SupervisorTool.string("A step id from read_board"),
     ]
 
     private static func enumeration(_ values: [String]) -> JSONValue {
