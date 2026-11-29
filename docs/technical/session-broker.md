@@ -52,6 +52,9 @@ for a fresh launch.
   agent's last lines that the broker could neither journal nor deliver (0 in every normal
   end). It is written into the exit entry and the `exited` message only when it is above 0.
 
+`ClaudeSession` restores itself from a replay; see
+[session-engine-structured.md](session-engine-structured.md#restore).
+
 A `JournalRecord` is `{seq, dir, at, id?, line}`. `seq` starts at 1 and grows by one. `dir` is
 `in` (the agent wrote it) or `out` (it was written to the agent). `at` is stored in
 milliseconds since 1970, and `JournalRecord.init` rounds to the millisecond, so a record read
@@ -586,7 +589,9 @@ wait ends after `timeout` (15 s) on the injected `BrokerClock`; the program is t
 `BrokerTransport` is an `AgentTransport`, a `ReplayingTransport` and a `DurableTransport`
 (`Sources/MCHost/Drive/DurableTransport.swift`), so a driver's protocol code does not change,
 and a driver that knows it runs behind a broker can use `write(_:id:)`, `position()`,
-`failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps` and `degradation`.
+`failure()`, `pin(through:)`, `checkpoint(through:)`, `gaps`, `degradation` and `detach()`.
+What `ClaudeSession` does with them is in
+[session-engine-structured.md](session-engine-structured.md#under-a-broker).
 `BrokerAttachment` is the actor behind it. One task reads the connection; every other method
 is a call into the actor.
 

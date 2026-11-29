@@ -45,7 +45,7 @@ extension HostEngine {
         }
         // Only a scanned project, matched exactly: never an arbitrary path.
         guard let project = scanProjects().first(where: { $0.path == request.projectPath }) else {
-            return [.error("unknown project")]
+            return [.error(HostErrorText.unknownProject)]
         }
         guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
         if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
@@ -178,14 +178,14 @@ extension HostEngine {
         do {
             found = try session(id)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
-        guard let found else { return [.error("unknown session")] }
+        guard let found else { return [.error(HostErrorText.unknownSession)] }
         do {
             try await body(found)
             return []
         } catch is StoreFailure {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         } catch let failure as AgentFailure {
             log("host: the agent of session \(id) failed: \(ClaudeSession.code(of: failure))")
             return [.error(failure.message)]

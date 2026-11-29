@@ -34,6 +34,38 @@ private extension HousekeepingSchedule.Conditions {
         #expect(s.decide(at: t0 + 640 + 6 * 3600, calm, lowDiskBytes: low) == .run(.normal))
     }
 
+    @Test func aNewIntervalKeepsWhatWasAlreadyDue() {
+        // Before the first run: the start run stays where it was when that is sooner.
+        var s = HousekeepingSchedule(startedAt: t0)
+        s.changeInterval(to: 3600, at: t0 + 60)
+        #expect(s.decide(at: t0 + 61, calm, lowDiskBytes: low) == .wait(until: t0 + 600))
+        #expect(s.decide(at: t0 + 600, calm, lowDiskBytes: low) == .run(.normal))
+        s.finished(at: t0 + 700)
+        // A session ended: its run, due in five minutes, stays due when the interval changes.
+        s.sessionsChanged(from: 2, to: 1, at: t0 + 1_000)
+        s.changeInterval(to: 24 * 3600, at: t0 + 1_100)
+        #expect(s.decide(at: t0 + 1_101, calm, lowDiskBytes: low) == .wait(until: t0 + 1_300))
+        #expect(s.decide(at: t0 + 1_300, calm, lowDiskBytes: low) == .run(.normal))
+        // Changed during a run: the run ends with the new interval; the low-disk pause holds.
+        s.changeInterval(to: 2 * 3600, at: t0 + 1_400)
+        s.finished(at: t0 + 1_500)
+        #expect(s.decide(at: t0 + 1_501, calm, lowDiskBytes: low) == .wait(until: t0 + 1_500 + 2 * 3600))
+        #expect(s.decide(at: t0 + 1_600, calm.with(free: 1), lowDiskBytes: low) == .wait(until: t0 + 1_500 + 3600))
+        // With nothing pending: one new interval from the change. Out of range is kept in range.
+        s.changeInterval(to: 0, at: t0 + 2_000)
+        #expect(s.decide(at: t0 + 2_001, calm, lowDiskBytes: low) == .wait(until: t0 + 2_000 + 3600))
+        s.changeInterval(to: .infinity, at: t0 + 2_100)
+        #expect(s.decide(at: t0 + 2_101, calm, lowDiskBytes: low) == .wait(until: t0 + 2_100 + 24 * 3600))
+        // A session that ended during a run is still queued after a change.
+        _ = s.decide(at: t0 + 2_100 + 24 * 3600, calm, lowDiskBytes: low)
+        s.sessionsChanged(from: 1, to: 0, at: t0 + 90_000)
+        s.changeInterval(to: 6 * 3600, at: t0 + 90_010)
+        s.finished(at: t0 + 90_100)
+        #expect(s.decide(at: t0 + 90_101, calm, lowDiskBytes: low) == .wait(until: t0 + 90_300))
+        s.changeInterval(to: 3 * 3600, at: t0 + 90_200)
+        #expect(s.decide(at: t0 + 90_201, calm, lowDiskBytes: low) == .wait(until: t0 + 90_300))
+    }
+
     @Test func aWorkingSessionOrALoadedOrHotStudioDefersByFiveMinutes() {
         let t = dueAt + 60
         var loaded = calm

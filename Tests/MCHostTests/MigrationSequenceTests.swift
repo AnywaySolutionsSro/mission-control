@@ -11,16 +11,18 @@ import Testing
 /// 15 `supervisor_proposal_starts` (sessions started from supervisor proposals), 16
 /// `session_titles` (the names users give sessions), 17 `supervisor_suggestions` and
 /// `supervisor_suggestion_mutes` (the suggestions feed), 18 the reset of the session tables
-/// for structured sessions (`Store.driveMigration`).
+/// for structured sessions (`Store.driveMigration`), 19 `supervisor_ideas_heads` (the HEAD
+/// scheduled ideas last saw).
 ///
 /// Databases exist at 8, 9 and 10 as numbered here (the builds before the lifecycle and
 /// recovery work joined), and builds of that work numbered launches and clients 9 and 10,
 /// then 10 and 11: each of them must open with everything and lose nothing.
 struct MigrationSequenceTests {
-    static let last: Int64 = 18
+    static let last: Int64 = 19
     static let newTables = [
         "supervisor_message_actions", "supervisor_message_contexts", "clients", "decision_questions",
         "supervisor_proposal_starts", "session_titles", "supervisor_suggestions", "supervisor_suggestion_mutes",
+        "supervisor_ideas_heads",
     ]
 
     @Test func theSequenceOnlyEverGrows() {
@@ -42,11 +44,12 @@ struct MigrationSequenceTests {
         #expect(Migrations.all[14] == SupervisorStore.startsMigration)
         #expect(Migrations.all[15] == Store.titlesMigration)
         #expect(Migrations.all[16] == SuggestionStore.schema)
-        // Everything from 8 to 17 only creates what is missing, so it is safe on any of them.
-        for migration in Migrations.all[7..<17] {
+        // Everything from 8 to 17, and 19, only creates what is missing, so it is safe on any of them.
+        for migration in Migrations.all[7..<17] + Migrations.all[18...] {
             #expect(migration.allSatisfy { $0.contains("IF NOT EXISTS") })
         }
         #expect(Migrations.all[17] == Store.driveMigration)
+        #expect(Migrations.all[18] == SupervisorStore.ideasHeadsMigration)
     }
 
     /// Undoes migration 18 on a fresh database, so a test can build a database of an

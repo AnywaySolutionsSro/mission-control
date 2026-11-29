@@ -81,7 +81,9 @@ public final class ControlServer: Sendable {
         let laneLimits = RequestLane.Limits(requests: limits.requestsPerLane, bytes: limits.requestBytesPerLane)
         let lanes = RequestLanes(limits: laneLimits) { message, isInteractive in
             if let ports, await ports.intercept(message, client: outbox.id, writer: writer) { return }
-            for reply in await engine.handle(message, client: outbox) {
+            for answer in await engine.handle(message, client: outbox) {
+                // An error names the request it answers (`HostErrors.swift`).
+                let reply = answer.answering(message)
                 // What a person waits for never waits for the client to take output.
                 let queued = isInteractive ? await writer.push(reply, lane: reply.pushLane(.interactive)) : await writer.send(reply)
                 guard queued else { return }
@@ -160,10 +162,13 @@ public final class ControlServer: Sendable {
                 }
             case .watchHealth, .unwatchHealth:
                 await watch.handle(message)
-            case .hello(let cursor, _):
+            case .hello(let cursor, _, let features):
                 guard subscription == nil else {
                     await writer.offer(.error("already subscribed"))
                     return
+                }
+                if ClientFeature.named(in: features).contains(.structuredErrors) {
+                    await writer.useStructuredErrors()
                 }
                 let stream = await engine.subscribe(from: cursor, remote: isRemote)
                 let writer = writer
@@ -177,7 +182,7 @@ public final class ControlServer: Sendable {
                     // Never wait here: this loop is the only way the client's
                     // acknowledgements arrive, and the lane's replies may need them to leave.
                     // The request is refused; the client and its link are fine.
-                    await writer.offer(.error(ControlServer.tooManyRequests), lane: .interactive)
+                    await writer.offer(ServerMessage.error(ControlServer.tooManyRequests).answering(message), lane: .interactive)
                 }
             }
         }

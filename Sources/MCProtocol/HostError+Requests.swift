@@ -1,0 +1,87 @@
+import Foundation
+
+/// What a request names, so an error answering it carries its target (`HostErrorSubject`).
+extension ClientMessage {
+    /// The case name, as on the wire (`"setSessionMode"`).
+    public var requestName: String {
+        Mirror(reflecting: self).children.first?.label ?? String(describing: self)
+    }
+
+    /// The subject of an error answering this request: its name, and the session, path and
+    /// item it names.
+    public var errorSubject: HostErrorSubject {
+        HostErrorSubject(request: requestName, sessionId: namedSession, path: namedPath, itemId: namedItem)
+    }
+
+    private var namedSession: String? {
+        switch self {
+        case .renameSession(let id, _), .sendText(let id, _, _, _, _), .sendNow(let id, _), .interrupt(let id),
+             .retire(let id), .resumeSession(let id), .watchTimeline(let id, _), .unwatchTimeline(let id),
+             .setSessionModel(let id, _, _), .restartSession(let id), .listChanges(let id, _), .fileDiff(let id, _, _),
+             .readFile(let id, _, _), .watchPorts(let id), .unwatchPorts(let id), .listArtifacts(let id),
+             .pinArtifact(let id, _), .unpinArtifact(let id, _), .readArtifactChunk(let id, _, _, _),
+             .prepareArtifactDownload(let id, _), .beginAttachment(_, let id, _, _, _), .answerTrustPrompt(let id, _, _),
+             .runCommand(let id, _, _), .setSessionMode(let id, _, _), .searchFiles(let id, _, _),
+             .openInTerminal(let id, _, _), .returnFromTerminal(let id), .cancelInput(let id, _),
+             .gitStatus(.session(let id)), .previewGitAction(.session(let id), _):
+            id
+        default:
+            nil
+        }
+    }
+
+    private var namedPath: String? {
+        switch self {
+        case .startSession(let path, _, _, _, _, _, _, _, _, _), .openProject(let path), .closeProject(let path),
+             .refreshProjectSummary(let path), .requestIdeas(let path), .dismissProposal(_, let path),
+             .sendThreadMessage(let path, _, _), .listConversations(let path),
+             .resumeConversation(let path, _, _, _, _, _, _), .gitStatus(.project(let path)),
+             .previewGitAction(.project(let path), _), .fetchProjectLogo(let path), .findProjectLogos(let path),
+             .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
+             .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _):
+            path
+        default:
+            nil
+        }
+    }
+
+    private var namedItem: String? {
+        switch self {
+        case .decide(let id, _, _, _, _, _, _), .answerQuestion(let id, _), .acceptIdea(let id, _),
+             .dismissIdea(let id, _), .dismissProposal(let id, _), .confirmGitAction(let id),
+             .readDownloadChunk(let id, _, _), .releaseArtifactDownload(let id), .beginAttachment(let id, _, _, _, _),
+             .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
+             .searchFiles(_, _, let id), .cancelInput(_, let id):
+            id.uuidString
+        case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
+            id
+        case .runCommand(_, let command, _):
+            command.name.rawValue
+        case .beginLogin(let agent), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent),
+             .resumeConversation(_, let agent, _, _, _, _, _):
+            agent.rawValue
+        default:
+            nil
+        }
+    }
+}
+
+/// The `ClientMessage.requestName`s a client routes `HostError`s by.
+public enum RequestName {
+    public static let setSessionMode = "setSessionMode"
+    public static let watchTimeline = "watchTimeline"
+    public static let unwatchTimeline = "unwatchTimeline"
+    public static let runCommand = "runCommand"
+    public static let openInTerminal = "openInTerminal"
+    public static let returnFromTerminal = "returnFromTerminal"
+    public static let setSessionModel = "setSessionModel"
+    public static let restartSession = "restartSession"
+    public static let listConversations = "listConversations"
+    public static let beginLogin = "beginLogin"
+    public static let submitLoginCode = "submitLoginCode"
+    public static let sendSupervisorMessage = "sendSupervisorMessage"
+    public static let searchFiles = "searchFiles"
+    public static let fetchProjectLogo = "fetchProjectLogo"
+    public static let addProjectSource = "addProjectSource"
+    public static let removeProjectSource = "removeProjectSource"
+}

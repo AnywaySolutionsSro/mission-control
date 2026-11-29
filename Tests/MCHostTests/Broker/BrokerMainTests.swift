@@ -77,6 +77,18 @@ final class MainFixture: Sendable {
     }
 
     func cleanUp() { root.cleanUp() }
+
+    /// How long a test waits for a broker's readiness byte. The wait ends the moment the byte
+    /// arrives; the bound only stops a broker that never reports from hanging the run.
+    static let reportWait: Duration = .seconds(120)
+
+    /// `BrokerDetach.reportedStatus` on a thread of its own. Its `poll` blocks: on a
+    /// cooperative-pool thread it would hold one of the threads the broker needs to start.
+    static func reported(_ descriptor: Int32) async -> Int32 {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread { continuation.resume(returning: BrokerDetach.reportedStatus(descriptor, within: reportWait)) }
+        }
+    }
 }
 
 @Suite struct BrokerMainTests {
@@ -182,7 +194,7 @@ final class MainFixture: Sendable {
             detach: false, reportsReady: true)
         #expect(try BrokerArguments.parse(arguments.argv(detach: false)) == arguments)
         let running = f.run(arguments, system: system)
-        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.ok)
+        #expect(await MainFixture.reported(ends[0]) == BrokerStatus.ok)
         #expect(f.agent.startCalls == 1)
         #expect(FileManager.default.fileExists(atPath: f.socket))
         #expect(await eventually { f.terminate() })
@@ -202,7 +214,7 @@ final class MainFixture: Sendable {
             sessionId: MainFixture.sessionId, dataRoot: g.root.url, agent: g.arguments().agent, ephemeralPrefixes: [], keepAwake: false,
             detach: false, reportsReady: true)
         #expect(await g.run(refused, system: system).value == BrokerStatus.busy)
-        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.busy)
+        #expect(await MainFixture.reported(ends[0]) == BrokerStatus.busy)
         close(ends[0])
         withExtendedLifetime(lock) {}
     }
@@ -222,13 +234,13 @@ final class MainFixture: Sendable {
             sessionId: MainFixture.sessionId, dataRoot: f.root.url, agent: f.arguments().agent, ephemeralPrefixes: [], keepAwake: false,
             detach: false, reportsReady: true)
         #expect(await f.run(arguments, system: system).value == BrokerStatus.unusable)
-        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == BrokerStatus.unusable)
+        #expect(await MainFixture.reported(ends[0]) == BrokerStatus.unusable)
         close(ends[0])
         #expect(f.agent.startCalls == 0)
         #expect(!FileManager.default.fileExists(atPath: f.socket))
     }
 
-    @Test func theDetachedCopyLeadsItsOwnSession() throws {
+    @Test func theDetachedCopyLeadsItsOwnSession() async throws {
         let request = BrokerDetach.Request(executable: "/bin/sleep", arguments: ["sleep", "30"], environment: ["PATH": "/usr/bin:/bin"], flags: BrokerDetach.flags, ready: nil)
         let pid = try BrokerDetach.spawnDetached(request)
         defer {
@@ -247,7 +259,7 @@ final class MainFixture: Sendable {
         let reporter = try BrokerDetach.spawnDetached(BrokerDetach.Request(
             executable: "/bin/sh", arguments: ["sh", "-c", "printf K >&3"], environment: [:], flags: BrokerDetach.flags, ready: ends[1]))
         close(ends[1])
-        #expect(BrokerDetach.reportedStatus(ends[0], within: .seconds(10)) == Int32(UInt8(ascii: "K")))
+        #expect(await MainFixture.reported(ends[0]) == Int32(UInt8(ascii: "K")))
         close(ends[0])
         var reported: Int32 = 0
         waitpid(reporter, &reported, 0)

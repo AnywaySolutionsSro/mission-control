@@ -49,6 +49,22 @@ struct HostEngineGitTests {
         try await body(rig)
     }
 
+    /// `propose_git_action` reads the project's git state and kept worktrees without `gh`.
+    @Test func theSupervisorsProposalReadsGitWithoutGitHub() async throws {
+        try await withRig { r in
+            let engine = r.h.engine
+            let panel = try #require(await engine.supervisorGit(projectPath: r.repo))
+            #expect(panel.github == .signedOut)
+            let state = try #require(await engine.supervisorGitState(projectPath: r.repo))
+            #expect(state.github == .unknown && state.pullRequest == nil && state.problem == nil)
+            #expect(state.target == .project(path: r.repo) && state.branch == panel.branch && state.keptWorktrees == panel.keptWorktrees)
+            #expect(await engine.supervisorGitState(projectPath: "/nowhere") == nil)
+            #expect(await SupervisorAppAccess.reading { engine }.gitState(r.repo)?.github == .unknown)
+            #expect(await SupervisorAppAccess.reading { nil }.gitState(r.repo) == nil)
+            #expect(await SupervisorAppAccess().gitState(r.repo) == nil)
+        }
+    }
+
     @Test func aWorktreeSessionRunsInItsOwnCheckout() async throws {
         try await withRig { r in
             let session = try await r.startIsolated()

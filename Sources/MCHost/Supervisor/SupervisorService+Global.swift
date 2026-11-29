@@ -4,11 +4,16 @@ import MCProtocol
 /// The global thread: the supervisor panel every area shows, tied to no project. Each user
 /// message may carry what the user is looking at (`SupervisorContext`), re-checked here.
 /// Same budget, model (Sonnet, as `.chat`), per-run cap and refusals as a project thread;
-/// one global run at a time. Subscribers are kept under `ThreadMessage.globalThread`.
+/// one global run at a time. A message whose checked context has area `.doctor` (the panel's
+/// "Doctor" switch) runs as a `.doctor` run instead, with that kind's limits, prompt and tools.
+/// Subscribers are kept under `ThreadMessage.globalThread`.
 extension SupervisorService {
     static let globalKey = ThreadMessage.globalThread
     /// Resolved decisions looked up (besides the pending ones) to re-check a context's decision.
     static let contextDecisionLookup = 200
+    /// Follow-up doctor runs one diagnosis may start after diagnostics the user ran (spec §15.1,
+    /// §15.3), so one diagnosis is at most 1 + 3 doctor runs.
+    static let maxDoctorContinuations = 3
 
     func handleGlobal(_ message: ClientMessage, client: ClientOutbox?) async -> [ServerMessage] {
         switch message {
@@ -18,7 +23,7 @@ extension SupervisorService {
             do {
                 return [.supervisorThread(try globalState()), .supervisorBudget(await budget())]
             } catch {
-                return [.error("store failure")]
+                return [.error(HostErrorText.storeFailure)]
             }
         case .sendSupervisorMessage(let text, let context):
             return await sendGlobal(text, context: context, client: client)
@@ -51,7 +56,7 @@ extension SupervisorService {
             checked = SupervisorContextCheck.validate(
                 raw, projects: await projects() ?? [], sessions: running, decisions: decisions)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         guard !busy.contains(Self.globalKey) else { return [.error("the supervisor is still answering")] }
         // From here to the launch nothing suspends but the refusal check itself.
@@ -64,12 +69,12 @@ extension SupervisorService {
             try ledger.insertGlobal(message, context: checked.context, runId: nil)
             earlier = try ledger.globalThread().filter { $0.id != message.id }
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         broadcast(.threadMessage(message), to: Self.globalKey)
         let turn = GlobalTurn(
             message: message, context: checked.context, project: checked.project, earlier: earlier,
-            sessions: running, decisions: decisions)
+            sessions: running, decisions: decisions, kind: checked.context?.area == .doctor ? .doctor : .chat)
         return launchGlobal(turn, client: client)
     }
 
@@ -83,6 +88,8 @@ extension SupervisorService {
         /// Every session and the recent decisions, as the host knew them when the message came.
         let sessions: [SessionInfo]
         let decisions: [DecisionRecord]
+        /// `.doctor` for a message sent from the panel's Doctor mode, else `.chat`.
+        let kind: SupervisorRunKind
 
         var projectSessions: [SessionInfo] {
             sessions.filter { $0.projectPath == project?.path }
@@ -91,11 +98,11 @@ extension SupervisorService {
 
     private func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
         let run = SupervisorStore.Run(
-            id: UUID(), projectPath: Self.globalKey, kind: .chat, origin: .onDemand, startedAt: clock())
+            id: UUID(), projectPath: Self.globalKey, kind: turn.kind, origin: .onDemand, startedAt: clock())
         do {
             try ledger.begin(run)
         } catch {
-            return [.error("store failure")]
+            return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(Self.globalKey)
         runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
@@ -104,7 +111,11 @@ extension SupervisorService {
 
     private func executeGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn, client: ClientOutbox?) async {
         let failure = await performGlobal(run, turn: turn)
-        if let failure { client?.send(.error("supervisor: \(failure)")) }
+        if let failure {
+            // The answer to the client's `sendSupervisorMessage`, which ends its wait.
+            let subject = HostErrorSubject(request: RequestName.sendSupervisorMessage)
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+        }
         do {
             try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
         } catch {
@@ -118,19 +129,19 @@ extension SupervisorService {
     /// Nil on success, else why the run produced nothing.
     private func performGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn) async -> String? {
         let fence = UntrustedFence()
-        let files = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let readable = turn.project.flatMap { ProjectFiles(root: URL(fileURLWithPath: $0.path)) }
+        let files = turn.kind == .doctor ? readable?.hidingAgentConfig : readable
         let listed = await listedProjects()
-        let prompt = SupervisorPrompts.global(
-            turn.message, context: turn.context, thread: turn.earlier, projects: listed,
-            project: await projectPart(turn, readable: files != nil), fence: fence)
-        // The panel shows only the clean-up card: nothing else may be proposed from it.
+        let prompt = await userPrompt(turn, readable: files != nil, projects: listed, fence: fence)
+        // The panel shows only the cards made for it (`worksInPanel`): nothing else may be proposed from it.
         let parts = SupervisorTools.registry.promptParts(
-            in: ToolContext(kind: .chat, files: files, allowsProposals: false, allowsPanelProposals: true))
-        let system = SupervisorPrompts.globalSystem(
-            fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
+            in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))
+        let system = turn.kind == .doctor
+            ? SupervisorPrompts.doctorSystem(fence: fence, tools: parts.tools, guidance: parts.guidance)
+            : SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
         let task = withHostReads(
             SupervisorTask(
-                kind: .chat, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
+                kind: turn.kind, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
                 allowsProposals: false, allowsPanelProposals: true, projects: listed, sessions: turn.sessions,
                 decisions: turn.decisions, app: app),
             projects: listed)
@@ -149,11 +160,23 @@ extension SupervisorService {
             do {
                 try ledger.insertGlobal(reply, context: nil, runId: run.id)
             } catch {
-                return "store failure"
+                return HostErrorText.storeFailure
             }
             broadcast(.threadMessage(reply), to: Self.globalKey)
             return nil
         }
+    }
+
+    /// A doctor run is told the project's name only (`SupervisorPrompts.doctor`); a chat the
+    /// panel's prompt with the project's git, sessions and summary.
+    private func userPrompt(_ turn: GlobalTurn, readable: Bool, projects: [ProjectInfo], fence: UntrustedFence) async -> String {
+        if turn.kind == .doctor {
+            return SupervisorPrompts.doctor(
+                turn.message, thread: turn.earlier, projects: projects, project: readable ? turn.project : nil, fence: fence)
+        }
+        return SupervisorPrompts.global(
+            turn.message, context: turn.context, thread: turn.earlier, projects: projects,
+            project: await projectPart(turn, readable: readable), fence: fence)
     }
 
     /// The attached project's git, sessions and summary, when it can be read. (A summary that

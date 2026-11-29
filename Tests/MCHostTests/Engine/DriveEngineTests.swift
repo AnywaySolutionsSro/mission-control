@@ -741,6 +741,7 @@ private struct LostBroker: DurableTransport {
     func failure() async -> BrokerFailure? { .gone }
     func pin(through seq: Int64) async {}
     func checkpoint(through seq: Int64) async {}
+    func detach() async {}
 }
 
 extension HostEngine {

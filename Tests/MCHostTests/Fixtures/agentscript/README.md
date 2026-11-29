@@ -96,6 +96,25 @@ Before a fixture is committed:
 It fails on an `@`, the real home, `/Users/`, `/home/` or `/var/folders` paths, a `.local`
 host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholder.
 
+## `.journal` fixtures
+
+A `.journal` file is a session broker's journal as it is on disk
+(`docs/technical/session-broker.md`): JSON Lines, one entry per line, numbered from 1.
+
+| Entry | Meaning |
+|---|---|
+| `{"seq":N,"dir":"in","at":MS,"line":"<Base64>"}` | A line the agent wrote. |
+| `{"seq":N,"dir":"out","at":MS,"id":"<uuid>","line":"<Base64>"}` | A line the host wrote to the agent, with its write id. |
+| `{"seq":N,"at":MS,"dropped":BYTES}` | A line of the agent that was too long to keep. |
+| `{"seq":N,"at":MS,"exit":{…}}` | How the agent ended. It is the last entry. |
+
+`at` is milliseconds since 1970. A line is Base64, so the scans of this folder cannot read
+it: `ClaudeRestoreEdgeTests.theJournalFixturesNameNoPersonalData` decodes every line and
+applies the same patterns. The redaction rules below apply to the decoded lines. Write ids
+are placeholder uuids. The fake agent does not replay these files.
+
+To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir"), base64.b64decode(r.get("line","")).decode()) for r in map(json.loads, open(sys.argv[1]))]' <file>`.
+
 ## Fixtures
 
 | File | Recorded | Notes |
@@ -109,12 +128,25 @@ host, an `org_` / `user_` id, a token or key, or a uuid that is not a placeholde
 | `claude/interrupt.agentscript` | claude 2.1.332 | An interrupt with a permission prompt open: `control_cancel_request`, `still_queued`, then `result` `error_during_execution`. |
 | `claude/cancelled-prompt.agentscript` | claude 2.1.332 | The CLI withdraws a permission prompt. |
 | `claude/api-key.agentscript`, `old-version.agentscript`, `crash.agentscript` | hand-written | An `initialize` reply without a subscription; one from CLI 2.0.9; the process killed while a request waits. |
+| `claude/catalog.agentscript` | hand-written | An `initialize` reply with built-ins of every parity table, a user command and a plugin skill, then `commands_changed` with one more skill. |
+| `claude/file-suggestions.agentscript`, `mcp.agentscript`, `rewind.agentscript`, `context.agentscript`, `usage.agentscript` | hand-written | One control request each and its answer, shaped after the control schema inside the CLI binary: `file_suggestions`; `mcp_status`, `mcp_reconnect`, `mcp_toggle`; `rewind_files` as a dry run and for real; `get_context_usage`; `get_usage` and `get_settings`. No live answer was recorded. |
+| `claude/compact.agentscript`, `clear.agentscript` | hand-written | `/compact` and `/clear` written as `user` lines. After `/clear` the first `system/init` names a new conversation. |
 | `codex/handshake.agentscript` | codex-cli 0.172.0 | `initialize`, `initialized`, `account/read` (ChatGPT plan), `thread/start` (read-only) with `thread/started`. |
 | `codex/handshake-trusted.agentscript` | not recorded | The same start in a folder Codex trusts: `config/read` names `/tmp/octopod-scripted` as trusted, and the thread is loaded `workspace-write`. Use the default `${CWD}` with it. |
 | `codex/handshake-reads.agentscript` | not recorded | What follows either start: `account/rateLimits/read`, `model/list`, `collaborationMode/list`, `skills/list`. |
 | `codex/turn.agentscript`, `steer`, `steer-idle`, `interrupt`, `crash` | not recorded | One turn each, after a start: a streamed answer; a steer; a steer answered "no active turn"; an interrupt; the process dying with a command running and an approval open. |
 | `codex/approval-accept.agentscript`, `approval-decline`, `user-input`, `elicitation`, `untrusted` | not recorded | Server requests and the client's answers: commands (with and without the session offered), `request_user_input` with a secret, a form and an MCP tool approval, a patch in a read-only turn. |
 | `codex/api-key.agentscript`, `wrong-version` | not recorded | Starts that must fail: an API-key account, and Codex 0.180.0. |
+| `claude/journal-idle.journal` | from `turn.agentscript` | The whole turn, with the host's `initialize` and message as `out` records. The session is idle at the end. |
+| `claude/journal-mid-turn.journal` | from `turn.agentscript` | Ends after two streamed pieces. Holds a `set_model` request (`octopod_2`) and its answer. |
+| `claude/journal-exited.journal` | from `turn.agentscript` | Ends mid-turn with an exit entry (killed by signal 9). |
+| `claude/journal-open-approval.journal` | from `permission-allow.agentscript` | Ends at the `can_use_tool` request `f1`, unanswered. |
+| `claude/journal-cancelled-message.journal` | from `turn.agentscript` | A second message is queued while the turn runs, then taken back with `cancel_async_message` (`octopod_2`, answered `cancelled: true`). The turn runs to its end. |
+| `claude/journal-answered-approval.journal` | from `permission-allow.agentscript` | The same, then the host's allow and the tool's result. |
+| `codex/review.agentscript`, `compact`, `fork`, `revert` | not recorded | Commands on the thread, after a start: a review against a base branch, a compaction, a fork through `turn-3` (the new thread's id is a placeholder uuid), a rewind to before `turn-3`. |
+| `codex/mcp.agentscript`, `mcp-login` | not recorded | `mcpServerStatus/list` with a reload between two lists; an MCP sign-in: the list, the login that answers with a URL, its completion, and the list again. |
+| `codex/file-search.agentscript`, `queue`, `background`, `history`, `catalog` | not recorded | After a start: `fuzzyFileSearch` with a match under another root and one that climbs out; a queued message added, listed and deleted during a turn; background terminals stopped and cleaned; three turns of history in two pages; `skills/changed` followed by `skills/list`. |
+| `codex/login.agentscript` | not recorded | A whole script, no thread: `initialize`, `initialized`, `account/login/start`, `account/login/completed`. |
 
 The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
 first line says so. A test joins them: a start, then `handshake-reads`, then one turn.

@@ -1,0 +1,58 @@
+import Foundation
+import MCProtocol
+
+/// The host's errors. A current host sends `ServerMessage.failure`: each handler acts only on
+/// an error answering its own request (`HostErrorSubject.request`) for its own session, path
+/// or item, and the text is only shown. A host that predates it sends `ServerMessage.error`
+/// with text only; then, and only then, the handlers guess the target from the text.
+extension AppModel {
+    /// A structured error: routed by its subject and code.
+    func applyHostError(_ error: HostError) {
+        let subject = error.subject ?? HostErrorSubject()
+        agents.requestFailed(subject)
+        commandsFailed(subject)
+        if subject.answers(RequestName.setSessionMode), let sessionId = subject.sessionId {
+            revertModeChange(of: sessionId)
+        }
+        if subject.answers(RequestName.searchFiles), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            endMentionSearch(id)
+        }
+        if subject.answers(RequestName.sendSupervisorMessage) {
+            supervisorPanel.noteError()
+        }
+        if subject.request == nil, error.code == .failed, let path = subject.path {
+            // A project's supervisor run that failed after its request was answered.
+            projectPage?.noteRunFailure(path: path, error.message)
+        }
+        if subject.answers(RequestName.addProjectSource, RequestName.removeProjectSource), let path = subject.path,
+           projectSources.noteFailure(path: path, removal: subject.answers(RequestName.removeProjectSource), error.message) {
+            return flushQueuedProjectAdd()
+        }
+        if subject.answers(RequestName.fetchProjectLogo), let path = subject.path {
+            logos.noteFailure(of: path)
+            // A project without a logo is not worth a toast.
+            guard error.code != .notFound else { return }
+        }
+        // Timeline errors never become toasts: the session view shows the state.
+        if subject.answers(RequestName.watchTimeline, RequestName.unwatchTimeline) {
+            return applyTimelineError(sessionId: subject.sessionId, error.message)
+        }
+        guard !isQuiet(error) else { return }
+        showToast(.error, CardText.plain(error.message, maxLength: Limits.toast))
+    }
+
+    /// An older host's error, which names no request: every handler that may be waiting
+    /// matches it by its text.
+    func applyLegacyError(_ text: String) {
+        agents.requestFailed()
+        commandsFailed()
+        endMentionSearch()
+        revertModeChanges(namedIn: text)
+        supervisorPanel.noteError()
+        guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
+        // A logo that is gone is not worth a toast; its place in the batch is freed.
+        guard !logos.noteError(text) else { return }
+        guard !applyTimelineError(text), !isQuietError(text) else { return }
+        showToast(.error, CardText.plain(text, maxLength: Limits.toast))
+    }
+}
