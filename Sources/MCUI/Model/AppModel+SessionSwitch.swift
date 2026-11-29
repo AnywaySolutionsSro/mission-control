@@ -2,8 +2,8 @@ import Foundation
 import MCProtocol
 
 /// Moving between sessions without going back: the current project's sessions (in the
-/// sidebar, the rail and the header's switcher), ⌘] / ⌘[ within it, and ⌃Tab to the next
-/// session that needs you in any project.
+/// sidebar, the rail and the header's switcher), ⌃⇥ / ⌃⇧⇥ through every session in the
+/// sidebar's order, ⌥⌘1…9 to the nth, and ⌘↩ to the next session that needs you.
 extension AppModel {
     /// The project on screen: its page, or the project of the shown session.
     public var currentProjectPath: String? {
@@ -37,17 +37,36 @@ extension AppModel {
         select(session: id)
     }
 
-    /// ⌘] / ⌘[: the next or previous session of the current project, wrapping. From the
-    /// project page it opens the first (or last). False when there is nothing to open.
+    /// Every session in the sidebar's order: project by project, as listed there.
+    var sidebarSessionIds: [String] {
+        sidebarProjects.flatMap(\.sessions).map(\.id)
+    }
+
+    /// ⌃⇥ / ⌃⇧⇥ (and ⌘] / ⌘[): the next or previous session in the sidebar's order,
+    /// wrapping, from any area. With no session shown it opens the first (or last): of the
+    /// project whose page is open, else of the sidebar. False when there is nothing to open.
     @discardableResult
     public func stepSession(by offset: Int) -> Bool {
         let shown = isShowingSession ? selection.sessionId : nil
-        guard let id = Self.step(currentProjectSessions.map(\.id), from: shown, by: offset) else { return false }
+        let onPage = shown == nil ? currentProjectSessions.map(\.id) : []
+        guard let id = Self.step(onPage.isEmpty ? sidebarSessionIds : onPage, from: shown, by: offset)
+        else { return false }
         switchToSession(id)
         return true
     }
 
-    /// ⌃Tab: the next session that needs you, in any project, wrapping.
+    /// ⌥⌘1…9: the session at `index` (from 0) in the sidebar's order. False when the sidebar
+    /// lists fewer.
+    @discardableResult
+    public func openSession(at index: Int) -> Bool {
+        let ids = sidebarSessionIds
+        guard ids.indices.contains(index) else { return false }
+        switchToSession(ids[index])
+        return true
+    }
+
+    /// The next session that needs you, in any project, wrapping (⌘↩ with nothing to
+    /// decide in the session shown).
     @discardableResult
     public func openNextNeedingYou() -> Bool {
         let shown = isShowingSession ? selection.sessionId : nil
@@ -62,7 +81,8 @@ extension AppModel {
         switch intent {
         case .nextSession: stepSession(by: 1)
         case .previousSession: stepSession(by: -1)
-        case .nextNeedingYou: openNextNeedingYou()
+        case .session(let index): openSession(at: index)
+        case .jumpToApproval: jumpToApproval()
         default: nil
         }
     }

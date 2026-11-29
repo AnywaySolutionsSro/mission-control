@@ -59,6 +59,9 @@ struct Sidebar: View {
         .flatLayer(shape, fill: Layers.rail)
         .shadow(color: .black.opacity(layout.isOverlaying ? 0.28 : 0), radius: 22, x: 6)
         .contentShape(shape)
+        // A click in the sidebar closes what is open over the session (the palette, the
+        // shortcut overlay): focus returns where it was, then the click does its own work.
+        .simultaneousGesture(TapGesture().onEnded(model.sidebarClicked))
         .onHover(perform: layout.setPointerInside)
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: expanded)
     }
