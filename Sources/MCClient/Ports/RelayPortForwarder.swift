@@ -90,10 +90,15 @@ public final class RelayPortForwarder: Sendable {
             if entries[key] != nil { return nil }
             guard entries.count < Self.maxForwards else { throw .tooManyForwards }
             let taken = Set(entries.values.map(\.listener.port))
-            guard let local = PortSelector.choose(
-                preferred: port.port, taken: taken, exact: exactLocalPort, isFree: probe.isFree),
-                  let listener = LoopbackListener.bind(port: local)
-            else { throw .noFreePort }
+            // The bind decides: a port the probe found free can be taken before it, if only
+            // for a moment (a process being started holds a copy of every open socket).
+            // Nil unless the port chosen is bound.
+            var bound: LoopbackListener?
+            _ = PortSelector.choose(preferred: port.port, taken: taken, exact: exactLocalPort) { candidate in
+                bound = probe.isFree(candidate) ? LoopbackListener.bind(port: candidate) : nil
+                return bound != nil
+            }
+            guard let listener = bound else { throw .noFreePort }
             let token = UUID()
             entries[key] = Entry(token: token, listener: listener, identity: identity)
             return (token, listener)

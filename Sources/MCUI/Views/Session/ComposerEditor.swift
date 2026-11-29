@@ -296,8 +296,9 @@ final class ComposerEditorCoordinator: NSObject, NSTextViewDelegate, EditorComma
         textView.string = parent.text
         textView.delegate = self
         textView.setAccessibilityLabel("Message")
-        textView.onFocusChange = { [unowned self] focused in
-            self.focusChanged(focused)
+        // Weak: the text view can outlive its coordinator, and report focus as it goes.
+        textView.onFocusChange = { [weak self] focused in
+            self?.focusChanged(focused)
         }
     }
 
