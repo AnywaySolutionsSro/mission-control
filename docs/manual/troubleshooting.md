@@ -17,7 +17,9 @@ The sidebar shows **failed · reason** or keeps **reconnecting · attempt N**.
 - When the link dies (the lid closes, Wi-Fi drops, the Studio sleeps), the laptop notices within about 8 seconds and the sidebar shows **reconnecting · attempt N**. A **Reconnecting…** chip shows at the top of the window. You can keep typing; messages wait and go once the Studio is back (see [While the Studio is out of reach](conversation-and-composer.md#while-the-studio-is-out-of-reach)).
 - It then tries again after a quarter second, and at most every 3 seconds. After about half a minute without success it tries every 20 seconds. When the Mac wakes or the network changes, it checks the link at once.
 - With a Studio that runs an older Octopod, noticing a dead link takes up to 45 seconds.
-- On a slow link, approvals and your own actions go ahead of downloads, uploads and conversation history. A large download makes other things slower, but it does not hold them up for long.
+- On a slow link, approvals and your own actions go ahead of downloads, uploads and conversation history. A large download, a diff or a project logo makes other things slower, but it does not hold up an approval card.
+- On a slow link a reply that is being written updates less often, in larger steps, at least four times a second. It never falls behind and catches up: each update shows the reply as it stands. When the link is good again it updates smoothly.
+- With a Studio or a laptop that runs an older Octopod, a reply being written updates about four times a second, and a large diff or logo can hold an approval card back for a few seconds.
 - "Not connected to the host — couldn’t send." can also mean the link stopped taking data. Wait for **connected** and send again.
 
 ## The Studio doesn't start the host

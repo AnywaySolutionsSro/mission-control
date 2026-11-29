@@ -191,7 +191,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
 - `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)). `supervisorAssistant` says the host serves the [assistant's messages](#the-assistants-messages); `HostFeature.current` holds it. `ClientMessage.requiredFeature` names the feature a message needs (`supervisorAssistant` for those ten, nil for every other), and `isServed(by:)` says whether a host that announced a set of features serves it (`Sources/MCProtocol/AssistantMessages.swift`). A client sends none of them to a host that does not announce it.
-- `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`, and `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
+- `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`; `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes); `timelineAppend` (it reads `timelineAppend`, see [Appended text](#appended-text)); and `lineParts` (it joins `linePart` pieces, see [Long lines in pieces](#long-lines-in-pieces)). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
 
@@ -241,7 +241,8 @@ All cases of `ServerMessage`.
 | Link | `event`, `error`, `failure`, `pong` |
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
 | Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
-| Timeline | `timeline` |
+| Timeline | `timeline`, `timelineAppend` |
+| Link pieces | `linePart` |
 | Structured sessions | `sessionCatalog`, `fileMatches`, `commandOutput`, `inputState` |
 | Supervisor | `projectState`, `ideaUpdated`, `threadMessage`, `projectSummary`, `supervisorBudget`, `newSessionDraft`, `supervisorThread` |
 | Supervisor assistant | `boardState`, `goalUpdated`, `goalRemoved`, `proposalUpdated`, `globalNotes` |
@@ -257,6 +258,18 @@ All cases of `ServerMessage`.
 | Doctor | `configChangeState` (`applied`, `undone` or `expired`; after a click, and after `supervisorThread` for each change applied before or older than 30 days) |
 
 `FileDiff` has an optional `note`: a sentence from the host about what it left out of a diff it does show. It is absent when nothing was left out, and an older peer ignores it.
+
+### Appended text
+
+`timelineAppend(sessionId:itemId:offset:text:)` adds `text` after the first `offset` Unicode scalars of the text of an item the client holds (spec §8a.7, R25). It applies to a message (`userMessage`, `assistantText`) or a notice. The host sends it only to a client that announced `ClientFeature.timelineAppend`; an older client gets the whole item in `timeline` each time, at most every 250 ms. An older client that did receive one would skip it: `LineCodec.decodeKnown` returns nil for a case it does not know. A client whose item is not `offset` scalars long asks for the conversation again (`AppModel.applyTimelineAppend`). Offsets count Unicode scalars because they do not change when two strings are joined; grapheme clusters do.
+
+### Long lines in pieces
+
+`linePart(id:index:last:text:)` carries one piece of a line longer than `LineParts.splitAbove` (32 KiB), to a client that announced `ClientFeature.lineParts` (`Sources/MCProtocol/LineParts.swift`). The host cuts the line's JSON (without its newline) into pieces of at most `LineParts.textBytes` (15.5 KiB) of UTF-8, never inside a character, so a piece's own line stays within 32 KiB even when JSON escapes every byte. `index` counts from 0 and `last` marks the end. Lines of other lanes may come between two pieces, which is the point: an approval goes between them.
+
+`ClientWriter.lines` cuts every lane but `urgent`. The event stream is never cut: the client reads a snapshot's features from its own line, and events must stay in order.
+
+The client joins pieces in `HostConnection` before it decodes the line (`LineAssembler`). Pieces of one id must come in order; at most `LineAssembler.maxOpen` (8) lines may be open at once; a joined line may not reach `LineCodec.maxLineBytes`. Anything else throws, the connection ends and the client reconnects from a snapshot, so a line with a piece missing is never acted on.
 
 Three kinds of delivery exist:
 

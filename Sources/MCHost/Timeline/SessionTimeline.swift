@@ -17,12 +17,12 @@ final class SessionTimeline {
     /// The engine feeds it (`ingest`, `seed`): no transcript is read for it.
     var fed = false
 
-    init(id: String, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int) {
+    init(id: String, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int, maxBytes: Int) {
         self.id = id
         self.tailer = tailer
         self.parser = parser
         freshParser = parser
-        store = TimelineStore(capacity: capacity)
+        store = TimelineStore(capacity: capacity, maxBytes: maxBytes)
     }
 
     /// Forgets every item: a fresh parser (and, when given, a new transcript), and every
@@ -36,7 +36,7 @@ final class SessionTimeline {
 
     /// Forgets every item; every watcher gets the store again with `reset` on the next push.
     func clear() {
-        store = TimelineStore(capacity: store.capacity)
+        store = TimelineStore(capacity: store.capacity, maxBytes: store.maxBytes)
         for id in watchers.keys {
             watchers[id]?.markReset()
         }
@@ -55,6 +55,21 @@ struct Watcher {
     private(set) var lastSent: ContinuousClock.Instant
     /// That message came from `ingest`: the tick then waits out `pace` too.
     private var lastByIngest = false
+    /// The least time between two pushes to it, as last worked out (`refreshPace`).
+    private(set) var pace: Duration = .milliseconds(50)
+    private var pacer = DeltaPacer()
+    /// What the client holds of the text of items it was sent, for appends: at most
+    /// `maxSentTexts`, the oldest forgotten first (an item without a record goes whole).
+    private var sentTexts: [String: SentText] = [:]
+    private var sentOrder: [String] = []
+
+    static let maxSentTexts = 32
+
+    /// The client holds the first `scalars` of an item's text, as of `rewrites`.
+    struct SentText: Equatable {
+        let rewrites: Int
+        let scalars: Int
+    }
 
     /// What pushes: the service's tick, or the engine's `ingest`.
     enum Push {
@@ -67,15 +82,27 @@ struct Watcher {
         lastSent = at
     }
 
+    /// Works out `pace` for the client's pacing: `fixed` is the service's `pushInterval`; an
+    /// `adaptive` client's widens with what waits in its outbox (`DeltaPacer`); a `slow` one
+    /// (an older client, sent whole items) gets `DeltaPacer.slowest` at least.
+    mutating func refreshPace(fixed: Duration) {
+        switch client.pacing {
+        case .fixed: pace = fixed
+        case .adaptive: pace = pacer.pace(backlog: client.backlog())
+        case .slow: pace = max(fixed, .milliseconds(Int(DeltaPacer.slowest * 1_000)))
+        }
+    }
+
     /// Whether `push` may send it a message now: only after `pace` without one, except that
-    /// the tick (which sets its own pace) need not wait after a message of its own or a
-    /// watch's answer.
-    func mayPush(by push: Push, at now: ContinuousClock.Instant, pace: Duration) -> Bool {
-        (push == .tick && !lastByIngest) || now - lastSent >= pace
+    /// the tick (which sets its own pace, `tickInterval`) need not wait after a message of
+    /// its own or a watch's answer: always for a transcript, and for a fed session while
+    /// `pace` is no longer than the tick (a wider pace holds the stream's updates apart).
+    func mayPush(by push: Push, at now: ContinuousClock.Instant, tickInterval: Duration, fed: Bool) -> Bool {
+        (push == .tick && !lastByIngest && (!fed || pace <= tickInterval)) || now - lastSent >= pace
     }
 
     /// When the pace lets an ingest reach it: `pace` after its last message.
-    func paceEnds(_ pace: Duration) -> ContinuousClock.Instant {
+    var paceEnds: ContinuousClock.Instant {
         lastSent + pace
     }
 
@@ -101,15 +128,40 @@ struct Watcher {
         pendingSet = Set(pending)
     }
 
-    /// Nothing pending, no reset owed.
+    /// Nothing pending, no reset owed, no text known to be held.
     mutating func clear() {
         pending = []
         pendingSet = []
         needsReset = false
+        sentTexts = [:]
+        sentOrder = []
     }
 
     mutating func markReset() {
         clear()
         needsReset = true
+    }
+
+    // MARK: Appends
+
+    /// What the client holds of `entry`'s text when the rest may go as an append: it
+    /// announced appends, was sent this item, and the item only grew since.
+    func heldText(of entry: TimelineStore.Entry) -> SentText? {
+        guard client.appends, let held = sentTexts[entry.item.id], held.rewrites == entry.rewrites,
+              held.scalars <= entry.scalars
+        else { return nil }
+        return held
+    }
+
+    /// The client now holds the first `scalars` of `entry`'s text.
+    mutating func noteText(of entry: TimelineStore.Entry, scalars: Int) {
+        guard client.appends, entry.item.kind.appendableText != nil else { return }
+        let id = entry.item.id
+        if sentTexts.updateValue(SentText(rewrites: entry.rewrites, scalars: scalars), forKey: id) == nil {
+            sentOrder.append(id)
+            if sentOrder.count > Self.maxSentTexts {
+                sentTexts[sentOrder.removeFirst()] = nil
+            }
+        }
     }
 }

@@ -85,4 +85,39 @@ private extension TimelineStore {
         #expect(store.changes(after: "a") == nil)
         #expect(store.changes(after: "b")?.map(\.item.id) == ["c"])
     }
+
+    /// N2, spec §8a.2: at most 32 MB of items per session in the host.
+    @Test func theOldestItemsGoPastTheByteBudgetButThePlanStays() {
+        #expect(TimelineStore(capacity: 1).maxBytes == 32 * 1_024 * 1_024)
+        var store = TimelineStore(capacity: 100, maxBytes: 10)
+        store.apply(plan("p"), bytes: 2)
+        store.apply(message("a"), bytes: 4)
+        store.apply(message("b"), bytes: 4)
+        #expect(store.totalBytes == 10)
+        store.apply(message("c"), bytes: 4)
+        #expect(store.ids == ["p", "b", "c"])
+        // A replacement counts its new size; the plan moves up, the item behind it goes.
+        store.apply(message("b", "longer"), bytes: 7)
+        #expect(store.ids == ["p", "c"])
+        #expect(store.totalBytes == 6)
+        // One item larger than the budget stays: something must be shown.
+        var single = TimelineStore(capacity: 100, maxBytes: 10)
+        single.apply(message("a"), bytes: 4)
+        single.apply(message("huge"), bytes: 50)
+        #expect(single.ids == ["huge"])
+    }
+
+    @Test func anUpdateThatOnlyAddsTextKeepsItsRewriteCount() {
+        var store = TimelineStore(capacity: 10)
+        store.add(message("a", "He"))
+        #expect(store.entry("a")?.scalars == 2)
+        store.add(message("a", "Hello"))
+        #expect(store.entry("a")?.rewrites == 0)
+        #expect(store.entry("a")?.scalars == 5)
+        store.add(message("a", "Help"))
+        #expect(store.entry("a")?.rewrites == 1)
+        store.add(plan("a"))
+        #expect(store.entry("a")?.rewrites == 2)
+        #expect(store.entry("a")?.scalars == 0)
+    }
 }

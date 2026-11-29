@@ -96,7 +96,7 @@ port lists (`PortWatcher.intercept`) all go through it.
 |---|---|---|---|
 | `urgent` | every `ServerMessage.event`: decisions, session state, the snapshot | 1 024 | the client is cut off |
 | `interactive` | replies to interactive requests (deciding, interrupting, sending, watching) | 64 | the client is cut off |
-| `push` | `timeline`, supervisor messages, port lists, health samples | 256 | the client is cut off (a health sample is just dropped) |
+| `push` | `timeline`, `timelineAppend`, `inputState`, supervisor messages, port lists, health samples | 256 | the client is cut off (a health sample is just dropped) |
 | `normal` | replies to slow requests | 32 | the sender waits |
 | `bulk` | `artifactChunk`, `fileChunk`, `fileDiff`, `projectLogo`, `projectLogoCandidates` | 32 | the sender waits |
 
@@ -121,6 +121,25 @@ port lists (`PortWatcher.intercept`) all go through it.
 
 Lines cannot interleave. A line that has started is finished, so priority decides only which
 line starts next. That is why line sizes matter (see Chunk sizes).
+
+**Squashing in the push lane** (`Sources/MCHost/Engine/OutboxSquash.swift`, spec §8a.7). A
+message of one line queued in `push` is squashed into what waits there
+(`OutboundScheduler.enqueue(squashing:line:in:encode:)`, which keeps each line's message in
+`OutboundScheduler.Queued`):
+
+- an append to an item merges into the last waiting message for that item when that one is an
+  append ending where the new one starts (merged text at most 8 KiB, `maxMergedBytes`);
+- a whole item drops the appends to it that wait after its last whole message, and replaces
+  that message in place when it carries the item alone. A message of several items is never
+  changed: the item goes again later instead, which keeps every row where it was;
+- a reset drops every timeline message and append that waits for its session, never across
+  it: nothing waiting before a reset is changed by what comes after it;
+- events and `inputState` are never squashed and go before every timeline update that waits.
+
+A squashed message is encoded again. One that cannot be, or comes out longer than both the new
+line and 32 KiB, leaves the lane as it was, and the new line is queued at its end. Pieces of a
+long line (below) are queued as bytes without a message and are never squashed. A client
+applying the squashed lane ends with the same conversation as one applying every message.
 
 ## The host keeps reading
 
@@ -255,15 +274,20 @@ suffix; `SSHControlDirectory.isUsable` checks it against the 103-byte limit.
 ## Chunk sizes
 
 A chunk is one line, and a started line cannot be overtaken. So the lines that carry bulk
-are kept small where that needs no protocol change.
+are kept small. To a client that announced `ClientFeature.lineParts`, every line longer than
+32 KiB outside the event stream goes in pieces (`ServerMessage.linePart`, see
+[wire-protocol.md](wire-protocol.md#long-lines-in-pieces)); an older client gets each line
+whole, as in the table.
 
 | What | Line size | Who decides |
 |---|---|---|
 | `timeline` messages | 32 KiB (`TimelineService.Settings.maxMessageBytes`; an item larger than that travels alone, up to `maxItemBytes`, 768 KiB) | host |
 | `fileChunk` | 32 KiB of text (`ReviewLimits.chunkBytes`) | host |
 | Download and upload chunks | 16 KiB at first, doubling to 512 KiB while a chunk takes under 250 ms (`ChunkPacer`); a 100 KB/s link settles near 25 KB | client |
-| `fileDiff` | up to 512 KiB, one line | host; **exception** |
-| `projectLogo`, `projectLogoCandidates` | one line per logo or per search | host; **exception** |
+| `fileDiff` | up to 512 KiB, in pieces of at most 32 KiB (`LineParts`) | host |
+| `projectLogo`, `projectLogoCandidates` | in pieces of at most 32 KiB (`LineParts`) | host |
+| A single `timeline` item over 32 KiB | in pieces of at most 32 KiB (`LineParts`) | host |
+| `timelineAppend` | at most 15.5 KiB of text (`TimelineService.appendBytes`) | host |
 | The snapshot | up to 1 MiB, once per connection | host |
 
 - **History is not slower for being cut small.** `TimelineService` sends up to
@@ -277,13 +301,9 @@ are kept small where that needs no protocol change.
   and is asked for again only after the next project list. So do "unknown project" and
   "too many requests", which name nothing: they free the oldest place and are still shown.
   On the host logos go through the bulk lane.
-- **Known exceptions.** A card behind a 512 KiB diff waits about 1.8 s on the degraded link.
-  A single timeline item may be as large as 768 KiB (a long streamed message) and then
-  travels as one line, which costs a card behind it more still.
-  A logo is one line: a PNG of up to 400 KiB (`ProjectLogoLimits.maxPNGBytes`), which is 533 KiB as base64: behind the
-  largest one a card waits about 5.6 s, behind a 200 KB one about 2.3 s (see Measured). Paging `fileDiff` and chunking logos
-  need protocol changes; they are assigned to task N2 (Remote efficiency) of
-  `docs/superpowers/plans/2026-11-29-structured-sessions.md`.
+- **Older clients.** A client that does not announce `lineParts` gets a diff, a logo (a PNG
+  of up to 400 KiB, `ProjectLogoLimits.maxPNGBytes`, 533 KiB as base64) or a large item as
+  one line, and a card behind it waits as long as that line takes (see Measured).
 
 ## Measured
 
@@ -317,9 +337,40 @@ Every row is asserted to stay within the 500 ms budget of spec §8a.1.
 | Other cases (225 ms, 3×) | Result |
 |---|---|
 | Card behind 256 KiB timeline messages (the size before) | 1.1 s |
-| Card behind a 512 KiB `fileDiff` | 1.8 s (known exception) |
-| Card behind 200 KB binary lines (a large logo) | 2.3 s (known exception) |
-| Card behind the largest logo, 533 KiB of base64 | about 5.6 s (known exception; from the review's run of this harness) |
+| Card behind a 512 KiB `fileDiff`, one line (an older client) | 1.8 s |
+| Card behind 200 KB binary lines (a large logo, an older client) | 2.3 s |
+| Card behind the largest logo, 533 KiB of base64, one line (an older client) | about 5.6 s (from the review's run of this harness) |
+
+`LongLinePieceTests` (`Tests/MCHostTests/Engine/DegradedLinkTests.swift`): the same link, 20
+seeds of 30 s, the long line sent again and again in its pieces, a card every second. Every
+piece's line is at most 32 KiB and the pieces join to the message.
+
+| Card behind, in pieces (asserted ≤ 500 ms) | p95 |
+|---|---|
+| a 512 KiB `fileDiff` | 153 ms |
+| a 400 KiB logo (533 KiB of base64, counted uncompressed) | 358 ms |
+| a 768 KiB timeline item | 130 ms |
+
+`DegradedLinkTests` streams through the real `TimelineService` and the real
+`OutboundScheduler` behind `DegradedLink`, with the client end decoding and applying what
+arrives (`Tests/MCHostTests/Support/StreamRig.swift`): an answer every 2.5 s at 2 000
+characters per second, text reaching the service every 10 ms, a card every second.
+`DegradedLink(rtt:loss:kbps:)` is the plan's form of the link.
+
+| Case | Asserted | Measured |
+|---|---|---|
+| One answer of 20 000 characters, 20 deltas/s, steady link: bytes received | ≤ 60 000 | about 40 KB; an older client (whole items every 250 ms) over 200 KB |
+| 150 ms, 1% loss, 256 kbit/s, 30 s: lines waiting in the push lane | ≤ 8 | 2 |
+| same: updates per second | ≥ 4 | about 20 |
+| same: first token on screen, p95 | ≤ 450 ms | about 105 ms |
+| same: card on screen, p95 | ≤ 500 ms | about 80 ms |
+| 20 ms, no loss: updates per second; first token, median | ≥ 20; ≤ 65 ms | about 20; 21 ms |
+| 16 kbit/s, uncompressed (slower than the stream): lines waiting; updates per second | ≤ 8; fewer than half the fast link's | 7; about 6 |
+| An older client: updates of one item | at least 250 ms apart, the last one whole | holds |
+
+On the 16 kbit/s link the stream itself is more than the link carries, so the flow window
+(at least 64 KiB in flight) is what a card waits behind there: several seconds. The budgets of
+spec §8a.1 are for the degraded link, which carries the stream.
 | A 533 KiB line at 15 KB/s (36 s), other lines waiting | never declared mute, link kept |
 | Card, client that does not acknowledge | not delivered within 30 s |
 | 120 s of backlog: link declared dead | never; longest gap between pongs under 2 s |
@@ -337,4 +388,4 @@ host keeps 15 s / 30 s; and the first three still work while a write hangs.
 - A message has no id yet: text written into a link that then dies is not resent, and an
   interrupt is not queued while reconnecting.
 - `hello(cursor:)` is always answered with a full snapshot.
-- A timeline update carries whole items, and a cold open sends the oldest items first.
+- A cold open sends the oldest items first.

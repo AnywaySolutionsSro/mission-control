@@ -69,8 +69,15 @@ struct OutboundScheduler: Sendable {
     /// Other lines in a row after which a waiting bulk line goes.
     static let fairness = 8
 
+    /// A line waiting in a lane, and the message it encodes when that message may still be
+    /// squashed (`OutboxSquash`).
+    struct Queued: Sendable {
+        let line: Data
+        let message: ServerMessage?
+    }
+
     private var pongs: [Data] = []
-    private var lanes: [[Data]] = Lane.allCases.map { _ in [] }
+    private var lanes: [[Queued]] = Lane.allCases.map { _ in [] }
     private var streak = 0
     private var finishing = false
     private var stalledPings = 0
@@ -90,7 +97,37 @@ struct OutboundScheduler: Sendable {
 
     /// Queues a line (newline included). The caller checks `hasRoom(in:)` first.
     mutating func enqueue(_ line: Data, in lane: Lane) {
-        lanes[lane.rawValue].append(line)
+        lanes[lane.rawValue].append(Queued(line: line, message: nil))
+    }
+
+    /// Queues `message` (encoded as `line`) squashed into what waits in `lane`
+    /// (`OutboxSquash`); a message the squash changed is encoded again with `encode`. When
+    /// one cannot be, or would come out longer than `line` and `LineParts.splitAbove`, the
+    /// lane is left as it was and `line` queued at its end. The caller checks `hasRoom(in:)`.
+    mutating func enqueue(
+        squashing message: ServerMessage, line: Data, in lane: Lane, encode: (ServerMessage) -> Data?
+    ) {
+        let queued = lanes[lane.rawValue]
+        var slots = queued.enumerated().map { OutboxSquash.Slot(message: $1.message, origin: .queued($0)) }
+        OutboxSquash.enqueue(message, into: &slots)
+        let longest = max(line.count, LineParts.splitAbove)
+        var rebuilt: [Queued] = []
+        rebuilt.reserveCapacity(slots.count)
+        for slot in slots {
+            switch slot.origin {
+            case .queued(let index):
+                rebuilt.append(queued[index])
+            case .incoming:
+                rebuilt.append(Queued(line: line, message: message))
+            case .changed:
+                guard let changed = slot.message, let data = encode(changed), data.count <= longest else {
+                    lanes[lane.rawValue].append(Queued(line: line, message: message))
+                    return
+                }
+                rebuilt.append(Queued(line: data, message: changed))
+            }
+        }
+        lanes[lane.rawValue] = rebuilt
     }
 
     /// Queues the answer to a ping; only the newest `pongCapacity` are kept, since any of
@@ -130,7 +167,7 @@ struct OutboundScheduler: Sendable {
         pongs = []
         lanes = Lane.allCases.map { _ in [] }
         finishing = true
-        if let final { lanes[Lane.urgent.rawValue].append(final) }
+        if let final { lanes[Lane.urgent.rawValue].append(Queued(line: final, message: nil)) }
     }
 
     /// The line to write now, or nil when nothing is queued or the window is full.
@@ -153,7 +190,7 @@ struct OutboundScheduler: Sendable {
         } else if lane != .urgent {
             streak += 1
         }
-        return lanes[lane.rawValue].removeFirst()
+        return lanes[lane.rawValue].removeFirst().line
     }
 
     /// The lane whose first line starts next, or nil when nothing waits or the window holds
@@ -166,7 +203,7 @@ struct OutboundScheduler: Sendable {
         guard let lane = order.first(where: { !lanes[$0.rawValue].isEmpty }) else { return nil }
         // A lane whose first line must wait for the window does not let a later lane
         // overtake it with a line that would fit: the window is for what comes first.
-        return admits(lanes[lane.rawValue][0], reserve: lane.reserveBytes) ? lane : nil
+        return admits(lanes[lane.rawValue][0].line, reserve: lane.reserveBytes) ? lane : nil
     }
 
     /// A line starts when it fits the window, or when less than one acknowledgement step is

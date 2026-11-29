@@ -81,6 +81,9 @@ public final class TimelineStore {
     @ObservationIgnored public internal(set) var lastBuiltRowIds: [String] = []
     /// Echo rows, oldest first, drawn after the held rows (`TimelineStore+Echoes`).
     @ObservationIgnored var echoes: [EchoRow] = []
+    /// The host's text of the items that may still grow, for `timelineAppend` (fed before
+    /// the frame coalescer, `AppModel.applyTimeline`).
+    @ObservationIgnored var appends = TimelineAppends()
     /// Echoes removed without the host's item of their id: each moved the rows below it.
     /// An echo the host's item takes over counts nothing.
     @ObservationIgnored public internal(set) var rowIdentityChanges = 0

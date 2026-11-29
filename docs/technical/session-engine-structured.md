@@ -1555,25 +1555,55 @@ push API.
 - **Fed sessions.** Either call marks the session fed. Its tailer is dropped, a later watch
   reads no transcript, and `move` refuses it. The transcript tail loop stays for the tmux
   engine until that engine is removed.
-- **Pacing.** Apart from the answer to its watch, a watcher gets at most one message per
-  `pushInterval` (50 ms) and session:
-  - `ingest` pushes at once only to a watcher that got nothing within `pushInterval`;
+- **Pacing.** Apart from the answer to its watch, a watcher gets at most one push per pace
+  and session. Each watcher has its own pace (`Watcher.refreshPace`), by its client's
+  `TimelineClient.pacing`:
+  - `fixed`: `pushInterval` (50 ms). A `TimelineClient` made without a pacing (tests) has it.
+  - `adaptive`: a client that announced `ClientFeature.timelineAppend`. `DeltaPacer`
+    (`Sources/MCHost/Timeline/DeltaPacer.swift`) gives 50 ms while nothing waits in the
+    client's push lane, 50 ms more per two lines waiting (`ClientOutbox.backlog`), at most
+    250 ms, and narrows again as soon as the lane drains (spec §8a.7).
+  - `slow`: an older client, which gets a growing message whole each time: at most every
+    250 ms.
+
+  Then:
+  - `ingest` pushes at once only to a watcher whose pace has run out;
   - the others get their items when their pace runs out: `schedulePacedPush` waits (through
     the injected `sleep`) until the earliest held-back watcher's last message is
-    `pushInterval` old, pushes, and schedules again while another still waits. One such
+    a pace old, pushes, and schedules again while another still waits. One such
     push per session at a time (`SessionTimeline.pacedPush`); unwatching the last watcher or
     removing the session cancels it. So a first token waits at most 50 ms, never a whole tick
     (spec §8a.1; `HostLatencyTests.aFirstDeltaHeldByThePaceLeavesWhenThePaceRunsOut`);
   - the tick (`interval`, 100 ms) still pushes what is owed, for a tailed transcript too;
-  - a tick within `pushInterval` of an `ingest` push skips that watcher.
+  - a tick within a pace of an `ingest` push skips that watcher. For a fed session the tick
+    also waits out a pace longer than its own interval, so a slow client's updates stay
+    250 ms apart.
+- **Appends.** For a client that reads them (`TimelineClient.appends`), an item it holds whose
+  text only grew goes as `timelineAppend` with the new text
+  (`Sources/MCHost/Timeline/TimelineService+Appends.swift`, spec §8a.7, R25). So a long answer
+  costs its length on the wire, not its length times the number of updates.
+  - The store counts, per entry, the updates that were not text added at the end
+    (`TimelineStore.Entry.rewrites`, from `TimelineItem.extends`: same kind and time, the old
+    text a prefix of the new) and the text's length in Unicode scalars (`scalars`).
+  - Each watcher remembers, for the last 32 text items it was sent (`Watcher.maxSentTexts`),
+    the `rewrites` and `scalars` the client holds (`noteText`). An item with a matching
+    record is sent as appends of at most `appendBytes` (15.5 KiB of UTF-8) each, from the
+    held length on; one without (forgotten, rewritten, or never sent) goes whole. An item
+    whose text did not change sends nothing.
+  - Appends count against the push's byte budget and the client's room like whole messages;
+    what does not fit goes in the next push, from where the record says.
+  - A reset forgets every record, so after it each item goes whole first.
+  - When an item finishes, nothing more is sent if its final text was already appended: the
+    client holds it whole. A final item that changed otherwise goes whole.
 
   `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
   each session's store, flag and watchers, and each watcher's pacing.
 
   A burst never fills a slow client's outbox. Past `maxItems` pending ids, the watcher is reset
   instead.
-- **Bounds.** The usual bounds apply: at most `maxItems` (5 000) items per session, and unknown
-  or oversized items are dropped. `maxMessageBytes` is 768 KiB, so a message at
+- **Bounds.** The usual bounds apply: at most `maxItems` (5 000) items and `maxSessionBytes`
+  (32 MiB of encoded items, spec §8a.2) per session, the oldest going first except the newest
+  plan (`TimelineStore.totalBytes`), and unknown or oversized items are dropped. `maxMessageBytes` is 768 KiB, so a message at
   `maxTextBytes` fits even when each character encodes as two bytes.
 
 ### Tests

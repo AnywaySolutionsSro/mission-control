@@ -232,17 +232,19 @@ public actor HostConnection {
             try enqueue(.hello(cursor: lastSeq, protocolVersion: ProtocolVersion.current, features: ClientFeature.announced))
             startWriter(on: channel)
             startHelloDeadline(on: channel)
-            for try await line in lines {
-                if pinger.heard(lineBytes: line.count, at: now()), pinger.isEnabled {
+            var assembler = LineAssembler()
+            for try await received in lines {
+                if pinger.heard(lineBytes: received.count, at: now()), pinger.isEnabled {
                     sendPing(on: channel)
                 }
-                let decoded: ServerMessage?
-                do {
-                    decoded = try LineCodec.decodeKnown(ServerMessage.self, from: line)
-                } catch {
-                    // A newer host's snapshot may not decode; its version still can.
-                    incompatible = Self.announcedVersion(in: line).map { $0 > ProtocolVersion.current } ?? false
-                    throw error
+                var line = received
+                var decoded = try decode(line)
+                // A long line comes in pieces (`LineParts`): it is read once it is whole. A
+                // broken piece throws, and the connection starts over.
+                if case .linePart(let id, let index, let last, let text) = decoded {
+                    guard let whole = try assembler.take(id: id, index: index, last: last, text: text) else { continue }
+                    line = whole
+                    decoded = try decode(line)
                 }
                 // A newer host's message that this client does not know is skipped.
                 guard let message = decoded else { continue }
@@ -294,6 +296,17 @@ public actor HostConnection {
             lastChannelError = diagnostics
         }
         return connected
+    }
+
+    /// One line from the host; nil for a newer host's message this client does not know.
+    private func decode(_ line: Data) throws -> ServerMessage? {
+        do {
+            return try LineCodec.decodeKnown(ServerMessage.self, from: line)
+        } catch {
+            // A newer host's snapshot may not decode; its version still can.
+            incompatible = Self.announcedVersion(in: line).map { $0 > ProtocolVersion.current } ?? false
+            throw error
+        }
     }
 
     /// The `protocolVersion` of a snapshot line, read without decoding anything else.
