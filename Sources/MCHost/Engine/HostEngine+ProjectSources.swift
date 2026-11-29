@@ -1,11 +1,13 @@
 import Foundation
 import MCProtocol
 
-/// Project sources (W4-ROOTS): listing, browsing, previewing, adding and removing the
-/// folders and repositories projects come from, from either Mac. Every change is checked
-/// by `ProjectSourceGuard`, written into the config file (read fresh, so nothing else in
-/// it is lost), and announced to every client with the new scan. From a laptop a change
-/// needs a presence proof (`HostEngine+Presence`).
+/// Project sources and explicit projects (W4-ROOTS, P1): listing, browsing, previewing,
+/// adding and removing the folders that suggest projects and the projects the user added
+/// (`.project` sources, added only from inside a folder), from either Mac. Every change is
+/// checked by `ProjectSourceGuard`, written into the config file (read fresh, so nothing
+/// else in it is lost), and announced to every client with the new scan. From a laptop a
+/// change needs a presence proof (`HostEngine+Presence`). Removing a project only drops it
+/// from the list: no file is touched.
 extension HostEngine {
     static let notASource = "That folder isn’t a project source."
     static let sourcesNotSaved = "The Studio couldn’t save its settings."
@@ -13,9 +15,17 @@ extension HostEngine {
 
     var sourceGuard: ProjectSourceGuard { ProjectSourceGuard(home: projectHome) }
 
-    /// Every configured source, scanned.
+    /// Where Octopod keeps its sessions' worktrees: never suggested.
+    var sessionWorktreesRoot: String { paths.root.appendingPathComponent("worktrees").path }
+
+    /// Every configured source, scanned (after the one-time migration to explicit projects).
     func scanSources() -> ProjectScanReport {
-        ProjectScanner(sources: config.projectSourceURLs(home: projectHome)).report()
+        migrateToExplicitProjects()
+        return scanner(config.projectSourceURLs(home: projectHome)).report()
+    }
+
+    func scanner(_ sources: [(source: ProjectSource, url: URL)]) -> ProjectScanner {
+        ProjectScanner(sources: sources, excluded: [sessionWorktreesRoot])
     }
 
     func handleSources(_ message: ClientMessage) async -> [ServerMessage] {
@@ -45,7 +55,11 @@ extension HostEngine {
                 path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound, refusal: refusal.message)
         case .success(let (source, needsConfirmation)):
             let entry = (source, URL(fileURLWithPath: HostConfig.expand(source.path, home: projectHome)))
-            let projects = await Task.detached { ProjectScanner(sources: [entry]).report().projects }.value
+            let scanner = scanner([entry])
+            let projects = await Task.detached {
+                let report = scanner.report()
+                return report.projects + report.suggestions
+            }.value
             return ProjectSourcePreview(
                 path: path, kind: source.kind, depth: source.depth, projectCount: projects.count,
                 sampleNames: Array(projects.map(\.name).prefix(ProjectSourceLimits.maxSampleNames)),
@@ -66,8 +80,12 @@ extension HostEngine {
         }
     }
 
+    /// Drops the source or project stored as `path` or expanding to it (a project's path as
+    /// `ProjectInfo` has it).
     func removeSource(_ path: String) -> [ServerMessage] {
-        let remaining = config.projectSources.filter { $0.path != path }
+        let remaining = config.projectSources.filter {
+            $0.path != path && HostConfig.expand($0.path, home: projectHome) != path
+        }
         guard remaining.count < config.projectSources.count else { return [.error(Self.notASource)] }
         log("host: removed the project source \(path)")
         return saveSources(remaining)
@@ -75,17 +93,23 @@ extension HostEngine {
 
     /// Writes `sources` into the config file as it is now, then applies and announces them.
     private func saveSources(_ sources: [ProjectSource]) -> [ServerMessage] {
+        guard writeSources(sources) else { return [.error(Self.sourcesNotSaved)] }
+        useProjectSources(sources)
+        return announceSources()
+    }
+
+    /// Writes `sources` into the config file as it is now; false (logged) when it cannot.
+    func writeSources(_ sources: [ProjectSource]) -> Bool {
         do {
             var current = try HostConfig.load(from: paths.config)
             current.setProjectSources(sources)
             try current.validate()
             try current.save(to: paths.config)
+            return true
         } catch {
             log("host: saving the project sources failed: \(error)")
-            return [.error(Self.sourcesNotSaved)]
+            return false
         }
-        useProjectSources(sources)
-        return announceSources()
     }
 
     /// The sources and the projects, rescanned, to every client (and as the reply).

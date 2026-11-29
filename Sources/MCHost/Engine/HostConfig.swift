@@ -33,6 +33,9 @@ public struct HostConfig: Codable, Sendable, Equatable {
     /// (`HostConfig+Sources`). Absent when there are none, so the file stays readable by an
     /// app that predates project sources.
     public var projectSourceDetails: [ProjectSource]?
+    /// True once the projects are the explicit `.project` sources (P1); nil in a file
+    /// written before, whose projects the host migrates once (`HostEngine+ProjectMigration`).
+    public var explicitProjects: Bool?
     public var ntfy: NtfyConfig
     /// Absolute path of the `claude` executable, resolved at first run.
     public var claudePath: String
@@ -58,9 +61,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
         projectRoots: [String], ntfy: NtfyConfig, claudePath: String, tmuxPath: String, codexPath: String? = nil,
         supervisor: SupervisorConfig = .standard,
         defaultAgent: AgentKind? = nil, claudeDefaults: AgentDefaults? = nil, codexDefaults: AgentDefaults? = nil,
-        phone: PhoneApprovalsConfig? = nil
+        phone: PhoneApprovalsConfig? = nil, explicitProjects: Bool? = true
     ) {
         self.projectRoots = projectRoots
+        self.explicitProjects = explicitProjects
         self.ntfy = ntfy
         self.claudePath = claudePath
         self.tmuxPath = tmuxPath
@@ -79,6 +83,7 @@ public struct HostConfig: Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectRoots = try container.decode([String].self, forKey: .projectRoots)
         projectSourceDetails = try container.decodeIfPresent([ProjectSource].self, forKey: .projectSourceDetails)
+        explicitProjects = try container.decodeIfPresent(Bool.self, forKey: .explicitProjects)
         ntfy = try container.decode(NtfyConfig.self, forKey: .ntfy)
         claudePath = try container.decode(String.self, forKey: .claudePath)
         tmuxPath = try container.decode(String.self, forKey: .tmuxPath)
@@ -164,9 +169,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
         return config
     }
 
-    /// Writes the config atomically with mode 0600.
+    /// Writes the config atomically with mode 0600; never one too large for `load`.
     public func save(to url: URL) throws {
         let data = try JSONEncoder().encode(self)
+        guard data.count <= Self.maxFileBytes else { throw HostConfigError.writeFailed(url.path) }
         let temporary = url.path + ".tmp-" + UUID().uuidString
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw HostConfigError.writeFailed(url.path) }

@@ -2,9 +2,10 @@ import Foundation
 import MCProtocol
 import Observation
 
-/// Settings › Projects (W4-ROOTS): the Studio's project sources and the add flow, the same
-/// on both Macs. The path is typed (a laptop's Finder shows the wrong Mac), completed from
-/// the Studio's directory names, and previewed by the Studio before anything is added.
+/// Settings › Projects (W4-ROOTS, P1): the Studio's explicit projects, its folder sources
+/// with their suggestions, and the add flow, the same on both Macs. The path is typed (a
+/// laptop's Finder shows the wrong Mac), completed from the Studio's directory names, and
+/// previewed by the Studio before anything is added (`ProjectSourcesModel+Projects`).
 @MainActor
 @Observable
 public final class ProjectSourcesModel {
@@ -34,8 +35,27 @@ public final class ProjectSourcesModel {
     public private(set) var submitError: String?
     /// Bumped when the path field should take the keyboard.
     public private(set) var focusToken = 0
-    /// Something outside Settings asked for the add flow; Settings shows Projects.
-    public private(set) var pendingOpen = false
+    /// Something outside Settings asked for the add flow or the suggestions; Settings shows Projects.
+    public internal(set) var pendingOpen = false
+
+    // MARK: Projects and suggestions (P1)
+
+    /// The projects the user added, in the Studio's order.
+    public internal(set) var explicitProjects: [ProjectSourceStatus] = []
+    /// The folders that suggest projects.
+    public internal(set) var folderSources: [ProjectSourceStatus] = []
+    /// Every folder's suggestions, each once, by name.
+    public internal(set) var projectSuggestions: [ProjectInfo] = []
+    /// The suggestion the keyboard is on.
+    public internal(set) var highlightedSuggestion = 0
+    /// The project being added (from a suggestion or an undo), until the Studio answers.
+    public internal(set) var addingProject: String?
+    /// Why the last project add was refused.
+    public internal(set) var projectError: String?
+    /// The project just removed, while its undo is offered.
+    public internal(set) var removed: ProjectSource?
+    /// Bumped when the suggestions list should take the keyboard.
+    public internal(set) var suggestionsFocusToken = 0
 
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
     /// How long typing settles before the Studio is asked; nil asks at once (tests).
@@ -50,6 +70,12 @@ public final class ProjectSourcesModel {
     /// Asks the Studio for its sources.
     public func load() {
         send(.listProjectSources)
+    }
+
+    /// From the sidebar's "N suggestions": Settings opens on Projects, on the suggestions.
+    public func requestSuggestions() {
+        pendingOpen = true
+        suggestionsFocusToken += 1
     }
 
     /// From the sidebar or New Session: Settings opens on Projects with the add flow.
@@ -143,6 +169,7 @@ public final class ProjectSourcesModel {
         switch message {
         case .projectSources(let list):
             statuses = list
+            derive(list)
             if isSubmitting { cancelAdding() }
             submitError = nil
         case .projectSourcePreview(let answer):
@@ -157,6 +184,11 @@ public final class ProjectSourcesModel {
 
     /// An error while an add was in flight is its refusal; true when it was taken.
     func noteError(_ text: String) -> Bool {
+        if addingProject != nil {
+            addingProject = nil
+            projectError = text
+            return true
+        }
         guard isSubmitting else { return false }
         submitFailed(text)
         return true

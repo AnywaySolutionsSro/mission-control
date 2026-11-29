@@ -64,10 +64,31 @@ import Testing
             -> Result<(source: ProjectSource, needsConfirmation: Bool), Refusal> {
             checks.checkSource(path, kind: kind, depth: depth, existing: existing)
         }
+        let sources = [ProjectSource(path: "~/code"), ProjectSource(path: "~/cad", depth: 2), ProjectSource(path: "~/repo")]
         #expect(try source("~/code").get().source == ProjectSource(path: "~/code"))
-        #expect(try source("~/repo", depth: 2).get().source == ProjectSource(path: "~/repo", kind: .project))
-        #expect(try source("~/cad/followme").get().source == ProjectSource(path: "~/cad/followme", kind: .project))
         #expect(try source("~/cad", .folder, depth: 2).get().source == ProjectSource(path: "~/cad", depth: 2))
+        // P1: a project (detected or asked for) is added only from inside a folder source.
+        #expect(throws: Refusal.outsideSources) { try source("~/repo", depth: 2).get() }
+        #expect(throws: Refusal.outsideSources) { try source("~/cad/followme").get() }
+        #expect(try source("~/cad/followme", existing: sources).get().source == ProjectSource(path: "~/cad/followme", kind: .project))
+        #expect(try source("~/code/app", existing: sources).get().source == ProjectSource(path: "~/code/app", kind: .project))
+        #expect(try source("~/repo/src", .project, existing: sources).get().source.kind == .project)
+        // Not the source itself, nor a sibling whose name starts like it.
+        try tree.folder("code-old/x", git: true)
+        #expect(throws: Refusal.duplicate) { try source("~/code", .project, existing: sources).get() }
+        #expect(throws: Refusal.outsideSources) { try source("~/code-old/x", existing: sources).get() }
+        // An explicit project counts as no source to add into.
+        let onlyProject = [ProjectSource(path: "~/code", kind: .project)]
+        #expect(throws: Refusal.outsideSources) { try source("~/code/app", existing: onlyProject).get() }
+        // Inside a source through a linked parent is still inside.
+        try tree.link("alias", to: tree.path + "/code")
+        #expect(try source("~/alias/app", existing: sources).get().source.kind == .project)
+        // A linked worktree is never a project.
+        try tree.worktree("code/wt")
+        #expect(throws: Refusal.worktree) { try source("~/code/wt", existing: sources).get() }
+        #expect(throws: Refusal.alreadyProject) {
+            try source("~/code/app", existing: sources + [ProjectSource(path: "~/code/app", kind: .project)]).get()
+        }
         // Home: a folder only, and only once confirmed (even though it is a repository here).
         let home = try source("~").get()
         #expect(home.source == ProjectSource(path: "~") && home.needsConfirmation)
@@ -77,9 +98,14 @@ import Testing
         #expect(throws: Refusal.duplicate) { try source(tree.path + "/code", existing: [ProjectSource(path: "~/code")]).get() }
         let full = (0..<ProjectSourceLimits.maxSources).map { ProjectSource(path: "/s/\($0)") }
         #expect(throws: Refusal.tooMany) { try source("~/code", existing: full).get() }
+        // Projects have their own limit: a full list of them leaves room for folders.
+        let projects = (0..<ProjectSourceLimits.maxProjects).map { ProjectSource(path: "/p/\($0)", kind: .project) }
+        #expect(throws: Refusal.tooManyProjects) { try source("~/code/app", existing: sources + projects).get() }
+        #expect(try source("~/cad", existing: full.dropLast() + projects).get().source.kind == .folder)
         #expect(throws: Refusal.missing) { try source("~/nothing").get() }
         for refusal in [Refusal.notAbsolute, .notPlain, .hidden, .wholeDisk, .system, .missing, .link, .notDirectory,
-                        .notOwned, .network, .homeAsProject, .duplicate, .tooMany, .depth, .unconfirmedHome] {
+                        .notOwned, .network, .homeAsProject, .duplicate, .tooMany, .depth, .unconfirmedHome,
+                        .outsideSources, .worktree, .alreadyProject, .tooManyProjects] {
             #expect(!refusal.message.isEmpty)
         }
     }

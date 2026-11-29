@@ -3,9 +3,9 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// W4-ROOTS over the protocol: listing, browsing, previewing, adding and removing sources;
-/// each change is saved into the config file, rescanned and announced to every client, and
-/// from a laptop needs a presence proof.
+/// W4-ROOTS, P1 over the protocol: listing, browsing, previewing, adding and removing
+/// sources and explicit projects; each change is saved into the config file, rescanned and
+/// announced to every client, and from a laptop needs a presence proof.
 @Suite(.timeLimit(.minutes(2))) struct ProjectSourcesEngineTests {
     /// A harness whose config file exists and whose `~` is a temporary folder.
     private func rig() async throws -> (EngineHarness, SourceTree) {
@@ -20,41 +20,84 @@ import Testing
         try HostConfig.load(from: h.paths.config).projectSources
     }
 
-    @Test func addingAFolderSavesRescansAndTellsEveryClient() async throws {
+    /// The harness's own entries: its projects folder and `demo`, an explicit project.
+    private func harnessStatuses(_ h: EngineHarness) -> [ProjectSourceStatus] {
+        [ProjectSourceStatus(source: h.config.projectSources[0], projectCount: 0),
+         ProjectSourceStatus(source: h.config.projectSources[1], projectCount: 1)]
+    }
+
+    @Test func addingAFolderSuggestsAndAddingASuggestionMakesItAProject() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
         try tree.folder("cad/followme")
         try tree.folder("cad/bracket", git: true)
         let recorder = await h.subscribe()
+        let demo = ProjectInfo(name: "demo", path: h.projectPath)
+        let bracket = ProjectInfo(name: "bracket", path: tree.path + "/cad/bracket")
         let replies = await h.engine.handle(.addProjectSource(path: "~/cad/", kind: .folder, depth: 1))
         let cad = ProjectSource(path: "~/cad")
-        let projects = [
-            ProjectInfo(name: "bracket", path: tree.path + "/cad/bracket"),
-            ProjectInfo(name: "demo", path: h.projectPath),
-            ProjectInfo(name: "followme", path: tree.path + "/cad/followme", hasGit: false),
-        ]
-        let statuses = [
-            ProjectSourceStatus(source: ProjectSource(path: h.config.projectRoots[0]), projectCount: 1),
-            ProjectSourceStatus(source: cad, projectCount: 2),
-        ]
-        #expect(replies == [.projectSources(statuses), .projects(projects)])
+        let suggesting = harnessStatuses(h) + [ProjectSourceStatus(source: cad, projectCount: 1, suggestions: [bracket])]
+        // A folder adds no project: it suggests its repository.
+        #expect(replies == [.projectSources(suggesting), .projects([demo])])
         #expect(try stored(h).last == cad)
-        #expect(await eventually { recorder.messages.contains(.projects(projects)) })
-        // New Session asks again and gets both sources' projects.
-        #expect(await h.engine.handle(.listProjects) == [.projects(projects)])
-        #expect(await h.engine.handle(.listProjectSources) == [.projectSources(statuses)])
-        // Removing it saves and announces too.
-        #expect(await h.engine.handle(.removeProjectSource(path: "~/cad")).first == .projectSources([statuses[0]]))
-        #expect(try stored(h) == [statuses[0].source])
+        #expect(await eventually { recorder.messages.contains(.projectSources(suggesting)) })
+        // One click on the suggestion: it is a project now, and no longer suggested.
+        let added = await h.engine.handle(.addProjectSource(path: bracket.path, kind: .project))
+        let explicit = ProjectSource(path: "~/cad/bracket", kind: .project)
+        let statuses = harnessStatuses(h) + [
+            ProjectSourceStatus(source: cad, projectCount: 0), ProjectSourceStatus(source: explicit, projectCount: 1),
+        ]
+        #expect(added == [.projectSources(statuses), .projects([bracket, demo])])
+        #expect(await h.engine.handle(.listProjects) == [.projects([bracket, demo])])
+        #expect(await h.engine.knownProjects() == [bracket, demo])
+        // Removing it by its path as listed: only the list changes, the folder stays.
+        let removed = await h.engine.handle(.removeProjectSource(path: bracket.path))
+        #expect(removed.last == .projects([demo]))
+        #expect(FileManager.default.fileExists(atPath: bracket.path + "/.git"))
+        #expect(try stored(h) == h.config.projectSources + [cad])
+        #expect(await h.engine.handle(.removeProjectSource(path: "~/cad")).first == .projectSources(harnessStatuses(h)))
         #expect(await h.engine.handle(.removeProjectSource(path: "~/cad")) == [.error(HostEngine.notASource)])
         recorder.cancel()
+    }
+
+    @Test func aProjectOutsideTheSourcesOrAWorktreeIsRefused() async throws {
+        let (h, tree) = try await rig()
+        defer { h.cleanup(); tree.cleanup() }
+        try tree.folder("loose", git: true)
+        try tree.folder("code/app", git: true)
+        try tree.worktree("code/app-wt", of: tree.path + "/code/app")
+        #expect(await h.engine.handle(.addProjectSource(path: "~/loose", kind: .project))
+            == [.error(ProjectSourceGuard.Refusal.outsideSources.message)])
+        _ = await h.engine.handle(.addProjectSource(path: "~/code"))
+        #expect(await h.engine.handle(.addProjectSource(path: "~/code/app-wt"))
+            == [.error(ProjectSourceGuard.Refusal.worktree.message)])
+        #expect(await h.engine.handle(.addProjectSource(path: "~/code/../loose"))
+            == [.error(ProjectSourceGuard.Refusal.notPlain.message)])
+        // Nothing reached through these is startable.
+        for path in [tree.path + "/loose", tree.path + "/code/app", tree.path + "/code/app-wt"] {
+            #expect(await h.engine.handle(.startSession(projectPath: path, prompt: nil)) == [.error("unknown project")])
+        }
+    }
+
+    /// The supervisor (its project page and `list_projects`) sees only explicit projects.
+    @Test func theSupervisorSeesOnlyExplicitProjects() async throws {
+        let (h, tree) = try await rig()
+        defer { h.cleanup(); tree.cleanup() }
+        let suggested = try h.makeFolder("projects/suggested", git: true)
+        let engine = h.engine
+        let supervisor = SupervisorService(
+            store: h.store, keys: FakeKeys(nil), budget: SupervisorBudgetConfig(billingDay: 1),
+            projects: { await engine.knownProjects() })
+        #expect(await supervisor.listedProjects() == [ProjectInfo(name: "demo", path: h.projectPath)])
+        #expect(await supervisor.project(suggested) == nil)
+        #expect(await supervisor.project(h.projectPath) != nil)
     }
 
     @Test func previewAndBrowseChangeNothing() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
         for index in 0..<10 {
-            try tree.folder("code/p\(index)")
+            try tree.folder("code/p\(index)", git: true)
         }
         let preview = await h.engine.handle(.previewProjectSource(path: "~/code"))
         #expect(preview == [.projectSourcePreview(ProjectSourcePreview(
@@ -64,16 +107,18 @@ import Testing
             == [.projectSourcePreview(ProjectSourcePreview(path: "/", kind: nil, depth: 1, refusal: ProjectSourceGuard.Refusal.wholeDisk.message))])
         #expect(await h.engine.handle(.previewProjectSource(path: "/", depth: 2))
             == [.projectSourcePreview(ProjectSourcePreview(path: "/", kind: nil, depth: 2, refusal: ProjectSourceGuard.Refusal.wholeDisk.message))])
-        #expect(await h.engine.handle(.previewProjectSource(path: "~/code", kind: .project, depth: nil))
-            == [.projectSourcePreview(ProjectSourcePreview(path: "~/code", kind: .project, depth: 1, projectCount: 1, sampleNames: ["code"]))])
+        _ = await h.engine.handle(.addProjectSource(path: "~/code"))
+        #expect(await h.engine.handle(.previewProjectSource(path: "~/code/p1", kind: .project, depth: nil))
+            == [.projectSourcePreview(ProjectSourcePreview(path: "~/code/p1", kind: .project, depth: 1, projectCount: 1, sampleNames: ["p1"]))])
         #expect(await h.engine.handle(.browseDirectory(path: "~")) == [.directoryListing(DirectoryListing(path: "~", names: ["code"]))])
-        #expect(try stored(h).count == 1)
+        #expect(try stored(h).count == 3)
     }
 
     @Test func refusalsAreAnsweredAndNothingIsSaved() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
         try tree.folder("code")
+        try tree.folder("code/inner")
         #expect(await h.engine.handle(.addProjectSource(path: "/etc")) == [.error(ProjectSourceGuard.Refusal.system.message)])
         // The home folder needs the user's confirmation.
         #expect(await h.engine.handle(.addProjectSource(path: "~"))
@@ -82,7 +127,7 @@ import Testing
             if case .projectSourcePreview(let preview) = message { return preview.needsConfirmation }
             return false
         } == true)
-        #expect(try stored(h).count == 1)
+        #expect(try stored(h).count == 2)
         #expect(await h.engine.handle(.addProjectSource(path: "~", confirmHome: true)).count == 2)
         #expect(try stored(h).last == ProjectSource(path: "~"))
         // A config file that cannot be read is never overwritten from memory.
@@ -94,7 +139,7 @@ import Testing
     @Test func aLaptopNeedsAProofForEveryChange() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
-        try tree.folder("code")
+        try tree.folder("code/inner")
         let laptop = LaptopKey()
         let client = ClientOutbox()
         client.setPresence(.remote(key: laptop.raw))
@@ -103,6 +148,9 @@ import Testing
         let proof = try laptop.proof(.addSource(path: "~/code", kind: nil, depth: 1), at: h.clock.now)
         let signed = ClientMessage.addProjectSource(path: "~/code", kind: nil, depth: 1, proof: proof)
         #expect(await h.engine.handle(signed, client: client).count == 2)
+        // Adding a suggestion is a change like any other.
+        let project = ClientMessage.addProjectSource(path: "~/code/inner", kind: .project)
+        #expect(await h.engine.handle(project, client: client) == [.error(PresenceGate.Refusal.missing.message)])
         #expect(await h.engine.handle(.removeProjectSource(path: "~/code"), client: client)
             == [.error(PresenceGate.Refusal.missing.message)])
         let removal = try laptop.proof(.removeSource(path: "~/code"), at: h.clock.now)
@@ -128,7 +176,8 @@ import Testing
     @Test func aProjectWithoutGitHasNoWorktree() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
-        let plain = try tree.folder("plain")
+        let plain = try tree.folder("cad/plain")
+        _ = await h.engine.handle(.addProjectSource(path: tree.path + "/cad", kind: .folder))
         _ = await h.engine.handle(.addProjectSource(path: plain.path, kind: .project))
         let start = ClientMessage.startSession(projectPath: plain.path, prompt: nil, isolation: .worktree)
         #expect(await h.engine.handle(start) == [.error(HostEngine.worktreeNeedsGit)])

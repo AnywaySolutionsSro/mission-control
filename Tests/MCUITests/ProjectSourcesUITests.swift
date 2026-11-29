@@ -11,11 +11,17 @@ import Testing
 @Suite(.serialized, .snapshots(record: .missing))
 struct ProjectSourcesUITests {
     static let statuses = [
-        ProjectSourceStatus(source: ProjectSource(path: "~/code"), projectCount: 14),
+        ProjectSourceStatus(source: ProjectSource(path: "~/code"), projectCount: 2, suggestions: [
+            ProjectInfo(name: "octopus-site", path: "/Users/me/code/octopus-site"),
+            ProjectInfo(name: "tide-tables", path: "/Users/me/code/tide-tables"),
+        ]),
         ProjectSourceStatus(source: ProjectSource(path: "~/clients", depth: 2), projectCount: 6, sharedCount: 1),
         ProjectSourceStatus(source: ProjectSource(path: "~/cad/followme", kind: .project), projectCount: 1),
         ProjectSourceStatus(source: ProjectSource(path: "/Volumes/Work/src"), projectCount: 0, problem: "Can’t be found on the Studio."),
         ProjectSourceStatus(source: ProjectSource(path: "~/empty"), projectCount: 0),
+        ProjectSourceStatus(source: ProjectSource(path: "~/code/mission-control", kind: .project), projectCount: 1),
+        ProjectSourceStatus(
+            source: ProjectSource(path: "~/code/gone", kind: .project), projectCount: 0, problem: "No longer a folder."),
     ]
 
     let sent = SentMessages()
@@ -98,15 +104,18 @@ struct ProjectSourcesUITests {
     // MARK: Words
 
     @Test func eachSourceSaysWhatItYields() {
-        let lines = Self.statuses.map(ProjectSourceRow.detail)
+        let lines = Self.statuses.prefix(5).map(ProjectSourceRow.detail)
         #expect(lines.map(\.text) == [
-            "Folder of projects · 14 projects",
-            "Folder of projects · 2 levels · 6 projects (1 also in another source)",
-            "Single project · 1 project",
-            "Folder of projects · Can’t be found on the Studio.",
-            "Folder of projects · No projects found",
+            "Folder · 2 suggestions",
+            "Folder · 2 levels · 6 suggestions (1 also in another source)",
+            "Folder · 1 suggestion",
+            "Folder · Can’t be found on the Studio.",
+            "Folder · Nothing new to suggest",
         ])
-        #expect(lines.map(\.isProblem) == [false, false, false, true, true])
+        #expect(lines.map(\.isProblem) == [false, false, false, true, false])
+        let shared = ProjectSourceStatus(source: ProjectSource(path: "~/a"), projectCount: 0, sharedCount: 2)
+        #expect(ProjectSourceRow.detail(shared).text == "Folder · Nothing new to suggest (2 also in another source)")
+        #expect(ProjectSuggestionsButton.title(1) == "1 suggestion" && ProjectSuggestionsButton.title(3) == "3 suggestions")
     }
 
     @Test func thePreviewLineCoversEveryAnswer() {
@@ -114,11 +123,75 @@ struct ProjectSourcesUITests {
         #expect(Panel.previewLine(nil, path: "").text == "Type a folder on the Studio.")
         #expect(Panel.previewLine(nil, path: "~/a").text == "Checking on the Studio…")
         #expect(Panel.previewLine(ProjectSourcePreview(path: "/", kind: nil, depth: 1, refusal: "No."), path: "/").text == "No.")
-        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text.hasPrefix("No folders"))
+        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text.hasPrefix("No repositories"))
         let few = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 2, sampleNames: ["x", "y"])
-        #expect(Panel.previewLine(few, path: "~/a").text == "This would add 2 projects: x, y")
+        #expect(Panel.previewLine(few, path: "~/a").text == "This would suggest 2 projects: x, y")
         let many = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 9, sampleNames: ["x"])
-        #expect(Panel.previewLine(many, path: "~/a").text == "This would add 9 projects: x, …")
+        #expect(Panel.previewLine(many, path: "~/a").text == "This would suggest 9 projects: x, …")
+        let single = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 1, sampleNames: ["x"])
+        #expect(Panel.previewLine(single, path: "~/a").text == "This would suggest 1 project: x")
+        let one = ProjectSourcePreview(path: "~/a/x", kind: .project, depth: 1, projectCount: 1, sampleNames: ["x"])
+        #expect(Panel.previewLine(one, path: "~/a/x").text == "This would add the project x.")
+        let unnamed = ProjectSourcePreview(path: "~/a/x", kind: .project, depth: 1)
+        #expect(Panel.previewLine(unnamed, path: "~/a/x").text == "This would add the project ~/a/x.")
+    }
+
+    @Test func theAddButtonSaysWhatItAdds() {
+        let sources = ProjectSourcesModel()
+        sources.settle = nil
+        sources.beginAdding()
+        #expect(ProjectSourceAddPanel.addTitle(sources) == "Add Source")
+        sources.draftPath = "~/code/app"
+        _ = sources.apply(.projectSourcePreview(ProjectSourcePreview(path: "~/code/app", kind: .project, depth: 1)))
+        #expect(ProjectSourceAddPanel.addTitle(sources) == "Add Project")
+        _ = sources.submission()
+        #expect(ProjectSourceAddPanel.addTitle(sources) == "Adding…")
+    }
+
+    @Test func theProjectsAndSuggestionsCardsAct() async throws {
+        let rig = try ShellRig()
+        let shell = try await shell(rig, role: .both)
+        let model = shell.model
+        let sources = model.projectSources
+        let site = sources.projectSuggestions[0]
+        ProjectSuggestionRow(model: model, project: site, index: 1, isHighlighted: false).select()
+        #expect(sources.highlightedSuggestion == 1)
+        let suggestions = ProjectSuggestionsCard(model: model)
+        suggestions.focus() // nothing asked for focus yet
+        model.requestProjectSuggestions()
+        suggestions.focus()
+        #expect(suggestions.handle(FakeKeyPress(key: .upArrow, modifiers: [])) == .handled)
+        #expect(suggestions.handle(FakeKeyPress(key: "x", modifiers: [])) == .ignored)
+        render(ProjectSuggestionRow(model: model, project: site, index: 0, isHighlighted: true))
+        render(ProjectSuggestionsButton(model: model)) // "2 suggestions"
+        ProjectSuggestionRow(model: model, project: site, index: 0, isHighlighted: true).add()
+        #expect(sources.addingProject == site.path)
+        render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // "Adding…"
+        let row = ExplicitProjectRow(model: model, status: sources.explicitProjects[0])
+        row.remove()
+        #expect(sources.removed == sources.explicitProjects[0].source)
+        render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // the undo bar
+        ProjectUndoBar(model: model, path: "~/x").undo()
+        #expect(sources.removed == nil)
+        model.removeProject(sources.explicitProjects[0])
+        await ProjectListCard(model: model, undoAfter: .zero).dismissLater()
+        #expect(sources.removed == nil)
+        sources.projectError = "No."
+        _ = sources.apply(.projectSources([]))
+        render(ProjectSettingsPage(host: shell.hostSettings, model: model)) // both empty, with the error
+        ProjectSuggestionsButton(model: model).open()
+        #expect(sources.pendingOpen)
+        render(ProjectSuggestionsButton(model: model))
+        await shell.shutdown()
+    }
+
+    @Test func theUndoTimesOutOnlyWhenNotCancelled() async {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.projectSources.removed = ProjectSource(path: "~/a", kind: .project)
+        let waiting = Task { await ProjectListCard(model: model, undoAfter: .zero).dismissLater() }
+        waiting.cancel()
+        await waiting.value
+        #expect(model.projectSources.removed != nil)
     }
 
     // MARK: Actions

@@ -83,7 +83,8 @@ Four things call into the engine.
 | `Engine/HostEngine+Interrupt.swift` | The user's interrupt and the turn's end after it |
 | `Engine/HostEngine+Timeline.swift` | `watchTimeline`, `unwatchTimeline`, excerpts for the supervisor |
 | `Engine/HostEngine+Background.swift` | `SessionInfo.backgroundTasks` |
-| `Engine/HostEngine+ProjectSources.swift` | Project sources: list, browse, preview, add, remove |
+| `Engine/HostEngine+ProjectSources.swift` | Project sources and explicit projects: list, browse, preview, add, remove |
+| `Engine/HostEngine+ProjectMigration.swift` | The one-time move to explicit projects (P1) |
 | `Engine/HostEngine+Logos.swift` | Projects and their logos |
 
 Text a client sends is checked in `HostEngine+Text.swift`:
@@ -134,6 +135,24 @@ These files exist because sessions are terminal UIs in tmux. They are being repl
 | `Engine/HostEngine+SupervisorTools.swift` | What the supervisor's read tools may ask | [supervisor.md](supervisor.md) |
 | `Lifecycle/HostEngine+AgentLifecycle.swift`, `+Relaunch`, `+Login`, `+Update` | Agents, restart, sign-in, update | [agents-and-lifecycle.md](agents-and-lifecycle.md) |
 | `Resilience/HostEngine+Recovery.swift` | Interrupted sessions and resume | [resilience.md](resilience.md) |
+
+## Projects: explicit and suggested
+
+Since P1 a project exists only because the user added it. The pieces:
+
+- **Config.** `HostConfig.projectSources` (`Sources/MCHost/Engine/HostConfig+Sources.swift`) holds both kinds of entry: `.folder` sources and `.project` entries, the explicit projects. Limits: 32 folders, 200 projects (`ProjectSourceLimits` in `Sources/MCProtocol/ProjectSources.swift`). `HostConfig.save` refuses a file larger than `load` accepts (64 KiB).
+- **Scanner.** `ProjectScanner` (`Sources/MCHost/Sessions/ProjectScanner.swift`) returns `projects` (the explicit entries that are still real folders and not linked worktrees) and `suggestions` (from the folders). Explicit projects claim their folder first, so a folder never suggests one. Suggestions are capped at 200 in all and travel per folder in `ProjectSourceStatus.suggestions`.
+- **Marker.** `ProjectMarker` (`Sources/MCHost/Sessions/ProjectMarker.swift`) keeps the scanner's old marker, `.git`, and reads it without following links:
+  - a `.git` folder is a repository;
+  - a `.git` file whose `gitdir:` names `<repo>/worktrees/<name>` is a linked worktree;
+  - any other `gitdir:` file (submodule, separate git dir) is a repository;
+  - a `.git` link, FIFO, unreadable or oversized (over 4 KiB) file, or no `.git`, is no marker.
+
+  A folder is suggested only with the repository marker. With depth 2 an unmarked folder is looked inside. A folder whose visible child folders are mostly linked worktrees (`isWorktreeContainer`, first 64 children) is skipped with everything in it. Anything that resolves into `<host folder>/worktrees` (Octopod's session worktrees) is skipped too.
+- **The boundary.** `scanProjects()` (`HostEngine+Logos.swift`) returns only explicit projects. Everything that checks a project goes through it: `startSession` (`HostEngine+Sessions.swift`), relaunch and agent restarts (`Lifecycle/`), the Git panel (`HostEngine+Git.swift`), logos, housekeeping, and the supervisor through `knownProjects()`. A suggestion is therefore refused as "unknown project" everywhere.
+- **Adding.** `ProjectSourceGuard.checkSource` (`Sources/MCHost/Sessions/ProjectSourceGuard.swift`) accepts a `.project` entry only strictly inside a folder source (both sides resolved through links), never a linked worktree, never the home folder, never a duplicate (`alreadyProject`), and within the limit. Adds and removals go through the existing `addProjectSource` / `removeProjectSource` messages, with a presence proof from a laptop. `removeSource` matches the stored path or its expansion (the `ProjectInfo.path` the client has). Removing never touches files.
+- **Migration.** `HostEngine+ProjectMigration.swift` runs on the first scan of a config whose `explicitProjects` is nil. Paths with sessions (`store.sessions()`), supervisor ideas or thread messages become explicit through the same guard. Existing `.project` entries stay, except linked worktrees. `setProjectSources` sets `explicitProjects`, so it runs once. When the file can't be written, the result still applies for that run.
+- **Client.** Each connection sends `AppModel.connectRequests` (`listAgents`, `listProjects`, `listProjectSources`). `ProjectSourcesModel+Projects.swift` splits the sources list into explicit projects, folders and deduplicated suggestions. `AppModel+ProjectSources.swift` adds (`addProject`), removes with an undo (`removeProject`, `undoProjectRemoval`) and handles the suggestions list's keys (`handleSuggestionKey`: ↓/j, ↑/k, Return/a). The views are `Sources/MCUI/Views/SettingsProjectList.swift` and the sidebar's `ProjectSuggestionsButton` (`AddProjectSourceButton.swift`).
 
 ## Session status
 
