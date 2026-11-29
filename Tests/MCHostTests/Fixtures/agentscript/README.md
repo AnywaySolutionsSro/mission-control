@@ -143,6 +143,10 @@ To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir
 | `claude/journal-open-approval.journal` | from `permission-allow.agentscript` | Ends at the `can_use_tool` request `f1`, unanswered. |
 | `claude/journal-cancelled-message.journal` | from `turn.agentscript` | A second message is queued while the turn runs, then taken back with `cancel_async_message` (`octopod_2`, answered `cancelled: true`). The turn runs to its end. |
 | `claude/journal-answered-approval.journal` | from `permission-allow.agentscript` | The same, then the host's allow and the tool's result. |
+| `codex/review.agentscript`, `compact`, `fork`, `revert` | not recorded | Commands on the thread, after a start: a review against a base branch, a compaction, a fork through `turn-3` (the new thread's id is a placeholder uuid), a rewind to before `turn-3`. |
+| `codex/mcp.agentscript`, `mcp-login` | not recorded | `mcpServerStatus/list` with a reload between two lists; an MCP sign-in: the list, the login that answers with a URL, its completion, and the list again. |
+| `codex/file-search.agentscript`, `queue`, `background`, `history`, `catalog` | not recorded | After a start: `fuzzyFileSearch` with a match under another root and one that climbs out; a queued message added, listed and deleted during a turn; background terminals stopped and cleaned; three turns of history in two pages; `skills/changed` followed by `skills/list`. |
+| `codex/login.agentscript` | not recorded | A whole script, no thread: `initialize`, `initialized`, `account/login/start`, `account/login/completed`. |
 
 The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their
 first line says so. A test joins them: a start, then `handshake-reads`, then one turn.

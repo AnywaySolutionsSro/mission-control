@@ -17,6 +17,9 @@ public struct CommandArgumentRequest: Equatable, Sendable {
 /// The palette's other surfaces: rows that open something Octopod already has (the model
 /// and effort menus, modes, rename, resume, end), and the argument sheet.
 extension AppModel {
+    static let mentionHint = "Type @ in the message to mention a file."
+    static let backgroundHint = "Background work is shown on the session's status chip."
+
     // MARK: Surfaces
 
     /// A row naming one of Octopod's own surfaces, for the shown session. With an argument
@@ -34,6 +37,13 @@ extension AppModel {
         case .resume: beginResume(projectPath: session.projectPath)
         case .help: togglePalette()
         case .endSession: requestEndSelected()
+        case .review: openReview(sessionId: sessionId)
+        case .mention:
+            showToast(.info, Self.mentionHint)
+            return false
+        case .background:
+            showToast(.info, Self.backgroundHint)
+            return false
         case .unknown:
             showToast(.info, "Octopod can't run this command here.")
             return false

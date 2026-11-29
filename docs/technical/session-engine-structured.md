@@ -1,6 +1,6 @@
 # Session engine: structured sessions
 
-> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper, session driver (with its restore from a journal), commands, catalog and history, the approval broker, and the Codex app-server wire, launch policy, event mapper and session driver (`CodexSession`) are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
+> **Being built.** Only the driver contracts, the wire types, the subprocess transport, the live timeline and session reducer, the test fixtures and fake agents, the Claude launch, wire codec, event mapper, session driver (with its restore from a journal), commands, catalog and history, the approval broker, and the Codex app-server wire, launch policy, event mapper, session driver (`CodexSession`) with its commands, catalog, history and queue, and the Codex sign-in (`CodexLogin`) are in `Sources/`. The host does not start sessions through them yet. This page describes each part as its code lands.
 
 Octopod is moving from a terminal UI in tmux to each agent's structured protocol:
 
@@ -1175,7 +1175,7 @@ app-server's messages into `AgentEvent`s. The details are in
 
 ## Codex session driver
 
-`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its three
+`CodexSession` (`Sources/MCHost/Agents/Codex/AppServer/CodexSession.swift` and its
 extensions) is the `AgentSession` for Codex. It is tested alone against scripted transports;
 the engine does not start one yet.
 
@@ -1194,8 +1194,20 @@ the engine does not start one yet.
 - **Bounds:** every request has a deadline on the injected clock, every write and `stop()`
   are bounded in real time, and events wait in the shared `AgentEventQueue`, which holds
   the reading back. A process that stops reading its input ends the session.
-- **Not yet:** commands, file search, history, queued messages and a fork at launch throw
-  `unsupported`.
+- **Commands:** `perform` runs the native commands of spec §9.2 through `CodexMethod`
+  (`CodexCommands.swift`). What Codex has no request for throws `unsupported(<name>)`, and
+  an answer that cannot be read throws `refused("unreadable answer")`.
+  `CodexParity.needsPresence` names the commands the engine must have a presence proof for.
+- **Catalog:** `CodexCatalog` builds it from `CodexParity.commands` and app-server's lists.
+  A skill is never listed under a built-in's name.
+- **Messages:** `/init` is sent as Codex's own prompt, a typed or mentioned skill as a
+  `skill` part. Any other built-in typed as `/name` is refused: the palette is the way to
+  it. Files and images are checked on disk (no symlink followed, under the folder's real
+  path) before their paths are sent. A message for the next turn goes to the thread's queue.
+- **History:** `history()` pages `thread/turns/list`, bounded in pages and rows.
+- **Sign-in:** `CodexLogin` runs `account/login/start` on a short-lived app-server with no
+  thread, and stops it when the sign-in ends or times out.
+- **Not yet:** a fork at launch throws `unsupported`.
 
 The details are in [codex-app-server.md](codex-app-server.md#session-driver).
 
