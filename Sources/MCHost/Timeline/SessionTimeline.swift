@@ -11,6 +11,8 @@ final class SessionTimeline {
     var store: TimelineStore
     var watchers: [UUID: Watcher] = [:]
     var loop: Task<Void, Never>?
+    /// The push due when the pace of a watcher it held back runs out (`TimelineService`).
+    var pacedPush: Task<Void, Never>?
     var refusalLogged = false
     /// The engine feeds it (`ingest`, `seed`): no transcript is read for it.
     var fed = false
@@ -70,6 +72,16 @@ struct Watcher {
     /// watch's answer.
     func mayPush(by push: Push, at now: ContinuousClock.Instant, pace: Duration) -> Bool {
         (push == .tick && !lastByIngest) || now - lastSent >= pace
+    }
+
+    /// When the pace lets an ingest reach it: `pace` after its last message.
+    func paceEnds(_ pace: Duration) -> ContinuousClock.Instant {
+        lastSent + pace
+    }
+
+    /// It has items or a reset waiting.
+    var isOwed: Bool {
+        needsReset || !pending.isEmpty
     }
 
     mutating func sent(by push: Push, at now: ContinuousClock.Instant) {

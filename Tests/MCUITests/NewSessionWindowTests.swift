@@ -139,6 +139,8 @@ struct NewSessionWindowTests {
         model.openLiveView(sessionId: Fixtures.sessions[0].id)
         model.handToTerminal()
         model.beginNewSession()
+        // The panel's key catcher has the keyboard outside the prompt step.
+        model.goToNewSessionStep(.project)
         let window = makeWindow()
         let holder = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))

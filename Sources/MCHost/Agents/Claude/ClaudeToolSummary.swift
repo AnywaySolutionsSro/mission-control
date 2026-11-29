@@ -33,6 +33,13 @@ enum ClaudeToolSummary {
         return summary.isEmpty ? displayName(rawName) : summary
     }
 
+    /// For a `Bash` call: whether `summary` is its whole command (`CommandSummary`); nil for
+    /// every other tool.
+    static func summaryIsWhole(toolName rawName: String, input: ClaudeJSON.Object, summary: String) -> Bool? {
+        guard rawName == "Bash" else { return nil }
+        return (input["command"] as? String).map { CommandSummary.isWhole($0, summary: summary) } ?? false
+    }
+
     static func filePath(toolName rawName: String, input: ClaudeJSON.Object) -> String? {
         guard let key = pathKeys[rawName], let path = input[key] as? String else { return nil }
         let sanitized = TextSanitizer.plain(String(path.prefix(maxPathLength)), maxLength: maxPathLength)

@@ -33,10 +33,12 @@ extension SupervisorService {
         }
     }
 
-    /// The global thread, bounded like a project's so it fits one protocol line.
+    /// The global thread, bounded like a project's so it fits one protocol line. A hook test
+    /// that ran carries that as its `started`.
     func globalState() throws -> [ThreadMessage] {
         var budget = Self.maxStateThreadBytes
-        let thread = try ledger.globalThread().reversed().prefix { message in
+        let starts = try ledger.starts(projectPath: Self.globalKey)
+        let thread = try ledger.globalThread().map { SupervisorStore.decorate($0, with: starts) }.reversed().prefix { message in
             budget -= message.body.utf8.count + (message.contextLabel?.utf8.count ?? 0) + Self.actionBytes(message.action)
             return budget >= 0
         }
@@ -96,7 +98,9 @@ extension SupervisorService {
         }
     }
 
-    private func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
+    /// Starts the turn's run in the background. Synchronous: called right after `refusal`
+    /// admitted it, with no suspension in between.
+    func launchGlobal(_ turn: GlobalTurn, client: ClientOutbox?) -> [ServerMessage] {
         let run = SupervisorStore.Run(
             id: UUID(), projectPath: Self.globalKey, kind: turn.kind, origin: .onDemand, startedAt: clock())
         do {
@@ -175,9 +179,14 @@ extension SupervisorService {
         }
     }
 
-    /// A doctor run is told the project's name only (`SupervisorPrompts.doctor`); a chat the
-    /// panel's prompt with the project's git, sessions and summary.
+    /// A doctor run is told the project's name only (`SupervisorPrompts.doctor`), and a run
+    /// that continues after a hook test (its message is the host's) reads the result as
+    /// such; a chat gets the panel's prompt with the project's git, sessions and summary.
     private func userPrompt(_ turn: GlobalTurn, readable: Bool, projects: [ProjectInfo], fence: UntrustedFence) async -> String {
+        if turn.kind == .doctor, turn.message.role == .supervisor {
+            return SupervisorPrompts.doctorContinuation(
+                turn.message, thread: turn.earlier, projects: projects, project: readable ? turn.project : nil, fence: fence)
+        }
         if turn.kind == .doctor {
             return SupervisorPrompts.doctor(
                 turn.message, thread: turn.earlier, projects: projects, project: readable ? turn.project : nil, fence: fence)

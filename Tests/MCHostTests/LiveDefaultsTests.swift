@@ -37,6 +37,8 @@ import Testing
         // Learning what a git is made of runs processes: only through the host's `GitTools`.
         "GitInstalls(runner:": ["Sources/MCHost/Git/GitTools.swift"],
         "homeDirectoryForCurrentUser": [compositionRoot],
+        // The doctor's hook tests run the user's own hooks: only the app passes the real runner.
+        "SpawnedHookProcess(": [compositionRoot],
         "SystemProcessRunner(": [
             compositionRoot,
             // Default arguments from before this rule. Do not add to them.
