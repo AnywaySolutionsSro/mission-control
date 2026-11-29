@@ -322,6 +322,11 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
     public let form: FormPrompt?
     /// The agent offered "for this session": `ClientMessage.decide` may carry `.session`.
     public let offersSessionScope: Bool
+    /// What the request asks beyond its `detail`, in the host's own words: for a command,
+    /// what changes how it runs ("in background", "timeout 600 s", "sandbox disabled").
+    /// Drawn apart from the detail, and part of what an approval approves. Empty for most
+    /// requests, and from a host that predates it.
+    public let notes: [String]
 
     public init(
         id: UUID,
@@ -340,7 +345,8 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         question: QuestionPrompt? = nil,
         plan: String? = nil,
         form: FormPrompt? = nil,
-        offersSessionScope: Bool = false
+        offersSessionScope: Bool = false,
+        notes: [String] = []
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -359,6 +365,7 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         self.plan = plan
         self.form = form
         self.offersSessionScope = offersSessionScope
+        self.notes = notes
     }
 
     /// The same record with the question's answers (or without its question).
@@ -367,12 +374,12 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
             id: id, sessionId: sessionId, requestId: requestId, toolName: toolName, headline: headline,
             detail: detail, status: status, decidedBy: decidedBy, reason: reason, createdAt: createdAt,
             decidedAt: decidedAt, ruleReason: ruleReason, detailTruncated: detailTruncated, question: question,
-            plan: plan, form: form, offersSessionScope: offersSessionScope)
+            plan: plan, form: form, offersSessionScope: offersSessionScope, notes: notes)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, requestId, toolName, headline, detail, status, decidedBy, reason, createdAt, decidedAt
-        case ruleReason, detailTruncated, question, plan, form, offersSessionScope
+        case ruleReason, detailTruncated, question, plan, form, offersSessionScope, notes
     }
 
     /// A record from a host that predates `ruleReason` and `detailTruncated` has neither;
@@ -397,6 +404,7 @@ public struct DecisionRecord: Codable, Sendable, Identifiable, Hashable {
         plan = (try? container.decodeIfPresent(String.self, forKey: .plan)) ?? nil
         form = (try? container.decodeIfPresent(FormPrompt.self, forKey: .form)) ?? nil
         offersSessionScope = (try? container.decodeIfPresent(Bool.self, forKey: .offersSessionScope)) ?? false
+        notes = (try? container.decodeIfPresent([String].self, forKey: .notes)) ?? []
     }
 }
 

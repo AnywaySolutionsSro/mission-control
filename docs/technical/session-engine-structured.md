@@ -248,7 +248,8 @@ be shown in full, so it can only be denied.
   the card accounts for every member of its input (`Headline.showsWholeInput`): an allow
   sends the input back whole. For Bash the known members are `command`, `description`,
   `timeout`, `run_in_background` and `dangerouslyDisableSandbox`; any other makes the
-  request deny-only.
+  request deny-only, and so do the other cases `Headline.showsWholeInput` refuses (see the
+  approval broker).
 - A Bash request whose `dangerouslyDisableSandbox` is anything but absent, null or `false`
   is `alwaysEscalate`: no rule and no phone allows it, and it is never offered for the session.
 - `offersSessionScope` is true for a readable tool request, not always-escalate, with an
@@ -302,8 +303,9 @@ no `ANTHROPIC*`, `CLAUDE*` (except `CLAUDE_CONFIG_DIR`), `OPENAI_API_KEY`, `CODE
 
 ### Start and the handshake
 
-`start()` spawns the process, sends `initialize` and waits for the reply. The reply is judged
-by the task that reads the lines, so `ready` and `catalog` go out before anything the process
+`start()` spawns the process, sends `initialize` and waits for the reply. Only the answer to
+that request id counts, and only while no shutdown is under way. The reply is judged by the
+task that reads the lines, so `ready` and `catalog` go out before anything the process
 writes after it. The checks run in this order, and a failure stops the process
 (`stop(grace: 0)`) before `start()` throws:
 
@@ -366,7 +368,9 @@ handles it on the actor.
 - A `control_response` goes to the request that waits for it (`ControlCorrelator`). One
   that matches no open request is counted.
 - A `control_request` goes to the approval path (below). A refusal is written from a task
-  of its own, so a process that does not read its input cannot stop the reading of its output.
+  of its own, so a process that does not read its input cannot stop the reading of its
+  output. At most 16 refusals may be on their way at once; one more ends the session as
+  unresponsive.
 - An oversized line is `notice(.oversizedLine)`.
 - Everything else goes to the mapper.
 - A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
@@ -413,7 +417,15 @@ have no answer yet. Ids are `octopod_<n>`.
 - Every write is bounded in real time (`writeTimeout`, 10 s by default), whatever the
   injected clock does: a process that stopped reading its input blocks the transport's
   write. A write not done in time is `timedOut("write")`; the line may still be written
-  later. A message whose write failed or timed out is not counted as sent.
+  later.
+- **The first write that times out ends the session** (`unresponsive`): the input is marked
+  stuck, so no later write is tried; the session emits `notice(.warning("unresponsive"))`,
+  fails every waiting request and stops the process. Every later call throws
+  `timedOut("write")`.
+- For `send`, `timedOut("write")` means "may not have been sent", not "failed": the id
+  stays one of the session's messages, so if the line did land, what the process says of it
+  is still shown. A caller must not send the same text again by itself. A message whose
+  write failed any other way is not counted as sent.
 - The injected clock must move. With a clock that stands still no request expires; writes
   and `stop()` are still bounded, in real time. `AgentRuntime.clock` says the same.
 
@@ -433,7 +445,7 @@ have no answer yet. Ids are `octopod_<n>`.
 and has no answer being written. Anything else throws `refused("unknown request")` and
 writes nothing: an id the process never sent, an answered one, one the CLI withdrew. The
 request is closed only after its line was written; a failed write leaves it open. A write
-that timed out may still land, so that request takes no second answer.
+that timed out ends the session, so nothing is answered after it.
 
 | Request | Answer | Line |
 |---|---|---|
@@ -655,15 +667,29 @@ Details that matter:
 - **The mode never widens the rules.** `acceptEdits`, `plan` and Claude's `bypass` change what
   the agent asks, not what Octopod allows. The only mode the broker reads is Codex `bypass`,
   and only for a tool whose name starts with `mcp__`.
-- **Order of the tool checks:** unreadable, then `alwaysEscalate`, then a Bash call that asks
-  to run outside the sandbox (`Headline.disablesSandbox`, reason "asks to run outside the
-  sandbox"), then Codex bypass, then the rules. Each of the first three is asked even when a
+- **Order of the tool checks:** unreadable, then a Bash call that asks to run outside the
+  sandbox (`Headline.disablesSandbox`, reason "asks to run outside the sandbox"), then
+  `alwaysEscalate`, then Codex bypass, then the rules. The sandbox comes first so its card
+  says so even when the driver also marked the request always-escalate. Each of the first three is asked even when a
   rule would allow it.
-- **What a Bash card shows.** `Headline.detail` gives the command and, after two spaces on
-  the same line, a note for each member that changes how it runs: `· in background`,
-  `· timeout 600 s` (whole seconds; otherwise `· timeout 1500 ms`), `· sandbox disabled`. So
-  a one-line command stays a one-line card. A value of the wrong kind is shown as written.
-  The record an allow must match holds those notes.
+- **What a Bash card shows.** `Headline.detail` gives the command as its text and, apart
+  from it, `notes`: one for each member that changes how it runs, in Octopod's own words
+  (`in background`, `timeout 600 s` or `timeout 1500 ms`, `sandbox disabled`). The broker
+  passes them on (`Shown.notes`, `DecisionDraft.notes`) for `DecisionRecord.notes`. They are
+  never part of the command's text, so nothing a command says can pass for one: the command
+  `make  · in background` and the command `make` run in the background have different
+  records.
+  - An allow needs the record's notes to equal the live request's (`ApprovalBroker.answer`).
+  - The phone's command hash covers the notes (`PhoneToken.commandHash(of:notes:)`), and a
+    record with notes is never approved from the phone (`PhoneScope.mayApprove`).
+  - The client draws them as chips under the command (`DecisionNotesRow`, on the inbox card
+    and the card in the session). The menu bar does not draw them, so it offers no Approve
+    for such a card. Notes the client cannot show exactly as sent (more than 8, longer than
+    64 characters, changed by cleaning) make the card unapprovable.
+  - **Not stored yet.** `Store` has no column for `notes` (nor for `plan`, `form` and
+    `offersSessionScope`). A record read back from the store has none, and the broker then
+    allows nothing for a request that has notes. Whoever stores structured decisions must
+    add the column.
 - **Deny only.** One function, `ApprovalBroker.shown(_:)`, computes from the request alone the
   tool name and detail of its card and whether it can be read in full. `dispose` builds the
   draft from it, and `answer` computes it again from the live request. A request is deny-only
@@ -673,7 +699,11 @@ Details that matter:
     `TextSanitizer.plain` (a name with hidden characters would be shown as another tool than
     the one that runs);
   - the detail or the plan was cut to `Headline.maxDetailBytes`;
-  - a Bash input has a member the card does not account for (`Headline.showsWholeInput`);
+  - a Bash input the card cannot show truly (`Headline.showsWholeInput`): a member outside
+    the known five; a flag or a timeout whose value is not of its kind (the note then says
+    `<member>: unreadable`); or a command that carries notes and itself holds a middle dot
+    or a bullet (`Headline.noteMarkers`), which a card could draw like the mark of a note.
+    A command without notes may hold those characters;
   - a question could not be parsed;
   - a form is not one `FormSchema.prompt` could have made (`isShownInFull`), or its message
     or page differ from the request's own (`carries`).

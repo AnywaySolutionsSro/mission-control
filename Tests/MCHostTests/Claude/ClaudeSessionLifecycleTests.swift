@@ -112,12 +112,33 @@ struct ClaudeSessionLifecycleTests {
         let session = try await H.started(transport, log: log)
         transport.block()
         await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("go")) }
-        #expect(await !session.sent.contains(H.first))
-        #expect(await !session.awaitingTurn)
-        await #expect(throws: AgentFailure.timedOut("write")) { try await session.apply(.model("opus")) }
-        #expect(await session.correlator.isEmpty)
+        // It may still land: the id stays this session's, so what the process says of it is shown.
+        #expect(await session.sent.contains(H.first))
         #expect(log.lines.contains("claude session s1: write timed out: user"))
+        // The session is over: the user is told, and nothing more is written.
+        let started = ContinuousClock.now
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.apply(.model("opus")) }
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("again", id: H.second)) }
+        #expect(ContinuousClock.now - started < .milliseconds(30))
+        let events = await H.allEvents(session)
+        #expect(H.warnings(events) == ["unresponsive"])
+        #expect(events.last == .exited(ScriptedTransport.requestedExit))
+        #expect(transport.stopCalls == 1)
+        #expect(transport.stuckWrites == 0)
+    }
+
+    @Test func onlyTheAnswerToInitializeIsTheHandshake() async {
+        let transport = HandTransport()
+        let session = H.session(transport)
+        let starting = Task { await H.failure { try await session.start() } }
+        await H.eventually("initialize") { transport.written.count == 1 }
+        // A reply under another id is nobody's, however good it looks.
+        transport.send(#"{"type":"control_response","response":{"subtype":"success","request_id":"octopod_2","response":\#(H.reply)}}"#)
+        transport.output.yield(.oversizedLine(bytes: 1))
+        #expect(await H.firstEvent(session) == .notice(.oversizedLine(1)))
+        #expect(await session.phase == .starting)
         _ = await session.stop()
+        #expect(await starting.value == .handshakeFailed("not running"))
     }
 
     @Test func theLinesTheTransportLostAreReportedWithTheExit() async throws {

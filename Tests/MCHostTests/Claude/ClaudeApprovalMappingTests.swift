@@ -128,8 +128,13 @@ struct ClaudeApprovalMappingTests {
             let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
             #expect(request?.alwaysEscalate == true, "\(flag)")
             #expect(request?.offersSessionScope == false)
-            #expect(request?.readable == true)
+            // A flag that is not a Boolean cannot be shown truly: deny-only as well.
+            #expect(request?.readable == (flag == "true"))
         }
+        // A command that carries a note and holds a note mark of its own is deny-only.
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make \u00b7 timeout 5 s","dangerouslyDisableSandbox":true}"#))?.readable == false)
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make # \u2022 in background","run_in_background":true}"#))?.readable == false)
+        #expect(asked(Self.canUseTool("Bash", #"{"command":"make \u00b7 timeout 5 s"}"#))?.readable == true)
         for flag in ["false", "null"] {
             let request = asked(Self.canUseTool("Bash", #"{"command":"make","dangerouslyDisableSandbox":\#(flag)}"#, suggestions: session))
             #expect(request?.alwaysEscalate == false && request?.offersSessionScope == true, "\(flag)")

@@ -52,7 +52,7 @@ The card shows:
 - the project, the session and the tool;
 - a headline, and the reason the rules asked ("why it needs you");
 - the command, or for a file edit the resolved path it will write and the change. Everything is shown as plain text.
-- after a command, on the same line, a note for each thing that changes how it runs, as in `npm test  · in background · timeout 600 s`: **· in background**, **· timeout** with the time (in seconds, or in milliseconds when it is not whole seconds), **· sandbox disabled**. A command that asks to run outside the sandbox always waits for you, whatever the rules say.
+- A command that asks to run outside the sandbox always waits for you, whatever the rules say. Its card says why: "asks to run outside the sandbox".
 
 Its buttons:
 

@@ -22,6 +22,8 @@ public struct DecisionDraft: Equatable, Sendable {
     public let question: QuestionPrompt?
     public let plan: String?
     public let form: FormPrompt?
+    /// What the request asks beyond its detail (`DecisionRecord.notes`).
+    public let notes: [String]
     /// "For this session" may be offered: the agent offered it, for a tool, shown in full.
     public let offersSessionScope: Bool
     /// The user cannot see the whole request, so it can only be denied.
@@ -29,8 +31,10 @@ public struct DecisionDraft: Equatable, Sendable {
 
     public init(
         toolName: String, headline: String, detail: String, detailTruncated: Bool, ruleReason: String,
-        question: QuestionPrompt?, plan: String?, form: FormPrompt?, offersSessionScope: Bool, denyOnly: Bool
+        question: QuestionPrompt?, plan: String?, form: FormPrompt?, notes: [String] = [], offersSessionScope: Bool,
+        denyOnly: Bool
     ) {
+        self.notes = notes
         self.toolName = toolName
         self.headline = headline
         self.detail = detail
@@ -91,6 +95,8 @@ public enum ApprovalBroker {
         let detailTruncated: Bool
         /// The user cannot see the whole request, so it can only be denied.
         let denyOnly: Bool
+        /// What the request asks beyond its detail (`Headline.Detail.notes`).
+        var notes: [String] = []
     }
 
     static func shown(_ request: ApprovalRequest) -> Shown {
@@ -104,7 +110,8 @@ public enum ApprovalBroker {
             return Shown(
                 toolName: label, detail: detail.text, detailTruncated: detail.truncated,
                 denyOnly: !request.readable || !named || detail.truncated
-                    || !Headline.showsWholeInput(toolName: name, input: input))
+                    || !Headline.showsWholeInput(toolName: name, input: input),
+                notes: detail.notes)
         case .question(let prompt, let raw):
             guard request.readable, let prompt else {
                 let detail = Headline.detail(toolName: QuestionLimits.toolName, input: raw)
@@ -145,6 +152,7 @@ public enum ApprovalBroker {
                 toolName: shown.toolName, headline: TextSanitizer.plain(headline, maxLength: Headline.maxLength),
                 detail: shown.detail, detailTruncated: shown.detailTruncated,
                 ruleReason: shown.denyOnly ? unreadableReason : reason, question: question, plan: plan, form: form,
+                notes: shown.notes,
                 offersSessionScope: sessionScope && !shown.denyOnly, denyOnly: shown.denyOnly))
         }
         let agent = agentName(session.agent)
@@ -152,8 +160,10 @@ public enum ApprovalBroker {
         case .tool(let name, let input):
             let headline = Headline.make(toolName: shown.toolName, input: input, project: project)
             guard !shown.denyOnly else { return ask(unreadableReason, headline: headline) }
-            guard !request.alwaysEscalate else { return ask(escalationReason, headline: headline) }
+            // The sandbox first: a driver marks such a call always-escalate too, and the card
+            // should say which of the two it is.
             guard !Headline.disablesSandbox(toolName: name, input: input) else { return ask(sandboxReason, headline: headline) }
+            guard !request.alwaysEscalate else { return ask(escalationReason, headline: headline) }
             if bypassAllows(name, in: session) { return .answer(.allow(scope: .once, switchMode: nil), rule: bypassRule) }
             let cwd = request.cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             switch rules.evaluate(toolName: name, toolInput: input, projectRoot: checkout, cwd: cwd) {
@@ -208,7 +218,8 @@ extension ApprovalBroker {
     ///   answer `dispose` gave, and is sent as that.
     /// - An allow needs a request that can be shown in full, judged again from the live
     ///   request exactly as `dispose` judged it (the record's own flags are not trusted), and
-    ///   a record that is of this request: the same tool name and detail the user was shown.
+    ///   a record that is of this request: the same tool name, detail and notes the user was
+    ///   shown.
     /// - A question is allowed only with answers that fit the question the agent asked; a
     ///   form only with values that fit its fields. Both, a plan and a request for more
     ///   permissions are allowed only by the user at the laptop.
@@ -225,7 +236,9 @@ extension ApprovalBroker {
         case .allowed: break
         }
         let shown = shown(request)
-        guard !shown.denyOnly, shown.toolName == record.toolName, shown.detail == record.detail else { return nil }
+        guard !shown.denyOnly, shown.toolName == record.toolName, shown.detail == record.detail,
+              shown.notes == record.notes
+        else { return nil }
         let byUser = record.decidedBy == .user
         guard byUser || (record.decidedBy == .phone && !request.alwaysEscalate) else { return nil }
         switch request.kind {

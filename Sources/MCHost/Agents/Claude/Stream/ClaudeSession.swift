@@ -44,6 +44,10 @@ public actor ClaudeSession: AgentSession {
     static let unanswerableRequestWarning = "unanswerable-request"
     static let unsupportedRequestWarning = "unsupported-request"
     static let modeSwitchWarning = "mode-switch-failed"
+    /// The process no longer takes its input: the session was stopped.
+    static let unresponsiveWarning = "unresponsive"
+    /// Refusals that may be on their way to the process at once. One more means it reads nothing.
+    static let maxRefusalsInFlight = 16
 
     public nonisolated let events: AsyncStream<AgentEvent>
 
@@ -73,6 +77,11 @@ public actor ClaudeSession: AgentSession {
     /// A message was sent while idle and its turn has not begun.
     var awaitingTurn = false
     var watchdog: Task<Void, Never>?
+    /// A write did not return in time: no later write is tried.
+    var inputStuck = false
+    var refusalsInFlight = 0
+    /// The id of the `initialize` request: only its answer is the handshake's.
+    var handshakeId: String?
     private var sawInit = false
     /// Why the `initialize` reply was not accepted.
     private var handshakeRefusal: AgentFailure?
@@ -160,8 +169,10 @@ public actor ClaudeSession: AgentSession {
 
     /// Sends `initialize` and waits for the reading task to have judged the reply.
     private func handshake() async throws(AgentFailure) {
+        let id = correlator.next()
+        handshakeId = id
         do {
-            _ = try await control(.initialize)
+            _ = try await control(.initialize, id: id)
         } catch {
             throw failure ?? .handshakeFailed(Self.code(of: error))
         }
@@ -271,8 +282,8 @@ public actor ClaudeSession: AgentSession {
 
     /// The answer to one of Octopod's requests. A refusal carries the CLI's code only.
     private func answered(_ id: String, _ result: Result<JSONValue, ClaudeControlError>) {
-        // The only request sent before the session runs is `initialize`.
-        if phase == .starting, case .success(let raw) = result { shake(raw) }
+        // Only the answer to `initialize` itself, and only while no shutdown is under way.
+        if phase == .starting, id == handshakeId, stopping == nil, case .success(let raw) = result { shake(raw) }
         let reply: ControlCorrelator.Reply = switch result {
         case .success(let value): .success(value)
         case .failure(let error): .failure(.refused(error.code ?? "error"))
@@ -298,6 +309,16 @@ public actor ClaudeSession: AgentSession {
         }
         sawInit = true
         return failure == nil
+    }
+
+    /// The process no longer reads its input (a write did not return, or refusals pile up):
+    /// the user is told, and the session is stopped for good. Every later call throws
+    /// `timedOut("write")`.
+    func unresponsive() {
+        guard failure == nil else { return }
+        inputStuck = true
+        emit([.notice(.warning(Self.unresponsiveWarning))])
+        fail(.timedOut(Self.writeStep))
     }
 
     /// Stops the session for good: `reason` is what every waiting and later call throws.

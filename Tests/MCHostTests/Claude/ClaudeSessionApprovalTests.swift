@@ -53,7 +53,8 @@ struct ClaudeSessionApprovalTests {
         let input = #"{"command":"make","timeout":600000,"run_in_background":true,"dangerouslyDisableSandbox":true}"#
         let (session, transport, request) = try await asking([H.canUseTool("f1", input: input)])
         #expect(request.alwaysEscalate && request.readable)
-        #expect(ApprovalBroker.shown(request).detail == "make  · in background · timeout 600 s · sandbox disabled")
+        #expect(ApprovalBroker.shown(request).detail == "make")
+        #expect(ApprovalBroker.shown(request).notes == ["in background", "timeout 600 s", "sandbox disabled"])
         try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
         #expect(transport.written.last?["response"]?["response"]?["updatedInput"]
             == ["command": "make", "timeout": 600_000, "run_in_background": true, "dangerouslyDisableSandbox": true])
@@ -343,11 +344,32 @@ struct ClaudeSessionApprovalTests {
         transport.send(#"{"type":"control_request","request_id":"f1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#)
         _ = await H.events(session, until: H.isApproval)
         transport.block()
-        // The line may still land, so the same request must not get another answer after it.
+        // The line may still land, so nothing is answered after it: the session is stopped,
+        // the user is told, and the request is withdrawn with the process.
         await #expect(throws: AgentFailure.timedOut("write")) { try await session.answer(f1, with: .allow(scope: .once, switchMode: nil)) }
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(f1, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.answer(f1, with: .deny(message: nil)) }
         #expect(log.lines.contains("claude session s1: write timed out: allow"))
-        _ = await session.stop()
+        let events = await H.allEvents(session)
+        #expect(H.warnings(events) == ["unresponsive"])
+        #expect(events.contains(.approvalCancelled(f1)))
+        #expect(events.last == .exited(ScriptedTransport.requestedExit))
+        #expect(transport.stopCalls == 1)
+    }
+
+    @Test func aProcessThatAsksOnAndTakesNoAnswerIsStopped() async throws {
+        let transport = HandTransport()
+        let session = try await H.started(transport, writeTimeout: .seconds(30))
+        transport.block()
+        // Each refusal waits in the transport. One more than may wait ends the session.
+        for index in 0...ClaudeSession.maxRefusalsInFlight {
+            transport.send(#"{"type":"control_request","request_id":"h\#(index)","request":{"subtype":"hook_callback"}}"#)
+        }
+        let events = await H.allEvents(session)
+        #expect(H.warnings(events).last == "unresponsive")
+        #expect(H.warnings(events).count == ClaudeSession.maxRefusalsInFlight + 2)
+        #expect(transport.stopCalls == 1)
+        await #expect(throws: AgentFailure.timedOut("write")) { try await session.send(H.input("go")) }
+        await H.eventually("the refusals let go") { await session.refusalsInFlight == 0 }
     }
 
     @Test func aRefusalThatCannotBeWrittenDoesNotStopTheReading() async throws {
@@ -360,6 +382,7 @@ struct ClaudeSessionApprovalTests {
         let events = await H.events(session) { $0 == .notice(.oversizedLine(7)) }
         #expect(H.warnings(events) == ["unsupported-request"])
         await H.eventually("the refusal is being written") { transport.stuckWrites == 1 }
+        #expect(await session.refusalsInFlight == 1)
         _ = await session.stop()
     }
 

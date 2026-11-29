@@ -98,28 +98,82 @@ struct ApprovalBrokerTests {
         .tool(name: "Bash", input: .object(["command": .string(command)].merging(more) { _, new in new }))
     }
 
-    @Test func whatChangesHowACommandRunsIsOnTheCard() {
+    @Test func whatChangesHowACommandRunsIsInTheNotesNotInTheCommand() {
         defer { box.remove() }
         let push = "git push --force"
-        #expect(box.asked(bash(["run_in_background": true], command: push))?.detail == "git push --force  · in background")
-        #expect(box.asked(bash(["timeout": 600_000], command: push))?.detail == "git push --force  · timeout 600 s")
-        #expect(box.asked(bash(["dangerouslyDisableSandbox": true], command: push))?.detail == "git push --force  · sandbox disabled")
-        // The card stays one line when the command is; a command of several lines keeps them.
-        #expect(box.asked(bash(["run_in_background": true, "timeout": 600_000], command: "npm test && git push"))?.detail
-            == "npm test && git push  · in background · timeout 600 s")
-        #expect(box.asked(bash(["timeout": 1_000], command: "git push\nrm x"))?.detail == "git push\nrm x  · timeout 1 s")
-        for (timeout, shown) in [(JSONValue.number(0), "0 s"), (1_500, "1500 ms"), (-2_000, "-2 s"), (1e300, "1e+300 ms")] {
-            #expect(box.asked(bash(["timeout": timeout], command: push))?.detail == "git push --force  · timeout " + shown)
+        func notes(_ more: [String: JSONValue]) -> [String]? {
+            let draft = box.asked(bash(more, command: push))
+            #expect(draft?.detail == push)
+            return draft?.notes
         }
-        let all = box.asked(bash(
-            ["run_in_background": true, "timeout": 1_500.5, "dangerouslyDisableSandbox": true, "description": "Push"], command: push))
-        #expect(all?.detail == "git push --force  · in background · timeout 1500.5 ms · sandbox disabled")
-        #expect(all?.denyOnly == false)
-        // The defaults say nothing; a value of the wrong kind is shown as written.
-        let quiet = box.asked(bash(["run_in_background": false, "dangerouslyDisableSandbox": false, "timeout": .null], command: push))
-        #expect(quiet?.detail == push)
-        let odd = box.asked(bash(["run_in_background": "yes", "timeout": "soon", "dangerouslyDisableSandbox": 1], command: push))
-        #expect(odd?.detail == "git push --force  · run_in_background: \"yes\" · timeout \"soon\" ms · dangerouslyDisableSandbox: 1")
+        #expect(notes([:]) == [])
+        #expect(notes(["run_in_background": true]) == ["in background"])
+        #expect(notes(["timeout": 600_000]) == ["timeout 600 s"])
+        #expect(notes(["dangerouslyDisableSandbox": true]) == ["sandbox disabled"])
+        #expect(notes(["run_in_background": true, "timeout": 600_000, "dangerouslyDisableSandbox": true, "description": "Push"])
+            == ["in background", "timeout 600 s", "sandbox disabled"])
+        #expect(notes(["timeout": 5_000, "dangerouslyDisableSandbox": true]) == ["timeout 5 s", "sandbox disabled"])
+        // The defaults say nothing.
+        #expect(notes(["run_in_background": false, "dangerouslyDisableSandbox": false, "timeout": .null]) == [])
+        for (timeout, shown) in [(JSONValue.number(0), "0 s"), (1_500, "1500 ms"), (1_500.5, "1500.5 ms"), (-2_000, "-2 s"), (1e300, "1e+300 ms")] {
+            #expect(notes(["timeout": timeout]) == ["timeout " + shown])
+        }
+        #expect(box.asked(bash(["timeout": 600_000], command: push))?.denyOnly == false)
+    }
+
+    @Test func aMemberOfTheWrongKindIsNamedAndTheRequestIsDenyOnly() {
+        defer { box.remove() }
+        let odd = box.asked(bash(["run_in_background": "yes", "timeout": "soon", "dangerouslyDisableSandbox": 1]))
+        #expect(odd?.notes == ["run_in_background: unreadable", "timeout: unreadable", "dangerouslyDisableSandbox: unreadable"])
+        #expect(odd?.denyOnly == true)
+        // What the agent wrote there is never shown as a note: a note is Octopod's words.
+        let hostile = box.asked(bash(["run_in_background": .string(String(repeating: "x\u{202E}", count: 50_000))]))
+        #expect(hostile?.notes == ["run_in_background: unreadable"])
+        for timeout in [JSONValue.number(.infinity), .number(.nan), true, ["a": 1]] {
+            #expect(box.asked(bash(["timeout": timeout]))?.denyOnly == true)
+        }
+    }
+
+    @Test func textInACommandNeverPassesForANote() throws {
+        defer { box.remove() }
+        // The pair that used to look alike: a command that says it, and one that does it.
+        let says = ApprovalAnswerTests.request(bash([:], command: "make  · in background"))
+        let does = ApprovalAnswerTests.request(bash(["run_in_background": true], command: "make"))
+        let saying = ApprovalBroker.shown(says), doing = ApprovalBroker.shown(does)
+        #expect(saying.detail != doing.detail && saying.notes == [] && doing.notes == ["in background"])
+        #expect(!saying.denyOnly && !doing.denyOnly)
+        // A record of the one never allows the other.
+        let allowed = ApprovalAnswerTests.record()
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.bound(allowed, to: says), request: does, asStored: true) == nil)
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.bound(allowed, to: does), request: says, asStored: true) == nil)
+        #expect(ApprovalAnswerTests.answer(allowed, request: does) == BrokerFixtures.once)
+        // A record that lost its notes (an older store) allows nothing either.
+        let bare = DecisionRecord(
+            id: UUID(), sessionId: "s1", requestId: "f1", toolName: "Bash", headline: "h", detail: "make", status: .allowed,
+            decidedBy: .user, reason: nil, createdAt: ApprovalAnswerTests.date, decidedAt: ApprovalAnswerTests.date)
+        #expect(ApprovalAnswerTests.answer(bare, request: does, asStored: true) == nil)
+        // The phone's hash tells them apart as well.
+        #expect(PhoneToken.commandHash(of: "make  · in background") != PhoneToken.commandHash(of: "make", notes: ["in background"]))
+        #expect(PhoneToken.commandHash(of: "make", notes: []) == PhoneToken.commandHash(of: "make"))
+        #expect(PhoneToken.commandHash(of: "a", notes: ["b", "c"]) != PhoneToken.commandHash(of: "a", notes: ["bc"]))
+    }
+
+    @Test func aCommandWithNotesThatHoldsANoteMarkIsDenyOnly() {
+        defer { box.remove() }
+        // A fake note first, then the real one; and a real one behind a comment.
+        let fakeFirst = box.asked(bash(["dangerouslyDisableSandbox": true], command: "make · timeout 5 s"))
+        #expect(fakeFirst?.denyOnly == true)
+        #expect(fakeFirst?.notes == ["sandbox disabled"])
+        for marked in ["make # \u{B7} in background", "cat <<EOF\n\u{2022} sandbox enabled\nEOF", "echo \u{30FB}", "echo \u{2219}x"] {
+            #expect(box.asked(bash(["run_in_background": true], command: marked))?.denyOnly == true, "\(marked)")
+            // Without notes of its own the mark is only a character.
+            #expect(!ApprovalBroker.shown(ApprovalAnswerTests.request(bash([:], command: marked))).denyOnly, "\(marked)")
+        }
+        // A comment hides nothing: the note is not in the command's text at all.
+        let commented = box.asked(bash(["dangerouslyDisableSandbox": true], command: "make # all good"))
+        #expect(commented?.detail == "make # all good" && commented?.notes == ["sandbox disabled"])
+        #expect(commented?.denyOnly == false)
+        #expect(commented?.ruleReason == ApprovalBroker.sandboxReason)
     }
 
     @Test func aBashMemberTheCardDoesNotShowIsDenyOnlyEvenWhenARuleWouldAllow() throws {
@@ -147,15 +201,17 @@ struct ApprovalBrokerTests {
         try FileManager.default.createDirectory(atPath: box.root + "/.git", withIntermediateDirectories: true)
         for flag in [JSONValue.bool(true), "true", 1] {
             let draft = box.asked(bash(["dangerouslyDisableSandbox": flag]), cwd: box.root, offersSessionScope: true)
-            #expect(draft?.ruleReason == ApprovalBroker.sandboxReason, "\(flag)")
-            #expect(draft?.denyOnly == false)
-            #expect(draft?.detail.hasPrefix("git status  · ") == true)
+            #expect(draft?.ruleReason == (flag == true ? ApprovalBroker.sandboxReason : ApprovalBroker.unreadableReason), "\(flag)")
+            #expect(draft?.denyOnly == (flag != true))
+            #expect(draft?.detail == "git status")
         }
         #expect(box.dispose(bash(["dangerouslyDisableSandbox": false]), cwd: box.root) == .answer(BrokerFixtures.once, rule: "git status"))
         // The phone's allow and "for this session" never apply to it (the driver marks it).
         let request = ApprovalAnswerTests.request(bash(["dangerouslyDisableSandbox": true]), offers: true, escalate: true)
         #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(by: .phone), request: request) == nil)
-        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(), request: request, scope: .session) == BrokerFixtures.once)
+        #expect(ApprovalAnswerTests.answer(ApprovalAnswerTests.record(), request: request, scope: .session) == BrokerFixtures.once)        // The card says the sandbox, also when the driver marked the request always-escalate.
+        #expect(box.asked(bash(["dangerouslyDisableSandbox": true]), cwd: box.root, alwaysEscalate: true)?.ruleReason
+            == ApprovalBroker.sandboxReason)
     }
 
     @Test func aCodexFormNamesItsServerAndACleanedNameIsDenyOnly() {

@@ -31,9 +31,11 @@ extension ClaudeSession {
         do {
             try await write(.user(uuid: input.clientId, text: input.text, images: []))
         } catch {
-            // Not sent: nothing the process says about that id is this message's.
             awaitingTurn = wasAwaiting
-            if isNew { sent.remove(input.clientId) }
+            // Not sent: nothing the process says about that id is this message's. A write
+            // that only timed out may still land, so its id stays: `timedOut("write")` means
+            // "may not have been sent", never "send it again".
+            if isNew, error != .timedOut(Self.writeStep) { sent.remove(input.clientId) }
             throw error
         }
         return working ? .injected : .startedTurn
@@ -96,8 +98,9 @@ extension ClaudeSession {
     /// Sends one control request and waits for its answer, at most `timeout` (the session's
     /// `requestTimeout` when nil) on the injected clock. Throws `timedOut(<subtype>)`,
     /// `refused(<the CLI's error code>)`, or what the session ended with.
-    func control(_ message: ClaudeOutbound, timeout: Duration? = nil) async throws(AgentFailure) -> JSONValue {
-        let id = correlator.next()
+    func control(_ message: ClaudeOutbound, timeout: Duration? = nil, id given: String? = nil) async throws(AgentFailure)
+        -> JSONValue {
+        let id = given ?? correlator.next()
         let deadline = clock().addingTimeInterval(Self.seconds(timeout ?? requestTimeout))
         guard correlator.open(id, name: message.name, deadline: deadline) else { throw .refused("too many requests") }
         do {
@@ -115,8 +118,10 @@ extension ClaudeSession {
     /// reading its input blocks the transport's write, and must not block the caller. A
     /// line the transport cannot carry is `refused`, one that was not written in time is
     /// `timedOut("write")` (it may still be written later), and any other failure means the
-    /// process is not there.
+    /// process is not there. The first write that times out ends the session
+    /// (`unresponsive`); after it no write is tried.
     func write(_ message: ClaudeOutbound, requestId: String = "") async throws(AgentFailure) {
+        guard !inputStuck else { throw .timedOut(Self.writeStep) }
         let line = message.line(requestId: requestId)
         let outcome = await BoundedWork.run(within: writeTimeout) { [transport] () -> TransportFailure? in
             do throws(TransportFailure) {
@@ -136,6 +141,7 @@ extension ClaudeSession {
             throw .notRunning
         case .late:
             note("write timed out: \(message.name)")
+            unresponsive()
             throw .timedOut(Self.writeStep)
         }
     }

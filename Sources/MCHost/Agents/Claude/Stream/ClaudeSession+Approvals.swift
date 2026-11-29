@@ -52,9 +52,17 @@ extension ClaudeSession {
         if case .other = request { told.append(.notice(.warning(Self.unsupportedRequestWarning))) }
         emit(told)
         // Written from its own task: a process that does not read its input must not stop
-        // the reading of its output.
+        // the reading of its output. Only so many may be on their way: a process that asks
+        // on and takes no answer is stopped.
+        guard refusalsInFlight < Self.maxRefusalsInFlight else { return unresponsive() }
+        refusalsInFlight += 1
         let refusal = Self.refusal(of: request, id: id)
-        Task { try? await self.write(refusal) }
+        Task { await self.refuse(refusal) }
+    }
+
+    private func refuse(_ refusal: ClaudeOutbound) async {
+        try? await write(refusal)
+        refusalsInFlight -= 1
     }
 
     private static func suggestions(of request: ClaudeControlRequest) -> [JSONValue] {
@@ -81,16 +89,10 @@ extension ClaudeSession {
         }
         let reply = try Self.reply(to: request, id: id.raw, with: answer)
         answering.insert(id.raw)
-        do {
-            try await write(reply.message)
-        } catch {
-            // A failed write leaves the request open: the process is gone, and its end
-            // withdraws it. A write that only timed out may still land, so that request
-            // takes no second answer.
-            if error != .timedOut(Self.writeStep) { answering.remove(id.raw) }
-            throw error
-        }
-        answering.remove(id.raw)
+        // A failed write leaves the request open: the process is gone, and its end withdraws
+        // it. A write that timed out stops the session, so nothing is answered after it.
+        defer { answering.remove(id.raw) }
+        try await write(reply.message)
         open[id.raw] = nil
         mapper.resolved(id)
         if let mode = reply.switchMode { await switchMode(to: mode) }
