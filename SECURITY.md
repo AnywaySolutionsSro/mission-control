@@ -91,14 +91,16 @@ far to trust a session.
   folder's own hooks and MCP servers run outside Octopod's approvals; it shows as
   a card and is answered only by your click (Claude Code) or in the terminal (Codex).
 - **Git run by the app** (the Git panel, push, draft pull request, the review, worktrees,
-  housekeeping) never runs a repository's hooks, ssh command, pager, signature program,
-  external diff, textconv, credential helper or `ext::` remote, empties every clean, smudge
-  and process filter the repository's config names, reads only the checkout it was pointed
-  at, never publishes the default branch, and pushes exactly the commit and destination the
-  preview showed. A push uses the credential helpers of your own git config only.
-  One gap is known: a filter that an agent process writes into the config in the instant
-  between the app reading the config and running git is not emptied
-  (docs/technical/security.md, "Known gaps").
+  housekeeping, the supervisor's reads) runs in a sandbox that lets git start only its own
+  programs: no hook, filter, pager, signature program, external diff, textconv or credential
+  helper of a repository runs, whenever it was configured. It reads only the checkout it was
+  pointed at and never publishes the default branch. A push runs from a directory of the
+  app's own and goes to exactly the commit and the one address the preview showed; nothing
+  in the repository's config (push URLs, rewrites, options, hooks of a local destination)
+  takes part, and it signs in with your own git config only.
+  Two gaps are known (docs/technical/security.md, "Known gaps"): the gits that GitHub's `gh`
+  starts are not in that sandbox, and an edit made in the same second as git's last look,
+  with its timestamp put back, is invisible to git.
 
 Reports that show a way *across* the account boundary, or around a control described
 here as enforced, are in scope.

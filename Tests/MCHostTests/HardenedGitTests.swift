@@ -54,7 +54,7 @@ struct HardenedGitTests {
         let callers = try files(#"\bHardenedGit\("#)
         #expect(callers == [
             "MCHost/Git/GitTools.swift", "MCHost/Review/ChangeReview.swift", "MCHost/Artifacts/ArtifactLister.swift",
-            "MCHost/Supervisor/ProjectContext.swift",
+            "MCHost/Supervisor/ProjectContext.swift", "MCHost/Supervisor/HardenedSupervisorGit.swift",
         ])
     }
 
@@ -392,6 +392,13 @@ struct HardenedGitTests {
         ])
         #expect(HardenedGit.untrustedScopes == ["local", "worktree", "command"])
         #expect(try HardenedGit.facts(Data()) == HardenedGit.Facts())
+        // The object format names the empty tree a history read takes its attributes from.
+        #expect(!facts.sha256 && facts.emptyTree == GitHardening.emptyTreeSHA1)
+        for (entry, sha256) in [("extensions.objectformat\nsha256", true), ("extensions.objectformat\nsha1", false), ("extensions.objectformat", false)] {
+            #expect(try HardenedGit.facts(Self.listing([("local", entry)])).sha256 == sha256, "\(entry)")
+        }
+        #expect(HardenedGit.Facts(sha256: true).emptyTree == GitHardening.emptyTreeSHA256)
+        #expect(HardenedGit.Facts(sha256: true).merging(HardenedGit.Facts()).sha256)
         #expect(HardenedGit.subsection(of: "filter.a.b.clean", in: "filter") == "a.b")
         #expect(HardenedGit.subsection(of: "filter..clean", in: "filter") == "")
         let merged = HardenedGit.Facts(filters: ["b", "a"], helpers: facts.helpers).merging(HardenedGit.Facts(filters: ["c", "a"]))

@@ -26,10 +26,12 @@ enum GitHardening {
     /// ever runs. (A push does not run in the repository at all: `pushArguments`.)
     static let subcommands: Set<String> = [
         "branch", "check-ignore", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "merge-base", "remote",
-        "rev-list", "rev-parse", "show", "status", "symbolic-ref", "update-ref", "worktree",
+        "diff-tree", "rev-list", "rev-parse", "show", "status", "symbolic-ref", "update-ref", "worktree",
     ]
     /// The ones that format changes: they never run an external diff or a textconv.
-    static let diffing: Set<String> = ["diff", "log", "show"]
+    static let diffing: Set<String> = ["diff", "diff-tree", "log", "show"]
+    /// The ones that compare exactly the objects they are given.
+    static let comparing: Set<String> = ["diff", "diff-tree"]
     /// What keeps a diffing command from running a program: no external diff, no textconv,
     /// and no git started inside a submodule (which would obey the submodule's own config).
     /// A submodule moved to another commit still shows, as one line; what changed inside
@@ -49,6 +51,8 @@ enum GitHardening {
         "--no-index", "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--receive-pack",
         "--ignore-submodules", "--submodule", "--recurse-submodules",
     ]
+    /// The one such option a caller may repeat: it is what the host passes anyway.
+    static let repeatable: Set<String> = ["--submodule=short"]
 
     /// Git variables that would point git elsewhere or name a program, removed whatever the
     /// host's own environment holds.
@@ -58,6 +62,7 @@ enum GitHardening {
         "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
         "GIT_NOGLOB_PATHSPECS", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PROXY_COMMAND",
         "GIT_ALLOW_PROTOCOL", "GIT_TRACE", "GIT_TRACE2", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+        "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CEILING_DIRECTORIES",
     ]
     /// The host's ask-pass program is the user's own and stays.
     static let kept: Set<String> = ["GIT_ASKPASS"]
@@ -118,6 +123,9 @@ enum GitHardening {
         // `core.checkStat=minimal`) one of the same size with its mtime put back is not seen.
         "core.trustctime=true",
         "core.checkStat=default",
+        // No file or blob of the repository renames an author.
+        "mailmap.file=/dev/null",
+        "mailmap.blob=",
         // Output the parsers can rely on.
         "core.quotePath=true",
         "core.attributesFile=/dev/null",
@@ -163,7 +171,7 @@ enum GitHardening {
         guard !leading.contains(where: isRefused) else { throw .refused("an option the host never passes to git") }
         guard paths.allSatisfy(isInside) else { throw .refused("a path outside the checkout") }
         let words = leading.filter { !$0.hasPrefix("-") }
-        if subcommand == "diff", !words.allSatisfy(CommitHash.isValid) {
+        if comparing.contains(subcommand), !words.allSatisfy(CommitHash.isValid) {
             throw .refused("a diff takes full object ids, resolved first")
         }
         if subcommand == "rev-parse", !words.isEmpty, !leading.contains("--verify") {
@@ -178,7 +186,7 @@ enum GitHardening {
     /// a value.
     static func isRefused(_ argument: String) -> Bool {
         let name = String(argument.prefix { $0 != "=" })
-        guard name.hasPrefix("--"), name.count > 2 else { return false }
+        guard name.hasPrefix("--"), name.count > 2, !repeatable.contains(argument) else { return false }
         return refusedOptions.contains { $0.hasPrefix(name) }
     }
 
@@ -226,15 +234,30 @@ enum GitHardening {
         ["-C", directory] + unsetArguments + environment
     }
 
+    /// A read of history alone (commits, trees and refs): git looks for the repository no
+    /// higher than `ceiling`, and no attribute of the work tree assigns a driver.
+    struct History: Equatable, Sendable {
+        /// The folder git may not look in or above.
+        let ceiling: String
+    }
+
+    /// The empty tree, in either object format: what a history read takes its attributes from.
+    static let emptyTreeSHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    static let emptyTreeSHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+
     /// The arguments of `env` that run git on `command` from `directory`:
     /// `-C <directory> -u <unset>… <environment> <settings> <git> <options> <pins> <command>`.
     /// The pins are `checkout`'s git directory and work tree (none while it is being found).
+    /// `history` adds its ceiling, and `attributes` (a tree) git's attribute source.
     static func arguments(
-        git: URL, directory: String, checkout: Checkout?, settings: [Setting], command: [String]
+        git: URL, directory: String, checkout: Checkout?, settings: [Setting], command: [String],
+        history: History? = nil, attributes: String? = nil
     ) -> [String] {
         let pins = checkout.map { ["--git-dir=" + $0.gitDirectory, "--work-tree=" + $0.workTree] } ?? []
-        return prefix(directory: directory) + configuration(settings) + [git.path]
-            + options(for: command.first) + pins + command
+        let ceiling = history.map { ["GIT_CEILING_DIRECTORIES=" + $0.ceiling] } ?? []
+        let source = attributes.map { ["--attr-source=" + $0] } ?? []
+        return prefix(directory: directory) + ceiling + configuration(settings) + [git.path]
+            + options(for: command.first) + pins + source + command
     }
 
     /// The arguments of `sandbox-exec` that run `env` with `arguments` under `profile`.

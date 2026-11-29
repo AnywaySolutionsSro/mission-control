@@ -42,10 +42,14 @@ struct HardenedGit: Sendable {
         var filters: [String] = []
         /// The credential helpers that are not the repository's own, in order.
         var helpers: [GitHardening.Setting] = []
+        /// Whether the repository's objects are named by SHA-256.
+        var sha256 = false
 
         func merging(_ other: Facts) -> Facts {
-            Facts(filters: Array(Set(filters + other.filters)).sorted(), helpers: helpers)
+            Facts(filters: Array(Set(filters + other.filters)).sorted(), helpers: helpers, sha256: sha256)
         }
+
+        var emptyTree: String { sha256 ? GitHardening.emptyTreeSHA256 : GitHardening.emptyTreeSHA1 }
     }
 
     /// A step before the command: its answer, or git's own failure (then nothing else runs).
@@ -56,23 +60,28 @@ struct HardenedGit: Sendable {
 
     /// Runs `command` (a subcommand and its arguments) from `directory`, sandboxed.
     /// `touching` names other checkouts of the repository the command works in (the
-    /// worktree a `worktree remove` checks), whose own config counts too.
+    /// worktree a `worktree remove` checks), whose own config counts too. `history` makes
+    /// it a read of history alone (`GitHardening.History`), with the empty tree as its
+    /// attribute source.
     ///
     /// Throws when nothing could be run: no git or one too old, a directory that is not
     /// absolute, a command the host does not run, or a config it cannot answer. A directory
     /// that is not a checkout comes back as git's failure.
-    func run(_ command: [String], in directory: String, touching: [String] = []) async throws -> ProcessResult {
+    func run(
+        _ command: [String], in directory: String, touching: [String] = [], history: GitHardening.History? = nil
+    ) async throws -> ProcessResult {
         guard let git else { throw GitToolError.gitMissing }
         guard ([directory] + touching).allSatisfy({ $0.hasPrefix("/") }) else { throw GitToolError.invalidDirectory }
         let shaped = try GitHardening.shaped(command)
         let install = try await installs.install(of: git)
-        switch try await found(install, in: directory, touching: touching) {
+        switch try await found(install, in: directory, touching: touching, history: history) {
         case .stopped(let result):
             return result
         case .ready(let found):
             return try await sandboxed(install, GitHardening.arguments(
                 git: git, directory: directory, checkout: found.checkout,
-                settings: GitHardening.emptied(filters: found.facts.filters), command: shaped))
+                settings: GitHardening.emptied(filters: found.facts.filters), command: shaped,
+                history: history, attributes: history.map { _ in found.facts.emptyTree }))
         }
     }
 
@@ -147,9 +156,11 @@ struct HardenedGit: Sendable {
     }
 
     /// The checkout of `directory`, and what its config and that of each of `touching` name.
-    private func found(_ install: GitInstall, in directory: String, touching: [String] = []) async throws -> Step<Found> {
+    private func found(
+        _ install: GitInstall, in directory: String, touching: [String] = [], history: GitHardening.History? = nil
+    ) async throws -> Step<Found> {
         var found: Found
-        switch try await facts(install, directory: directory) {
+        switch try await facts(install, directory: directory, history: history) {
         case .stopped(let result): return .stopped(result)
         case .ready(let first): found = first
         }
@@ -168,15 +179,17 @@ struct HardenedGit: Sendable {
     }
 
     /// The checkout `directory` is in and what its config names.
-    private func facts(_ install: GitInstall, directory: String) async throws -> Step<Found> {
+    private func facts(
+        _ install: GitInstall, directory: String, history: GitHardening.History? = nil
+    ) async throws -> Step<Found> {
         let found = try await sandboxed(install, GitHardening.arguments(
-            git: install.git, directory: directory, checkout: nil, settings: [], command: Self.discovery))
+            git: install.git, directory: directory, checkout: nil, settings: [], command: Self.discovery, history: history))
         guard found.status == 0 else { return .stopped(found) }
         guard let gitDirectory = Self.path(found.stdout),
               let checkout = Self.checkout(directory: directory, gitDirectory: gitDirectory)
         else { return .stopped(Self.notACheckout) }
         let listed = try await sandboxed(install, GitHardening.arguments(
-            git: install.git, directory: directory, checkout: checkout, settings: [], command: Self.listing))
+            git: install.git, directory: directory, checkout: checkout, settings: [], command: Self.listing, history: history))
         guard listed.status == 0 else { return .stopped(listed) }
         return .ready(Found(checkout: checkout, facts: try Self.facts(listed.stdout)))
     }
@@ -226,6 +239,7 @@ struct HardenedGit: Sendable {
         guard tokens.count.isMultiple(of: 2) else { throw .unsafeConfiguration }
         var filters: Set<String> = []
         var helpers: [GitHardening.Setting] = []
+        var sha256 = false
         for index in stride(from: 0, to: tokens.count, by: 2) {
             let entry = tokens[index + 1]
             let line = entry.firstIndex(of: UInt8(ascii: "\n")) ?? entry.endIndex
@@ -237,13 +251,15 @@ struct HardenedGit: Sendable {
             }
             if let name = subsection(of: key, in: "filter") {
                 filters.insert(name)
+            } else if key == "extensions.objectformat" {
+                sha256 = entry[line...].dropFirst().elementsEqual(Data("sha256".utf8))
             } else if isHelper(key), !untrustedScopes.contains(String(decoding: tokens[index], as: UTF8.self)),
                       let value = String(validating: entry[line...].dropFirst(), as: UTF8.self) {
                 helpers.append(GitHardening.Setting(key: key, value: value))
             }
         }
         guard filters.count <= maxFilters else { throw .unsafeConfiguration }
-        return Facts(filters: filters.sorted(), helpers: Array(helpers.prefix(maxHelpers)))
+        return Facts(filters: filters.sorted(), helpers: Array(helpers.prefix(maxHelpers)), sha256: sha256)
     }
 
     /// `name` of a `<section>.<name>.<variable>` key.

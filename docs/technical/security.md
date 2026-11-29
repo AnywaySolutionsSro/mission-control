@@ -23,7 +23,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Phone approvals | `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope` | [presence-and-phone.md](presence-and-phone.md#approve-from-phone) |
 | Trust questions are the user's | `HostEngine+Trust.swift`, `DialogWatcher` | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
 | tmux clients cannot run commands | `TmuxLockdown` | [session-engine-tmux.md](session-engine-tmux.md#lockdown) |
-| Git never runs a repository's programs or reads outside it | `HardenedGit`, `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md#hardening) |
+| Git never runs a repository's programs or reads outside it | `HardenedGit`, `GitInstall` (the sandbox profile), `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md#hardening) |
 | Files served to a client stay in scope | `ArtifactScope`, `ReviewFileReader`, `PathGuard`, `SensitiveNames` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md), [git-and-review.md](git-and-review.md) |
 | Uploads are checked and re-encoded | `AttachmentService`, `AttachmentImage` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#attachments) |
 | Only a live session's port is forwarded | `PortWatcher.authorize`, `RelayForward` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md#ports) |
@@ -105,15 +105,18 @@ The working agreement asks for security first. When a change touches any of thes
 - the decision flow and `PresenceGate`;
 - `Sources/MCRelayKit/` and `AuthorizedKeyLine`;
 - `PhoneScope` and `PhoneTokenSigner`;
-- `GitHardening` and `HardenedGit` (and any new code that would start git another way);
+- `GitHardening`, `HardenedGit` and `GitInstall` (and any new code that would start git another way);
 - `ArtifactScope`, `ReviewFileReader`, `ProjectFiles`, `SensitiveNames`;
 - `UpdateConfiguration` and `Resources/Info.plist`;
 - `.github/workflows/` and `scripts/release.sh`, `scripts/sign-app.sh`.
 
 ## Known gaps
 
-- **Git filters, between two reads.** `HardenedGit` empties every filter a repository's config names, but it learns the names from a listing made just before the command. An agent process that rewrites `.git/config` and its attributes at that moment can name a filter the host has not seen, and the host's git then runs its program as the host's user. For a sandboxed Codex session that is a way out of the sandbox. It needs code already running in the session and a host git call in the same instant (a panel refresh, a review, housekeeping). Git offers no setting that disables all filters. Closing it needs a layer outside git, such as running the host's read-only git under a Seatbelt profile that denies starting processes.
-- **Tools that start git themselves.** `gh` gets the hardening through its environment, but picks its own git arguments. See [git-and-review.md](git-and-review.md#hardening).
+- **`gh`'s own gits.** Every git the host starts on this Mac runs in a sandbox that lets it start only git's own programs. `gh` is not in that sandbox: it reaches the network and its own sign-in. It gets the overrides and the emptied filters through its environment, but a filter that an agent process writes into `.git/config` after the host listed it would run in a git that `gh` starts, as the host's user. This needs code already running in the session at the moment the host runs `gh` (a panel refresh with a signed-in `gh`, or a confirmed draft pull request).
+- **A remote push** runs the user's own ssh and credential helpers unsandboxed. Nothing of the repository's config reaches it.
+- **Sub-second edits.** An edit made in the same second as git's last index refresh, with its mtime put back, is invisible to git. A worktree holding only such an edit could be removed as clean.
+
+See [git-and-review.md](git-and-review.md#what-is-not-closed).
 
 ## Reporting
 

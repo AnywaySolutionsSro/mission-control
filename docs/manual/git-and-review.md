@@ -31,7 +31,7 @@ Pull requests and checks come from GitHub's `gh` tool on the Studio. Without it 
 Octopod never runs these without showing you the exact command first.
 
 1. Press **Push…** or **Create draft PR…**.
-2. The confirmation sheet shows what it does, the folder it runs in on the Studio (**Runs on the host in**), the exact command, and where it publishes to.
+2. The confirmation sheet shows what it does, the folder it is about on the Studio (**Runs on the host in**), the command, and where it publishes to. A push names the address itself, not `origin`: that address and no other gets the commit.
    - **Push branch**: "Sends this branch’s commits to origin and sets it as the upstream. Never forced."
    - **Create draft pull request**: opens a draft pull request titled from the branch's commits. Nothing is merged.
 3. Press **Run**, or **Cancel** (Escape).
@@ -42,15 +42,16 @@ Octopod never pushes to the repository's default branch (such as `main` or `mast
 
 ### What Octopod's own git leaves out
 
-An agent can edit a project's git settings. So that this can never start a program on the Studio, the git that Octopod runs itself (for the Git panel, review, worktrees, push and housekeeping) ignores some of the repository's settings. Git that you or an agent run in a terminal is not affected.
+An agent can edit a project's git settings. So that this can never start a program on the Studio, the git that Octopod runs itself (for the Git panel, review, worktrees, push and housekeeping) can start no program but git, and ignores some of the repository's settings. Git that you or an agent run in a terminal is not affected.
 
-- **Hooks don't run.** A push from the panel runs no `pre-push` hook, and a new worktree runs no `post-checkout` hook. Pushing to a repository on the same Mac runs none of that repository's hooks either.
+- **Hooks don't run.** A new worktree runs no `post-checkout` hook, and a push from the panel runs no `pre-push` hook. Pushing to a repository on the same Mac runs none of that repository's hooks either, and never updates a branch that is checked out there.
 - **Filters don't run, including Git LFS.** A separate worktree made by Octopod holds LFS pointer files, not the large files: run `git lfs pull` in it if the session needs them. In a project that uses LFS or another filter, the panel and the review may list a filtered file as changed when only its filtered form differs.
 - **Diff drivers and textconv don't apply.** The review shows the stored text of every file. A file your driver would convert (a spreadsheet, an encrypted file) shows as binary or as raw text.
-- **Submodules are not looked into.** The panel's count and the review leave out changes inside a submodule, and a submodule moved to another commit.
+- **Submodules are not looked into.** A submodule that sits at another commit shows as changed. Changes inside a submodule do not show.
 - **Commit signatures are not checked or shown,** and a push from the panel is not signed.
-- **A push signs in with your own git settings only.** A credential helper set in the repository's own config is ignored; one in your global git config (or the system's, such as the macOS keychain) is used.
+- **A push uses only your own git settings.** It goes to the one address the confirmation shows. The repository's own push settings are ignored: a credential helper, a rewritten or second push address, push options, tags that would follow. If origin has more than one push address, Octopod refuses: "origin has more than one push address: the app pushes to exactly one."
 - **A bare repository gets no Git panel.** Octopod reads only a folder with a checkout.
+- **Git must be recent.** A git older than the May 2024 security releases (2.39.4, 2.45.1 and the ones between) is not used: the panel then says "Git could not be run." Update the Xcode command line tools or Homebrew's git.
 
 ## Separate worktrees
 

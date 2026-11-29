@@ -20,67 +20,127 @@ A project that is not a git repository (`ProjectInfo.hasGit == false`) runs sess
 | `ChangeReview` | The review's listing and diffs |
 | `ArtifactLister` | Changed files for the artifact list |
 | `ProjectContextGatherer` | Branch, HEAD and recent commits for the supervisor |
+| `HardenedSupervisorGit` | The supervisor tools' reads of commits, trees and refs (see [supervisor.md](supervisor.md)) |
 
-`HardenedGitTests.onlyHardenedGitStartsGit` reads every file under `Sources/` and fails when another file names a git executable, builds git's argument vector or hands git to a process runner.
+`HardenedGitTests.onlyHardenedGitStartsGit` reads every file under `Sources/` and fails when another file names a git executable, builds git's argument vector, names `sandbox-exec` or hands git to a process runner.
 
-Each call is three processes, all argument arrays started through `/usr/bin/env`:
+It has three entry points:
+
+- `run`: everything that stays on this Mac. Sandboxed.
+- `push`: the one command that reaches another machine. It does not run in the repository.
+- `tool`: GitHub's `gh`, which starts git itself.
+
+### The git itself
+
+- `GitTools.located` finds `git` and `gh` once. Every caller uses that same git. `gh` is optional.
+- `GitInstalls` (`Sources/MCHost/Git/GitInstall.swift`) looks at the git once: its version (`git --version`), the binary it stands for (`xcrun -f git` for `/usr/bin/git`) and its `git-core` folder (`git --exec-path`).
+- A git older than the May 2024 security releases is refused (`GitInstall.Version.isSafe`, `GitToolError.gitTooOld`): it would ignore `GIT_NO_LAZY_FETCH`. The floors are 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 and 2.45.1.
+- `GitCommands` (`Sources/MCHost/Git/GitCommands.swift`) holds the argument vectors of the panel and the worktrees.
+- Reads time out after 15 s (`GitService.readTimeout`). Writes time out after 120 s. Output is capped at 1 MiB; the listing of a whole index for the worktree check has its own cap of 256 MiB.
+
+### A local git: `run`
+
+Each call is three processes. All are argument arrays, and all run in the sandbox:
 
 1. `git rev-parse --absolute-git-dir` finds the repository from the directory.
 2. `git config --list --show-scope --null --includes` lists what every config file names.
 3. The command itself:
 
 ```
-/usr/bin/env -C <dir> -u <git variables>… <fixed environment> <settings> <git> <overrides> --git-dir=<found> --work-tree=<found> <subcommand> <added options> <args>
+/usr/bin/sandbox-exec -p <profile> /usr/bin/env -C <dir> -u <git variables>… <fixed environment> <settings> <git> <overrides> --git-dir=<found> --work-tree=<found> <subcommand> <added options> <args>
 ```
 
-- `GitTools.locate()` finds `git` and `gh` once at start. `gh` is optional. `ChangeReview`, `ArtifactLister` and `ProjectContextGatherer` use `GitTools.systemGit` (`/usr/bin/git`).
-- `GitCommands` (`Sources/MCHost/Git/GitCommands.swift`) holds the argument vectors of the panel and the worktrees.
-- Reads time out after 15 s (`GitService.readTimeout`). Writes time out after 120 s. Output is capped at 1 MiB.
-- A step that fails stops the call: git's own failure comes back and the command does not run. A directory that is not in a checkout (a bare repository too) reads as "not a git checkout".
+A step that fails stops the call: git's own failure comes back and the command does not run. A directory that is not in a checkout (a bare repository too) reads as "not a git checkout".
 
 ### Hardening
 
-A repository's config and attributes can name programs that git starts on ordinary commands, and can point git outside the repository. An agent can write `.git/config`, `.gitattributes` and `.git/info/attributes` in its workspace. A sandboxed agent that plants one would escape its sandbox the next time the host ran git there. `GitHardening` (`Sources/MCHost/Git/GitHardening.swift`) and `HardenedGit` close each way in:
+A repository's config and attributes can name programs that git starts on ordinary commands, and can point git outside the repository. An agent can write `.git/config`, `.gitattributes` and `.git/info/attributes` in its workspace. A sandboxed agent that plants one would escape its sandbox the next time the host ran git there.
+
+**The boundary is the sandbox.** `GitInstall.profile` is a Seatbelt profile that allows everything except starting a program, and then allows exactly `/usr/bin/env`, the git executable, the binary it stands for and the files under `git-core`:
+
+```
+(version 1)(allow default)(deny process-exec*)(allow process-exec* (literal "/usr/bin/env") (literal "<git>") (literal "<real git>") (subpath "<git-core>"))
+```
+
+A hook, filter, pager, external diff, textconv, fsmonitor, credential helper or any other program is refused by the kernel ("Operation not permitted"), whatever the config says and whenever it was written. Git's own children (`git worktree add` starts several) still run.
+
+**The overrides are a courtesy**, so that git does not fail on what the sandbox would refuse, and so that its output is what the parsers expect. `GitHardening` (`Sources/MCHost/Git/GitHardening.swift`) holds them:
+
+| Setting or option | What the host does |
+|---|---|
+| Hooks (`core.hooksPath`, `.git/hooks`) | `-c core.hooksPath=/dev/null` |
+| `core.fsmonitor`, `core.pager`, `pager.<cmd>`, `core.editor`, `sequence.editor`, `core.askPass`, `core.gitProxy` | Each overridden with `-c`, and `--no-pager` |
+| `core.sshCommand` | `-c core.sshCommand=false`; the system's `ssh` for a push |
+| Signature programs (`gpg.program`, `gpg.ssh.program`, `gpg.x509.program`, `gpg.ssh.defaultKeyCommand`, `log.showSignature`) | Set to `/usr/bin/false` or empty; nothing is signed or verified |
+| `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` | `-c diff.external=`, and `--no-ext-diff --no-textconv` on every `diff`, `diff-tree`, `log` and `show` |
+| `filter.<name>.clean`, `.smudge`, `.process` | Every filter name the config listing shows (any file, any scope, includes followed) is set empty with `required=false`. A filter written after the listing is not emptied: git then reports that it could not run it |
+| Aliases | Only the subcommands in `GitHardening.subcommands` run; anything else is refused before git starts |
+| Submodules | `--submodule=short --ignore-submodules=dirty` on every `diff`, `diff-tree`, `log` and `show`, `--ignore-submodules=dirty` on `status`, and `-c diff.submodule=short -c diff.ignoreSubmodules=dirty -c submodule.recurse=false -c status.submoduleSummary=false`. No git starts inside a submodule. A submodule at another commit still shows; what changed inside it does not |
+| `ext::` remotes | `-c protocol.ext.allow=never`; `PushDestination` refuses them too |
+
+These are not about programs. They keep git reading the right thing:
 
 | Way in | What closes it |
 |---|---|
-| Hooks (`core.hooksPath`, `.git/hooks`) | `-c core.hooksPath=/dev/null` |
-| `core.fsmonitor`, `core.pager`, `pager.<cmd>`, `core.editor`, `sequence.editor`, `core.askPass`, `core.gitProxy`, `core.alternateRefsCommand` | Each overridden with `-c` (to `false`, `cat`, `/usr/bin/false` or empty), and `--no-pager` |
-| `core.sshCommand` | `-c core.sshCommand=false`; the system's `ssh` for a push |
-| Signature programs (`gpg.program`, `gpg.ssh.program`, `gpg.x509.program`, `gpg.ssh.defaultKeyCommand`, `log.showSignature`) | Set to `/usr/bin/false` or empty; nothing is signed or verified |
-| `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv` | `-c diff.external=`, and `--no-ext-diff --no-textconv` on every `diff`, `log` and `show` |
-| `filter.<name>.clean`, `.smudge`, `.process` | Every filter name the config listing shows (any file, any scope, includes followed) is set empty with `required=false` |
-| `credential.helper`, `credential.<url>.helper` | The list is emptied. A push gets back the helpers of the user's own and the system's config, never the repository's |
-| Aliases | Only the subcommands in `GitHardening.subcommands` run; anything else is refused before git starts |
 | `core.worktree` | `--git-dir` and `--work-tree` are pinned. The work tree is the folder the host finds itself (`HardenedGit.checkout`): the parent of a `.git` directory, or the nearest folder with a `.git` file for a linked worktree or submodule |
 | `git diff` between two files outside a repository (`--no-index`, also implied by two outside paths) | `--no-index` is refused. A `diff` takes only full object ids before `--`, paths after `--` are relative with no `..`, and a `--` is always there |
-| A revision that expands to nothing (`<root>^@`), which turns a diff of two commits into one of the work tree | The same rule: a `diff` takes only full object ids, so names are resolved first with `rev-parse --verify … ^{commit}` |
+| A revision that expands to nothing (`<root>^@`), which turns a diff of two commits into one of the work tree | The same rule: names are resolved first with `rev-parse --verify … ^{commit}` |
 | `rev-parse <name>` telling whether a file exists | A `rev-parse` of a name without `--verify` is refused |
-| `--output=<file>`, `--ext-diff`, `--textconv`, `--exec`, `--upload-pack`, `--receive-pack` and their abbreviations | Refused (`GitHardening.refusedOptions`). A push carries the one `--receive-pack` the host chose |
-| Submodules: `diff.submodule=diff` or `log`, and the `git status` git runs inside each submodule, both under the submodule's own config | `--submodule=short --ignore-submodules=all` on every `diff`, `log` and `show`, `--ignore-submodules=all` on `status`, and `-c diff.submodule=short -c submodule.recurse=false -c status.submoduleSummary=false` |
-| `status.showUntrackedFiles=no`, which makes a worktree with new files look clean to `git status` and to `git worktree remove` | `-c status.showUntrackedFiles=all` |
+| `--output=<file>`, `--ext-diff`, `--textconv`, `--exec`, `--upload-pack`, `--receive-pack` and their abbreviations | Refused (`GitHardening.refusedOptions`) |
+| Replace refs, which show another object under the id that was asked for | `GIT_NO_REPLACE_OBJECTS=1` |
+| A partial clone fetching a missing object through `remote.<name>.uploadpack` | `GIT_NO_LAZY_FETCH=1`, the version floor, and the sandbox |
+| `status.showUntrackedFiles=no`, `core.untrackedCache` | `-c status.showUntrackedFiles=all -c core.untrackedCache=false` |
 | `core.trustctime=false` or `core.checkStat=minimal`, with which an edit of the same size whose mtime was put back shows in no status and is deleted by `git worktree remove` | `-c core.trustctime=true -c core.checkStat=default` |
 | Files marked assume-unchanged or skip-worktree, whose edits no status shows and `git worktree remove` deletes | Before any worktree is removed, `GitRunner.hidesNothing` lists the index (`git ls-files -v -z`) and refuses when an entry carries a lower-case tag or `S` |
-| `remote.<name>.receivepack`, and the hooks of a push destination on this Mac | `--receive-pack` is always given. For a local destination it is a git with `core.hooksPath=/dev/null` |
-| `ext::` remotes | `-c protocol.ext.allow=never`; `PushDestination` refuses them too |
-| Git variables in the host's own environment (`GIT_DIR`, `GIT_EXTERNAL_DIFF`, …) | Removed with `env -u` (`GitHardening.unset`) |
+| Settings that reshape a diff (`diff.mnemonicPrefix`, `diff.srcPrefix`, `diff.dstPrefix`, `diff.noprefix`, `diff.context`, `diff.interHunkContext`, `diff.renames`, `diff.algorithm`, `color.diff`, `column.ui`, `core.attributesFile`) | Each overridden with `-c` |
+| `mailmap.file`, `mailmap.blob` | `-c mailmap.file=/dev/null -c mailmap.blob=` |
+| Git variables in the host's own environment | `env -u` removes every name in `GitHardening.unset` and every other `GIT_` variable the host inherited, except `GIT_ASKPASS` |
 
-The settings that depend on the repository (filters and credential helpers) go through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, where any filter name is safe to pass. Command-line and environment settings win over every config file, and a repository's `include.path` or `includeIf` only adds more files below them.
+The settings that depend on the repository (the emptied filters) go through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, where any filter name is safe to pass. Command-line and environment settings win over every config file, and a repository's `include.path` or `includeIf` only adds more files below them.
 
-The environment also sets `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1` and `LC_ALL=C`. Pathspecs are literal (`--literal-pathspecs`), except for `check-ignore`, which takes plain names.
+The environment also sets `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0` and `LC_ALL=C`. Pathspecs are literal (`--literal-pathspecs`), except for `check-ignore`, which takes plain names.
 
 A config the host cannot answer in full runs nothing: a listing it cannot parse, a filter whose name is not UTF-8, or more than 512 filters (`HardenedGit.maxFilters`) throws `GitToolError.unsafeConfiguration`.
 
-`gh` starts git itself. `GitRunner.gh` runs it through `HardenedGit.tool`, which puts the same overrides, pins (`GIT_DIR`, `GIT_WORK_TREE`) and emptied filters in gh's environment. gh chooses its gits' arguments, so `--no-ext-diff` and `--no-textconv` are not added for it; `diff.external` is still overridden.
+A read of history alone (`run(…, history:)`, used by `HardenedSupervisorGit`) also sets `GIT_CEILING_DIRECTORIES` to the repository's parent and `--attr-source` to the empty tree.
 
-#### What is not closed
+### A push: `push`
 
-- **A filter written between the listing and the command.** The host reads the filter names just before the command. A program that rewrites `.git/config` and the attributes in a loop can name a new filter in that gap, and git will run it. Git has no setting that turns every filter off. See [security.md](security.md#known-gaps).
-- **A push destination swapped after the check.** The destination is read again right before the push, but git resolves `origin` once more itself.
+A push needs ssh or a credential helper, which are programs, so it cannot run in the sandbox above. Instead the repository's config never takes part in it:
 
-Both need a process that is already running as an agent in that repository at that moment.
+1. `git rev-parse --path-format=absolute --git-path objects` (sandboxed, in the repository) names its object folder.
+2. `git init --bare --template= <host folder>/git-push/push-<uuid>.git` (sandboxed) makes an empty git directory of the host's own. It is removed after the push.
+3. The push runs from that directory:
 
-`GitVectorTests` plants each way in with a program that writes a marker file, runs every git operation the host performs against the real git, and checks that the marker was never written and the answers are still right.
+```
+/usr/bin/env -C <host dir> … GIT_ALTERNATE_OBJECT_DIRECTORIES=<objects> GIT_ALLOW_PROTOCOL=<file | https:ssh> <git> <overrides> --git-dir=<host dir> push --receive-pack=<the host's> <previewed address> <commit>:refs/heads/<branch>
+```
+
+- The destination is the literal address the preview showed. No `pushurl`, `insteadOf`, `remote.<name>.receivepack`, `http.*`, push option, followed tag or `push.negotiate` of the repository applies. The user's own and the system's config still do, with their credential helpers.
+- `GIT_ALLOW_PROTOCOL` allows only the transport of that address.
+- A remote with more than one push address is refused at the preview and again at the confirmation ("origin has more than one push address"): `GitCommands.pushURL` reads `remote get-url --push --all origin`.
+- After a successful push the host notes it in the repository (`git update-ref refs/remotes/origin/<branch> <commit>`) and sets the upstream, both through `run`.
+- **A destination on this Mac** is a repository the agent may have written, and its receiving side is a git this host runs. That push is sandboxed too. The sandbox also allows the shell git starts the receiving side through, and `/usr/bin/true`. The receiving side is `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.alternateRefsCommand=true -c receive.denyCurrentBranch=refuse -c receive.denyDeleteCurrent=refuse -c receive.autogc=false -c gc.auto=0 -c maintenance.auto=false receive-pack`: none of its hooks runs, and a checked-out branch is never updated.
+
+### `gh`: `tool`
+
+`gh` starts git itself. `GitRunner.gh` runs it through `HardenedGit.tool`, which puts the hardening in gh's environment:
+
+- the overrides, the pins (`GIT_DIR`, `GIT_WORK_TREE`) and the emptied filters;
+- `PATH` beginning with the located git's folder, so gh's git is the same git;
+- no credential helper of the repository: the list is emptied, then the helpers of every scope but `local`, `worktree` and `command` come back. Apple's bundled keychain helper has the scope `unknown` and stays.
+
+`gh pr create` is always given `--head <branch>`, so gh never pushes.
+
+### What is not closed
+
+- **`gh`'s own gits are not sandboxed.** gh reaches the network and its own sign-in, and picks its gits' arguments. A filter written into the config after the host's listing would run in a git that gh starts, and nothing adds `--no-ext-diff` or `--no-textconv` for it (`diff.external` is still overridden). This needs an agent process running in that repository at the moment the host runs `gh`.
+- **A remote push is not sandboxed.** It runs the user's own ssh and credential helpers, from a directory that holds nothing of the repository's.
+- **A change made in the same second as git's last look.** Git compares a file's change time in whole seconds. An edit made in the same second as the last index refresh, with its mtime put back, is invisible to git whatever the config says.
+- **A work tree named through a `.git` file.** An agent can point its workspace's `.git` at another repository. The host then reads that repository, sandboxed. `HardenedSupervisorGit` refuses such a project; the Git panel and review do not.
+- **If the sandbox cannot be applied** (the host itself started inside a sandbox that forbids it), every local git fails with `sandbox-exec`'s own error, which the panel shows. The host does not fall back to an unsandboxed git.
+
+`GitVectorTests` and `GitBoundaryTests` plant each way in with a program that writes a marker file, show it live with plain git, run the host's git against the real git, and check that the marker was never written and the answers are still right.
 
 ### Untrusted output
 
@@ -122,8 +182,8 @@ What the commands are:
 
 | Action | Command |
 |---|---|
-| `push` | `git push --receive-pack=<the host's> origin <commit>:refs/heads/<branch>`, then `git branch --set-upstream-to=origin/<branch> <branch>`. The preview shows it without `--receive-pack` |
-| `createDraftPR` | `gh pr create --fill --draft --repo <owner/name>` |
+| `push` | `git push <previewed address> <commit>:refs/heads/<branch>`, run from a git directory of the host's own (see [A push](#a-push-push)), then `git update-ref refs/remotes/origin/<branch> <commit>` and `git branch --set-upstream-to=origin/<branch> <branch>` |
+| `createDraftPR` | `gh pr create --fill --draft --repo <owner/name> --head <branch>` |
 | `removeWorktree` | `git worktree remove <path>`, then `git branch -d <branch>` |
 
 Nothing here forces, merges, deletes unmerged work or publishes a default branch.
