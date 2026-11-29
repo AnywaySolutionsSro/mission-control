@@ -11,10 +11,12 @@ import MCProtocol
 ///   never used again, a message's id is one of this session's, and the answer to a request
 ///   of the CLI's closes that request.
 ///
-/// A restore writes nothing while it folds. The one thing it may write afterwards is the
-/// "no" to a request that nobody was shown and that the journal holds no answer to: the CLI
-/// still waits on it. It never writes an allow, and an `out` record never opens anything.
-/// A request that is open at the end is shown as it was, and waits for `answer`.
+/// A restore writes nothing while it folds. Afterwards `start()` may write one kind of line:
+/// the "no" to a request that this host cannot show (a subtype Octopod does not handle, a
+/// second request under an open id, one past the bound) and that the journal holds no answer
+/// to. The CLI still waits on it, and no host will ever have a card for it. It is not an
+/// answer on the user's behalf: it never is an allow, and an `out` record never opens
+/// anything. A request that is open at the end is shown as it was, and waits for `answer`.
 ///
 /// Every record is untrusted, the `out` ones too: the journal is a file. All of a replay's
 /// events are queued at once, without waiting for the consumer: nothing reads them before
@@ -42,18 +44,22 @@ extension ClaudeSession {
         }
     }
 
-    /// Restores a session that was never started from `replay` alone: for a journal read
-    /// from disk, whose process nobody is attached to. `start()` does the same with its
-    /// transport's replay and then reads the live stream. Throws `refused("already started")`
-    /// for a session that was started or restored before, and changes nothing then. On any
-    /// other failure the session is stopped before this throws.
+    /// Folds `replay` into a session that was never started, and ends it: for a journal read
+    /// from disk, whose process nobody is attached to. The events say what the session was
+    /// when the journal stopped; `exited` is the last of them. It is the journal's exit, or
+    /// without one a crash nobody saw (`lostExit`), which withdraws what was open. The
+    /// transport is never touched: nothing is started, written or stopped.
+    ///
+    /// Throws `refused("already started")` for a session that was started or restored
+    /// before, and changes nothing then. Throws what `fold` throws after ending the session.
     func restore(from replay: TransportReplay) async throws(AgentFailure) {
         guard phase == .idle else { throw .refused("already started") }
         phase = .starting
+        defer { ended(Self.lostExit) }
         do {
             try fold(replay)
         } catch {
-            await refuseStart(error)
+            note("restore failed: \(Self.code(of: error))")
             throw error
         }
     }
@@ -77,13 +83,14 @@ extension ClaudeSession {
     /// - Records are folded in sequence order, each number once: a repeat is skipped.
     /// - A gap is what a checkpoint or the ring of streamed pieces dropped. Nothing is
     ///   shown for it (see `skipped`).
-    /// - A dropped line is shown where it was, as a live one is (`oversizedLine`). Any
-    ///   dropped line, and an exit that lost lines, also raise `history-incomplete`, once.
+    /// - A dropped line is shown where it was, as a live one is (`oversizedLine`). The first
+    ///   dropped line, or else an exit that lost lines, also raises `history-incomplete`.
     /// - An exit in the replay ends the session: `exited` is its last event.
+    /// - Refusals the journal holds no answer to are kept in `owed`, for `settle`.
     ///
     /// Throws what stopped the session while folding (an API key, bypass, another
-    /// conversation, too many unanswered requests), why the journaled `initialize` reply is
-    /// not accepted, or `handshakeFailed("journal has no handshake")`.
+    /// conversation), why the journaled `initialize` reply is not accepted, or
+    /// `handshakeFailed("journal has no handshake")`. It stops nothing itself.
     func fold(_ replay: TransportReplay) throws(AgentFailure) {
         restoring = true
         defer { restoring = false }
@@ -96,25 +103,20 @@ extension ClaudeSession {
                 folded = record.seq
                 fold(record)
             case .record: count("replay-repeated")
-            case .gap(let range): skipped(range)
-            case .drop(let drop):
-                count("oversized")
-                emit([.notice(.oversizedLine(max(0, drop.bytes)))])
+            case .gap: skipped()
+            case .drop(let drop): dropped(bytes: drop.bytes)
             }
         }
         // A request an earlier host sent may be among what is gone. Each took a number of
         // the journal, so no id it could have had is above the highest one.
         correlator.reserve(through: UInt64(max(highest, 0)))
         let lost = replay.exit?.lost ?? 0
-        if !replay.drops.isEmpty || lost > 0 { emit([.notice(.warning(Self.incompleteHistoryWarning))]) }
         note("restored: records=\(replay.records.count) gaps=\(replay.gaps.count) drops=\(replay.drops.count) lost=\(lost)")
         let shaken = phase == .running
         if let exit = replay.exit { ended(exit) }
         if let failure { throw failure }
         if let handshakeRefusal { throw handshakeRefusal }
         guard shaken else { throw .handshakeFailed(Self.noHandshake) }
-        // What the journal holds no answer to is refused now. After an exit nobody waits.
-        if phase == .running { refuse() }
     }
 
     /// Records, gaps and drops by where they begin. The transport hands each list over in
@@ -142,18 +144,34 @@ extension ClaudeSession {
             correlator.reserve(id)
             // Only the answer to the first `initialize` is the handshake's.
             if handshakeId == nil, request == .other(subtype: ClaudeOutbound.initialize.name) { handshakeId = id }
+            if request == .other(subtype: ClaudeOutbound.cancelAsyncMessage(UUID()).name) { cancelRequested(id, line) }
         case .user(let message)?:
             guard let id = message.uuid.flatMap(UUID.init(uuidString:)) else { return count("replay-unread") }
             sent.insert(id)
             awaitingTurn = !mapper.turnIsRunning
         case .controlResponse(let id, _)?:
-            // Whatever the answer said, the request is no longer open, and owes no refusal.
+            // Whatever the answer said, the request has one: it is no longer open, and owes
+            // no refusal.
             open[id] = nil
             mapper.resolved(AgentRequestID(raw: id))
-            refusals.removeAll { $0.id == id }
+            owed[id] = nil
+            closed.insert(id)
         default:
             count("replay-unread")
         }
+    }
+
+    /// An earlier host asked the CLI to give a queued message back. When the answer says it
+    /// did, the message is `dropped`, as `cancelInput` reports it; the answer may be further
+    /// on in the journal, or come live after the restore. Only a message of this session's
+    /// counts, and at most as many requests as can be open at once are remembered.
+    private func cancelRequested(_ id: String, _ line: Data) {
+        guard cancelling.count < ControlCorrelator.maxPending,
+              let message = (try? JSONDecoder().decode(JSONValue.self, from: line))?["request"]?["message_uuid"]?.stringValue
+                  .flatMap(UUID.init(uuidString:)),
+              sent.contains(message)
+        else { return count("replay-unread") }
+        cancelling[id] = message
     }
 
     /// Lines are missing here. What a checkpoint cut was a session at rest, and what the
@@ -162,10 +180,12 @@ extension ClaudeSession {
     ///   launched conversation (the host that read the first one did that);
     /// - a streamed piece that names no message belongs to none until the next
     ///   `message_start`;
-    /// - a notice row made from here on is numbered above the gap.
-    private func skipped(_ range: ClosedRange<Int64>) {
+    /// - the answer to a cancel an earlier host asked for may be among them, so none is
+    ///   waited for any more.
+    private func skipped() {
         count("replay-gap")
         sawInit = true
-        mapper.skipped(upTo: Int(clamping: range.upperBound))
+        cancelling = [:]
+        mapper.skipped()
     }
 }

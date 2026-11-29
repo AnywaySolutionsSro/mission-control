@@ -227,7 +227,11 @@ nothing. Running tool calls are not closed here: `LiveTimeline` closes them.
   below) is dropped.
 - Item ids have one shape per kind: the message's UUID for a message of Octopod's,
   `<message id>:t<n>` for the n-th text block of a message (streamed and final blocks are
-  counted alike), `plan`, `notice:claude:<n>`, and the tool id for a call. A tool id that is a
+  counted alike), `plan`, `notice:claude:<uuid or digest>`, and the tool id for a call. A
+  notice row's id comes from its line alone (`ClaudeEventMapper.noticeId`): the line's
+  `uuid`, or without one a 64-bit FNV-1a digest of the whole line, as 16 hex digits. So the
+  same line read again, live or from a journal, is the same row. Two lines without a `uuid`
+  that are alike in every member share one row. A tool id that is a
   UUID, contains `:` or is `plan` is not mapped.
 - The model and the CLI version must pass `LaunchRecord.isSafeOption`. The working directory
   (`lastCwd`) must be an absolute path of at most 1 024 characters with no hidden character
@@ -377,7 +381,10 @@ handles it on the actor.
   its input is answered in order. At most 256 may wait; one more ends the session as
   unresponsive. A process that reads nothing is stopped sooner, by the first write that
   times out.
-- An oversized line is `notice(.oversizedLine)`.
+- An oversized line is `notice(.oversizedLine)`. The first one in a session is followed by
+  `notice(.warning("history-incomplete"))`: a line of the process is gone for good. The
+  warning is raised once per session, and also by an exit whose `lost` is above 0 when no
+  line was dropped before. A restored session raises it at the same places.
 - Everything else goes to the mapper.
 - A line that is not JSON, and a type Octopod does not read, are counted by kind. At most 32
   kinds are counted by name; the rest count together. The counts are logged once, when the
@@ -394,7 +401,7 @@ gets a line's text, a tool's input or the CLI's error message.
 | Call | Wire | Notes |
 |---|---|---|
 | `send` | a `user` line whose `uuid` is the message's `clientId` | `injected` when a turn runs, or when an earlier message was sent and its turn has not begun; else `startedTurn`. Text of 1 byte to 1 MiB. `queueForNextTurn` is `unsupported`. Mentions are not attached: the text goes as typed |
-| `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true` |
+| `cancelInput` | `cancel_async_message` | only for a message this session sent; `dropped` is reported only when the reply says `cancelled: true`, and the message is then no longer counted as queued |
 | `interrupt` | `interrupt` | the CLI then withdraws open requests and ends the turn |
 | `apply(.model)` | `set_model` | the name must pass `LaunchRecord.isSafeOption` |
 | `apply(.effort)` | `apply_flag_settings {settings:{effortLevel}}` | same check |
@@ -450,8 +457,9 @@ have no answer yet. Ids are `octopod_<n>`.
 | One with no usable id | cannot be answered: emits `notice(.warning("unanswerable-request"))` and counts it |
 
 `answer(_:with:)` writes only for a request that is open in the session and in the mapper
-and has no answer being written. Anything else throws `refused("unknown request")` and
-writes nothing: an id the process never sent, an answered one, one the CLI withdrew. The
+and has no answer being written. An id that already has its answer throws
+`refused("already answered")`. Anything else throws `refused("unknown request")` and
+writes nothing: an id the process never sent, or one the CLI withdrew. The
 request is closed only after its line was written; a failed write leaves it open. A write
 that timed out ends the session, so nothing is answered after it.
 
@@ -493,10 +501,6 @@ of shaking hands (spec §6a.2, R22).
 - The live stream is read only after the last record is folded. The fold has no suspension,
   so no call and no live line comes between two records.
 
-`restore(from:)` does the fold alone, on a session that was never started: for a journal read
-from disk, whose process nobody is attached to. A session that was started or restored
-before throws `refused("already started")` and changes nothing.
-
 **The fold.** Records, gaps and drops are walked in sequence order. A record whose number is
 not above the last folded one is skipped, so a record handed over twice has no second effect.
 
@@ -504,8 +508,9 @@ not above the last folded one is skipped, so a record handed over twice has no s
 |---|---|
 | an `in` record | handles the line as a live one, with the record's `at` as its time |
 | an `out` control request (`octopod_<n>`) | never uses that id again (`ControlCorrelator.reserve`). The first `initialize` among them is the handshake's request |
+| an `out` `cancel_async_message` request | remembers the message it names, when it is one of this session's. When the answer says `cancelled: true`, the message is `inputState(.dropped)`, as `cancelInput` reports it. The answer may be further on in the journal or come live after the restore |
 | an `out` `user` line | its `uuid` is one of this session's messages, so its echo and its `command_lifecycle` are shown |
-| an `out` control response | the request with that id is closed: it is no longer open in the session or the mapper, and owes no refusal |
+| an `out` control response | the request with that id has its answer: it is no longer open in the session or the mapper, it owes no refusal, and its id is among `answeredRequests` |
 | any other `out` line | counted (`replay-unread`), nothing else |
 | a gap | nothing is shown (below) |
 | a drop (`JournalDrop`) | `notice(.oversizedLine)` at its place, as for a live line that was too long |
@@ -513,25 +518,43 @@ not above the last folded one is skipped, so a record handed over twice has no s
 
 The `initialize` reply in the journal goes through the same checks as a live one (version,
 subscription, mode), and every `system/init` through the same checks too. A journal that
-fails one stops the session, as live.
+fails one makes the fold throw. The fold itself stops nothing; `start()` then stops the
+transport, as after any failed start.
 
 `out` records are read with `ClaudeInbound.decode`, the decoder of the process's own lines:
 ids are bounded and checked the same way. They are untrusted like every record, because the
-journal is a file. An `out` record can only close a request or reserve an id. It never opens
-one and is never written anywhere, whatever it says.
+journal is a file. An `out` record can only close a request, reserve an id or name a message
+to cancel. It never opens a request and is never written anywhere, whatever it says.
 
-**Nothing is written while folding.** No `initialize`, no message, no answer. After the fold
-the session writes one kind of line, and only when it is running: the refusal of a request
-of the CLI's that was never shown (an unknown subtype, a second request under an open id,
-one past 256 open) and that the journal holds no answer to. The CLI still waits on it. It is
-a deny, a decline or an error, never an allow. More than 256 such requests end the session as
-unresponsive, as live.
+**Nothing is written while folding.** No `initialize`, no message, no answer.
+
+**Requests this host cannot show.** Some requests of the CLI's never become a card: a
+subtype Octopod does not handle, a second request under an id that is open, one past 256
+open. A live session refuses each at once, so the CLI does not wait on it. A fold keeps the
+refusal instead (`owed`), and drops it when the journal holds an answer to that id further
+on. After the fold, `start()` writes what is still owed, in the order the requests came
+(`settle`). This is not an answer on the user's behalf: no host will ever have a card for
+such a request, and the line is a deny, a decline or an error, never an allow.
+
+- A fold keeps at most 128 owed refusals (`maxOwedRefusals`). A request past that gets no
+  answer from this host. The session emits `notice(.warning("unanswerable-request"))` once
+  and goes on: many unanswered requests in a journal do not mean the process stopped reading
+  its input, so they never end the session.
+- A request asked twice under one id in the journal is owed one refusal.
 
 **Approvals.** A request that is open at the end of the fold is emitted once, as the
 `approval` event the first host got, and waits for `answer`. The restore answers none. The
 same rules apply to the answer as before the restart (open, shown in full, fits the
-request). A request the journal holds an answer to is closed: `answer` throws
-`refused("unknown request")` and writes nothing.
+request).
+
+- `openRequests` lists the requests that wait, oldest first.
+- `answeredRequests` lists the ids that have their answer, by this session or in the
+  journal: the most recent 1 024. An engine that restored a session resolves its stored
+  decisions with it.
+- `answer` for an id that has its answer throws `refused("already answered")` and writes
+  nothing. For an id that was never asked or was withdrawn it throws
+  `refused("unknown request")`. When the CLI uses an answered id for a new request, that
+  request is open and the id is no longer among the answered ones.
 
 **Gaps.** A gap is a range of numbers the journal no longer holds: a checkpoint cut them
 (the session was at rest then), or they were streamed pieces that the ring dropped (the
@@ -543,23 +566,37 @@ not say why a range is gone, so the session treats every gap the same way:
   checks still apply to every init.
 - A streamed piece that names no message is dropped until the next `message_start`
   (`ClaudeEventMapper.skipped`), so it cannot be added to an earlier message.
-- A notice row made after the gap is numbered above the gap's last number, so its id
-  (`notice:claude:<n>`) is not one an earlier row had.
+- The answer to a cancel may be in it, so no remembered cancel is waited for any more.
 - A request of Octopod's may be in it. The next request id is above the highest number the
   replay names, because every request took a number of the journal.
 
+Item ids do not depend on what came before a line, so a row made after a gap has the id it
+has in a session that read every line.
+
 **Incomplete history.** A drop is a line whose content is gone for good, and so are the
-lines an exit counts in `lost`. Either makes the session emit
-`notice(.warning("history-incomplete"))` once, after the last record and before the events of
-the exit. A replay without drops and with `lost` 0 never raises it.
+lines an exit counts in `lost`. The session emits `notice(.warning("history-incomplete"))`
+once: after the first drop, or else before the events of an exit that lost lines. A live
+session does the same at the same places, so the same lines give the same events either
+way. A replay without drops and with `lost` 0 never raises it.
 
 **What `start()` throws after a fold**, in this order: what stopped the session while
 folding (`apiKeyInUse`, `refused("bypass not launched")`,
-`handshakeFailed("conversation mismatch")`, `timedOut("write")`); why the journaled
-`initialize` reply is not accepted; `handshakeFailed("journal has no handshake")` when the
-replay holds no accepted reply. As after any failed start, the transport is stopped first. A
-replay that ends in an exit and has its handshake does not throw: the session is dead,
-`send` throws `notRunning`, and the events end with `exited`.
+`handshakeFailed("conversation mismatch")`); why the journaled `initialize` reply is not
+accepted; `handshakeFailed("journal has no handshake")` when the replay holds no accepted
+reply. As after any failed start, the transport is stopped first. A replay that ends in an
+exit and has its handshake does not throw: the session is dead, `send` throws `notRunning`,
+and the events end with `exited`.
+
+**A journal nobody is attached to.** `restore(from:)` folds a replay into a session that was
+never started, and ends it. It is for a journal read from disk.
+
+- The events say what the session was when the journal stopped. `exited` is the last one:
+  the journal's exit, or without one a crash nobody saw (status and signal nil, reason
+  `crashed`). Requests that were open are shown and then withdrawn.
+- The transport is never touched: nothing is started, written or stopped, and no owed
+  refusal is written.
+- A session that was started or restored before throws `refused("already started")` and
+  changes nothing. A fold that throws ends the session too.
 
 **Bounds.** All events of a replay are queued at once, without waiting for the consumer,
 because nothing reads `events` before `start()` returns. Their number is bounded by what the
@@ -571,8 +608,13 @@ each turn end keeps it far below that).
 - `ClaudeLaunch.ephemeralPrefixes` is `{"type":"stream_event"`: the lines the broker may
   drop first.
 - `ClaudeLaunch.isCheckpoint(_:openApprovals:)` is true for a `turnEnded` event, whatever
-  its outcome, when no request is open (`openApprovals == 0`). The host may then send the
-  broker a `checkpoint`.
+  its outcome, when no request is open (`openApprovals == 0`).
+- `ClaudeSession.mayCheckpoint` is the session's own word, at the moment it is asked. It is
+  false while a turn runs, a request is open, the CLI holds a message it has not started
+  on, a message was written whose turn has not begun, or a refusal is still being written.
+  Cut then, a restore would not know a message's id or a request's answer.
+
+The host sends the broker a `checkpoint` only when both say yes.
 
 ### Stop
 

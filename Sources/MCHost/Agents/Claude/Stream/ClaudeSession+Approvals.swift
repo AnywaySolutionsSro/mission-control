@@ -9,10 +9,36 @@ struct OpenRequest: Sendable {
     let suggestions: [JSONValue]
 }
 
-/// A "no" that waits to be written, and the id of the request it answers.
+/// A "no" that a fold found no answer to, and its place among them.
 struct OwedRefusal: Sendable {
-    let id: String
+    let order: Int
     let message: ClaudeOutbound
+}
+
+/// The most recent ids of a kind, in the order they came.
+struct RecentIds: Sendable {
+    let limit: Int
+    private(set) var all: [String] = []
+    private var known: Set<String> = []
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func contains(_ id: String) -> Bool {
+        known.contains(id)
+    }
+
+    mutating func insert(_ id: String) {
+        guard known.insert(id).inserted else { return }
+        all.append(id)
+        if all.count > limit { known.remove(all.removeFirst()) }
+    }
+
+    mutating func remove(_ id: String) {
+        guard known.remove(id) != nil else { return }
+        all.removeAll { $0 == id }
+    }
 }
 
 /// The CLI's requests and their answers (spec §5, §7.1).
@@ -23,6 +49,11 @@ struct OwedRefusal: Sendable {
 /// refused and the request stays open. No error path writes an allow.
 extension ClaudeSession {
     static let unknownRequest = "unknown request"
+    /// The request was open once and has its answer: from this session, or in its journal.
+    static let alreadyAnswered = "already answered"
+    /// Answered requests that are remembered, and refusals one fold may owe.
+    static let maxClosedRequests = 1_024
+    static let maxOwedRefusals = 128
     static let doesNotFit = "answer does not fit the request"
     static let denyOnly = "the request can only be denied"
     static let defaultDenial = "The user denied this request."
@@ -50,6 +81,8 @@ extension ClaudeSession {
         let events = mapper.map(.controlRequest(id: id, request), at: now)
         if case .approval(let shown)? = events.first {
             open[id] = OpenRequest(shown: shown, suggestions: Self.suggestions(of: request))
+            // The CLI uses the id again: this request has no answer yet.
+            closed.remove(id)
             return emit(events)
         }
         count("refused-request")
@@ -61,10 +94,34 @@ extension ClaudeSession {
         // not read its input must not stop the reading of its output. Such a process is
         // stopped by the first write that times out; the bound on the queue only keeps a
         // flood from growing it meanwhile.
-        guard refusals.count < Self.maxQueuedRefusals else { return unresponsive() }
-        refusals.append(OwedRefusal(id: id, message: Self.refusal(of: request, id: id)))
+        let refusal = Self.refusal(of: request, id: id)
         // While a journal is folded nothing is written: the refusal may be further on in it.
-        if !restoring { refuse() }
+        guard !restoring else { return owe(refusal, for: id) }
+        guard refusals.count < Self.maxQueuedRefusals else { return unresponsive() }
+        refusals.append(refusal)
+        refuse()
+    }
+
+    /// A refusal the journal holds no answer to so far. At most `maxOwedRefusals` are kept:
+    /// a request past that gets no answer from this host, and the user is told once. That a
+    /// journal holds many of them says nothing about whether the process reads its input,
+    /// so it never ends the session.
+    private func owe(_ refusal: ClaudeOutbound, for id: String) {
+        guard owed[id] != nil || owed.count < Self.maxOwedRefusals else {
+            if !owedOverflowed { emit([.notice(.warning(Self.unanswerableRequestWarning))]) }
+            owedOverflowed = true
+            return count("refusal-not-owed")
+        }
+        owedCount += 1
+        owed[id] = OwedRefusal(order: owedCount, message: refusal)
+    }
+
+    /// After a fold, on a session that runs and is read: what is still owed is written, in
+    /// the order the requests came.
+    func settle() {
+        refusals += owed.values.sorted { $0.order < $1.order }.map(\.message)
+        owed = [:]
+        refuse()
     }
 
     /// Writes the refusals that wait, unless a task already does.
@@ -76,7 +133,7 @@ extension ClaudeSession {
 
     private func writeRefusals() async {
         while !refusals.isEmpty {
-            try? await write(refusals.removeFirst().message)
+            try? await write(refusals.removeFirst())
         }
         isRefusing = false
     }
@@ -96,12 +153,25 @@ extension ClaudeSession {
 
     // MARK: Answers
 
-    /// Answers an open request, once. Throws `refused("unknown request")` for an id that is
-    /// not open (never sent, answered, withdrawn by the CLI) and writes nothing then.
+    /// The requests that wait for an answer, oldest first.
+    var openRequests: [AgentRequestID] {
+        mapper.openApprovals.map { AgentRequestID(raw: $0) }
+    }
+
+    /// The requests that have their answer, oldest first, the most recent
+    /// `maxClosedRequests`: answered by this session, or by an earlier host according to the
+    /// journal. An engine that restored a session resolves its own records with these.
+    var answeredRequests: [AgentRequestID] {
+        closed.all.map { AgentRequestID(raw: $0) }
+    }
+
+    /// Answers an open request, once, and writes nothing for any other id. An id that has
+    /// its answer already throws `refused("already answered")`; one that is not open for any
+    /// other reason (never sent, withdrawn by the CLI) throws `refused("unknown request")`.
     public func answer(_ id: AgentRequestID, with answer: ApprovalAnswer) async throws(AgentFailure) {
         try requireRunning()
         guard let request = open[id.raw], mapper.openApprovals.contains(id.raw), !answering.contains(id.raw) else {
-            throw .refused(Self.unknownRequest)
+            throw .refused(closed.contains(id.raw) ? Self.alreadyAnswered : Self.unknownRequest)
         }
         let reply = try Self.reply(to: request, id: id.raw, with: answer)
         answering.insert(id.raw)
@@ -111,6 +181,7 @@ extension ClaudeSession {
         try await write(reply.message)
         open[id.raw] = nil
         mapper.resolved(id)
+        closed.insert(id.raw)
         if let mode = reply.switchMode { await switchMode(to: mode) }
     }
 

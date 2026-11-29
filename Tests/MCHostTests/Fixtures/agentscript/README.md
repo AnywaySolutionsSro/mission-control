@@ -138,6 +138,7 @@ To read one: `python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir
 | `claude/journal-mid-turn.journal` | from `turn.agentscript` | Ends after two streamed pieces. Holds a `set_model` request (`octopod_2`) and its answer. |
 | `claude/journal-exited.journal` | from `turn.agentscript` | Ends mid-turn with an exit entry (killed by signal 9). |
 | `claude/journal-open-approval.journal` | from `permission-allow.agentscript` | Ends at the `can_use_tool` request `f1`, unanswered. |
+| `claude/journal-cancelled-message.journal` | from `turn.agentscript` | A second message is queued while the turn runs, then taken back with `cancel_async_message` (`octopod_2`, answered `cancelled: true`). The turn runs to its end. |
 | `claude/journal-answered-approval.journal` | from `permission-allow.agentscript` | The same, then the host's allow and the tool's result. |
 
 The fixtures marked "not recorded" are written by hand from the 0.172.0 schema shapes; their

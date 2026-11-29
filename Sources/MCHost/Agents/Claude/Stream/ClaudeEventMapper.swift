@@ -11,7 +11,7 @@ import MCProtocol
 ///   `LiveTimeline` sanitizes once joined (an escape sequence may span two deltas).
 /// - Item ids are built from ids C1 already checked, and each kind has its own shape: a
 ///   UUID for a message of ours, `<message>:t<n>` for assistant text, `plan`,
-///   `notice:claude:<n>`, and a tool id that is none of those.
+///   `notice:claude:<uuid or digest>`, and a tool id that is none of those.
 /// - Every list and table is bounded; past a bound the oldest entry or the newcomer goes.
 ///
 /// A turn runs from a `system/init` to the next `result`. A running tool is not closed here
@@ -42,8 +42,6 @@ struct ClaudeEventMapper: Sendable {
     static let hookWarning = "hook-failed"
     static let subscriptionKeySource = "none"
     static let interruptedSubtype = "error_during_execution"
-    /// The highest number `skipped` moves the notice counter to.
-    static let maxSkipped = 1 << 53
 
     /// Octopod's id for the session this mapper belongs to.
     let sessionId: String
@@ -68,7 +66,6 @@ struct ClaudeEventMapper: Sendable {
     private var background: [BackgroundTaskInfo] = []
     private var queued: [UUID] = []
     private var replayed = RecentMap<Bool>(limit: maxTrackedMessages)
-    private var notices = 0
     var openApprovals: [String] = []
     var calls = RecentMap<PendingCall>(limit: maxPendingCalls)
     var texts = RecentMap<TextBlocks>(limit: maxTrackedMessages)
@@ -90,13 +87,19 @@ struct ClaudeEventMapper: Sendable {
         model = announced.flatMap { LaunchRecord.isSafeOption($0) ? $0 : nil }
     }
 
-    /// Lines are missing before the next one: at most `count` of them (a gap in a journal,
-    /// on restore). A delta that names no message then belongs to none until the next
-    /// `message_start`, and the next notice row is numbered above `count`, so its id is not
-    /// one that a row made from a missing line had.
-    mutating func skipped(upTo count: Int) {
+    /// Lines are missing before the next one (a gap in a journal, on restore). A delta that
+    /// names no message then belongs to none until the next `message_start`.
+    mutating func skipped() {
         streamingMessage = nil
-        notices = max(notices, min(count, Self.maxSkipped))
+    }
+
+    /// True while the CLI holds a message of ours that it has not started on.
+    var hasQueuedInputs: Bool { !queued.isEmpty }
+
+    /// The CLI gave a queued message back (it was cancelled): it is no longer queued, so the
+    /// end of an interrupted turn does not report it dropped a second time.
+    mutating func dequeued(_ id: UUID) {
+        queued.removeAll { $0 == id }
     }
 
     /// The events one line means, in order. Nothing follows `processEnded`.
@@ -267,7 +270,7 @@ struct ClaudeEventMapper: Sendable {
     private mutating func system(_ subtype: String, _ body: JSONValue, at now: Date) -> [AgentEvent] {
         switch subtype {
         case "status": return body["status"] == .string("compacting") ? [.notice(.compacting)] : []
-        case "compact_boundary": return compacted(body["compact_metadata"], at: now)
+        case "compact_boundary": return compacted(body, at: now)
         case "background_tasks_changed":
             background = Self.taskList(body["tasks"])
             return [.background(background)]
@@ -277,16 +280,30 @@ struct ClaudeEventMapper: Sendable {
         }
     }
 
-    private mutating func compacted(_ metadata: JSONValue?, at now: Date) -> [AgentEvent] {
+    private func compacted(_ body: JSONValue, at now: Date) -> [AgentEvent] {
+        let metadata = body["compact_metadata"]
         var summary: String?
         if let before = ClaudeWireRead.integer(metadata?["pre_tokens"]), let after = ClaudeWireRead.integer(metadata?["post_tokens"]),
            before >= 0, after >= 0 {
             summary = "\(before) → \(after) tokens"
         }
-        notices += 1
         let text = summary.map { "\(Self.compactedText) (\($0))" } ?? Self.compactedText
-        let row = TimelineItem(id: "\(Self.noticeIdPrefix)\(notices)", at: now, kind: .notice(text: text))
+        let row = TimelineItem(id: Self.noticeId(of: body), at: now, kind: .notice(text: text))
         return [.notice(.compacted(summary)), .item(row)]
+    }
+
+    /// A notice row's id comes from its line alone, so a host that reads the same line again
+    /// (from a journal, with or without the lines before it) gives the row the same id. It is
+    /// the line's `uuid`, or without one a digest (FNV-1a) of the whole line. Two lines
+    /// without a `uuid` that are alike in every member therefore share one row.
+    static func noticeId(of body: JSONValue) -> String {
+        if let uuid = ClaudeWireRead.uuid(body["uuid"]) { return noticeIdPrefix + uuid.lowercased() }
+        var digest: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in ClaudeJSONWriter.text(body).utf8 {
+            digest = (digest ^ UInt64(byte)) &* 0x100_0000_01b3
+        }
+        let hex = String(digest, radix: 16)
+        return noticeIdPrefix + String(repeating: "0", count: 16 - hex.count) + hex
     }
 
     /// A task ended. One that ran in the background, or any while no turn runs, wakes the

@@ -48,6 +48,7 @@ extension ClaudeSession {
         guard sent.contains(clientId) else { throw .refused("unknown message") }
         let reply = try await control(.cancelAsyncMessage(clientId))
         guard reply["cancelled"] == .bool(true) else { throw .refused("not cancelled") }
+        mapper.dequeued(clientId)
         emit([.inputState(clientId: clientId, .dropped)])
     }
 

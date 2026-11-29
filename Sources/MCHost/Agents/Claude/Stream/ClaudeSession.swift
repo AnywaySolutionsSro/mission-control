@@ -84,12 +84,24 @@ public actor ClaudeSession: AgentSession {
     /// A write did not return in time: no later write is tried.
     var inputStuck = false
     /// Refusals waiting to be written, oldest first, and whether a task is writing them.
-    var refusals: [OwedRefusal] = []
+    var refusals: [ClaudeOutbound] = []
     var isRefusing = false
     /// The id of the `initialize` request: only its answer is the handshake's.
     var handshakeId: String?
     /// A journal is being folded: nothing is written, and its records are the past.
     var restoring = false
+    /// The refusals a fold found no answer to so far, by request id; how many it met; and
+    /// whether one could not be kept.
+    var owed: [String: OwedRefusal] = [:]
+    var owedCount = 0
+    var owedOverflowed = false
+    /// `cancel_async_message` requests of an earlier host that have no answer yet, by request
+    /// id, with the message each names.
+    var cancelling: [String: UUID] = [:]
+    /// The requests that were answered, by this session or in the journal it was restored from.
+    var closed = RecentIds(limit: ClaudeSession.maxClosedRequests)
+    /// `history-incomplete` was raised: it is raised once.
+    private var toldIncomplete = false
     /// A `system/init` was read, or may be among the lines a journal no longer holds.
     var sawInit = false
     /// Why the `initialize` reply was not accepted.
@@ -166,8 +178,11 @@ public actor ClaudeSession: AgentSession {
         do {
             if let replay = try await journaled() {
                 try fold(replay)
-                // A process the journal says has exited writes nothing more.
-                if phase == .running { pump = Task { await self.run(lines) } }
+                // A process the journal says has exited is asked and read no more.
+                if phase == .running {
+                    settle()
+                    pump = Task { await self.run(lines) }
+                }
             } else {
                 pump = Task { await self.run(lines) }
                 try await handshake()
@@ -272,9 +287,7 @@ public actor ClaudeSession: AgentSession {
             await queue.room()
             switch event {
             case .line(let data): received(data)
-            case .oversizedLine(let bytes):
-                count("oversized")
-                emit([.notice(.oversizedLine(max(0, bytes)))])
+            case .oversizedLine(let bytes): dropped(bytes: bytes)
             case .exited(let exit): ended(exit)
             }
         }
@@ -306,10 +319,29 @@ public actor ClaudeSession: AgentSession {
         }
     }
 
+    /// A line of the process that was too long to keep, live or in a journal. It is shown
+    /// where it was, and the first one also says that the history is incomplete.
+    func dropped(bytes: Int) {
+        count("oversized")
+        emit([.notice(.oversizedLine(max(0, bytes)))] + incomplete())
+    }
+
+    /// `history-incomplete`, the first time: lines of the process are gone for good.
+    private func incomplete() -> [AgentEvent] {
+        guard !toldIncomplete else { return [] }
+        toldIncomplete = true
+        return [.notice(.warning(Self.incompleteHistoryWarning))]
+    }
+
     /// The answer to one of Octopod's requests. A refusal carries the CLI's code only.
     private func answered(_ id: String, _ result: Result<JSONValue, ClaudeControlError>) {
         // Only the answer to `initialize` itself, and only while no shutdown is under way.
         if phase == .starting, id == handshakeId, stopping == nil, case .success(let raw) = result { shake(raw) }
+        // A cancel an earlier host asked for and did not live to hear the answer to.
+        if let message = cancelling.removeValue(forKey: id), case .success(let value) = result, value["cancelled"] == .bool(true) {
+            mapper.dequeued(message)
+            emit([.inputState(clientId: message, .dropped)])
+        }
         let reply: ControlCorrelator.Reply = switch result {
         case .success(let value): .success(value)
         case .failure(let error): .failure(.refused(error.code ?? "error"))
@@ -354,7 +386,8 @@ public actor ClaudeSession: AgentSession {
         failure = reason
         note("stopped: \(Self.code(of: reason))")
         correlator.failAll(reason)
-        Task { await self.halt(interruptFirst: false, grace: .zero) }
+        // A fold stops nothing itself: whoever folds ends the session when the fold throws.
+        if !restoring { Task { await self.halt(interruptFirst: false, grace: .zero) } }
     }
 
     func emit(_ events: [AgentEvent]) {
@@ -412,7 +445,7 @@ public actor ClaudeSession: AgentSession {
         open = [:]
         awaitingTurn = false
         correlator.failAll(failure ?? .notRunning)
-        emit(mapper.processEnded(reported, at: clock()))
+        emit((cleaned.lost > 0 ? incomplete() : []) + mapper.processEnded(reported, at: clock()))
         queue.finish()
         let seen = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         note("exited: \(cleaned.reason.rawValue)" + (seen.isEmpty ? "" : " lines: " + seen))

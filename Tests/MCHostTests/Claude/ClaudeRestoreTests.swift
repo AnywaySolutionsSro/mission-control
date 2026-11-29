@@ -50,14 +50,18 @@ struct ClaudeRestoreTests {
     @Test func anOpenApprovalIsStillAnswerable() async throws {
         let (session, transport) = R.make(replay: "claude/journal-open-approval")
         try await session.start()
+        #expect(await session.openRequests == [f1])
+        #expect(await session.answeredRequests.isEmpty)
         try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
         #expect(transport.written.count == 1)
+        #expect(await session.openRequests.isEmpty)
+        #expect(await session.answeredRequests == [f1])
         // It is the answer to that request, with the input the card showed.
         #expect(transport.written.first?["response"]?["request_id"] == "f1")
         #expect(transport.written.first?["response"]?["response"]
             == ["behavior": "allow", "updatedInput": ["command": "echo hi", "description": "Print hi"]])
-        // Once: the request is closed now.
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(f1, with: .deny(message: nil)) }
+        // Once: the request has its answer now.
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(f1, with: .deny(message: nil)) }
         #expect(transport.written.count == 1)
     }
 
@@ -91,11 +95,18 @@ struct ClaudeRestoreTests {
     @Test func anApprovalAnsweredBeforeTheRestartIsClosed() async throws {
         let (session, transport) = R.make(replay: "claude/journal-answered-approval")
         try await session.start()
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(f1, with: .deny(message: nil)) }
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        // The journal holds its answer: that is not the same as a request nobody ever sent.
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(f1, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(f1, with: .allow(scope: .once, switchMode: nil))
         }
+        await #expect(throws: AgentFailure.refused("unknown request")) {
+            try await session.answer(AgentRequestID(raw: "f2"), with: .deny(message: nil))
+        }
         #expect(transport.written.isEmpty)
+        // What an engine needs to settle its own records after a restart.
+        #expect(await session.openRequests.isEmpty)
+        #expect(await session.answeredRequests == [f1])
         // The process ending withdraws nothing: nothing is open.
         _ = await session.stop()
         #expect(!(await H.allEvents(session)).contains(.approvalCancelled(f1)))
@@ -187,15 +198,24 @@ struct ClaudeRestoreTests {
         #expect(transport.stopCalls == 1)
     }
 
-    @Test func aNoticeRowAfterAGapGetsAnIdNoEarlierRowHad() async throws {
-        let compacted = #"{"type":"system","subtype":"compact_boundary"}"#
-        let later = [R.record(41, .agentToHost, compacted), R.record(42, .agentToHost, compacted)]
-        let events = try await R.events(replay: TransportReplay(records: R.journal() + later, gaps: [3...40], exit: nil))
-        let ids = events.compactMap { if case .item(let item) = $0 { item.id } else { nil } }
-        // At most 40 rows were made before: these are numbered above them.
-        #expect(ids == ["notice:claude:41", "notice:claude:42"])
-        let unbroken = try await R.events(replay: TransportReplay(records: R.journal([(.agentToHost, compacted)]), gaps: [], exit: nil))
-        #expect(unbroken.compactMap { if case .item(let item) = $0 { item.id } else { nil } } == ["notice:claude:1"])
+    @Test func aNoticeRowHasTheSameIdLiveAndRestoredOverAGap() async throws {
+        // Two turns, each compacted. A host that never left read both; a host that came back
+        // after a checkpoint has only the second turn. The second row must be the same row.
+        let a = "00000000-0000-4000-8000-0000000000c1", b = "00000000-0000-4000-8000-0000000000c2"
+        let whole = R.journal([
+            (.hostToAgent, R.userLine()), (.agentToHost, R.initLine()), (.agentToHost, R.compacted(a)), (.agentToHost, R.result),
+            (.hostToAgent, R.userLine("again", id: R.second)), (.agentToHost, R.initLine()), (.agentToHost, R.compacted(b)),
+        ])
+        let live = try await R.events(live: TransportReplay(records: whole, gaps: [], exit: nil))
+        let kept = whole.filter { $0.seq <= 2 || $0.seq >= 7 }
+        let restored = try await R.events(replay: TransportReplay(records: kept, gaps: [3...6], exit: nil))
+        func rows(_ events: [AgentEvent]) -> [TimelineItem] {
+            events.compactMap { if case .item(let item) = $0 { item } else { nil } }
+        }
+        #expect(rows(live).map(\.id) == ["notice:claude:\(a)", "notice:claude:\(b)"])
+        #expect(rows(restored) == [rows(live)[1]])
+        // And with nothing cut, everything is the same.
+        #expect(try await R.events(replay: TransportReplay(records: whole, gaps: [], exit: nil)) == live)
     }
 
     // MARK: The end

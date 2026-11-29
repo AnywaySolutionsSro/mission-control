@@ -42,7 +42,7 @@ struct ClaudeSessionApprovalTests {
         let input: JSONValue = ["command": "echo hi", "description": "Print hi"]
         #expect(transport.written.last == response("f1", ["behavior": "allow", "updatedInput": input]))
         #expect(transport.written.count == 3)
-        await #expect(throws: AgentFailure.refused("unknown request")) { try await session.answer(f1, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.refused("already answered")) { try await session.answer(f1, with: .deny(message: nil)) }
         #expect(transport.written.count == 3)
         let events = await H.events(session, until: H.isTurnEnd)
         #expect(!events.contains(.approvalCancelled(f1)))
@@ -232,7 +232,7 @@ struct ClaudeSessionApprovalTests {
         #expect(request.readable)
         try await session.answer(request.id, with: .form(accepted: true, values: ["name": "Ada", "age": 36]))
         #expect(transport.written.last == response("e1", ["action": "accept", "content": ["name": "Ada", "age": 36]]))
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(request.id, with: .form(accepted: false, values: [:]))
         }
     }

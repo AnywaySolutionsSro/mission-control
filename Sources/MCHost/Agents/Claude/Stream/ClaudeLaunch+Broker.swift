@@ -16,3 +16,17 @@ extension ClaudeLaunch {
         return openApprovals == 0
     }
 }
+
+extension ClaudeSession {
+    /// True when the journal may be cut at this moment: a restore from what is kept would
+    /// then begin at a session at rest. The host asks this when an event passed
+    /// `ClaudeLaunch.isCheckpoint`, and sends the broker no `checkpoint` while it is false:
+    /// - a turn runs, or a request is open;
+    /// - the CLI holds a message it has not started on, or a message was written whose turn
+    ///   has not begun: a restore must still know that message's id to show it;
+    /// - a refusal is still being written: its request is in the journal, its answer not yet.
+    var mayCheckpoint: Bool {
+        phase == .running && !mapper.turnIsRunning && mapper.openApprovals.isEmpty && !mapper.hasQueuedInputs
+            && !awaitingTurn && !isRefusing
+    }
+}

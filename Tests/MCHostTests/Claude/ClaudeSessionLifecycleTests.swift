@@ -162,7 +162,8 @@ struct ClaudeSessionLifecycleTests {
         transport.output.yield(.exited(exit))
         transport.output.finish()
         let cleaned = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "bye", lost: 3)
-        #expect(await H.allEvents(session).last == .exited(cleaned))
+        // As after a restore: lines that are gone are said to be gone, before the end.
+        #expect(await H.allEvents(session).suffix(2) == [.notice(.warning("history-incomplete")), .exited(cleaned)])
         #expect(await session.stop() == cleaned)
         #expect(await session.stop().lost == 3)
     }
@@ -301,9 +302,12 @@ struct ClaudeSessionLifecycleTests {
         await H.eventually("the session stops reading") { session.queue.waitingWriters == 1 }
         #expect(session.queue.count == ClaudeSession.maxQueuedEvents)
         let events = await H.allEvents(session)
-        #expect(events.count == 6_003)
+        // The first dropped line also says, once, that the history is incomplete.
+        #expect(events.count == 6_004)
         #expect(events[2] == .notice(.oversizedLine(9)))
-        #expect(events[6_001] == .notice(.oversizedLine(9)))
+        #expect(events[3] == .notice(.warning("history-incomplete")))
+        #expect(events[6_002] == .notice(.oversizedLine(9)))
+        #expect(H.warnings(events) == ["history-incomplete"])
     }
 
     @Test func linesOctopodCannotReadAreCountedNotShown() async throws {

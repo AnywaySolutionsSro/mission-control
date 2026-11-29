@@ -53,6 +53,144 @@ struct ClaudeRestoreEdgeTests {
         }
     }
 
+    @Test func aLiveSessionSaysTheSameAsARestoredOne() async throws {
+        // A drop and an exit that lost lines, met live and met in a journal.
+        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "", lost: 2)
+        let records = R.journal([(.hostToAgent, R.userLine()), (.agentToHost, R.initLine())])
+        let drops = [JournalDrop(seq: 5, bytes: 9), JournalDrop(seq: 6, bytes: 8)]
+        let restored = try await R.events(replay: TransportReplay(records: records, gaps: [], drops: drops, exit: exit))
+        let transport = HandTransport()
+        let session = try await H.started(transport)
+        _ = try await session.send(H.input("go", id: R.message))
+        transport.send(R.initLine())
+        transport.output.yield(.oversizedLine(bytes: 9))
+        transport.output.yield(.oversizedLine(bytes: 8))
+        transport.output.yield(.exited(exit))
+        transport.output.finish()
+        let live = await H.allEvents(session)
+        #expect(live == restored)
+        // Once, at the first line that is gone, although more follow and the exit lost two.
+        #expect(live.suffix(5) == [
+            .notice(.oversizedLine(9)), .notice(.warning(incomplete)), .notice(.oversizedLine(8)),
+            .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(exit),
+        ])
+    }
+
+    // MARK: Cancelled messages
+
+    @Test func aMessageCancelledBeforeTheRestartIsDroppedOnce() async throws {
+        let events = try await R.events(replay: "claude/journal-cancelled-message")
+        let states = events.compactMap { event -> InputState? in if case .inputState(R.second, let state) = event { state } else { nil } }
+        #expect(states == [.queued, .dropped])
+        // It was given back, so the turn ending says nothing more about it, and it is not shown.
+        #expect(!events.contains { if case .item(let item) = $0 { item.kind == .userMessage(text: "And then say bye") } else { false } })
+    }
+
+    @Test func aCancelAnsweredAfterTheRestartStillDropsTheMessage() async throws {
+        // The first host asked and was gone before the CLI answered.
+        let asked = replay([
+            (.hostToAgent, R.userLine()), (.agentToHost, R.initLine()), (.hostToAgent, R.userLine("more", id: R.second)),
+            (.agentToHost, R.lifecycle("queued", id: R.second)), (.hostToAgent, R.cancel("octopod_2", id: R.second)),
+        ])
+        let (session, transport) = R.make(replay: asked)
+        try await session.start()
+        transport.send(R.answer("octopod_2", #"{"cancelled":true}"#))
+        transport.send(R.answer("octopod_2", #"{"cancelled":true}"#))
+        transport.send(R.result)
+        let events = await H.events(session, until: H.isTurnEnd)
+        #expect(events.count { $0 == .inputState(clientId: R.second, .dropped) } == 1)
+        _ = await session.stop()
+    }
+
+    @Test func aCancelThatWasRefusedOrNamesAnotherMessageDropsNothing() async throws {
+        let stranger = UUID(uuidString: "00000000-0000-4000-8000-0000000000a9")!
+        let records = replay([
+            (.hostToAgent, R.userLine()), (.agentToHost, R.initLine()),
+            (.hostToAgent, R.cancel("octopod_2")), (.agentToHost, R.answer("octopod_2", #"{"cancelled":false}"#)),
+            (.hostToAgent, R.cancel("octopod_3", id: stranger)), (.agentToHost, R.answer("octopod_3", #"{"cancelled":true}"#)),
+            (.hostToAgent, #"{"request":{"subtype":"cancel_async_message"},"request_id":"octopod_4","type":"control_request"}"#),
+            (.agentToHost, R.answer("octopod_4", #"{"cancelled":true}"#)),
+        ])
+        let events = try await R.events(replay: records)
+        #expect(!events.contains { if case .inputState(_, .dropped) = $0 { true } else { false } })
+    }
+
+    @Test func anAnswerLostInAGapIsNotWaitedFor() async throws {
+        // The answer to the cancel may be among the missing lines: a later answer under
+        // that id is not taken for it.
+        let records = R.journal([
+            (.hostToAgent, R.userLine()), (.agentToHost, R.initLine()), (.hostToAgent, R.cancel("octopod_2")),
+        ]) + [R.record(9, .agentToHost, R.answer("octopod_2", #"{"cancelled":true}"#))]
+        let events = try await R.events(replay: TransportReplay(records: records, gaps: [6...8], exit: nil))
+        #expect(!events.contains(.inputState(clientId: R.message, .dropped)))
+    }
+
+    @Test func onlySoManyCancelsAreRemembered() async throws {
+        let cancels = (0..<(ControlCorrelator.maxPending + 1)).map { (JournalRecord.Direction.hostToAgent, R.cancel("octopod_\($0 + 2)")) }
+        let last = "octopod_\(ControlCorrelator.maxPending + 2)"
+        let records = replay([(.hostToAgent, R.userLine()), (.agentToHost, R.initLine())] + cancels + [
+            (.agentToHost, R.answer(last, #"{"cancelled":true}"#)), (.agentToHost, R.answer("octopod_2", #"{"cancelled":true}"#)),
+        ])
+        let events = try await R.events(replay: records)
+        // The one past the bound was not kept; the first one was.
+        #expect(events.count { $0 == .inputState(clientId: R.message, .dropped) } == 1)
+    }
+
+    // MARK: When the journal may be cut
+
+    @Test func aSessionAtRestMayBeCut() async throws {
+        let (idle, _) = R.make(replay: "claude/journal-idle")
+        try await idle.start()
+        #expect(await idle.mayCheckpoint)
+        _ = await idle.stop()
+        // Stopped, or never started: no.
+        #expect(!(await idle.mayCheckpoint))
+        #expect(!(await R.make(replay: nil).0.mayCheckpoint))
+    }
+
+    @Test func aSessionThatARestoreWouldGetWrongMayNotBeCut() async throws {
+        let turn: [(JournalRecord.Direction, String)] = [(.hostToAgent, R.userLine()), (.agentToHost, R.initLine())]
+        let cases: [(String, [(JournalRecord.Direction, String)])] = [
+            ("a turn runs", turn),
+            ("a request is open", turn + [(.agentToHost, R.request("f1")), (.agentToHost, R.result)]),
+            // The turn ended with a second message still in the CLI's queue: cut here, a
+            // restore would not know that message's id and would not show it.
+            ("a message is queued", turn + [
+                (.hostToAgent, R.userLine("more", id: R.second)), (.agentToHost, R.lifecycle("queued", id: R.second)), (.agentToHost, R.result),
+            ]),
+            ("a message was written and its turn has not begun", [(.hostToAgent, R.userLine())]),
+        ]
+        for (what, records) in cases {
+            let (session, _) = R.make(replay: replay(records))
+            try await session.start()
+            #expect(!(await session.mayCheckpoint), "\(what)")
+            // The event alone would have allowed it.
+            #expect(ClaudeLaunch.isCheckpoint(.turnEnded(TurnEnd(outcome: .completed, startedByAgent: false)), openApprovals: 0))
+            _ = await session.stop()
+        }
+        // Once the queued message has started and its turn ended, the session is at rest.
+        let (session, transport) = R.make(replay: replay(cases[2].1))
+        try await session.start()
+        transport.send(R.lifecycle("started", id: R.second))
+        transport.send(R.initLine())
+        transport.send(R.result)
+        _ = await H.events(session, until: H.isTurnEnd)
+        _ = await H.events(session, until: H.isTurnEnd)
+        #expect(await session.mayCheckpoint)
+        _ = await session.stop()
+    }
+
+    @Test func aRefusalThatIsStillBeingWrittenHoldsTheCut() async throws {
+        let (session, transport) = R.make(replay: replay([]))
+        try await session.start()
+        #expect(await session.mayCheckpoint)
+        transport.live.block()
+        transport.send(R.request("x1", subtype: "hook_callback", more: ""))
+        await H.eventually("the refusal is being written") { transport.live.stuckWrites == 1 }
+        #expect(!(await session.mayCheckpoint))
+        _ = await session.stop()
+    }
+
     // MARK: Repeating
 
     @Test func restoringTheSameJournalAgainGivesTheSameSessionAndWritesNothing() async throws {
@@ -69,12 +207,10 @@ struct ClaudeRestoreEdgeTests {
 
     @Test func aSecondRestoreOfOneSessionIsRefusedAndAddsNothing() async throws {
         let replay = R.replay("claude/journal-open-approval")
-        let (session, transport) = R.make(replay: nil)
+        let (session, _) = R.make(replay: nil)
         try await session.restore(from: replay)
         await #expect(throws: AgentFailure.refused("already started")) { try await session.restore(from: replay) }
         await #expect(throws: AgentFailure.refused("already started")) { try await session.start() }
-        #expect(transport.written.isEmpty && transport.stopCalls == 0)
-        _ = await session.stop()
         #expect(H.approvals(await H.allEvents(session)).count == 1)
         // A session that was started is not restored over either.
         let (started, _) = R.make(replay: replay)
@@ -84,14 +220,49 @@ struct ClaudeRestoreEdgeTests {
         #expect(H.approvals(await H.allEvents(started)).count == 1)
     }
 
-    @Test func aRestoreByItselfThatFailsStopsTheSession() async {
+    @Test func aRestoreWithNobodyAttachedEndsTheSessionAndTouchesNoTransport() async throws {
+        // A journal read from disk: no exit in it, and nobody reads or writes the process.
+        // It holds an open request and one this host cannot show, which is owed a refusal.
+        var records = R.replay("claude/journal-open-approval").records
+        records.append(R.record(7, .agentToHost, R.request("x1", subtype: "hook_callback", more: "")))
+        let (session, transport) = R.make(replay: nil)
+        try await session.restore(from: TransportReplay(records: records, gaps: [], exit: nil))
+        let events = await H.allEvents(session)
+        let f1 = AgentRequestID(raw: "f1")
+        // The request is shown as it was and withdrawn: nobody can answer a process like that.
+        #expect(H.approvals(events).map(\.id) == [f1])
+        #expect(events.suffix(3) == [
+            .approvalCancelled(f1), .turnEnded(TurnEnd(outcome: .interrupted, startedByAgent: false)), .exited(ClaudeSession.lostExit),
+        ])
+        await #expect(throws: AgentFailure.notRunning) { try await session.answer(f1, with: .deny(message: nil)) }
+        await #expect(throws: AgentFailure.notRunning) { _ = try await session.send(H.input("go")) }
+        // Nothing was started, written or stopped: not even the refusal.
+        #expect(await session.stop() == ClaudeSession.lostExit)
+        #expect(transport.written.isEmpty && transport.replayCalls == 0)
+        // A journal that has its exit keeps it.
+        let exit = AgentExit(status: 0, signal: nil, reason: .endOfStream, stderrTail: "")
+        let (ended, _) = R.make(replay: nil)
+        try await ended.restore(from: TransportReplay(records: records, gaps: [], exit: exit))
+        #expect(await H.allEvents(ended).last == .exited(exit))
+    }
+
+    @Test func aRestoreByItselfThatFailsEndsTheSession() async {
         // Only how the process ended is known: the broker could not start it.
         let exit = AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "\u{1B}[31mno such file")
-        let (session, _) = R.make(replay: nil)
+        let (session, transport) = R.make(replay: nil)
         await #expect(throws: AgentFailure.handshakeFailed("journal has no handshake")) {
             try await session.restore(from: TransportReplay(records: [], gaps: [], exit: exit))
         }
         #expect(await H.allEvents(session) == [.exited(AgentExit(status: nil, signal: nil, reason: .crashed, stderrTail: "no such file"))])
+        // A journal that says the session must not run: it does not, and no task stops a
+        // transport that was never started.
+        let key = replay([(.agentToHost, R.initLine(key: "ANTHROPIC_API_KEY")), (.agentToHost, R.request("f1"))])
+        let (keyed, untouched) = R.make(replay: nil)
+        await #expect(throws: AgentFailure.apiKeyInUse) { try await keyed.restore(from: key) }
+        let events = await H.allEvents(keyed)
+        #expect(H.approvals(events).isEmpty && events.last == .exited(ClaudeSession.lostExit))
+        #expect(await keyed.stop() == ClaudeSession.lostExit)
+        #expect(transport.stopCalls == 0 && untouched.written.isEmpty)
     }
 
     @Test func aRecordDeliveredTwiceOrOutOfOrderIsFoldedOnce() async throws {
@@ -145,15 +316,32 @@ struct ClaudeRestoreEdgeTests {
         #expect(transport.written.count == 1)
     }
 
-    @Test func tooManyRequestsNobodyAnsweredEndTheSession() async {
-        let asked = (0..<(ClaudeSession.maxQueuedRefusals + 1)).map {
+    @Test func manyRequestsWithoutAnAnswerDoNotEndTheSession() async throws {
+        // A process that asked 150 times while no host was attached has not stopped reading:
+        // the session lives. The bound is on what a fold keeps, 128 refusals.
+        let asked = (0..<150).map {
             (JournalRecord.Direction.agentToHost, R.request("x\($0)", subtype: "hook_callback", more: ""))
         }
         let (session, transport) = R.make(replay: replay(asked))
-        await #expect(throws: AgentFailure.timedOut("write")) { try await session.start() }
+        try await session.start()
+        await H.eventually("the refusals") { transport.written.count == ClaudeSession.maxOwedRefusals }
+        // In the order the requests came, each once.
+        #expect(transport.written.map { $0["response"]?["request_id"]?.stringValue } == (0..<128).map { "x\($0)" })
+        #expect(try await session.send(H.input("go")) == .startedTurn)
+        _ = await session.stop()
+        // The user is told once that requests got no answer.
+        #expect(H.warnings(await H.allEvents(session)).filter { $0 == "unanswerable-request" }.count == 1)
         #expect(transport.stopCalls == 1)
-        // Not one of them was answered, with anything.
-        #expect(transport.written.isEmpty)
+    }
+
+    @Test func aRequestAskedTwiceInTheJournalIsOwedOneRefusal() async throws {
+        let twice = [(JournalRecord.Direction.agentToHost, R.request("x1", subtype: "hook_callback", more: ""))]
+        let (session, transport) = R.make(replay: replay(twice + twice))
+        try await session.start()
+        transport.send(R.request("probe", subtype: "hook_callback", more: ""))
+        await H.eventually("the probe's refusal") { transport.written.count >= 2 }
+        #expect(transport.written.map { $0["response"]?["request_id"] } == ["x1", "probe"])
+        _ = await session.stop()
     }
 
     // MARK: A journal that says the session must not run
@@ -249,6 +437,35 @@ struct ClaudeRestoreEdgeTests {
 
     // MARK: The parts
 
+    @Test func anIdTheProcessUsesAgainIsOpenAgain() async throws {
+        // `f1` was asked and answered, and then asked again: the second request has no answer.
+        let allow = #"{"response":{"request_id":"f1","response":{"behavior":"deny","message":"no"},"subtype":"success"},"type":"control_response"}"#
+        let (session, transport) = R.make(replay: replay([
+            (.hostToAgent, R.userLine()), (.agentToHost, R.initLine()), (.agentToHost, R.request("f1")), (.hostToAgent, allow),
+            (.agentToHost, R.request("f1")),
+        ]))
+        try await session.start()
+        let f1 = AgentRequestID(raw: "f1")
+        #expect(await session.openRequests == [f1])
+        #expect(await session.answeredRequests.isEmpty)
+        try await session.answer(f1, with: .deny(message: nil))
+        #expect(transport.written.count == 1)
+        _ = await session.stop()
+        #expect(H.approvals(await H.allEvents(session)).count == 2)
+    }
+
+    @Test func onlyTheMostRecentIdsAreRemembered() {
+        var ids = RecentIds(limit: 3)
+        for id in ["a", "b", "b", "c", "d"] { ids.insert(id) }
+        #expect(ids.all == ["b", "c", "d"])
+        #expect(!ids.contains("a") && ids.contains("b"))
+        ids.remove("c")
+        ids.remove("zz")
+        #expect(ids.all == ["b", "d"] && !ids.contains("c"))
+        ids.insert("a")
+        #expect(ids.all == ["b", "d", "a"])
+    }
+
     @Test func reservedRequestIdsAreNeverGivenOutAgain() {
         var correlator = ControlCorrelator()
         correlator.reserve("octopod_41")
@@ -264,19 +481,21 @@ struct ClaudeRestoreEdgeTests {
         #expect(correlator.next() == "octopod_\((1 << 53) + 1)")
     }
 
-    @Test func skippingMovesTheNoticeCounterForwardOnly() {
-        var mapper = ClaudeEventMapper(sessionId: "s1") { _ in false }
-        let compacted = ClaudeInbound.system(subtype: "compact_boundary", .object([:]))
-        func nextId() -> String? {
-            mapper.map(compacted, at: R.hostTime).compactMap { if case .item(let item) = $0 { item.id } else { nil } }.first
+    @Test func aNoticeRowsIdComesFromItsLineAlone() {
+        func id(_ json: String) -> String? {
+            var mapper = ClaudeEventMapper(sessionId: "s1") { _ in false }
+            // Other rows came first: they change nothing.
+            _ = mapper.map(ClaudeInbound.decode(Data(R.compacted("00000000-0000-4000-8000-0000000000c9").utf8))!, at: R.hostTime)
+            return mapper.map(ClaudeInbound.decode(Data(json.utf8))!, at: R.hostTime)
+                .compactMap { if case .item(let item) = $0 { item.id } else { nil } }.first
         }
-        mapper.skipped(upTo: 40)
-        #expect(nextId() == "notice:claude:41")
-        mapper.skipped(upTo: 3)
-        mapper.skipped(upTo: -9)
-        #expect(nextId() == "notice:claude:42")
-        mapper.skipped(upTo: .max)
-        #expect(nextId() == "notice:claude:\((1 << 53) + 1)")
+        #expect(id(R.compacted("00000000-0000-4000-8000-0000000000C1")) == "notice:claude:00000000-0000-4000-8000-0000000000c1")
+        // Without a usable uuid the id is a digest of the line, whatever the order of its members.
+        let plain = id(#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":9,"post_tokens":4}}"#)
+        #expect(plain == id(#"{"compact_metadata":{"post_tokens":4,"pre_tokens":9},"subtype":"compact_boundary","type":"system"}"#))
+        #expect(plain != id(#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":9,"post_tokens":5}}"#))
+        #expect(plain != id(#"{"type":"system","subtype":"compact_boundary","uuid":"../../x","compact_metadata":{"pre_tokens":9,"post_tokens":4}}"#))
+        #expect(plain?.hasPrefix("notice:claude:") == true && plain?.count == "notice:claude:".count + 16)
     }
 
     // MARK: Hostile records
@@ -318,7 +537,7 @@ struct ClaudeRestoreEdgeTests {
             (.agentToHost, R.initLine()), (.agentToHost, R.request("f1")), (.hostToAgent, allow),
         ]))
         try await session.start()
-        await #expect(throws: AgentFailure.refused("unknown request")) {
+        await #expect(throws: AgentFailure.refused("already answered")) {
             try await session.answer(AgentRequestID(raw: "f1"), with: .allow(scope: .once, switchMode: nil))
         }
         #expect(transport.written.isEmpty)

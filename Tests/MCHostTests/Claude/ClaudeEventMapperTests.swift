@@ -406,17 +406,25 @@ struct ClaudeEventMapperTests {
         var mapper = H.mapper()
         #expect(mapper.map(H.system("status", #""status":"compacting""#), at: t0) == [.notice(.compacting)])
         #expect(mapper.map(H.system("status", #""status":"requesting""#), at: t0).isEmpty)
-        let counted = mapper.map(H.system("compact_boundary", #""compact_metadata":{"pre_tokens":49692,"post_tokens":14888}"#), at: t0)
+        let uuid = "00000000-0000-4000-8000-000000000020"
+        let counted = mapper.map(
+            H.system("compact_boundary", #""uuid":"\#(uuid)","compact_metadata":{"pre_tokens":49692,"post_tokens":14888}"#), at: t0)
         #expect(counted == [
             .notice(.compacted("49692 → 14888 tokens")),
-            .item(TimelineItem(id: "notice:claude:1", at: t0, kind: .notice(text: "Conversation compacted (49692 → 14888 tokens)"))),
+            .item(TimelineItem(id: "notice:claude:\(uuid)", at: t0, kind: .notice(text: "Conversation compacted (49692 → 14888 tokens)"))),
         ])
         for metadata in ["", #""compact_metadata":{"pre_tokens":-1,"post_tokens":3}"#, #""compact_metadata":{"pre_tokens":5,"post_tokens":-3}"#, #""compact_metadata":{"pre_tokens":5}"#] {
             let plain = mapper.map(H.system("compact_boundary", metadata), at: t1)
             #expect(plain.first == .notice(.compacted(nil)))
             #expect(H.items(plain).map(\.kind) == [.notice(text: "Conversation compacted")])
         }
-        #expect(H.items(mapper.map(H.system("compact_boundary"), at: t1)).map(\.id) == ["notice:claude:6"])
+        // The id is the line's own: the same line read again is the same row, whatever came
+        // between, and a line without a uuid has a digest of itself.
+        let again = H.items(mapper.map(H.system("compact_boundary", #""uuid":"\#(uuid)""#), at: t1)).map(\.id)
+        #expect(again == ["notice:claude:\(uuid)"])
+        let digest = H.items(mapper.map(H.system("compact_boundary"), at: t1)).map(\.id)
+        #expect(digest == H.items(mapper.map(H.system("compact_boundary"), at: t0)).map(\.id))
+        #expect(digest.first?.count == "notice:claude:".count + 16 && digest != again)
     }
 
     @Test func aFailedHookIsAQuietNoticeNeverText() {

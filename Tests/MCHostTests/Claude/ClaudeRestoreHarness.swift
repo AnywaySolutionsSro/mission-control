@@ -96,7 +96,9 @@ enum RestoreHarness {
     static let message = UUID(uuidString: "00000000-0000-4000-8000-0000000000a1")!
     /// The clock of a restored session: no record of any journal here has this time.
     static let hostTime = Date(timeIntervalSince1970: 1_900_000_000)
-    static let fixtures = ["idle", "mid-turn", "open-approval", "answered-approval", "exited"].map { "claude/journal-\($0)" }
+    static let second = UUID(uuidString: "00000000-0000-4000-8000-0000000000a2")!
+    static let fixtures = ["idle", "mid-turn", "open-approval", "answered-approval", "exited", "cancelled-message"]
+        .map { "claude/journal-\($0)" }
 
     static let initialize = #"{"request":{"subtype":"initialize"},"request_id":"octopod_1","type":"control_request"}"#
     static let initialized =
@@ -123,8 +125,24 @@ enum RestoreHarness {
             + #""model":"claude-opus-5-5","permissionMode":"default","apiKeySource":"\#(key)","claude_code_version":"2.1.332"}"#
     }
 
-    static func userLine(_ text: String = "go") -> String {
-        #"{"message":{"content":"\#(text)","role":"user"},"parent_tool_use_id":null,"type":"user","uuid":"\#(message.uuidString.lowercased())"}"#
+    static func userLine(_ text: String = "go", id: UUID = message) -> String {
+        #"{"message":{"content":"\#(text)","role":"user"},"parent_tool_use_id":null,"type":"user","uuid":"\#(id.uuidString.lowercased())"}"#
+    }
+
+    static func lifecycle(_ state: String, id: UUID = message) -> String {
+        #"{"type":"command_lifecycle","command_uuid":"\#(id.uuidString.lowercased())","state":"\#(state)"}"#
+    }
+
+    static func cancel(_ request: String, id: UUID = message) -> String {
+        #"{"request":{"message_uuid":"\#(id.uuidString.lowercased())","subtype":"cancel_async_message"},"request_id":"\#(request)","type":"control_request"}"#
+    }
+
+    static func answer(_ request: String, _ body: String = "{}") -> String {
+        #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(request)","response":\#(body)}}"#
+    }
+
+    static func compacted(_ uuid: String) -> String {
+        #"{"type":"system","subtype":"compact_boundary","uuid":"\#(uuid)"}"#
     }
 
     static func request(_ id: String, subtype: String = "can_use_tool", more: String = #","tool_name":"Bash","input":{"command":"echo hi"}"#) -> String {
@@ -184,7 +202,10 @@ enum RestoreHarness {
     /// writes must be that record's line; an `in` record is a line of the process, read at
     /// the record's time.
     static func events(live fixture: String) async throws -> [AgentEvent] {
-        let past = replay(fixture)
+        try await events(live: replay(fixture))
+    }
+
+    static func events(live past: TransportReplay) async throws -> [AgentEvent] {
         let transport = HandTransport()
         let clock = SetClock(hostTime)
         let session = ClaudeSession(
@@ -228,6 +249,9 @@ enum RestoreHarness {
         switch (line["type"]?.stringValue, line["request"]?["subtype"]?.stringValue) {
         case ("control_request", "initialize"):
             return [Task { try await session.start() }]
+        case ("control_request", "cancel_async_message"):
+            let id = try #require(line["request"]?["message_uuid"]?.stringValue.flatMap(UUID.init(uuidString:)))
+            return [Task { try await session.cancelInput(id) }]
         case ("control_request", "set_model"):
             let model = line["request"]?["model"]?.stringValue ?? ""
             return [Task { try await session.apply(.model(model)) }]
