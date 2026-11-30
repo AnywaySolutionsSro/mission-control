@@ -44,12 +44,21 @@ enum ProjectMarker: Equatable, Sendable {
         return parent.lastPathComponent == "worktrees"
     }
 
+    /// Whether `folder` holds anything called `.git`, of any type, read without following a
+    /// link. A folder with a `.git` that `of` doesn't take for a marker is not git's: the
+    /// scanner never takes it for a plain folder either (fails closed).
+    static func hasDotGit(_ folder: String) -> Bool {
+        var info = stat()
+        return lstat(folder + "/.git", &info) == 0
+    }
+
     /// A folder whose visible, real child folders are mostly linked worktrees (a folder of checkouts
-    /// such as `octopod-wt`): never suggested, nor looked inside.
-    static func isWorktreeContainer(_ folder: String) -> Bool {
+    /// such as `octopod-wt`): never suggested, nor looked inside. Child folders named in
+    /// `ignoring` (build and tool folders) don't count.
+    static func isWorktreeContainer(_ folder: String, ignoring: Set<String> = []) -> Bool {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return false }
         // Folders first, then the bound: files sorted before a worktree never hide it.
-        let children = names.filter { !$0.hasPrefix(".") }.sorted().prefix(maxContainerNames)
+        let children = names.filter { !$0.hasPrefix(".") && !ignoring.contains($0) }.sorted().prefix(maxContainerNames)
             .map { folder + "/" + $0 }.filter(isRealDirectory).prefix(maxContainerChildren)
         let worktrees = children.filter { of($0) == .linkedWorktree }.count
         return worktrees * 2 > children.count

@@ -39,20 +39,24 @@ struct StreamingViewTests {
             return done()
         }
 
-        /// What the window draws now.
+        /// What the window draws now, drawn in a fresh autorelease pool (`inFreshPool`).
         func picture() -> Data? {
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            return rep.representation(using: .png, properties: [:])
+            inFreshPool {
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                return rep.representation(using: .png, properties: [:])
+            }
         }
 
         /// The top `share` of what the window draws now, without its trailing edge (where
         /// a scroller may show): the pixels, so two pictures are equal when nothing moved.
         func picture(top share: CGFloat) -> Data? {
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            let area = CGRect(x: 0, y: 0, width: CGFloat(rep.pixelsWide) * 0.9, height: CGFloat(rep.pixelsHigh) * share)
-            return rep.cgImage?.cropping(to: area.integral)?.dataProvider?.data as Data?
+            inFreshPool {
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let area = CGRect(x: 0, y: 0, width: CGFloat(rep.pixelsWide) * 0.9, height: CGFloat(rep.pixelsHigh) * share)
+                return rep.cgImage?.cropping(to: area.integral)?.dataProvider?.data as Data?
+            }
         }
 
         var scrollView: NSScrollView? {

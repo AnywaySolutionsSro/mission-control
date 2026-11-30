@@ -83,9 +83,24 @@ func withoutAnimations<Result>(_ body: () -> Result) -> Result {
     return body()
 }
 
+/// Runs `body` inside its own autorelease pool.
+///
+/// An AppKit text field (a `TextField`'s value or placeholder) can draw its text a pixel or
+/// two off its baseline when other views were drawn on the main thread earlier in the same
+/// autorelease pool. The main run loop drains its pool once per turn, and in a whole-target
+/// run one turn holds many tests' main-actor work, so that earlier drawing is often another
+/// test's. Every later render in the pool drew the text in the same wrong place (ten in a
+/// row; `CATransaction.flush()` between them changed nothing), while the first render in a
+/// fresh pool drew it right, every time. So each snapshot render starts its own pool.
+@MainActor
+func inFreshPool<Result>(_ body: () -> Result) -> Result {
+    autoreleasepool { body() }
+}
+
 /// Renders `view` in dark and light appearance and compares it with the
 /// reference images in `__Snapshots__/` (see `SnapshotPolicy`). Every render is settled:
-/// animations are off (`withoutAnimations`).
+/// animations are off (`withoutAnimations`), and it runs in a fresh autorelease pool
+/// (`inFreshPool`).
 @MainActor
 func assertAppearances(
     of view: some View,
@@ -104,6 +119,11 @@ func assertAppearances(
     let restoreWindows = RealWindows.putAway()
     defer { restoreWindows() }
     let compare = SnapshotPolicy.shouldCompare()
+    // The views drawn stay alive until the caller's pool drains, as before the fresh pools:
+    // a view that leaves runs its `onDisappear` (the memory list then closes its subscription
+    // and forgets its notes), and the next render of the same model would draw that instead.
+    var drawn: [NSViewController] = []
+    defer { drawn.forEach { _ = Unmanaged.passRetained($0).autorelease() } }
     for appearance in appearances {
         let root = view
             .environment(\.terminalLauncher, .inert)
@@ -117,12 +137,12 @@ func assertAppearances(
         func makeController() -> NSViewController {
             let controller = NSHostingController(rootView: root)
             controller.view.appearance = NSAppearance(named: appearance)
+            drawn.append(controller)
             return controller
         }
-        let controller = makeController()
         let suffix = appearance == .darkAqua ? "dark" : "light"
         guard compare else {
-            let png = withoutAnimations { renderPNG(controller, size: size) }
+            let png = inFreshPool { withoutAnimations { renderPNG(makeController(), size: size) } }
             #expect(png != nil, "\(name)-\(suffix) did not render")
             if let png, let directory = SnapshotPolicy.outputDirectory {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -131,21 +151,15 @@ func assertAppearances(
             }
             continue
         }
-        // Beside other tests' windows a render can still come out a pixel off (a text field's
-        // placeholder); a mismatch is taken again, twice at most, before it counts. Anything
-        // else (a missing reference, which is recorded) is reported the first time.
-        func failure(of controller: NSViewController) -> String? {
+        // Built, laid out, drawn and compared in a fresh autorelease pool, so what an earlier
+        // test drew on the main thread in the same run-loop turn cannot move a text field's
+        // text (`inFreshPool`). A mismatch is reported the first time.
+        let problem = inFreshPool {
             withoutAnimations {
                 verifySnapshot(
-                    of: controller, as: .image(perceptualPrecision: 0.98, size: size), named: name + "-" + suffix,
-                    file: filePath, testName: testName, line: line)
+                    of: makeController(), as: .image(perceptualPrecision: 0.98, size: size),
+                    named: name + "-" + suffix, file: filePath, testName: testName, line: line)
             }
-        }
-        var problem = failure(of: controller)
-        var retakes = 2
-        while let message = problem, message.contains("does not match reference"), retakes > 0 {
-            retakes -= 1
-            problem = failure(of: makeController())
         }
         if let problem {
             Issue.record(

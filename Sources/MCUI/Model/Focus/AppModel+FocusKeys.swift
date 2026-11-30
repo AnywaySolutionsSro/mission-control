@@ -199,7 +199,8 @@ extension AppModel {
         return true
     }
 
-    /// What the overlay lists: every shortcut that works where focus was when it opened.
+    /// What the overlay lists: every shortcut that works where focus was when it opened, and
+    /// the suggestions feed's keys while a feed's list has the keyboard.
     public var activeShortcuts: [Shortcut] {
         ShortcutCatalog.active(
             for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil,
@@ -208,6 +209,7 @@ extension AppModel {
                 thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
                 board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals)),
                 memory: isShowingSupervisorPage && supervisorPage.tab == .memory, palette: true)
+            + (suggestions.hasKeyboard || projectFeed?.hasKeyboard == true ? ShortcutCatalog.suggestions : [])
     }
 
     // MARK: Rewind by keys

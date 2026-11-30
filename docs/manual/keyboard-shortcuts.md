@@ -28,7 +28,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌃⌘S | Keep the sidebar open, or let it collapse |
 | ⌃⌘L | Lock now (laptop) |
 | ⌘, | Settings |
-| ⌘Z | Undo, while a toast offers **Undo** (a removed project source or a dismissed idea) and no text field has the keyboard |
+| ⌘Z | Undo, while a toast offers **Undo** (a removed project source, a dismissed idea, or a suggestion dismissed by a swipe) and no text field has the keyboard |
 | Escape | Close or cancel the front thing (the overlay, the palette, a sheet, search, reply, a rewind question, the project page) |
 
 ## Cards (Inbox and Home) and lists
@@ -168,10 +168,12 @@ These work after you click a row of a **Suggestions** list (see [Suggestions](su
 | `j` / ↓ | Next row |
 | `k` / ↑ | Previous row |
 | Return | The row's button; on **Update…**, the first Return shows the command and the second runs it |
-| `d` | Dismiss |
+| `d` or ⌫ | Dismiss |
 | `s` | Snooze for a day |
 | `S` | Snooze for a week |
 | Escape | Put a shown command away, then leave the list |
+
+The shortcut overlay lists these while a **Suggestions** list has the keyboard. On a trackpad, a two-finger swipe right on a row does what Return does, and a swipe left dismisses it with **Undo** (see [Swiping a row](suggestions.md#swiping-a-row)).
 
 ## Goals board
 

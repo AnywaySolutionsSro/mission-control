@@ -101,13 +101,59 @@ import Testing
         // Projects have their own limit: a full list of them leaves room for folders.
         let projects = (0..<ProjectSourceLimits.maxProjects).map { ProjectSource(path: "/p/\($0)", kind: .project) }
         #expect(throws: Refusal.tooManyProjects) { try source("~/code/app", existing: sources + projects).get() }
-        #expect(try source("~/cad", existing: full.dropLast() + projects).get().source.kind == .folder)
+        #expect(try source("~/code", existing: full.dropLast() + projects).get().source.kind == .folder)
         #expect(throws: Refusal.missing) { try source("~/nothing").get() }
         for refusal in [Refusal.notAbsolute, .notPlain, .hidden, .wholeDisk, .system, .missing, .link, .notDirectory,
                         .notOwned, .network, .homeAsProject, .duplicate, .tooMany, .depth, .unconfirmedHome,
                         .outsideSources, .worktree, .alreadyProject, .tooManyProjects] {
             #expect(!refusal.message.isEmpty)
         }
+    }
+
+    /// PRJ1: Detect takes a folder without git for one project when it holds no repository
+    /// within 2 levels, whatever depth is chosen, probed as a folder source would be.
+    @Test func detectTakesAFolderWithNoRepositoryWithinTheDepthForOneProject() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        try tree.folder("cad/followme/drawings")
+        try tree.folder("cad/followme/exports")
+        try tree.folder("cad/holder/sub/repo", git: true)
+        try tree.folder("cad/direct/repo", git: true)
+        try tree.folder("cad/direct/node_modules/pkg", git: true)
+        try tree.folder("cad/tooled/node_modules/pkg", git: true)
+        // `~/code/<org>/<repo>`: an organisation's folder is a folder of projects.
+        try tree.folder("cad/org/team/repo", git: true)
+        // A `.git` that is no marker fails closed, as in the scanner: never one project.
+        try tree.folder("cad/linked-git")
+        try tree.link("cad/linked-git/.git", to: tree.path + "/cad/direct/repo/.git")
+        try tree.worktree("cad/wt", of: tree.path + "/cad/direct/repo")
+        let checks = ProjectSourceGuard(home: tree.path)
+        let sources = [ProjectSource(path: "~/cad")]
+        func detected(_ path: String, depth: Int? = nil) throws -> ProjectSourceKind {
+            try checks.checkSource(path, kind: nil, depth: depth, existing: sources).get().source.kind
+        }
+        for depth in [nil, 1, 2] {
+            #expect(try detected("~/cad/followme", depth: depth) == .project)
+            #expect(try detected("~/cad/direct", depth: depth) == .folder)
+            // A repository inside a tool folder is not one a source would find.
+            #expect(try detected("~/cad/tooled", depth: depth) == .project)
+        }
+        for depth in [nil, 1, 2] {
+            #expect(try detected("~/cad/holder", depth: depth) == .folder)
+            #expect(try detected("~/cad/org", depth: depth) == .folder)
+            #expect(try detected("~/cad/linked-git", depth: depth) == .folder)
+            // A linked worktree is still taken for a project, so the add says why it can't be.
+            #expect(throws: Refusal.worktree) { try detected("~/cad/wt", depth: depth) }
+        }
+        #expect(try checks.checkSource("~/cad/org", kind: nil, depth: nil, existing: sources).get().source.depth == 1)
+        // A folder that can't be looked through stays a folder of projects.
+        let locked = try tree.folder("cad/locked")
+        #expect(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o755) }
+        #expect(try detected("~/cad/locked") == .folder)
+        #expect(ProjectScanner(sources: []).holdsRepository(tree.root.appendingPathComponent("nowhere"), levels: 1) == nil)
+        // Browsing still lists every visible folder.
+        #expect(checks.browse("~/cad/direct").names == ["node_modules", "repo"])
     }
 
     @Test func browsingListsFolderNamesOnly() throws {

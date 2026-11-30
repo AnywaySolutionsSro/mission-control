@@ -6,7 +6,7 @@ extension SuggestionKey {
     /// Nil for any other key, and for any key held with ⌘, ⌥ or ⌃: those stay the window's.
     public init?(_ input: KeyInput) {
         let modifiers = input.modifiers
-        if input.key == "S", modifiers == .shift || modifiers.isEmpty {
+        if (input.key == "S" && modifiers.isEmpty) || (input.key.lowercased() == "s" && modifiers == .shift) {
             self = .snoozeWeek
             return
         }
@@ -15,10 +15,29 @@ extension SuggestionKey {
         case "j", KeyEquivalent.downArrow.character: self = .down
         case "k", KeyEquivalent.upArrow.character: self = .up
         case KeyEquivalent.return.character: self = .act
-        case "d": self = .dismiss
+        case "d", KeyEquivalent.delete.character: self = .dismiss
         case "s": self = .snoozeDay
         default: return nil
         }
+    }
+}
+
+extension SuggestionKey {
+    /// The catalog's action for this key (`ShortcutCatalog.suggestions`).
+    var intent: KeyIntent {
+        switch self {
+        case .down: .moveNext
+        case .up: .movePrevious
+        case .act: .actOnSuggestion
+        case .dismiss: .dismissSuggestion
+        case .snoozeDay: .snoozeSuggestionDay
+        case .snoozeWeek: .snoozeSuggestionWeek
+        }
+    }
+
+    /// Every key the catalog lists for `intent` in the feed: "d or ⌫".
+    static func hints(for intent: KeyIntent) -> String {
+        ShortcutCatalog.suggestions.filter { $0.intent == intent }.map(\.hint).joined(separator: " or ")
     }
 }
 
@@ -35,8 +54,9 @@ struct SuggestionPasteboard {
 
 /// The supervisor's quiet suggestions (spec §17.3): one row each, urgent first, "N more"
 /// under them. Nothing here takes the keyboard by itself. A click on a row puts it in the
-/// list; then `j`/`k` (or ↓/↑) move, Return acts, `d` dismisses, `s` snoozes for a day and
-/// `S` for a week, and Escape gives the keyboard back. The keys are this view's own.
+/// list; then `j`/`k` (or ↓/↑) move, Return acts, `d` (or ⌫) dismisses, `s` snoozes for a day
+/// and `S` for a week, and Escape gives the keyboard back. The keys are this view's own, listed
+/// in `ShortcutCatalog.suggestions`. Each row also takes two-finger swipes (`SuggestionRow`).
 struct SuggestionsFeed: View {
     let model: AppModel
     let store: SuggestionsStore

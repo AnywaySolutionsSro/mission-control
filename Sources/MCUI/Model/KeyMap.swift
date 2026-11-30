@@ -188,6 +188,9 @@ public enum KeyIntent: Hashable, Sendable {
     /// The memory view: Return confirms a note marked "check" (else edits it), `e` edits,
     /// ⌫ deletes.
     case openNote, editNote, deleteNote
+    /// The suggestions feed, while its list has the keyboard: Return acts on the row (its
+    /// button), `d` or ⌫ dismisses, `s` and `S` snooze (`SuggestionKey`).
+    case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
     /// list again, `a` shows the other agent's.
     case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
@@ -214,8 +217,9 @@ public enum KeyIntent: Hashable, Sendable {
         .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
         .stopAllAgents, .previousCard, .nextCard, .cardPrimary, .dismissCard, .boardOpen, .newGoal, .editGoal, .markDone,
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
-        .askSupervisor, .openNote, .editNote, .deleteNote, .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer,
-        .refreshMcpServers, .switchMcpAgent,
+        .askSupervisor, .openNote, .editNote, .deleteNote,
+        .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
+        .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

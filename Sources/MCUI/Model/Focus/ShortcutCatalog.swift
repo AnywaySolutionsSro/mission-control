@@ -22,6 +22,9 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
         /// The command palette's field, the memory view's list and its note editor: their
         /// keys are their views' own, read from these rows (`AssistantKeys`).
         case palette, memory, noteEditor
+        /// The suggestions feed's list: its keys are its view's own (`SuggestionKey`), listed
+        /// here for the overlay and the hints.
+        case suggestions
         /// The MCP servers sheet: its keys are its view's own, read from these rows.
         case mcpServers
     }
@@ -53,7 +56,8 @@ public enum ShortcutCatalog {
     private static let returnKey = KeyEquivalent.return.character
     private static let tabKey = KeyEquivalent.tab.character
 
-    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant + grants + mcp
+    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant + grants + suggestions
+        + mcp
 
     /// The MCP servers sheet (a project's page, Settings › Agents, a session's MCP panel).
     static let mcp: [Shortcut] = [
@@ -212,6 +216,20 @@ public enum ShortcutCatalog {
         Shortcut("memory-leave", .escape, "Leave the list", .cancel, .memory),
         Shortcut("note-save", .return, "Save the note", .confirm, .noteEditor),
         Shortcut("note-cancel", .escape, "Keep the note as it was", .cancel, .noteEditor),
+    ]
+
+    /// The suggestions feed's keys while its list has the keyboard (`SuggestionsFeed`).
+    static let suggestions: [Shortcut] = [
+        Shortcut("suggestion-next", plain("j"), "Next", .moveNext, .suggestions),
+        Shortcut("suggestion-next-arrow", .down, "Next", .moveNext, .suggestions),
+        Shortcut("suggestion-previous", plain("k"), "Previous", .movePrevious, .suggestions),
+        Shortcut("suggestion-previous-arrow", .up, "Previous", .movePrevious, .suggestions),
+        Shortcut("suggestion-act", .return, "The row's button (an update shows its command first)", .actOnSuggestion, .suggestions),
+        Shortcut("suggestion-dismiss", plain("d"), "Dismiss", .dismissSuggestion, .suggestions),
+        Shortcut("suggestion-dismiss-delete", .delete, "Dismiss", .dismissSuggestion, .suggestions),
+        Shortcut("suggestion-snooze-day", plain("s"), "Snooze for a day", .snoozeSuggestionDay, .suggestions),
+        Shortcut("suggestion-snooze-week", KeyInput(key: "s", modifiers: .shift), "Snooze for a week", .snoozeSuggestionWeek, .suggestions),
+        Shortcut("suggestion-leave", .escape, "Put the command away, then leave the list", .cancel, .suggestions),
     ]
 
     /// The Supervisor's rows the shortcut overlay lists: the threads' and cards' while a thread
