@@ -414,14 +414,38 @@ public struct SupervisorBudget: Codable, Sendable, Hashable {
     public let periodEnd: Date
     /// Why the state is what it is, one line.
     public let reason: String?
+    /// What today's unattended work took from its own daily limits. Absent from older hosts.
+    public let today: UnattendedToday?
 
-    public init(state: State, monthlyCapUSD: Double, spentUSD: Double, periodStart: Date, periodEnd: Date, reason: String?) {
+    public init(
+        state: State, monthlyCapUSD: Double, spentUSD: Double, periodStart: Date, periodEnd: Date, reason: String?,
+        today: UnattendedToday? = nil
+    ) {
         self.state = state
         self.monthlyCapUSD = monthlyCapUSD
         self.spentUSD = spentUSD
         self.periodStart = periodStart
         self.periodEnd = periodEnd
         self.reason = reason
+        self.today = today
+    }
+}
+
+/// The Supervisor's work today that nobody asked for, counted from the host's ledger (so it
+/// survives a restart): scheduled runs (ideas and briefings) against their shared daily
+/// ceiling, and wakes for followed goals against their daily count.
+public struct UnattendedToday: Codable, Sendable, Hashable {
+    /// Reserved and charged today by scheduled runs, margin included.
+    public let scheduledUSD: Double
+    public let scheduledCeilingUSD: Double
+    public let wakes: Int
+    public let maxWakes: Int
+
+    public init(scheduledUSD: Double, scheduledCeilingUSD: Double, wakes: Int, maxWakes: Int) {
+        self.scheduledUSD = scheduledUSD
+        self.scheduledCeilingUSD = scheduledCeilingUSD
+        self.wakes = wakes
+        self.maxWakes = maxWakes
     }
 }
 

@@ -136,6 +136,15 @@ The Thread is a chat with the supervisor about this project: "Ask the supervisor
 
 When the supervisor is stopped for the month, the composer says so and sends nothing.
 
+### Answers as they are written
+
+The supervisor's answer shows while it is written, below your message, with a line such as "Read file…" while it reads something. The finished answer then takes its place, with its formatting and cards. This works the same in the supervisor panel.
+
+- **Esc** while it answers stops it. What it had written goes away, and the keyboard stays in the composer, so you can type the next message at once. With nothing running, Esc does what it did before.
+- **New conversation** (the pencil-on-square button beside **Thread**, and in the panel's header) starts the thread afresh. Earlier messages are no longer shown or sent to the supervisor, which makes its answers quicker and cheaper; your notes, goals and plans stay. The button is off while the supervisor answers.
+- Answers the supervisor writes by itself (summaries, ideas, briefings, followed goals) do not stream.
+- With an older Studio or laptop you see the whole answer at the end, and neither Esc nor **New conversation** is offered.
+
 ### Proposal cards
 
 The supervisor can't act, but it can propose. A proposal appears in the Thread as a card, and nothing happens until you click.
@@ -261,6 +270,7 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 - **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
 - Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
 - A command that touches secrets is never sent to the supervisor, not even in a request's headline: such a request is named by its tool.
+- Answers show as they are written; **Esc** stops one and **New conversation** in the header starts afresh (see [Answers as they are written](#answers-as-they-are-written)).
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 

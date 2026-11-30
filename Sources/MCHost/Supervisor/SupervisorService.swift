@@ -92,6 +92,11 @@ public actor SupervisorService {
     var userClaims = 0
     /// The keys (a project's path, the panel's) of the runs the user asked for that are in flight.
     var userRuns: Set<String> = []
+    /// The run that holds each thread and the brain thread it answers in, the runs the user
+    /// stopped, and the reply each thread is drafting (`SupervisorService+Streaming`).
+    var threadRuns: [String: (id: UUID, key: ThreadKey)] = [:]
+    var stoppedRuns: Set<UUID> = []
+    var drafts: [String: ThreadDraft] = [:]
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -224,6 +229,8 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            return await handleStreaming(message)
         case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .orderGoals:
             return await handleBoard(message, client: client)
         case .reviseBrief(let id, let index, let revised):
@@ -477,7 +484,7 @@ public actor SupervisorService {
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,
-            periodStart: period.start, periodEnd: period.end, reason: reason)
+            periodStart: period.start, periodEnd: period.end, reason: reason, today: unattendedToday())
     }
 
     static func fingerprint(_ key: String) -> String {

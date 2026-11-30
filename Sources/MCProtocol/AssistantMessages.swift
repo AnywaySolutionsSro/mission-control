@@ -13,6 +13,8 @@ extension ClientMessage {
             .supervisorAssistant
         case .orderGoals, .reviseBrief:
             .assistantEdits
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            .supervisorStreaming
         default:
             nil
         }

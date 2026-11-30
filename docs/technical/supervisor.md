@@ -117,6 +117,15 @@ Costs are estimates from token counts and list prices, not the bill.
 
 The ledger rows are never deleted. A trigger enforces it.
 
+### Today's unattended work
+
+`SupervisorBudget.today` (`UnattendedToday`, absent from an older host) says what today's work that nobody asked for took from its daily limits. `SupervisorService.unattendedToday()` (`SupervisorService+Today.swift`) reads it from the ledger at each `budget()`, so it survives a restart:
+
+- `scheduledUSD`: what scheduled runs (ideas and briefings) reserved and charged since midnight (`SupervisorStore.scheduledSpend(since:)`), against `scheduledCeilingUSD`, `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50).
+- `wakes`: the wakes since midnight (`SupervisorStore.eventRuns(since:)`), against `maxWakes`, `WakePolicy.maxPerDay` (24).
+
+A ledger that cannot be read leaves `today` out and is logged. Settings › Supervisor › This period shows the line ([settings](../manual/settings.md#supervisor)).
+
 ### Errors from the API
 
 `SupervisorService` records what an error says about the key, the rate limit or billing.
@@ -156,7 +165,8 @@ protocol SupervisorBrain: Sendable {
 ```
 
 - `BrainTurn` is one turn: the `ThreadKey` (`.global`, `.project(path)` or `.doctor`), the run kind and origin, a `BrainPrompt` (system text, user text, the `UntrustedFence`), the `ToolContext` its tool calls may see, and `gate`, the run's `SupervisorSpendGate`.
-- `BrainEvent` is `.textDelta`, `.activity(toolName:state:)`, `.proposal(ThreadAction)`, `.ideas(JSONValue)`, `.finished(text:usage:)` or `.failed(BrainFailure)`.
+- `BrainTurn.streams` says whether the turn reports its progress as it happens: only a turn the user waits for in a thread ([Streaming](#streaming-stop-and-new-conversation)).
+- `BrainEvent` is `.restart` (a new request began: the text streamed before it is not the answer), `.textDelta`, `.activity(toolName:state:)`, `.proposal(ThreadAction)`, `.ideas(JSONValue)`, `.finished(text:usage:)` or `.failed(BrainFailure)`.
 - `BrainFailure` is `.missingKey`, `.budget(reason)`, `.runCap`, `.api(AnthropicError)` or `.noAnswer(reason)`.
 - `BrainUsage` is `.dollars`: the estimated charge of the turn's requests, margin included.
 
@@ -168,11 +178,13 @@ One brain serves a service for its whole life, one turn per thread at a time. Th
 
 `APIBrain` (`Brain/APIBrain.swift`) is the only brain. It wraps `SupervisorAgent` unchanged.
 
-- `turn` runs the agent once. A proposal becomes `.proposal`, the input of `submit_ideas` becomes `.ideas`, and then `.finished` carries the text and what the turn's requests were charged. An error becomes one `.failed`. It sends no `.textDelta` and no `.activity`: the agent does not stream.
+- `turn` runs the agent once. A proposal becomes `.proposal`, the input of `submit_ideas` becomes `.ideas`, and then `.finished` carries the text and what the turn's requests were charged. An error becomes one `.failed`.
+- A turn that `streams` passes the agent a `progress` callback (`SupervisorAgent.Progress`: `.request`, `.text`, `.tool(name:state)`), which `APIBrain.event` turns into `.restart`, `.textDelta` and `.activity` as they happen. The agent then asks for the answer as server-sent events (`"stream": true`) when its exchanger can stream (`AnthropicClient.canStream`). An activity names a registered tool (`SupervisorAgent.toolName`); any other name is `tool`, so model text never reaches the line.
+- `AnthropicClient.stream` reads the events line by line through `HTTPStreaming` (`URLSessionExchanger.stream`, lines of at most 1 MiB, `LineSplitter`) and puts the answer back together with `MessagesStream` (`Brain/MessagesStream.swift`): only `data:` lines, at most 4 MiB in all, at most 64 content blocks, a tool's input parsed as JSON at the end. An `error` event, a block out of range, a delta for no block of its kind or a stream that ends before `message_delta` is `badResponse`, which is settled as billed in full. A refusal (any status but 200) is read whole, at most 64 KiB, and classified as before. The usage counts are read as a whole answer's (`AnthropicClient.parse`).
 - Every request still passes the turn's gate before it is sent and is settled after ([How spending is counted](#how-spending-is-counted)). `APIBrain` only adds up the charges for `.finished`.
 - The last event is sent after the agent returned, so after every request of the turn was settled.
 - It keeps the turn in flight of each thread. A turn leaves the table when its agent returns, unless a newer turn of the same thread took its place.
-- `cancel(thread:)` cancels that thread's turn. The request in flight is cut, the agent settles it as possibly billed (its whole reservation), and the turn ends with `.failed(.api(.transport))`.
+- `cancel(thread:)` cancels that thread's turn. The request in flight is cut, the agent settles it as possibly billed (its whole reservation), and the turn ends with `.failed(.api(.transport))`. A turn cancelled before its next request sends none: the agent checks `Task.isCancelled` before it reserves one and ends with `.failed(.noAnswer(SupervisorAgent.stopped))`, having spent nothing.
 - A stream nobody reads any more also cancels its turn. The request is settled the same way, but no event reaches anyone.
 - The API key is handled as before: the agent reads it from its `APIKeyProvider` for each run and puts it only in the request's `x-api-key` header. The seam does not carry, store or log it.
 
@@ -180,18 +192,18 @@ One brain serves a service for its whole life, one turn per thread at a time. Th
 
 - `SupervisorService.brain` is one `any SupervisorBrain`, built in `SupervisorService.init` as `APIBrain(agent:)`. Tests pass their own.
 - `SupervisorService+Runs.swift` (`perform`) and `SupervisorService+Global.swift` (`performGlobal`) build the `SupervisorTask` as before, turn it into a `BrainTurn` with the run's gate, and fold the events with `BrainEvent.answer(of:)`. A project run's thread is `.project(path)`. A panel run's is `.global`, or `.doctor` for a doctor run.
-- `BrainEvent.answer(of:)` gives the `SupervisorAnswer` the service stores. It keeps the first proposal and never an `.unknown` one. It ignores `.textDelta` and `.activity`. It reads nothing after `.finished` or `.failed`. A stream that ends without either is the failure "the supervisor stopped before it answered".
+- `BrainEvent.answer(of:onProgress:)` gives the `SupervisorAnswer` the service stores. It keeps the first proposal and never an `.unknown` one. It hands `.restart`, `.textDelta` and `.activity` to `onProgress` (the thread's draft) and keeps none of them. It reads nothing after `.finished` or `.failed`. A stream that ends without either is the failure "the supervisor stopped before it answered".
 - `SupervisorService.note(_:)` turns a `BrainFailure` into the error line and records what it says about the key, the rate limit or billing ([Errors from the API](#errors-from-the-api)).
 
 ### Stopping a turn
 
-`SupervisorService.stopTurn(thread:)` calls `brain.cancel(thread:)`. It is the only way the service stops a turn. No client message calls it yet.
+`SupervisorService.stopTurn(in:)` (`Streaming/SupervisorService+Streaming.swift`), on `stopSupervisorTurn`, stops the run that holds the thread. A wake gives way (`yieldWake`); any other run is stopped with `brain.cancel(thread:)`. It is the only way the service stops a turn. A run stopped before its turn began never reaches the brain: `perform` and `performGlobal` check `wasStopped` right before `brain.turn`, with no suspension between the two.
 
 - The turn then ends with its own last event, after its request is settled, and the run finishes as any failed run does: the error goes to the client, the run is closed in the ledger, the project stops being busy.
 - The service never cancels the task that reads a turn's events (`runs`). A stream cut on the reading side ends at once as "the supervisor stopped before it answered" (`.noAnswer`), and the run would be closed before its last request was settled.
 - `SupervisorBrainSeamTests.aStoppedRunFinishesAfterItsRequestIsSettled` holds this: after a stop, the run is over, the request was cut, and its reservation stays spent.
 
-`SupervisorConfig.brain` (`BrainChoice`: `apiOnly`, `hybrid`, `subscriptionOnly`) is stored in `config.json` and defaults to `apiOnly`. Nothing reads it yet: every run is answered by `APIBrain`. A value this version does not know reads as `apiOnly`.
+`SupervisorConfig.brain` (`BrainChoice`: `apiOnly`, `hybrid`, `subscriptionOnly`) is stored in `config.json` and defaults to `apiOnly`. Nothing reads it, and Settings does not offer it: the owner chose the API key as the only brain (assistant spec §16.1), so every run is answered by `APIBrain` and there is no brain routing. Which model a run uses is still its kind's and origin's (`SupervisorRunKind.model(_:)`: Haiku for summaries and scheduled ideas, Sonnet for the rest). A value this version does not know reads as `apiOnly`.
 
 ## Tools
 
@@ -1156,6 +1168,30 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 - A message may carry a `SupervisorContext`: the area (`inbox`, `sessions`, `decided`, `dashboard`, `project`, `doctor`; an unknown one decodes as `unknown`), a project, a session, a decision, an item and an excerpt. It is at most 16 KiB.
 - It runs as a chat run: the same model, cap and refusals. A message whose checked context has area `doctor` runs as a doctor run instead (see [Doctor mode](#doctor-mode)).
 - The context decides which project the run may read, after `SupervisorContextCheck`.
+- "New conversation" starts it afresh ([Streaming, Stop and New conversation](#streaming-stop-and-new-conversation)).
+
+## Streaming, Stop and New conversation
+
+Assistant spec §8.6. Served by a host that announces `HostFeature.supervisorStreaming` (`Sources/MCHost/Supervisor/Streaming/`).
+
+**What streams.** A turn the user waits for in a thread: a typed message in a project's thread (an on-demand chat run) and every panel run (chat, doctor). Summaries, ideas, briefings and wakes do not stream (`BrainTurn.streams` is false); a wake shows only its feed item (spec §8.5 rule 4).
+
+**The draft.** Before the turn begins the service picks the reply's id and opens a `ThreadDraft` for the thread (`beginDraft`). The whole reply is stored under that id, so it takes the draft's place on the client. Each `onProgress` step (`progress(_:in:run:)`) goes only to the thread's clients that announced `ClientFeature.threadDeltas`:
+
+- Text is cleaned as it comes (`SupervisorText.clean`, chunk by chunk; a CR at the end of one chunk and an LF at the start of the next make one newline) and kept to `ThreadStreamWire.maxDraftBytes` (16 KiB).
+- A client is sent `threadDelta(thread:messageId:offset:text:)`: the text after what it was sent, offset in Unicode scalars. The first delta goes at once. Later ones go at most every `DeltaPacer` interval for the client's backlog (50 ms, up to 250 ms), and only while the client has room (`ClientOutbox.room`); a client without room catches up with a later delta or the whole reply.
+- `.restart` empties the draft; every client's next delta is at offset 0.
+- An activity flushes the text before it, then goes as `threadActivity(…, .tool(name:phase:))`, the name a single line of at most 64 bytes.
+- In a client's outbox, contiguous deltas to one reply merge while they wait (`OutboxSquash.mergeDelta`, at most 8 KiB), never across that reply's activity, its whole message or a line in pieces.
+- When the run ends (`releaseThread`), a run that stored a reply closes its draft silently; any other sends `threadActivity(…, .ended)`. Only the run that opened a draft touches it (`ThreadDraft.run`).
+
+An older client gets only the whole `threadMessage` at the end, as before.
+
+**The client** (`Sources/MCUI/Model/Supervisor/ThreadStreams.swift`, `AppModel+ThreadStreaming.swift`). `AppModel.threadStreams` holds at most one `ThreadDraftModel` per thread, and only for the threads it shows (the panel's and the open project's). A draft is its own observable object, so a delta redraws its row (`ThreadDraftRow`, `Views/Supervisor/ThreadStreaming.swift`) and nothing else. A delta at the draft's length appends; offset 0 starts it again; any other offset, or text past 16 KiB, leaves the draft as it is until the whole reply comes. A Supervisor `threadMessage` of the thread, `.ended`, `supervisorThread` or the project's `projectState` drop it. The draft is drawn as plain text; the reply, rendered, takes its place. Esc in the panel's composer or the project's Thread calls `stopSupervisorTurn(in:)`, which sends Stop only while the Supervisor answers there and the host serves it, and keeps the keyboard where it is; otherwise Esc does what it did before. `NewConversationButton` is shown only with such a host and is off while the Supervisor answers. `ShortcutCatalog` lists Esc as "Stop the Supervisor's answer, while it answers" in the thread's rows.
+
+**Stop** (`stopSupervisorTurn(thread:)`). `threadRuns` holds the run that holds each thread and its brain thread (`.project(path)`, `.global` or `.doctor`), set at launch. Stop bumps `userClaims` first, so a wake or briefing deciding then does not start after it. It acts once: a second Stop for the same run, or a Stop with nothing running, does nothing. The run's ledger error is "stopped by the user". A requester that reads deltas is not sent an error (it sees `.ended`); an older requester is sent "supervisor: stopped by the user".
+
+**New conversation** (`newSupervisorConversation(thread:)`). The thread is a listed project's path or `ThreadMessage.globalThread`. It bumps `userClaims`, lets a wake of the project give way, and is refused with "the supervisor is still answering" while any other run holds the thread. `SupervisorStore.startConversation(thread:)` (`SupervisorStore+Conversations.swift`) records the thread's newest message row in `supervisor_conversations` (made where it is used, no migration number); `thread(projectPath:)` and `globalThread()` then return only the rows after it, so neither the clients nor the next turn see the earlier messages. They stay stored, and their proposals can still be acted on by id. With nothing said since the last start it changes nothing (acts once). Afterwards the thread goes to its clients again: `supervisorThread` for the panel, `projectState` for a project. A store failure is "store failure".
 
 ## Doctor mode
 

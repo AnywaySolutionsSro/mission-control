@@ -58,6 +58,7 @@ extension SupervisorService {
         busy.insert(path)
         if case .wake = work { wakeRuns[path] = run.id }
         if origin == .onDemand { userRuns.insert(path) }
+        holdThread(path, run: run.id, key: .project(path))
         pushState(path)
         runs[run.id] = Task { await self.execute(run, work: work, project: project, client: client) }
         return []
@@ -79,12 +80,13 @@ extension SupervisorService {
         _ run: SupervisorStore.Run, work: SupervisorWork, project: ProjectInfo, client: ClientOutbox?
     ) async {
         let failure = await perform(run, work: work, project: project)
-        if let failure {
+        let stopped = releaseThread(project.path, run: run.id, answered: failure == nil)
+        if let reported = Self.reportable(failure, stopped: stopped, to: client) {
             let subject = HostErrorSubject(path: project.path)
-            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(reported)", subject: subject)))
         }
         do {
-            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
+            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: stopped ? Self.stoppedByUser : failure, at: clock())
         } catch {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }
@@ -127,19 +129,21 @@ extension SupervisorService {
                 kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
                 ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
             projects: listed)
-        let gate = SupervisorSpendGate(
-            reserve: { amount in await self.reserve(amount, for: run) },
-            settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        let turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
-        // A wake that gave way before its turn began spends nothing.
+        let gate = spendGate(run)
+        var turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
+        // Only a typed message's reply is shown as it is written.
+        turn.streams = run.origin == .onDemand && run.kind == .chat
+        // A wake that gave way, or a run stopped, before its turn began spends nothing.
         if yieldedWakes.contains(run.id) { return Self.wakeGaveWay }
-        switch await BrainEvent.answer(of: brain.turn(turn)) {
+        let replyId = UUID()
+        guard let events = begin(turn, run: run.id, in: project.path, replyId: replyId) else { return Self.stoppedByUser }
+        switch await fold(events, run: run.id, in: project.path) {
         case .failure(let failure):
             return await note(failure)
         case .success(let answer):
             backoff = 0
             do {
-                return try store(answer, of: run, work: work, headSha: context.headSha)
+                return try store(answer, of: run, work: work, headSha: context.headSha, replyId: replyId)
             } catch {
                 return HostErrorText.storeFailure
             }
@@ -174,9 +178,9 @@ extension SupervisorService {
 
     /// Persists and pushes the answer. Nil on success, else why it was not usable. (The
     /// agent answers an ideas run only with ideas and other runs only with text.)
-    private func store(_ answer: SupervisorAnswer, of run: SupervisorStore.Run, work: SupervisorWork, headSha: String?)
-        throws -> String?
-    {
+    private func store(
+        _ answer: SupervisorAnswer, of run: SupervisorStore.Run, work: SupervisorWork, headSha: String?, replyId: UUID
+    ) throws -> String? {
         switch answer {
         case .ideas(let value):
             let drafts: [IdeaDraft]
@@ -200,8 +204,9 @@ extension SupervisorService {
             if case .wake(let goals) = work {
                 try storeWake(text, action: action, goals: goals, of: run)
             } else if case .chat(let message) = work {
+                // The id the draft was streamed under, so the whole reply takes the draft's place.
                 let reply = ThreadMessage(
-                    id: UUID(), projectPath: run.projectPath, role: .supervisor,
+                    id: replyId, projectPath: run.projectPath, role: .supervisor,
                     body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(),
                     ideaId: message.ideaId, action: action)
                 try ledger.insert(reply, runId: run.id)
@@ -335,6 +340,13 @@ extension SupervisorService {
     }
 
     // MARK: - Spending
+
+    /// The run's gate: each request reserved in the ledger before it is sent, settled after.
+    func spendGate(_ run: SupervisorStore.Run) -> SupervisorSpendGate {
+        SupervisorSpendGate(
+            reserve: { amount in await self.reserve(amount, for: run) },
+            settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
+    }
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {

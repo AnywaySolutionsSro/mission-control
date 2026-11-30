@@ -82,19 +82,41 @@ struct SupervisorAgent: Sendable {
     let client: AnthropicClient
     let keys: any APIKeyProvider
 
-    func run(_ task: SupervisorTask, gate: SupervisorSpendGate) async -> Result<SupervisorAnswer, SupervisorAgentError> {
+    /// What a run does as it goes, for a thread's draft: a request begins (its text replaces
+    /// any text before it), text arrives, a tool call runs.
+    enum Progress: Sendable, Equatable {
+        case request
+        case text(String)
+        case tool(name: String, ToolState)
+    }
+
+    /// Why a run that was cancelled before a request sent nothing.
+    static let stopped = "the turn was stopped"
+
+    /// Runs the task. With `progress`, its requests are streamed when the client can, and
+    /// what happens is reported as it happens. A cancelled task sends no further request: it
+    /// ends before reserving one, so a turn stopped before it started spends nothing.
+    func run(
+        _ task: SupervisorTask, gate: SupervisorSpendGate, progress: (@Sendable (Progress) -> Void)? = nil
+    ) async -> Result<SupervisorAnswer, SupervisorAgentError> {
         guard let key = await keys.apiKey(), APIKeyCheck.isUsable(key) else { return .failure(.missingAPIKey) }
         let price = ModelPrice.of(task.model)
+        let streams = progress != nil && client.canStream
         var messages: [JSONValue] = [Self.message("user", .string(task.user))]
         var spent = 0.0
         var allowance = RunAllowance(kind: task.kind)
         var proposal: ThreadAction?
         for request in 1...task.kind.maxRequests {
-            let (body, worst) = Self.next(task, messages: messages, request: request, spent: spent, price: price)
+            let (body, worst) = Self.next(task, messages: messages, request: request, spent: spent, price: price, stream: streams)
             guard spent + worst <= task.runCapUSD else { return .failure(.runCap) }
+            guard !Task.isCancelled else { return .failure(.noAnswer(Self.stopped)) }
             if let reason = await gate.reserve(worst) { return .failure(.refused(reason)) }
+            progress?(.request)
             let response: MessagesResponse
-            switch await client.send(body, apiKey: key) {
+            let sent = streams
+                ? await client.stream(body, apiKey: key) { progress?(.text($0)) }
+                : await client.send(body, apiKey: key)
+            switch sent {
             case .failure(let error):
                 // No response, or one we cannot read: it may have been billed in full.
                 let unknown = error == .transport || { if case .badResponse = error { true } else { false } }()
@@ -113,14 +135,7 @@ struct SupervisorAgent: Sendable {
             guard response.stopReason == "tool_use", !uses.isEmpty else {
                 return Self.finalAnswer(task.kind, response, proposal: proposal)
             }
-            var results: [JSONValue] = []
-            for (index, use) in uses.enumerated() {
-                if index < SupervisorTools.maxCallsPerResponse {
-                    results.append(await Self.toolResult(use, task: task, allowance: &allowance, proposal: &proposal))
-                } else {
-                    results.append(Self.result(use, task: task, text: SupervisorTools.tooManyCalls, isError: true))
-                }
-            }
+            let results = await Self.toolResults(uses, task: task, allowance: &allowance, proposal: &proposal, progress: progress)
             // A reply that only proposed needs no further request.
             if proposal != nil, uses.allSatisfy(Self.isProposal) {
                 return Self.finalAnswer(task.kind, response, proposal: proposal)
@@ -141,19 +156,26 @@ struct SupervisorAgent: Sendable {
 
     /// The next request's body and the most it could cost (margin included).
     private static func next(
-        _ task: SupervisorTask, messages: [JSONValue], request: Int, spent: Double, price: ModelPrice
+        _ task: SupervisorTask, messages: [JSONValue], request: Int, spent: Double, price: ModelPrice, stream: Bool
     ) -> (body: Data, worst: Double) {
         let worst = { (body: Data) in
             price.worstCase(requestBytes: body.count, maxTokens: task.kind.maxTokens) * BudgetPolicy.costMargin
         }
-        let probe = body(task, messages: messages, last: false)
+        let probe = body(task, messages: messages, last: false, stream: stream)
         guard isLast(
             request: request, maxRequests: task.kind.maxRequests, spent: spent, worst: worst(probe), cap: task.runCapUSD)
         else {
             return (probe, worst(probe))
         }
-        let last = body(task, messages: messages, last: true)
+        let last = body(task, messages: messages, last: true, stream: stream)
         return (last, worst(last))
+    }
+
+    /// A tool call's name for an activity line: a registered tool's own name, else "tool".
+    /// The model's text never reaches the line.
+    static func toolName(_ use: JSONValue) -> String {
+        guard let name = use["name"]?.stringValue, SupervisorTools.registry.tool(named: name) != nil else { return "tool" }
+        return name
     }
 
     /// Shown when a reply proposed something and said nothing else.
@@ -213,6 +235,27 @@ struct SupervisorAgent: Sendable {
 
     static let proposedNote = "proposed: the user sees a card and decides; nothing has happened yet"
 
+    /// The results of one reply's tool calls, in order: at most `maxCallsPerResponse` run,
+    /// each reported to `progress` as it starts and ends; the rest are refused.
+    private static func toolResults(
+        _ uses: [JSONValue], task: SupervisorTask, allowance: inout RunAllowance, proposal: inout ThreadAction?,
+        progress: (@Sendable (Progress) -> Void)?
+    ) async -> [JSONValue] {
+        var results: [JSONValue] = []
+        for (index, use) in uses.enumerated() {
+            guard index < SupervisorTools.maxCallsPerResponse else {
+                results.append(result(use, task: task, text: SupervisorTools.tooManyCalls, isError: true))
+                continue
+            }
+            let name = toolName(use)
+            progress?(.tool(name: name, .running))
+            let result = await toolResult(use, task: task, allowance: &allowance, proposal: &proposal)
+            progress?(.tool(name: name, result["is_error"] == .bool(true) ? .refused : .finished))
+            results.append(result)
+        }
+        return results
+    }
+
     /// Runs one tool call through the registry. Of the proposals a reply makes, the first
     /// valid one is kept.
     private static func toolResult(
@@ -255,7 +298,10 @@ struct SupervisorAgent: Sendable {
     /// call `submit_ideas`, any other must answer in text.
     /// With `caching`, the definitions and, when a later request can read it, the conversation
     /// carry a cache breakpoint.
-    static func body(_ task: SupervisorTask, messages: [JSONValue], last: Bool, caching: Bool = cachesPrompt) -> Data {
+    /// With `stream`, the answer is asked for as server-sent events (`AnthropicClient.stream`).
+    static func body(
+        _ task: SupervisorTask, messages: [JSONValue], last: Bool, caching: Bool = cachesPrompt, stream: Bool = false
+    ) -> Data {
         let choice: JSONValue = switch (last, task.kind) {
         case (false, _): .object(["type": .string("auto")])
         case (true, .ideas): .object(["type": .string("tool"), "name": .string(SupervisorTools.submitIdeas)])
@@ -266,6 +312,7 @@ struct SupervisorAgent: Sendable {
             "max_tokens": .number(Double(task.kind.maxTokens)),
             "system": .string(task.system),
         ]
+        if stream { fields["stream"] = .bool(true) }
         // A run with nothing to call (an ideas run without a project aside) is sent without tools.
         let tools = SupervisorTools.registry.definitions(in: task.toolContext)
         // Writing to the cache costs more than reading it; it pays only when a later request

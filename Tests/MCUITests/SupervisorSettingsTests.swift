@@ -14,7 +14,8 @@ private enum Budgets {
     static let end = Date(timeIntervalSince1970: 1_797_336_000)   // 2026-12-15 12:00 UTC
 
     static let active = SupervisorBudget(
-        state: .active, monthlyCapUSD: 200, spentUSD: 42.18, periodStart: start, periodEnd: end, reason: nil
+        state: .active, monthlyCapUSD: 200, spentUSD: 42.18, periodStart: start, periodEnd: end, reason: nil,
+        today: UnattendedToday(scheduledUSD: 0.4, scheduledCeilingUSD: 1.5, wakes: 3, maxWakes: 24)
     )
     static let limited = SupervisorBudget(
         state: .limited, monthlyCapUSD: 200, spentUSD: 171.4, periodStart: start, periodEnd: end,
@@ -98,11 +99,11 @@ struct SupervisorSettingsTests {
         host.draft?.supervisor.hardStopUSD = 250
         let page = SupervisorSettingsPage(host: host, key: key, budget: Budgets.active)
             .padding(Metrics.xxl)
-            .frame(width: 600, height: 1_240, alignment: .top)
+            .frame(width: 600, height: 1_440, alignment: .top)
             .background { Backdrop(isWaiting: false) }
             .environment(\.locale, fixedLocale)
             .environment(\.timeZone, fixedZone)
-        assertAppearances(of: page, size: CGSize(width: 600, height: 1_240), named: "settings-supervisor-page")
+        assertAppearances(of: page, size: CGSize(width: 600, height: 1_440), named: "settings-supervisor-page")
         await shell.shutdown()
     }
 

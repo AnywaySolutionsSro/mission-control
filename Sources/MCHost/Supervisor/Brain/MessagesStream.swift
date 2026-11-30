@@ -1,0 +1,132 @@
+import Foundation
+import MCProtocol
+
+/// One streamed Messages API answer (`"stream": true`), read line by line from its
+/// server-sent events and put back together as the `MessagesResponse` the agent reads. Its
+/// text comes out as it arrives, for the thread's draft. Everything in it is untrusted and
+/// bounded: the bytes read, the number of content blocks, and each tool input's JSON.
+///
+/// Only `data:` lines are read; their `type` says what they carry. An `error` event, a block
+/// out of range, or a stream past its bounds ends it with a `Failure`, which the client turns
+/// into `AnthropicError.badResponse`: the request may have been billed in full.
+struct MessagesStream {
+    struct Failure: Error, Equatable {
+        let reason: String
+    }
+
+    /// Content blocks one answer may have.
+    static let maxBlocks = 64
+
+    private enum Block {
+        case text
+        case tool(id: JSONValue, name: JSONValue)
+        case other(JSONValue)
+    }
+
+    private var blocks: [Int: Block] = [:]
+    /// Each text block's text and each tool block's input JSON so far, grown in place.
+    private var parts: [Int: String] = [:]
+    private var bytes = 0
+    private var started = false
+    private var stopReason: String?
+    private var usage: JSONValue = .object([:])
+
+    /// Reads one line; returns the text it adds to the answer, if any.
+    mutating func read(_ line: String) throws -> String? {
+        bytes += line.utf8.count + 1
+        guard bytes <= AnthropicClient.maxResponseBytes else { throw Failure(reason: "response too large") }
+        guard line.hasPrefix("data:") else { return nil }
+        guard let event = try? JSONDecoder().decode(JSONValue.self, from: Data(line.dropFirst(5).utf8)) else {
+            throw Failure(reason: "not a Messages API event")
+        }
+        switch event["type"]?.stringValue {
+        case "message_start":
+            started = true
+            merge(event["message"]?["usage"])
+        case "content_block_start":
+            try start(event)
+        case "content_block_delta":
+            return try delta(event)
+        case "message_delta":
+            stopReason = event["delta"]?["stop_reason"]?.stringValue ?? stopReason
+            merge(event["usage"])
+        case "error":
+            throw Failure(reason: "the stream ended with an error")
+        default:
+            // `ping`, `content_block_stop`, `message_stop` and kinds added later carry nothing to keep.
+            break
+        }
+        return nil
+    }
+
+    /// The whole answer, once the stream has ended.
+    func response() -> Result<MessagesResponse, AnthropicError> {
+        guard started, let stopReason else { return .failure(.badResponse("the stream ended early")) }
+        var content: [JSONValue] = []
+        for index in blocks.keys.sorted() {
+            let part = parts[index] ?? ""
+            switch blocks[index]! {
+            case .text:
+                content.append(.object(["type": .string("text"), "text": .string(part)]))
+            case .tool(let id, let name):
+                let source = part.isEmpty ? "{}" : part
+                guard let input = try? JSONDecoder().decode(JSONValue.self, from: Data(source.utf8)) else {
+                    return .failure(.badResponse("a tool's input was not JSON"))
+                }
+                content.append(.object(["type": .string("tool_use"), "id": id, "name": name, "input": input]))
+            case .other(let block):
+                content.append(block)
+            }
+        }
+        let body: JSONValue = .object([
+            "content": .array(content), "stop_reason": .string(stopReason), "usage": usage,
+        ])
+        // The counts are read exactly as a whole answer's are.
+        return AnthropicClient.parse(try! JSONEncoder().encode(body))
+    }
+
+    private mutating func start(_ event: JSONValue) throws {
+        let index = try self.index(event)
+        let block = event["content_block"] ?? .null
+        switch block["type"]?.stringValue {
+        case "text":
+            blocks[index] = .text
+            parts[index] = block["text"]?.stringValue ?? ""
+        case "tool_use":
+            blocks[index] = .tool(id: block["id"] ?? .string(""), name: block["name"] ?? .string(""))
+            parts[index] = ""
+        default:
+            blocks[index] = .other(block)
+        }
+    }
+
+    private mutating func delta(_ event: JSONValue) throws -> String? {
+        let index = try self.index(event)
+        let delta = event["delta"] ?? .null
+        switch (blocks[index], delta["type"]?.stringValue) {
+        case (.text?, "text_delta"):
+            let more = delta["text"]?.stringValue ?? ""
+            parts[index, default: ""] += more
+            return more.isEmpty ? nil : more
+        case (.tool?, "input_json_delta"):
+            parts[index, default: ""] += delta["partial_json"]?.stringValue ?? ""
+            return nil
+        default:
+            throw Failure(reason: "a delta for no block of its kind")
+        }
+    }
+
+    private func index(_ event: JSONValue) throws -> Int {
+        guard case .number(let number)? = event["index"], number >= 0, number < Double(Self.maxBlocks),
+              number == number.rounded()
+        else { throw Failure(reason: "a block out of range") }
+        return Int(number)
+    }
+
+    /// The usage counts an event carries; a later count replaces an earlier one.
+    private mutating func merge(_ more: JSONValue?) {
+        guard case .object(let fields)? = more, case .object(var current) = usage else { return }
+        for (key, value) in fields { current[key] = value }
+        usage = .object(current)
+    }
+}

@@ -108,6 +108,8 @@ public final class AppModel {
     public internal(set) var dashboardData = DashboardData()
     /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
     public let supervisorPanel = SupervisorPanelStore()
+    /// The Supervisor's replies being written (`threadDelta`, `threadActivity`).
+    public let threadStreams = ThreadStreams()
     /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
     public let housekeeping = HousekeepingStore()
     /// Agents that run on the Studio without Octopod, and the Ends sent for them
@@ -496,14 +498,21 @@ public final class AppModel {
         case .timelineAppend(let sessionId, let itemId, let offset, let text):
             applyTimelineAppend(sessionId: sessionId, itemId: itemId, offset: offset, text: text)
         case .projectState(let state):
+            threadStreams.clear(state.projectPath)
             projectPage?.apply(state)
             applyProjectSuggestions(state)
         case .ideaUpdated(let idea):
             projectPage?.apply(idea)
         case .threadMessage(let message):
+            threadStreams.apply(message)
             projectPage?.apply(message)
             supervisorPanel.apply(message)
+        case .threadDelta(let thread, let messageId, let offset, let text):
+            applyThreadDelta(thread: thread, messageId: messageId, offset: offset, text: text)
+        case .threadActivity(let thread, let messageId, let activity):
+            applyThreadActivity(thread: thread, messageId: messageId, activity: activity)
         case .supervisorThread(let messages):
+            threadStreams.clear(ThreadMessage.globalThread)
             applySupervisorThread(messages)
         case .projectSummary(let summary):
             projectPage?.apply(summary)

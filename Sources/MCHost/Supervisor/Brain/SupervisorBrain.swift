@@ -55,6 +55,9 @@ struct BrainTurn: Sendable {
     /// The run's budget: every request that costs money is reserved here before it is sent
     /// and settled after. It belongs to this turn's run only.
     let gate: SupervisorSpendGate
+    /// Whether the turn reports its text and tool calls as they happen (`.textDelta`,
+    /// `.activity`): only a turn the user is waiting for in a thread.
+    var streams = false
 }
 
 /// What a tool call is doing, for an activity line. Never the tool's output.
@@ -80,6 +83,8 @@ enum BrainFailure: Error, Sendable, Equatable {
 }
 
 enum BrainEvent: Sendable, Equatable {
+    /// A new request of the turn began: the text streamed before it is not the answer.
+    case restart
     case textDelta(String)
     case activity(toolName: String, state: ToolState)
     /// Something the brain proposes. Only a proposal: it reaches the user as a card.
@@ -97,13 +102,16 @@ extension BrainEvent {
     /// are not kept (the whole text comes with `.finished`). Of the proposals, the first is
     /// kept, and an `.unknown` one never. Nothing after `.finished` or `.failed` is read; a
     /// stream that ends without either is a failure.
-    static func answer(of events: AsyncStream<BrainEvent>) async -> Result<SupervisorAnswer, BrainFailure> {
+    /// `onProgress` sees the text deltas, restarts and activity as they come.
+    static func answer(
+        of events: AsyncStream<BrainEvent>, onProgress: @Sendable (BrainEvent) async -> Void = { _ in }
+    ) async -> Result<SupervisorAnswer, BrainFailure> {
         var proposal: ThreadAction?
         var ideas: JSONValue?
         for await event in events {
             switch event {
-            case .textDelta, .activity:
-                continue
+            case .restart, .textDelta, .activity:
+                await onProgress(event)
             case .proposal(let action):
                 if proposal == nil, action != .unknown { proposal = action }
             case .ideas(let value):
