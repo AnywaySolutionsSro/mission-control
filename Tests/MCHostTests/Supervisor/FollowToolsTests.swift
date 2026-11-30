@@ -472,7 +472,7 @@ import Testing
 
     // MARK: The group
 
-    @Test func theGroupIsOfferedToChatAndPanelOnly() {
+    @Test func theGroupIsOfferedToChatAndPanelAndAttentionToABriefing() {
         #expect(FollowTools.group.tools.map(\.name) == ["session_checks", "ship_readiness", "attention"])
         #expect(FollowTools.all.allSatisfy { $0.kinds == [.chat] && $0.isReadOnly && !$0.needsProject })
         func offered(_ context: ToolContext) -> Set<String> {

@@ -123,8 +123,8 @@ struct SupervisorSwitchCard: View {
     }
 }
 
-/// The daily and weekly briefings: on by default, the hour from which the
-/// day's runs, and the weekday of the weekly one.
+/// The daily and weekly briefings: the switch (on by default), the hour from which the day's
+/// briefing may start, and the weekday of the weekly one.
 struct SupervisorBriefingsCard: View {
     @Binding var briefings: BriefingConfig
 
@@ -135,7 +135,7 @@ struct SupervisorBriefingsCard: View {
         SettingsCard(title: "Briefings") {
             SettingsRow(
                 title: "Write a daily briefing",
-                detail: "One quiet item on Home, the first time Octopod is open after the hour below: what finished, what waits on you, what is stuck and what is next. Up to $0.50 a day, never past the warning."
+                detail: "One quiet item on Home, the first time Octopod is open after the hour below: what finished, what waits on you, what is stuck and what is next. Up to $0.50 a day, within the $1.50 a day shared with scheduled ideas. Never past the warning."
             ) {
                 SettingsSwitch(isOn: $briefings.enabled)
             }

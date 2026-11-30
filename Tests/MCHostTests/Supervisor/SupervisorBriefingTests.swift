@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -23,7 +24,7 @@ struct BriefingRig {
     init(
         brain: (any SupervisorBrain & Recording)? = ScriptedBrain(events: [.finished(text: answer, usage: .dollars(0))]),
         briefings: BriefingConfig = on, store: Store? = nil, clock: TestDate = TestDate(), git: SupervisorFakeGit = SupervisorFakeGit(),
-        connected: Bool = true
+        connected: Bool = true, keys: any APIKeyProvider = FakeKeys()
     ) async throws {
         project = try TempProject()
         self.store = try store ?? Store(path: ":memory:")
@@ -33,7 +34,7 @@ struct BriefingRig {
         turns = brain?.turns ?? SupervisorLogs.Box([])
         let (logs, listed) = (logs, [project.info])
         service = SupervisorService(
-            store: self.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1, briefings: briefings),
+            store: self.store, keys: keys, budget: SupervisorBudgetConfig(billingDay: 1, briefings: briefings),
             projects: { listed }, timeline: { _ in [] }, runner: git, git: .fake, http: http, clock: { clock.now },
             calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } }, home: "", brain: brain)
         if connected { _ = await service.handle(.openSuggestions, client: recorder.outbox) }
@@ -62,11 +63,15 @@ struct BriefingRig {
         ) { "\(try $0.text(0)) \(try $0.text(1)) \(try $0.text(2)) \(try $0.text(3)) \(try $0.text(4))" }
     }
 
-    /// Records `usd` as spent this period by an on-demand chat.
-    func spend(_ usd: Double) throws {
+    /// Records `usd` as spent this period by a finished run of `origin` (an on-demand chat by default).
+    func spend(_ usd: Double, origin: SupervisorRunOrigin = .onDemand) throws {
         try store.rawDatabase.execute(
-            "INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status, charged_usd) VALUES (?, ?, 'chat', 'onDemand', 'm', ?, 'ok', ?)",
-            [.text(UUID().uuidString), .text(path), .real(clock.now.timeIntervalSince1970), .real(usd)])
+            "INSERT INTO supervisor_runs (id, project_path, kind, origin, model, started_at, status, charged_usd) VALUES (?, ?, 'chat', ?, 'm', ?, 'ok', ?)",
+            [.text(UUID().uuidString), .text(path), .text(origin.rawValue), .real(clock.now.timeIntervalSince1970), .real(usd)])
+    }
+
+    func send(_ text: String, path: String? = nil) async -> [ServerMessage] {
+        await service.handle(.sendThreadMessage(projectPath: path ?? self.path, text: text, ideaId: nil), client: nil)
     }
 
     /// A followed, active goal titled `title` of `path` (default this project's; nil: none).
@@ -86,22 +91,27 @@ struct BriefingRig {
     }
 }
 
-/// A brain whose briefing turns wait until they are cancelled, then fail as the API brain's
-/// cancelled turn does; others answer at once.
-struct HeldBriefingBrain: SupervisorBrain, Recording {
+/// A brain whose turns on `holding` threads wait until they are cancelled, then fail as the
+/// API brain's cancelled turn does; others answer at once.
+struct HeldBrain: SupervisorBrain, Recording {
+    let holding: Set<ThreadKey>
     let turns = SupervisorLogs.Box<[BrainTurn]>([])
     let cancelled = SupervisorLogs.Box<[ThreadKey]>([])
-    private let released = SupervisorLogs.Box<AsyncStream<Void>.Continuation?>(nil)
+    private let released = SupervisorLogs.Box<[ThreadKey: AsyncStream<Void>.Continuation]>([:])
+
+    init(holding: Set<ThreadKey> = [.briefing]) {
+        self.holding = holding
+    }
 
     func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent> {
         turns.withLock { $0.append(input) }
         let (gate, open) = AsyncStream<Void>.makeStream()
-        if input.thread == .briefing { released.withLock { $0 = open } } else { open.finish() }
+        let held = holding.contains(input.thread)
+        if held { released.withLock { $0[input.thread] = open } } else { open.finish() }
         return AsyncStream { continuation in
             Task {
                 for await _ in gate {}
-                continuation.yield(
-                    input.thread == .briefing ? .failed(.noAnswer("stopped")) : .finished(text: "Typed answer.", usage: .dollars(0)))
+                continuation.yield(held ? .failed(.noAnswer("stopped")) : .finished(text: "Typed answer.", usage: .dollars(0)))
                 continuation.finish()
             }
         }
@@ -109,7 +119,40 @@ struct HeldBriefingBrain: SupervisorBrain, Recording {
 
     func cancel(thread: ThreadKey) async {
         cancelled.withLock { $0.append(thread) }
-        if thread == .briefing { released.withLock { $0 }?.finish() }
+        released.withLock { $0.removeValue(forKey: thread) }?.finish()
+    }
+}
+
+/// A key provider whose calls wait while it is held, so a test can type a message while a
+/// wake or a briefing is suspended in its budget check.
+final class SuspendingKeys: APIKeyProvider, Sendable {
+    private let state = Mutex<(held: Bool, waiting: [CheckedContinuation<Void, Never>], calls: Int)>((true, [], 0))
+
+    var calls: Int { state.withLock { $0.calls } }
+
+    func apiKey() async -> String? {
+        await withCheckedContinuation { continuation in
+            let goOn = state.withLock { state in
+                state.calls += 1
+                if state.held { state.waiting.append(continuation) }
+                return !state.held
+            }
+            if goOn { continuation.resume() }
+        }
+        return testKey
+    }
+
+    func hold() {
+        state.withLock { $0.held = true }
+    }
+
+    func release() {
+        let waiting = state.withLock { state in
+            state.held = false
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
     }
 }
 
@@ -262,7 +305,7 @@ extension SupervisorService {
     }
 
     @Test func aTypedMessageCancelsARunningBriefing() async throws {
-        let brain = HeldBriefingBrain()
+        let brain = HeldBrain()
         let rig = try await BriefingRig(brain: brain)
         defer { rig.cleanup() }
         #expect(await rig.service.briefingTick() == .daily)

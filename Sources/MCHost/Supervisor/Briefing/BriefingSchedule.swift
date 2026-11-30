@@ -34,6 +34,15 @@ enum BriefingSchedule {
         return calendar.component(.weekday, from: now) == config.weeklyDay ? .weekly : .daily
     }
 
+    /// Whether a briefing fits under the day's ceiling of scheduled spending, which it shares
+    /// with scheduled ideas (`ScheduledIdeasPolicy.dailyCeilingUSD`, $1.50): what scheduled runs
+    /// spent today plus its own cap ($0.50). A spending that is not a finite, non-negative
+    /// number leaves no room.
+    static func hasRoom(scheduledSpentTodayUSD spent: Double) -> Bool {
+        guard spent.isFinite, spent >= 0 else { return false }
+        return spent + SupervisorRunKind.briefing.runCapUSD <= ScheduledIdeasPolicy.dailyCeilingUSD
+    }
+
     /// Where the briefing's news starts: the last briefing it follows on (the last of either
     /// kind for a daily one, the last weekly one for a weekly one), but never before its
     /// window, and never after `now`.

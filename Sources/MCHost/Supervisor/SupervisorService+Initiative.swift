@@ -27,8 +27,9 @@ extension SupervisorService {
 
     /// One tick: the check due next (if the Studio's state allows it), then, when the Studio
     /// is quiet, a scheduled ideas run if one is due, then the followed goals' look and a
-    /// briefing if one is due, then a push of every subscribed project's feed that changed. A tick while another runs does nothing. While
-    /// a housekeeping scan runs the Studio is not quiet, and no check is forced.
+    /// briefing if one is due, then a push of every subscribed project's feed that changed.
+    /// A tick while another runs does nothing. While a housekeeping scan runs the Studio is
+    /// not quiet, and no check is forced.
     func initiativeTick() async {
         guard let runner = initiative.runner, !initiative.ticking else { return }
         initiative.ticking = true

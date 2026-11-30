@@ -24,17 +24,21 @@ extension SupervisorService {
     }
 
     /// Starts the briefing that is due, if any, and returns its kind. Nothing starts with
-    /// briefings off, without a connected client, while a briefing or another scheduled run is
-    /// in flight, when the user dismissed today's item, snoozed or muted it, or when the budget
-    /// refuses a scheduled run (past the warning, no key, the supervisor off). A store that
-    /// cannot be read starts nothing.
+    /// briefings off, without a connected client, while a briefing, another scheduled run or
+    /// a run the user asked for is in flight, past the day's scheduled ceiling, when the user
+    /// dismissed today's item, snoozed or muted either kind, when the budget refuses a
+    /// scheduled run (past the warning, no key, the supervisor off), or when the user typed a
+    /// message while this decided. A store that cannot be read starts nothing.
     func briefingTick() async -> BriefingSchedule.Due? {
-        guard config.briefings.enabled, !busy.contains(Self.briefingKey) else { return nil }
+        let claim = userClaims
+        guard config.briefings.enabled, !busy.contains(Self.briefingKey), userRuns.isEmpty else { return nil }
         let now = clock()
         let lastDaily: Date?
         let lastWeekly: Date?
         do {
-            guard try ledger.scheduledRunsInFlight().isEmpty else { return nil }
+            guard try ledger.scheduledRunsInFlight().isEmpty,
+                  BriefingSchedule.hasRoom(scheduledSpentTodayUSD: try ledger.scheduledSpend(since: calendar.startOfDay(for: now)))
+            else { return nil }
             lastDaily = try ledger.lastBriefing(Self.briefingRunPath(.daily))
             lastWeekly = try ledger.lastBriefing(Self.briefingRunPath(.weekly))
         } catch {
@@ -44,9 +48,10 @@ extension SupervisorService {
         guard let due = BriefingSchedule.due(
             now: now, lastDaily: lastDaily, lastWeekly: lastWeekly, config: config.briefings, calendar: calendar,
             clientActive: subscriberCount > 0),
-            !briefingPutAway(due, now: now),
+            !briefingPutAway(now: now),
             await refusal(path: Self.briefingKey, origin: .scheduled) == nil,
-            config.briefings.enabled
+            // What may have changed while the refusal was asked: the switch, a message, a client.
+            config.briefings.enabled, userClaims == claim, userRuns.isEmpty, subscriberCount > 0
         else { return nil }
         // From the refusal to the launch nothing suspends.
         let since = BriefingSchedule.since(due, now: now, lastDaily: lastDaily, lastWeekly: lastWeekly)
@@ -59,12 +64,15 @@ extension SupervisorService {
         "day:\(Int64(calendar.startOfDay(for: now).timeIntervalSince1970))"
     }
 
-    /// Whether the user put the briefing away: today's dismissed, either kind snoozed past
-    /// now, or the kind muted (whole, or this one). A store failure reads as put away.
-    private func briefingPutAway(_ due: BriefingSchedule.Due, now: Date) -> Bool {
+    /// Whether the user put the briefings away: today's item of either kind dismissed, either
+    /// kind snoozed past now, or the kind muted (whole, or either subject): a daily snooze or
+    /// mute stops the weekly one too. A store failure reads as put away.
+    private func briefingPutAway(now: Date) -> Bool {
         do {
-            return try SuggestionStore(store: sessions).isPutAway(
-                .briefing, subject: due.rawValue, facts: briefingFacts(now: now), kinds: [.briefing], now: now)
+            let feed = SuggestionStore(store: sessions)
+            return try BriefingSchedule.Due.allCases.contains { due in
+                try feed.isPutAway(.briefing, subject: due.rawValue, facts: briefingFacts(now: now), kinds: [.briefing], now: now)
+            }
         } catch {
             log("supervisor: cannot read the feed for a briefing: \(error)")
             return true
