@@ -7,6 +7,7 @@ import Testing
 /// The user could neither click nor focus the session composer in the real window. Host the
 /// real RootView with a session open and ask AppKit which view a click on the composer hits.
 @MainActor
+@Suite(.testWindows)
 struct ComposerHitTests {
     func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
         guard let view else { return nil }
@@ -36,7 +37,7 @@ struct ComposerHitTests {
         model.show(.sessions)
         model.select(session: "s-9b10")
         model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -61,7 +62,7 @@ struct ComposerHitTests {
         model.show(.sessions)
         model.select(session: "s-9b10")
         model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -111,7 +112,7 @@ struct ComposerHitTests {
         model.show(.sessions)
         model.select(session: "s-9b10")
         model.apply(.timeline(sessionId: "s-9b10", items: TimelineFixtures.withPlan, reset: true))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

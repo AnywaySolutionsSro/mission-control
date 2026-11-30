@@ -7,6 +7,7 @@ import Testing
 
 /// The project page's buttons, editor and helpers, called directly.
 @MainActor
+@Suite(.testWindows)
 struct ProjectPageActionTests {
     typealias F = ProjectFixtures
     let sent = SentMessages()
@@ -136,7 +137,7 @@ struct ProjectPageActionTests {
         page.focusComposer()
         editor.sync(focusToken: page.composerFocusToken)
 
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.contentView?.addSubview(PromptEditor.scrollView(around: editor.textView))
@@ -156,7 +157,7 @@ struct ProjectPageActionTests {
 
 /// The project page in dark and light: populated, empty, not configured and busy.
 @MainActor
-@Suite(.serialized, .snapshots(record: .missing))
+@Suite(.testWindows, .serialized, .snapshots(record: .missing))
 struct ProjectPageSnapshotTests {
     typealias F = ProjectFixtures
 

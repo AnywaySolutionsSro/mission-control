@@ -20,6 +20,11 @@ final class ScriptSandbox: Sendable {
         return url
     }
 
+    /// Lets a script that waits with `SubprocessTransportTests.untilGo` go on.
+    func go() throws {
+        _ = try file("go", "", mode: 0o600)
+    }
+
     func spec(_ body: String, arguments: [String] = [], environment: [String: String] = ["PATH": "/usr/bin:/bin"]) throws -> TransportSpec {
         let script = try file("agent-\(UUID().uuidString).sh", "#!/bin/sh\n" + body + "\n", mode: 0o700)
         return TransportSpec(executable: script, arguments: arguments, environment: environment, workingDirectory: folder)
@@ -66,6 +71,14 @@ struct SubprocessTransportTests {
     /// and then complains on stderr that a job's group was already set (it sets it from both
     /// sides), so stderr is closed off first.
     static let jobControl = "exec 2>/dev/null\nset -m\n"
+
+    /// A script waits here until the test calls `ScriptSandbox.go()`: what happens next then
+    /// follows what the test saw, never a time that a busy machine can outlast.
+    static let untilGo = "until [ -e go ]; do sleep 0.05; done"
+
+    /// Bigger than a pipe holds: a write of it is still under way when the agent has read
+    /// its first byte (`head -c 1`), and cannot end while nobody reads the rest.
+    static let pipeful = Data(repeating: 0x61, count: 1 << 20)
 
     static func exited(_ status: Int32?, signal: Int32? = nil, _ reason: AgentExit.Reason, stderr: String = "") -> TransportEvent {
         .exited(AgentExit(status: status, signal: signal, reason: reason, stderrTail: stderr))
@@ -375,15 +388,18 @@ struct SubprocessTransportTests {
     }
 
     @Test func aWriteThatFindsThePipeClosedByAnExitReportsTheExit() async throws {
-        // The agent closes its stdin and exits two seconds later. The write finds the pipe
-        // closed at once, and waits (here: as long as it takes) to learn which it is.
+        // The agent reads the first byte of a write, closes its stdin, and exits only once the
+        // test saw that. So the write is under way before the exit, finds the pipe closed, and
+        // waits (here: as long as it takes) to learn which it is.
         let sandbox = try ScriptSandbox()
         let transport = SubprocessTransport(
-            try sandbox.spec("exec <&-; echo closed; sleep 2; exit 0"), limits: .init(), clock: Date.init,
-            startTime: Spawn.startTime(of:), exitNotice: 60_000)
+            try sandbox.spec("head -c 1 >/dev/null; exec <&-; echo closed; \(Self.untilGo); exit 0"), limits: .init(),
+            clock: Date.init, startTime: Spawn.startTime(of:), exitNotice: 60_000)
         var iterator = try transport.start().makeAsyncIterator()
+        let write = Task { await Self.writeFailure(transport, Self.pipeful) }
         #expect(await iterator.next() == Self.line("closed"))
-        #expect(await Self.writeFailure(transport, Data("x".utf8)) == .notRunning)
+        try sandbox.go()
+        #expect(await write.value == .notRunning)
         #expect(await iterator.next() == Self.exited(0, .endOfStream))
     }
 
@@ -396,12 +412,11 @@ struct SubprocessTransportTests {
     }
 
     @Test func aWriteStuckOnAnAgentThatDoesNotReadEndsWhenItIsStopped() async throws {
-        let running = try RunningScript("echo up; sleep 30")
-        #expect(await running.next() == Self.line("up"))
+        let running = try RunningScript("head -c 1 >/dev/null; echo reading; sleep 30")
         let transport = running.transport
-        let stuck = Task { await Self.writeFailure(transport, Data(repeating: 0x61, count: 1 << 20)) }
-        // Nothing shows from outside that a write is blocked on the full pipe, so this waits.
-        try await Task.sleep(for: .milliseconds(200))
+        let stuck = Task { await Self.writeFailure(transport, Self.pipeful) }
+        // The agent took the first byte, so the write is under way, and nobody reads the rest.
+        #expect(await running.next() == Self.line("reading"))
         #expect(await transport.stop(grace: .milliseconds(100)).reason == .requested)
         // The write may see the closed pipe before the exit is known; it still reports the exit.
         #expect(await stuck.value == TransportFailure.notRunning)
@@ -410,11 +425,16 @@ struct SubprocessTransportTests {
     @Test func aWriteStuckOnADescendantThatKeepsTheInputEndsWithTheAgent() async throws {
         // The background job has a group of its own (`set -m`) and the agent's stdin, which it
         // never reads. The pipe stays open after the agent, so only the exit can end the write.
-        let running = try RunningScript(Self.jobControl + "sleep 300 <&0 &\necho $!\nsleep 3\nexit 0")
+        // The agent exits once the test saw the write under way (its first byte was read).
+        let running = try RunningScript(
+            Self.jobControl + "sleep 300 <&0 &\necho $!\nhead -c 1 >/dev/null\necho reading\n\(Self.untilGo)\nexit 0")
         let escapee = try #require(await running.nextPid())
         defer { kill(escapee, SIGKILL) }
         let transport = running.transport
-        #expect(await Self.writeFailure(transport, Data(repeating: 0x61, count: 1 << 20)) == .notRunning)
+        let write = Task { await Self.writeFailure(transport, Self.pipeful) }
+        #expect(await running.next() == Self.line("reading"))
+        try running.sandbox.go()
+        #expect(await write.value == .notRunning)
         let rest = await running.rest()
         #expect(rest == [Self.exited(0, .endOfStream)])
     }

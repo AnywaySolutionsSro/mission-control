@@ -10,6 +10,7 @@ import Testing
 /// draft, queued bubbles, attachments, the views' own state) must stay with its session,
 /// whatever the selection does in between.
 @MainActor
+@Suite(.testWindows)
 struct SessionIsolationTests {
     typealias F = TimelineFixtures
     static let ended = Fixtures.session("s-a111", project: "atelier", status: .working, age: 30, task: "Ended one")
@@ -183,7 +184,7 @@ struct SessionIsolationTests {
     @Test func switchingSessionsBuildsAFreshSessionView() async throws {
         let model = makeModel()
         model.setComposerDraft("draft of the first", for: Self.ended.id)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 760), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.contentView = NSHostingView(rootView: SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760))
@@ -215,7 +216,7 @@ struct SessionIsolationTests {
 
     /// The board in a window, its first composer holding the keyboard and the model told so.
     func focusedBoard(_ model: AppModel) async throws -> (NSWindow, ComposerTextView) {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 760), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.contentView = NSHostingView(rootView: SessionsBoard(model: model, host: nil).frame(width: 1_000, height: 760))
@@ -292,7 +293,7 @@ struct SessionIsolationTests {
     @Test(.timeLimit(.minutes(15))) func aSheetOpenDuringTheSwitchLeavesTheNewComposerTheKeyboard() async throws {
         let model = makeModel()
         let (window, first) = try await focusedBoard(model)
-        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let sheet = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         window.beginSheet(sheet, completionHandler: nil)
         model.select(session: Self.live.id)
         window.contentView?.layoutSubtreeIfNeeded()

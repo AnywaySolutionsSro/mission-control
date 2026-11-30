@@ -14,6 +14,13 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 
 It prints `check: OK` at the end.
 
+The tests never outlive the check. `swift test` runs each test target in a `swiftpm-testing-helper` process. A test that never ends keeps its helper alive: a `.timeLimit` only cancels the test, and a test that ignores cancellation runs on, so the run never finishes. A run stopped from outside (`timeout`, Ctrl-C) used to leave its helpers behind too, with their test windows. So `scripts/check.sh`:
+
+- runs `scripts/coverage.sh` in the background and waits for it, so a stop from outside reaches its traps at once;
+- finds this worktree's helpers by their bundle path (`swiftpm-testing-helper --test-bundle-path <worktree>/`), and ends them (`TERM`, then `KILL`) whenever it exits, passed, failed or stopped;
+- treats a test run longer than `MC_TEST_DEADLINE` seconds (2 400 by default) as hung: it saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, ends the helpers, and fails;
+- fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
+
 The script also sets `SNAPSHOT_ARTIFACTS` to a fresh temporary folder when it is not set. A failed snapshot's actual image goes there. Each run gets its own folder, so runs in parallel worktrees never overwrite each other's images.
 
 ## Coverage: scripts/coverage.sh
@@ -167,6 +174,8 @@ Harnesses build a whole engine around them:
 ## Timing in tests
 
 The gate runs on a machine that is often busy, and Swift Testing runs a whole target's tests at once in one process. A test that passes alone can then wait minutes for its turn. So no test may fail because time passed. These are the patterns in use:
+- **A real process moves on what the test saw, not on a time.** A script waits for the test where order matters. `SubprocessTransportTests` reads a write's first byte in the agent (`head -c 1`) and prints a line, so the test knows the write is under way; the agent then waits (`SubprocessTransportTests.untilGo`) until the test creates a `go` file in the script's folder (`ScriptSandbox.go()`), and only then exits. So `aWriteThatFindsThePipeClosedByAnExitReportsTheExit` always takes the path where a write finds the pipe closed and waits for the exit, and `aWriteStuckOnADescendantThatKeepsTheInputEndsWithTheAgent` always the path where a blocked write ends with the exit (`SubprocessTransport.writeNow`). They used to sleep two and three seconds in the agent: when the machine kept the write from starting that long, the write found the process gone, the test still passed, and the 100% coverage gate failed on a region nothing else reaches. `aWriteStuckOnAnAgentThatDoesNotReadEndsWhenItIsStopped` waits for the same first byte instead of 200 ms.
+- **A closed descriptor is checked by what it refers to.** The kernel gives the lowest free number to the next `open`, and in a parallel run another test may take a number at once. `SafeRemoverTests.whatCannotBeRemovedStopsTheWalkWithItsError` records the device and inode of the folder the walk opened, and checks that its descriptor no longer refers to that folder, not that the number is free.
 
 - **Waits are bounded by polls, not by a deadline.** `eventually` (`Tests/MCHostTests/Support/EngineHarness.swift`, and its copies in `MCClientTests` and `MCSocketTests`) polls a condition up to 6 000 times, 10 ms apart. A condition that holds returns at once. A busy machine stretches every poll, so the wait grows with the load.
 - **Main-actor waits give the actor away.** In `MCUITests`, `eventually`, `until` and `waitUntil` (`Tests/MCUITests/AppCoordinatorTests.swift`, `ArtifactsUITests.swift`) are the same poll loop on the main actor. Every `@MainActor` test and every snapshot render share that one actor, and the renders of a full run can hold it for minutes. A wall-clock deadline can pass during a single suspension, before the awaited work had a turn; a poll count cannot.
@@ -235,6 +244,15 @@ Text and blur rasterise differently between macOS releases and between machines.
 To change a view on purpose, delete its reference images, run the tests to record new ones, and review the images in the diff.
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
+
+## Test windows
+
+Tests that need a real window (focus, the keyboard, hit tests, scrolling, motion) never show it on the owner's screen.
+
+- `TestWindow` (`Tests/MCUITests/TestWindows.swift`) is the only window a test makes. It is fully transparent (its `alphaValue` stays 0), lets every mouse event through, has no shadow and no ordering animation, stays out of the window cycle, and sits at `TestWindow.offscreen`, a corner no screen reaches. Any frame it is given keeps only its size; after it orders in, it is put back in that corner, since AppKit moves a window that orders in off every screen back onto one. It still orders in, becomes key and main inside the test process and keeps its first responder, so focus tests work. The test process is never activated.
+- A suite that makes test windows is marked `.testWindows` (`TestWindowsTrait`). Every `TestWindow` made while one of its tests runs belongs to that test (`TestWindows.owner`, a task-local), and is ordered out and closed when the test ends, passed, failed or thrown.
+- `TestWindowRuleTests` reads the target's sources: a plain `NSWindow(` anywhere but `TestWindows.swift` fails, and so does a file that makes a `TestWindow` without `.testWindows`. It also checks a test window's frame, transparency and closing.
+- `RealWindows.putAway()` (`SnapshotSupport.swift`) still orders visible windows out while a snapshot renders.
 
 ## View actions in tests
 

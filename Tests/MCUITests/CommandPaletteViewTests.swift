@@ -7,7 +7,7 @@ import Testing
 /// The palette's field and rows, the argument sheet's and output's buttons, the editor's
 /// caret after a completion, and ⌘K from the menu.
 @MainActor
-@Suite(.timeLimit(.minutes(15)))
+@Suite(.testWindows, .timeLimit(.minutes(15)))
 struct CommandPaletteViewTests {
     static let id = CommandPaletteTests.id
 
@@ -121,7 +121,7 @@ struct CommandPaletteViewTests {
 
     /// The review sheet on "Uncommitted" has no field: the catcher holds the keyboard.
     @Test func theKeyCatcherHoldsTheKeyboardWithoutAField() {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         let log = FieldLog()
         var sides: [Int] = []
         var digits: [Int] = []
@@ -191,7 +191,7 @@ struct CommandPaletteViewTests {
     /// Spec §8a.1: the field has the keyboard the moment it is in a window, so keys typed
     /// while the palette appears land in it.
     @Test func theFieldTakesTheKeyboardWhenItAppears() {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         let field = KeyboardTakingField(string: "")
         window.contentView?.addSubview(field)
         #expect(window.firstResponder === field.currentEditor())

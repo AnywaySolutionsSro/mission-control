@@ -7,6 +7,7 @@ import Testing
 /// The New session panel hosted in a real window: who has the keyboard on open and after
 /// each step, and that key events sent through the window reach the steps.
 @MainActor
+@Suite(.testWindows)
 struct NewSessionWindowTests {
     let sent = SentMessages()
 
@@ -21,7 +22,7 @@ struct NewSessionWindowTests {
     }
 
     func makeWindow() -> NSWindow {
-        NSWindow(
+        TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 620, height: 640), styleMask: [.titled], backing: .buffered,
             defer: true)
     }

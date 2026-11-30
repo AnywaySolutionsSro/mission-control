@@ -12,6 +12,7 @@ final class ManualClock: @unchecked Sendable {
 
 /// The keyboard-first New session panel: project, then permissions, then the prompt.
 @MainActor
+@Suite(.testWindows)
 struct NewSessionFlowTests {
     let sent = SentMessages()
     let clock = ManualClock()
@@ -399,7 +400,7 @@ struct NewSessionFlowTests {
         // Outside a window there is nothing to move.
         PromptEditorCoordinator.syncFocus(editor.textView, isActive: true)
 
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
             defer: true)
         let scrollView = PromptEditor.scrollView(around: editor.textView)

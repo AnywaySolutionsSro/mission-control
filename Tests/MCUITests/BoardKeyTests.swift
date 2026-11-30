@@ -8,6 +8,7 @@ import Testing
 /// A6: the keys of the board, of a thread's cards and of a focused card (spec §8.4, §8.5).
 /// Every key comes from `ShortcutCatalog`; nothing takes the keyboard by itself.
 @MainActor
+@Suite(.testWindows)
 struct BoardKeyTests {
     typealias A = AssistantFixtures
 
@@ -215,7 +216,7 @@ struct BoardKeyTests {
 /// ⌥↑ in the real editors: the text view hands the key to the thread before it moves the
 /// caret, in the panel's composer and in a project's Thread.
 @MainActor
-@Suite(.serialized)
+@Suite(.testWindows, .serialized)
 struct ThreadCardKeyWindowTests {
     typealias A = AssistantFixtures
 
@@ -225,7 +226,7 @@ struct ThreadCardKeyWindowTests {
     }
 
     func window(_ view: some View) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 900, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
@@ -280,7 +281,7 @@ struct ThreadCardKeyWindowTests {
 /// has the keyboard walks on with ⌥↑ / ⌥↓ and lets go when it loses it; Escape goes back to
 /// where the card was reached from.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(15)))
+@Suite(.testWindows, .serialized, .timeLimit(.minutes(15)))
 struct CardReviewTests {
     typealias A = AssistantFixtures
 
@@ -303,7 +304,7 @@ struct CardReviewTests {
         model.actOnCard(A.record(message).id)
         #expect(!sent.all.contains(.actOnProposal(id: A.record(message).id)))
         // Drawn, the card asks for the board; once its goal is there, Save works and shows the removals.
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: AssistantCard(model: model, messageId: message.id, kind: .plan(waiting), surface: .panel))
         window.makeKeyAndOrderFront(nil)
