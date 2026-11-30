@@ -6,8 +6,12 @@ import Foundation
 ///
 /// Two sessions whose ids share their first 12 hex digits share a socket path but not a
 /// folder, so their `broker.lock`s do not keep them apart. A broker holds this lock from its
-/// stale check until its socket listens (`BrokerServer.start`); without it, one broker could
-/// probe the other's socket between `bind` and `listen`, read "nobody listens" and remove it.
+/// stale check for as long as its socket listens (`BrokerServer.start` to `stop`). A probe
+/// cannot tell a live socket from a dead one on its own: one between `bind` and `listen`, or
+/// one whose listen backlog is full, refuses a connect with `ECONNREFUSED` just as a dead
+/// one does. So a socket file is removed only by a process that holds this lock right then
+/// (`BrokerServer.removeStale`, `SafeRemover.removeSocket`), and housekeeping judges a socket
+/// dead only while the lock is free (`isFree`).
 ///
 /// Housekeeping removes a lock file only while it holds that lock and no socket is at the
 /// path (`removeUnused`), so lock files do not pile up. A broker that locked a file which was
@@ -76,6 +80,27 @@ final class SocketPathLock: Sendable {
               lstat(socket, &info) != 0, errno == ENOENT, lock.isNamed(by: lockPath)
         else { return false }
         return unlink(lockPath) == 0
+    }
+
+    /// Removes the lock file this lock holds when no socket is at `socket` (its holder removed
+    /// it, or there was none), and only while the path still names the locked file. A broker
+    /// waiting for the lock then finds the path no longer names its file, and starts again on
+    /// a new one.
+    func removeFileIfUnused(socket: String) {
+        let lockPath = Self.path(forSocket: socket)
+        var info = stat()
+        if lstat(socket, &info) != 0, errno == ENOENT, isNamed(by: lockPath) { unlink(lockPath) }
+    }
+
+    /// Whether no process holds the lock of `socket`'s path right now: there is no lock file,
+    /// or it is a regular file of this user that could be locked here. A lock path that is
+    /// anything else counts as held. A broker of this build holds its path's lock for as long
+    /// as its socket listens, so a held lock means "someone may listen", whatever a probe says.
+    static func isFree(socket: String) -> Bool {
+        let opened = open(path(forSocket: socket), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard opened >= 0 else { return errno == ENOENT }
+        let lock = SocketPathLock(opened)
+        return lock.isRegularFileOfOurs && flock(lock.descriptor, LOCK_EX | LOCK_NB) == 0
     }
 
     /// The lock file names of sockets in a listing of the brokers' folder, as socket names.

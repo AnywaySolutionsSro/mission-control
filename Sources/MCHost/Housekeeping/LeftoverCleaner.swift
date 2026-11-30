@@ -152,9 +152,8 @@ struct LeftoverCleaner: Sendable {
         do {
             // (A broker's socket is the one file deleted for good.)
             if leftover.cleanupClass == .brokerJournal, path.hasSuffix(OwnedCaches.socketSuffix) {
+                // (Under its path's lock, which goes with it: `SafeRemover.removeSocket`.)
                 try SafeRemover.removeSocket(at: path, expected: identity, inside: root)
-                // Its path's lock goes with it, unless a broker holds it right now.
-                SocketPathLock.removeUnused(socket: path)
             } else {
                 try SafeRemover.removeTree(at: path, expected: identity, inside: root)
             }

@@ -158,13 +158,16 @@ extension OwnedCaches {
         let owners = folders.filter { socketName(of: $0) == name }
         // (A stored session's socket stays even without its folder: the session may start it again.)
         let isStored = facts.liveSessions.contains { socketName(of: $0) == name }
-        let isStale = owners.isEmpty ? !isStored && nobodyListens(path) : owners.allSatisfy { journal(named: $0, facts) != nil }
+        // (A full backlog refuses a connect as nobody listening would: a held path lock says a broker may listen.)
+        let isStale = owners.isEmpty
+            ? !isStored && SocketPathLock.isFree(socket: path) && nobodyListens(path) : owners.allSatisfy { journal(named: $0, facts) != nil }
         guard isStale else { return nil }
         return Entry(path: path, olderThan: journalQuiet, label: socketLabel, root: facts.root, cleanupClass: .brokerJournal)
     }
 
-    /// Whether connecting to the socket at `path` is refused: nothing listens on it. Any
-    /// other answer, or a path that cannot be a socket's, says someone may.
+    /// Whether connecting to the socket at `path` is refused: nothing listens on it, or a
+    /// listener's backlog is full. Any other answer, or a path that cannot be a socket's, says
+    /// someone may. Never enough alone: `socket(named:)` also asks for a free path lock.
     static func nobodyListens(_ path: String) -> Bool {
         // (A descriptor that could not be made fails to connect with EBADF: someone may listen.)
         let descriptor = (try? BrokerSocket.stream()) ?? -1
@@ -176,11 +179,26 @@ extension OwnedCaches {
 }
 
 extension SafeRemover {
+    /// How often a socket's path lock is tried before a removal gives up: about 50 ms. A lock
+    /// copied into a child for a moment (`posix_spawn`) is let go by then; a broker's is not.
+    static let socketLockAttempts = 5
+
     /// Deletes the socket file at `path` for good: only a socket of this user, still
-    /// `expected`, directly in the real path `root`, never through a link.
+    /// `expected`, directly in the real path `root`, never through a link, and only while its
+    /// path's lock is held here. A broker holds that lock while it starts and listens, so
+    /// its socket is never removed: the lock is then `.failed(errno: EBUSY)`.
     static func removeSocket(at path: String, expected: Identity, inside root: String) throws(Failure) {
         let name = (path as NSString).lastPathComponent
         guard let realRoot = DiskScope.realPath(root), isPlain(path), path == realRoot + "/" + name else { throw .outside }
+        let claim: SocketPathLock
+        do {
+            claim = try SocketPathLock.claim(socket: path, attempts: socketLockAttempts)
+        } catch {
+            throw .failed(errno: lockErrno(error))
+        }
+        // Its path's lock file goes with it, while it is still held here; also one the claim
+        // just made, when this removal fails and no socket is there.
+        defer { claim.removeFileIfUnused(socket: path) }
         let parent = open(realRoot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard parent >= 0 else { throw .failed(errno: errno) }
         defer { close(parent) }
@@ -189,5 +207,12 @@ extension SafeRemover {
               Identity(device: info.st_dev, inode: info.st_ino) == expected
         else { throw .changed }
         guard unlinkat(parent, name, 0) == 0 else { throw .failed(errno: errno) }
+    }
+
+    /// What a socket path lock that could not be taken says: `EBUSY` when another process
+    /// holds it or it is no lock file of ours, else the `errno` of the call that failed.
+    private static func lockErrno(_ error: BrokerSocketError) -> Int32 {
+        if case .system(_, let code) = error { return code }
+        return EBUSY
     }
 }

@@ -346,7 +346,8 @@ final class BrokerServer: Sendable {
 
     private enum Phase {
         case idle
-        case running(any DispatchSourceRead, device: dev_t, inode: ino_t)
+        /// The path's lock is held for as long as the socket listens (see `SocketPathLock`).
+        case running(any DispatchSourceRead, device: dev_t, inode: ino_t, claim: SocketPathLock)
         case stopped
     }
 
@@ -380,16 +381,17 @@ final class BrokerServer: Sendable {
 
     /// Binds the socket and starts to accept, once. The folder must already be private to
     /// this user. A socket that another broker listens on is left alone (`.alreadyRunning`).
+    /// The path's lock is taken first and held until `stop` (or the process's end): while a
+    /// broker listens, no other broker or housekeeping can remove its socket, even when its
+    /// backlog is full and a probe is refused as if nobody listened.
     func start() throws(BrokerSocketError) {
-        // Held until the socket listens (see `SocketPathLock`).
         let claim = try SocketPathLock.claim(socket: path)
         try Self.removeStale(path)
         let listener = try Self.listen(path)
-        withExtendedLifetime(claim) {}
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.descriptor, queue: queue)
         source.setEventHandler { [self] in acceptPending(listener.descriptor, source) }
         source.setCancelHandler { close(listener.descriptor) }
-        state.withLock { $0.phase = .running(source, device: listener.device, inode: listener.inode) }
+        state.withLock { $0.phase = .running(source, device: listener.device, inode: listener.inode, claim: claim) }
         source.resume()
     }
 
@@ -397,10 +399,11 @@ final class BrokerServer: Sendable {
     /// every connection after what is queued for it was written.
     func stop() async {
         let open = state.withLock { state -> [BrokerChannel] in
-            if case .running(let source, let device, let inode) = state.phase {
+            if case .running(let source, let device, let inode, _) = state.phase {
                 source.cancel()
                 Self.remove(path, device: device, inode: inode)
             }
+            // The path's lock goes only once the socket is gone.
             state.phase = .stopped
             defer { state.channels = [:] }
             return Array(state.channels.values)
@@ -410,7 +413,9 @@ final class BrokerServer: Sendable {
 
     // MARK: Listening
 
-    /// Removes a socket file that nobody listens on. Anything else at the path stays.
+    /// Removes a socket file that nobody listens on. Anything else at the path stays. Run only
+    /// while the path's lock is held: no broker of this build listens there then, and the
+    /// probe can only keep the file (a connect that succeeds), never remove a live one alone.
     static func removeStale(_ path: String) throws(BrokerSocketError) {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }
