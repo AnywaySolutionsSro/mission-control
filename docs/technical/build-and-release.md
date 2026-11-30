@@ -53,7 +53,7 @@ Builds `build/Octopod.app` from the SwiftPM release products.
 7. Embeds `Sparkle.framework` in `Contents/Frameworks` and adds the rpath, so the app finds Sparkle only in its own bundle.
 8. Signs every embedded piece inside-out with one identity. `mc-relay` and `octopod-agentd` get no entitlements. `scripts/sign-app.sh` signs every helper it finds in `Contents/MacOS`, so it needs no list.
 9. Verifies the signature (`codesign --verify --strict --deep`).
-10. Runs a launch check: the headless host must load and keep running, with a private temporary root and tmux server.
+10. Runs a launch check: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. The temporary folder is removed on exit.
 
 Environment:
 

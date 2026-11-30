@@ -198,13 +198,17 @@ sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$staged_app"
 codesign --verify --strict --deep "$staged_app"
 
 # Launch check: the headless host must load (dyld, Sparkle, signatures) and keep running.
-# It runs with a private temporary root and tmux server name, never the user's own.
+# It runs with a private temporary root and tmux server name, never the user's own, and a
+# temporary home (HOME, and CFFIXED_USER_HOME, which Foundation's NSHomeDirectory honours),
+# so it never reads or writes the real one. MC_INITIATIVE=off keeps the supervisor's checks
+# (brew, npm, pnpm, pip, softwareupdate) from running, and BROWSER, GH_BROWSER, GIT_EDITOR,
+# EDITOR, VISUAL and PAGER are /usr/bin/true, so nothing it starts can open a window.
 # The temporary root and the host are cleaned up by the EXIT trap whatever happens.
 launch_check() {
     local base="${TMPDIR:-/tmp}" status=0
     local server="mc-build-$$"
     check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")"
-    mkdir -m 700 "$check_dir/root" "$check_dir/projects"
+    mkdir -m 700 "$check_dir/root" "$check_dir/projects" "$check_dir/home"
     # The check starts no session, so it needs no `claude` (a build machine may not have
     # one): the host gets its own config with a placeholder, and the real tmux.
     local tmux_bin
@@ -216,7 +220,10 @@ launch_check() {
         tmuxPath: $tmux
     }' > "$check_dir/root/config.json"
     chmod 600 "$check_dir/root/config.json"
-    MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" \
+    HOME="$check_dir/home" CFFIXED_USER_HOME="$check_dir/home" \
+        BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
+        EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
+        MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" MC_INITIATIVE=off \
         "$main_binary" --host-only 2>"$check_dir/err" &
     check_pid=$!
     sleep "$LAUNCH_CHECK_SECONDS"
