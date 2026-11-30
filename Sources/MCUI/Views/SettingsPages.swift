@@ -29,6 +29,14 @@ struct GeneralSettingsPage: View {
                 StudioCard(resilience: resilience)
                 ReadinessCard(resilience: resilience)
             }
+            SettingsCard(title: "Troubleshooting") {
+                SettingsRow(
+                    title: "Performance diagnostics",
+                    detail: "Write a summary of what the window does, once a second, to client-perf.log in Octopod’s logs folder."
+                ) {
+                    SettingsSwitch(isOn: $settings.performanceDiagnostics)
+                }
+            }
         }
     }
 }

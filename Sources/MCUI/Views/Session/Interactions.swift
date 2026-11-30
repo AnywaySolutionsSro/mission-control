@@ -48,12 +48,28 @@ struct HoverReader<Content: View>: View {
     @State private var pointer = SidebarPointer()
     @Environment(\.hoverPreview) private var preview
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.renderProbe) private var probe
 
     var body: some View {
+        let _ = probe?.note(.hoverReader)
         let isHovered = pointer.isInside || preview
         content(isHovered)
-            .onHover(perform: pointer.set)
+            .onHover(perform: HoverWrite(pointer: pointer, probe: probe).apply)
             .animation(Motion.hover(reduceMotion: reduceMotion), value: isHovered)
+    }
+}
+
+/// The pointer came or went over a `HoverReader`: written only when that changes what is
+/// shown, and counted (performance diagnostics).
+@MainActor
+struct HoverWrite {
+    let pointer: SidebarPointer
+    let probe: RenderProbe?
+
+    func apply(_ inside: Bool) {
+        if pointer.update(inside) {
+            probe?.noteWrite(.hover)
+        }
     }
 }
 

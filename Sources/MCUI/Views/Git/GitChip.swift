@@ -9,7 +9,10 @@ struct GitChip: View {
     let projectPath: String
     @State var isOpen = false
 
+    @Environment(\.renderProbe) private var probe
+
     var body: some View {
+        let _ = probe?.note(.gitChip)
         Button(action: toggle) {
             HStack(spacing: 5) {
                 Image(systemName: info.worktreePath == nil ? "arrow.triangle.branch" : "square.stack.3d.up")

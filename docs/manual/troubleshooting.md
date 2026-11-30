@@ -98,6 +98,17 @@ Its chip or Settings › Supervisor shows why: **Not configured** (no key, no ca
 
 A build made from source never updates itself ("Updates are off in this build."). Install a release.
 
+## Scrolling is choppy, or the laptop runs hot
+
+Turn on performance diagnostics and send the log:
+
+1. Open **Settings › General**, and under **Troubleshooting** turn on **Performance diagnostics**. (Or start Octopod from Terminal with `open -a Octopod --args -MissionControl.performanceDiagnostics YES`.)
+2. Do what feels slow for about 10 seconds: for example, scroll a long conversation up and down.
+3. Turn **Performance diagnostics** off.
+4. Send `~/Library/Application Support/Octopod/logs/client-perf.log` (and `client-perf.1.log`, if there is one). It holds one line per second: the page, the window's size, the display's refresh rate, frames that came late, how often the window was laid out, which parts were drawn, and how many messages went to and came from the Studio, by kind. It holds no message text, file names or keys.
+
+Diagnostics cost a little while on. The log stops at 2 MiB and the oldest lines go first.
+
 ## Logs
 
 The Studio's host logs go to the macOS Console, under the subsystem Octopod, category host.

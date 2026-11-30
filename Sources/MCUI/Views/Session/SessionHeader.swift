@@ -12,7 +12,10 @@ struct SessionHeader: View {
     /// The host runs on this Mac (artifacts are revealed, not downloaded).
     var isLocal = true
 
+    @Environment(\.renderProbe) private var probe
+
     var body: some View {
+        let _ = probe?.note(.sessionHeader)
         HStack(alignment: .center, spacing: Metrics.md) {
             SessionListToggle(isListShown: model.isSessionListShown, onToggle: model.toggleSessionList)
             identity

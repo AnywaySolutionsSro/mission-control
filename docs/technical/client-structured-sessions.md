@@ -836,6 +836,86 @@ Targets, all asserted: no `body` evaluation of the watched views from heartbeats
 acknowledgements, the clock or Git answers; no window layout pass in an idle second; at
 most one conversation draw per frame while a reply streams, and no session view draw.
 
+### Scrolling on the laptop (FEEL3)
+
+The conversation scrolls over local data: `TimelineStore` keeps the drawn window and the
+items in memory, and only **Show earlier** past what the store holds asks the host again
+(`TimelineStore.showEarlier` → `AppModel.reloadTimeline`). Scrolling sends nothing about
+the viewport to the host. What scrolling did cost, and what changed:
+
+- **The window's minimum is not measured.** AppKit asks the window's hosting view for its
+  minimum size on layout passes; behind `.frame(minWidth:minHeight:)` SwiftUI answered by
+  laying the whole window out again at 960 × 620 (the header's `ViewThatFits` choices, the
+  Git chip, the project badge, the conversation). The roots now use `WindowMinimum`
+  (`Sources/MCUI/Views/WindowMinimum.swift`, `.windowMinimum(width:height:)`): a `Layout`
+  that answers a proposal at or below the minimum with the minimum and a larger one with
+  itself, without asking its content; only an ideal-size question (a nil proposal) asks.
+  It places the content centred with the bounds' size. `RootView` holds 960 × 620
+  (`RootView.minimumSize`), `ShellView`'s other phases 760 × 560 (`ShellView.minimumSize`).
+  The window's `contentMinSize` stays the same, and the window resizes and zooms as before.
+- **Scrolling writes observed state only when something shown changes.**
+  `AppModel.conversationScrolled(distanceFromBottom:byUser:in:)` writes the store's
+  `follower` only when it changes (following stops or starts, the pill comes or goes). The
+  list keeps its raw geometry in `ConversationList.Seen`, a reference that is never
+  observed. `SidebarPointer.update` (the pointer over a `HoverReader` or a sidebar element)
+  writes only a change. A changed follower draws `ConversationBody` and the list, never the
+  session view, header, Git chip, project badge, composer or sidebar.
+- **The artifact chips' refresh writes only what changed.** Each reply's
+  `MentionedArtifactChips` asks the Studio to list the session's files when the reply names
+  a path with no chip, at most every 10 s (`MentionedArtifacts.refreshInterval`), also as
+  rows scroll into view. `ArtifactsModel.apply(.artifacts)` and `refresh` now write
+  `listings`, `loading` and `notice` only when they change, so a listing answered the same
+  redraws no row.
+- **Other remote paths, checked.** No row fetches content as it appears other than that
+  listing. The offline cache records messages in place and saves every 30 s on its store's
+  actor (`OfflineCacheKeeper`), never on a scroll. Heartbeats and byte acknowledgements stay
+  on the `HostConnection` actor.
+
+`Tests/MCUITests/Feel/ScrollFeelTests.swift` hosts `RootView` as the app does (the hosting
+view's `sizingOptions` is `[.minSize]`) behind `AppCoordinator` and a `HostConnection` over
+`IdleStudio`, with 400 items (replies with headings, lists and code blocks), and scrolls the
+list's clip view by 60 pt per frame. It asserts, at 1× and 2× and for a remote and a local
+link: no `body` evaluation of the sidebar, board, session view, header, Git chip, project
+badge or composer; the conversation sized only at its own width (`SizingProbe` around the
+list); main-thread work per frame within `FeelBudget.promotionFrame` (8.3 ms, a 120 Hz
+frame). Over a link that answers 60 ms late, scrolling up through the history sends no
+`watchTimeline`, at most one `listArtifacts`, no request twice, applies no timeline
+update, and the reading place holds when the listing lands.
+
+### Performance diagnostics
+
+**Settings › General › Troubleshooting › Performance diagnostics** (`AppSettings.performanceDiagnostics`,
+saved as `MissionControl.performanceDiagnostics`; also a launch argument,
+`-MissionControl.performanceDiagnostics YES`) turns on `PerfDiagnostics`
+(`Sources/MCUI/App/PerfDiagnostics.swift`), owned by `AppShell`.
+
+- While on, there is one `RenderProbe` (`Sources/MCUI/Model/Feel/RenderProbe.swift`), the
+  same counters the tests use: `ShellView` puts it in the environment (`\.renderProbe`) and
+  `PerfDiagnostics` on the model (`AppModel.probe`). Off, there is none, and every counting
+  site is a nil check. Counting is on the main actor, in plain integers and dictionaries
+  keyed by enums or wire names: nothing is formatted per frame.
+- What is counted: `body` evaluations (`RenderProbe.Site`: sidebar, board, session view,
+  header, conversation body and list, rows, Git chip, project badge, composer,
+  `HoverReader`); observed-state writes by source (`RenderProbe.Write`:
+  `conversationScrolled`, `latency`, `clock`, `timelineApply`, `hover`); scroll geometry
+  changes; timeline batches applied; the root's layout passes and their time, and its
+  minimum-size questions and their time (`WindowMinimum`); messages sent and received by
+  wire name, the items answers carried, and the longest time from `watchTimeline`,
+  `listArtifacts` or `gitStatus` to its answer applied (`MessageTally`, counted in
+  `AppCoordinator.enqueue` and `pumpMessages`).
+- Frames: `FrameMeter` (`Sources/MCUI/Views/FrameMeter.swift`), behind the window's content
+  while on, runs a display link and notes each frame in `FrameTally`, against the screen's
+  own rate (`NSScreen.maximumFramesPerSecond`; 60 off screen). A gap over 1.5 frame
+  budgets is a frame over budget.
+- Each second `PerfReport.line` (`Sources/MCUI/Model/Feel/PerfReport.swift`) writes one
+  line to `client-perf.log` in the data folder's `logs` (`RotatingLogFile`, two files of
+  1 MiB) and the counts start again. Fields, in order: `page`, `link` (`remote` or
+  `local`), `window` (size and backing scale), `display` (Hz), `budget`, `frames`,
+  `overBudget`, `longest`, `layouts`, `layoutTime`, `minSizes`, `minSizeTime`, `scrolls`,
+  `timelineApplies`, `writes`, `bodies`, `sent`, `received`, `items`, `answerTime`. Counted
+  kinds read `name:count`, sorted; `-` is none. Pongs and acknowledgements never reach the
+  main actor; only round trips the tile shows are counted (`latency`).
+
 ### Appended text
 
 A growing message comes as `timelineAppend` (spec §8a.7, R25; the client announces

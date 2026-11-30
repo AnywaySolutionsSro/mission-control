@@ -10,6 +10,9 @@ import Foundation
 public enum FeelBudget {
     /// One frame at 60 Hz.
     public static let frame: Duration = .microseconds(16_667)
+    /// One frame at 120 Hz (a ProMotion MacBook Pro): what a scroll frame's main-thread
+    /// work must fit (FEEL3).
+    public static let promotionFrame: Duration = .microseconds(8_333)
     /// Main-thread cost of applying one timeline update at the item cap.
     public static let applyUpdateMedian: Duration = .milliseconds(4)
     public static let applyUpdateWorst: Duration = .milliseconds(8)

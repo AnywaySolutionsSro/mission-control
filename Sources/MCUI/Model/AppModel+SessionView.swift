@@ -181,10 +181,15 @@ extension AppModel {
 
     /// `sessionId`'s list crossed the follow line (`TailFollower.followDistance`); `byUser`
     /// when the user scrolled it. Its list reports for itself, so a late report never
-    /// changes another session's tail.
+    /// changes another session's tail. The store's follower is written only when it changes
+    /// (following stops or starts, the pill comes or goes): scrolling writes no observed
+    /// state otherwise (FEEL3).
     public func conversationScrolled(distanceFromBottom: CGFloat, byUser: Bool, in sessionId: String) {
         guard let store = timelines[sessionId] else { return }
-        store.follower = store.follower.scrolled(distanceFromBottom: distanceFromBottom, byUser: byUser)
+        let next = store.follower.scrolled(distanceFromBottom: distanceFromBottom, byUser: byUser)
+        guard next != store.follower else { return }
+        probe?.noteWrite(.conversationScrolled)
+        store.follower = next
     }
 
     /// Back to the newest row ("↓ N new", Escape on the cursor, a message sent).

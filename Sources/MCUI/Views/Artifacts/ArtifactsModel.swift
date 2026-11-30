@@ -95,9 +95,18 @@ public final class ArtifactsModel {
     public func apply(_ message: ServerMessage) {
         switch message {
         case .artifacts(let sessionId, let items):
-            listings[sessionId] = items
-            loading.remove(sessionId)
-            notice = nil
+            // Only what changed is written: a listing answered the same (the chips' refresh
+            // every `MentionedArtifacts.refreshInterval` while the user reads) redraws no
+            // row of the conversation (FEEL3).
+            if listings[sessionId] != items {
+                listings[sessionId] = items
+            }
+            if loading.contains(sessionId) {
+                loading.remove(sessionId)
+            }
+            if notice != nil {
+                notice = nil
+            }
         case .artifactError(let id, let code, let text) where Self.noticeCodes.contains(code) && isIdle(id):
             notice = CardText.plain(text, maxLength: AppModel.Limits.toast)
         default:
@@ -122,7 +131,9 @@ public final class ArtifactsModel {
     // MARK: Intents
 
     public func refresh(sessionId: String) {
-        loading.insert(sessionId)
+        if !loading.contains(sessionId) {
+            loading.insert(sessionId)
+        }
         send(.listArtifacts(sessionId: sessionId))
     }
 

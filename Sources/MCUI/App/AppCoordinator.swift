@@ -187,6 +187,10 @@ public final class AppCoordinator {
     private func pumpMessages(_ connection: HostConnection) async {
         for await message in connection.messages {
             model.apply(message)
+            if let probe = model.probe {
+                probe.messages.noteApplied(
+                    MessageTally.kind(of: message), items: MessageTally.items(in: message), at: .now)
+            }
             cache?.record(message, at: Date())
             await notifications.handle(message)
         }
@@ -223,6 +227,7 @@ public final class AppCoordinator {
     }
 
     func enqueue(_ message: ClientMessage) {
+        model.probe?.messages.noteSent(message.requestName, at: .now)
         unsent += 1
         outboxSink.yield(message)
     }

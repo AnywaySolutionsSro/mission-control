@@ -207,6 +207,8 @@ extension AppModel {
     private func commitTimeline(_ items: [TimelineItem], reset: Bool) {
         guard let sessionId = watchedSessionId, let store = timelines[sessionId] else { return }
         timelineFlow.noteApplied()
+        probe?.noteTimelineUpdate()
+        probe?.noteWrite(.timelineApply)
         FeelSignpost.interval("timeline.apply") {
             if reset {
                 let keepsPlace = store.isReloadingEarlier
