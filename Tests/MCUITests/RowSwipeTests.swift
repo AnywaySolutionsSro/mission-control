@@ -41,6 +41,16 @@ struct RowSwipeTests {
         #expect(machine.offset == -Self.width)
     }
 
+    @Test func theBeganEventAlwaysPassesOn() {
+        var machine = swipe()
+        // A began that already moves far sideways locks the axis, but goes to the feed too.
+        let began = machine.handle(event(.began, 20, 0))
+        #expect(!began.consumed)
+        #expect(machine.stage == .horizontal && machine.offset == 20)
+        #expect(machine.handle(event(.changed, 10, 0, at: 0.01)).consumed)
+        #expect(machine.offset == 30)
+    }
+
     @Test func aVerticalGestureIsNeverTaken() {
         var machine = swipe()
         _ = machine.handle(event(.began, 0, 3))

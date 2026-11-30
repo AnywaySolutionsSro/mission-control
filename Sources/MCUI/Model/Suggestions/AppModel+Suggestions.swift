@@ -119,8 +119,10 @@ extension AppModel {
         guard store.holdDismiss(id) else { return suggestionKey(.dismiss, on: id, in: store) }
         showUndoToast(
             Self.suggestionDismissedMessage,
-            commit: { [weak self, weak store] in store.map { self?.sendSuggestionDismissal(id, from: $0) } },
-            undo: { [weak store] in store?.releaseDismiss(id) })
+            // The store is held as long as the toast: a project page's feed replaced meanwhile
+            // still sends the dismissal the user made.
+            commit: { [weak self] in self?.sendSuggestionDismissal(id, from: store) },
+            undo: { store.releaseDismiss(id) })
     }
 
     /// The toast went: sent now, or the row comes back when the Studio is out of reach.

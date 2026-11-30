@@ -42,7 +42,7 @@ On a trackpad, swipe a row sideways with two fingers:
 
 The row follows your fingers. Behind it, the button's title (on the left) or **Dismiss** (on the right) shows in colour. Past about a third of the row's width the colour turns solid and the trackpad taps once: lifting your fingers then does it. A quick flick does it too. Lift before that, or swipe back, and the row springs back with nothing done.
 
-Only a clearly sideways swipe moves a row. Scrolling the list up and down works as usual, over the rows too. The swipe follows your fingers whichever **Natural scrolling** setting your Mac has. With **Reduce motion** on, the row returns without the spring. Without a connection to the Studio, rows don't swipe.
+Only a clearly sideways swipe moves a row. Scrolling the list up and down works as usual, over the rows too. A swipe that starts on something covering a row (a message, the field you type in, the part of a row scrolled out of sight) doesn't move it. The swipe follows your fingers whichever **Natural scrolling** setting your Mac has. With **Reduce motion** on, the row returns without the spring. Without a connection to the Studio, rows don't swipe.
 
 Hovering over a row shows a tooltip with the swipes and their keys. VoiceOver offers the button's action and **Dismiss** on each row.
 

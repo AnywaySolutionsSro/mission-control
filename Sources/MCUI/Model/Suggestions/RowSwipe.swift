@@ -39,7 +39,7 @@ struct SwipeEvent: Equatable, Sendable {
 ///
 /// - A gesture is the row's only once it is clearly sideways (`Limits.axisRatio`) past a few
 ///   points (`Limits.slop`); until then, and for the whole of any other gesture, the feed
-///   scrolls as usual.
+///   scrolls as usual. The `began` event is never the row's, so the feed sees every start.
 /// - The row then follows the fingers one to one, up to its width. Toward a side the row does
 ///   not offer it moves a little and stops (`Limits.resistance`), and never commits.
 /// - Lifting past `threshold` commits, and so does a flick: fast enough the same way
@@ -141,7 +141,11 @@ struct RowSwipe: Equatable {
             speed = 0
             lastTime = event.time
             pending = .zero
-            return move(event)
+            // The began event always goes on to the feed's scroll view, which then sees every
+            // gesture start, even one this event already locks sideways.
+            var output = move(event)
+            output.consumed = false
+            return output
         case .changed:
             return move(event)
         case .ended, .cancelled:

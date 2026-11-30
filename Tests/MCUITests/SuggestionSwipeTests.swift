@@ -336,7 +336,11 @@ struct SuggestionSwipeTests {
         // Started outside the row: none of it is the row's.
         #expect(!catcher.route(began, window: window, at: CGPoint(x: 10, y: 20)))
         #expect(!catcher.route(changed, window: window, at: CGPoint(x: 10, y: 120)))
-        // Started in another window: the same.
+        // Started in another window, or in none: the same.
+        let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        #expect(!catcher.route(began, window: other, at: CGPoint(x: 10, y: 120)))
         #expect(!catcher.route(began, window: nil, at: CGPoint(x: 10, y: 120)))
         #expect(received.isEmpty)
         // Started on the row: every event of the gesture is, wherever the pointer is.
@@ -354,6 +358,127 @@ struct SuggestionSwipeTests {
         #expect(removed == 1)
         // Out of the window, the monitor is gone: an event that still arrives passes on.
         #expect(handler(event) === event)
+    }
+
+    /// A window with a feed scrolled over a composer: `catcher` is a row in the feed's
+    /// document, scrolled so its lower part lies under the composer.
+    static func feedWindow(_ catcher: SwipeCatcherView) -> (NSWindow, NSView) {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = root
+        // The feed shows y 100…300 of the window; the composer is below it, y 0…100.
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 100, width: 400, height: 200))
+        let document = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        scroll.documentView = document
+        root.addSubview(scroll)
+        let composer = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
+        root.addSubview(composer)
+        // The row spans document y 0…60; scrolled to show document y 30…230, its lower
+        // half is clipped off under the composer.
+        catcher.frame = CGRect(x: 0, y: 0, width: 400, height: 60)
+        document.addSubview(catcher)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 30))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        return (window, root)
+    }
+
+    @Test func aGestureOverTheRowsClippedPartIsNotTheRows() {
+        let catcher = SwipeCatcherView()
+        catcher.addMonitor = { _, _ in "token" }
+        catcher.removeMonitor = { _ in }
+        catcher.receive = { $0.phase != .began }
+        let (window, _) = Self.feedWindow(catcher)
+        defer { window.close() }
+        let began = SwipeEvent(phase: .began, dx: 0, dy: 0, time: 0)
+        let changed = SwipeEvent(phase: .changed, dx: 30, dy: 0, time: 0.1)
+        // Window y 115 is document y 45: the row's visible part.
+        #expect(catcher.visibleRect.intersection(catcher.bounds).height == 30)
+        #expect(!catcher.route(began, window: window, at: CGPoint(x: 10, y: 115)))
+        #expect(catcher.route(changed, window: window, at: CGPoint(x: 10, y: 115)))
+        // Window y 80 is the composer, over the row's clipped part (document y 10).
+        #expect(catcher.bounds.contains(catcher.convert(CGPoint(x: 10, y: 80), from: nil)))
+        #expect(!catcher.route(began, window: window, at: CGPoint(x: 10, y: 80)))
+        #expect(!catcher.route(changed, window: window, at: CGPoint(x: 10, y: 80)))
+    }
+
+    @Test func aGestureOverAnOverlayOnTheRowIsNotTheRows() {
+        let catcher = SwipeCatcherView()
+        catcher.addMonitor = { _, _ in "token" }
+        catcher.removeMonitor = { _ in }
+        catcher.receive = { $0.phase != .began }
+        let (window, root) = Self.feedWindow(catcher)
+        defer { window.close() }
+        // A toast laid over the row's visible part, at window x 200…400.
+        root.addSubview(NSView(frame: CGRect(x: 200, y: 100, width: 200, height: 40)))
+        let began = SwipeEvent(phase: .began, dx: 0, dy: 0, time: 0)
+        let changed = SwipeEvent(phase: .changed, dx: 30, dy: 0, time: 0.1)
+        #expect(!catcher.route(began, window: window, at: CGPoint(x: 300, y: 115)))
+        #expect(!catcher.route(changed, window: window, at: CGPoint(x: 300, y: 115)))
+        // Beside the toast, the row is uncovered.
+        #expect(!catcher.route(began, window: window, at: CGPoint(x: 100, y: 115)))
+        #expect(catcher.route(changed, window: window, at: CGPoint(x: 100, y: 115)))
+    }
+
+    /// A root that draws its own overlay (as SwiftUI draws a toast): a click on the overlay
+    /// lands on the root itself.
+    final class DrawingRoot: NSView {
+        var overlay = CGRect.zero
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            overlay.contains(convert(point, from: superview)) ? self : super.hitTest(point)
+        }
+    }
+
+    @Test func anOverlayTheWindowDrawsItselfCoversTheRow() {
+        let catcher = SwipeCatcherView()
+        catcher.addMonitor = { _, _ in "token" }
+        catcher.removeMonitor = { _ in }
+        catcher.receive = { $0.phase != .began }
+        let (window, root) = Self.feedWindow(catcher)
+        defer { window.close() }
+        let drawing = DrawingRoot(frame: root.frame)
+        let feed = root.subviews
+        feed.forEach { $0.removeFromSuperview() }
+        feed.forEach(drawing.addSubview)
+        window.contentView = drawing
+        drawing.overlay = CGRect(x: 200, y: 100, width: 200, height: 40)
+        let began = SwipeEvent(phase: .began, dx: 0, dy: 0, time: 0)
+        let changed = SwipeEvent(phase: .changed, dx: 30, dy: 0, time: 0.1)
+        _ = catcher.route(began, window: window, at: CGPoint(x: 300, y: 115))
+        #expect(!catcher.route(changed, window: window, at: CGPoint(x: 300, y: 115)))
+        _ = catcher.route(began, window: window, at: CGPoint(x: 100, y: 115))
+        #expect(catcher.route(changed, window: window, at: CGPoint(x: 100, y: 115)))
+    }
+
+    @Test func aDismissalOutlivesTheFeedThatHeldIt() {
+        let model = makeModel()
+        weak var gone: SuggestionsStore?
+        do {
+            // A project page's feed, replaced while the Undo toast shows.
+            let store = SuggestionsStore(projectPath: ProjectFixtures.path)
+            store.apply(items: [S.env], more: 0, mutes: [])
+            model.swipeDismissSuggestion(S.env.id, in: store)
+            #expect(store.rows.isEmpty && model.toast?.canUndo == true)
+            gone = store
+        }
+        #expect(gone != nil, "the toast keeps the feed while it shows")
+        model.dismissToast()
+        #expect(sent.all == [.dismissSuggestion(id: S.env.id)])
+        #expect(gone == nil, "and lets it go after")
+    }
+
+    @Test func undoReachesAFeedTheToastOutlived() {
+        let model = makeModel()
+        weak var gone: SuggestionsStore?
+        do {
+            let store = SuggestionsStore(projectPath: ProjectFixtures.path)
+            store.apply(items: [S.env], more: 0, mutes: [])
+            model.swipeDismissSuggestion(S.env.id, in: store)
+            gone = store
+        }
+        model.undoToast()
+        #expect(sent.all.isEmpty)
+        #expect(gone == nil)
     }
 
     @Test func theDefaultMonitorIsAppKitsAndIsRemovedWithTheRow() {

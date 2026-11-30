@@ -29,8 +29,8 @@ extension SwipeEvent {
 /// An invisible view behind a suggestion row that reads the trackpad's scroll events for it.
 /// A scroll goes to the view under the pointer and then to the feed's scroll view, never to
 /// a view behind the row, so it watches the window's scroll events (AppKit's local monitor)
-/// while it is in a window. A gesture is the row's only when it began over the row, and an
-/// event is swallowed only when `receive` takes it (the row's sideways swipe); every other
+/// while it is in a window. A gesture is the row's only when it began over the row's visible
+/// part with nothing laid over it (`showsRow(at:)`), and an event is swallowed only when `receive` takes it (the row's sideways swipe); every other
 /// event passes on untouched, so the feed scrolls as usual. Clicks pass through it.
 final class SwipeCatcherView: NSView {
     typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
@@ -72,12 +72,26 @@ final class SwipeCatcherView: NSView {
     }
 
     /// A gesture's start decides whether it is this row's: it began in this view's window,
-    /// over this view. Every later event of it goes to the row, wherever the pointer is.
+    /// over the part of the row that shows (`showsRow(at:)`). Every later event of it goes to
+    /// the row, wherever the pointer is.
     func route(_ swipe: SwipeEvent, window eventWindow: NSWindow?, at point: NSPoint) -> Bool {
         if swipe.phase == .began {
-            tracking = eventWindow != nil && eventWindow === window && bounds.contains(convert(point, from: nil))
+            tracking = eventWindow != nil && eventWindow === window && showsRow(at: point)
         }
         return tracking && receive(swipe)
+    }
+
+    /// `point` (in the window) is on the row as drawn: inside the row's visible part, not on a
+    /// part the feed scrolled under something else, and nothing is laid over it there. A click
+    /// at the point would reach a view that holds the row (`hitTest` lands on an ancestor), and
+    /// one inside the feed's scroll view: a composer, a header, a toast or another overlay
+    /// outside it, AppKit's or SwiftUI's own, takes the point instead.
+    func showsRow(at point: NSPoint) -> Bool {
+        guard visibleRect.intersection(bounds).contains(convert(point, from: nil)),
+              let content = window?.contentView else { return false }
+        let floor = enclosingScrollView ?? content
+        guard let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return false }
+        return isDescendant(of: hit) && hit.isDescendant(of: floor)
     }
 }
 
