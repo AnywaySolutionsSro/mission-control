@@ -81,74 +81,13 @@ extension SupervisorService {
         }
         broadcastGrants()
         guard interruptSessions else { return [] }
-        // The user's own request, sent through the same checked path (`performGranted` interrupts
-        // only a working session); the grant named is the one that covered the session.
-        var interrupted: Set<String> = []
-        for grant in ending {
-            for session in ownSessions(of: [grant]).sorted() where interrupted.insert(session).inserted {
-                guard await app.sessionState(session)?.session.status == .working else { continue }
-                _ = await grantRequests.send(.interrupt(sessionId: session), grant.id)
-            }
+        // The user's own request: an interrupt, as their click sends it (`GrantRequests.interrupt`).
+        // A start of these grants still on its way is interrupted once its session is recorded.
+        interruptOnStart.formUnion(ending.map(\.id))
+        for session in ownSessions(of: ending).sorted() where await app.sessionState(session)?.session.status == .working {
+            _ = await grantRequests.interrupt(session)
         }
         return []
-    }
-
-    /// Ends grants by themselves, as revokes in the audit, and says why in the log.
-    func endGrants(_ grants: [SupervisorGrant], because reason: String) {
-        guard !grants.isEmpty else { return }
-        for grant in grants {
-            do {
-                _ = try grantStore.revoke(grant.id, at: clock())
-                log("supervisor: a grant ended: \(reason)")
-            } catch {
-                log("supervisor: cannot end a grant (\(reason)): \(error)")
-            }
-        }
-        broadcastGrants()
-    }
-
-    /// Every live grant ends: grants were switched off.
-    func endAllGrants(because reason: String) {
-        endGrants((try? grantStore.live(now: clock())) ?? [], because: reason)
-    }
-
-    /// The grants given for `goal` end: it was closed or removed.
-    func endGrants(ofGoal goal: UUID) {
-        endGrants(((try? grantStore.live(now: clock())) ?? []).filter { $0.goalId == goal }, because: "its goal was closed")
-    }
-
-    // MARK: - Sweeping
-
-    /// Writes the `expired` rows of grants that ran out, and ends grants whose project is no
-    /// longer listed or which started three sessions that ended `errored`. Pushes the grants
-    /// when anything changed.
-    func sweepGrants() async {
-        do {
-            if try !grantStore.expire(now: clock()).isEmpty { broadcastGrants() }
-            let live = try grantStore.live(now: clock())
-            guard !live.isEmpty else { return }
-            if let listed = await projects().map({ Set($0.map(\.path)) }) {
-                endGrants(live.filter { !listed.contains($0.projectPath) }, because: "its project is no longer listed")
-            }
-            var errored: [SupervisorGrant] = []
-            for grant in live where await erroredSessions(of: grant) >= Self.erroredSessionsToEnd {
-                errored.append(grant)
-            }
-            endGrants(errored, because: "three of its sessions ended with an error")
-        } catch {
-            log("supervisor: cannot sweep the grants: \(error)")
-        }
-    }
-
-    /// How many sessions started under `grant` the engine lists as `errored`.
-    private func erroredSessions(of grant: SupervisorGrant) async -> Int {
-        let started = ((try? proposals.startedBriefs(thread: grant.projectPath)) ?? [])
-            .filter { $0.record.proposal.doneBy == .grant(grant.id) }
-        var count = 0
-        for item in started where await app.sessionState(item.sessionId)?.session.status == .errored {
-            count += 1
-        }
-        return count
     }
 
     // MARK: - The gate
@@ -159,6 +98,8 @@ extension SupervisorService {
     /// and effort are not known, so only a Claude Code brief that names neither is covered.
     func grantVerdict(for action: ThreadAction, project: String) async -> GrantGate.Verdict {
         guard config.grantsEnabled, project != Self.globalKey, await self.project(project) != nil else { return .card }
+        // A command or an @ mention never goes out under a grant (`GrantText`).
+        if let text = GrantText.sent(by: action), GrantText.refusal(text) != nil { return .card }
         let budget = BudgetView(await budget().state)
         do {
             let now = clock()
@@ -210,14 +151,28 @@ extension SupervisorService {
     /// Whether grants are on, the live grants, and the sessions started under a grant.
     func grantsState() -> GrantsState {
         do {
-            let sessions = try proposals.startedBriefs(thread: nil).filter { item in
+            let started = try proposals.startedBriefs(thread: nil).filter { item in
                 if case .grant? = item.record.proposal.doneBy { return true }
                 return false
-            }.map(\.sessionId)
-            return GrantsState(enabled: config.grantsEnabled, live: try grantStore.live(now: clock()), sessions: sessions)
+            }
+            return GrantsState(
+                enabled: config.grantsEnabled, live: try grantStore.live(now: clock()), sessions: started.map(\.sessionId),
+                starts: started.map { GrantStart(proposalId: $0.record.proposal.id, sessionId: $0.sessionId) })
         } catch {
             log("supervisor: cannot read the grants: \(error)")
             return GrantsState(enabled: config.grantsEnabled, live: [], sessions: [])
+        }
+    }
+
+    /// What a use did: its action, when its proposal is done; refused when it is not.
+    static func outcome(of proposal: SupervisorProposal) -> GrantActivity.Outcome {
+        guard proposal.state == .done else { return .refused }
+        switch proposal.action {
+        case .startBrief: return .started
+        case .replyToSession: return .sent
+        case .sessionControl(_, .interrupt, _): return .interrupted
+        case .sessionControl(_, .compact, _): return .compacted
+        default: return .unknown
         }
     }
 
@@ -231,9 +186,15 @@ extension SupervisorService {
             let entries = try AuditStore(store: sessions).latest(limit: AuditStore.maxRead)
             let grants = Dictionary(
                 try grantStore.grants(ids: entries.map(\.grantId)).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let records = Dictionary(
+                try proposals.records(ids: entries.compactMap(\.proposalId)).map { ($0.proposal.id, $0.proposal) },
+                uniquingKeysWith: { first, _ in first })
             return entries.compactMap { entry in
-                grants[entry.grantId].map {
-                    GrantActivity(kind: GrantActivity.Kind(rawValue: entry.kind.rawValue) ?? .unknown, at: entry.at, grant: $0, proposalId: entry.proposalId)
+                grants[entry.grantId].map { grant in
+                    let proposal = entry.proposalId.flatMap { records[$0] }
+                    return GrantActivity(
+                        kind: GrantActivity.Kind(rawValue: entry.kind.rawValue) ?? .unknown, at: entry.at, grant: grant,
+                        proposalId: entry.proposalId, outcome: proposal.map(Self.outcome), messageId: proposal?.messageId)
                 }
             }
         } catch {

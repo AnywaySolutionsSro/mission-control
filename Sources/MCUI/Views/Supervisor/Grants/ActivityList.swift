@@ -46,7 +46,7 @@ struct ActivityList: View {
                 SettingsNote(symbol: "key", text: Self.emptyText)
             }
             ForEach(Array(model.grants.activity.prefix(Self.shown).enumerated()), id: \.offset) { row in
-                ActivityRow(row: row.element)
+                ActivityRow(model: model, row: row.element)
             }
         }
         .onAppear(perform: model.requestGrantActivity)
@@ -58,6 +58,7 @@ struct ActivityList: View {
 }
 
 struct ActivityRow: View {
+    let model: AppModel
     let row: GrantActivity
 
     var body: some View {
@@ -66,14 +67,31 @@ struct ActivityRow: View {
                 .font(Typography.small.weight(.semibold))
                 .foregroundStyle(row.kind == .used ? Palette.accent : Palette.textSecondary)
                 .frame(width: 64, alignment: .leading)
-            Text(verbatim: GrantWords.scope(row.grant.scope, project: row.grant.projectPath))
-                .font(Typography.small)
-                .foregroundStyle(Palette.textPrimary)
-                .lineLimit(2)
+            VStack(alignment: .leading, spacing: 2) {
+                if let done = GrantWords.outcome(row.outcome) {
+                    Text(verbatim: done)
+                        .font(Typography.small.weight(.semibold))
+                        .foregroundStyle(row.outcome == .refused ? Palette.danger : Palette.textPrimary)
+                }
+                Text(verbatim: GrantWords.scope(of: row.grant, title: model.goalTitle))
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textPrimary)
+                    .lineLimit(2)
+            }
             Spacer(minLength: Metrics.md)
+            if row.messageId != nil {
+                Button("Show", action: show)
+                    .buttonStyle(.link)
+                    .font(Typography.small)
+                    .help("Open the project's page at the card this carried out")
+            }
             Text(row.at, format: .dateTime.month().day().hour().minute())
                 .font(Typography.monoSmall)
                 .foregroundStyle(Palette.textTertiary)
         }
+    }
+
+    func show() {
+        model.showGrantActivity(row)
     }
 }

@@ -9,9 +9,16 @@ public struct GrantRequests: Sendable {
 
     /// The request, and the grant carrying it out (a brief's start uses that grant's claim).
     let send: @Sendable (ClientMessage, UUID) async -> [ServerMessage]
+    /// The user's own interrupt of a session ("Revoke and interrupt its sessions"), as their
+    /// click sends it; no grant is needed or used.
+    let interrupt: @Sendable (String) async -> [ServerMessage]
 
-    init(send: @escaping @Sendable (ClientMessage, UUID) async -> [ServerMessage]) {
+    init(
+        send: @escaping @Sendable (ClientMessage, UUID) async -> [ServerMessage],
+        interrupt: @escaping @Sendable (String) async -> [ServerMessage] = { _ in [.error(noEngine)] }
+    ) {
         self.send = send
+        self.interrupt = interrupt
     }
 
     /// No engine: every request is refused, so every proposal stays a card.
@@ -19,7 +26,9 @@ public struct GrantRequests: Sendable {
 
     /// Through the engine `engine()` gives, which may be gone (then: refused).
     public static func engine(_ engine: @escaping @Sendable () -> HostEngine?) -> GrantRequests {
-        GrantRequests { request, grant in await engine()?.performGranted(request, grant: grant) ?? [.error(noEngine)] }
+        GrantRequests(
+            send: { request, grant in await engine()?.performGranted(request, grant: grant) ?? [.error(noEngine)] },
+            interrupt: { session in await engine()?.handle(.interrupt(sessionId: session)) ?? [.error(noEngine)] })
     }
 }
 
@@ -43,8 +52,12 @@ enum GrantOutcome: Equatable, Sendable {
 /// 4. The audit row and the use (`GrantStore.recordUse`), written together. It checks again that
 ///    the grant is live and has room: a grant revoked after the gate stops here. A throw
 ///    gives the claim back and leaves the card.
-/// 5. The request, through the engine (`GrantRequests`), which checks the session again. There
-///    is no suspension between step 3 and the request: a revoke cannot come between them.
+/// 5. The request, through the engine (`GrantRequests`), which checks the session again. A
+///    revoke after step 4 still stops it: the engine asks `grantMayAct` again at its last
+///    moment before a message or control, a start's claim is honoured only while the grant may
+///    act (`claimBriefStart`), and a start's agent is not launched once it may not
+///    (`HostEngine.begin`). A session already launched when its grant is revoked with "Revoke and
+///    interrupt" is interrupted once recorded (`interruptOnStart`).
 /// 6. The proposal is `done, doneBy: .grant(id)`. A refused request gives the claim back and
 ///    leaves the card; its use stays counted and audited.
 enum GrantExecutor {
@@ -54,7 +67,8 @@ enum GrantExecutor {
 
     /// The one request each grantable action is, as a click would send it. A brief starts in
     /// exactly its own mode, isolation, model and effort, for Claude Code only, from its record;
-    /// a message is plain text; a control is an interrupt or a compact. Nil for everything else.
+    /// a message is plain text; a control is an interrupt or a compact with no instructions. Nil
+    /// for everything else.
     static func request(for action: ThreadAction, proposal: UUID) -> ClientMessage? {
         switch action {
         case .startBrief(let brief):
@@ -66,8 +80,9 @@ enum GrantExecutor {
             return .sendText(sessionId: sessionId, text: text)
         case .sessionControl(let sessionId, .interrupt, _):
             return .interrupt(sessionId: sessionId)
-        case .sessionControl(let sessionId, .compact(let instructions), _):
-            return .runCommand(sessionId: sessionId, command: .compact(instructions: instructions))
+        case .sessionControl(let sessionId, .compact(nil), _):
+            // Instructions are text the brain wrote for the agent: a compact with them stays a card.
+            return .runCommand(sessionId: sessionId, command: .compact(instructions: nil))
         default:
             return nil
         }

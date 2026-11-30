@@ -361,8 +361,8 @@ Sent only to a host that announces `HostFeature.grants`. See [supervisor.md](sup
 
 | Server message | When |
 |---|---|
-| `grants(GrantsState)` | After `openGrants`, and to every client that opened them on each give, revoke, use, expiry, end or switch: `enabled`, the `live` grants, and the `sessions` started under a grant (each cut to 512) |
-| `auditEntries([GrantActivity])` | The answer to `auditEntries` |
+| `grants(GrantsState)` | After `openGrants`, and to every client that opened them on each give, revoke, use, expiry, end or switch: `enabled`, the `live` grants, the `sessions` started under a grant, and `starts` (each session with the proposal it carried out; absent from an earlier host). Each list is cut to 512 |
+| `auditEntries([GrantActivity])` | The answer to `auditEntries`. A used row has `outcome` (`started`, `sent`, `interrupted`, `compacted`, `refused`; `unknown` from a newer host) and `messageId`, when the host can read its proposal |
 
 ### The assistant's messages
 

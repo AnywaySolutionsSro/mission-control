@@ -42,6 +42,8 @@ extension HostEngine {
         case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
             // A paused session reads its agent no more: the message is refused, saying why.
             if let refusal = pauseRefusal(sessionId) { return refusal }
+            // What a grant just sent, sent again from an older client's card: once is enough.
+            if let refusal = grantedDuplicateRefusal(sessionId, text: text, client: client) { return refusal }
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
         case .sendNow(let sessionId, _):

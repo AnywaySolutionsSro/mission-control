@@ -206,18 +206,48 @@ public struct GrantActivity: Codable, Sendable, Hashable {
         }
     }
 
+    /// What a `used` row did, as the host knows it now.
+    public enum Outcome: String, Codable, Sendable {
+        case started, sent, interrupted, compacted
+        /// The engine refused the request after the use was counted.
+        case refused
+        /// A value from a newer host; shown neutrally.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
     public let kind: Kind
     public let at: Date
     /// The grant's terms as they were given.
     public let grant: SupervisorGrant
     /// The proposal a `used` row carried out; nil for every other kind.
     public let proposalId: UUID?
+    /// What that use did; nil for every other kind, and when the host cannot read the proposal.
+    public let outcome: Outcome?
+    /// The thread message of that proposal, to show its card; nil as for `outcome`.
+    public let messageId: UUID?
 
-    public init(kind: Kind, at: Date, grant: SupervisorGrant, proposalId: UUID?) {
+    public init(kind: Kind, at: Date, grant: SupervisorGrant, proposalId: UUID?, outcome: Outcome? = nil, messageId: UUID? = nil) {
         self.kind = kind
         self.at = at
         self.grant = grant
         self.proposalId = proposalId
+        self.outcome = outcome
+        self.messageId = messageId
+    }
+}
+
+/// A session a standing grant started, and the proposal it carried out.
+public struct GrantStart: Codable, Sendable, Hashable {
+    public let proposalId: UUID
+    public let sessionId: String
+
+    public init(proposalId: UUID, sessionId: String) {
+        self.proposalId = proposalId
+        self.sessionId = sessionId
     }
 }
 
@@ -231,24 +261,29 @@ public struct GrantsState: Codable, Sendable, Hashable {
     public let live: [SupervisorGrant]
     /// Ids of sessions started under a grant, newest first.
     public let sessions: [String]
+    /// The same sessions with the proposal each carried out (a done card's End session).
+    public let starts: [GrantStart]
 
     /// The lists are cut to `maxListed`.
-    public init(enabled: Bool, live: [SupervisorGrant], sessions: [String]) {
+    public init(enabled: Bool, live: [SupervisorGrant], sessions: [String], starts: [GrantStart] = []) {
         self.enabled = enabled
         self.live = Array(live.prefix(Self.maxListed))
         self.sessions = Array(sessions.prefix(Self.maxListed))
+        self.starts = Array(starts.prefix(Self.maxListed))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, live, sessions
+        case enabled, live, sessions, starts
     }
 
-    /// Lists over `maxListed` are cut, as the initializer cuts them.
+    /// Lists over `maxListed` are cut, as the initializer cuts them; `starts` is absent from an
+    /// earlier host.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             enabled: try container.decode(Bool.self, forKey: .enabled), live: try container.decode([SupervisorGrant].self, forKey: .live),
-            sessions: try container.decode([String].self, forKey: .sessions))
+            sessions: try container.decode([String].self, forKey: .sessions),
+            starts: try container.decodeIfPresent([GrantStart].self, forKey: .starts) ?? [])
     }
 
     public static let off = GrantsState(enabled: false, live: [], sessions: [])

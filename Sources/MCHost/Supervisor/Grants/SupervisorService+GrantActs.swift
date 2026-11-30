@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 
 /// The Supervisor's side of `GrantExecutor.perform`: when a proposal is offered to the gate,
 /// and how a session's message or control is claimed, given back and marked done under a grant.
@@ -115,11 +116,39 @@ extension SupervisorService {
     /// is usually done already, when its session was recorded (`recordBriefStart`).
     func finishGranted(_ record: ProposalStore.Record, grantId: UUID) {
         settle(record, to: .done)
+        if case .replyToSession(let session, let text) = record.proposal.action {
+            grantedReplies.note(sessionId: session, text: text, at: clock())
+        }
         broadcastGrants()
     }
 
     /// Who carried out a proposal that is now done: the grant acting on it, else the user.
     func doneBy(_ id: UUID) -> SupervisorProposal.Actor {
         grantActs[id].map { .grant($0) } ?? .user
+    }
+}
+
+/// Messages a standing grant sent, for a short while. An older client draws a proposed message
+/// without the host's "sent" mark and sends its text as a plain `sendText`; the engine refuses
+/// such a send of exactly that text to that session within `window` (`HostEngine.handle`).
+/// Thread-safe, so the engine asks it without waiting on the Supervisor's actor.
+final class GrantedReplies: Sendable {
+    static let window: TimeInterval = 600
+    static let maxKept = 64
+
+    private let sent = Mutex<[(sessionId: String, text: String, at: Date)]>([])
+
+    func note(sessionId: String, text: String, at: Date) {
+        sent.withLock { list in
+            list.append((sessionId, text, at))
+            if list.count > Self.maxKept { list.removeFirst(list.count - Self.maxKept) }
+        }
+    }
+
+    /// Whether a grant sent exactly `text` to `sessionId` within `window` before `now`.
+    func sentRecently(sessionId: String, text: String, now: Date) -> Bool {
+        sent.withLock { list in
+            list.contains { $0.sessionId == sessionId && $0.text == text && now.timeIntervalSince($0.at) < Self.window }
+        }
     }
 }

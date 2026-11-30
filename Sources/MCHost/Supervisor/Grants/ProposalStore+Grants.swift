@@ -11,6 +11,13 @@ extension ProposalStore {
         let sessionId: String
     }
 
+    /// The records with these ids (at most `maxRead` are looked up), newest first.
+    func records(ids: [UUID]) throws -> [Record] {
+        let wanted = Array(Set(ids).prefix(Self.maxRead))
+        guard !wanted.isEmpty else { return [] }
+        return try read("id IN (\(BoardStore.placeholders(wanted.count)))", wanted.map { .text($0.uuidString) }, limit: Self.maxRead)
+    }
+
     /// The most bytes of a session id read back; a longer one is not a session the host made.
     static let maxSessionIdBytes = 128
 

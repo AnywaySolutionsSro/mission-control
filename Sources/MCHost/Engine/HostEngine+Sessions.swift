@@ -100,6 +100,8 @@ extension HostEngine {
         try store.saveLaunch(LaunchRecord(
             sessionId: session.id, agent: session.agent, conversationId: nil, model: choice.model, effort: choice.effort,
             workingDirectory: cwd.path))
+        // A grant revoked while its start was on its way: the agent is never launched.
+        guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         agentStarting = true
         let driver = try await ensureRunning(session)
         if let prompt {
@@ -260,3 +262,6 @@ extension HostEngine {
         try transition(session, to: .working)
     }
 }
+
+/// A grant's start whose grant ended before its agent was launched: rolled back, never started.
+struct GrantStartEnded: Error {}

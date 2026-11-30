@@ -21,6 +21,8 @@ final class GrantRig: Sendable {
     let gate = SupervisorLogs.Box<(open: Bool, asked: Int, listed: Bool)>((true, 0, true))
     /// Runs inside the fake engine before it handles each request: a click racing the grant.
     let during = SupervisorLogs.Box<(@Sendable (ClientMessage) async -> Void)?>(nil)
+    /// Runs after a brief's start passed its claim and before its session is recorded.
+    let afterClaim = SupervisorLogs.Box<(@Sendable () async -> Void)?>(nil)
     /// When set, a brief's start is refused with this before it reaches the claim.
     let startAnswer = SupervisorLogs.Box<[ServerMessage]?>(nil)
     private let link = SupervisorLogs.Box<SupervisorService?>(nil)
@@ -31,8 +33,8 @@ final class GrantRig: Sendable {
         project = try shared ?? TempProject()
         ownsProject = shared == nil
         self.store = try store ?? Store(path: ":memory:")
-        let (path, gate, clock, logs, received, answer, link, started, states, during, startAnswer) =
-            (project.info, gate, clock, logs, received, answer, link, started, sessionStates, during, startAnswer)
+        let (path, gate, clock, logs, received, answer, link, started, states, during, startAnswer, afterClaim) =
+            (project.info, gate, clock, logs, received, answer, link, started, sessionStates, during, startAnswer, afterClaim)
         var app = SupervisorAppAccess()
         app.sessionState = { id in
             states.withLock { $0[id] }.map {
@@ -41,18 +43,26 @@ final class GrantRig: Sendable {
                     mcp: [], pendingApprovals: 0, needsLogin: false, models: [], effort: nil)
             }
         }
-        let grants = GrantRequests { request, grant in
+        let grants = GrantRequests(send: { request, grant in
             received.withLock { $0.append(request) }
             if let hook = during.withLock({ $0 }) { await hook(request) }
-            guard case .startSession(let projectPath, _, _, _, _, _, _, _, let origin?, _) = request,
-                  let service = link.withLock({ $0 }) else { return answer.withLock { $0 } }
+            guard let service = link.withLock({ $0 }) else { return answer.withLock { $0 } }
+            guard case .startSession(let projectPath, _, _, _, _, _, _, _, let origin?, _) = request else {
+                // As the engine: a message or a control asks whether the grant may still act.
+                guard await service.grantMayAct(grant) else { return [.error(SupervisorService.grantEnded)] }
+                return answer.withLock { $0 }
+            }
             if let refused = startAnswer.withLock({ $0 }) { return refused }
             // As the engine: the start uses the grant's claim, then is recorded once its session runs.
             if let refusal = await service.startRefusal(origin, projectPath: projectPath, grant: grant) { return [.error(refusal)] }
+            if let hook = afterClaim.withLock({ $0 }) { await hook() }
             let id = "s-grant-" + String(started.withLock { $0 += 1; return $0 })
             await service.recordStart(origin, sessionId: id, projectPath: projectPath)
             return []
-        }
+        }, interrupt: { session in
+            received.withLock { $0.append(.interrupt(sessionId: session)) }
+            return []
+        })
         service = SupervisorService(
             store: self.store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1, grantsEnabled: enabled),
             projects: {

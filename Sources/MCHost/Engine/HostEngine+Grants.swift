@@ -10,7 +10,10 @@ import MCProtocol
 ///   and it uses the claim the grant made (`SupervisorService.claimGranted`).
 /// - a message to a session: plain text, to an idle session;
 /// - an interrupt: of a working session;
-/// - a compact: of an idle session.
+/// - a compact with no instructions: of an idle session.
+///
+/// A prompt or message that opens with `/` or holds an `@` mention is refused (`GrantText`).
+/// A message or a control asks the Supervisor last whether the grant may still act.
 ///
 /// A session's message or control is refused unless the session is listed, structured, its
 /// agent runs, it is not paused, shows no trust question and waits on no approval or
@@ -22,25 +25,48 @@ extension HostEngine {
     /// `grant` is the grant sending it: a brief's start uses that grant's claim of the brief.
     public func performGranted(_ request: ClientMessage, grant: UUID) async -> [ServerMessage] {
         switch request {
-        case .startSession(let path, let prompt, let mode?, .claude?, let model, let effort, let isolation?, nil, let origin?, let title)
+        case .startSession(let path, let prompt?, let mode?, .claude?, let model, let effort, let isolation?, nil, let origin?, let title)
             where origin.proposalId != nil && origin.messageId == nil && origin.ideaId == nil && origin.batch == nil
             && origin.revision == nil && SessionBrief.allowedModes.contains(mode):
+            if let refusal = GrantText.refusal(prompt) { return [.error(refusal)] }
             // As a local click's start (no proof is asked of the Studio itself), with the grant's claim.
             return await startSession(NewSession(
                 projectPath: path, prompt: prompt, mode: mode, agent: .claude, model: model, effort: effort, isolation: isolation,
                 origin: origin, title: title, grant: grant))
-        case .sendText(let sessionId, _, nil, nil, nil):
-            if let refusal = grantedSessionRefusal(sessionId, working: false) { return refusal }
-            return await handle(request, client: nil)
+        case .sendText(let sessionId, let text, nil, nil, nil):
+            if let refusal = GrantText.refusal(text) { return [.error(refusal)] }
+            return await performGrantedControl(request, sessionId: sessionId, working: false, grant: grant)
         case .interrupt(let sessionId):
-            if let refusal = grantedSessionRefusal(sessionId, working: true) { return refusal }
-            return await handle(request, client: nil)
-        case .runCommand(let sessionId, .compact, nil, nil):
-            if let refusal = grantedSessionRefusal(sessionId, working: false) { return refusal }
-            return await handle(request, client: nil)
+            return await performGrantedControl(request, sessionId: sessionId, working: true, grant: grant)
+        case .runCommand(let sessionId, .compact(nil), nil, nil):
+            return await performGrantedControl(request, sessionId: sessionId, working: false, grant: grant)
         default:
             return [.error(Self.notGrantRequest)]
         }
+    }
+
+    /// A message or a control: the grant must still be allowed to act, asked last before
+    /// `handle` with no suspension after it, and the session must be in the state it needs.
+    private func performGrantedControl(_ request: ClientMessage, sessionId: String, working: Bool, grant: UUID) async -> [ServerMessage] {
+        guard await supervisor?.grantMayAct(grant) == true else { return [.error(SupervisorService.grantEnded)] }
+        if let refusal = grantedSessionRefusal(sessionId, working: working) { return refusal }
+        return await handle(request, client: nil)
+    }
+
+    /// Whether the start `request` may still launch its agent: always for a client's start; for a
+    /// grant's, only while that grant may act (`SupervisorService.grantMayAct`).
+    func grantStartMayLaunch(_ request: NewSession) async -> Bool {
+        guard let grant = request.grant else { return true }
+        return await supervisor?.grantMayAct(grant) == true
+    }
+
+    /// A raw `sendText` from a client whose exact text a grant sent to that session a moment ago
+    /// (an older client's proposed-message card, which shows no host mark): refused, so the
+    /// message goes once.
+    func grantedDuplicateRefusal(_ sessionId: String, text: String, client: ClientOutbox?) -> [ServerMessage]? {
+        guard client != nil, let supervisor,
+              supervisor.grantedReplies.sentRecently(sessionId: sessionId, text: text, now: clock()) else { return nil }
+        return [.error(SupervisorService.replyAlreadySent)]
     }
 
     /// Nil when a grant may message or control the session now: `working` for an interrupt,

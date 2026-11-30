@@ -179,7 +179,7 @@ struct ProposalStore: Sendable {
 
     /// The rows `filter` takes whose action is at most `maxActionBytes`, newest first, at most
     /// `limit` (clamped to 0…`maxRead`).
-    private func read(_ filter: String, _ values: [SQLValue], limit: Int = 1) throws -> [Record] {
+    func read(_ filter: String, _ values: [SQLValue], limit: Int = 1) throws -> [Record] {
         try store.withDatabase { db in
             try Self.makeSchema(db)
             return try db.query(

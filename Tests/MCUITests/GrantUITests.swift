@@ -183,9 +183,16 @@ import Testing
             == "Supervisor has 2 grants · 12 m")
         #expect(GrantWords.chip([], now: Fixtures.now) == nil)
         #expect(GrantWords.timeLeft(until: Fixtures.now.addingTimeInterval(30), now: Fixtures.now) == "under a minute")
-        // An expired grant is not shown, nor one from a host without grants.
-        let (model, _) = Self.model(live: [one, Self.grant(.messageOwnSessions(maxPerHour: 2), id: 3, minutesLeft: -1)])
-        #expect(model.liveGrants == [one])
+        // This Mac's clock never hides a grant the host says is live (it may be behind the
+        // Studio's): the chip shows it, and ⌃⌘. still revokes it.
+        let late = Self.grant(.messageOwnSessions(maxPerHour: 2), id: 3, minutesLeft: -1)
+        let (model, sent) = Self.model(live: [one, late])
+        #expect(model.liveGrants == [late, one] && model.hasLiveGrants)
+        let (single, _) = Self.model(live: [late])
+        #expect(single.handle(Self.revokeAll))
+        #expect(GrantWords.chip([late], now: Fixtures.now)?.hasSuffix("· under a minute") == true)
+        model.apply(.grants(GrantsState(enabled: true, live: [one], sessions: [])))
+        sent.clear()
         let chip = VStack { GrantChip(model: model) }.frame(width: 720, height: 44)
         assertAppearances(of: chip, size: CGSize(width: 720, height: 44), named: "grant-chip")
     }
@@ -216,12 +223,13 @@ import Testing
     @Test func theActivityListShowsGivenUsedRevokedExpired() {
         let (model, _) = Self.model()
         let rows = [GrantActivity.Kind.expired, .revoked, .used, .given, .unknown].enumerated().map { index, kind in
-            GrantActivity(kind: kind, at: Fixtures.ago(Double(index) * 600), grant: Self.grant(), proposalId: kind == .used ? UUID() : nil)
+            GrantActivity(kind: kind, at: Fixtures.ago(Double(index) * 600), grant: Self.grant(), proposalId: kind == .used ? UUID() : nil,
+                          outcome: kind == .used ? .sent : nil, messageId: kind == .used ? Fixtures.id(77) : nil)
         }
         model.apply(.auditEntries(rows))
         #expect(model.grants.activity == rows)
         #expect(rows.map { GrantWords.kind($0.kind) } == ["Expired", "Revoked", "Used", "Given", "Changed"])
-        let list = ActivityList(model: model).padding().frame(width: 560)
+        let list = ActivityList(model: model).padding().frame(width: 560).background(Palette.canvas)
             .environment(\.locale, Locale(identifier: "en_US_POSIX")).environment(\.timeZone, TimeZone(identifier: "UTC")!)
         assertAppearances(of: list, size: CGSize(width: 560, height: 260), named: "grant-activity")
     }
@@ -236,11 +244,43 @@ import Testing
         messages.kind = .messageOwnSessions
         messages.count = 4
         #expect(GrantSheet.countText(messages) == "Up to 4 messages an hour" && messages.counts == 1...12)
-        #expect(GrantWords.scope(.controlOwnSessions, project: Self.path) == "interrupt or compact its sessions in mission-control")
+        #expect(GrantWords.scope(.controlOwnSessions, project: Self.path) == "interrupt or compact the sessions a grant started in mission-control")
+        #expect(GrantWords.scope(.messageOwnSessions(maxPerHour: 2), project: Self.path, goal: "Ship")
+            == "message the sessions started for goal “Ship” in mission-control, up to 2 an hour")
+        #expect(GrantWords.scope(.controlOwnSessions, project: Self.path, hasGoal: true)
+            == "interrupt or compact the sessions started for a goal in mission-control")
+        #expect(GrantWords.scope(.startSessions(max: 2, modes: [.plan], worktreeOnly: false), project: Self.path, goal: "Ship")
+            == "start 2 plan sessions for goal “Ship” in mission-control")
         var bad = draft
         bad.hours = 9
         #expect(bad.draft == nil)
         let sheet = GrantSheetHost(model: model).frame(width: 640, height: 600)
         assertAppearances(of: sheet, size: CGSize(width: 640, height: 600), named: "grant-sheet")
+    }
+
+    @Test func revokeAllIsInThePaletteOnlyWhileAGrantIsLive() {
+        let (model, sent) = Self.model(live: [Self.grant()])
+        #expect(model.paletteWithPlaces(for: nil).rows.contains { $0.title == "Revoke all grants" })
+        sent.clear()
+        model.performSupervisorRow(.revokeGrants)
+        #expect(sent.all == [.revokeGrants(id: nil)])
+        model.apply(.grants(GrantsState(enabled: true, live: [], sessions: [])))
+        #expect(!model.paletteWithPlaces(for: nil).rows.contains { $0.title == "Revoke all grants" })
+        #expect(SupervisorPaletteRows.Row.revokeGrants.summary.contains("grant"))
+    }
+
+    @Test func aProposedGrantForAGoalThisMacDoesNotShowOpensNoSheet() {
+        let (model, _) = Self.model()
+        let draft = GrantDraft(scope: .controlOwnSessions, projectPath: Self.path, goalId: UUID(), durationSeconds: 3_600)!
+        model.openGrantSheet(proposed: draft)
+        #expect(model.grants.sheet == nil && model.toast?.message == AppModel.grantGoalUnknown)
+        #expect(model.goalTitle(nil) == nil)
+    }
+
+    @Test func activityWordsSayWhatEachUseDid() {
+        let words = [GrantActivity.Outcome.started, .sent, .interrupted, .compacted, .refused, .unknown].map(GrantWords.outcome)
+        #expect(words == ["started a session", "sent a message", "interrupted a session", "compacted a session", "refused by the Studio",
+                          "did something this version can't name"])
+        #expect(GrantWords.outcome(nil) == nil)
     }
 }

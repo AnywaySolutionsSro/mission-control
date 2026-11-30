@@ -37,7 +37,7 @@ struct GrantSheet: View {
             Stepper(value: field(\.hours), in: 1...8) {
                 Text(verbatim: "For \(current.hours) h")
             }
-            Text(verbatim: "The Supervisor may " + GrantWords.scope(current.scope, project: current.projectPath) + ", for \(current.hours) h.")
+            Text(verbatim: "The Supervisor may " + GrantWords.scope(current.scope, project: current.projectPath, goal: current.goalTitle, hasGoal: current.goalId != nil) + ", for \(current.hours) h.")
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -101,7 +101,11 @@ struct GrantProposalCard: View {
     var body: some View {
         ActionCardFrame {
             Chip(text: "Proposed grant", tone: .accent, symbol: "key")
-            CardFact(text: "May " + GrantWords.scope(draft.scope, project: draft.projectPath))
+            CardFact(text: "May " + GrantWords.scope(
+                draft.scope, project: draft.projectPath, goal: model.goalTitle(draft.goalId), hasGoal: draft.goalId != nil))
+            if draft.goalId != nil, model.goalTitle(draft.goalId) == nil {
+                CardFact(text: Self.unknownGoalText)
+            }
             CardFact(text: InertActionModel.duration(draft.durationSeconds))
             if model.grantsAvailable {
                 Button(action: review) {
@@ -119,6 +123,7 @@ struct GrantProposalCard: View {
     }
 
     static let offText = "Grants are off. Turn them on in Settings › Supervisor on the Studio."
+    static let unknownGoalText = "For a goal this Mac's board doesn't show yet."
 
     func review() {
         model.openGrantSheet(proposed: draft)

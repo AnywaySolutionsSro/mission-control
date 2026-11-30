@@ -300,6 +300,7 @@ import Testing
         let names = try store.rawDatabase.query(
             "SELECT name FROM sqlite_master WHERE name LIKE 'supervisor_grant%' ORDER BY name") { try $0.text(0) }
         #expect(names == [
+            "supervisor_grant_errors", "supervisor_grant_errors_no_change", "supervisor_grant_errors_no_delete",
             "supervisor_grant_uses", "supervisor_grant_uses_grant", "supervisor_grant_uses_no_delete",
             "supervisor_grant_uses_no_replace", "supervisor_grant_uses_no_update", "supervisor_grants",
             "supervisor_grants_fixed_terms", "supervisor_grants_no_delete", "supervisor_grants_no_replace",

@@ -100,6 +100,12 @@ public actor SupervisorService {
     var grantActs: [UUID: UUID] = [:]
     /// The brief starts a grant claimed, by proposal: only that grant's engine request uses them.
     var grantClaims: [UUID: UUID] = [:]
+    /// Grants revoked with "Revoke and interrupt": a start of theirs still on its way is
+    /// interrupted once its session is recorded.
+    var interruptOnStart: Set<UUID> = []
+    /// Messages sent under a grant, so a raw `sendText` of the same text from an older client's
+    /// card is refused (`GrantedReplies`).
+    nonisolated let grantedReplies = GrantedReplies()
     var grantTasks: [UUID: Task<Void, Never>] = [:]
 
     /// `projects` lists the projects the host knows (only those can be opened);
@@ -195,6 +201,8 @@ public actor SupervisorService {
         await broadcastBudget()
         // Switching grants off ends every live grant; either way every client hears it.
         if grantsWereOn, !budget.grantsEnabled { endAllGrants(because: "grants were switched off") }
+        // Switched on again: nothing stored before comes back to life.
+        if !grantsWereOn, budget.grantsEnabled { endAllGrants(because: "grants were switched on again") }
         if grantsWereOn != budget.grantsEnabled { broadcastGrants() }
     }
 

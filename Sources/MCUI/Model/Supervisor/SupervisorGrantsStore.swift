@@ -13,6 +13,8 @@ public final class SupervisorGrantsStore {
     public internal(set) var activity: [GrantActivity] = []
     /// The sheet the user fills in; nil while none is open.
     public internal(set) var sheet: GrantSheetDraft?
+    /// The session a card's End session was pressed for once; a second press ends it.
+    public internal(set) var endingSession: String?
     /// A grant was sent and the host has not answered yet.
     public internal(set) var giving = false
     /// `openGrants` was sent on this link.
@@ -53,9 +55,15 @@ public final class SupervisorGrantsStore {
         giving = false
     }
 
-    /// The grants live at `now`, the soonest to end first.
-    public func live(at now: Date) -> [SupervisorGrant] {
-        state.live.filter { $0.revokedAt == nil && $0.createdAt <= now && now < $0.expiresAt }.sorted { $0.expiresAt < $1.expiresAt }
+    /// The grants the host says are live, the soonest to end first. This Mac's clock never hides
+    /// one: the host ends grants and says so.
+    public var live: [SupervisorGrant] {
+        state.live.filter { $0.revokedAt == nil }.sorted { $0.expiresAt < $1.expiresAt }
+    }
+
+    /// The session grant-started proposal `id` began, if any.
+    public func session(startedBy id: UUID) -> String? {
+        state.starts.first { $0.proposalId == id }?.sessionId
     }
 
     /// Whether a grant started this session ("by Supervisor").

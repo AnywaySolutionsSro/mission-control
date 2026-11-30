@@ -105,7 +105,11 @@ extension SupervisorService {
             else { return Self.unknownProposal }
             if let refusal = Self.refusal(of: record.proposal.state) { return refusal }
             guard record.thread == projectPath else { return Self.otherProject }
-            if let grant { guard grantClaims[id] == grant, index == 0 else { return Self.alreadyStarted } }
+            if let grant {
+                guard grantClaims[id] == grant, index == 0 else { return Self.alreadyStarted }
+                // Revoked, expired or switched off since its claim: it never starts.
+                guard grantMayAct(grant) else { return Self.grantEnded }
+            }
             // Said first, so a second start hears why; the claim below is what holds.
             if grant == nil, try proposals.starts(id).contains(index) { return Self.alreadyStarted }
             if let step = briefs[index].stepId {
@@ -157,6 +161,10 @@ extension SupervisorService {
                   try proposals.recordStart(id, brief: index, sessionId: sessionId)
             else { return }
             if try proposals.started(id).count == briefs.count { settle(record, to: .done) }
+            if let grant = grantActs[id], interruptOnStart.contains(grant) {
+                log("supervisor: a session started as its grant was revoked with its sessions; interrupting it")
+                _ = await grantRequests.interrupt(sessionId)
+            }
             if let step = briefs[index].stepId { try await link(step, to: sessionId, projectPath: projectPath) }
         } catch {
             log("supervisor: recording a brief's start failed: \(error)")

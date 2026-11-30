@@ -9,7 +9,7 @@ struct GrantChip: View {
 
     var body: some View {
         let live = model.liveGrants
-        if let text = GrantWords.chip(live, now: model.now) {
+        if let text = GrantWords.chip(live, now: model.now, title: model.goalTitle) {
             HStack(spacing: Metrics.sm) {
                 Chip(text: text, tone: .signal, symbol: "key.fill")
                     .help("The Supervisor acts without asking within these grants.")
@@ -22,7 +22,7 @@ struct GrantChip: View {
                 .help(Self.revokeAllTitle)
                 Menu {
                     ForEach(live) { grant in
-                        Section(GrantWords.scope(grant.scope, uses: grant.uses, project: grant.projectPath)) {
+                        Section(GrantWords.scope(of: grant, title: model.goalTitle)) {
                             Button("Revoke") { model.revokeGrant(grant.id) }
                             Button("Revoke and interrupt its sessions") { model.revokeGrant(grant.id, interruptSessions: true) }
                         }
@@ -64,4 +64,30 @@ struct BySupervisorChip: View {
     }
 
     static let text = "by Supervisor"
+}
+
+/// "End session" on a card carried out under a grant (assistant spec §7.3.3), while the session
+/// it started runs. Asked twice: the first click turns it into "End it now?".
+struct GrantSessionEnd: View {
+    let model: AppModel
+    let record: SupervisorProposal?
+
+    var body: some View {
+        if let session = model.grantSession(of: record) {
+            let confirming = model.grants.endingSession == session.id
+            Button(action: { press(session) }) {
+                PillLabel(title: confirming ? Self.confirmTitle : Self.title, symbol: "stop.circle", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: confirming ? .deny : .outline))
+            .fixedSize()
+            .help("End the session the Supervisor started under your grant")
+        }
+    }
+
+    static let title = "End session"
+    static let confirmTitle = "End it now?"
+
+    func press(_ session: SessionInfo) {
+        model.endGrantSession(session.id)
+    }
 }

@@ -281,26 +281,57 @@ import Testing
         let harness = try EngineHarness()
         defer { harness.cleanup() }
         let (engine, _) = try Self.grantEngine(harness)
+        let control = try #require(GrantDraft(scope: .controlOwnSessions, projectPath: harness.projectPath, durationSeconds: 3_600))
+        #expect(await engine.handle(.giveGrant(draft: control)) == [])
+        let live = try #require(try GrantStore(store: harness.store).live(now: harness.clock.now).first).id
+        let path = harness.projectPath
+        let proposal = StartOrigin(proposal: UUID())
         let others: [ClientMessage] = [
-            .decide(id: UUID(), verdict: .allow, message: nil), .answerTrustPrompt(sessionId: "s", trust: true),
-            .answerQuestion(id: UUID(), answers: nil), .setSessionMode(sessionId: "s", mode: .bypass),
-            .startSession(projectPath: harness.projectPath, prompt: "p", permissionMode: .bypass, agent: .claude,
-                          origin: StartOrigin(proposal: UUID())),
-            .startSession(projectPath: harness.projectPath, prompt: "p", permissionMode: .plan, agent: .codex, origin: StartOrigin(proposal: UUID())),
-            .startSession(projectPath: harness.projectPath, prompt: "p", permissionMode: .plan, agent: .claude),
-            .startSession(projectPath: harness.projectPath, prompt: "p", permissionMode: .plan, agent: .claude,
-                          origin: StartOrigin(proposal: UUID(), batch: [0])),
-            .runCommand(sessionId: "s", command: .stopTask(id: "t")), .sendText(sessionId: "s", text: "t", queue: true),
-            .giveGrant(draft: GrantDraft(scope: .controlOwnSessions, projectPath: harness.projectPath, durationSeconds: 60)!),
-            .revokeGrants(id: nil), .retire(sessionId: "s"),
+            .decide(id: UUID(), verdict: .allow, message: nil), .decide(id: UUID(), verdict: .deny, message: nil),
+            .answerTrustPrompt(sessionId: "s", trust: true), .answerQuestion(id: UUID(), answers: nil),
+            .setSessionMode(sessionId: "s", mode: .bypass), .setSessionModel(sessionId: "s", model: "m", effort: nil),
+            .resumeSession(sessionId: "s"), .wakeSession(sessionId: "s"), .sendNow(sessionId: "s", text: "t"),
+            .renameSession(sessionId: "s", title: "t"), .retire(sessionId: "s"), .restartSession(sessionId: "s"),
+            .openInTerminal(sessionId: "s", interrupt: true), .returnFromTerminal(sessionId: "s"), .cancelInput(sessionId: "s", clientId: UUID()),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .bypass, agent: .claude, origin: proposal),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .acceptEdits, agent: .claude, origin: proposal),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .codex, origin: proposal),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .claude),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .claude, origin: StartOrigin(proposal: UUID(), batch: [0])),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .claude, origin: StartOrigin(proposal: UUID(), revision: 1)),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .claude, isolation: .worktree,
+                          proof: PresenceProof(signedAt: Date(), signature: Data()), origin: proposal),
+            .startSession(projectPath: path, prompt: "p", permissionMode: .plan, agent: .claude, isolation: .worktree,
+                          origin: StartOrigin(messageId: UUID(), ideaId: nil, proposalId: UUID())),
+            .runCommand(sessionId: "s", command: .stopTask(id: "t")), .runCommand(sessionId: "s", command: .compact(instructions: "x")),
+            .runCommand(sessionId: "s", command: .newConversation), .runCommand(sessionId: "s", command: .compact(instructions: nil),
+                                                                              proof: PresenceProof(signedAt: Date(), signature: Data())),
+            .sendText(sessionId: "s", text: "t", queue: true), .sendText(sessionId: "s", text: "t", clientId: UUID()),
+            .sendText(sessionId: "s", text: "t", mentions: []),
+            .giveGrant(draft: control), .revokeGrants(id: nil), .actOnProposal(id: UUID()), .dismissProposalRecord(id: UUID()),
+            .recordProposalControl(messageId: UUID(), projectPath: path), .sendProposedReply(messageId: UUID(), projectPath: path, text: "t"),
+            .runHookTest(messageId: UUID()), .applyConfigChange(messageId: UUID()), .confirmGitAction(token: UUID()),
+            .purgeCleanup(id: UUID()), .endLingeringSessions(ids: ["x"]), .addProjectSource(path: path),
+            .sendThreadMessage(projectPath: path, text: "t", ideaId: nil),
         ]
         for message in others {
-            #expect(await engine.performGranted(message, grant: UUID()) == [.error(HostEngine.notGrantRequest)], "\(message)")
+            #expect(await engine.performGranted(message, grant: live) == [.error(HostEngine.notGrantRequest)], "\(message)")
         }
-        // A session's message or control: never to an unknown session.
+        // A command or an @ mention, as a prompt or a message: refused before anything else.
+        for text in ["/compact", "  /clear", "read @Sources/secret.swift", "@~/.ssh/id_ed25519 please", "mail me@example.com"] {
+            #expect(await engine.performGranted(.sendText(sessionId: "s", text: text), grant: live) != [.error(HostEngine.grantSessionState)])
+            #expect(GrantText.refusal(text) != nil, "\(text)")
+            #expect(await engine.performGranted(.startSession(
+                projectPath: path, prompt: text, permissionMode: .plan, agent: .claude, isolation: .worktree, origin: proposal), grant: live)
+                == [.error(GrantText.refusal(text)!)])
+        }
+        #expect(GrantText.refusal("Use the @ sign, then a space: @ ok") == nil && GrantText.refusal("ends with @") == nil)
+        // A session's message or control: never to an unknown session, and never for a grant
+        // that may no longer act.
         for message in [ClientMessage.sendText(sessionId: "s", text: "t"), .interrupt(sessionId: "s"),
                         .runCommand(sessionId: "s", command: .compact(instructions: nil))] {
-            #expect(await engine.performGranted(message, grant: UUID()) == [.error(HostEngine.grantSessionState)])
+            #expect(await engine.performGranted(message, grant: live) == [.error(HostEngine.grantSessionState)])
+            #expect(await engine.performGranted(message, grant: UUID()) == [.error(SupervisorService.grantEnded)])
         }
     }
 
@@ -334,8 +365,9 @@ import Testing
         try harness.store.insert(DecisionRecord(
             id: UUID(), sessionId: session.id, requestId: "r-1", toolName: "Bash", headline: "h", detail: "ls", status: .pending,
             decidedBy: nil, reason: nil, createdAt: harness.clock.now, decidedAt: nil))
-        #expect(await engine.performGranted(.sendText(sessionId: session.id, text: "go"), grant: UUID()) == [.error(HostEngine.grantSessionState)])
-        #expect(await engine.performGranted(.runCommand(sessionId: session.id, command: .compact(instructions: nil)), grant: UUID())
+        let grantId = try #require(try GrantStore(store: harness.store).live(now: harness.clock.now).first).id
+        #expect(await engine.performGranted(.sendText(sessionId: session.id, text: "go"), grant: grantId) == [.error(HostEngine.grantSessionState)])
+        #expect(await engine.performGranted(.runCommand(sessionId: session.id, command: .compact(instructions: nil)), grant: grantId)
             == [.error(HostEngine.grantSessionState)])
     }
 

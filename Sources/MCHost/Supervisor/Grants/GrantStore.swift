@@ -54,6 +54,23 @@ struct GrantStore: Sendable {
         ) STRICT
         """,
         "CREATE INDEX IF NOT EXISTS supervisor_grant_uses_grant ON supervisor_grant_uses (grant_id, used_at)",
+        // The sessions a grant started that were seen ending `errored`: kept when the session is gone.
+        """
+        CREATE TABLE IF NOT EXISTS supervisor_grant_errors (
+            grant_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            at REAL NOT NULL,
+            PRIMARY KEY (grant_id, session_id)
+        ) STRICT
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grant_errors_no_change BEFORE UPDATE ON supervisor_grant_errors
+        BEGIN SELECT RAISE(ABORT, 'grant errors are append-only'); END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS supervisor_grant_errors_no_delete BEFORE DELETE ON supervisor_grant_errors
+        BEGIN SELECT RAISE(ABORT, 'grant errors are append-only'); END
+        """,
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_grant_uses_no_replace BEFORE INSERT ON supervisor_grant_uses
         WHEN EXISTS (SELECT 1 FROM supervisor_grant_uses WHERE rowid = NEW.rowid)
@@ -104,7 +121,7 @@ struct GrantStore: Sendable {
         return try store.withDatabase { db in
             try Self.makeSchema(db)
             return try Self.grants(
-                db, where: "revoked_at IS NULL AND created_at <= ?3 AND expires_at > ?3 ORDER BY expires_at, id LIMIT ?4",
+                db, where: "revoked_at IS NULL AND created_at <= ?3 AND expires_at > ?3 AND \(Self.notExpiredClause) ORDER BY expires_at, id LIMIT ?4",
                 [.real(seconds), .int(Int64(Self.maxRead))]
             ).filter { $0.isLive(at: now) }
         }
@@ -185,7 +202,7 @@ struct GrantStore: Sendable {
             try Self.makeSchema(db)
             try db.transaction {
                 let found = try Self.grants(db, where: "id = ?3", [.text(id.uuidString)])
-                guard let grant = found.first, grant.isLive(at: at) else { throw Failure.notLive }
+                guard let grant = found.first, grant.isLive(at: at), try !Self.hasExpiredRow(id, db) else { throw Failure.notLive }
                 guard try Self.hasRoom(grant, at: at, db) else { throw Failure.usedUp }
                 try AuditStore.insert(entry, into: db)
                 try db.execute("UPDATE supervisor_grants SET uses = uses + 1 WHERE id = ?", [.text(id.uuidString)])
@@ -245,6 +262,34 @@ struct GrantStore: Sendable {
                 }
                 return valid.map(\.0)
             }
+        }
+    }
+
+    /// A grant with an `expired` audit row is never live again, even when the clock goes back.
+    static let notExpiredClause =
+        "NOT EXISTS (SELECT 1 FROM supervisor_audit WHERE kind = 'expired' AND grant_id = supervisor_grants.id)"
+
+    private static func hasExpiredRow(_ id: UUID, _ db: SQLiteDatabase) throws -> Bool {
+        try db.query(
+            "SELECT COUNT(*) FROM supervisor_audit WHERE kind = 'expired' AND grant_id = ?", [.text(id.uuidString)]) { $0.int(0) }[0] > 0
+    }
+
+    /// Notes that session `sessionId`, which grant `id` started, was seen ending `errored`; once.
+    func noteErrored(_ id: UUID, sessionId: String, at: Date) throws {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            try db.execute(
+                "INSERT INTO supervisor_grant_errors (grant_id, session_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                [.text(id.uuidString), .text(sessionId), .real(at.timeIntervalSince1970)])
+        }
+    }
+
+    /// How many sessions grant `id` started were ever seen ending `errored`.
+    func erroredCount(_ id: UUID) throws -> Int {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return Int(try db.query(
+                "SELECT COUNT(*) FROM supervisor_grant_errors WHERE grant_id = ?", [.text(id.uuidString)]) { $0.int(0) }[0])
         }
     }
 

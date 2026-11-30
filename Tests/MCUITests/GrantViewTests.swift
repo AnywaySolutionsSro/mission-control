@@ -144,4 +144,46 @@ import Testing
         model.apply(.error("something went wrong"))
         #expect(!model.grants.giving && model.grants.sheet != nil)
     }
+
+    @Test func aCardDoneUnderAGrantEndsItsSessionOnASecondClick() throws {
+        let brief = AssistantFixtures.brief("Step")
+        let message = AssistantFixtures.message(1, .startBrief(brief))
+        let (model, sent) = AssistantFixtures.page([message])
+        let record = AssistantFixtures.record(message)
+        let done = SupervisorProposal(id: record.id, messageId: message.id, action: record.action, state: .done, doneBy: .grant(UUID()))
+        model.apply(.proposalUpdated(done))
+        model.apply(hostFeatures: [.supervisorAssistant, .assistantEdits, .grants])
+        let session = SessionInfo(id: "s-g", name: "atelier", projectPath: G.path, status: .working, lastActivity: Fixtures.ago(5), task: nil)
+        model.apply(.event(seq: 9, .snapshot(sessions: [session], pending: [])))
+        #expect(model.grantSession(of: done) == nil)
+        model.apply(.grants(GrantsState(enabled: true, live: [], sessions: ["s-g"], starts: [GrantStart(proposalId: done.id, sessionId: "s-g")])))
+        #expect(model.grantSession(of: done)?.id == "s-g")
+        #expect(model.grantSession(of: record) == nil)
+        let end = GrantSessionEnd(model: model, record: done)
+        render(end, size: CGSize(width: 300, height: 40))
+        sent.clear()
+        end.press(session)
+        #expect(sent.all.isEmpty && model.grants.endingSession == "s-g")
+        render(end, size: CGSize(width: 300, height: 40))
+        end.press(session)
+        #expect(sent.all == [.retire(sessionId: "s-g")] && model.grants.endingSession == nil)
+        render(BriefCard(model: model, record: done, brief: BriefCardModel(brief), surface: .project), size: CGSize(width: 560, height: 400))
+        #expect(GrantSessionEnd.title == "End session" && GrantSessionEnd.confirmTitle == "End it now?")
+    }
+
+    @Test func anActivityRowShowsItsCard() {
+        let brief = AssistantFixtures.brief("Step")
+        let message = AssistantFixtures.message(1, .startBrief(brief))
+        let (model, _) = AssistantFixtures.page([message])
+        let record = AssistantFixtures.record(message)
+        let row = GrantActivity(kind: .used, at: Fixtures.now, grant: G.grant(), proposalId: record.id, outcome: .started, messageId: message.id)
+        render(ActivityRow(model: model, row: row), size: CGSize(width: 560, height: 40))
+        ActivityRow(model: model, row: row).show()
+        #expect(model.assistantCards.focused == record.id && model.projectPage?.projectPath == G.path)
+        let elsewhere = GrantActivity(kind: .used, at: Fixtures.now, grant: G.grant(), proposalId: UUID(), outcome: .refused, messageId: UUID())
+        model.showGrantActivity(elsewhere)
+        let card = GrantProposalCard(model: model, draft: GrantDraft(scope: .controlOwnSessions, projectPath: G.path, goalId: UUID(),
+                                                                       durationSeconds: 60)!)
+        render(card, size: CGSize(width: 520, height: 200))
+    }
 }

@@ -591,15 +591,18 @@ Normally every session, message and control the supervisor proposes waits for yo
 - **What a grant can allow.** One of:
   - **Start sessions from its briefs**: at most 1 to 6 sessions, in plan mode (and rules mode if you tick it), in their own worktree unless you untick it. Only a Claude Code brief that names no model or effort is started this way; any other stays a card. A session started like this still asks you for every tool the rules send to you.
   - **Message the sessions it started**: up to 1 to 12 messages an hour, only to its own sessions, and only while one is idle.
-  - **Interrupt or compact them**: only its own sessions.
+  - **Interrupt or compact them**: only its own sessions, and a compact only without instructions.
+
+  Under a grant nothing is sent that starts with `/` or holds an `@` mention (a file it would read without asking): such a proposal stays a card. A message or control grant covers the sessions a grant started, or with a goal the sessions started for that goal's steps; the sheet says which.
 
   Each lasts 1 to 8 hours (2 by default), in that project only, and for the goal when you gave it from a goal. A project has at most one grant of each kind at a time: revoke one to give another.
 - **What a grant never does.** It never approves a tool, answers a question or a trust dialog, reviews a hook, or touches git, notes, plans, other projects or the sessions you started yourself. It never acts while the supervisor's budget is **Limited** or **Stopped**, and it never sends a message to a session that waits on you.
 - **Seeing it.** While any grant is live, a chip at the top of the window says what the supervisor may do, where and for how long, for example "Supervisor may start 3 plan sessions in octopod, in worktrees · 1 h 42 m". It shows on every Mac. Each thing it does is a card in the Thread already marked **Done under your grant**, and each session it started has a **by Supervisor** chip in the sidebar.
 - **One send each.** A card the supervisor carries out under a grant can no longer be pressed, and a card you pressed first is never carried out again by the grant. **Send to session** on a proposed message works once across every Mac; a second press says "that message was already sent".
-- **Revoking.** **Revoke all** on the chip, or ⌃⌘. from anywhere, ends every grant at once. The chip's menu revokes one grant, or revokes it and interrupts its working sessions. Revoking never ends a session by itself.
+- **Revoking.** **Revoke all** on the chip, ⌃⌘. from anywhere, or **Revoke all grants** in ⌘K ends every grant at once, also a use already on its way: a session it was about to start is not started. The chip's menu revokes one grant, or revokes it and interrupts its working sessions. Revoking never ends a session by itself.
 - **Ending by itself.** A grant also ends when its time is up, when its goal is marked done or dropped or is removed, when its project is no longer listed, and when three sessions it started ended with an error. Once it has started its number of sessions, it starts no more; the rest are cards.
-- **Activity.** **Settings › Supervisor › Grants › Activity**, on every Mac, lists each grant given, used, revoked and expired, newest first. **Refresh** reads it again. The list is kept on the Studio and survives restarts.
+- **End session.** A **Proposed session** card done under your grant has **End session** while its session runs; press it twice ("End it now?") to end the session.
+- **Activity.** **Settings › Supervisor › Grants › Activity**, on every Mac, lists each grant given, used, revoked and expired, newest first. A use says what it did (started a session, sent a message, interrupted or compacted a session, or was refused by the Studio), and **Show** opens its card. **Refresh** reads it again. The list is kept on the Studio and survives restarts.
 
 ## The project logo
 
