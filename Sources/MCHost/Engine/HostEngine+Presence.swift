@@ -12,8 +12,8 @@ extension HostEngine {
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
-    /// on the Studio (spec §17.4), ending agents that run without Octopod, and applying or
-    /// undoing a doctor's config change. A doctor's
+    /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
+    /// undoing a doctor's config change, and giving a standing grant. A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -76,6 +76,9 @@ extension HostEngine {
             return (configChangeStatement(messageId, undo: false), proof)
         case .undoConfigChange(let messageId, let proof):
             return (configChangeStatement(messageId, undo: true), proof)
+        case .giveGrant(let draft, let proof):
+            // A standing grant lets the Supervisor act without a click: only the user, present.
+            return (.giveGrant(draft), proof)
         default:
             return nil
         }
@@ -134,6 +137,7 @@ extension HostEngine {
         if case .setSessionMode(let sessionId, _, _) = message {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))
         }
+        if case .giveGrant = message { return .error(SupervisorService.grantPresence) }
         return .error(refusal.message)
     }
 

@@ -82,6 +82,7 @@ extension HostErrorCode {
         "agent management not available": .unavailable,
         ControlServer.tooManyRequests: .busy,
         "session is busy": .busy,
+        SupervisorService.replyAlreadySent: .refused,
         HostEngine.inTerminalReason: .refused,
         HandoffRefusal.working.reason: .busy,
         HandoffRefusal.busy.reason: .busy,

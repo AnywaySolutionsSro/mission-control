@@ -138,7 +138,7 @@ extension AppModel {
     /// other sessions and the projects to go to.
     func paletteWithPlaces(for sessionId: String?) -> PaletteIndex {
         let own = sessionId.map { paletteIndex(for: $0).rows } ?? []
-        return PaletteIndex(rows: own + SupervisorPaletteRows.rows(hostServesAssistant: hostServesAssistant)
+        return PaletteIndex(rows: own + SupervisorPaletteRows.rows(hostServesAssistant: hostServesAssistant, grantsLive: hasLiveGrants)
             + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId ?? ""))
     }
 

@@ -48,6 +48,16 @@ struct GoalRow: View {
             .buttonStyle(.plain)
             .disabled(!model.canEditBoard)
             .help(Self.followHelp(plan.goal))
+            if model.grantsAvailable, plan.goal.projectPath != nil, plan.goal.status == .active {
+                Button(action: grant) {
+                    Image(systemName: "key")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help(Self.grantHelp)
+                .accessibilityLabel(Self.grantHelp)
+            }
             Text(verbatim: Self.progress(plan))
                 .font(Typography.monoSmall)
                 .foregroundStyle(Palette.textTertiary)
@@ -59,6 +69,12 @@ struct GoalRow: View {
         .onTapGesture { onTap(plan.id) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    static let grantHelp = "Let the Supervisor run this…"
+
+    func grant() {
+        model.openGrantSheet(for: plan.goal)
     }
 
     static func title(_ goal: Goal) -> String {

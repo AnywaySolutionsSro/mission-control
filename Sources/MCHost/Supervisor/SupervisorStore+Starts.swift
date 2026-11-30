@@ -25,6 +25,8 @@ extension SupervisorStore {
         case dismissed
         /// A session control the user sent from its card: recorded with its session.
         case control
+        /// A message to a session sent under a standing grant (`claimGranted`): recorded with its session.
+        case reply
     }
 
     /// Records that proposal `id` started `sessionId`. The first start is kept: a later one

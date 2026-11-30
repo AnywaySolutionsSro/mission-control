@@ -271,6 +271,8 @@ public final class AppShell {
         self.model = model
         model.useSessionDefaults(environment.sessionDefaults)
         model.useDownloadRoot(environment.downloadRoot)
+        // Giving a standing grant asks for Touch ID or the Mac's password first.
+        model.grants.authenticator = environment.authenticator
         let store = environment.store
         let client = store.clientConfig
         setup = SetupForm(role: store.role ?? .both, client: client)

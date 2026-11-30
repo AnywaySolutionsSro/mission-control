@@ -131,13 +131,49 @@ import Testing
         #expect(try grants.live(now: t0 + 1).map(\.id) == [Self.uuid(1)])
     }
 
+    // MARK: One of each kind, expiry, lookup (A16)
+
+    @Test func aProjectTakesOneLiveGrantOfEachKind() throws {
+        try give(id: 1)
+        #expect(throws: GrantStore.Failure.alreadyLive) { try give(.startSessions(max: 1, modes: [.plan], worktreeOnly: false), id: 2) }
+        try give(.messageOwnSessions(maxPerHour: 2), id: 3)
+        try give(.controlOwnSessions, id: 4)
+        // Once the first is revoked, or has expired, another of its kind may be given.
+        _ = try grants.revoke(Self.uuid(1), at: t0 + 1)
+        try give(id: 5, at: t0 + 2, hours: 1)
+        try give(id: 6, at: t0 + 3_602)
+        #expect(try audit.latest(limit: 20).filter { $0.kind == .given }.count == 5)
+    }
+
+    @Test func anExpiryIsAuditedOnceDatedWhenItRanOut() throws {
+        let short = try give(id: 1, hours: 1)
+        try give(.controlOwnSessions, id: 2, hours: 2)
+        try give(.messageOwnSessions(maxPerHour: 1), id: 3, hours: 1)
+        _ = try grants.revoke(Self.uuid(3), at: t0 + 10)
+        #expect(try grants.expire(now: t0 + 3_599).isEmpty)
+        #expect(try grants.expire(now: t0 + 3_600) == [short.id])
+        #expect(try grants.expire(now: t0 + 7_200) == [Self.uuid(2)])
+        #expect(try grants.expire(now: t0 + 9_000).isEmpty)
+        let expired = try audit.latest(limit: 20).filter { $0.kind == .expired }
+        #expect(expired.map(\.grantId) == [Self.uuid(2), short.id] && expired.last?.at == short.expiresAt)
+        #expect(throws: GrantStore.Failure.timeOutOfRange) { try grants.expire(now: Date(timeIntervalSince1970: -1)) }
+    }
+
+    @Test func grantsAreLookedUpByIdWhateverTheirState() throws {
+        try give(id: 1, hours: 1)
+        try give(.controlOwnSessions, id: 2)
+        _ = try grants.revoke(Self.uuid(2), at: t0 + 1)
+        #expect(Set(try grants.grants(ids: [Self.uuid(1), Self.uuid(2), Self.uuid(9), Self.uuid(1)]).map(\.id)) == [Self.uuid(1), Self.uuid(2)])
+        #expect(try grants.grants(ids: []).isEmpty)
+    }
+
     // MARK: Revoking
 
     @Test func revokeAllEndsEveryLiveGrantAndSaysHowMany() throws {
         try give(id: 1)
         try give(.controlOwnSessions, id: 2)
         try give(.messageOwnSessions(maxPerHour: 1), id: 3, at: t0 + 3_600)  // given for later: revoked too
-        try give(id: 4, hours: 0.5)                                         // expired by then: left alone
+        try give(id: 4, at: t0 - 3_600, hours: 0.5)                         // expired by then: left alone
         let at = t0 + 2_000
         #expect(try grants.revoke(nil, at: at) == 3)
         #expect(try grants.live(now: at).isEmpty)
@@ -195,7 +231,7 @@ import Testing
 
     @Test func aUseOfAGrantThatIsNotLiveIsRefused() throws {
         let grant = try give(id: 1, hours: 1)
-        try give(id: 2)
+        try give(.messageOwnSessions(maxPerHour: 1), id: 2)
         _ = try grants.revoke(Self.uuid(2), at: t0 + 1)
         #expect(throws: GrantStore.Failure.notLive) { try use(Self.uuid(9), at: t0 + 2) }
         #expect(throws: GrantStore.Failure.notLive) { try use(Self.uuid(2), at: t0 + 2) }
@@ -264,6 +300,7 @@ import Testing
         let names = try store.rawDatabase.query(
             "SELECT name FROM sqlite_master WHERE name LIKE 'supervisor_grant%' ORDER BY name") { try $0.text(0) }
         #expect(names == [
+            "supervisor_grant_errors", "supervisor_grant_errors_no_change", "supervisor_grant_errors_no_delete",
             "supervisor_grant_uses", "supervisor_grant_uses_grant", "supervisor_grant_uses_no_delete",
             "supervisor_grant_uses_no_replace", "supervisor_grant_uses_no_update", "supervisor_grants",
             "supervisor_grants_fixed_terms", "supervisor_grants_no_delete", "supervisor_grants_no_replace",

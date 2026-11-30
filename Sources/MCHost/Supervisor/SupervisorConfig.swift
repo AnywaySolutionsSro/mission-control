@@ -29,11 +29,17 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
     public var brain: BrainChoice
     /// The daily and weekly briefings (assistant spec §8.5, owner decision §16.4): on by default; the user can turn them off.
     public var briefings: BriefingConfig
+    /// Whether the user may give standing grants (assistant spec §7, owner decision §16.2).
+    /// Off by default; off, no grant can be given or used, and turning it off revokes every
+    /// live grant.
+    public var grantsEnabled: Bool
 
     public init(
         enabled: Bool, monthlyCapUSD: Double, warnUSD: Double, hardStopUSD: Double, billingDay: Int,
-        scheduledIdeas: Bool = true, brain: BrainChoice = .apiOnly, briefings: BriefingConfig = .standard
+        scheduledIdeas: Bool = true, brain: BrainChoice = .apiOnly, briefings: BriefingConfig = .standard,
+        grantsEnabled: Bool = false
     ) {
+        self.grantsEnabled = grantsEnabled
         self.brain = brain
         self.briefings = briefings
         self.enabled = enabled
@@ -56,6 +62,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
         scheduledIdeas = try container.decodeIfPresent(Bool.self, forKey: .scheduledIdeas) ?? standard.scheduledIdeas
         brain = try container.decodeIfPresent(BrainChoice.self, forKey: .brain) ?? standard.brain
         briefings = try container.decodeIfPresent(BriefingConfig.self, forKey: .briefings) ?? standard.briefings
+        grantsEnabled = try container.decodeIfPresent(Bool.self, forKey: .grantsEnabled) ?? standard.grantsEnabled
     }
 
     /// What is wrong with the limits, in a line for Settings, or nil when they are usable.

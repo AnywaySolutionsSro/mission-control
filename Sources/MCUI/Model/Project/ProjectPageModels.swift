@@ -75,6 +75,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let actions: ActionProposals
     /// The session the host recorded as started from its proposal: never startable again.
     public let started: ProposalStart?
+    /// The host recorded its proposed message as sent (a standing grant sent it): never sent again.
+    public let replySent: Bool
     /// The supervisor's proposal, as sent: the assistant's cards are drawn from it and its record.
     public let action: ThreadAction?
 
@@ -92,6 +94,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         cleanup = action.flatMap(CleanupProposalModel.init)
         actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         started = proposal == nil ? nil : message.started
+        replySent = replyProposal != nil && message.started != nil
     }
 }
 

@@ -59,6 +59,7 @@ extension AppModel {
         }
         // A board a view opened before the host said it serves one.
         syncBoardSubscription()
+        syncGrantsSubscription()
         syncMemorySubscription()
         // Whether the Studio takes a repeated message once: learnt from every announcement.
         noteStudioConfirms()

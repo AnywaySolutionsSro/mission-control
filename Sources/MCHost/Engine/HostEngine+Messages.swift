@@ -42,6 +42,8 @@ extension HostEngine {
         case .sendText(let sessionId, let text, let clientId, let mentions, let queue):
             // A paused session reads its agent no more: the message is refused, saying why.
             if let refusal = pauseRefusal(sessionId) { return refusal }
+            // What a grant just sent, sent again from an older client's card: once is enough.
+            if let refusal = grantedDuplicateRefusal(sessionId, text: text, client: client) { return refusal }
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
         case .sendNow(let sessionId, _):
@@ -65,14 +67,16 @@ extension HostEngine {
              .deleteSupervisorNote, .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate,
              .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .actOnProposal, .dismissProposalRecord,
-             .editNote, .confirmNote, .orderGoals, .reviseBrief, .openMemory, .closeMemory, .stopSupervisorTurn,
-             .newSupervisorConversation:
+             .editNote, .confirmNote, .orderGoals, .reviseBrief, .openGrants, .giveGrant, .revokeGrants, .auditEntries,
+             .openMemory, .closeMemory, .stopSupervisorTurn, .newSupervisorConversation:
             guard let supervisor else { return [.error("supervisor not available")] }
             let replies = await supervisor.handle(message, client: client)
             return replies + configChangeStates(in: replies)
         case .recordProposalControl(let messageId, let projectPath, let proof, let requestId):
             let carried = ClaimedControl.Carried(proof: proof, requestId: requestId)
             return await runProposedControl(messageId, projectPath: projectPath, carrying: carried, client: client)
+        case .sendProposedReply(let messageId, let projectPath, let text):
+            return await runProposedReply(messageId, projectPath: projectPath, shownText: text, client: client)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }

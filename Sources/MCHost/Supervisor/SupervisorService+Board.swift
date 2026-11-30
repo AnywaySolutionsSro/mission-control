@@ -30,6 +30,7 @@ extension SupervisorService {
                 try board.remove(goal: id)
                 broadcast(.goalRemoved(id), to: Self.boardKey)
                 staleOpenPlans(goal: id, revision: nil)
+                endGrants(ofGoal: id)
                 return nil
             }
         case .orderGoals(let ids):
@@ -99,6 +100,8 @@ extension SupervisorService {
             guard let plan = try derive(try boardStore.board().filter { $0.goal.id == id }, review: review).first else { return }
             staleOpenPlans(goal: id, revision: plan.goal.revision)
             broadcast(.goalUpdated(plan), to: Self.boardKey)
+            // A grant given for a goal ends when the goal is no longer active.
+            if plan.goal.status != .active { endGrants(ofGoal: id) }
         } catch {
             log("supervisor: cannot read a changed goal: \(error)")
         }

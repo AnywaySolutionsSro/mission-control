@@ -17,6 +17,8 @@ extension HostEngine {
         var origin: StartOrigin?
         /// The name the user gave it, unchecked (`SessionTitle`).
         var title: String?
+        /// The standing grant starting it with its own claim of the brief (`performGranted`); nil for a client's start.
+        var grant: UUID?
     }
 
     static let startFailed = "could not start session"
@@ -51,7 +53,9 @@ extension HostEngine {
         }
         guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
         if let refusal = briefStartMismatch(request) { return [.error(refusal)] }
-        if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
+        if let refusal = await proposalRefusal(request.origin, projectPath: project.path, grant: request.grant) {
+            return [.error(refusal)]
+        }
         let id = newSessionId()
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: project.name, id: id), projectPath: project.path, status: .working,
@@ -96,8 +100,13 @@ extension HostEngine {
         try store.saveLaunch(LaunchRecord(
             sessionId: session.id, agent: session.agent, conversationId: nil, model: choice.model, effort: choice.effort,
             workingDirectory: cwd.path))
+        // A grant revoked while its start was on its way: the agent is never launched.
+        guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         agentStarting = true
         let driver = try await ensureRunning(session)
+        // Again once the agent runs, before it is told anything: a grant revoked meanwhile gets
+        // no prompt sent; the start is abandoned and its agent stopped.
+        guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         if let prompt {
             _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))
             // The agent took a message: its conversation exists from here on.
@@ -256,3 +265,7 @@ extension HostEngine {
         try transition(session, to: .working)
     }
 }
+
+/// A grant's start whose grant ended before its agent was launched or told its prompt: rolled
+/// back; an agent already launched is stopped having received nothing.
+struct GrantStartEnded: Error {}
