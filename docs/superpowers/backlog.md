@@ -90,3 +90,14 @@ Added 2026-11-30. Reported by the owner after install 13b9c6c0; not fixed yet.
   - Or offer to add the trust entry through the Doctor's config-change card. That card is already allowed by `CLAUDE.md`: it shows the exact change, keeps a backup and runs only on the owner's click, with Touch ID from a laptop.
   - Update the confirmation text and both doc sets. Add a live check for a plain folder.
   - Tests: a plain folder offers the right choices and never runs the probe.
+
+## Bug: the laptop's reconnect banner never says why it can't connect
+
+Added 2026-11-30. Reported by the owner while connecting the MacBook Pro; not fixed yet.
+
+- **Seen:** with **Studio (ssh)** set to `jakubzak@jakub-mac-studio` (a typo) and then `jakubzak@jakubs-mac-studio`, the laptop showed only "jakubzak@… · reconnecting · attempt 13" and "Decisions sync when the link is back." The Studio's host log showed no attempt at all. Entering `studio`, the owner's `~/.ssh/config` alias, connected at once.
+- **Missing:** the banner and the connection card never show ssh's own error, such as "Could not resolve hostname", "Permission denied (publickey)", "Host key verification failed", or "nc: … No such file" for the socket. Without it the owner can't tell a typo from a key or socket problem.
+- **Fix ideas:**
+  - Keep the last ssh error (stderr, bounded and cleaned) and show it under the banner and on the connection card: "Last error: Could not resolve hostname jakub-mac-studio".
+  - Add a **Test connection** button in the laptop settings that runs the same command once and reports the result.
+  - Check whether **Pin your Studio** and **Use only the app's key** work with a `~/.ssh/config` alias. Host-key fetching and the pinned known-hosts file may not read the alias; say so in the form if they don't.
