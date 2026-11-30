@@ -229,18 +229,30 @@ extension AppModel {
 
     /// Return on a step: its brief's card when one is open (Escape there comes back to the
     /// board), else (a step still to do with no session) asks the Supervisor for its brief in
-    /// the project's thread. A step with a session opens that session.
+    /// the project's thread, opening the project's page when the board is the Supervisor
+    /// page's. A step with a session opens that session. A goal of no project asks in the
+    /// global thread.
     public func openSelectedStep() {
         guard let step = board.selectedStep, let plan = board.selectedGoal else { return }
-        if let record = openBrief(for: step.id) {
+        if let record = openBrief(for: step.id), projectPage?.projectPath == plan.goal.projectPath {
             board.hasKeyboard = false
             return focusCard(record, on: .project, from: .board)
         }
         if let session = step.sessionId, sessions.contains(where: { $0.id == session }) {
-            return select(session: session)
+            return isShowingProject ? select(session: session) : openLiveView(sessionId: session)
         }
-        guard step.manual == .todo, step.sessionId == nil, projectPage?.projectPath == plan.goal.projectPath else { return }
+        guard step.manual == .todo, step.sessionId == nil else { return }
         let number = (plan.steps.sorted { $0.order < $1.order }.firstIndex { $0.id == step.id } ?? 0) + 1
+        guard let path = plan.goal.projectPath else {
+            let title = SupervisorText.line(plan.goal.title, maxLength: BoardLimits.titleBytes)
+            return askSupervisor(
+                "Write the brief for step \(number) of the goal “\(title)”", context: supervisorContext(for: supervisorTarget),
+                returnTo: .none)
+        }
+        if projectPage?.projectPath != path {
+            openProject(path)
+            if let record = openBrief(for: step.id) { return focusCard(record, on: .project, from: .board) }
+        }
         sendThreadMessage("Write the brief for step \(number)")
     }
 

@@ -160,6 +160,21 @@ enum SupervisorContextBuilder {
         return SupervisorContext(area: .dashboard, item: "home", excerpt: lines.joined(separator: "\n"))
     }
 
+    /// The Supervisor page: the board's open goals, each with its progress and next step.
+    @MainActor
+    static func goals(_ plans: [GoalWithSteps]) -> SupervisorContext {
+        let open = plans.filter { GoalBoardStore.isOpen($0.goal) }
+        var lines = ["The user is on the Supervisor page, looking at the goals board."]
+        lines += open.prefix(Limits.sessions).map { plan in
+            let counts = BoardProgress.counts(plan)
+            let next = BoardProgress.next(in: plan.steps).map { " · next: " + line($0.title) } ?? ""
+            let project = plan.goal.projectPath.map { " (" + line(CardText.projectName($0)) + ")" } ?? ""
+            return "- " + line(plan.goal.title) + project + " · \(counts.done) / \(counts.total)" + next
+        }
+        return SupervisorContext(
+            area: .supervisor, item: AppModel.goalCount(open.count), excerpt: lines.joined(separator: "\n"))
+    }
+
     static func percent(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "unknown" }
         return "\(Int(min(max(value, 0), 100).rounded())) %"

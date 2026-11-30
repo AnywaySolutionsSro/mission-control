@@ -12,7 +12,8 @@ The sidebar on the left lists the areas, then your projects, then the connection
 | **Inbox** | ⌘1 | Everything waiting on you. Its count turns amber when anything waits. |
 | **Sessions** | ⌘2 | The running sessions, and the open one. |
 | **Decided for you** | ⌘3 | Recent decisions made without you (by a rule, or on expiry), with why. |
-| **Dashboard** | ⌘4 | Usage, Studio health, sessions and housekeeping. |
+| **Supervisor** | ⌘4 | The supervisor's own page: goals and plans of every project, its memory, its thread and its suggestions. |
+| **Dashboard** | ⌘5 | Usage, Studio health, sessions and housekeeping. |
 
 Below the areas, **Projects** lists your projects with a count of live sessions. Click one to open its [project page](project-page-and-supervisor.md).
 
@@ -65,9 +66,17 @@ This area shows the recent decisions that were made without you: the request, th
 
 When nothing has been decided for you yet, the area says "Nothing decided for you yet".
 
+## Supervisor
+
+The supervisor's page: see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page). ⌘4 opens it with the keyboard in its message field.
+
 ## Dashboard
 
 See [Health and housekeeping](health-and-housekeeping.md#the-dashboard).
+
+## The command palette
+
+⌘K opens the command palette in every area. Over a session it lists that session's commands first. Anywhere else it lists the supervisor's rows; type to find a session or a project to go to. When what you type matches nothing, the first row offers **Ask the Supervisor: …**, and ⌥Return sends what you typed to the supervisor. See [Asking from anywhere](project-page-and-supervisor.md#asking-from-anywhere).
 
 ## The menu bar
 

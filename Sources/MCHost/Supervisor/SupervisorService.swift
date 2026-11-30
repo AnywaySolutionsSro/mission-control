@@ -218,9 +218,9 @@ public actor SupervisorService {
         case .addSupervisorNote(let path, let text):
             // The user's own words: bounded here, cleaned by the store (`SupervisorNotesStore`).
             guard text.utf8.count <= SupervisorNoteLimits.maxBytes else { return [.error(Self.longNoteRefusal)] }
-            return await addNote(text, projectPath: path)
+            return await notesChanged(await addNote(text, projectPath: path))
         case .deleteSupervisorNote(let path, let id):
-            return await deleteNote(id, projectPath: path)
+            return await notesChanged(await deleteNote(id, projectPath: path))
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
@@ -229,13 +229,16 @@ public actor SupervisorService {
         case .reviseBrief(let id, let index, let revised):
             return await reviseBrief(id, brief: index, revised)
         case .actOnProposal(let id, let selection, let proof):
-            return await actOnProposal(id, selection: selection, proof: proof, client: client)
+            // A note saved or retired by a card changes the memory view's list.
+            return await notesChanged(await actOnProposal(id, selection: selection, proof: proof, client: client))
         case .dismissProposalRecord(let id):
             return dismissProposalRecord(id)
         case .editNote(let id, let text):
-            return editNote(id, text: text)
+            return await notesChanged(editNote(id, text: text))
         case .confirmNote(let id):
-            return confirmNote(id)
+            return await notesChanged(confirmNote(id))
+        case .openMemory, .closeMemory:
+            return await handleMemory(message, client: client)
         case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             // The suggestions feed (`SupervisorService+Initiative`).

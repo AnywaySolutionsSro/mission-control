@@ -15,7 +15,7 @@ extension AppModel {
         // Home's "Needs you" shows every card, whatever the inbox's filter.
         case .home: return selectedCard
         case .sessions: return sessionDecisionCard.flatMap { isPickedElsewhere($0.id) ? nil : $0 }
-        case .decided, .dashboard: return nil
+        case .decided, .supervisor, .dashboard: return nil
         }
     }
 
@@ -271,6 +271,7 @@ extension AppModel {
     public func show(_ area: AppArea) {
         selection.area = area
         selection.projectPath = nil
+        if area == .supervisor { supervisorPageShown() }
     }
 
     /// `onceOnly`: picked on a supervisor's review card, so "for this session" is not
@@ -298,7 +299,7 @@ extension AppModel {
             selection.decisionId = Self.step(cards.map(\.id), from: selectedCard?.id, by: offset)
         case .sessions:
             selection.sessionId = Self.step(sessionRows.map(\.id), from: selection.sessionId, by: offset)
-        case .decided, .dashboard:
+        case .decided, .supervisor, .dashboard:
             break
         }
     }

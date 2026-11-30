@@ -20,7 +20,7 @@ This manual describes what you see and do. The [README](../../README.md) covers 
 1. [Installing and updating](installing-and-updating.md)
 2. [First run and roles](first-run-and-roles.md): the Studio and the laptop
 3. [Connecting the laptop](connecting-the-laptop.md): keys, the pinned host key, Touch ID confirmations
-4. [Finding your way around](the-window.md): Home, Inbox, Sessions, Decided for you, Dashboard, the menu bar
+4. [Finding your way around](the-window.md): Home, Inbox, Sessions, Decided for you, Supervisor, Dashboard, the command palette, the menu bar
 
 ### Daily work
 
@@ -30,7 +30,7 @@ This manual describes what you see and do. The [README](../../README.md) covers 
 8. [Approvals](approvals.md): rules, permission modes, phone approvals, plans, forms and "for this session"
 9. [Questions and plans](questions-and-plans.md)
 10. [Agents and sign-in](agents-and-sign-in.md): signing Claude and Codex in, updates, defaults
-11. [The project page and the supervisor](project-page-and-supervisor.md): summary, ideas, chat, proposal cards, budget
+11. [The project page and the supervisor](project-page-and-supervisor.md): summary, ideas, chat, proposal cards, budget, the Supervisor page, memory, asking from anywhere
     - [Suggestions](suggestions.md): the quiet list of updates, problems and ideas, its keys, and what an update does
 12. [Git, worktrees and change review](git-and-review.md)
 13. [Artifacts and ports](artifacts-and-ports.md)

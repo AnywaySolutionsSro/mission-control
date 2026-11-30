@@ -14,6 +14,9 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
         case rewind(RewindKind)
         /// ⌘K only: shows another session, or a project's page (spec §8a.3).
         case openSession(String), openProject(String)
+        /// ⌘K only: one of the Supervisor's rows, or the typed text sent to the Supervisor as
+        /// a question. The text is a message, never run as a command.
+        case supervisor(SupervisorPaletteRows.Row), askSupervisor(String)
     }
 
     public enum RewindKind: Equatable, Sendable {
@@ -29,9 +32,12 @@ public struct PaletteRow: Equatable, Identifiable, Sendable {
     /// Set when running it writes the user's agent configuration.
     public let caution: String?
 
-    /// The key that does the same, drawn from the shortcut table: only the Agents row has one.
+    /// The key that does the same, drawn from the shortcut table: the Agents row's, and ⌥↩ on
+    /// the row that asks the Supervisor.
     public var keyHint: String? {
-        id == CommandPalette.agentsRow.id ? ShortcutCatalog.hint(for: .openAgents) : nil
+        if id == CommandPalette.agentsRow.id { return ShortcutCatalog.hint(for: .openAgents) }
+        if case .askSupervisor = action { return ShortcutCatalog.hint(for: .askSupervisor) }
+        return nil
     }
 
     /// The text `/` completion puts into the composer: the title and a space.

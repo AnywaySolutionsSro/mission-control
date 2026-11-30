@@ -6,9 +6,10 @@ public enum FocusReturn: Equatable, Sendable {
     case composer, search, none
 }
 
-/// The command palette open over a session (⌘K): its rows, the query and the highlight.
+/// The command palette (⌘K): its rows, the query and the highlight. Over a session it lists
+/// that session's commands first; over any other view (`sessionId` nil) the Supervisor's rows.
 public struct PaletteState: Equatable, Sendable {
-    public let sessionId: String
+    public let sessionId: String?
     /// The session's rows, built once when the palette opened or the catalog changed.
     public internal(set) var index: PaletteIndex
     public internal(set) var query = ""
@@ -27,12 +28,20 @@ public struct PaletteState: Equatable, Sendable {
     static let rowLimit = 50
 
     /// The rows for `query`. Sessions and projects to go to are listed only once the user
-    /// types: an empty query lists the session's own commands.
-    static func ranked(_ index: PaletteIndex, query: String) -> RankedRows {
+    /// types: an empty query lists the session's own commands (outside a session, the
+    /// Supervisor's), and the Supervisor's rows join a session's once the user types. A query
+    /// that matches no row is offered to the Supervisor as a question, first.
+    static func ranked(_ index: PaletteIndex, query: String, inSession: Bool) -> RankedRows {
         let typed = !query.isEmpty
-        return index.ranked(query: query, limit: rowLimit) { row in
-            typed || (row.section != CommandPalette.Section.sessions && row.section != CommandPalette.Section.projects)
+        let ranked = index.ranked(query: query, limit: rowLimit) { row in
+            switch row.section {
+            case CommandPalette.Section.sessions, CommandPalette.Section.projects: typed
+            case SupervisorPaletteRows.section: typed || !inSession
+            default: true
+            }
         }
+        guard ranked.rows.isEmpty, let ask = SupervisorPaletteRows.askRow(for: query) else { return ranked }
+        return RankedRows(rows: [ask], hidden: 0)
     }
 
     /// A row is highlighted once the user typed or moved: Return right after ⌘K has nothing
@@ -41,12 +50,12 @@ public struct PaletteState: Equatable, Sendable {
         !query.isEmpty || hasMoved
     }
 
-    init(sessionId: String, index: PaletteIndex, returnTo: FocusReturn, opening: Int = 0) {
+    init(sessionId: String?, index: PaletteIndex, returnTo: FocusReturn, opening: Int = 0) {
         self.sessionId = sessionId
         self.index = index
         self.returnTo = returnTo
         self.opening = opening
-        let ranked = Self.ranked(index, query: "")
+        let ranked = Self.ranked(index, query: "", inSession: sessionId != nil)
         rows = ranked.rows
         hidden = ranked.hidden
     }
@@ -54,7 +63,7 @@ public struct PaletteState: Equatable, Sendable {
     /// The same palette ranked for `query`, highlight back on the first row.
     func querying(_ query: String) -> PaletteState {
         var next = self
-        let ranked = Self.ranked(index, query: query)
+        let ranked = Self.ranked(index, query: query, inSession: sessionId != nil)
         next.query = query
         next.rows = ranked.rows
         next.hidden = ranked.hidden
@@ -67,7 +76,8 @@ public struct PaletteState: Equatable, Sendable {
 /// The click-catcher behind the palette and the argument sheet. It stays a moment after they
 /// close (`lingering`), so the rest of a double-click never lands on what is under it.
 public struct CommandBackdrop: Equatable, Sendable {
-    public let sessionId: String
+    /// The session it covers; nil over any other view (the palette opened outside a session).
+    public let sessionId: String?
     public internal(set) var lingering = false
     let generation: Int
 }
@@ -103,30 +113,34 @@ extension AppModel {
         }
     }
 
-    /// ⌘K's rows: the session's own, then the other sessions and the projects to go to.
-    func paletteWithPlaces(for sessionId: String) -> PaletteIndex {
-        PaletteIndex(rows: paletteIndex(for: sessionId).rows
-            + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId))
+    /// ⌘K's rows: the session's own (none outside a session), the Supervisor's, then the
+    /// other sessions and the projects to go to.
+    func paletteWithPlaces(for sessionId: String?) -> PaletteIndex {
+        let own = sessionId.map { paletteIndex(for: $0).rows } ?? []
+        return PaletteIndex(rows: own + SupervisorPaletteRows.rows(hostServesAssistant: hostServesAssistant)
+            + CommandPalette.placeRows(sessions: sessionRows, projects: projects, except: sessionId ?? ""))
     }
 
     // MARK: Palette
 
-    /// ⌘K: opens the palette over the shown session, its field taking the keyboard (in place
-    /// of an open Agents view); again while open, closes it. False when no session is shown.
+    /// ⌘K: opens the palette, its field taking the keyboard (in place of an open Agents view);
+    /// again while open, closes it. Over the shown session it lists that session's commands;
+    /// anywhere else the Supervisor's rows and the places to go.
     @discardableResult
     public func togglePalette() -> Bool {
         guard palette == nil else {
             closePalette()
             return true
         }
-        guard isShowingSession, let session = selectedSession else { return false }
+        let session = isShowingSession ? selectedSession : nil
         // In place of the Agents view, focus goes back where the view took it from.
-        let fromComposer = isComposerFocused || (agentsView.open != nil && focus.underlying == .composer(sessionId: session.id))
+        let fromComposer = isComposerFocused
+            || (agentsView.open != nil && session.map { focus.underlying == .composer(sessionId: $0.id) } == true)
         let returnTo: FocusReturn = fromComposer ? .composer : (editingFields.contains(.search) ? .search : .none)
         agentsView.open = nil
-        raiseBackdrop(for: session.id)
+        raiseBackdrop(for: session?.id)
         palette = PaletteState(
-            sessionId: session.id, index: paletteWithPlaces(for: session.id), returnTo: returnTo,
+            sessionId: session?.id, index: paletteWithPlaces(for: session?.id), returnTo: returnTo,
             opening: commandBackdropGeneration)
         composerMenu = nil
         isComposerFocused = false
@@ -180,8 +194,22 @@ extension AppModel {
             setPaletteQuery("")
             return
         }
+        if case .askSupervisor = action {
+            return askSupervisorFromPalette()
+        }
         closePalette()
-        perform(action, sessionId: state.sessionId)
+        if case .supervisor(let row) = action {
+            return performSupervisorRow(row)
+        }
+        // A session's own rows need that session; outside one only places and the
+        // Supervisor's rows are listed.
+        if let sessionId = state.sessionId {
+            perform(action, sessionId: sessionId)
+        } else if case .openSession(let id) = action {
+            openLiveView(sessionId: id)
+        } else if case .openProject(let path) = action {
+            openProject(path)
+        }
     }
 
     func returnFocus(_ target: FocusReturn) {
@@ -194,7 +222,7 @@ extension AppModel {
 
     // MARK: Backdrop
 
-    func raiseBackdrop(for sessionId: String) {
+    func raiseBackdrop(for sessionId: String?) {
         commandBackdropGeneration &+= 1
         commandBackdrop = CommandBackdrop(sessionId: sessionId, generation: commandBackdropGeneration)
     }

@@ -204,8 +204,9 @@ extension AppModel {
         ShortcutCatalog.active(
             for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil)
             + ShortcutCatalog.assistant(
-                thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen),
-                board: hostServesAssistant && projectPage != nil)
+                thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
+                board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals)),
+                memory: isShowingSupervisorPage && supervisorPage.tab == .memory)
     }
 
     // MARK: Rewind by keys

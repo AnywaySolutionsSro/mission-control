@@ -396,7 +396,21 @@ The command palette (⌘K) and the composer's `/` list both read the session's c
     nothing) and gives it back on close.
   - Changing the session, area or project closes both (`closeCommandTransients`). A
     session that goes takes its rows, answers and transients (`reconcileCommands`).
-- **Keys.** ⌘K is `KeyIntent.openPalette` (`ShortcutCatalog`), also a Session menu item (`AppScenes`).
+- **Keys.** ⌘K is `KeyIntent.openPalette` (`ShortcutCatalog`, scope `anywhere`), also a Session menu item (`AppScenes`).
+- **Outside a session** (A7). `togglePalette` opens the palette in every area. `PaletteState.sessionId` and
+  `CommandBackdrop.sessionId` are then nil, and `AnywherePalette` (`Views/Session/CommandPaletteView.swift`) draws it
+  over the area from `RootView`. Its rows are the Supervisor's section (`SupervisorPaletteRows`,
+  `Sources/MCUI/Model/Supervisor/SupervisorPaletteRows.swift`, fixed strings built once per process) and, once the
+  user types, the sessions and projects. Over a session the Supervisor's section joins the session's rows once the
+  user types. A session's own row chosen outside a session does nothing.
+  - When the typed text matches no row, `PaletteState.ranked` returns one row, `SupervisorPaletteRows.askRow`:
+    "Ask the Supervisor: …" with the text cleaned and cut to 60 characters, and the action
+    `.askSupervisor(text)` holding the trimmed text. It is a message, never a command.
+  - ⌥↩ (`ShortcutCatalog` row `palette-ask`, scope `palette`) reaches the field as
+    `insertNewlineIgnoringFieldEditor:`; `PaletteKeys` calls `PaletteFieldActions.onAsk`, which is
+    `AppModel.askSupervisorFromPalette` ([supervisor.md](supervisor.md#the-supervisor-page-memory-and-asking-from-anywhere)).
+  - Ranking leaves out a title's leading mark only when it is `/`, `@` or `›` (`PaletteIndex.name(of:)`); other titles
+    are ranked whole.
   - No row is highlighted until the user types or moves (`PaletteState.showsHighlight`), and
     Return then chooses nothing. The field closes only its own opening
     (`closePalette(opening:)`), so a late report from a palette that went never closes one

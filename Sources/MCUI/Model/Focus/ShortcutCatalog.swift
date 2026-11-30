@@ -19,6 +19,9 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
         /// A Supervisor thread's composer, a proposal card with the keyboard, and the goals
         /// board: their keys are routed by `AssistantKeys`, not by `KeyRouter`.
         case thread, proposalCard, board, briefSheet
+        /// The command palette's field, the memory view's list and its note editor: their
+        /// keys are their views' own, read from these rows (`AssistantKeys`).
+        case palette, memory, noteEditor
     }
 
     public init(
@@ -57,7 +60,9 @@ public enum ShortcutCatalog {
         Shortcut("area-inbox", command("1"), "Inbox", .showArea(.inbox), .anywhere),
         Shortcut("area-sessions", command("2"), "Sessions", .showArea(.sessions), .anywhere),
         Shortcut("area-decided", command("3"), "Decided for you", .showArea(.decided), .anywhere),
-        Shortcut("area-dashboard", command("4"), "Dashboard", .showArea(.dashboard), .anywhere),
+        Shortcut("area-supervisor", command("4"), "Supervisor page", .showArea(.supervisor), .anywhere),
+        Shortcut("area-dashboard", command("5"), "Dashboard", .showArea(.dashboard), .anywhere),
+        Shortcut("palette", command("k"), "Command palette", .openPalette, .anywhere),
         Shortcut("supervisor", command("j"), "Supervisor", .toggleSupervisor, .anywhere),
         Shortcut(
             "supervisor-doctor", KeyInput(key: "j", modifiers: [.command, .shift]), "Supervisor Doctor",
@@ -77,7 +82,6 @@ public enum ShortcutCatalog {
     }
 
     static let session: [Shortcut] = [
-        Shortcut("palette", command("k"), "Command palette", .openPalette, .session),
         Shortcut("focus-composer", command("l"), "Message the session", .focusComposer, .session),
         Shortcut(
             "focus-conversation", KeyInput(key: "l", modifiers: [.command, .shift]), "Conversation",
@@ -172,15 +176,27 @@ public enum ShortcutCatalog {
         Shortcut("board-leave", .escape, "Leave the board", .cancel, .board),
         Shortcut("brief-start", KeyInput(key: returnKey, modifiers: .command), "Start the session as shown", .startBrief, .briefSheet),
         Shortcut("brief-close", .escape, "Close without starting", .cancel, .briefSheet),
+        Shortcut("palette-ask", KeyInput(key: returnKey, modifiers: .option), "Ask the Supervisor", .askSupervisor, .palette),
+        Shortcut("memory-next", plain("j"), "Next", .moveNext, .memory),
+        Shortcut("memory-next-arrow", .down, "Next", .moveNext, .memory),
+        Shortcut("memory-previous", plain("k"), "Previous", .movePrevious, .memory),
+        Shortcut("memory-previous-arrow", .up, "Previous", .movePrevious, .memory),
+        Shortcut("memory-open", .return, "Confirm a note marked check, or edit it", .openNote, .memory),
+        Shortcut("memory-edit", plain("e"), "Edit the note", .editNote, .memory),
+        Shortcut("memory-delete", .delete, "Delete the note", .deleteNote, .memory),
+        Shortcut("memory-leave", .escape, "Leave the list", .cancel, .memory),
+        Shortcut("note-save", .return, "Save the note", .confirm, .noteEditor),
+        Shortcut("note-cancel", .escape, "Keep the note as it was", .cancel, .noteEditor),
     ]
 
     /// The Supervisor's rows the shortcut overlay lists: the threads' and cards' while a thread
-    /// is on screen, the board's while a project page shows it.
-    static func assistant(thread: Bool, board: Bool) -> [Shortcut] {
+    /// is on screen, the board's while a page shows it, the memory view's while it shows.
+    static func assistant(thread: Bool, board: Bool, memory: Bool = false) -> [Shortcut] {
         assistant.filter { shortcut in
             switch shortcut.scope {
             case .thread, .proposalCard: thread
             case .board: board
+            case .memory, .noteEditor: memory
             default: false
             }
         }

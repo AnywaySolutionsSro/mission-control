@@ -1,12 +1,14 @@
 import Foundation
 
-/// The areas of the main window, in `⌘0`–`⌘4` order. Home (`⌘0`) is the landing page.
+/// The areas of the main window, in `⌘0`–`⌘5` order. Home (`⌘0`) is the landing page; the
+/// Supervisor page (`⌘4`) is the assistant's own: goals, its thread and its feed.
 public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
     case home = 0
     case inbox = 1
     case sessions = 2
     case decided = 3
-    case dashboard = 4
+    case supervisor = 4
+    case dashboard = 5
 
     public var id: Int { rawValue }
 
@@ -16,6 +18,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
         case .inbox: "Inbox"
         case .sessions: "Sessions"
         case .decided: "Decided for you"
+        case .supervisor: "Supervisor"
         case .dashboard: "Dashboard"
         }
     }
@@ -26,6 +29,7 @@ public enum AppArea: Int, CaseIterable, Sendable, Identifiable {
         case .inbox: "tray.full"
         case .sessions: "square.stack.3d.up"
         case .decided: "checkmark.seal"
+        case .supervisor: "sparkles"
         case .dashboard: "gauge.with.dots.needle.33percent"
         }
     }
