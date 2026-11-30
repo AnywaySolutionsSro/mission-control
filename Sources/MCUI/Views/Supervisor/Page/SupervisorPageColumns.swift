@@ -51,7 +51,7 @@ struct SupervisorPageColumns: View {
                     .environment(\.conversationWidthChange, goals.widthChange(narrowingBy: Self.goalsColumnWidth))
                     // A click on the thread or its composer puts away what is over it.
                     .simultaneousGesture(TapGesture().onEnded(closeOverlays))
-                    .onChange(of: model.supervisorPanel.isFocused) { _, focused in composerFocused(focused) }
+                    .onChange(of: model.supervisorPanel.isFocused, composerFocused)
                 if columns.feed == .column {
                     feedColumn
                         .frame(width: Layout.feedWidth)
@@ -101,7 +101,7 @@ struct SupervisorPageColumns: View {
     }
 
     /// The composer took the keyboard (a click in it): what is over the thread goes.
-    func composerFocused(_ focused: Bool) {
+    func composerFocused(_ old: Bool, _ focused: Bool) {
         if focused { model.closeSupervisorOverlays() }
     }
 

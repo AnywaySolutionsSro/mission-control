@@ -231,9 +231,9 @@ struct SupervisorPageLayoutTests {
         view.closeOverlays()
         #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .hidden)
         #expect(model.toggleFeedColumn())
-        view.composerFocused(false)
+        view.composerFocused(true, false)
         #expect(model.supervisorPage.columns.feed == .overlay)
-        view.composerFocused(true)
+        view.composerFocused(false, true)
         #expect(model.supervisorPage.columns.feed == .hidden)
         // Nothing over the thread: nothing changes.
         view.closeOverlays()
