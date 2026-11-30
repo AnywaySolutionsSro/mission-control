@@ -13,6 +13,9 @@ import SwiftUI
 ///   the user's scroll by row id), and SwiftUI keeps that row where it is as rows below
 ///   grow and rows above are added. The position holds the row, not `sizeChangeAnchor`;
 ///   the list never scrolls itself while not following.
+/// - While a side panel moves (`holdsConversationWidth`, `PanelMotion`), the rows keep the
+///   width they had when it began (`HeldWidth`): the list's frame changes on each frame,
+///   its rows are not measured again until the panel settles.
 struct ConversationList: View {
     /// The reading column fills the window (the user wants the room a wide window gives);
     /// only the session view's side margins hold it in.
@@ -61,8 +64,26 @@ struct ConversationList: View {
     final class Seen {
         var ends: TailFollowLogic.Ends?
         var distanceFromBottom: CGFloat = 0
+        /// The list's width as last laid out.
+        var width: CGFloat = 0
+        /// The width a moving panel holds: the list's width when the move began.
+        var held: CGFloat?
+
+        /// The rows' width: while `holding`, the width the list had when the hold began
+        /// (taken on the first call that holds); else none, and the rows fill the list.
+        func heldWidth(holding: Bool) -> CGFloat? {
+            guard holding else {
+                held = nil
+                return nil
+            }
+            if held == nil, width > 0 {
+                held = width
+            }
+            return held
+        }
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.holdsConversationWidth) private var holdsWidth
 
     var body: some View {
         ScrollView(.vertical) {
@@ -84,7 +105,9 @@ struct ConversationList: View {
             .padding(.horizontal, Self.gutter)
             .frame(maxWidth: Self.maxContentWidth + 2 * Self.gutter)
             .frame(maxWidth: .infinity)
+            .modifier(HoldsWidth(width: seen.heldWidth(holding: holdsWidth)))
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width, action: widthChanged)
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(Self.sizeChangeAnchor(isFollowing: follow.isFollowing), for: .sizeChanges)
@@ -174,6 +197,11 @@ struct ConversationList: View {
         }
         .buttonStyle(PillStyle(kind: .quiet))
         .frame(maxWidth: .infinity)
+    }
+
+    /// The list's width, for the next hold (`Seen.heldWidth`).
+    func widthChanged(_ width: CGFloat) {
+        seen.width = width
     }
 
     func phaseChanged(_ old: ScrollPhase, _ new: ScrollPhase) {

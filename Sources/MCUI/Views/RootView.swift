@@ -4,9 +4,9 @@ import SwiftUI
 /// The main window: flat sidebar, the selected area, and overlays.
 ///
 /// The sidebar floats over a slot of its reserved width, so expanding it on hover overlays
-/// the content instead of re-laying it out; only pinning it widens the slot. When the slot
-/// changes, the content takes its new width at once and slides there (`SlideIntoPlace`):
-/// an open conversation is laid out once, not on every frame of the sidebar's motion.
+/// the content instead of re-laying it out; only pinning it widens the slot. The slot moves
+/// with `PanelMotion`: the content's leading edge moves a little on each frame, and an open
+/// conversation keeps its text width until the move settles (FEEL1).
 public struct RootView: View {
     @Bindable var model: AppModel
     let terminalHost: HostAddress?
@@ -14,6 +14,8 @@ public struct RootView: View {
     /// The app's settings, for the sidebar's theme switch; nil leaves the switch out.
     let settings: AppSettings?
     @FocusState private var keyboardFocused: Bool
+    /// The sidebar's slot as drawn: full or rail, and moving.
+    @State private var slot: PanelMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -23,10 +25,17 @@ public struct RootView: View {
         self.terminalHost = terminalHost
         self.sidebar = sidebar
         self.settings = settings
+        _slot = State(initialValue: PanelMotion(isOpen: sidebar.reservesFullWidth))
     }
 
-    /// How far the content moves when the sidebar's slot widens.
-    static let slotTravel = CGSize(width: Metrics.sidebarWidth - Metrics.sidebarRailWidth, height: 0)
+    /// The slot's width as drawn.
+    static func slotWidth(isFull: Bool) -> CGFloat {
+        (isFull ? Metrics.sidebarWidth : Metrics.sidebarRailWidth) + 2 * Metrics.windowInset
+    }
+
+    func slotChanged() {
+        PanelMotion.move($slot, to: sidebar.reservesFullWidth, animation: PanelMotion.animation(reduceMotion: reduceMotion))
+    }
 
     var hostLabel: String {
         terminalHost?.value ?? "This Mac"
@@ -35,7 +44,7 @@ public struct RootView: View {
     public var body: some View {
         HStack(spacing: 0) {
             Color.clear
-                .frame(width: sidebar.reservedWidth + 2 * Metrics.windowInset)
+                .frame(width: Self.slotWidth(isFull: slot.isOpen))
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { reviewPane }
@@ -55,9 +64,7 @@ public struct RootView: View {
                         QueuedActionsView(model: model)
                     }
                 }
-                .slidesIntoPlace(
-                    isOpen: sidebar.reservesFullWidth, delta: Self.slotTravel,
-                    animation: Motion.sidebar(reduceMotion: reduceMotion))
+                .environment(\.holdsConversationWidth, slot.isMoving)
         }
         .overlay(alignment: .leading) {
             Sidebar(model: model, hostLabel: hostLabel, layout: sidebar, settings: settings)
@@ -80,6 +87,7 @@ public struct RootView: View {
         // The shortcut overlay (`?`, ⌘/), over everything.
         .overlay { ShortcutOverlayHost(model: model) }
         .reconcilesFocus(model)
+        .onChange(of: sidebar.reservesFullWidth, slotChanged)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification), perform: windowBecameKey)
         // While a live terminal or the composer has the keyboard, the root takes no focus: it would take it
         // back, and keys typed into the session would never arrive.

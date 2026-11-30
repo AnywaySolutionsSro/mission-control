@@ -210,7 +210,7 @@ struct SidebarSessionsViewTests {
         )
     }
 
-    /// Hidden by its button, the list leaves the session the whole area.
+    /// Hidden by its button, the list leaves the session its room.
     @Test func aHiddenListLeavesTheSessionTheArea() {
         let model = S.model()
         model.openLiveView(sessionId: "s-a111")
@@ -221,8 +221,8 @@ struct SidebarSessionsViewTests {
         #expect(renderPNG(NSHostingController(rootView: board), size: CGSize(width: 1180, height: 760)) != nil)
     }
 
-    /// FEEL1: the list hidden, at rest (the collapsed end of its slide): the session has the
-    /// whole area, and nothing of the list or the header shows.
+    /// FEEL1: the list hidden, at rest (the closed end of its motion): the session takes the
+    /// list's room under the header, and nothing of the list shows.
     @Test func sessionsListHiddenAtRest() {
         let model = S.model()
         model.openLiveView(sessionId: "s-a111")

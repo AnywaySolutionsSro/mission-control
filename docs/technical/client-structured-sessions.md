@@ -960,31 +960,43 @@ its target moves, so a second change redirects the first instead of restarting i
   session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
   (⌃⇥ held down) instant, so at most one fade is in flight.
 - **Side panels** (FEEL1). Showing or hiding the sessions list and changing the sidebar's
-  slot (Keep sidebar open) never resize the session view frame by frame. A width that
-  animated re-measured the conversation's `LazyVStack` on every frame, and its scroll place
-  jumped between frames. Now the view takes its new frame in one layout pass and only a
-  drawn offset animates: `SlideIntoPlace` (`Sources/MCUI/Views/SlideIntoPlace.swift`,
-  `.slidesIntoPlace(isOpen:delta:animation:)`). Its `progress` (1 open, 0 closed) is the only
-  animatable value, applied with the body-scoped `animation(_:body:)`, so nothing inside
-  the view animates with it. `Motion.sidebar` drives it (nil under Reduce Motion: the view
-  simply moves).
+  slot (Keep sidebar open) move the open session smoothly without measuring its
+  conversation again on each frame. Before, the slot's width animated with the
+  conversation laid out at every width in between, and its scroll place jumped between
+  frames. `PanelMotion` (`Sources/MCUI/Views/PanelMotion.swift`) now drives both panels:
+  - The view keeps its own copy of the panel (`PanelMotion.isOpen`), set by
+    `PanelMotion.move(_:to:animation:)` after the model changes, with
+    `PanelMotion.spring` (0.34 s, no bounce, so the edges move one way only), or at once
+    under Reduce Motion. The panel's width animates: the session's leading edge moves a
+    little on each frame, its trailing edge and its top stay, and the composer never moves
+    up or down.
+  - While the move runs (`isMoving`, until `withAnimation`'s `.removed` completion of the
+    latest move), `holdsConversationWidth` is set in the environment. `ConversationList`
+    then lays its rows out in `HeldWidth` at the width the list had when the hold began
+    (`Seen.heldWidth(holding:)`), so the rows are not measured again and the scroll place
+    holds; the scroll view clips what overflows. When the move settles the rows take the
+    new width once, and the list's row-named `ScrollPosition` keeps the reading row.
   - `SessionsBoard` keeps one tree whether the list shows or not, so the `SessionView`
-    (`.id(session.id)`) is never built again: its `ConversationList` keeps its
-    `ScrollPosition` row and its `TailFollower` state. (Before, the hidden list was another
-    branch, and a fresh `ConversationList.appeared()` jumped a reading user to the bottom.)
-    The list stays built at its full width, takes no room while hidden, fades, and takes
-    no clicks; the header leaves and arrives with a fade in place. The session travels
-    `SessionsBoard.sessionTravel(headerHeight:)`, with the header's height measured while it
-    shows.
-  - `RootView` slides the content by `RootView.slotTravel` when
-    `SidebarLayout.reservesFullWidth` changes; the sidebar animates its own pin state.
-    Unpinning while the pointer is on the sidebar sets `SidebarLayout.holdsSlot`: the
-    sidebar keeps its width in the layout until it collapses, so the content never slides
-    under the open sidebar (where its titles were cut mid-letter) and moves once, with the
-    collapse.
-  - `PanelMotionTests` hosts the board and the root view in a window, drives the list and
-    the pin, and checks the same scroll view and composer, the same scroll offset, the same
-    follow state, and that the conversation only ever has its two end sizes.
+    (`.id(session.id)`) is never built again and keeps its `ConversationList` state and its
+    `TailFollower`. (Before, the hidden list was another branch, and a fresh
+    `ConversationList.appeared()` jumped a reading user to the bottom.) The header stays.
+    The list sits at the trailing edge of a column whose width moves
+    (`SessionsBoard.listColumnWidth`): it rides out with the session's edge, fades, and is
+    clipped by its column; the board is clipped to its own bounds. From the first frame of
+    closing it is `Inert` (`SessionsBoard.listTakesInput`), and once closed it leaves the
+    tree (`SessionsBoard.isListBuilt`), so it neither redraws nor sits in the focus loop.
+  - `RootView` drives the sidebar's slot (`RootView.slotWidth(isFull:)`) the same way from
+    `SidebarLayout.reservesFullWidth`; the sidebar animates its own pin state. Unpinning
+    while the pointer is on the sidebar sets `SidebarLayout.holdsSlot`: the sidebar keeps
+    its width in the layout until it collapses, so the content never slides under the open
+    sidebar, where its titles were cut mid-letter.
+  - `PanelMotionTests` hosts the board and the root view in a window and samples every
+    drawn frame: the composer's leading edge moves one way over several frames with no
+    step over half the way, its trailing edge and top stay, the conversation's content
+    height and offset stay while it moves, the same scroll view and composer remain, the
+    reading row and the follow state hold, the composer keeps the keyboard, a click where
+    a closing list's row was lands on the session, and under Reduce Motion each panel
+    switches in one frame.
 - **Banners** are always laid out (an empty `SessionBanners` has no height), so each row
   arrives and leaves with its own transition, once.
 - The front approval card is keyed by its decision id, so the next card arrives as the
