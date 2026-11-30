@@ -14,6 +14,10 @@ struct RestoreHistoryTests {
         TimelineItem(id: id, at: at, kind: .assistantText(text: text))
     }
 
+    private static func user(_ id: String, _ at: Date) -> TimelineItem {
+        TimelineItem(id: id, at: at, kind: .userMessage(text: "go"))
+    }
+
     private static func journal(from start: Date) -> TransportReplay {
         let records = [(1, Date(timeIntervalSince1970: 1_800_000_000)), (2, Date(timeIntervalSince1970: 1_800_000_000.5)), (3, start)]
             .map { JournalRecord(seq: Int64($0.0), direction: .agentToHost, at: $0.1, id: nil, line: Data("{}".utf8)) }
@@ -78,6 +82,33 @@ struct RestoreHistoryTests {
         // And with nothing replayed, the whole history.
         let whole = try await restored(past: [Self.item("old", Self.start - 10), Self.item("x-late", Self.start + 1)], replay: [])
         #expect(whole == ["old", "x-late"])
+    }
+
+    /// ZF2: a second host that attaches to a session keeps the Supervisor's mark on the
+    /// messages a grant sent, in the history and in the replay: the stored marks go in before
+    /// the driver starts.
+    @Test func anAttachKeepsTheSupervisorsMarks() async throws {
+        let rig = try DurableRig()
+        defer { rig.cleanup() }
+        let first = try await rig.host()
+        let id = try await rig.startSession(on: first)
+        try #require(rig.agents.last(of: id)).emit(.turnStarted(id: "t"))
+        #expect(await eventually { (try? rig.store.launch(sessionId: id)?.conversationId) != nil })
+        let marks = TimelineAuthorStore(store: rig.store)
+        try marks.mark(.supervisor, sessionId: id, itemId: "g-past", at: Self.start)
+        try marks.mark(.supervisor, sessionId: id, itemId: "g-live", at: Self.start)
+        let past = [Self.user("g-past", Self.start - 10), Self.user("mine", Self.start - 5)]
+        let live = Self.user("g-live", Self.start + 1)
+        rig.agents.prepare = { stub in
+            stub.past = past
+            stub.journal = Self.journal(from: Self.start)
+            stub.replay = [.ready(DurableRig.ready), .item(live)]
+        }
+        rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]
+        let second = try await rig.host()
+        #expect(await rig.timelineIds(id, on: second) == ["g-past", "mine", "g-live"])
+        let items = await second.timeline.heldItems(id) ?? []
+        #expect(items.map(\.author) == [.supervisor, nil, .supervisor])
     }
 
     @Test func aReplayedInputStateTellsClientsNothing() async throws {

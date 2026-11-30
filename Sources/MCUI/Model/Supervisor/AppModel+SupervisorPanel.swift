@@ -206,6 +206,20 @@ extension AppModel {
         syncSupervisorSubscription()
     }
 
+    /// The link went down (Z3 I5): an answer that was awaited may never come (its turn can end
+    /// while the link is down), so the panel stops waiting and the replies being drafted go.
+    /// The typed draft stays. After the reconnect the thread is sent again.
+    ///
+    /// A control card clicked but not yet marked sent by the host no longer reads "Sent" (Z3
+    /// M20): the thread sent again after the reconnect says whether it ran, and the host claims
+    /// a card once (`runsProposedControls`), so a second click cannot run it twice.
+    func supervisorPanelLinkLost() {
+        supervisorPanel.noteError()
+        threadStreams.clear(ThreadMessage.globalThread)
+        if let path = projectPage?.projectPath { threadStreams.clear(path) }
+        if hostFeatures.contains(.runsProposedControls) { controlledProposals.removeAll() }
+    }
+
     /// After a reconnect the host has forgotten this client's subscription.
     func resubscribeSupervisorPanel() {
         if wantsSupervisorThread {

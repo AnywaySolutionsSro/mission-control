@@ -200,6 +200,9 @@ public final class Store: @unchecked Sendable {
         try database.execute("DELETE FROM session_policies WHERE session_id = ?", [.text(id)])
         // Its terminal's processes (`Store+Restarts`).
         try database.execute("DELETE FROM terminal_processes WHERE session_id = ?", [.text(id)])
+        // Who sent its messages (`TimelineAuthorStore`), a table made on first use.
+        try database.execute(TimelineAuthorStore.schema)
+        try database.execute("DELETE FROM timeline_authors WHERE session_id = ?", [.text(id)])
     }
 
     // MARK: Decisions

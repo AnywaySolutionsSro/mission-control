@@ -33,6 +33,7 @@ extension SupervisorService {
     func initiativeTick() async {
         // Grants that ran out or lost their project end even when no check runs.
         await sweepGrants()
+        pruneHistoryIfDue()
         guard let runner = initiative.runner, !initiative.ticking else { return }
         initiative.ticking = true
         let heavyWork = await app.heavyWork()

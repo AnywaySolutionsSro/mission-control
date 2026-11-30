@@ -45,6 +45,8 @@ struct ConversationList: View {
     var onToggleStrip: ((String) -> Void)?
     /// A user message's menu (rewind, fork); nil leaves it out (read-only).
     var userRowActions: UserRowActions?
+    /// The user messages someone else sent (`TimelineStore.authors`): their bubbles say who.
+    var authors: [String: MessageAuthor] = [:]
     /// A rewind's question, drawn under the message it goes back to.
     var rewind: RewindBar?
     let onShowEarlier: () -> Void
@@ -114,7 +116,7 @@ struct ConversationList: View {
     func row(_ row: TimelineRow) -> TimelineRowView {
         TimelineRowView(
             row: row, agentName: agentName, attachments: attachments, expansion: expansion, onToggleStrip: onToggleStrip,
-            userRowActions: localIds.contains(row.id) ? nil : userRowActions)
+            userRowActions: localIds.contains(row.id) ? nil : userRowActions, author: authors[row.id])
     }
 
     /// The row as drawn: an echo still pending is drawn as its pending bubble.
@@ -253,6 +255,8 @@ struct TimelineRowView: View, Equatable {
         let highlightsFailures: Bool
         let hasToggle: Bool
         let hasUserActions: Bool
+        /// Who sent a user message the user did not type; nil for the user's own.
+        var author: MessageAuthor?
     }
 
     let face: Face
@@ -264,24 +268,25 @@ struct TimelineRowView: View, Equatable {
 
     init(
         row: TimelineRow, agentName: String = "Claude", attachments: [String: ComposerAttachment] = [:],
-        expansion: StripExpansion = .collapsed, onToggleStrip: ((String) -> Void)? = nil, userRowActions: UserRowActions? = nil
+        expansion: StripExpansion = .collapsed, onToggleStrip: ((String) -> Void)? = nil, userRowActions: UserRowActions? = nil,
+        author: MessageAuthor? = nil
     ) {
         face = Self.face(
             row, agentName: agentName, attachments: attachments, expansion: expansion,
-            hasToggle: onToggleStrip != nil, hasUserActions: userRowActions != nil)
+            hasToggle: onToggleStrip != nil, hasUserActions: userRowActions != nil, author: author)
         self.onToggleStrip = onToggleStrip
         self.userRowActions = userRowActions
     }
 
     static func face(
         _ row: TimelineRow, agentName: String, attachments: [String: ComposerAttachment], expansion: StripExpansion,
-        hasToggle: Bool, hasUserActions: Bool
+        hasToggle: Bool, hasUserActions: Bool, author: MessageAuthor? = nil
     ) -> Face {
         switch row {
         case .user:
             Face(
                 row: row, agentName: agentName, attachments: attachments, isExpanded: false, highlightsFailures: false,
-                hasToggle: false, hasUserActions: hasUserActions)
+                hasToggle: false, hasUserActions: hasUserActions, author: author)
         case .tools(let id, _):
             Face(
                 row: row, agentName: agentName, attachments: [:], isExpanded: expansion.isExpanded(id),
@@ -301,10 +306,10 @@ struct TimelineRowView: View, Equatable {
         switch row {
         case .user(let id, let at, let text):
             if let userRowActions {
-                UserBubble(text: text, at: at, known: face.attachments)
+                UserBubble(text: text, at: at, known: face.attachments, author: face.author)
                     .contextMenu { UserRowMenu(itemId: id, actions: userRowActions) }
             } else {
-                UserBubble(text: text, at: at, known: face.attachments)
+                UserBubble(text: text, at: at, known: face.attachments, author: face.author)
             }
         case .assistant(let id, let at, let text):
             VStack(alignment: .leading, spacing: Metrics.sm) {

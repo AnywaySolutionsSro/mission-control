@@ -145,6 +145,26 @@ struct ProposalStore: Sendable {
         }
     }
 
+    /// At the host's start, no start is under way: a claim with no session was left by a host
+    /// that stopped between the claim and `recordStart` (Z3 M1). Its agent may have started (the
+    /// broker outlives the host), so its record, if still open, turns `stale` as an abandoned
+    /// start's does (`SupervisorService.abandonBriefStart`) and can never start again; then the
+    /// claim is released. Returns the records that turned stale.
+    func sweepLeftClaims(at: Date) throws -> [UUID] {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.transaction {
+                let stale = try db.query(
+                    """
+                    UPDATE supervisor_proposals SET state = 'stale', updated_at = ? WHERE state = 'open' AND id IN (
+                        SELECT proposal_id FROM supervisor_brief_starts WHERE session_id = '') RETURNING id
+                    """, [.real(at.timeIntervalSince1970)]) { UUID(uuidString: try $0.text(0)) }.compactMap { $0 }
+                try db.execute("DELETE FROM supervisor_brief_starts WHERE session_id = ''")
+                return stale
+            }
+        }
+    }
+
     /// Gives back a claim whose start began no session; a recorded start stays.
     func release(_ id: UUID, brief: Int) throws {
         try store.withDatabase { db in

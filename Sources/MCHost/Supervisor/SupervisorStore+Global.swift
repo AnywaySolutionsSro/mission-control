@@ -59,14 +59,15 @@ extension SupervisorStore {
                 """,
                 [.text(ThreadMessage.globalThread), .int(Int64(limit))]
             ) { row in
+                // A row that does not read is left out; the rest of the thread still reads (Z3 M9).
                 guard let id = UUID(uuidString: try row.text(0)), let role = ThreadMessage.Role(rawValue: try row.text(1)) else {
-                    throw StoreError.corrupt("bad supervisor message row")
+                    return nil
                 }
                 return ThreadMessage(
                     id: id, projectPath: ThreadMessage.globalThread, role: role, body: try row.text(2),
                     at: Date(timeIntervalSince1970: row.real(3)), ideaId: nil, action: Self.decode(try row.optionalText(5)),
                     contextLabel: try row.optionalText(4))
-            }.reversed()
+            }.compactMap { $0 }.reversed()
         }
     }
 }

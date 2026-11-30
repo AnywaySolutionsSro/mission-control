@@ -336,6 +336,11 @@ public final class AppShell {
         return UpdateNotice.pendingDecisions(pending)
     }
 
+    /// Which Studio a role talks to: a laptop's SSH target, or the Studio's own host.
+    static func hostIdentity(role: AppRole, client: ClientConfig?) -> String {
+        role == .client ? "ssh:" + (client?.host.value ?? "") : "this-mac"
+    }
+
     public var terminalHost: HostAddress? {
         guard case .running(.client) = phase else { return nil }
         return environment.store.clientConfig?.host
@@ -487,6 +492,8 @@ public final class AppShell {
             model.presenceSigner = environment.access.map { EnclavePresenceSigner(store: $0.presenceKeys) }
             lockWatch = Task { [lock] in await lock.runIdleWatch() }
         }
+        // A revoke kept while the link was down goes only to the Studio it was asked of.
+        model.useHostIdentity(Self.hostIdentity(role: role, client: environment.store.clientConfig))
         phase = .running(role)
         // Every launch, and every connection the user sets up, lands on Home.
         model.show(.home)

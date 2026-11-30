@@ -96,6 +96,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// Giving the standing grant whose draft hashes to `draftHash` (`giveGrant(_:)`): a proof
     /// for one scope, project, goal or duration never gives another.
     case giveGrant(draftHash: String)
+    /// Carrying out proposal record `proposalId` whose stored action hashes to `actionHash`
+    /// (`actOnProposal(proposalId:action:)`): saving a plan, saving a note or retiring one. A
+    /// proof for one record, or one content, never carries out another.
+    case actOnProposal(proposalId: UUID, actionHash: String)
 
     static let version = "mc-presence-1"
 
@@ -177,6 +181,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .startBriefs(let proposalId, let rows, let listHash):
             ["briefs-start", proposalId.uuidString.lowercased(), String(rows.count), rows.map(String.init).joined(separator: ","), listHash]
         case .giveGrant(let draftHash): ["grant-give", draftHash]
+        case .actOnProposal(let proposalId, let actionHash): ["proposal-act", proposalId.uuidString.lowercased(), actionHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
@@ -203,6 +208,15 @@ public enum PresenceStatement: Equatable, Sendable {
     /// The statement for giving `draft`: the SHA-256 of its JSON with sorted keys.
     public static func giveGrant(_ draft: GrantDraft) -> PresenceStatement {
         .giveGrant(draftHash: hash(sortedJSON(draft, or: unreadableForm)))
+    }
+
+    /// The statement for carrying out record `proposalId` whose action is `action`: the SHA-256
+    /// of the action's JSON with sorted keys, the same bytes on both sides.
+    public static func actOnProposal(proposalId: UUID, action: ThreadAction) -> PresenceStatement {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = (try? encoder.encode(action)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm
+        return .actOnProposal(proposalId: proposalId, actionHash: hash(json))
     }
 
     /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.

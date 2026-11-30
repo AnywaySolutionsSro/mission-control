@@ -49,7 +49,8 @@ enum AppReadTools {
         },
         tool(usage, "The Claude subscription's limits as last reported, and each session's context use and cost estimate.") {
             _, context in
-            .success(describe(await context.app.usage(), sessions: context.sessions))
+            // A project's own run lists its project's sessions only (Z3 M12).
+            .success(describe(await context.app.usage(), sessions: context.readableSessions))
         },
         tool(
             listArtifacts, "List the files a session produced (its artifacts): path, kind and size.",

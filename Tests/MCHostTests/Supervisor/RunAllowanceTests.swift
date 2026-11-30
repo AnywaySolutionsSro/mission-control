@@ -30,6 +30,19 @@ func fakePropose(_ name: String, cost: SupervisorTool.Cost) -> SupervisorTool {
         #expect(RunAllowance(bytes: 1) == RunAllowance(bytes: 1, subprocesses: RunAllowance.subprocessesPerRun, external: 2))
     }
 
+    /// Z3 M11: every housekeeping tool starts a scan, and a run may start `scansPerRun` of them.
+    @Test func diskScansCountAgainstTheRun() async {
+        for tool in HousekeepingTools.all { #expect(tool.cost == .scan) }
+        let registry = SupervisorToolRegistry(tools: [fakeRead("d", cost: .scan, returns: "ok")])
+        var allowance = RunAllowance(bytes: 100)
+        #expect(allowance.scans == RunAllowance.scansPerRun)
+        for _ in 0..<RunAllowance.scansPerRun {
+            #expect(await registry.call("d", input: .null, context: chat, allowance: &allowance) == .text("ok"))
+        }
+        #expect(await registry.call("d", input: .null, context: chat, allowance: &allowance) == .refused(RunAllowance.noScans))
+        #expect(allowance.scans == 0)
+    }
+
     @Test func aCallSpendsItsCostAndIsRefusedWhenItIsSpent() async {
         let registry = SupervisorToolRegistry(tools: [
             fakeRead("g", cost: .subprocess, returns: "ok"), fakeRead("x", cost: .external, returns: "ok"),

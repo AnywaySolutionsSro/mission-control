@@ -19,6 +19,18 @@ public final class SupervisorGrantsStore {
     public internal(set) var giving = false
     /// `openGrants` was sent on this link.
     var isOpenOnHost = false
+    /// Revokes asked for while the link was down (Z3 I4): each is sent the moment the link
+    /// returns (`AppModel.flushPendingRevokes`), oldest first. Kept in `memory` too, so a quit
+    /// before the link returns still sends them after the next start.
+    public internal(set) var pendingRevokes: [PendingRevoke] = [] {
+        didSet { memory?.save(pendingRevokes) }
+    }
+    /// Where the pending revokes are kept across launches; nil keeps them in memory only.
+    @ObservationIgnored var memory: PendingRevokeMemory?
+    /// Which Studio this client talks to (`AppModel.useHostIdentity`); nil until it is known.
+    public internal(set) var hostIdentity: String?
+    /// The host's `grants` answer arrived on this link: what the chip shows is current.
+    public internal(set) var isCurrent = false
     /// Touch ID or the Mac's password, asked before a grant is given where no approval key
     /// signs it. Nil: no grant can be given from this client.
     @ObservationIgnored public var authenticator: (any DeviceAuthenticating)?
@@ -31,6 +43,7 @@ public final class SupervisorGrantsStore {
         case .grants(let state):
             let before = Set(self.state.live.map(\.id))
             self.state = state
+            isCurrent = true
             if !state.enabled { close() }
             // The grant this client is giving arrived: the host took it.
             if giving, let asked = sheet?.draft, state.live.contains(where: { !before.contains($0.id) && Self.matches($0, asked) }) {
@@ -53,6 +66,14 @@ public final class SupervisorGrantsStore {
     func linkLost() {
         isOpenOnHost = false
         giving = false
+        isCurrent = false
+    }
+
+    /// Takes the revokes `memory` kept from an earlier launch, and keeps new ones there.
+    func use(_ memory: PendingRevokeMemory) {
+        self.memory = memory
+        let kept = memory.load()
+        for revoke in kept { queue(revoke) }
     }
 
     /// The grants the host says are live, the soonest to end first. This Mac's clock never hides
@@ -66,7 +87,8 @@ public final class SupervisorGrantsStore {
         state.starts.first { $0.proposalId == id }?.sessionId
     }
 
-    /// Whether a grant started this session ("by Supervisor").
+    /// Whether the session is the Supervisor's ("by Supervisor"): a grant started it, or sent a
+    /// message to it or controlled it.
     public func startedByGrant(_ sessionId: String) -> Bool {
         state.sessions.contains(sessionId)
     }
@@ -93,6 +115,63 @@ public final class SupervisorGrantsStore {
 
     func refused() {
         giving = false
+    }
+
+    /// The most revokes kept for the link's return.
+    nonisolated static let maxPendingRevokes = 64
+
+    /// Keeps `revoke` to send when the link returns, once per grant and choice.
+    func queue(_ revoke: PendingRevoke) {
+        guard !pendingRevokes.contains(where: { $0.id == revoke.id && $0.interruptSessions == revoke.interruptSessions }) else { return }
+        pendingRevokes = Array((pendingRevokes + [revoke]).suffix(Self.maxPendingRevokes))
+    }
+
+    /// Keeps only the pending revokes `isKept` says to keep, asked oldest first.
+    func keepPendingRevokes(_ isKept: (PendingRevoke) -> Bool) {
+        pendingRevokes = pendingRevokes.filter(isKept)
+    }
+}
+
+/// A revoke of one grant asked for while the link was down, with when it was asked and the
+/// Studio it was asked of. "Revoke all" keeps one per grant shown at the press.
+public struct PendingRevoke: Codable, Equatable, Sendable {
+    /// A grant lives at most 8 hours (`SupervisorGrant.Limits`): an older revoke has nothing left to end.
+    public static let maxAge: TimeInterval = 8 * 3_600
+
+    public let id: UUID
+    public let interruptSessions: Bool
+    public let at: Date
+    /// The Studio it is for (`SupervisorGrantsStore.hostIdentity`).
+    public let host: String
+
+    /// Whether it may still be sent to `host` at `now`: the same, known Studio, within `maxAge`
+    /// (a time ahead of `now` counts as too old: the clock moved).
+    func isFor(host current: String?, at now: Date) -> Bool {
+        guard let current, current == host else { return false }
+        let age = now.timeIntervalSince(at)
+        return age >= 0 && age <= Self.maxAge
+    }
+}
+
+/// The pending revokes across launches, in the app's defaults. What does not read is none.
+public struct PendingRevokeMemory: @unchecked Sendable {
+    static let key = "MissionControl.pendingGrantRevokes"
+
+    // UserDefaults is documented thread-safe.
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    func load() -> [PendingRevoke] {
+        let revokes = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([PendingRevoke].self, from: $0) } ?? []
+        return Array(revokes.prefix(SupervisorGrantsStore.maxPendingRevokes))
+    }
+
+    func save(_ revokes: [PendingRevoke]) {
+        guard !revokes.isEmpty, let data = try? JSONEncoder().encode(revokes) else { return defaults.removeObject(forKey: Self.key) }
+        defaults.set(data, forKey: Self.key)
     }
 }
 

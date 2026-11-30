@@ -84,6 +84,12 @@ The chip view is `Sources/MCUI/Views/Session/PendingInputBubble.swift`.
 The user's bubble is drawn the moment Return is pressed (spec §8a.1); nothing waits for the
 host.
 
+A user message the user did not type carries `TimelineItem.author`: `TimelineStore.authors`
+keeps it (by item id, as many as the items it keeps), and from a host that announces `HostFeature.messageAuthors`
+(`AppModel.messageAuthors(in:)`) `ConversationList` passes it to the row's `Face`, so
+`UserBubble` draws the chip "Supervisor, under your grant" (`BubbleText.authorChip`) and its
+accessibility label starts with it.
+
 - **Drawing.** `deliver` adds the `SentInput` and calls `showEcho(of:in:)`
   (`Sources/MCUI/Model/AppModel+Echoes.swift`). That gives the session's held
   `TimelineStore` an echo: a user item from `OptimisticEcho.item(clientId:text:at:)`

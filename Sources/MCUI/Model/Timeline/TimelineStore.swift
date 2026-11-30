@@ -56,7 +56,15 @@ public final class TimelineStore {
         public static let childrenTrimmed = 50
         /// Subagent calls remembered for the Agents view; past this the oldest is forgotten.
         public static let agentCalls = 64
+        /// User messages remembered as sent by someone else (`authors`): as many as the items
+        /// kept, so a row never loses its author while it is held.
+        public static let authorMarks = items
     }
+
+    /// The user messages someone other than the user sent (`TimelineItem.author`), by item id:
+    /// the Supervisor under a grant. Their bubbles say so.
+    public private(set) var authors: [String: MessageAuthor] = [:]
+    private var authorOrder: [String] = []
 
     public let sessionId: String
     /// The tail window of the rows: what the conversation list draws.
@@ -356,6 +364,7 @@ public final class TimelineStore {
             ingestOther(item.id, plan: nil)
             return false
         case .userMessage(let text):
+            noteAuthor(of: item)
             piece = .message(Message(
                 id: item.id, at: item.at, isUser: true,
                 text: TimelineText.bounded(text, Limits.userText)
@@ -370,6 +379,13 @@ public final class TimelineStore {
             noteAgentStart(item, call)
         }
         return ingestRow(piece)
+    }
+
+    /// Remembers who sent a user message the user did not; at most `Limits.authorMarks`.
+    private func noteAuthor(of item: TimelineItem) {
+        guard let author = item.author, authors.updateValue(author, forKey: item.id) == nil else { return }
+        authorOrder.append(item.id)
+        if authorOrder.count > Limits.authorMarks { authors[authorOrder.removeFirst()] = nil }
     }
 
     private func ingestRow(_ piece: Piece) -> Bool {

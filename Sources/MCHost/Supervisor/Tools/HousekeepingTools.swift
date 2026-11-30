@@ -4,7 +4,8 @@ import MCProtocol
 /// The supervisor's housekeeping tools: what fills the Studio's disk, what AI work left
 /// behind, and a clean-up it may propose. Reading returns names and sizes only, from the
 /// folders `DiskScope` allows; the proposal carries only items the host's own scan calls
-/// safe, and the host checks each again when the user confirms.
+/// safe, and the host checks each again when the user confirms. Each tool starts a scan, so
+/// each call takes one of the run's scans (`RunAllowance.scansPerRun`).
 enum HousekeepingTools {
     static let diskOverview = "disk_overview"
     static let diskUsage = "disk_usage"
@@ -59,7 +60,7 @@ enum HousekeepingTools {
             inputSchema: SupervisorTool.schema(
                 ["ids": .object(["type": .string("array"), "items": SupervisorTool.string, "minItems": .number(1)])],
                 required: ["ids"]),
-            kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(propose(_:_:))),
+            kinds: [.chat], needsProject: false, worksInPanel: true, cost: .scan, handler: .propose(propose(_:_:))),
     ]
 
     private static func read(
@@ -68,7 +69,7 @@ enum HousekeepingTools {
     ) -> SupervisorTool {
         SupervisorTool(
             name: name, description: description, inputSchema: SupervisorTool.schema(properties, required: required),
-            kinds: [.chat], needsProject: false, handler: .read(run))
+            kinds: [.chat], needsProject: false, cost: .scan, handler: .read(run))
     }
 
     /// The safe items among the named ones, as a clean-up for the user to confirm.

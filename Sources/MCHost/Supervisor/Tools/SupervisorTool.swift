@@ -118,7 +118,8 @@ struct ToolContext: Sendable {
     var reads = SupervisorSelfReads()
     /// The user's home folder, shown as "~" in the paths a tool returns.
     var home = ""
-    /// A wake's run (`SupervisorService+Events`): read tools and only the next-step proposal.
+    /// A wake's run (`SupervisorService+Events`): the read tools of `SupervisorTool.wakeTools`
+    /// and only the next-step proposal.
     var isWake = false
 }
 
@@ -209,6 +210,8 @@ struct SupervisorTool: Sendable {
         case subprocess
         /// It reaches GitHub through the app's own `gh` call.
         case external
+        /// It scans the Studio's disk (`HousekeepingTools`).
+        case scan
     }
 
     let name: String
@@ -234,7 +237,8 @@ struct SupervisorTool: Sendable {
         // A briefing reads only these, whatever its context says, and never proposes.
         if context.kind == .briefing { return isReadOnly && !needsProject && Self.briefingTools.contains(name) }
         guard kinds.contains(context.kind), !needsProject || context.files != nil else { return false }
-        if context.isWake { return isReadOnly || Self.wakeProposal(name) }
+        // A wake reads only what the next step of its own goal needs (`wakeTools`), never across projects.
+        if context.isWake { return (isReadOnly && Self.wakeTools.contains(name)) || Self.wakeProposal(name) }
         return isReadOnly || context.allowsProposals || (worksInPanel && context.allowsPanelProposals)
     }
 
@@ -244,6 +248,25 @@ struct SupervisorTool: Sendable {
     static func wakeProposal(_ name: String, delegation: Bool = DelegationTools.isOffered) -> Bool {
         delegation && name == DelegationTools.proposeSession
     }
+
+    /// The read tools a wake is offered (Z3 I1): its own project's files and git, its own
+    /// project's sessions, decisions and ideas, the board (its project's only, as in any
+    /// project thread), what needs the user and its own spending. Nothing that names another
+    /// project (`search_projects`, `read_project_file`, `read_summary`, `list_projects`), nothing
+    /// about other projects' sessions (`git_worktrees`, `get_usage`) and nothing that reaches
+    /// out of the Mac (`pull_request`, `ship_readiness`, `git_status`: each may ask GitHub) or
+    /// scans the Studio. A wake runs unattended and its one proposal may
+    /// start under a grant, so it never carries another project's text into one.
+    static let wakeTools: Set<String> = [
+        SupervisorTools.readFile, SupervisorTools.listDirectory, SupervisorTools.search,
+        ProjectNavTools.projectTree, ProjectNavTools.findFiles,
+        GitReadTools.log, GitReadTools.show, GitReadTools.diff, GitReadTools.branches,
+        AppReadTools.listSessions, AppReadTools.sessionTimeline, AppReadTools.listArtifacts, AppReadTools.listDecisions,
+        SessionReadTools.sessionState, SessionReadTools.sessionActivity, SessionReadTools.agentStatus,
+        FollowTools.sessionChecks, FollowTools.attention,
+        ReviewReadTools.sessionChanges, ReviewReadTools.sessionDiff, ReviewReadTools.readArtifact,
+        PlanTools.readBoard, SelfReadTools.readDecision, SelfReadTools.listIdeas, SelfReadTools.budget,
+    ]
 
     /// The tools a briefing is offered (assistant plan A14): what needs the user, the board, the
     /// sessions and its own spending. Read tools that need no project, so a briefing never
