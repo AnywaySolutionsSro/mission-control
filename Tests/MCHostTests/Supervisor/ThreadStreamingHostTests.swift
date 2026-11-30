@@ -12,6 +12,19 @@ final class GateBrain: SupervisorBrain, Recording, Sendable {
     let turns = SupervisorLogs.Box<[BrainTurn]>([])
     let cancelled = SupervisorLogs.Box<[ThreadKey]>([])
     private let open = Mutex<[ThreadKey: AsyncStream<Bool>.Continuation]>([:])
+    private let waiters = Mutex<[(count: Int, continuation: CheckedContinuation<Void, Never>)]>([])
+
+    /// Returns once `count` turns have begun (and can be released).
+    func started(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let ready = waiters.withLock { waiters in
+                guard turns.withLock({ $0.count }) < count else { return true }
+                waiters.append((count, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
 
     init(progress: [BrainEvent] = [], answer: String = "The whole answer.") {
         self.progress = progress
@@ -22,7 +35,16 @@ final class GateBrain: SupervisorBrain, Recording, Sendable {
         // Open before it is recorded: a test that saw the turn can release it.
         let (gate, continuation) = AsyncStream<Bool>.makeStream()
         open.withLock { $0[input.thread] = continuation }
-        turns.withLock { $0.append(input) }
+        let due = waiters.withLock { waiters in
+            let count = turns.withLock { turns in
+                turns.append(input)
+                return turns.count
+            }
+            let due = waiters.filter { $0.count <= count }
+            waiters.removeAll { $0.count <= count }
+            return due
+        }
+        for waiter in due { waiter.continuation.resume() }
         let (progress, answer) = (progress, answer)
         return AsyncStream { out in
             Task {
@@ -147,7 +169,7 @@ extension ServerMessage {
         let id = try #require(rig.reader.messages.draftId)
         #expect(rig.reader.messages.compactMap(\.threadValue).last?.id == id)
         _ = await rig.service.handle(.refreshProjectSummary(projectPath: rig.path), client: rig.reader.outbox)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 2 })
+        await rig.brain.started(2)
         rig.brain.release(.project(rig.path))
         await rig.service.waitForRuns()
         #expect(rig.brain.turns.withLock { $0 }.map(\.streams) == [true, false])
@@ -161,7 +183,7 @@ extension ServerMessage {
             await rig.open()
             let client = requester ? rig.reader : rig.older
             _ = await rig.service.handle(.sendSupervisorMessage(text: "Hi", context: nil), client: client.outbox)
-            #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 1 })
+            await rig.brain.started(1)
             let stop = ClientMessage.stopSupervisorTurn(thread: ThreadMessage.globalThread)
             #expect(await rig.service.handle(stop, client: rig.reader.outbox) == [])
             #expect(await rig.service.handle(stop, client: rig.reader.outbox) == [])
@@ -208,20 +230,46 @@ extension ServerMessage {
         #expect(!rig.reader.messages.contains { $0.streamed })
     }
 
-    @Test func stoppingAWakeLetsItGiveWay() async throws {
+    @Test func stopNeverStopsAWakeOrASummary() async throws {
         let rig = try WakeRig(brain: GateBrain())
         defer { rig.project.cleanup() }
+        let brain = try #require(rig.brain as? GateBrain)
         let plan = try rig.goal()
         await rig.tick()
         try rig.set(plan, .idle)
         // Not `tick()`: it would wait for the held wake.
         await rig.service.followTick()
-        #expect(await eventually { rig.wakes.count == 1 })
+        await brain.started(1)
         _ = await rig.service.handle(.stopSupervisorTurn(thread: rig.path), client: nil)
+        #expect(brain.cancelled.withLock { $0 }.isEmpty)
+        brain.release(.project(rig.path))
         await rig.service.waitForRuns()
-        let (wakeRuns, busy) = (await rig.service.wakeRuns, await rig.service.busy)
-        #expect(wakeRuns.isEmpty && busy.isEmpty)
-        #expect(try rig.store.rawDatabase.query("SELECT COALESCE(error, status) FROM supervisor_runs") { try $0.text(0) } == [SupervisorService.stoppedByUser])
+        _ = await rig.service.handle(.refreshProjectSummary(projectPath: rig.path), client: nil)
+        await brain.started(2)
+        _ = await rig.service.handle(.stopSupervisorTurn(thread: rig.path), client: nil)
+        #expect(brain.cancelled.withLock { $0 }.isEmpty)
+        brain.release(.project(rig.path))
+        await rig.service.waitForRuns()
+        #expect(try rig.store.rawDatabase.query("SELECT COALESCE(error, status) FROM supervisor_runs ORDER BY started_at") {
+            try $0.text(0)
+        } == ["ok", "ok"])
+    }
+
+    @Test func aClientThatSubscribesAgainIsSentTheDraftAfresh() async throws {
+        let rig = try DraftRig(brain: GateBrain(progress: [.textDelta("Hel")]))
+        defer { rig.cleanup() }
+        await rig.open()
+        let global = ThreadMessage.globalThread
+        _ = await rig.service.handle(.sendSupervisorMessage(text: "Hi", context: nil), client: rig.reader.outbox)
+        await rig.reader.waitFor { $0.draftId != nil }
+        let id = try #require(rig.reader.messages.draftId)
+        let run = try #require(await rig.service.drafts[global]?.run)
+        _ = await rig.service.handle(.openSupervisor, client: rig.reader.outbox)
+        await rig.service.progress(.textDelta("lo"), in: global, run: run)
+        let afresh = ServerMessage.threadDelta(thread: global, messageId: id, offset: 0, text: "Hello")
+        #expect(await rig.reader.waitFor { $0.filter { $0.streamed }.last == afresh })
+        rig.brain.release(.global)
+        await rig.service.waitForRuns()
     }
 
     @Test func aNewConversationStartsTheThreadAfreshOnce() async throws {
@@ -230,7 +278,7 @@ extension ServerMessage {
         await rig.open()
         let global = ThreadMessage.globalThread
         _ = await rig.service.handle(.sendSupervisorMessage(text: "Old question", context: nil), client: nil)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 1 })
+        await rig.brain.started(1)
         // Refused while the Supervisor answers.
         #expect(await rig.service.handle(.newSupervisorConversation(thread: global), client: nil)
             == [.error("the supervisor is still answering")])
@@ -243,7 +291,7 @@ extension ServerMessage {
         #expect(await rig.service.handle(.newSupervisorConversation(thread: global), client: nil) == [])
         #expect(try await rig.service.globalState().isEmpty)
         _ = await rig.service.handle(.sendSupervisorMessage(text: "New question", context: nil), client: nil)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 2 })
+        await rig.brain.started(2)
         let prompt = try #require(rig.brain.turns.withLock { $0 }.last?.prompt.user)
         #expect(prompt.contains("New question") && !prompt.contains("Old question"))
         rig.brain.release(.global)
@@ -260,14 +308,14 @@ extension ServerMessage {
         #expect(await rig.service.handle(.newSupervisorConversation(thread: "/not/listed"), client: nil)
             == [.error(HostErrorText.unknownProject)])
         _ = await rig.service.handle(.sendThreadMessage(projectPath: rig.path, text: "Hi", ideaId: nil), client: nil)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 1 })
+        await rig.brain.started(1)
         rig.brain.release(.project(rig.path))
         await rig.service.waitForRuns()
         #expect(await rig.service.handle(.newSupervisorConversation(thread: rig.path), client: nil) == [])
         await rig.reader.waitFor { $0.contains { if case .projectState(let state) = $0 { state.thread.isEmpty } else { false } } }
         // A state that cannot be read after the start, and a store that cannot start one.
         _ = await rig.service.handle(.sendThreadMessage(projectPath: rig.path, text: "Again", ideaId: nil), client: nil)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 2 })
+        await rig.brain.started(2)
         rig.brain.release(.project(rig.path))
         await rig.service.waitForRuns()
         try rig.store.rawDatabase.execute("DROP TABLE supervisor_summaries")
@@ -282,7 +330,7 @@ extension ServerMessage {
         let rig = try DraftRig(brain: GateBrain())
         defer { rig.cleanup() }
         _ = await rig.service.handle(.sendSupervisorMessage(text: "Hi", context: nil), client: nil)
-        #expect(await eventually { rig.brain.turns.withLock { $0 }.count == 1 })
+        await rig.brain.started(1)
         rig.brain.release(.global)
         await rig.service.waitForRuns()
         try rig.store.rawDatabase.execute("DROP TABLE supervisor_message_contexts")

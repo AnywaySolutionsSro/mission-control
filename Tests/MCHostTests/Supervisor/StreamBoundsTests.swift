@@ -121,26 +121,77 @@ final class DripHTTP: HTTPExchanging, HTTPStreaming, Sendable {
         await rig.service.flushDue(ThreadMessage.globalThread, run: UUID())
     }
 
+    @Test func aFlushForAClientWithoutRoomNeverSpinsAndClosedClientsGo() async throws {
+        let rig = try DraftRig(brain: GateBrain(progress: [.textDelta("Hel")]), ticking: false)
+        defer { rig.cleanup() }
+        let waits = Mutex<[TimeInterval]>([])
+        let clock = rig.clock
+        await rig.service.useDraftSleep { wait in
+            let elapsed = waits.withLock { waits in
+                waits.append(wait)
+                return waits.reduce(0, +)
+            }
+            clock.advance(by: wait)
+            // One virtual second shows the rate; then the flush waits to be cancelled.
+            if elapsed >= 1 { try? await Task.sleep(for: .seconds(600)) }
+        }
+        await rig.open()
+        let global = ThreadMessage.globalThread
+        let gone = ClientOutbox()
+        gone.setFeatures([.threadDeltas])
+        _ = await rig.service.handle(.openSupervisor, client: gone)
+        gone.finish()
+        _ = await rig.service.handle(.sendSupervisorMessage(text: "Hi", context: nil), client: rig.reader.outbox)
+        await rig.reader.waitFor { $0.draftId != nil }
+        let run = try #require(await rig.service.drafts[global]?.run)
+        // The reader's push lane is full: it has no room, and is owed "lo".
+        rig.reader.outbox.notePushBacklog(OutboundScheduler.Lane.push.capacity)
+        await rig.service.progress(.textDelta("lo"), in: global, run: run)
+        #expect(await eventually { waits.withLock { $0.reduce(0, +) } >= 1 })
+        let slept = waits.withLock { $0 }
+        #expect(slept.count <= 5 && slept.allSatisfy { $0 >= DeltaPacer.slowest })
+        #expect(await rig.service.subscribers[global]?[gone.id] == nil)
+        rig.brain.release(.global)
+        await rig.service.waitForRuns()
+        #expect(await rig.service.draftFlushes.isEmpty)
+    }
+
     // MARK: - An error part way
 
-    @Test func anOverloadPartWayIsChargedWhatTheStreamReportedAndBacksOff() async throws {
+    /// A cut stream's charge: its reported input with the whole `max_tokens` as output, never more than reserved.
+    static func cut(_ input: Int, _ gate: BrainGate) -> [Double] {
+        [min(charged(input, SupervisorRunKind.chat.maxTokens), gate.reserved[0])]
+    }
+
+    @Test func aCutStreamIsChargedOnTheSafeSideAndAnOverloadBacksOff() async throws {
         let lines = SSE.start(input: 1000) + SSE.textBlock(0, ["Hi"]) + [Self.errorEvent("overloaded_error")]
         let (events, gate) = try await Self.turn(FakeStreamHTTP([.lines(lines)]))
         #expect(events.last == .failed(.api(.rateLimited)))
-        #expect(gate.charged == [Self.charged(1000, 1)] && gate.charged[0] < gate.reserved[0])
-        // Any other error event is a bad response, charged the same way; one before any usage, its reservation.
+        // Its input, and the worst-case output: the output so far (1 token) is not the bill.
+        #expect(gate.charged == Self.cut(1000, gate) && gate.charged[0] > Self.charged(1000, 1))
+        // Any other error event is a bad response, charged the same way.
         let other = try await Self.turn(FakeStreamHTTP([.lines(SSE.start(input: 500) + [Self.errorEvent("api_error")])]))
         #expect(other.events.last == .failed(.api(.badResponse("the stream ended with an error"))))
-        #expect(other.gate.charged == [Self.charged(500, 1)])
+        #expect(other.gate.charged == Self.cut(500, other.gate))
+        // Once `message_delta` gave the final output count, exactly what it reported.
+        let counted = SSE.start(input: 900) + SSE.textBlock(0, ["Hi"]) + [SSE.end(output: 50)[0], Self.errorEvent("api_error")]
+        let exact = try await Self.turn(FakeStreamHTTP([.lines(counted)]))
+        #expect(exact.gate.charged == [Self.charged(900, 50)])
+        // Before any input count, or with a count that is not a number: the reservation.
         let early = try await Self.turn(FakeStreamHTTP([.lines([Self.errorEvent("rate_limit_error")])]))
         #expect(early.events.last == .failed(.api(.rateLimited)) && early.gate.charged == early.gate.reserved)
+        let odd = SSE.data(.object([
+            "type": .string("message_start"), "message": .object(["usage": .object(["input_tokens": .string("1000")])]),
+        ]))
+        let unknown = try await Self.turn(FakeStreamHTTP([.lines([odd, Self.errorEvent("api_error")])]))
+        #expect(unknown.gate.charged == unknown.gate.reserved)
         // A lost connection part way is charged its reservation; a report above it never more.
         let lost = try await Self.turn(FakeStreamHTTP([.linesThenFail(SSE.start())]))
         #expect(lost.events.last == .failed(.api(.transport)) && lost.gate.charged == lost.gate.reserved)
         let huge = try await Self.turn(FakeStreamHTTP([.lines(SSE.start(input: 1e9) + [Self.errorEvent("api_error")])]))
         #expect(huge.gate.charged == huge.gate.reserved)
         let cut = try await Self.turn(FakeStreamHTTP([.lines(SSE.start(input: 800) + SSE.textBlock(0, ["Hi"]))]))
-        #expect(cut.events.last == .failed(.api(.badResponse("the stream ended early"))) && cut.gate.charged == [Self.charged(800, 1)])
+        #expect(cut.events.last == .failed(.api(.badResponse("the stream ended early"))) && cut.gate.charged == Self.cut(800, cut.gate))
     }
 
     @Test func aStreamedOverloadBacksOffLikeA529() async throws {
@@ -176,18 +227,18 @@ final class DripHTTP: HTTPExchanging, HTTPStreaming, Sendable {
         return client
     }
 
-    @Test func aStalledStreamEndsAfterItsIdleTimeoutAndIsChargedWhatItReported() async throws {
+    @Test func aStalledStreamEndsAfterItsIdleTimeoutAndIsChargedAsCut() async throws {
         let http = DripHTTP(SSE.start(input: 700))
         let (events, gate) = try await Self.turn(http, client: Self.watched(http, drip: false))
         #expect(events.last == .failed(.api(.badResponse(AnthropicClient.stalled))))
-        #expect(gate.charged == [Self.charged(700, 1)])
+        #expect(gate.charged == Self.cut(700, gate))
     }
 
     @Test func anEndlessStreamEndsAtItsOverallCap() async throws {
         let http = DripHTTP(SSE.start(input: 600))
         let (events, gate) = try await Self.turn(http, client: Self.watched(http, drip: true))
         #expect(events.last == .failed(.api(.badResponse(AnthropicClient.tooLong))))
-        #expect(gate.charged == [Self.charged(600, 1)])
+        #expect(gate.charged == Self.cut(600, gate))
         // Every line kept it from stalling: it ran the whole 300 s, at most 20 s at a time.
         #expect(http.dripped >= Int(AnthropicClient.streamTotalTimeout / 20))
     }

@@ -34,6 +34,9 @@ public final class ThreadDraftModel: Identifiable {
             text = more
             scalars = more.unicodeScalars.count
             isWaiting = false
+        } else if offset + more.unicodeScalars.count <= scalars {
+            // Already applied: a delta sent again changes nothing.
+            return
         } else if !isWaiting, offset == scalars {
             text.unicodeScalars.append(contentsOf: more.unicodeScalars)
             scalars += more.unicodeScalars.count
@@ -57,6 +60,13 @@ public final class ThreadDraftModel: Identifiable {
 public final class ThreadStreams {
     /// The draft of each thread. Changes only when a draft starts or ends.
     public private(set) var drafts: [String: ThreadDraftModel] = [:]
+    /// The threads where this client sent a message and has no answer or end yet.
+    @ObservationIgnored private(set) var awaiting: Set<String> = []
+    /// Replies the user stopped (newest last, at most `maxStopped`), and threads stopped
+    /// before their reply's first delta: nothing more of them is shown.
+    @ObservationIgnored private(set) var stopped: [UUID] = []
+    @ObservationIgnored private(set) var stoppedThreads: Set<String> = []
+    static let maxStopped = 16
 
     public init() {}
 
@@ -64,9 +74,48 @@ public final class ThreadStreams {
         drafts[thread]
     }
 
+    /// This client sent a message to `thread`: a new turn, which may be stopped.
+    func noteSent(_ thread: String) {
+        awaiting.insert(thread)
+        stoppedThreads.remove(thread)
+    }
+
+    func isAwaiting(_ thread: String) -> Bool {
+        awaiting.contains(thread)
+    }
+
+    /// The thread's turn is over for this client (an error, or the project no longer busy).
+    func settle(_ thread: String) {
+        awaiting.remove(thread)
+        stoppedThreads.remove(thread)
+    }
+
+    /// The user stopped `thread`'s turn: its draft goes now, and nothing more of that reply shows.
+    func stop(_ thread: String) {
+        if let draft = drafts.removeValue(forKey: thread) {
+            remember(draft.id)
+        } else {
+            stoppedThreads.insert(thread)
+        }
+    }
+
+    /// Whether a reply's deltas and activity are to be dropped; a reply that starts in a
+    /// thread stopped before its first delta is remembered as stopped.
+    private func isStopped(_ thread: String, _ messageId: UUID) -> Bool {
+        if stopped.contains(messageId) { return true }
+        guard stoppedThreads.contains(thread) else { return false }
+        remember(messageId)
+        return true
+    }
+
+    private func remember(_ messageId: UUID) {
+        stopped = Array((stopped + [messageId]).suffix(Self.maxStopped))
+    }
+
     /// A `threadDelta`. A delta for a reply the client holds no draft of starts one only at
     /// offset 0 and within the bound; later ones wait for the whole reply.
     func apply(thread: String, messageId: UUID, offset: Int, text: String) {
+        guard !isStopped(thread, messageId) else { return }
         if let draft = drafts[thread], draft.id == messageId {
             draft.apply(offset: offset, text: text)
         } else if offset == 0, text.utf8.count <= ThreadStreamWire.maxDraftBytes {
@@ -78,7 +127,10 @@ public final class ThreadStreams {
     func apply(thread: String, messageId: UUID, activity: ThreadActivity) {
         switch activity {
         case .ended:
+            settle(thread)
             if drafts[thread]?.id == messageId { drafts[thread] = nil }
+        case .tool where isStopped(thread, messageId):
+            return
         case .tool(let name, let phase):
             let draft = drafts[thread] ?? ThreadDraftModel(id: messageId, text: "")
             guard draft.id == messageId else { return }
@@ -89,8 +141,9 @@ public final class ThreadStreams {
 
     /// A whole message of a thread: a Supervisor reply ends that thread's draft.
     func apply(_ message: ThreadMessage) {
-        guard message.role == .supervisor, drafts[message.projectPath] != nil else { return }
-        drafts[message.projectPath] = nil
+        guard message.role == .supervisor else { return }
+        settle(message.projectPath)
+        if drafts[message.projectPath] != nil { drafts[message.projectPath] = nil }
     }
 
     /// The thread was sent whole again, or this client stopped showing it.

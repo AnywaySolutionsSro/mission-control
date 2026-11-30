@@ -94,10 +94,17 @@ import Testing
         // The panel's turn ended with no reply: its wait ends too.
         model.apply(.threadActivity(thread: Self.global, messageId: Self.reply, activity: .ended))
         #expect(!model.supervisorPanel.isAwaitingReply)
-        // A project's state sent again clears its draft.
+        // A project's state pushed while it is busy keeps the draft; one that is not busy clears it.
         model.apply(Self.delta(0, "x", thread: path))
+        model.apply(.projectState(ProjectFixtures.state(busy: true)))
+        #expect(model.threadStreams.draft(for: path) != nil)
         model.apply(.projectState(ProjectFixtures.state()))
         #expect(model.threadStreams.draft(for: path) == nil)
+        // A delta already applied changes nothing, and does not make the draft wait.
+        model.apply(Self.delta(0, "Hello"))
+        model.apply(Self.delta(2, "llo"))
+        model.apply(Self.delta(5, "!"))
+        #expect(model.threadStreams.draft(for: Self.global)?.text == "Hello!")
         #expect(ThreadStreams.line("") == "…")
     }
 
@@ -111,15 +118,83 @@ import Testing
         #expect(model.stopSupervisorTurn(in: Self.global))
         #expect(sent.all == [.stopSupervisorTurn(thread: Self.global)])
         #expect(model.supervisorPanel.isFocused && model.supervisorPanel.draft == "next question" && model.supervisorPanel.isOpen == false)
-        // The project's run, while its page is busy.
+        // A busy project (a summary, ideas, a wake) is not the user's turn: Esc leaves it.
+        let path = ProjectFixtures.path
         model.apply(.projectState(ProjectFixtures.state(busy: true)))
-        #expect(model.stopSupervisorTurn(in: ProjectFixtures.path))
-        #expect(!model.stopSupervisorTurn(in: "/elsewhere"))
-        #expect(sent.all.last == .stopSupervisorTurn(thread: ProjectFixtures.path))
+        #expect(!model.stopSupervisorTurn(in: path) && !model.stopSupervisorTurn(in: "/elsewhere"))
+        // The reply to a message this client sent there is.
+        model.apply(.projectState(ProjectFixtures.state()))
+        model.projectPage?.draft = "What next?"
+        model.sendThreadMessage()
+        model.apply(.projectState(ProjectFixtures.state(busy: true)))
+        #expect(model.stopSupervisorTurn(in: path))
+        #expect(sent.all.last == .stopSupervisorTurn(thread: path))
+        // So is a reply drafting there that another of the user's clients asked for.
+        model.apply(.projectState(ProjectFixtures.state()))
+        model.apply(Self.delta(0, "Looking", thread: path))
+        #expect(model.stopSupervisorTurn(in: path))
         // An older Studio is never sent it.
         let (old, oldSent) = self.model(features: [.supervisorAssistant])
         old.supervisorPanel.isAwaitingReply = true
         #expect(!old.stopSupervisorTurn(in: Self.global) && oldSent.all.isEmpty)
+    }
+
+    @Test func stopHidesTheDraftAtOnceAndNothingMoreOfThatReplyShows() throws {
+        let (model, sent) = model()
+        model.supervisorPanel.isAwaitingReply = true
+        model.apply(Self.delta(0, "Half"))
+        #expect(model.stopSupervisorTurn(in: Self.global))
+        #expect(model.threadStreams.draft(for: Self.global) == nil && sent.all == [.stopSupervisorTurn(thread: Self.global)])
+        model.apply(Self.delta(4, " more"))
+        model.apply(Self.delta(0, "Again"))
+        model.apply(.threadActivity(thread: Self.global, messageId: Self.reply, activity: .tool(name: "read_file", phase: .running)))
+        #expect(model.threadStreams.draft(for: Self.global) == nil)
+        // The wait lasts until the turn ends.
+        #expect(model.supervisorPanel.isAwaitingReply)
+        model.apply(.threadActivity(thread: Self.global, messageId: Self.reply, activity: .ended))
+        #expect(!model.supervisorPanel.isAwaitingReply)
+        // Stopped before its first delta: that reply never shows; a new message's does.
+        model.supervisorPanel.draft = "Next"
+        model.sendSupervisorMessage()
+        #expect(model.stopSupervisorTurn(in: Self.global))
+        let late = Fixtures.id(904)
+        model.apply(Self.delta(0, "Late", id: late))
+        model.apply(.threadActivity(thread: Self.global, messageId: late, activity: .tool(name: "x", phase: .running)))
+        #expect(model.threadStreams.draft(for: Self.global) == nil)
+        model.apply(.threadActivity(thread: Self.global, messageId: late, activity: .ended))
+        model.supervisorPanel.draft = "Third"
+        model.sendSupervisorMessage()
+        model.apply(Self.delta(0, "Shown", id: Fixtures.id(905)))
+        #expect(model.threadStreams.draft(for: Self.global)?.text == "Shown")
+        // At most the newest stopped replies are remembered.
+        for n in 0..<(ThreadStreams.maxStopped + 2) {
+            model.apply(Self.delta(0, "x", id: Fixtures.id(910 + n)))
+            #expect(model.stopSupervisorTurn(in: Self.global))
+        }
+        #expect(model.threadStreams.stopped.count == ThreadStreams.maxStopped)
+    }
+
+    @Test func aRefusedOrFailedTurnEndsThisClientsWait() {
+        let (model, _) = model()
+        let path = ProjectFixtures.path
+        model.projectPage?.draft = "Hi"
+        model.sendThreadMessage()
+        #expect(model.isSupervisorAnswering(in: path))
+        model.apply(.failure(HostError(.failed, message: "busy", subject: HostErrorSubject(request: "sendThreadMessage", path: path))))
+        #expect(!model.isSupervisorAnswering(in: path))
+        model.projectPage?.draft = "Again"
+        model.sendThreadMessage()
+        model.apply(.failure(HostError(.failed, message: "run failed", subject: HostErrorSubject(path: path))))
+        #expect(!model.isSupervisorAnswering(in: path))
+        model.supervisorPanel.draft = "Hi"
+        model.sendSupervisorMessage()
+        model.apply(.failure(HostError(
+            .failed, message: "no", subject: HostErrorSubject(request: RequestName.sendSupervisorMessage))))
+        #expect(!model.isSupervisorAnswering(in: Self.global))
+        // A busy project offers no New conversation; the stop key's hint is the catalog's.
+        model.apply(.projectState(ProjectFixtures.state(busy: true)))
+        #expect(!model.canStartNewSupervisorConversation(in: path))
+        #expect(AppModel.stopHint == AssistantKeys.hint(for: .cancel, in: .thread))
     }
 
     @Test func newConversationIsAskedForOnlyWhenNothingAnswers() {
@@ -146,7 +221,7 @@ import Testing
             state: .active, monthlyCapUSD: 200, spentUSD: 0, periodStart: start, periodEnd: start, reason: nil)
         #expect(SupervisorSpendCard.today(older) == nil)
         #expect(SupervisorBrainCard.source.contains("own API key") && SupervisorBrainCard.source.contains("never uses your Claude"))
-        #expect(SupervisorBrainCard.models.contains("Haiku") && SupervisorBrainCard.streaming.contains("Esc stops"))
+        #expect(SupervisorBrainCard.models.contains("Haiku") && SupervisorBrainCard.streaming.contains("\(AppModel.stopHint) stops the answer"))
     }
 }
 
@@ -175,6 +250,7 @@ import Testing
         model.apply(hostFeatures: Self.streaming)
         let sent = SentMessages()
         model.onSend = { sent.record($0) }
+        model.apply(.threadDelta(thread: ProjectFixtures.path, messageId: Fixtures.id(906), offset: 0, text: "Look"))
         let page = try #require(model.projectPage)
         let editor = ThreadEditorCoordinator(model: model, page: page)
         #expect(editor.perform(#selector(NSResponder.cancelOperation(_:)), shift: false))

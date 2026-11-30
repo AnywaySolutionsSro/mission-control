@@ -109,8 +109,7 @@ struct SupervisorAgent: Sendable {
         for request in 1...task.kind.maxRequests {
             let (body, worst) = Self.next(task, messages: messages, request: request, spent: spent, price: price, stream: streams)
             guard spent + worst <= task.runCapUSD else { return .failure(.runCap) }
-            guard !Task.isCancelled else { return .failure(.noAnswer(Self.stopped)) }
-            if let reason = await gate.reserve(worst) { return .failure(.refused(reason)) }
+            if let error = await Self.admit(worst, gate: gate) { return .failure(error) }
             progress?(.request)
             let response: MessagesResponse
             let sent = streams
@@ -118,7 +117,8 @@ struct SupervisorAgent: Sendable {
                 : StreamedReply(result: await client.send(body, apiKey: key), charge: nil)
             switch sent.result {
             case .failure(let error):
-                let (charged, usage) = Self.failedCharge(error, sent.charge, worst: worst, price: price)
+                let (charged, usage) = Self.failedCharge(
+                    error, sent.charge, worst: worst, price: price, maxTokens: task.kind.maxTokens)
                 await gate.settle(worst, charged, usage)
                 return .failure(.api(error))
             case .success(let answer):
@@ -170,15 +170,31 @@ struct SupervisorAgent: Sendable {
         return (last, worst(last))
     }
 
-    /// What a request that gave no answer is charged. A stream that ended part way: what it
-    /// reported (never more than reserved), or its reservation when it reported nothing.
-    /// Otherwise no response, or one that cannot be read, may have been billed in full; a
-    /// refusal was not billed.
-    static func failedCharge(_ error: AnthropicError, _ charge: StreamCharge?, worst: Double, price: ModelPrice)
-        -> (usd: Double, usage: SupervisorUsage)
-    {
+    /// Reserves the next request; nil when it may be sent. A turn stopped before it reserved,
+    /// or while it did, sends nothing and is charged nothing.
+    private static func admit(_ worst: Double, gate: SupervisorSpendGate) async -> SupervisorAgentError? {
+        guard !Task.isCancelled else { return .noAnswer(stopped) }
+        if let reason = await gate.reserve(worst) { return .refused(reason) }
+        guard !Task.isCancelled else {
+            await gate.settle(worst, 0, SupervisorUsage())
+            return .noAnswer(stopped)
+        }
+        return nil
+    }
+
+    /// What a request that gave no answer is charged, margin included and never more than
+    /// its reservation. A stream that ended part way: exactly what it reported once it gave
+    /// its final output count; before that its input with the worst-case output (`maxTokens`);
+    /// without an input count its reservation. Otherwise no response, or one that cannot be
+    /// read, may have been billed in full; a refusal was not billed.
+    static func failedCharge(
+        _ error: AnthropicError, _ charge: StreamCharge?, worst: Double, price: ModelPrice, maxTokens: Int
+    ) -> (usd: Double, usage: SupervisorUsage) {
         switch charge {
         case .usage(let usage)?:
+            return (min(price.cost(usage) * BudgetPolicy.costMargin, worst), usage)
+        case .input(var usage)?:
+            usage.outputTokens = max(usage.outputTokens, maxTokens)
             return (min(price.cost(usage) * BudgetPolicy.costMargin, worst), usage)
         case .reservation?:
             return (worst, SupervisorUsage())

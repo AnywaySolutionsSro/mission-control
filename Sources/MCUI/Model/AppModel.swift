@@ -498,7 +498,11 @@ public final class AppModel {
         case .timelineAppend(let sessionId, let itemId, let offset, let text):
             applyTimelineAppend(sessionId: sessionId, itemId: itemId, offset: offset, text: text)
         case .projectState(let state):
-            threadStreams.clear(state.projectPath)
+            // A state pushed while the project's run drafts keeps the draft (the host resumes it).
+            if !state.busy {
+                threadStreams.clear(state.projectPath)
+                threadStreams.settle(state.projectPath)
+            }
             projectPage?.apply(state)
             applyProjectSuggestions(state)
         case .ideaUpdated(let idea):

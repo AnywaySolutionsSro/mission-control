@@ -40,6 +40,10 @@ struct MessagesStream: Sendable {
     private var parts: [Int: String] = [:]
     private var bytes = 0
     private var started = false
+    /// `message_start` carried a numeric `input_tokens`; `message_delta` carried a numeric
+    /// `output_tokens` (the answer's final count).
+    private var knowsInput = false
+    private var knowsOutput = false
     private var stopReason: String?
     private var usage: JSONValue = .object([:])
 
@@ -54,6 +58,7 @@ struct MessagesStream: Sendable {
         switch event["type"]?.stringValue {
         case "message_start":
             started = true
+            knowsInput = Self.isCount(event["message"]?["usage"]?["input_tokens"])
             merge(event["message"]?["usage"])
         case "content_block_start":
             try start(event)
@@ -61,6 +66,7 @@ struct MessagesStream: Sendable {
             return try delta(event)
         case "message_delta":
             stopReason = event["delta"]?["stop_reason"]?.stringValue ?? stopReason
+            knowsOutput = knowsOutput || Self.isCount(event["usage"]?["output_tokens"])
             merge(event["usage"])
         case "error":
             if let type = event["error"]?["type"]?.stringValue, Self.backOffErrors.contains(type) { throw Failure(.rateLimited) }
@@ -72,9 +78,21 @@ struct MessagesStream: Sendable {
         return nil
     }
 
-    /// The usage the stream has reported so far; nil before `message_start`.
+    /// The usage the stream has reported so far; nil unless `message_start` gave the input count.
     var reported: SupervisorUsage? {
-        started ? AnthropicClient.usage(usage) : nil
+        knowsInput ? AnthropicClient.usage(usage) : nil
+    }
+
+    /// What this stream is charged if it ends here without its whole answer: exactly what it
+    /// reported once `message_delta` gave the final output count; its input with the
+    /// worst-case output before that; its reservation without an input count.
+    var cutCharge: StreamCharge {
+        guard let reported else { return .reservation }
+        return knowsOutput ? .usage(reported) : .input(reported)
+    }
+
+    private static func isCount(_ value: JSONValue?) -> Bool {
+        if case .number? = value { true } else { false }
     }
 
     /// The whole answer, once the stream has ended.

@@ -20,6 +20,7 @@ extension SupervisorService {
         case .openSupervisor:
             guard let client else { return [.error("no client channel")] }
             subscribers[Self.globalKey, default: [:]][client.id] = client
+            resumeDraft(Self.globalKey, for: client.id)
             do {
                 let thread = try globalState()
                 return [.supervisorThread(thread), .supervisorBudget(await budget())]
@@ -130,7 +131,8 @@ extension SupervisorService {
             client?.send(.failure(HostError(.failed, message: "supervisor: \(reported)", subject: subject)))
         }
         do {
-            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: stopped ? Self.stoppedByUser : failure, at: clock())
+            try ledger.finish(
+                run.id, status: failure == nil ? "ok" : "error", error: failure.map { stopped ? Self.stoppedByUser : $0 }, at: clock())
         } catch {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }

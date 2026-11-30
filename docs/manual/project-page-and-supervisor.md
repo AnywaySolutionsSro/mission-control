@@ -140,10 +140,10 @@ When the supervisor is stopped for the month, the composer says so and sends not
 
 The supervisor's answer shows while it is written, below your message, with a line such as "Read file…" while it reads something. The finished answer then takes its place, with its formatting and cards. This works the same in the supervisor panel.
 
-- **Esc** while it answers stops it. What it had written goes away, and the keyboard stays in the composer, so you can type the next message at once. With nothing running, Esc does what it did before.
+- **Esc** while it answers your message stops it (the hint under the answer shows the key). What it had written goes away at once, and the keyboard stays in the composer, so you can type the next message. Esc only stops the answer to a message: a summary, ideas, a briefing or a followed goal's check is never stopped from the composer. With nothing to stop, Esc does what it did before.
 - **New conversation** (the pencil-on-square button beside **Thread**, and in the panel's header) starts the thread afresh. Earlier messages are no longer shown or sent to the supervisor, which makes its answers quicker and cheaper; your notes, goals and plans stay. The button is off while the supervisor answers.
 - Answers the supervisor writes by itself (summaries, ideas, briefings, followed goals) do not stream.
-- An answer that stops arriving for 30 seconds, or takes more than 5 minutes, ends with an error. It costs only what was written so far. When the API is busy, the supervisor waits a minute or more before it tries again, as it does for a whole answer.
+- An answer that stops arriving for 30 seconds, or takes more than 5 minutes, ends with an error. It is counted as if it had written its whole answer, never more than the most that request could cost, because the API does not say how much it had written. When the API is busy, the supervisor waits a minute or more before it tries again, as it does for a whole answer.
 - With an older Studio or laptop you see the whole answer at the end, and neither Esc nor **New conversation** is offered.
 
 ### Proposal cards

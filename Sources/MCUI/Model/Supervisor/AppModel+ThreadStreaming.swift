@@ -6,29 +6,40 @@ import MCProtocol
 /// Only with a host that announces `HostFeature.supervisorStreaming`: an older host sends the
 /// whole reply at the end and is never sent Stop or New conversation.
 extension AppModel {
-    /// Whether the Supervisor is answering in `thread` now: a message the panel waits on, or
-    /// the open project's run.
+    /// Whether the Supervisor answers the user in `thread` now, visibly: a reply being drafted
+    /// there, or a message this client sent and has no answer to yet. A summary, ideas, a
+    /// briefing or a wake is not such a turn.
     public func isSupervisorAnswering(in thread: String) -> Bool {
-        if thread == ThreadMessage.globalThread { return supervisorPanel.isAwaitingReply }
-        return projectPage?.projectPath == thread && projectPage?.busy == true
+        guard thread == ThreadMessage.globalThread || thread == projectPage?.projectPath else { return false }
+        let waiting = thread == ThreadMessage.globalThread ? supervisorPanel.isAwaitingReply : threadStreams.isAwaiting(thread)
+        return waiting || threadStreams.draft(for: thread) != nil
     }
 
-    /// Esc in a thread while the Supervisor answers there: stops that turn and does nothing
-    /// else (focus and the draft stay). False when there was nothing to stop, so Esc does
-    /// what it does otherwise.
+    /// Esc in a thread while the Supervisor answers the user there: stops that turn and does
+    /// nothing else (focus and the composer's text stay). The draft goes at once and nothing
+    /// more of that reply is shown; the wait ends with the turn. False when there was nothing
+    /// to stop, so Esc does what it does otherwise.
     public func stopSupervisorTurn(in thread: String) -> Bool {
         let message = ClientMessage.stopSupervisorTurn(thread: thread)
         guard connection == .connected, isSupervisorAnswering(in: thread), message.isServed(by: hostFeatures) else {
             return false
         }
         onSend(message)
+        threadStreams.stop(thread)
         return true
     }
 
-    /// Whether "New conversation" can be asked for in `thread` now.
+    /// Whether "New conversation" can be asked for in `thread` now: nothing answers there,
+    /// and the project (if it is one) is not busy with other work.
     public func canStartNewSupervisorConversation(in thread: String) -> Bool {
-        connection == .connected && !isSupervisorAnswering(in: thread)
+        let busy = thread != ThreadMessage.globalThread && projectPage?.projectPath == thread && projectPage?.busy == true
+        return connection == .connected && !isSupervisorAnswering(in: thread) && !busy
             && ClientMessage.newSupervisorConversation(thread: thread).isServed(by: hostFeatures)
+    }
+
+    /// The hint of the key that stops an answer, from `ShortcutCatalog`.
+    public static var stopHint: String {
+        AssistantKeys.hint(for: .cancel, in: .thread) ?? "Esc"
     }
 
     /// "New conversation": the host starts the thread afresh and sends it again.

@@ -2,7 +2,8 @@ import MCProtocol
 import SwiftUI
 
 /// The reply the Supervisor is writing, under a thread's messages: its text so far as plain
-/// text (the whole reply, rendered, takes its place at the end) and what it is doing. Only
+/// text (the whole reply, rendered, takes its place at the end), the key that stops it
+/// (from `ShortcutCatalog`) and what it is doing. Only
 /// this row reads the draft, so a delta redraws it alone.
 struct ThreadDraftRow: View {
     let draft: ThreadDraftModel
@@ -19,6 +20,13 @@ struct ThreadDraftRow: View {
                         .padding(.vertical, Metrics.sm + 2)
                         .flatLayer(BubbleShape.assistant())
                 }
+                HStack(spacing: Metrics.xs) {
+                    KeyCap(label: AppModel.stopHint)
+                    Text("stops it")
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textTertiary)
+                }
+                .padding(.horizontal, Metrics.xs)
                 if let activity = draft.activity {
                     Label {
                         Text(verbatim: activity).lineLimit(1)

@@ -99,7 +99,10 @@ struct URLSessionExchanger: HTTPExchanging, HTTPStreaming {
         guard let http = response as? HTTPURLResponse else { throw NotHTTPResponse() }
         guard http.statusCode == 200 else {
             var data = Data()
-            for try await byte in bytes where data.count < Self.maxErrorBytes { data.append(byte) }
+            for try await byte in bytes {
+                guard data.count < Self.maxErrorBytes else { break }
+                data.append(byte)
+            }
             return HTTPReply(status: http.statusCode, body: data)
         }
         var splitter = LineSplitter()

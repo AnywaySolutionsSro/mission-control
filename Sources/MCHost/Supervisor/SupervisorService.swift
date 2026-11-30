@@ -201,6 +201,7 @@ public actor SupervisorService {
             guard let client else { return [.error("no client channel")] }
             guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
             subscribers[project.path, default: [:]][client.id] = client
+            resumeDraft(project.path, for: client.id)
             do {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions

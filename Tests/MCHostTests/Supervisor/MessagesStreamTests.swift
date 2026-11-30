@@ -217,6 +217,13 @@ final class StreamStubProtocol: URLProtocol, @unchecked Sendable {
         }
         let refused = try await exchanger.stream(url, body: Data(), headers: [:]) { _ in Issue.record("no lines") }
         #expect(refused == HTTPReply(status: 429, body: Data("slow".utf8)))
+        // A long refusal is read up to its bound, no further.
+        StreamStubProtocol.respond = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!,
+             Data(repeating: 0x78, count: URLSessionExchanger.maxErrorBytes + 4_096))
+        }
+        let long = try await exchanger.stream(url, body: Data(), headers: [:]) { _ in }
+        #expect(long.status == 500 && long.body.count == URLSessionExchanger.maxErrorBytes)
         StreamStubProtocol.respond = { request in
             (URLResponse(url: request.url!, mimeType: nil, expectedContentLength: 0, textEncodingName: nil), Data())
         }

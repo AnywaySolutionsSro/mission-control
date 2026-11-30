@@ -124,4 +124,28 @@ import Testing
             #expect(http.bodies.isEmpty && http.posts == 0 && gate.reserved.isEmpty && gate.charged.isEmpty)
         }
     }
+
+    @Test func aTurnStoppedWhileItReservesSendsNothingAndIsChargedNothing() async throws {
+        try await APIBrainTests.withProject { project in
+            let http = FakeStreamHTTP([])
+            let entered = Mutex<CheckedContinuation<Void, Never>?>(nil)
+            let charged = Mutex<[Double]>([])
+            let gate = SupervisorSpendGate(
+                reserve: { _ in
+                    await withCheckedContinuation { continuation in entered.withLock { $0 = continuation } }
+                    return nil
+                },
+                settle: { _, amount, _ in charged.withLock { $0.append(amount) } })
+            let base = APIBrainTests.turn(project)
+            var turn = BrainTurn(thread: base.thread, kind: base.kind, origin: base.origin, prompt: base.prompt, tools: base.tools, gate: gate)
+            turn.streams = true
+            let brain = APIBrainTests.brain(http)
+            let stream = brain.turn(turn)
+            #expect(await eventually { entered.withLock { $0 } != nil })
+            await brain.cancel(thread: turn.thread)
+            entered.withLock { $0 }?.resume()
+            #expect(await events(of: stream) == [.failed(.noAnswer(SupervisorAgent.stopped))])
+            #expect(charged.withLock { $0 } == [0] && http.bodies.isEmpty)
+        }
+    }
 }

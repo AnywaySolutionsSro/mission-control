@@ -55,6 +55,11 @@ struct ThreadDraft: Sendable {
         scalars += kept.count
     }
 
+    /// Forgets what `client` was sent: its next delta starts at offset 0.
+    mutating func forget(_ client: UUID) {
+        sent[client] = nil
+    }
+
     /// When `client` may next be sent the text its pace held back; nil when it is owed
     /// nothing, or was never sent anything (its first delta goes as soon as it has room).
     func due(for client: UUID, backlog: Int) -> Date? {

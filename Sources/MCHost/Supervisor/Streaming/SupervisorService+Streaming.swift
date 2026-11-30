@@ -31,7 +31,8 @@ extension SupervisorService {
         return stopped ? stoppedByUser : failure
     }
 
-    /// Begins `run`'s turn in `path` and returns its events; nil when the user stopped the run
+    /// Begins `run`'s turn in `path` and returns its events (the check of a Stop that came
+    /// before the turn began); nil when the user stopped the run
     /// before (it then never reaches the brain and spends nothing). Synchronous, so no Stop
     /// can fall between the check and the brain having the turn. A turn that streams opens
     /// the draft of its reply `replyId` first.
@@ -60,17 +61,15 @@ extension SupervisorService {
         }
     }
 
-    /// Stops the run that holds `path`, once. The user comes first: a wake or briefing
-    /// deciding now does not start after it (`userClaims`). A wake gives way (`yieldWake`);
-    /// any other run is stopped through its brain thread, or before its turn begins.
+    /// Stops the user's turn that holds `path` (the reply to a typed message, or any panel
+    /// run), once, through its brain thread or before its turn begins. Nothing else holds a
+    /// thread: Stop never stops a summary, ideas, a briefing or a wake (a wake gives way only
+    /// to a typed message, A14). The user comes first: a wake or briefing deciding now does
+    /// not start after it (`userClaims`).
     func stopTurn(in path: String) async {
         userClaims &+= 1
         guard let run = threadRuns[path], stoppedRuns.insert(run.id).inserted else { return }
-        if wakeRuns[path] == run.id {
-            await yieldWake(path)
-        } else {
-            await brain.cancel(thread: run.key)
-        }
+        await brain.cancel(thread: run.key)
     }
 
     /// Starts a new conversation in `path` (a listed project's thread, or the panel's) and
@@ -148,14 +147,32 @@ extension SupervisorService {
 
     /// Text the pace held back goes when the first client's pace runs out, without waiting
     /// for the model's next event; then the next. One flush waits per thread.
+    /// A client without room is not waited for: while only such clients are owed text, the
+    /// flush looks again after `DeltaPacer.slowest`, so it never spins. Closed clients go.
     private func scheduleFlush(_ path: String) {
         guard draftFlushes[path] == nil, let draft = drafts[path] else { return }
-        let due = streamingClients(path).compactMap { draft.due(for: $0.id, backlog: $0.backlog) }.min()
-        guard let due else { return }
-        let (wait, run, sleep) = (max(due.timeIntervalSince(clock()), 0), draft.run, draftSleep)
+        dropClosed(path)
+        let owed = streamingClients(path).compactMap { client in
+            draft.due(for: client.id, backlog: client.backlog).map { (due: $0, room: client.room > 0) }
+        }
+        guard !owed.isEmpty else { return }
+        let wait = owed.filter(\.room).map(\.due).min().map { max($0.timeIntervalSince(clock()), 0) } ?? DeltaPacer.slowest
+        let (run, sleep) = (draft.run, draftSleep)
         draftFlushes[path] = Task {
             await sleep(wait)
             await self.flushDue(path, run: run)
+        }
+    }
+
+    /// Forgets what a client that subscribes again was sent of `path`'s draft, so its next
+    /// delta starts the draft afresh at offset 0.
+    func resumeDraft(_ path: String, for client: UUID) {
+        drafts[path]?.forget(client)
+    }
+
+    private func dropClosed(_ path: String) {
+        for (id, client) in subscribers[path] ?? [:] where client.isClosed {
+            subscribers[path]?[id] = nil
         }
     }
 

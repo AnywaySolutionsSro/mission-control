@@ -58,7 +58,8 @@ extension SupervisorService {
         busy.insert(path)
         if case .wake = work { wakeRuns[path] = run.id }
         if origin == .onDemand { userRuns.insert(path) }
-        holdThread(path, run: run.id, key: .project(path))
+        // Only the reply to a typed message can be stopped: never a summary, ideas or a wake.
+        if origin == .onDemand, case .chat = work { holdThread(path, run: run.id, key: .project(path)) }
         pushState(path)
         runs[run.id] = Task { await self.execute(run, work: work, project: project, client: client) }
         return []
@@ -86,7 +87,8 @@ extension SupervisorService {
             client?.send(.failure(HostError(.failed, message: "supervisor: \(reported)", subject: subject)))
         }
         do {
-            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: stopped ? Self.stoppedByUser : failure, at: clock())
+            try ledger.finish(
+                run.id, status: failure == nil ? "ok" : "error", error: failure.map { stopped ? Self.stoppedByUser : $0 }, at: clock())
         } catch {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }

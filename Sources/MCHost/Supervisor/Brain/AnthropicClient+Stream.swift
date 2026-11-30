@@ -4,8 +4,10 @@ import Synchronization
 
 /// What a streamed request that ended without its whole answer is charged.
 enum StreamCharge: Equatable, Sendable {
-    /// The usage the stream reported before it ended (input, and output so far).
+    /// Exactly the usage the stream reported, its final output count included.
     case usage(SupervisorUsage)
+    /// The reported input and cache counts, with the worst-case output (`max_tokens`).
+    case input(SupervisorUsage)
     /// Nothing reported, but the request had started: its whole reservation.
     case reservation
 }
@@ -34,9 +36,9 @@ extension AnthropicClient {
     /// watch ends the stream when no line came for `streamIdleTimeout` or the whole took
     /// `streamTotalTimeout`. An exchanger that cannot stream answers whole (`send`).
     ///
-    /// A stream that ends part way is charged what it reported (`StreamCharge.usage`), or its
-    /// reservation when it reported nothing: an `error` event (a rate limit or an overload is
-    /// `rateLimited`), a broken event, a timeout. A lost connection is charged the reservation.
+    /// A stream that ends part way (an `error` event, where a rate limit or an overload is
+    /// `rateLimited`; a broken event; a timeout) is charged on the safe side
+    /// (`MessagesStream.cutCharge`). A lost connection is charged the reservation.
     func stream(_ body: Data, apiKey: String, onText: @escaping @Sendable (String) -> Void) async -> StreamedReply {
         guard let streaming = http as? any HTTPStreaming else {
             return StreamedReply(result: await send(body, apiKey: apiKey), charge: nil)
@@ -85,7 +87,7 @@ extension AnthropicClient {
     }
 
     private func finish(_ outcome: Outcome, _ answer: MessagesStream) -> StreamedReply {
-        let partial = answer.reported.map(StreamCharge.usage) ?? .reservation
+        let partial = answer.cutCharge
         switch outcome {
         case .reply(let reply):
             if let error = Self.classify(reply) { return StreamedReply(result: .failure(error), charge: nil) }
