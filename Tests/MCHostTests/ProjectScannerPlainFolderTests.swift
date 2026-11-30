@@ -84,6 +84,13 @@ import Testing
         // `a` and its three children: four children examined.
         #expect(suggestions(tree, "work", depth: 2, budget: 3).isEmpty)
         #expect(suggestions(tree, "work", depth: 2, budget: 4).map(\.name) == ["a"])
+        // Detect's probe: unknown when the budget runs out before `a` is looked through.
+        func probe(_ budget: Int) -> Bool? {
+            ProjectScanner(sources: [], attributes: ProjectScanner.readAttributes, budget: budget)
+                .holdsRepository(tree.root.appendingPathComponent("work/a"), levels: 1)
+        }
+        #expect(probe(2) == nil)
+        #expect(probe(3) == false)
     }
 
     @Test func aPlainFolderThatCannotBeListedIsNotSuggested() throws {
