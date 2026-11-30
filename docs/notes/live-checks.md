@@ -11,19 +11,27 @@ or a surprising answer becomes a task; it is not fixed here.
 
 - Use a throwaway git repository (`git init` in a new folder) for every session below,
   never a real project. Call it the *scratch repo*.
-- Nothing here edits `~/.claude/settings.json` or `~/.codex/config.toml`. Steps 0.3 and the
-  live smoke check that their md5 is unchanged; do the same by hand after the walk:
-  `md5 -q ~/.claude/settings.json ~/.codex/config.toml` before and after.
-- **Reading the wire.** A session's lines are in its broker's journal:
-  `~/Library/Application Support/Octopod/agents/<session id>/journal-*.jsonl`, one Base64
-  line per record. Decode one file with:
+- **No global config edits.** Hooks, skills, MCP servers and plugins for a check go in the
+  scratch repo (`.claude/settings.json`, `.claude/skills/`, `.mcp.json` there) or are passed
+  with `--plugin-dir` to a hand-run `claude`. The only global write is 2.1, which says how
+  to back it up and undo it.
+- **md5 before and after.** Record `md5 -q ~/.claude/settings.json ~/.codex/config.toml`
+  before the walk and compare after it. Step 0.3's live smoke does the same for its turns.
+- **Reading the wire.** A session's lines are in its broker's folder,
+  `~/Library/Application Support/Octopod/agents/<session id>/` (the newest folder there is the
+  session just started), one Base64 line per record:
+  - `journal-*.jsonl`: every line that matters to a restore;
+  - `stream-*.jsonl`: the streamed pieces (`stream_event` and other ephemeral lines);
+  - `pinned-*.jsonl`: a copy of the handshake.
+
+  Decode one file with:
 
   ```sh
   python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir"), base64.b64decode(r.get("line","")).decode()) for r in map(json.loads, open(sys.argv[1]))]' <file>
   ```
 
-  `in` is what the agent wrote, `out` what Octopod wrote. The session id is in the session's
-  info panel. Journals can hold account details: read them, never commit them.
+  `in` is what the agent wrote, `out` what Octopod wrote. These files can hold account
+  details: read them, never commit them.
 
 ## 0. Before the walk
 
@@ -44,19 +52,19 @@ fed JSON lines on stdin (send `initialize` first).
 
 | # | Run or click | Look at | Pass, or what to record |
 |---|---|---|---|
-| 1.1 | Send a message that gets a streamed reply | The `stream_event` lines and the `assistant` line of that reply | The stream's message id (`message_start`'s `message.id`, and any `api_message_id`) equals the `assistant` line's `message.id`: one item id for the streamed and the final text |
+| 1.1 | Send a message that gets a streamed reply | The `stream_event` lines of that reply in `stream-*.jsonl`, and its `assistant` line in `journal-*.jsonl` (the handshake before it is in `pinned-*.jsonl`) | The stream's message id (`message_start`'s `message.id`, and any `api_message_id`) equals the `assistant` line's `message.id`: one item id for the streamed and the final text |
 | 1.2 | Add a hook that fails (`exit 1`) to the scratch repo's `.claude/settings.json`, send a message | The `hook_started` / `hook_response` lines | `hook_response` carries `outcome` and `exit_code` as `ClaudeWire` reads them; the session shows the "hook failed" warning, never the hook's output. Remove the hook after |
-| 1.3 | **API-key window.** Make a throwaway folder, sign in there once with `CLAUDE_CONFIG_DIR=<folder> claude auth login` (subscription), and give its `settings.json` an `env` `ANTHROPIC_API_KEY` with a dummy value (or an `apiKeyHelper` that prints one); never a real key. Start the Octopod host with that `CLAUDE_CONFIG_DIR` and start a session | The journal from the first line on, and the account dashboard | Record whether any API request or tool start happens before the first `system/init`, and that Octopod stops the session at `initialize` (`apiKeySource` / `account` check). Never put a key in the real settings |
+| 1.3 | **API-key window.** Never with the live app's data folder or the real `~/.claude`. (a) Make a throwaway Claude folder, sign in there once with `CLAUDE_CONFIG_DIR=<it> claude auth login` (subscription), and give its `settings.json` an `env` `ANTHROPIC_API_KEY` with a dummy value (or an `apiKeyHelper` that prints one); never a real key. (b) Make a second, empty host root and write its `config.json` as `scripts/e2e.sh`'s `write_config` does, naming the real `claude`, the scratch repo as the one project, and `tmux`. (c) Start a second host on it: `CLAUDE_CONFIG_DIR=<it> MC_HOST_ROOT=<root> MC_TMUX_SERVER=octopod-livecheck MC_INITIATIVE=off /Applications/Octopod.app/Contents/MacOS/Octopod --host-only`. (d) Drive `<root>/control.sock` with `nc -U` as the e2e does: `hello`, then `startSession` in the scratch repo. Stop it with Ctrl-C and `tmux -L octopod-livecheck kill-server`; delete both folders after | The journal from the first line on, and the account dashboard | Record whether any API request or tool start happens before the first `system/init`, and that Octopod stops the session at `initialize` (`apiKeySource` / `account` check). Never put a key in the real settings |
 | 1.4 | Ask for a tool that needs approval; answer its `can_use_tool` by hand with a `control_response` of subtype `error` | What the CLI does next | Record: the turn fails, the tool is denied, or the CLI waits |
 | 1.5 | Approve an ordinary tool use in Octopod | The tool's `tool_result` and the mapped row | Record whether `updatedInput` on every allow makes the CLI report `userModified: true`. Pass when it is false for an unchanged input |
 | 1.6 | Plan mode: ask for a plan, approve it on the card | The `control_response` Octopod wrote (no `planFilePath` in `updatedInput`) and the CLI's next lines | The CLI accepts the allow and leaves plan mode |
 | 1.7 | By hand: after `initialize`, send `get_settings` before any user line | Its reply | Record what it returns, the API-key source in particular |
-| 1.8 | Record the reply shapes C4 read from the schema: run each from the app (or the probe script) and keep one reply each: `file_suggestions` (type `@`), `mcp_status` (MCP panel), `rewind_files` (Rewind), `get_context_usage` (context meter), `get_usage` (usage), `get_settings`, rules (`list_permission_rules`), hooks (`get_hooks_listing`), task output (`get_task_output` of a background task), `reload_plugins`, and a `commands_changed` (install a skill while the session runs) | Each reply in the journal | Each decodes as the matching `agentscript` fixture expects; differences are recorded field by field |
+| 1.8 | Record the reply shapes C4 read from the schema: run each from the app in a session of the scratch repo and keep one reply each: `file_suggestions` (type `@`), `mcp_status` (MCP panel; the server is in the scratch repo's `.mcp.json`), `rewind_files` (Rewind), `get_context_usage` (context meter), `get_usage` (usage), `get_settings`, rules (`list_permission_rules`), hooks (`get_hooks_listing`; the hook of 1.2), task output (`get_task_output` of a background task), `reload_plugins`, and a `commands_changed` (add a skill to the scratch repo's `.claude/skills/` while the session runs) | Each reply in the journal | Each decodes as the matching `agentscript` fixture expects; differences are recorded field by field |
 | 1.9 | Send `/compact`, then `/clear`, as messages | The user lines Octopod wrote and the CLI's answer | `/compact` compacts; after `/clear` the next `system/init` names a new conversation and Octopod follows it |
 | 1.10 | In the scratch repo, edit a file through the agent, then Rewind with the dry run first | The `rewind_files` request with `dry_run` and its reply, then the real one | The dry run changes no file (check with `git status`); only the real rewind restores it |
-| 1.11 | Install a plugin that declares a command named like a built-in with `builtin: true` | The `initialize` commands list and the `/` palette | The plugin cannot mark its command built-in: it shows as a plugin command |
-| 1.12 | Run a subagent on another model (`@<agent>` with a `model:` other than the session's) | The context meter and `task_progress` lines | Record how the context share is reported for the subagent |
-| 1.13 | Mention an agent in the composer as `@name`, then as `@agent-name` | Which form the CLI treats as an agent mention | Record the form; the U2 palette and U3 picker insert `@name`, so a fail here is a task |
+| 1.11 | By hand, with `--plugin-dir <scratch repo>/plugin`: a plugin there declares a command named like a built-in with `builtin: true`. Nothing is installed | The `initialize` reply's commands list | The plugin cannot mark its command built-in: it shows as a plugin command |
+| 1.12 | Run a subagent on another model: an agent in the scratch repo's `.claude/agents/` whose `model:` differs from the session's, named with `@` | The context meter and `task_progress` lines | Record how the context share is reported for the subagent |
+| 1.13 | Mention the agent of 1.12 in the composer as `@name`, then as `@agent-name` | Which form the CLI treats as an agent mention | Record the form; the U2 palette and U3 picker insert `@name`, so a fail here is a task |
 | 1.14 | `/Compact` and `/CLEAR` (other case) as messages | Whether the CLI runs them | Record. If the CLI matches case-insensitively, the refusal list must compare that way too (Z0 audit M-9) |
 | 1.15 | Run a foreground subagent, then a background one | `task_progress` `usage.total_tokens`, and the result's `tool_use_result.totalTokens` | Both fields are there with these names, as `claude/lines-subagents.jsonl` assumes |
 | 1.16 | Compare `ConfigValidity.knownHookEvents` (Claude) with the hook events the installed CLI documents | The two lists | Same set, or the difference is recorded |
@@ -68,7 +76,7 @@ Codex 0.172. Sessions in the scratch repo unless an item says otherwise.
 
 | # | Run or click | Look at | Pass, or what to record |
 |---|---|---|---|
-| 2.1 | **Trust lookup.** Trust the scratch repo once in a Codex terminal, then start Octopod sessions in: the repo, a subfolder of it, and a git worktree of it | Each session's `config/read` reply and its read-only/workspace-write load | Record which folders Codex treats as trusted (exact folder, the repository's root, worktrees). Octopod's rule (exact folder only) must never load writable where Codex does not trust |
+| 2.1 | **Trust lookup.** This is the walk's one global write: trusting a folder makes Codex add a `[projects."<path>"]` table to `~/.codex/config.toml`. Record its md5 and copy it to `~/.codex/config.toml.octopod-backup` first. Trust the scratch repo once in a Codex terminal there, then start Octopod sessions in: the repo, a subfolder of it, and a git worktree of it. After the check, delete exactly that `[projects."<scratch repo>"]` table (or put the backup back if nothing else changed), check the md5 equals the one recorded, and delete the backup | Each session's `config/read` reply and its read-only/workspace-write load | Record which folders Codex treats as trusted (exact folder, the repository's root, worktrees). Octopod's rule (exact folder only) must never load writable where Codex does not trust |
 | 2.2 | The same session's `config/read` with `includeLayers` | The `layers` list | Record which layer types come back (user, project, session flags, …) |
 | 2.3 | Start a thread | `thread/start`'s reply | Record whether it reports `modelProvider`. If a user `model_provider` with `env_key` could bypass the subscription check, that is a task |
 | 2.4 | `/compact` in a Codex session | The lines after `thread/compact/start` | Record whether `turn/started` comes |

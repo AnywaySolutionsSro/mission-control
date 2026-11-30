@@ -12,11 +12,21 @@
 #   copied.
 #
 # It spends a little of each subscription, so it does nothing without OCTOPOD_LIVE=1, and
-# scripts/check.sh never runs it. No API key is used: every ANTHROPIC_*, CLAUDE_CODE_*,
-# OPENAI_API_KEY and CODEX_API_KEY variable is removed from the agents' environment, and
-# CLAUDE_CONFIG_DIR and CODEX_HOME are unset, so each CLI uses its own login. BROWSER,
-# GH_BROWSER, GIT_EDITOR, EDITOR, VISUAL and PAGER are /usr/bin/true. Nothing touches
-# Octopod's data folder or any tmux server.
+# scripts/check.sh never runs it.
+#
+# No API key is used. Each agent starts from an empty environment (`env -i`) with only
+# HOME, USER, LOGNAME, SHELL, PATH, TMPDIR, TERM and the LANG/LC_* locale variables passed
+# on, plus BROWSER, GH_BROWSER, GIT_EDITOR, EDITOR, VISUAL and PAGER set to /usr/bin/true.
+# So no CLAUDE*, ANTHROPIC*, OPENAI_*, CODEX_* or other variable reaches them, and each CLI
+# uses its own login under the real home. Before the turns it checks the subscriptions:
+# `codex login status` must say ChatGPT, and Claude's system/init must report
+# apiKeySource "none". Nothing touches Octopod's data folder or any tmux server.
+#
+# What the CLIs themselves leave behind, as after any run of them by hand: Claude adds an
+# entry for the temporary folder to the `projects` table of ~/.claude.json and writes the
+# turn's transcript under ~/.claude/projects/; Codex writes the turn's rollout under
+# ~/.codex/sessions/<yyyy>/<mm>/<dd>/ (and may append to its own history and logs). The
+# script does not remove them; the folders it names at the end identify them.
 #
 # Each agent's output lines are kept in $OCTOPOD_LIVE_OUT (default: a new temporary
 # folder, named at the end) for the live checks in docs/notes/live-checks.md. They can
@@ -47,15 +57,17 @@ fingerprints() {
     done
 }
 
-# Runs "$@" with the agents' environment, in folder $1, for at most TURN_SECONDS.
-agent_env=(
-    env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN
-    -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX
-    -u OPENAI_API_KEY -u CODEX_API_KEY -u CLAUDECODE
+# The agents' environment: nothing but an allowlist (see the header).
+agent_env=(env -i)
+for name in HOME USER LOGNAME SHELL PATH TMPDIR TERM LANG $(compgen -e | grep '^LC_' || true); do
+    [[ -n "${!name:-}" ]] && agent_env+=("$name=${!name}")
+done
+agent_env+=(
     BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true
     EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true
 )
 
+# Runs "$@" with the agents' environment, in folder $1, for at most TURN_SECONDS.
 in_folder() {
     local folder=$1
     shift
@@ -78,14 +90,21 @@ command -v claude > /dev/null || fail "claude is not on PATH"
 command -v codex > /dev/null || fail "codex is not on PATH"
 command -v jq > /dev/null || fail "jq is not installed"
 
+claude_bin="$(command -v claude)"
+codex_bin="$(command -v codex)"
 before="$(fingerprints)"
-log "claude $(claude --version 2>/dev/null | head -n 1), codex $(codex --version 2>/dev/null | head -n 1)"
+log "claude $("${agent_env[@]}" "$claude_bin" --version 2>/dev/null | head -n 1), codex $("${agent_env[@]}" "$codex_bin" --version 2>/dev/null | head -n 1)"
+
+# Codex must be signed in with ChatGPT, not an API key. Only the mode is kept.
+codex_login="$("${agent_env[@]}" "$codex_bin" login status 2>&1 | head -n 1 || true)"
+[[ "$codex_login" == *ChatGPT* ]] || fail "codex is not signed in with a ChatGPT subscription"
+log "PASS codex is signed in with ChatGPT"
 
 # Claude: one Haiku turn.
 mkdir -m 700 "$work/claude"
 git -C "$work/claude" init -q
 status=0
-in_folder "$work/claude" claude -p --model haiku --output-format stream-json --verbose \
+in_folder "$work/claude" "$claude_bin" -p --model haiku --output-format stream-json --verbose \
     --include-partial-messages --permission-mode default "$PROMPT" \
     < /dev/null > "$out/claude.jsonl" 2> "$out/claude.err" || status=$?
 [[ $status -eq 0 ]] || fail "claude ended with status $status (see $out/claude.err)"
@@ -101,7 +120,7 @@ log "PASS one Claude turn on Haiku (apiKeySource none)"
 mkdir -m 700 "$work/codex"
 git -C "$work/codex" init -q
 status=0
-in_folder "$work/codex" codex exec --sandbox read-only --json "$PROMPT" \
+in_folder "$work/codex" "$codex_bin" exec --sandbox read-only --json "$PROMPT" \
     < /dev/null > "$out/codex.jsonl" 2> "$out/codex.err" || status=$?
 [[ $status -eq 0 ]] || fail "codex ended with status $status (see $out/codex.err)"
 jq -e -s 'any(.[]; (.type // "") | test("turn[./]completed"))' "$out/codex.jsonl" > /dev/null \
@@ -115,3 +134,5 @@ if [[ "$before" != "$after" ]]; then
 fi
 log "PASS ~/.codex/config.toml and ~/.claude/settings.json unchanged"
 log "OK; the agents' lines are in $out"
+log "the CLIs' own records of this run are under the folders $work/claude and $work/codex (now removed):"
+log "  ~/.claude.json projects entry and ~/.claude/projects/ transcript; ~/.codex/sessions/ rollout"

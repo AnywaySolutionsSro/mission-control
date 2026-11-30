@@ -89,18 +89,33 @@ brokers_pattern() {
     printf 'octopod-agentd.* --data-root [^ ]*/%s/root ' "$(basename "$work")"
 }
 
-# Every broker this run started, and every fake agent of this run's folder: nothing else
-# is matched.
+# Whether pid $1 is still a broker of this run (a recorded pid may have been reused).
+is_our_broker() {
+    local args
+    args="$(ps -o args= -p "$1" 2>/dev/null)" || return 1
+    [[ "$args" == octopod-agentd*" --data-root "*"/$(basename "$work")/root "* ]]
+}
+
+# The brokers recorded at each session start ($work/brokers.pids) get SIGTERM, then
+# SIGKILL after 3 s. Any broker or fake agent of this run that was never recorded (a
+# failure before the record) is matched by this run's folder name: nothing else is.
 kill_agents() {
     [[ -n "$work" ]] || return 0
-    local pattern
-    pattern="$(brokers_pattern)"
-    pkill -TERM -f "$pattern" 2>/dev/null || true
+    local pid pids=()
+    if [[ -f "$work/brokers.pids" ]]; then
+        while read -r pid; do
+            is_our_broker "$pid" && pids+=("$pid")
+        done < <(sort -u "$work/brokers.pids")
+    fi
+    for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
     for _ in $(seq 30); do
-        pgrep -f "$pattern" > /dev/null 2>&1 || break
+        local alive=0
+        for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && alive=1; done
+        [[ $alive -eq 0 ]] && break
         sleep 0.1
     done
-    pkill -KILL -f "$pattern" 2>/dev/null || true
+    for pid in "${pids[@]}"; do is_our_broker "$pid" && kill -KILL "$pid" 2>/dev/null; done
+    pkill -KILL -f "$(brokers_pattern)" 2>/dev/null || true
     pkill -KILL -f "fake-agent.py --script [^ ]*/$(basename "$work")/" 2>/dev/null || true
 }
 
@@ -124,10 +139,17 @@ cleanup() {
     exit "$status"
 }
 
+# The host's PATH: the stand-ins first, then the system folders and the folders of tmux
+# and git. No folder that could hold a real `claude` or `codex` is on it.
+host_path() {
+    printf '%s:/usr/bin:/bin:/usr/sbin:/sbin:%s:%s' "$work/agents" \
+        "$(dirname "$(command -v tmux)")" "$(dirname "$(command -v git)")"
+}
+
 start_host() {
     : > "$work/host.err"
     env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
-        HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
+        PATH="$(host_path)" HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
         BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
         EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
         MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$SERVER" MC_INITIATIVE=off \
@@ -198,31 +220,52 @@ make_project() {
     printf 'e2e fixture\n' > "$1/README.md"
 }
 
-# The configured `claude` and `codex`. With the structured flag ($2) each replays the
-# script named in $work/<agent>.next with scripts/fake-agent.py, isolated. As the hand-off's
-# TUI (its arguments match $3) it notes them in $work/tui.log and waits to be ended.
-# `--version` prints $4; anything else (a sign-in check, say) is noted in $work/other.log
-# and fails.
+# The configured `claude` and `codex`, written by make_agent: the stand-in's header,
+# then the case arms of $2 (the TUI and the inventory's probes), then its tail. Started
+# with the structured flag ($3), it replays the script named in $work/<agent>.next with
+# scripts/fake-agent.py, isolated. As the hand-off's TUI it notes its arguments in
+# $work/tui.log and waits to be ended. The inventory's probes are answered and noted in
+# $work/probes.log. Anything else is noted in $work/other.log and fails, and the run with it.
 make_agent() {
-    local name=$1 structured=$2 tui=$3 version=$4
+    local name=$1 arms=$2 structured=$3 version=$4
     local python fake
     python="$(command -v python3)"
     fake="$(pwd -P)/scripts/fake-agent.py"
-    cat > "$work/agents/$name" <<EOF
+    {
+        cat <<EOF
 #!/bin/sh
 # e2e stand-in for $name: never a real agent.
+note() { printf '%s %s\n' "$name" "\$2" >> "$work/\$1.log"; }
 for arg in "\$@"; do
-    if [ "\$arg" = "--version" ]; then echo "$version"; exit 0; fi
+    if [ "\$arg" = "--version" ]; then note probes "\$*"; echo "$version"; exit 0; fi
 done
 case " \$* " in
     *" $structured "*) ;;
-    $tui) printf '%s %s\n' "$name" "\$*" >> "$work/tui.log"; exec /bin/sleep 600 ;;
-    *) printf '%s %s\n' "$name" "\$*" >> "$work/other.log"; exit 1 ;;
+EOF
+        printf '%s\n' "$arms"
+        cat <<EOF
+    *) note other "\$*"; exit 1 ;;
 esac
 script="\$(cat "$work/$name.next")"
 exec "$python" -I "$fake" --script "\$script" "\$@" 2>> "$work/agents.err"
 EOF
+    } > "$work/agents/$name"
     chmod 700 "$work/agents/$name"
+}
+
+# The stand-ins' own arms. Claude: the TUI is `claude --resume …`; the inventory asks
+# `claude auth status --json`. Codex: the TUI is `codex resume -- …`; the inventory asks
+# `codex login status` and `codex debug models` (answered with a failure: the curated
+# model list is used).
+readonly CLAUDE_ARMS='    *" --resume "*) note tui "$*"; exec /bin/sleep 600 ;;
+    " auth status --json ") note probes "$*"; echo '"'"'{"loggedIn":true}'"'"'; exit 0 ;;'
+readonly CODEX_ARMS='    " resume "*) note tui "$*"; exec /bin/sleep 600 ;;
+    " login status ") note probes "$*"; echo "Logged in using ChatGPT"; exit 0 ;;
+    " debug models ") note probes "$*"; exit 1 ;;'
+
+# Fails when a stand-in was started in a way no case expects.
+check_no_other_calls() {
+    [[ ! -s "$work/other.log" ]] || fail "a stand-in was run unexpectedly: $(sort -u "$work/other.log" | tr '\n' ';')"
 }
 
 # A Codex session's whole conversation: the recorded start with a `config/read` that
@@ -251,8 +294,8 @@ EOF
 make_agents() {
     mkdir -m 700 "$work/agents" "$work/scripts"
     : > "$work/agents.err"
-    make_agent claude "--input-format" '*" --resume "*' "2.1.332 (Claude Code)"
-    make_agent codex "app-server" '" resume "*' "codex-cli 0.172.0"
+    make_agent claude "$CLAUDE_ARMS" "--input-format" "2.1.332 (Claude Code)"
+    make_agent codex "$CODEX_ARMS" "app-server" "codex-cli 0.172.0"
     cp "$FIXTURES/claude/permission-allow.agentscript" "$work/scripts/claude-rule.agentscript"
     codex_script > "$work/scripts/codex-approvals.agentscript"
     python3 -I scripts/fake-agent.py --self-test "$work/scripts/claude-rule.agentscript" \
@@ -331,6 +374,19 @@ case_control() {
     log "PASS control socket"
 }
 
+# The agent inventory probes the configured executables, not a `claude` or `codex` found
+# elsewhere, and finds both usable.
+case_inventory() {
+    local line
+    send '{"listAgents":{}}'
+    line="$(await ".agentInventory._0 // empty | select(length == 2 and all(.usable))")" \
+        || fail "the agent inventory never found both stand-ins usable"
+    jq -e --arg dir "$work/agents" '.agentInventory._0 | map(.path) == [$dir + "/claude", $dir + "/codex"]' \
+        <<<"$line" > /dev/null || fail "the inventory probed other agents: $line"
+    grep -q '^codex --version' "$work/probes.log" || fail "the configured codex was never asked"
+    log "PASS the agent inventory asks the configured agents"
+}
+
 # The host folder has none of the terminal engine's files after a start.
 case_no_old_engine_files() {
     local name
@@ -367,6 +423,20 @@ start_session() {
     jq -r '.event._1.sessionUpdated._0.id' <<<"$line"
 }
 
+# Records the broker of session $1 for kill_agents, once it runs.
+record_broker() {
+    local pid
+    for _ in $(seq $((WAIT_SECONDS * 10))); do
+        pid="$(broker_of "$1")"
+        if [[ -n "$pid" ]]; then
+            printf '%s\n' "$pid" >> "$work/brokers.pids"
+            return 0
+        fi
+        sleep 0.1
+    done
+    fail "session $1 has no broker"
+}
+
 await_status() {
     local id=$1 status=$2
     await "$(session_filter "$id") | select(.status == \"$status\")" > /dev/null \
@@ -391,13 +461,18 @@ await_resolved() {
 
 # The broker of session $1: the pid of the octopod-agentd that runs it on this run's root.
 broker_of() {
-    pgrep -f "octopod-agentd --session $1 $(brokers_pattern | sed 's/^octopod-agentd\.\* //')" | head -n 1 || true
+    brokers_of "$1" | head -n 1
+}
+
+brokers_of() {
+    pgrep -f "octopod-agentd --session $1 $(brokers_pattern | sed 's/^octopod-agentd\.\* //')" || true
 }
 
 # Claude asks to run `echo hi`; the rules allow it, and the turn ends.
 case_rule_allow() {
     local id line
     id="$(start_session claude "$work/scripts/claude-rule.agentscript")"
+    record_broker "$id"
     line="$(await ".event._1.decisionResolved._0 | select(.sessionId == \"$id\")")" \
         || fail "the rule's decision was never announced"
     jq -e '.event._1.decisionResolved._0 | .status == "allowed" and .decidedBy.rule != null' <<<"$line" > /dev/null \
@@ -434,15 +509,16 @@ case_terminal() {
 case_codex_restart_and_decide() {
     local id first second broker line
     id="$(start_session codex "$work/scripts/codex-approvals.agentscript")"
+    record_broker "$id"
     first="$(await_pending "$id" "")"
     broker="$(broker_of "$id")"
-    [[ -n "$broker" ]] || fail "session $id has no broker"
 
     stop_host
     kill -0 "$broker" 2>/dev/null || fail "the broker ended with the host"
     start_host
     connect
-    [[ "$(broker_of "$id")" == "$broker" ]] || fail "the restarted host did not keep broker $broker"
+    [[ "$(brokers_of "$id")" == "$broker" ]] \
+        || fail "the restarted host did not keep exactly broker $broker: $(brokers_of "$id" | tr '\n' ' ')"
     # The restored session keeps its request, and the decision the user is shown with it.
     [[ "$(await_pending "$id" "")" == "$first" ]] || fail "the restarted host did not keep decision $first"
     log "PASS the host restarted mid-turn and re-attached broker $broker"
@@ -456,6 +532,9 @@ case_codex_restart_and_decide() {
         || fail "the deny is not the user's: $line"
     grep -q 'Not today\.' <<<"$line" || fail "the deny lost its message: $line"
     await_status "$id" idle
+    local resolved
+    resolved="$(jq -cR "fromjson? | .event._1.decisionResolved._0 // empty | select(.id == \"$first\")" "$work/out" 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "$resolved" == "1" ]] || fail "decision $first was resolved $resolved times"
     log "PASS a Codex command the user allows, and one the user denies with a message"
 }
 
@@ -500,6 +579,8 @@ main() {
     case_forward
     connect
     case_control
+    case_inventory
+    check_no_other_calls
     case_no_old_engine_files
     if [[ "$APP_DIR" == "$BUNDLE_DIR" ]]; then
         case_bundle_programs
@@ -507,11 +588,12 @@ main() {
         log "SKIP the bundle's contents: $APP_DIR is not the bundle"
     fi
     case_rule_allow
+    check_no_other_calls
     case_terminal
+    check_no_other_calls
     case_codex_restart_and_decide
-    if [[ -s "$work/other.log" ]]; then
-        log "note: the host also ran the stand-ins as: $(sort -u "$work/other.log" | tr '\n' ';')"
-    fi
+    check_no_other_calls
+    log "PASS no stand-in was run unexpectedly"
     log "PASS"
 }
 

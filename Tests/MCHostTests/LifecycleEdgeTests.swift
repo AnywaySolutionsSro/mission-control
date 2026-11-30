@@ -61,6 +61,26 @@ import Testing
         #expect(lifecycle.timing == .standard)
     }
 
+    /// The configured Codex is the one probed, before any well-known folder or the login
+    /// shell's `PATH` (which here names a folder with another `codex`).
+    @Test func theStandardWiringProbesTheConfiguredAgents() async throws {
+        let home = realTemporaryDirectory() + "/mc-sc-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let elsewhere = home + "/elsewhere"
+        try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        for path in [home + "/claude", home + "/codex", elsewhere + "/codex"] {
+            FileManager.default.createFile(atPath: path, contents: Data(), attributes: [.posixPermissions: 0o700])
+        }
+        let cli = CLIRunner()
+        cli.answer([home + "/codex", "--version"], .ok("codex-cli 0.172.0"))
+        cli.answer([elsewhere + "/codex", "--version"], .ok("codex-cli 0.172.0"))
+        let lifecycle = AgentLifecycle.standard(
+            runner: cli, updateRunner: CLIRunner(), claudePath: home + "/claude", codexPath: home + "/codex",
+            home: home, searchPath: { elsewhere })
+        let probes = await lifecycle.inventory.refresh()
+        #expect(probes.map(\.path) == [home + "/claude", home + "/codex"])
+    }
+
     @Test func conversationEdges() throws {
         let home = realTemporaryDirectory() + "/mc-ce-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: home) }

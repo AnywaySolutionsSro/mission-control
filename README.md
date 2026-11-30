@@ -85,6 +85,8 @@ created with:
 - `projectRoots`: `["~/code"]`. The git repositories directly inside these folders are the
   projects you can start sessions in.
 - `claudePath` and `tmuxPath`: resolved once. Edit them if you move either tool.
+- `codexPath`: the first `codex` found, when there is one. Sessions run the `claude` and
+  `codex` these name, and the agent list in Settings asks those same programs.
 - `ntfy`: a random topic, disabled. Set it up in Settings, not here (see below).
 
 Restart the app after editing `config.json`.
