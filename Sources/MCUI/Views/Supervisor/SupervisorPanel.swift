@@ -224,10 +224,15 @@ struct SupervisorContextChip: View {
 }
 
 /// The global thread, bubbles as in the session view; the user's show what they were
-/// looking at when they sent them.
+/// looking at when they sent them. While a side column beside it moves
+/// (`conversationWidthChange`, the Supervisor page's goals column), its messages hold one
+/// width, as a session's conversation does (`ConversationList.Seen.heldWidth`), and rewrap
+/// once when the move settles.
 struct SupervisorPanelThread: View {
     let model: AppModel
     let panel: SupervisorPanelStore
+    @State private var hold = ConversationList.Seen()
+    @Environment(\.conversationWidthChange) private var widthChange
 
     var body: some View {
         ScrollView {
@@ -262,10 +267,17 @@ struct SupervisorPanelThread: View {
                 }
             }
             .padding(.vertical, Metrics.xxs)
+            .modifier(HoldsWidth(width: hold.heldWidth(change: widthChange)))
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width, action: widthChanged)
         .scrollIndicators(.never)
         .defaultScrollAnchor(.bottom)
         .frame(maxHeight: .infinity)
+    }
+
+    /// The thread's width, for the next hold.
+    func widthChanged(_ width: CGFloat) {
+        hold.width = width
     }
 
     static func placeholder(_ panel: SupervisorPanelStore) -> String {

@@ -6,6 +6,9 @@ import SwiftUI
 /// docked) as the main column, and the initiative feed. The columns follow the page's width
 /// (`SupervisorPageLayout`). Choosing the page puts the keyboard in the thread's composer;
 /// nothing on it takes the keyboard by itself.
+///
+/// The page itself wants the board while it shows, so the open goals it counts in its header
+/// and sends as context are there with the goals column hidden too.
 struct SupervisorPage: View {
     let model: AppModel
 
@@ -13,9 +16,12 @@ struct SupervisorPage: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             SupervisorPageColumns(
-                model: model, columns: SupervisorPageLayout.columns(width: width, state: model.supervisorPage.columnsState))
+                model: model, columns: SupervisorPageLayout.columns(width: width, state: model.supervisorPage.columnsState),
+                width: width)
                 .onChange(of: width, initial: true) { _, width in model.supervisorPageResized(to: width) }
         }
+        .onAppear { model.openBoard(projectPath: nil) }
+        .onDisappear(perform: model.closeBoard)
     }
 }
 

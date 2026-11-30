@@ -150,6 +150,18 @@ struct SupervisorPageLayoutTests {
         #expect(model.supervisorPanel.isFocused)
     }
 
+    @Test func thePageWantsTheBoardWithTheGoalsColumnHidden() {
+        let model = Models.typical()
+        model.apply(hostFeatures: P.features)
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        model.show(.supervisor)
+        // A laptop's width: no goals column, yet the header counts the open goals.
+        _ = renderPNG(NSHostingController(rootView: SupervisorPage(model: model)), size: CGSize(width: 1_100, height: 700))
+        #expect(model.supervisorPage.columns.goals == .hidden)
+        #expect(sent.all.contains(.openBoard) && model.board.projectPath == nil)
+    }
+
     // MARK: Drawn
 
     @Test func noSuggestionTitleIsCutAtAnyWidth() throws {
@@ -211,7 +223,7 @@ struct SupervisorPageLayoutTests {
         #expect(SupervisorColumnToggles.goalsTitle(Models.typical()) == "Goals")
         #expect(SupervisorPageColumns.animation(reduceMotion: true) == nil)
         #expect(SupervisorPageColumns.animation(reduceMotion: false) == SupervisorPageColumns.columnEase)
-        #expect(SupervisorPageColumns.placements(L.columns(width: 900, state: .init())) == [.hidden, .hidden])
+        #expect(SupervisorPageColumns.overlays(L.columns(width: 900, state: .init(goalsOverlay: true))) == [true, false])
     }
 }
 

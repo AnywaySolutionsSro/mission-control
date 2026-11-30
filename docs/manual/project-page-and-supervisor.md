@@ -289,7 +289,7 @@ The page has three columns, left to right: **Goals** or **Memory** (narrow), the
 - On a narrow window (under about 1 000 points for the page) **Suggestions** is hidden too, and a **Suggestions** button appears beside **Goals**. It, or ⌃⌘U, shows the suggestions over the thread's right edge.
 - Leaving the page and coming back puts away whatever was shown over the thread.
 - A column never takes the keyboard with it: if its list or field had the keyboard when it went, the keyboard moves to the thread's message field.
-- A column slides in and out quickly; with **Reduce motion** on in System Settings it simply appears.
+- The **Goals** column slides in and out like the session list: the thread's edge follows it, and the thread's messages keep their line breaks until it stops, then rewrap once. Resizing the window switches it without sliding. With **Reduce motion** on in System Settings it simply appears or goes.
 
 ![The Supervisor page on a laptop](../../Tests/MCUITests/__Snapshots__/SupervisorPageLayoutTests/thePageIsDrawnAtAStudiosAndALaptopsWidth.supervisor-layout-1100-3-goals-light.png)
 

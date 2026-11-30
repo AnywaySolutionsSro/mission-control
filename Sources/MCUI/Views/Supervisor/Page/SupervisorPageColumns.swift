@@ -6,31 +6,48 @@ import SwiftUI
 /// `SupervisorPageLayout.chatMinWidth`) and the feed. A column the page has no room for shows
 /// over the thread's edge while asked for, without moving the thread.
 ///
-/// A column shows and hides with a short ease, not a spring; none under Reduce Motion. The
-/// thread's text is laid out again on each frame of that move.
+/// The goals column moves as FEEL1's side panels do (`PanelMotion`): its width animates with
+/// the sidebar's spring, its content rides out at full width, clipped and inert, and leaves
+/// the tree once hidden. While it moves the thread's messages hold their text width
+/// (`conversationWidthChange`, `SupervisorPanelThread`) and rewrap once, when it settles. A
+/// change that comes with a new page width (a window being resized past 1 300 pt) is not
+/// animated. A column over the thread slides in with a short ease. Under Reduce Motion
+/// nothing animates.
 struct SupervisorPageColumns: View {
     typealias Layout = SupervisorPageLayout
 
     let model: AppModel
     let columns: SupervisorPageLayout.Columns
+    /// The page's width, so a change of columns caused by resizing is told from a toggle.
+    var width: CGFloat = 0
+    /// The goals column as drawn: open or closed, and moving.
+    @State private var goals: PanelMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(model: AppModel, columns: SupervisorPageLayout.Columns, width: CGFloat = 0) {
+        self.model = model
+        self.columns = columns
+        self.width = width
+        _goals = State(initialValue: PanelMotion(isOpen: columns.goals == .column))
+    }
+
+    /// The goals column with its gap.
+    static let goalsColumnWidth = Layout.goalsWidth + Layout.gap
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.lg) {
             SupervisorPageHeader(model: model, columns: columns)
                 .padding(.top, Metrics.contentInset)
                 .padding(.horizontal, Metrics.contentInset - Layout.inset)
-            HStack(alignment: .top, spacing: Layout.gap) {
-                if columns.goals == .column {
-                    goalsColumn
-                        .frame(width: Layout.goalsWidth)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
+            HStack(alignment: .top, spacing: 0) {
+                goalsSlot
                 SupervisorPanel(model: model, panel: model.supervisorPanel, isDocked: true, maxContentWidth: Layout.messageMaxWidth)
                     .frame(minWidth: Layout.chatMinWidth, maxWidth: .infinity)
+                    .environment(\.conversationWidthChange, goals.widthChange(narrowingBy: Self.goalsColumnWidth))
                 if columns.feed == .column {
                     feedColumn
                         .frame(width: Layout.feedWidth)
+                        .padding(.leading, Layout.gap)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -51,10 +68,43 @@ struct SupervisorPageColumns: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .animation(Self.animation(reduceMotion: reduceMotion), value: Self.overlays(columns))
         }
         .padding(.horizontal, Layout.inset)
         .padding(.bottom, Metrics.windowInset)
-        .animation(Self.animation(reduceMotion: reduceMotion), value: Self.placements(columns))
+        .clipped()
+        .onChange(of: GoalsChange(open: columns.goals == .column, width: width), goalsChanged)
+    }
+
+    /// The goals column at its full width, at the trailing edge of a slot whose width moves;
+    /// inert while it closes, gone once closed (`SessionsBoard.listColumn`'s way).
+    @ViewBuilder private var goalsSlot: some View {
+        if SessionsBoard.isListBuilt(goals) {
+            goalsColumn
+                .frame(width: Layout.goalsWidth)
+                .padding(.trailing, Layout.gap)
+                .frame(width: goals.isOpen ? Self.goalsColumnWidth : 0, alignment: .trailing)
+                .clipped()
+                .opacity(goals.isOpen ? 1 : 0)
+                .modifier(Inert(isInert: !SessionsBoard.listTakesInput(goals)))
+        }
+    }
+
+    /// Whether the goals column is a column, and the page's width then.
+    struct GoalsChange: Equatable {
+        let open: Bool
+        let width: CGFloat
+    }
+
+    /// The goals column came or went: animated after a toggle, at once after a resize.
+    func goalsChanged(_ old: GoalsChange, _ new: GoalsChange) {
+        guard old.open != new.open else { return }
+        PanelMotion.move($goals, to: new.open, animation: Self.goalsAnimation(old, new, reduceMotion: reduceMotion))
+    }
+
+    /// The sidebar's spring after a toggle; none after a resize or under Reduce Motion.
+    static func goalsAnimation(_ old: GoalsChange, _ new: GoalsChange, reduceMotion: Bool) -> Animation? {
+        old.width == new.width ? PanelMotion.animation(reduceMotion: reduceMotion) : nil
     }
 
     /// The tabs, then goals or memory.
@@ -98,13 +148,12 @@ struct SupervisorPageColumns: View {
         }
     }
 
-    /// What the animation follows: where the side columns are, never the page's width (a
-    /// window being resized is not animated).
-    static func placements(_ columns: SupervisorPageLayout.Columns) -> [SupervisorPageLayout.Placement] {
-        [columns.goals, columns.feed]
+    /// What the overlays' animation follows: whether each column is over the thread.
+    static func overlays(_ columns: SupervisorPageLayout.Columns) -> [Bool] {
+        [columns.goals == .overlay, columns.feed == .overlay]
     }
 
-    /// A short ease with no bounce; none under Reduce Motion, where a column simply shows.
+    /// A column over the thread: a short ease with no bounce; none under Reduce Motion.
     static func animation(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : columnEase
     }
