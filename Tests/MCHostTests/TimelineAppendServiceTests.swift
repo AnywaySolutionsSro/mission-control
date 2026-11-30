@@ -174,6 +174,31 @@ private final class StepClock: Sendable {
         }
     }
 
+    /// Review I1: an id the store dropped may come back as another item. What the client held
+    /// of the old text does not count: the new item goes whole, once, and nothing empty goes.
+    @Test func anIdThatComesBackAfterItWasDroppedGoesWhole() async throws {
+        var settings = TimelineService.Settings()
+        settings.maxItems = 1
+        let clock = StepClock()
+        let service = TimelineService(settings: settings, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, now: { clock.now }, log: { _ in })
+        defer { Task { await service.remove(sessionId: "s-1") } }
+        let client = AppendingClient()
+        await service.watch(timelineSession(), after: nil, client: client.client)
+        await ingest([text("m", "")], service, clock)
+        await ingest([text("x", "next")], service, clock)
+        let plan = TimelineItem(id: "m", at: Self.at, kind: .plan([]))
+        await ingest([plan], service, clock)
+        for _ in 0..<3 {
+            clock.advance(.milliseconds(300))
+            await service.tick("s-1")
+        }
+        #expect(client.messages.filter { $0 == .timeline(sessionId: "s-1", items: [plan], reset: false) }.count == 1)
+        #expect(!client.messages.dropFirst().contains(.timeline(sessionId: "s-1", items: [], reset: false)))
+        // A text under that id again: whole, not an append to what was dropped.
+        await ingest([text("m", "ab")], service, clock)
+        #expect(client.messages.last == .timeline(sessionId: "s-1", items: [text("m", "ab")], reset: false))
+    }
+
     @Test func anOlderClientGetsWholeItemsAtMostEveryQuarterSecond() async throws {
         try await withService { service, clock in
             let client = AppendingClient(pacing: .slow, appends: false)

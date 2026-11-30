@@ -49,8 +49,9 @@ struct TimelineStore {
 
     func entry(_ id: String) -> Entry? { entries[id] }
 
-    /// Stores `item`, then drops the oldest items beyond capacity.
-    mutating func apply(_ item: TimelineItem, bytes: Int) {
+    /// Stores `item`, then drops the oldest items beyond capacity. Returns the ids dropped.
+    @discardableResult
+    mutating func apply(_ item: TimelineItem, bytes: Int) -> [String] {
         counter += 1
         let isPlan = if case .plan = item.kind { true } else { false }
         let scalars = item.kind.appendableText?.unicodeScalars.count ?? 0
@@ -73,7 +74,7 @@ struct TimelineStore {
             order.append(item.id)
             if isPlan { planId = item.id }
         }
-        evict()
+        return evict()
     }
 
     /// The position of the newest plan, 0 when there is none.
@@ -82,18 +83,21 @@ struct TimelineStore {
         return plan.seq
     }
 
-    private mutating func evict() {
+    private mutating func evict() -> [String] {
+        var dropped: [String] = []
         while entries.count > capacity || (totalBytes > maxBytes && entries.count > 1) {
             // The plan moves up one slot instead of going; the item behind it goes.
             if order[head] == planId { order.swapAt(head, head + 1) }
             // Every id in `order` from `head` on is stored, as `all` relies on too.
             totalBytes -= entries.removeValue(forKey: order[head])!.bytes
+            dropped.append(order[head])
             head += 1
         }
         if head > capacity {
             order.removeFirst(head)
             head = 0
         }
+        return dropped
     }
 
     /// Every item in position order.

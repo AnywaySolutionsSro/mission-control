@@ -34,6 +34,8 @@ import Testing
         "KeychainSecretStore()": [compositionRoot],
         "GitTools.locate(": [compositionRoot],
         "locate(lookup:": [compositionRoot],
+        // The real disk's check for git: only the app passes it to `locate`.
+        "GitTools.isExecutableFile": [compositionRoot],
         // Learning what a git is made of runs processes: only through the host's `GitTools`.
         "GitInstalls(runner:": ["Sources/MCHost/Git/GitTools.swift"],
         "homeDirectoryForCurrentUser": [compositionRoot],
@@ -142,6 +144,10 @@ import Testing
             }
             for call in Self.calls(of: "OrphanedForwards.sweep", in: file.code) {
                 #expect(call.contains("listing:"), "\(file.path) sweeps the real process list")
+            }
+            // Only its own unit test calls the real disk's check for git, on files it made.
+            if !file.path.hasSuffix("/GitCommandTests.swift") {
+                #expect(!file.code.contains("GitTools.isExecutableFile"), "\(file.path) names the real disk's check for git")
             }
             for call in Self.calls(of: "locate", in: file.code, anyReceiver: true) where call.contains("lookup:") {
                 #expect(call.contains("isExecutable:"), "\(file.path) locates git on the real disk: \(call.prefix(120))")

@@ -256,8 +256,10 @@ public actor TimelineService {
             log("timeline: dropped item \(item.id) of session \(timeline.id): too large")
             return
         }
-        timeline.store.apply(item, bytes: bytes)
+        let dropped = timeline.store.apply(item, bytes: bytes)
         for id in timeline.watchers.keys {
+            // A dropped id may come back as another item: what a client held of it is forgotten.
+            timeline.watchers[id]?.forgetTexts(of: dropped)
             timeline.watchers[id]?.enqueue(item.id, limit: settings.maxItems)
         }
     }

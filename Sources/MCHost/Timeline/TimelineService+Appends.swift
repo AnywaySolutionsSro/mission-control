@@ -21,7 +21,7 @@ extension TimelineService {
         var room = watcher.client.room()
         let roomBefore = room
         while let next = ready.first, budget > 0, room > 0 {
-            // A held text is a text's (`Watcher.noteText`); anything else goes whole.
+            // A held text is a text's (`Watcher.heldText`); anything else goes whole.
             if let held = watcher.heldText(of: next), let text = next.item.kind.appendableText {
                 guard let caughtUp = sendAppends(
                     text, of: next, from: held.scalars, to: &watcher, room: &room, budget: &budget, session: timeline.id, at: now)
