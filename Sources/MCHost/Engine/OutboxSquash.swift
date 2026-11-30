@@ -12,9 +12,9 @@ import MCProtocol
 /// - Decisions, other events and input states are never squashed, and go before every
 ///   timeline update that waits.
 ///
-/// A queue entry without a message (`Slot.message == nil`) is opaque: a piece of a longer
-/// line, or a line that was queued as bytes. It is never changed, dropped or passed by
-/// another squash than the priority rule.
+/// A queue entry without a message (`Slot.message == nil`) is opaque: a line in pieces, or a
+/// line that was queued as bytes. It is never changed or dropped, and no append or item is
+/// merged or replaced across it; only a priority message goes ahead of it.
 enum OutboxSquash {
     /// The text an append may merge into, in UTF-8 bytes: the merged line stays small.
     static let maxMergedBytes = 8 * 1_024
@@ -96,11 +96,13 @@ enum OutboxSquash {
 
     /// The last slot that touches `item` of `session`; nil when none does since the last
     /// reset of that session (a reset carries every item: what waits before it is replaced
-    /// by it).
+    /// by it) or since the last opaque slot. An opaque slot may be a version of the item in
+    /// pieces: merging into or replacing a message before it would put text or a row out of
+    /// order with it.
     private static func latest(_ item: String, session: String, in slots: [Slot]) -> Int? {
         for index in slots.indices.reversed() {
             switch slots[index].message {
-            case .timeline(session, _, true)?:
+            case nil, .timeline(session, _, true)?:
                 return nil
             case .timeline(session, let items, false)? where items.contains(where: { $0.id == item }):
                 return index
@@ -121,6 +123,15 @@ extension ServerMessage {
         switch self {
         case .event, .inputState: true
         default: false
+        }
+    }
+
+    /// Squashing may change the lane for it: a timeline message, an append, or one that goes
+    /// ahead of them. Anything else is queued as it is.
+    var isSquashable: Bool {
+        switch self {
+        case .timeline, .timelineAppend: true
+        default: isPriority
         }
     }
 

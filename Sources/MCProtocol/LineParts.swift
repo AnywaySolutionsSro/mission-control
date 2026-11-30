@@ -13,13 +13,20 @@ public enum LineParts {
     public static let splitAbove = 32 * 1_024
     /// The line's text per piece. JSON escapes a quote or a backslash in two bytes, so a
     /// piece's own line stays within `splitAbove` even when every byte is escaped.
-    public static let textBytes = splitAbove / 2 - 512
+    public static let textBytes = LineParts.textBytes(for: splitAbove)
+
+    /// The text per piece for pieces whose lines stay within `limit` bytes, at least 128.
+    public static func textBytes(for limit: Int) -> Int {
+        max(limit / 2 - 512, 128)
+    }
 
     /// `line` (newline included) as `linePart` messages of at most `textBytes` of its text
-    /// each, cut between UTF-8 characters; nil when it is not longer than `splitAbove` or not
+    /// each, cut between UTF-8 characters; nil when it is not longer than `above` or not
     /// UTF-8.
-    public static func split(_ line: Data, id: UUID) -> [ServerMessage]? {
-        guard line.count > splitAbove else { return nil }
+    public static func split(
+        _ line: Data, id: UUID, above: Int = splitAbove, textBytes: Int = LineParts.textBytes
+    ) -> [ServerMessage]? {
+        guard line.count > above else { return nil }
         let body = line.last == UInt8(ascii: "\n") ? line.dropLast() : line[...]
         guard String(validating: body, as: UTF8.self) != nil else { return nil }
         var pieces: [String] = []

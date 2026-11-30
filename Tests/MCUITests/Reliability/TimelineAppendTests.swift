@@ -125,6 +125,11 @@ import Testing
         #expect(appends.apply(itemId: "i0", offset: 1, text: "y") == .ignored)
         #expect(appends.apply(itemId: "i1", offset: 1, text: "y") == .item(Self.item("i1", "xy")))
         #expect(appends.id(before: "i1") == "i0")
+        // Ordered by last use: `i1` was just updated, so a new item pushes out `i2`.
+        appends.note([Self.item("new", "x")])
+        #expect(appends.apply(itemId: "i1", offset: 2, text: "z") == .item(Self.item("i1", "xyz")))
+        #expect(appends.apply(itemId: "i2", offset: 1, text: "y") == .mismatch)
+        #expect(TimelineAppends.keptTexts >= 32)
         // The repairs held are bounded too.
         for index in 0..<(TimelineAppends.keptTexts * 2) { _ = appends.apply(itemId: "gone\(index)", offset: 0, text: "") }
         #expect(appends.apply(itemId: "i0", offset: 1, text: "y") == .mismatch)

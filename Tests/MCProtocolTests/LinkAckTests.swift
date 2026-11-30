@@ -140,3 +140,54 @@ import Testing
         #expect(stream.count >= 3 * compressed.length, "\(stream.count) → \(compressed.length)")
     }
 }
+
+/// N2 review: the client's step follows the link, so a host that keeps less than 16 KiB on
+/// the way on a slow link is acknowledged within a tenth of a second.
+@Suite struct AdaptiveAckTests {
+    let start = ContinuousClock.now
+
+    @Test func theStepIsATenthOfASecondOfTheLinkWithinItsBounds() {
+        var counter = ReceiveCounter()
+        #expect(counter.step == LinkAck.ackEveryBytes)
+        // 2 KB/s: 400 bytes every 200 ms.
+        for index in 0...3 { _ = counter.receive(lineBytes: 399, at: start + .milliseconds(200 * index)) }
+        #expect(counter.step == LinkAck.minimumAckBytes)
+        // 50 KB/s: 10 000 bytes in 200 ms.
+        _ = counter.receive(lineBytes: 9_999, at: start + .milliseconds(800))
+        #expect(counter.step == 5_000)
+        // 1 MB/s: capped at the old step.
+        _ = counter.receive(lineBytes: 199_999, at: start + .milliseconds(1_000))
+        #expect(counter.step == LinkAck.ackEveryBytes)
+    }
+
+    @Test func anIdleGapIsNoSample() {
+        var counter = ReceiveCounter()
+        _ = counter.receive(lineBytes: 10, at: start)
+        _ = counter.receive(lineBytes: 10, at: start + .seconds(5))
+        #expect(counter.step == LinkAck.ackEveryBytes)
+        // Within 200 ms: no sample yet either.
+        _ = counter.receive(lineBytes: 10, at: start + .seconds(5) + .milliseconds(100))
+        #expect(counter.step == LinkAck.ackEveryBytes)
+        #expect(counter.unacknowledged == 33)
+    }
+
+    @Test func aQuietAcknowledgementIsOwedOnlyForWhatMattersAndOnlyToAHostThatCounts() {
+        var plain = Pinger()
+        _ = plain.heard(lineBytes: 1_000, at: start)
+        #expect(plain.unacknowledged == 0)
+        #expect(!plain.quietAckDue(at: start + .seconds(1)))
+        var pinger = Pinger()
+        pinger.acknowledges = true
+        // A pong's worth is never owed.
+        _ = pinger.heard(lineBytes: 40, at: start)
+        #expect(!pinger.owesQuietAck)
+        #expect(!pinger.quietAckDue(at: start + .seconds(1)))
+        _ = pinger.heard(lineBytes: LinkAck.minimumAckBytes, at: start)
+        #expect(pinger.owesQuietAck)
+        #expect(!pinger.quietAckDue(at: start + Pinger.quietAck - .milliseconds(1)))
+        #expect(pinger.quietAckDue(at: start + Pinger.quietAck))
+        _ = pinger.ping(at: start + Pinger.quietAck)
+        #expect(!pinger.owesQuietAck)
+        #expect(pinger.step == LinkAck.ackEveryBytes)
+    }
+}

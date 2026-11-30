@@ -11,8 +11,10 @@ import MCProtocol
 /// The store's own text is bounded for drawing (`TimelineText.bounded`) and is never the
 /// base for an offset.
 struct TimelineAppends {
-    /// Items whose text is kept: the newest ones, which are the ones that grow.
-    static let keptTexts = 16
+    /// Items whose text is kept, the least recently updated forgotten first: as many as the
+    /// host remembers per watcher (`Watcher.maxSentTexts`), so an append the host sends
+    /// always finds its base here.
+    static let keptTexts = 32
     /// Ids kept in arrival order, to name the one before an item.
     static let keptIds = 512
     /// The longest text an append may build, in UTF-8 bytes (the host's own cap is lower).
@@ -89,10 +91,11 @@ struct TimelineAppends {
             return
         }
         let base = Base(item: item, text: text, scalars: scalars ?? text.unicodeScalars.count)
-        if texts.updateValue(base, forKey: item.id) == nil {
-            textOrder.append(item.id)
-            if textOrder.count > Self.keptTexts { texts[textOrder.removeFirst()] = nil }
+        if texts.updateValue(base, forKey: item.id) != nil {
+            textOrder.removeAll { $0 == item.id }
         }
+        textOrder.append(item.id)
+        if textOrder.count > Self.keptTexts { texts[textOrder.removeFirst()] = nil }
     }
 }
 

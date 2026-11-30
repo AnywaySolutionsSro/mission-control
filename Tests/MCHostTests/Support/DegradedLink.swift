@@ -141,6 +141,9 @@ struct DegradedLink {
             if now >= nextHeartbeat {
                 nextHeartbeat = now + link.heartbeat
                 beat()
+            } else if pinger.quietAckDue(at: now) {
+                // As `HostConnection.scheduleQuietAck`.
+                ping()
             }
         }
 

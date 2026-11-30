@@ -382,6 +382,7 @@ public actor TimelineService {
         for id in Array(timeline.watchers.keys) {
             guard var watcher = timeline.watchers[id] else { continue }
             watcher.refreshPace(fixed: settings.pushInterval)
+            watcher.noteFinished(newest: timeline.store.newestId, at: now, limit: settings.maxItems)
             timeline.watchers[id] = watcher
             guard watcher.mayPush(by: push, at: now, tickInterval: settings.interval, fed: timeline.fed) else { continue }
             if watcher.needsReset {
@@ -390,7 +391,7 @@ public actor TimelineService {
                 watcher.sent(by: push, at: now)
             } else if !watcher.pending.isEmpty {
                 // A client that could not take a message lost every watch (`send`).
-                guard let sentAny = sendPending(to: &watcher, in: timeline) else { continue }
+                guard let sentAny = sendPending(to: &watcher, in: timeline, at: now) else { continue }
                 if sentAny { watcher.sent(by: push, at: now) }
             }
             timeline.watchers[id] = watcher
@@ -407,7 +408,7 @@ public actor TimelineService {
         guard first.isEmpty == false || reset else { return true }
         guard send(Array(first), reset: reset, to: watcher.client, session: session) else { return false }
         for entry in first {
-            watcher.noteText(of: entry, scalars: entry.scalars)
+            watcher.noteWhole(entry)
         }
         for entry in entries[first.endIndex...] {
             watcher.enqueue(entry.item.id, limit: settings.maxItems)

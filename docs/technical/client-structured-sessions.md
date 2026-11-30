@@ -766,7 +766,8 @@ turns it into the whole item and hands that to `applyTimeline`, so it takes the 
 the store like any other item.
 
 - `TimelineAppends` (`Model/Timeline/TimelineAppends.swift`), held by each `TimelineStore`
-  (`appends`), keeps the host's own text of the newest 16 text items and the order of the last
+  (`appends`), keeps the host's own text of 32 text items (as many as the host remembers per
+  watcher, `Watcher.maxSentTexts`), the least recently updated forgotten first, and the order of the last
   512 item ids. `applyTimeline` feeds it every batch before the frame gate, so an append counts
   from the newest text even while the batch that carried the text before it waits for the
   frame. A reset empties it. The store's drawn text is bounded (`TimelineText.bounded`) and is
@@ -777,7 +778,7 @@ the store like any other item.
   model sends `watchTimeline(sessionId:after:)` with the id that came in just before the item
   (nil when there is none or it is not known: the whole conversation). The host answers with
   everything changed after that id, the item whole among it. Until the item comes back whole,
-  further appends to it are dropped, so one gap asks once. At most 16 items wait like that.
+  further appends to it are dropped, so one gap asks once. At most 32 items wait like that.
 - Appends to another session than the watched one are dropped, as late timeline batches are.
 
 The connection joins `linePart` pieces before the model sees a line

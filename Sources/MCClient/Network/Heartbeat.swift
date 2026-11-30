@@ -64,6 +64,8 @@ extension HostConnection {
     func stopHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        quietAckTask?.cancel()
+        quietAckTask = nil
         probeTask?.cancel()
         probeTask = nil
         helloTask?.cancel()
@@ -132,6 +134,31 @@ extension HostConnection {
         // `lastHeard` is set whenever anything was heard; here a line was heard before.
         guard pinger.lastHeard.map({ $0 <= started }) != false else { return }
         await closeDeadChannel()
+    }
+
+    /// Acknowledges bytes that did not make a step once the host has been quiet for
+    /// `Pinger.quietAck` (`Pinger.quietAckDue`). One wait at a time; a line that arrives
+    /// meanwhile moves the moment on.
+    func scheduleQuietAck(on channel: any ByteChannel) {
+        guard pinger.owesQuietAck, quietAckTask == nil else { return }
+        let current = generation
+        quietAckTask = Task {
+            while (try? await self.tick(Pinger.quietAck)) != nil {
+                guard self.quietAckStep(on: channel, generation: current) else { return }
+            }
+        }
+    }
+
+    /// True while the acknowledgement is still to come.
+    private func quietAckStep(on channel: any ByteChannel, generation current: Int) -> Bool {
+        guard generation == current, pinger.owesQuietAck else {
+            quietAckTask = nil
+            return false
+        }
+        guard pinger.quietAckDue(at: now()) else { return true }
+        quietAckTask = nil
+        sendPing(on: channel)
+        return false
     }
 
     /// Queues a ping ahead of everything else. It acknowledges what `channel` has read,

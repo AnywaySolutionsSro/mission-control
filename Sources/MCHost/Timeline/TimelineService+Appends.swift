@@ -14,7 +14,7 @@ extension TimelineService {
     /// the client has room for. Items go in order; an item the client holds and that only
     /// grew goes as appends, the others whole. Nil when the client could not take a message
     /// (it lost every watch); else whether anything was sent.
-    func sendPending(to watcher: inout Watcher, in timeline: SessionTimeline) -> Bool? {
+    func sendPending(to watcher: inout Watcher, in timeline: SessionTimeline, at now: ContinuousClock.Instant) -> Bool? {
         var ready = ArraySlice(watcher.pending.compactMap { timeline.store.entry($0) })
         var done: Set<String> = []
         var budget = settings.maxBytesPerTick
@@ -22,7 +22,8 @@ extension TimelineService {
         let roomBefore = room
         while let next = ready.first, budget > 0, room > 0 {
             if let held = watcher.heldText(of: next) {
-                guard let caughtUp = sendAppends(of: next, from: held.scalars, to: &watcher, room: &room, budget: &budget, session: timeline.id)
+                guard let caughtUp = sendAppends(
+                    of: next, from: held.scalars, to: &watcher, room: &room, budget: &budget, session: timeline.id, at: now)
                 else { return nil }
                 guard caughtUp else { break }
                 done.insert(next.item.id)
@@ -33,7 +34,7 @@ extension TimelineService {
                 let batch = firstChunk(of: whole)
                 guard send(Array(batch), reset: false, to: watcher.client, session: timeline.id) else { return nil }
                 for entry in batch {
-                    watcher.noteText(of: entry, scalars: entry.scalars)
+                    watcher.noteWhole(entry)
                     done.insert(entry.item.id)
                 }
                 budget -= batch.reduce(0) { $0 + $1.bytes }
@@ -50,7 +51,7 @@ extension TimelineService {
     /// the client now holds the whole text. Nothing is sent when it already does.
     private func sendAppends(
         of entry: TimelineStore.Entry, from offset: Int, to watcher: inout Watcher,
-        room: inout Int, budget: inout Int, session: String
+        room: inout Int, budget: inout Int, session: String, at now: ContinuousClock.Instant
     ) -> Bool? {
         guard let text = entry.item.kind.appendableText else { return true }
         var rest = Substring(text).unicodeScalars.dropFirst(offset)
@@ -63,7 +64,7 @@ extension TimelineService {
             rest = rest.dropFirst(piece.count)
             room -= 1
             budget -= String(piece).utf8.count
-            watcher.noteText(of: entry, scalars: at)
+            watcher.noteAppended(entry, scalars: at, at: now)
         }
         return rest.isEmpty
     }

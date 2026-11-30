@@ -56,14 +56,40 @@ unacknowledged bytes on the way.
   includes a line still arriving.
 - **When the client acknowledges.** `Pinger` (`Sources/MCProtocol/LinkAck.swift`) keeps the
   count. A ping goes out: at once when the snapshot arrives (before the client
-  asks for anything), every `Heartbeat.interval`, and whenever `LinkAck.ackEveryBytes` (8 KiB)
-  arrived since the last ping.
+  asks for anything), every `Heartbeat.interval`, whenever a step arrived since the last ping,
+  and once the host has been quiet for `Pinger.quietAck` (100 ms) with at least
+  `LinkAck.minimumAckBytes` (256) unacknowledged (`HostConnection.scheduleQuietAck`; a pong
+  alone never calls for a ping).
+- **The step** (`ReceiveCounter.step`) is a tenth of a second of the link (`ackHorizon`), at the
+  best rate of the last 5 samples of 200 ms, between 256 bytes and `LinkAck.ackEveryBytes`
+  (8 KiB). It is 8 KiB until the client has measured the link; a gap of over a second is no
+  sample.
 - **The window.** `OutboundScheduler` counts bytes written and bytes acknowledged. With a
   window, a line starts only if it fits (`inFlight + line ≤ window`) or less than 8 KiB is on
-  the way. The second rule means a host that waits is always owed an acknowledgement.
+  the way. The second rule means a host that waits is always owed an acknowledgement. So
+  what may be on the way is the window plus one line: at its 16 KiB floor, 16 KiB plus the
+  line that started under 8 KiB (urgent and interactive lines may add 16 KiB more).
 - **Its size.** `FlowWindow`: a fifth of a second (`horizon`) of the delivery rate, between
   16 KiB and 1 MiB. The rate is what was acknowledged over at least 200 ms, and the best of
   the last 5 samples counts.
+- **At the floor** (`FlowWindow.isAtFloor`): when the link carries less than 16 KiB in half a
+  second (below about 32 KB/s), 16 KiB on the way would hold an approval back for over half a
+  second. Then:
+  - the link's rate (`FlowWindow.rate`) is the best of the last 5 samples the link limited:
+    lines waited for the window, or more was on the way than twice what the sample delivered
+    at both its start and its end. A quiet or bursty sample never counts, so a fast link that
+    is idle is not taken for a slow one;
+  - a line of a lane without a reserve (`push`, `normal`, `bulk`) starts only when it fits
+    `admissionBytes` (0.4 s of the link, at least 512 bytes, at most the window) or when less
+    than 256 bytes are on the way; the client's smaller step and quiet acknowledgement keep
+    the host from waiting for the heartbeat;
+  - a long line goes in pieces of `pieceBytes` (0.2 s of the link, at least 512 bytes) to a
+    client that joins them (see Chunk sizes).
+
+  Bound: in front of an approval there is at most `admissionBytes` plus one piece, about 0.6 s
+  of the link plus 512 bytes, against 16 KiB plus one line before. Urgent and interactive lines
+  keep the window's rule. The degraded link of spec §8a.1 (about 100 KB/s) is never at the
+  floor.
 - **Untrusted input.** An acknowledgement that goes backwards is ignored
   (`OutboundScheduler.acknowledge`).
 - **When the two counts drift.** Both sides count bytes on their own, and nothing else keeps
@@ -274,10 +300,14 @@ suffix; `SSHControlDirectory.isUsable` checks it against the 103-byte limit.
 ## Chunk sizes
 
 A chunk is one line, and a started line cannot be overtaken. So the lines that carry bulk
-are kept small. To a client that announced `ClientFeature.lineParts`, every line longer than
-32 KiB outside the event stream goes in pieces (`ServerMessage.linePart`, see
-[wire-protocol.md](wire-protocol.md#long-lines-in-pieces)); an older client gets each line
-whole, as in the table.
+are kept small. To a client that announced `ClientFeature.lineParts`, every line outside the
+event stream that is longer than the window's `pieceBytes` (32 KiB, less at the floor) goes in
+pieces (`ServerMessage.linePart`, see
+[wire-protocol.md](wire-protocol.md#long-lines-in-pieces)). The scheduler cuts a line when it
+is next to go (`OutboundScheduler.cutLongLines`), so the pieces fit the link as it is then, and
+a line still waiting can still be squashed whole. A line in pieces takes one place in its lane
+(`Queued.rest`), so its pieces never take another message's room. An older client gets each
+line whole, as in the table.
 
 | What | Line size | Who decides |
 |---|---|---|
@@ -287,7 +317,7 @@ whole, as in the table.
 | `fileDiff` | up to 512 KiB, in pieces of at most 32 KiB (`LineParts`) | host |
 | `projectLogo`, `projectLogoCandidates` | in pieces of at most 32 KiB (`LineParts`) | host |
 | A single `timeline` item over 32 KiB | in pieces of at most 32 KiB (`LineParts`) | host |
-| `timelineAppend` | at most 15.5 KiB of text (`TimelineService.appendBytes`) | host |
+| `timelineAppend` | at most 15.5 KiB of text (`TimelineService.appendBytes`), cut like any line when longer than the link's piece | host |
 | The snapshot | up to 1 MiB, once per connection | host |
 
 - **History is not slower for being cut small.** `TimelineService` sends up to
@@ -340,6 +370,11 @@ Every row is asserted to stay within the 500 ms budget of spec §8a.1.
 | Card behind a 512 KiB `fileDiff`, one line (an older client) | 1.8 s |
 | Card behind 200 KB binary lines (a large logo, an older client) | 2.3 s |
 | Card behind the largest logo, 533 KiB of base64, one line (an older client) | about 5.6 s (from the review's run of this harness) |
+| A 533 KiB line at 15 KB/s (36 s), other lines waiting | never declared mute, link kept |
+| Card, client that does not acknowledge | not delivered within 30 s |
+| 120 s of backlog: link declared dead | never; longest gap between pongs under 2 s |
+| A 1 MB line (about 10 s on the wire) | link kept |
+| A 10 MB/s link: 5 MB of 64 KiB chunks | under 1.5 s; events under 100 ms |
 
 `LongLinePieceTests` (`Tests/MCHostTests/Engine/DegradedLinkTests.swift`): the same link, 20
 seeds of 30 s, the long line sent again and again in its pieces, a card every second. Every
@@ -359,23 +394,17 @@ characters per second, text reaching the service every 10 ms, a card every secon
 
 | Case | Asserted | Measured |
 |---|---|---|
-| One answer of 20 000 characters, 20 deltas/s, steady link: bytes received | ≤ 60 000 | about 40 KB; an older client (whole items every 250 ms) over 200 KB |
+| One answer of 20 000 characters, 20 deltas/s, steady link: bytes received | ≤ 90 000 (the brief's 60 000 plus the final whole copy) | about 61 KB, of which about 21 KB is the final copy; an older client (whole items every 250 ms) over 200 KB |
 | 150 ms, 1% loss, 256 kbit/s, 30 s: lines waiting in the push lane | ≤ 8 | 2 |
 | same: updates per second | ≥ 4 | about 20 |
-| same: first token on screen, p95 | ≤ 450 ms | about 105 ms |
+| same: first token on screen, p95 | ≤ 450 ms | about 160 ms |
 | same: card on screen, p95 | ≤ 500 ms | about 80 ms |
-| 20 ms, no loss: updates per second; first token, median | ≥ 20; ≤ 65 ms | about 20; 21 ms |
-| 16 kbit/s, uncompressed (slower than the stream): lines waiting; updates per second | ≤ 8; fewer than half the fast link's | 7; about 6 |
+| 20 ms, no loss: updates per second; first token, median | ≥ 20; ≤ 65 ms | about 20; 12 ms |
+| 16 kbit/s, uncompressed (slower than the stream): lines waiting; card on screen, p95; updates per second | ≤ 12; ≤ 1 s; fewer than half the fast link's | 9; about 820 ms (the first two cards, before the link is measured; the rest 230–470 ms); about 1.6 |
 | An older client: updates of one item | at least 250 ms apart, the last one whole | holds |
 
-On the 16 kbit/s link the stream itself is more than the link carries, so the flow window
-(at least 64 KiB in flight) is what a card waits behind there: several seconds. The budgets of
-spec §8a.1 are for the degraded link, which carries the stream.
-| A 533 KiB line at 15 KB/s (36 s), other lines waiting | never declared mute, link kept |
-| Card, client that does not acknowledge | not delivered within 30 s |
-| 120 s of backlog: link declared dead | never; longest gap between pongs under 2 s |
-| A 1 MB line (about 10 s on the wire) | link kept |
-| A 10 MB/s link: 5 MB of 64 KiB chunks | under 1.5 s; events under 100 ms |
+On the 16 kbit/s link the stream itself is more than the link carries: the reply falls behind
+by tens of seconds there, while cards still come within a second (see At the floor).
 
 `HeartbeatTests` and `StalledLinkTests` run `HostConnection` on `VirtualClock`
 (`Tests/MCClientTests/Support/PingChannel.swift`): a dead link is found at 6 s, a probe at

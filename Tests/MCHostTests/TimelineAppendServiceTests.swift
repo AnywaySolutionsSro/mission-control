@@ -77,8 +77,29 @@ private final class StepClock: Sendable {
                 .timeline(sessionId: "s-1", items: [text("m", "He")], reset: false),
                 .timelineAppend(sessionId: "s-1", itemId: "m", offset: 2, text: "llo"),
                 .timeline(sessionId: "s-1", items: [text("n", "next")], reset: false),
-                .timelineAppend(sessionId: "s-1", itemId: "m", offset: 5, text: ", café"),
+                // `n` came after it: `m` has finished, and goes whole once (the review's ruling).
+                .timeline(sessionId: "s-1", items: [text("m", "Hello, café")], reset: false),
             ])
+        }
+    }
+
+    @Test func anAnswerThatStopsGrowingGoesWholeOnceAndThenAsAppendsAgain() async throws {
+        try await withService { service, clock in
+            let client = AppendingClient()
+            await service.watch(timelineSession(), after: nil, client: client.client)
+            await ingest([text("m", "He")], service, clock)
+            await ingest([text("m", "Hello")], service, clock)
+            clock.advance(Watcher.finishQuiet - .milliseconds(1))
+            await service.tick("s-1")
+            #expect(client.messages.count == 3)
+            clock.advance(.milliseconds(1))
+            await service.tick("s-1")
+            #expect(client.messages.last == .timeline(sessionId: "s-1", items: [text("m", "Hello")], reset: false))
+            await service.tick("s-1")
+            #expect(client.messages.count == 4)
+            // It grows again: appends again.
+            await ingest([text("m", "Hello!")], service, clock)
+            #expect(client.messages.last == .timelineAppend(sessionId: "s-1", itemId: "m", offset: 5, text: "!"))
         }
     }
 

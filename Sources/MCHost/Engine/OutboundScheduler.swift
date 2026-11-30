@@ -72,9 +72,16 @@ struct OutboundScheduler: Sendable {
     /// A line waiting in a lane, and the message it encodes when that message may still be
     /// squashed (`OutboxSquash`).
     struct Queued: Sendable {
-        let line: Data
+        var line: Data
         let message: ServerMessage?
+        /// The pieces after `line` when the line was cut (`cutLongLines`): one entry in its
+        /// lane all the same, so pieces never take another message's room.
+        var rest: ArraySlice<Data> = []
     }
+
+    /// The client joins pieces (`ClientFeature.lineParts`): a line of a lane other than
+    /// `urgent` that is longer than the window's `pieceBytes` is cut when it is next to go.
+    var cutsLongLines = false
 
     private var pongs: [Data] = []
     private var lanes: [[Queued]] = Lane.allCases.map { _ in [] }
@@ -107,8 +114,16 @@ struct OutboundScheduler: Sendable {
     mutating func enqueue(
         squashing message: ServerMessage, line: Data, in lane: Lane, encode: (ServerMessage) -> Data?
     ) {
+        // Nothing to squash it with or into: queued as it is, without rebuilding the lane.
+        guard message.isSquashable else {
+            lanes[lane.rawValue].append(Queued(line: line, message: message))
+            return
+        }
         let queued = lanes[lane.rawValue]
-        var slots = queued.enumerated().map { OutboxSquash.Slot(message: $1.message, origin: .queued($0)) }
+        var slots = queued.enumerated().map { index, entry in
+            // A line already cut, or started, is opaque: nothing is squashed across it.
+            OutboxSquash.Slot(message: entry.rest.isEmpty ? entry.message : nil, origin: .queued(index))
+        }
         OutboxSquash.enqueue(message, into: &slots)
         let longest = max(line.count, LineParts.splitAbove)
         var rebuilt: [Queued] = []
@@ -151,12 +166,14 @@ struct OutboundScheduler: Sendable {
     mutating func acknowledge(_ received: Int64, at now: ContinuousClock.Instant) -> Acknowledgement {
         guard received >= acknowledged else { return .ignored }
         let value = min(received, written)
-        stalledPings = value == acknowledged && isHeldByWindow ? stalledPings + 1 : 0
+        // Whether the link limited what went out since the last acknowledgement.
+        let held = isHeldByWindow
+        stalledPings = value == acknowledged && held ? stalledPings + 1 : 0
         acknowledged = value
         if window == nil {
             window = FlowWindow(acknowledged: value, at: now)
         } else {
-            window?.acknowledged(value, at: now)
+            window?.acknowledged(value, at: now, held: held, onTheWay: written - value)
         }
         return received > written ? .clamped : .accepted
     }
@@ -172,6 +189,7 @@ struct OutboundScheduler: Sendable {
 
     /// The line to write now, or nil when nothing is queued or the window is full.
     mutating func next() -> Data? {
+        cutLongLines()
         guard let line = take() else { return nil }
         written += Int64(line.count)
         return line
@@ -190,7 +208,29 @@ struct OutboundScheduler: Sendable {
         } else if lane != .urgent {
             streak += 1
         }
-        return lanes[lane.rawValue].removeFirst().line
+        var first = lanes[lane.rawValue][0]
+        guard let piece = first.rest.first else { return lanes[lane.rawValue].removeFirst().line }
+        let line = first.line
+        first.line = piece
+        first.rest = first.rest.dropFirst()
+        lanes[lane.rawValue][0] = first
+        return line
+    }
+
+    /// Cuts the first line of each lane but `urgent` into pieces of the window's
+    /// `pieceBytes` when it is longer, for a client that joins them. It happens when the
+    /// line is next, so the pieces fit the link as it is then, and a line still waiting can
+    /// still be squashed whole.
+    private mutating func cutLongLines() {
+        guard cutsLongLines else { return }
+        let limit = window?.pieceBytes ?? LineParts.splitAbove
+        for lane in Lane.allCases where lane != .urgent {
+            guard let first = lanes[lane.rawValue].first, first.rest.isEmpty, first.line.count > limit,
+                  let pieces = LineParts.split(first.line, id: UUID(), above: limit, textBytes: LineParts.textBytes(for: limit))?
+                      .compactMap({ try? LineCodec.encode($0) }), let head = pieces.first
+            else { continue }
+            lanes[lane.rawValue][0] = Queued(line: head, message: nil, rest: pieces.dropFirst())
+        }
     }
 
     /// The lane whose first line starts next, or nil when nothing waits or the window holds
@@ -209,8 +249,21 @@ struct OutboundScheduler: Sendable {
     /// A line starts when it fits the window, or when less than one acknowledgement step is
     /// on the way: the client acknowledges every `LinkAck.ackEveryBytes`, so a host that
     /// holds a line back is always owed an acknowledgement and never waits for the heartbeat.
+    ///
+    /// At the floor (`FlowWindow.isAtFloor`) a line of a lane without a reserve is admitted
+    /// by time instead: when it fits `admissionBytes`, or when less than
+    /// `LinkAck.minimumAckBytes` is on the way (a pong, the tail of a line). The client
+    /// acknowledges in steps of a tenth of a second of the link and whatever is left once the
+    /// host is quiet (`Pinger.quietAck`), so the host is never left waiting for the heartbeat.
+    /// The client
+    /// then acknowledges in smaller steps (`ReceiveCounter.step`). So on a link slower than
+    /// what is sent, an approval waits behind at most `admissionHorizon` of the link plus one
+    /// piece, never behind `minimumBytes` of history.
     private func admits(_ line: Data, reserve: Int) -> Bool {
         guard let window, !finishing else { return true }
+        if window.isAtFloor, reserve == 0 {
+            return inFlight < Int64(LinkAck.minimumAckBytes) || inFlight + Int64(line.count) <= Int64(window.admissionBytes)
+        }
         return inFlight < Int64(LinkAck.ackEveryBytes) || inFlight + Int64(line.count) <= Int64(window.bytes + reserve)
     }
 }

@@ -44,6 +44,9 @@ struct TimelineStore {
 
     var count: Int { entries.count }
 
+    /// The id of the item stored last in position order.
+    var newestId: String? { order.last }
+
     func entry(_ id: String) -> Entry? { entries[id] }
 
     /// Stores `item`, then drops the oldest items beyond capacity.

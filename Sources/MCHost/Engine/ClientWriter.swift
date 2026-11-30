@@ -32,8 +32,6 @@ actor ClientWriter {
     private var loggedDrift = false
     /// Whether the client announced `ClientFeature.structuredErrors` in its `hello`.
     private var structuredErrors = false
-    /// Whether the client announced `ClientFeature.lineParts`: long lines go in pieces.
-    private var lineParts = false
     private var scheduler = OutboundScheduler()
     private var closed = false
     private var finishing = false
@@ -64,24 +62,16 @@ actor ClientWriter {
         structuredErrors = true
     }
 
-    /// From now on, a line longer than `LineParts.splitAbove` outside the event stream goes
-    /// in pieces (the client announced `ClientFeature.lineParts`).
+    /// From now on, a line longer than the link's piece size outside the event stream goes
+    /// in pieces (the client announced `ClientFeature.lineParts`). The scheduler cuts a line
+    /// when it is next to go (`OutboundScheduler.cutsLongLines`).
     func useLineParts() {
-        lineParts = true
+        scheduler.cutsLongLines = true
     }
 
     /// `message` as one line, in the form this client reads errors in.
     private func line(_ message: ServerMessage) -> Data? {
         ControlServer.encode(message.forClient(structuredErrors: structuredErrors))
-    }
-
-    /// `message` as the lines that carry it in `lane`: one, or its pieces (`LineParts`) for a
-    /// client that joins them. The event stream is never cut: its order and its snapshot's
-    /// features are read line by line.
-    private func lines(_ message: ServerMessage, in lane: OutboundScheduler.Lane) -> [Data]? {
-        guard let line = line(message) else { return nil }
-        guard lineParts, lane != .urgent, let parts = LineParts.split(line, id: UUID()) else { return [line] }
-        return parts.compactMap(ControlServer.encode)
     }
 
     /// Queues `message` in its lane, waiting while that lane is full. False when the
@@ -90,19 +80,19 @@ actor ClientWriter {
     @discardableResult
     func send(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) async -> Bool {
         let lane = lane ?? message.lane
-        guard let lines = lines(message, in: lane) else { return false }
+        guard let line = line(message) else { return false }
         while !closed, !finishing, !scheduler.hasRoom(in: lane) {
             await withCheckedContinuation { waiting[lane.rawValue].append($0) }
         }
-        return enqueue(lines, of: message, in: lane)
+        return enqueue(line, of: message, in: lane)
     }
 
     /// `send` without waiting: false also when the lane is full.
     @discardableResult
     func offer(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) -> Bool {
         let lane = lane ?? message.lane
-        guard let lines = lines(message, in: lane), scheduler.hasRoom(in: lane) else { return false }
-        return enqueue(lines, of: message, in: lane)
+        guard let line = line(message), scheduler.hasRoom(in: lane) else { return false }
+        return enqueue(line, of: message, in: lane)
     }
 
     /// Queues `message` without waiting, or cuts the client off: a message that does not
@@ -115,15 +105,14 @@ actor ClientWriter {
         return false
     }
 
-    /// Queues the lines of `message`. In the push lane a message of one line is squashed
-    /// into what waits there (`OutboxSquash`); the pieces of a long line are queued as they
-    /// are, all of them, so a piece never waits for room.
-    private func enqueue(_ lines: [Data], of message: ServerMessage, in lane: OutboundScheduler.Lane) -> Bool {
+    /// Queues the line of `message`. In the push lane it is squashed into what waits there
+    /// (`OutboxSquash`). A long line takes one place in its lane, also once it is cut.
+    private func enqueue(_ line: Data, of message: ServerMessage, in lane: OutboundScheduler.Lane) -> Bool {
         guard !closed, !finishing else { return false }
-        if lane == .push, lines.count == 1 {
-            scheduler.enqueue(squashing: message, line: lines[0], in: lane, encode: line)
+        if lane == .push {
+            scheduler.enqueue(squashing: message, line: line, in: lane, encode: self.line)
         } else {
-            for line in lines { scheduler.enqueue(line, in: lane) }
+            scheduler.enqueue(line, in: lane)
         }
         pushBacklog(scheduler.count(in: .push))
         wake()

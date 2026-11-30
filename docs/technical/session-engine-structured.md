@@ -1593,8 +1593,12 @@ push API.
   - Appends count against the push's byte budget and the client's room like whole messages;
     what does not fit goes in the next push, from where the record says.
   - A reset forgets every record, so after it each item goes whole first.
-  - When an item finishes, nothing more is sent if its final text was already appended: the
-    client holds it whole. A final item that changed otherwise goes whole.
+  - **A final whole copy.** An item that was sent appends goes whole once more when it has
+    finished: another item was stored after it (`TimelineStore.newestId`), or it has not
+    grown for `Watcher.finishQuiet` (1 s, checked at every push and tick;
+    `Watcher.noteFinished`). It goes after what else is pending, so a newer item's first
+    token is not held up by it. A client whose text went astray without its offsets showing
+    it still ends with the host's text. If the item grows again, appends follow as before.
 
   `SessionTimeline` and `Watcher` (`Sources/MCHost/Timeline/SessionTimeline.swift`) hold
   each session's store, flag and watchers, and each watcher's pacing.

@@ -144,6 +144,34 @@ actor LinkScript {
         await connection.stop()
     }
 
+    /// N2 review: on a slow link the step shrinks to a tenth of a second of the link, and
+    /// what arrives without making a step is acknowledged once the host has been quiet for
+    /// `Pinger.quietAck`, so a host that waits for it never waits for the heartbeat.
+    @Test func bytesThatMissAStepAreAcknowledgedOnceTheHostIsQuiet() async throws {
+        let channel = PingChannel(pongs: .ignore)
+        let connection = connection(LinkScript([channel]))
+        _ = await connected(connection)
+        await waitUntil { channel.pings.count == 1 }
+        // About 5 KB/s: three lines of 1 000 bytes, 200 ms apart.
+        let line = ServerMessage.error(String(repeating: "x", count: 980))
+        for count in 2...4 {
+            channel.serve(line)
+            await waitUntil { await connection.pinger.linesHeard == count }
+            clock.advance(.milliseconds(200))
+        }
+        let step = await connection.pinger.step
+        #expect(step < LinkAck.ackEveryBytes && step >= LinkAck.minimumAckBytes)
+        let pings = channel.pings.count
+        channel.serve(.error(String(repeating: "y", count: LinkAck.minimumAckBytes)))
+        await waitUntil { await connection.pinger.linesHeard == 5 }
+        #expect(channel.pings.count == pings)
+        await waitUntil { clock.waiting(for: Pinger.quietAck) == 1 }
+        clock.advance(Pinger.quietAck)
+        await waitUntil { channel.pings.count == pings + 1 }
+        #expect(await connection.pinger.unacknowledged == 0)
+        await connection.stop()
+    }
+
     @Test func aLatePongMeasuresNothing() async throws {
         let channel = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([channel]))

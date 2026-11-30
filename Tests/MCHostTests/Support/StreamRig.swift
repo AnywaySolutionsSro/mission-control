@@ -80,6 +80,8 @@ struct StreamRig {
         var linkCopy = link
         linkCopy.recordsLines = true
         var run = linkCopy.run()
+        // As `ClientWriter.useLineParts`: today's client joins pieces.
+        run.scheduler.cutsLongLines = client == .current
         let box = Box()
         let clock = Mutex(run.now)
         let service = TimelineService(
@@ -150,16 +152,11 @@ struct StreamRig {
         for item in items { result.wholeItemsHandedOut[item.id, default: []].append(now) }
     }
 
-    /// Into the push lane as `ClientWriter` queues it: in pieces when too long for a client
-    /// that joins them, else squashed. False when the lane had no room (the client would be
-    /// cut off).
+    /// Into the push lane as `ClientWriter` queues it: squashed, and cut into pieces by the
+    /// scheduler when it goes. False when the lane had no room (the client would be cut off).
     private func enqueue(_ message: ServerMessage, into scheduler: inout OutboundScheduler) -> Bool {
         guard scheduler.hasRoom(in: .push), let line = ControlServer.encode(message) else { return false }
-        if client == .current, let parts = LineParts.split(line, id: UUID()) {
-            for part in parts.compactMap(ControlServer.encode) { scheduler.enqueue(part, in: .push) }
-        } else {
-            scheduler.enqueue(squashing: message, line: line, in: .push, encode: ControlServer.encode)
-        }
+        scheduler.enqueue(squashing: message, line: line, in: .push, encode: ControlServer.encode)
         return true
     }
 

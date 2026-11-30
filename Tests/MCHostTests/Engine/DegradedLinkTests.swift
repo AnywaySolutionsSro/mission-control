@@ -25,7 +25,9 @@ import MCProtocol
 
     @Test func aLongAnswerCostsItsLengthNotItsSquare() async {
         let (bytes, result) = await bytesSent(streaming: 20_000, deltasPerSecond: 20, link: .steady)
-        #expect(bytes <= 20_000 * 3, "\(bytes)")
+        // The brief's bound, plus the one whole copy the review ruled for a finished answer.
+        #expect(bytes <= 20_000 * 3 + 20_000 * 3 / 2, "\(bytes)")
+        #expect(result.wholeItemsHandedOut["a-0"]?.count == 2)
         #expect(result.finalText == result.expectedText)
         #expect(result.expectedText.count == 20_000)
         #expect(result.mismatches == 0)
@@ -47,8 +49,10 @@ import MCProtocol
     }
 
     /// A link slower than the stream (16 kbit/s, no compression): the pace widens and appends
-    /// merge in the outbox, so the client gets fewer, larger updates and the host never
-    /// holds more than a few lines for it, nor cuts it off. It catches up once the agent stops.
+    /// merge in the outbox, so the host holds only a few lines for the client and never cuts
+    /// it off; lines are admitted by time and cut to the link (`FlowWindow.isAtFloor`), so an
+    /// approval card still arrives within a second (the review's Minor 3). The client
+    /// catches up once the agent stops.
     @Test func aLinkSlowerThanTheStreamGetsFewerUpdatesNotABacklog() async {
         var link = DegradedLink(rtt: .milliseconds(150), loss: 0.01, kbps: 16)
         link.textCompression = 1
@@ -56,9 +60,10 @@ import MCProtocol
         rig.drain = .seconds(120)
         let r = await rig.stream(seconds: 30, charactersPerSecond: 2_000)
         let fast = await StreamRig(link: Self.goodLink).stream(seconds: 30, charactersPerSecond: 2_000)
-        #expect(r.maxQueuedMessages <= 8, "\(r.maxQueuedMessages)")
+        #expect(r.maxQueuedMessages <= 12, "\(r.maxQueuedMessages)")
         #expect(!r.cutOff)
-        #expect(r.updatesPerSecond >= 4 && r.updatesPerSecond < fast.updatesPerSecond / 2, "\(r.updatesPerSecond)")
+        #expect(r.p95(.approvalCardOnScreen) <= .seconds(1), "\(r.p95(.approvalCardOnScreen))")
+        #expect(r.updatesPerSecond < fast.updatesPerSecond / 2, "\(r.updatesPerSecond)")
         #expect(r.bytesReceived < fast.bytesReceived, "\(r.bytesReceived) \(fast.bytesReceived)")
         #expect(r.finalText == r.expectedText)
         #expect(r.mismatches == 0)

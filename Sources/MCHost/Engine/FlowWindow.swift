@@ -18,7 +18,44 @@ struct FlowWindow: Sendable, Equatable {
     static let sampleInterval: Duration = .milliseconds(200)
     static let samplesKept = 5
 
+    /// At the floor, what non-urgent lines may have on the way: this much of the link's time,
+    /// at least `minimumAdmissionBytes` (two of the client's smallest steps).
+    static let admissionHorizon: Duration = .milliseconds(400)
+    static let floorHorizon: Duration = .milliseconds(500)
+    static let minimumAdmissionBytes = 2 * LinkAck.minimumAckBytes
+    /// The smallest piece a long line is cut into at the floor.
+    static let minimumPieceBytes = 512
+
     private(set) var bytes = FlowWindow.minimumBytes
+    /// The best delivery rate of the last samples taken while lines waited for the window, in
+    /// bytes per second: what the link carries. Nil before the first such sample. A sample
+    /// in which nothing waited says how much there was to send, not what the link carries,
+    /// so a fast link that is idle is never taken for a slow one.
+    var rate: Double? { heldSamples.max() }
+    private var heldSamples: [Double] = []
+    /// What was on the way when the current sample started.
+    private var markedOnTheWay: Int64 = 0
+
+    /// The link carries less than `minimumBytes` in `floorHorizon`: a window of
+    /// `minimumBytes` would hold over half a second of it, so non-urgent lines are admitted
+    /// by time instead (`admissionBytes`) and long lines go in pieces of `pieceBytes`. Below
+    /// about 32 KB/s; the degraded link of spec §8a.1 (about 100 KB/s) never is.
+    var isAtFloor: Bool {
+        rate.map { $0 * (Self.floorHorizon / .seconds(1)) < Double(Self.minimumBytes) } ?? false
+    }
+
+    /// What non-urgent lines may have on the way at the floor: `admissionHorizon` of the link,
+    /// never more than the window.
+    var admissionBytes: Int {
+        min(max(Int((rate ?? 0) * (Self.admissionHorizon / .seconds(1))), Self.minimumAdmissionBytes), bytes)
+    }
+
+    /// How long a line may be before it is cut (`LineParts`): `horizon` of the link at the
+    /// floor, at least `minimumPieceBytes`; `LineParts.splitAbove` otherwise.
+    var pieceBytes: Int {
+        guard isAtFloor, let rate else { return LineParts.splitAbove }
+        return min(max(Int(rate * (Self.horizon / .seconds(1))), Self.minimumPieceBytes), LineParts.splitAbove)
+    }
     private var markedAt: ContinuousClock.Instant
     private var markedTotal: Int64
     /// Delivery rates in bytes per second, oldest first.
@@ -29,12 +66,26 @@ struct FlowWindow: Sendable, Equatable {
         markedTotal = total
     }
 
-    /// Notes that the client has now received `total` bytes in all.
-    mutating func acknowledged(_ total: Int64, at now: ContinuousClock.Instant) {
+    /// Notes that the client has now received `total` bytes in all, with `onTheWay` bytes
+    /// still on the way. The link limited the sample (`rate`) when lines waited for the window
+    /// (`held`), or when more was on the way than twice what the sample delivered both at its
+    /// start and at its end: a queue stood in front of the link all through it, not a burst
+    /// that just left.
+    mutating func acknowledged(
+        _ total: Int64, at now: ContinuousClock.Instant, held: Bool = false, onTheWay: Int64 = 0
+    ) {
         let elapsed = now - markedAt
         guard elapsed >= Self.sampleInterval else { return }
-        samples.append(Double(total - markedTotal) / (elapsed / .seconds(1)))
+        let delivered = total - markedTotal
+        let sample = Double(delivered) / (elapsed / .seconds(1))
+        samples.append(sample)
         samples = Array(samples.suffix(Self.samplesKept))
+        let queued = onTheWay >= 2 * delivered && markedOnTheWay >= 2 * delivered
+        markedOnTheWay = onTheWay
+        if held || queued {
+            heldSamples.append(sample)
+            heldSamples = Array(heldSamples.suffix(Self.samplesKept))
+        }
         markedAt = now
         markedTotal = total
         let target = samples.reduce(0, max) * (Self.horizon / .seconds(1))

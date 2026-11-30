@@ -128,4 +128,63 @@ import MCProtocol
         OutboxSquash.enqueue(.timeline(sessionId: "a", items: [Self.item("m", "ab"), Self.item("n", "n")], reset: false), into: &replaced)
         #expect(replaced == [Slot(message: Self.text("m", "ab"), origin: .changed), Slot(message: Self.text("n", "n"), origin: .changed)])
     }
+
+    /// Review of N2, Important 1, case A: an older version of an item waits in pieces (an
+    /// opaque slot). A newer whole item must not land ahead of it in an older message, or the
+    /// pieces would apply last and leave the row stale.
+    @Test func aWholeItemIsNeverReplacedAcrossAnOpaqueSlot() {
+        var slots = [
+            Slot(message: Self.text("m", "He"), origin: .queued(0)),
+            Slot(message: nil, origin: .queued(1)),
+        ]
+        OutboxSquash.enqueue(Self.text("m", "Hello"), into: &slots)
+        #expect(slots == [
+            Slot(message: Self.text("m", "He"), origin: .queued(0)),
+            Slot(message: nil, origin: .queued(1)),
+            Slot(message: Self.text("m", "Hello"), origin: .incoming),
+        ])
+    }
+
+    /// Case B: a whole rewrite waits in pieces between two appends. Merging the second into
+    /// the first would apply it before the rewrite, which would then drop its text.
+    @Test func anAppendIsNeverMergedAcrossAnOpaqueSlot() {
+        var slots = [
+            Slot(message: Self.append("m", 0, "He"), origin: .queued(0)),
+            Slot(message: nil, origin: .queued(1)),
+        ]
+        OutboxSquash.enqueue(Self.append("m", 2, "llo"), into: &slots)
+        OutboxSquash.enqueue(Self.append("m", 5, "!"), into: &slots)
+        #expect(slots == [
+            Slot(message: Self.append("m", 0, "He"), origin: .queued(0)),
+            Slot(message: nil, origin: .queued(1)),
+            Slot(message: Self.append("m", 2, "llo!"), origin: .changed),
+        ])
+    }
+
+    /// The fast path: a message that is neither a timeline update, an append nor a priority
+    /// message never rebuilds the lane; a squash encodes only what it changed.
+    @Test func aFullLaneIsNotRebuiltForAnUnrelatedMessage() {
+        var scheduler = OutboundScheduler()
+        var encodes = 0
+        let encode: (ServerMessage) -> Data? = { message in
+            encodes += 1
+            return ControlServer.encode(message)
+        }
+        for index in 0..<255 {
+            let message = Self.text("i\(index)", "x")
+            scheduler.enqueue(squashing: message, line: ControlServer.encode(message)!, in: .push, encode: encode)
+        }
+        #expect(encodes == 0)
+        #expect(scheduler.count(in: .push) == 255)
+        scheduler.enqueue(squashing: .projects([]), line: ControlServer.encode(.projects([]))!, in: .push, encode: encode)
+        #expect(encodes == 0)
+        #expect(scheduler.count(in: .push) == 256)
+        #expect(!ServerMessage.projects([]).isSquashable)
+        #expect(Self.decision(1).isSquashable)
+        // One item replaced in place: one encode, the lane's length unchanged.
+        let newer = Self.text("i7", "xy")
+        scheduler.enqueue(squashing: newer, line: ControlServer.encode(newer)!, in: .push, encode: encode)
+        #expect(encodes == 1)
+        #expect(scheduler.count(in: .push) == 256)
+    }
 }

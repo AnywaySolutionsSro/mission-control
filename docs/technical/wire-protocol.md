@@ -265,9 +265,9 @@ All cases of `ServerMessage`.
 
 ### Long lines in pieces
 
-`linePart(id:index:last:text:)` carries one piece of a line longer than `LineParts.splitAbove` (32 KiB), to a client that announced `ClientFeature.lineParts` (`Sources/MCProtocol/LineParts.swift`). The host cuts the line's JSON (without its newline) into pieces of at most `LineParts.textBytes` (15.5 KiB) of UTF-8, never inside a character, so a piece's own line stays within 32 KiB even when JSON escapes every byte. `index` counts from 0 and `last` marks the end. Lines of other lanes may come between two pieces, which is the point: an approval goes between them.
+`linePart(id:index:last:text:)` carries one piece of a line longer than the link's piece size, to a client that announced `ClientFeature.lineParts` (`Sources/MCProtocol/LineParts.swift`). The size is `LineParts.splitAbove` (32 KiB), or less on a slow link (`FlowWindow.pieceBytes`, see [remote-link.md](remote-link.md#flow-control)). The host cuts the line's JSON (without its newline) into pieces of at most `LineParts.textBytes(for:)` of UTF-8 (half the size less 512 bytes, at least 128; 15.5 KiB for 32 KiB), never inside a character, so a piece's own line stays within the size even when JSON escapes every byte. `index` counts from 0 and `last` marks the end. Lines of other lanes may come between two pieces, which is the point: an approval goes between them.
 
-`ClientWriter.lines` cuts every lane but `urgent`. The event stream is never cut: the client reads a snapshot's features from its own line, and events must stay in order.
+`OutboundScheduler` cuts a line of every lane but `urgent` when it is next to go (`cutsLongLines`, set by `ClientWriter.useLineParts`). The event stream is never cut: the client reads a snapshot's features from its own line, and events must stay in order.
 
 The client joins pieces in `HostConnection` before it decodes the line (`LineAssembler`). Pieces of one id must come in order; at most `LineAssembler.maxOpen` (8) lines may be open at once; a joined line may not reach `LineCodec.maxLineBytes`. Anything else throws, the connection ends and the client reconnects from a snapshot, so a line with a piece missing is never acted on.
 

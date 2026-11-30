@@ -62,8 +62,14 @@ struct Watcher {
     /// `maxSentTexts`, the oldest forgotten first (an item without a record goes whole).
     private var sentTexts: [String: SentText] = [:]
     private var sentOrder: [String] = []
+    /// Items sent appends since they last went whole, and when the last append went.
+    private var appended: [String: ContinuousClock.Instant] = [:]
+    /// Items that go whole next, appends or not (`noteFinished`).
+    private var owedWhole: Set<String> = []
 
     static let maxSentTexts = 32
+    /// An appended item that has not grown for this long has finished.
+    static let finishQuiet: Duration = .seconds(1)
 
     /// The client holds the first `scalars` of an item's text, as of `rewrites`.
     struct SentText: Equatable {
@@ -135,6 +141,8 @@ struct Watcher {
         needsReset = false
         sentTexts = [:]
         sentOrder = []
+        appended = [:]
+        owedWhole = []
     }
 
     mutating func markReset() {
@@ -147,10 +155,38 @@ struct Watcher {
     /// What the client holds of `entry`'s text when the rest may go as an append: it
     /// announced appends, was sent this item, and the item only grew since.
     func heldText(of entry: TimelineStore.Entry) -> SentText? {
-        guard client.appends, let held = sentTexts[entry.item.id], held.rewrites == entry.rewrites,
-              held.scalars <= entry.scalars
+        guard client.appends, !owedWhole.contains(entry.item.id), let held = sentTexts[entry.item.id],
+              held.rewrites == entry.rewrites, held.scalars <= entry.scalars
         else { return nil }
         return held
+    }
+
+    /// The client now holds `entry` whole.
+    mutating func noteWhole(_ entry: TimelineStore.Entry) {
+        appended[entry.item.id] = nil
+        owedWhole.remove(entry.item.id)
+        noteText(of: entry, scalars: entry.scalars)
+    }
+
+    /// The client was sent an append to `entry` at `now`.
+    mutating func noteAppended(_ entry: TimelineStore.Entry, scalars: Int, at now: ContinuousClock.Instant) {
+        appended[entry.item.id] = now
+        noteText(of: entry, scalars: scalars)
+    }
+
+    /// An item that was sent appends gets one whole copy once it has finished: another item
+    /// came after it (`newest` is not it), or it has not grown for `finishQuiet`. A client
+    /// whose text went astray without its offsets showing it then still ends with the
+    /// host's text (the review's ruling on N2).
+    mutating func noteFinished(newest: String?, at now: ContinuousClock.Instant, limit: Int) {
+        for (id, last) in appended where id != newest || now - last >= Self.finishQuiet {
+            appended[id] = nil
+            owedWhole.insert(id)
+            // Last in line: the client holds the item already, and a newer item's first
+            // token is not held up by the copy.
+            removePending { $0 == id }
+            enqueue(id, limit: limit)
+        }
     }
 
     /// The client now holds the first `scalars` of `entry`'s text.
