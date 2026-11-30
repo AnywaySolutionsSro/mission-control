@@ -221,6 +221,19 @@ struct SidebarSessionsViewTests {
         #expect(renderPNG(NSHostingController(rootView: board), size: CGSize(width: 1180, height: 760)) != nil)
     }
 
+    /// FEEL1: the list hidden, at rest (the collapsed end of its slide): the session has the
+    /// whole area, and nothing of the list or the header shows.
+    @Test func sessionsListHiddenAtRest() {
+        let model = S.model()
+        model.openLiveView(sessionId: "s-a111")
+        model.toggleSessionList()
+        assertAppearances(
+            of: SessionsBoard(model: model, host: nil).background(Palette.canvas),
+            size: CGSize(width: 1180, height: 760),
+            named: "sessions-list-hidden"
+        )
+    }
+
     /// A current project without sessions lists nothing beneath it.
     @Test func anEmptyCurrentProjectListsNothing() {
         let model = S.model()

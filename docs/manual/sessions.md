@@ -57,7 +57,7 @@ Switch sessions without the mouse:
 - ⌘Return: the session's oldest approval, or the next session that needs you;
 - the chevron beside the name lists the project's other sessions.
 
-The button at the left of the header hides or shows the sessions list.
+The button at the left of the header hides or shows the sessions list. The session slides into the room the list leaves (or gives back) and keeps your place: the message you were reading stays at the top, and a conversation that was following new messages keeps following.
 
 ## Interrupt
 

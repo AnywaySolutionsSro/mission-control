@@ -959,6 +959,32 @@ its target moves, so a second change redirects the first instead of restarting i
   `SessionsBoard` animates only a change of the shown session's id, so showing or hiding the
   session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
   (⌃⇥ held down) instant, so at most one fade is in flight.
+- **Side panels** (FEEL1). Showing or hiding the sessions list and changing the sidebar's
+  slot (Keep sidebar open) never resize the session view frame by frame. A width that
+  animated re-measured the conversation's `LazyVStack` on every frame, and its scroll place
+  jumped between frames. Now the view takes its new frame in one layout pass and only a
+  drawn offset animates: `SlideIntoPlace` (`Sources/MCUI/Views/SlideIntoPlace.swift`,
+  `.slidesIntoPlace(isOpen:delta:animation:)`). Its `progress` (1 open, 0 closed) is the only
+  animatable value, applied with the body-scoped `animation(_:body:)`, so nothing inside
+  the view animates with it. `Motion.sidebar` drives it (nil under Reduce Motion: the view
+  simply moves).
+  - `SessionsBoard` keeps one tree whether the list shows or not, so the `SessionView`
+    (`.id(session.id)`) is never built again: its `ConversationList` keeps its
+    `ScrollPosition` row and its `TailFollower` state. (Before, the hidden list was another
+    branch, and a fresh `ConversationList.appeared()` jumped a reading user to the bottom.)
+    The list stays built at its full width, takes no room while hidden, fades, and takes
+    no clicks; the header leaves and arrives with a fade in place. The session travels
+    `SessionsBoard.sessionTravel(headerHeight:)`, with the header's height measured while it
+    shows.
+  - `RootView` slides the content by `RootView.slotTravel` when
+    `SidebarLayout.reservesFullWidth` changes; the sidebar animates its own pin state.
+    Unpinning while the pointer is on the sidebar sets `SidebarLayout.holdsSlot`: the
+    sidebar keeps its width in the layout until it collapses, so the content never slides
+    under the open sidebar (where its titles were cut mid-letter) and moves once, with the
+    collapse.
+  - `PanelMotionTests` hosts the board and the root view in a window, drives the list and
+    the pin, and checks the same scroll view and composer, the same scroll offset, the same
+    follow state, and that the conversation only ever has its two end sizes.
 - **Banners** are always laid out (an empty `SessionBanners` has no height), so each row
   arrives and leaves with its own transition, once.
 - The front approval card is keyed by its decision id, so the next card arrives as the

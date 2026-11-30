@@ -4,7 +4,9 @@ import SwiftUI
 /// The main window: flat sidebar, the selected area, and overlays.
 ///
 /// The sidebar floats over a slot of its reserved width, so expanding it on hover overlays
-/// the content instead of re-laying it out; only pinning it widens the slot.
+/// the content instead of re-laying it out; only pinning it widens the slot. When the slot
+/// changes, the content takes its new width at once and slides there (`SlideIntoPlace`):
+/// an open conversation is laid out once, not on every frame of the sidebar's motion.
 public struct RootView: View {
     @Bindable var model: AppModel
     let terminalHost: HostAddress?
@@ -22,6 +24,9 @@ public struct RootView: View {
         self.sidebar = sidebar
         self.settings = settings
     }
+
+    /// How far the content moves when the sidebar's slot widens.
+    static let slotTravel = CGSize(width: Metrics.sidebarWidth - Metrics.sidebarRailWidth, height: 0)
 
     var hostLabel: String {
         terminalHost?.value ?? "This Mac"
@@ -50,12 +55,14 @@ public struct RootView: View {
                         QueuedActionsView(model: model)
                     }
                 }
+                .slidesIntoPlace(
+                    isOpen: sidebar.reservesFullWidth, delta: Self.slotTravel,
+                    animation: Motion.sidebar(reduceMotion: reduceMotion))
         }
         .overlay(alignment: .leading) {
             Sidebar(model: model, hostLabel: hostLabel, layout: sidebar, settings: settings)
                 .padding(Metrics.windowInset)
         }
-        .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         // The supervisor panel, in every area (⌘J): over the content, never re-laying it out.
         // Home docks it (or, narrow, draws this same overlay itself), and the Supervisor page

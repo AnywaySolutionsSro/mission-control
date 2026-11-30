@@ -108,6 +108,7 @@ In the installed app, on the Studio and then on the MacBook where an item says s
 | 3.11 | (Z2) VoiceOver through SessionView | The reading order of its regions | Record the order; it follows the screen from top to bottom |
 | 3.12 | (Z2) The shortcut overlay by keys; ⌥⌘1…9 and ⌘] / ⌘[ from the composer and from the terminal | Scrolling and switching | The overlay scrolls by keys; each shortcut works from both places |
 | 3.13 | Open a session in a terminal and return (the e2e covers the host side) | The window and the session | The TUI resumes the conversation; Return closes it and the session takes input again |
+| 3.14 | (FEEL1) In a long session, scroll up to read. Hide and show the sessions list with the header's list button, quickly and repeatedly; then turn **Keep sidebar open** off and on, with the pointer on the sidebar and with ⌃⌘S; then drag the window's edge | The conversation and the titles | The session slides at 60 fps without flicker; the row you read stays put (and a followed conversation stays at the bottom); no title is ever drawn cut under the sidebar. With Reduce Motion on, everything moves at once. Live window resizing reflows the conversation as it should, without losing the row |
 
 ## 4. Supervisor live streaming
 
