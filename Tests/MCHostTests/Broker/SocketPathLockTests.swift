@@ -24,7 +24,8 @@ import Testing
             #expect(throws: BrokerSocketError.alreadyRunning) { try SocketPathLock.claim(socket: socket, attempts: 2) }
             withExtendedLifetime(held) {}
         }
-        #expect(throws: Never.self) { try SocketPathLock.claim(socket: socket, attempts: 1) }
+        // (A few tries: a child being spawned elsewhere may hold a copy of the lock for a moment.)
+        #expect(throws: Never.self) { try SocketPathLock.claim(socket: socket, attempts: 20) }
         #expect(SocketPathLock.path(forSocket: socket) == f.root + "/." + OwnedCaches.socketName(of: F.id(1)) + ".lock")
     }
 
@@ -34,6 +35,7 @@ import Testing
         // Free, and no socket: removed.
         let unused = socketPath(f, 1)
         _ = try SocketPathLock.claim(socket: unused)
+        #expect(eventuallyFree(socket: unused))
         #expect(SocketPathLock.removeUnused(socket: unused))
         #expect(!exists(SocketPathLock.path(forSocket: unused)))
         #expect(!SocketPathLock.removeUnused(socket: unused))
@@ -68,7 +70,12 @@ import Testing
         _ = try SocketPathLock.claim(socket: socket)
         var removals = 0
         let held = try SocketPathLock.claim(socket: socket) {
-            if removals == 0 { removals += SocketPathLock.removeUnused(socket: socket) ? 1 : 0 }
+            // (A few tries: a child being spawned elsewhere may hold a copy of the first lock.)
+            var tries = 0
+            while removals == 0, tries < 20 {
+                tries += 1
+                if SocketPathLock.removeUnused(socket: socket) { removals += 1 } else { usleep(10_000) }
+            }
         }
         #expect(removals == 1)
         #expect(exists(SocketPathLock.path(forSocket: socket)))
@@ -88,6 +95,7 @@ import Testing
         _ = try f.socket(OwnedCaches.socketName(of: F.id(3)), listening: true).map(close)
         let other = f.root + "/.not-a-lock"
         #expect(FileManager.default.createFile(atPath: other, contents: Data()))
+        #expect(eventuallyFree(socket: unused) && eventuallyFree(socket: bound))
         _ = f.listed()
         #expect(!exists(SocketPathLock.path(forSocket: unused)))
         #expect(exists(SocketPathLock.path(forSocket: held)) && exists(SocketPathLock.path(forSocket: bound)) && exists(other))

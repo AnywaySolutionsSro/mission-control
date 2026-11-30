@@ -53,14 +53,14 @@ private func makeController(_ runner: FakeProcessRunner, server: String = "missi
     try await makeController(runner).start(
         name: "proj-abc123",
         cwd: URL(fileURLWithPath: "/work/my proj"),
-        env: ["MC_SESSION_ID": "abc123", "MC_HOOK_SOCKET": "/s/hook.sock"],
+        env: ["TERM_PROGRAM": "Octopod", "LANG": "C"],
         command: ["claude", "--settings", "/s/set tings.json"]
     )
     #expect(runner.calls == [FakeProcessRunner.Call(
         executable: tmuxURL,
         args: [
             "-L", "mission-control", "new-session", "-d", "-s", "proj-abc123", "-c", "/work/my proj",
-            "-e", "MC_HOOK_SOCKET=/s/hook.sock", "-e", "MC_SESSION_ID=abc123",
+            "-e", "LANG=C", "-e", "TERM_PROGRAM=Octopod",
             "--", "claude", "--settings", "/s/set tings.json",
         ],
         stdin: nil

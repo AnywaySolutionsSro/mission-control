@@ -250,7 +250,8 @@ import Testing
         let (h, _) = try Self.harness()
         defer { h.cleanup() }
         for agent in [AgentKind.claude, .codex] {
-            #expect(await h.engine.handle(.submitLoginCode(agent: agent, code: "Abc123_-#state")) == [.error("this agent takes no code")])
+            // The old engine's message: still read, refused as not available (no code is typed).
+            #expect(await h.engine.handle(.submitLoginCode(agent: agent, code: "Abc123_-#state")) == [.error("not available")])
         }
         #expect(await h.engine.handle(.beginLogin(agent: .unknown)) == [.error("unknown agent")])
         #expect(await h.engine.handle(.openSignInTerminal(agent: .codex)) == [.error(HostEngine.noTerminalSignIn)])

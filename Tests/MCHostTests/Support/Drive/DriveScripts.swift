@@ -66,8 +66,8 @@ extension SessionInfo {
     func inProject(_ path: String) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: path, status: status, lastActivity: lastActivity, task: task, agent: agent,
-            permissionMode: permissionMode, needsTerminal: needsTerminal, model: model,
-            contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            permissionMode: permissionMode, model: model,
+            contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction)
     }
 }

@@ -23,7 +23,7 @@ extension HostRuntime {
     /// The one place in `Tests/` that builds a `HostRuntime` (`LiveDefaultsTests`).
     @MainActor static func fake(
         paths: HostPaths,
-        hookBinary: URL?,
+        helpers: URL?,
         tmuxServer: String = HostRuntime.fakeTmuxServer,
         home: String? = nil,
         runner: any ProcessRunning = NoTmuxRunner(),
@@ -43,7 +43,7 @@ extension HostRuntime {
         log: (@Sendable (String) -> Void)? = nil
     ) -> HostRuntime {
         HostRuntime(
-            paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer,
+            paths: paths, helpers: helpers, tmuxServer: tmuxServer,
             home: home ?? paths.root.deletingLastPathComponent().appendingPathComponent("fake-home").path,
             runner: runner, updateRunner: updateRunner, git: git, hookProcesses: NoHookProcesses(), portRunner: runner, http: http, replies: replies, secrets: secrets,
             loginItem: loginItem, loginPath: loginPath, keys: keys, powerAssertions: powerAssertions, bootTime: bootTime,

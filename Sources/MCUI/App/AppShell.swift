@@ -18,6 +18,8 @@ public struct AppEnvironment {
     public var loginService: (any LoginItemService)?
     public var isAppActive: @MainActor () -> Bool
     public var activateApp: @MainActor () -> Void
+    /// Builds the host from its folder, the helper folder (`HostRuntime.helperFolder`) and
+    /// the login item.
     public var makeRuntime: @MainActor (HostPaths, URL?, LoginItem?) -> HostRuntime
     /// Where app lifecycle notifications (`willTerminate`) are observed.
     public var appEvents: NotificationCenter
@@ -542,6 +544,6 @@ public final class AppShell {
     }
 
     private func makeRuntime(_ paths: HostPaths) -> HostRuntime {
-        environment.makeRuntime(paths, HostRuntime.locateHook(executable: environment.executable), loginItem)
+        environment.makeRuntime(paths, HostRuntime.helperFolder(executable: environment.executable), loginItem)
     }
 }
