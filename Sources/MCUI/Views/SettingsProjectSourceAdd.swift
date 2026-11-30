@@ -193,13 +193,19 @@ struct ProjectSourceKindPicker: View {
         (nil, "Detect"), (.folder, "Folder of projects"), (.project, "Project"),
     ]
 
+    /// The levels show unless Project is picked: under Detect too, whatever it detects, so
+    /// a folder taken for one project can still be made a folder of projects (PRJ1).
+    static func showsDepths(_ draftKind: ProjectSourceKind?) -> Bool {
+        draftKind != .project
+    }
+
     var body: some View {
         HStack(spacing: Metrics.sm) {
             ForEach(Self.kinds, id: \.1) { kind, title in
                 ProjectSourceChip(title: title, isOn: sources.draftKind == kind, sources: sources, choice: .kind(kind))
             }
             Spacer(minLength: Metrics.md)
-            if sources.draftKind != .project && sources.currentPreview?.kind != .project {
+            if Self.showsDepths(sources.draftKind) {
                 ForEach(Array(ProjectSourceLimits.depths), id: \.self) { depth in
                     ProjectSourceChip(
                         title: depth == 1 ? "1 level" : "\(depth) levels", isOn: sources.draftDepth == depth,

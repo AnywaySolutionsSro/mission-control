@@ -69,7 +69,8 @@ Each source's row shows what it suggests, for example "Folder · 2 levels · 12 
 1. Press **Add Source or Project…**.
 2. Type the folder in **Path on the Studio** (for example `~/code`), or press **Choose…**. While you type, the field suggests folders that exist there.
 3. Pick the kind: **Detect**, **Folder of projects** or **Project**. For a folder of projects, pick **1 level** or **2 levels**. With 2 levels, a folder that isn't a repository is looked inside for repositories.
-   - **Detect** treats a folder as a project when it is a git repository, or when it holds no git repository within the levels you picked. For example `~/cad/followme`, holding `drawings` and `exports`, is a project. A folder with a repository within those levels is a folder of projects, and so is your home folder. Repositories inside hidden, build or tool folders (such as `node_modules`) don't count. A folder of plain projects with no repositories, such as `~/cad`, is detected as one project: pick **Folder of projects** for it.
+   - **Detect** treats a folder as a project when it is a git repository, or when it holds no git repository within 2 levels, whichever levels you picked. For example `~/cad/followme`, holding `drawings` and `exports`, is a project. A folder with a repository within 2 levels, such as `~/code/<org>` holding `<team>/<repo>`, is a folder of projects, and so is your home folder. So is a folder whose `.git` isn't git's own. Repositories inside hidden, build or tool folders (such as `node_modules`) don't count.
+   - The level chips stay visible under **Detect**. If Detect gets it wrong, pick **Folder of projects** or **Project** instead. For example, a folder of plain projects with no repositories, such as `~/cad`, is detected as one project: pick **Folder of projects** for it.
 4. Read the preview line, for example "This would suggest 5 projects: api, web, …", or "No projects there yet: nothing to suggest."
 5. Press **Add Source**.
 
@@ -95,7 +96,7 @@ The first time the Studio starts with this version, it keeps as projects the fol
 
 ## Projects without git
 
-A project doesn't need to be a git repository. Add it from its suggestion, or by its path with **Project** as its kind: **Detect** treats a folder without git as a project when it holds no git repository within the levels you picked. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
+A project doesn't need to be a git repository. Add it from its suggestion, or by its path with **Project** as its kind: **Detect** treats a folder without git as a project when it holds no git repository within 2 levels. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
 
 ## Where projects appear
 

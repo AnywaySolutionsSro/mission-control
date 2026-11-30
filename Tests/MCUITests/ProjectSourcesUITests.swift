@@ -213,6 +213,9 @@ struct ProjectSourcesUITests {
         ProjectSourceChip(title: "", isOn: false, sources: sources, choice: .kind(.project)).select()
         ProjectSourceChip(title: "", isOn: false, sources: sources, choice: .depth(2)).select()
         #expect(sources.draftKind == .project && sources.draftDepth == 2)
+        // PRJ1: the levels stay under Detect, whatever it detects, so the answer can change.
+        #expect(ProjectSourceKindPicker.showsDepths(nil) && ProjectSourceKindPicker.showsDepths(.folder))
+        #expect(!ProjectSourceKindPicker.showsDepths(.project))
         _ = sources.apply(.directoryListing(DirectoryListing(path: "~", names: ["code"])))
         ProjectSourceSuggestion(sources: sources, name: "code").choose()
         #expect(sources.draftPath == "~/code/")

@@ -102,7 +102,7 @@ struct ProjectSourceGuard: Sendable {
         if let same = existing.first(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) {
             return .failure(same.kind == .project ? .alreadyProject : .duplicate)
         }
-        let kind = kind ?? detectedKind(checked, depth: depth)
+        let kind = kind ?? detectedKind(checked)
         if let refusal = kind == .project ? projectRefusal(checked, existing: existing) : folderRefusal(existing) {
             return .failure(refusal)
         }
@@ -111,13 +111,21 @@ struct ProjectSourceGuard: Sendable {
     }
 
     /// Detect (PRJ1): a repository is one project, and so is a folder without git that holds
-    /// no repository within `depth`, probed as a folder source's plain folder is. Anything
-    /// else (the home folder, or a folder that can't be looked through) is a folder of projects.
-    private func detectedKind(_ checked: Checked, depth: Int) -> ProjectSourceKind {
+    /// no repository within 2 levels (`ProjectSourceLimits.depths.upperBound`, whatever depth
+    /// is chosen, so `~/code/<org>` is a folder of projects), probed as a folder source's plain
+    /// folder is. A linked worktree is taken for a project, so the add says why it can't be.
+    /// Anything else is a folder of projects: the home folder, a folder whose `.git` is no
+    /// marker (fails closed, as in the scanner), or one that can't be looked through.
+    private func detectedKind(_ checked: Checked) -> ProjectSourceKind {
         guard !checked.isHome else { return .folder }
-        if FileManager.default.fileExists(atPath: checked.expanded + "/.git") { return .project }
+        switch ProjectMarker.of(checked.expanded) {
+        case .repository, .linkedWorktree: return .project
+        case .unmarked where ProjectMarker.hasDotGit(checked.expanded): return .folder
+        case .unmarked: break
+        }
         let probe = ProjectScanner(sources: [], excluded: refusedTrees)
-        return probe.holdsRepository(URL(fileURLWithPath: checked.expanded), levels: depth) == false ? .project : .folder
+        let levels = ProjectSourceLimits.depths.upperBound
+        return probe.holdsRepository(URL(fileURLWithPath: checked.expanded), levels: levels) == false ? .project : .folder
     }
 
     private func folderRefusal(_ existing: [ProjectSource]) -> Refusal? {
