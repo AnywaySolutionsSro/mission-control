@@ -104,6 +104,9 @@ extension HostEngine {
         guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         agentStarting = true
         let driver = try await ensureRunning(session)
+        // Again once the agent runs, before it is told anything: a grant revoked meanwhile gets
+        // no prompt sent; the start is abandoned and its agent stopped.
+        guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         if let prompt {
             _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))
             // The agent took a message: its conversation exists from here on.
@@ -263,5 +266,6 @@ extension HostEngine {
     }
 }
 
-/// A grant's start whose grant ended before its agent was launched: rolled back, never started.
+/// A grant's start whose grant ended before its agent was launched or told its prompt: rolled
+/// back; an agent already launched is stopped having received nothing.
 struct GrantStartEnded: Error {}

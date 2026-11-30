@@ -118,12 +118,12 @@ enum GrantExecutor {
         service.grantClaims[record.proposal.id] = nil
         if let refusal = replies.lazy.compactMap(\.refusalText).first {
             service.log("supervisor: the engine refused a request under a grant: \(refusal)")
-            service.grantActs[record.proposal.id] = nil
+            service.settleAct(record.proposal.id, grant: grantId)
             service.releaseGranted(record)
             return .card(refusal)
         }
         service.finishGranted(record, grantId: grantId)
-        service.grantActs[record.proposal.id] = nil
+        service.settleAct(record.proposal.id, grant: grantId)
         return .done(grantId: grantId)
     }
 }

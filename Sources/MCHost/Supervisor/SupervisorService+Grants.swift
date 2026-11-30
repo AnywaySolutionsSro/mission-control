@@ -82,8 +82,9 @@ extension SupervisorService {
         broadcastGrants()
         guard interruptSessions else { return [] }
         // The user's own request: an interrupt, as their click sends it (`GrantRequests.interrupt`).
-        // A start of these grants still on its way is interrupted once its session is recorded.
-        interruptOnStart.formUnion(ending.map(\.id))
+        // A start of these grants still on its way is interrupted once its session is recorded
+        // (only grants with one in flight are kept, and each leaves when it settles: `settleAct`).
+        interruptOnStart.formUnion(ending.map(\.id).filter { grant in grantActs.values.contains(grant) })
         for session in ownSessions(of: ending).sorted() where await app.sessionState(session)?.session.status == .working {
             _ = await grantRequests.interrupt(session)
         }

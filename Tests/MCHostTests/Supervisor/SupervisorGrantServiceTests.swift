@@ -415,6 +415,14 @@ import Testing
 
     /// An engine and a supervisor with grants on, the supervisor's grants sent through that engine.
     static func grantEngine(_ harness: EngineHarness) throws -> (HostEngine, SupervisorService) {
+        let (engine, supervisor, _) = try grantEngine(harness, drivers: DriveScripts.drivers)
+        return (engine, supervisor)
+    }
+
+    /// The same, with these agent drivers, and the runtime's recorder of what each agent was sent.
+    static func grantEngine(
+        _ harness: EngineHarness, drivers: [AgentKind: ScriptedRuntime.Driver]
+    ) throws -> (HostEngine, SupervisorService, Recorder) {
         let project = ProjectInfo(name: "demo", path: harness.projectPath)
         let link = SupervisorLogs.Box<HostEngine?>(nil)
         let supervisor = SupervisorService(
@@ -422,16 +430,17 @@ import Testing
             projects: { [project] }, timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
             clock: { harness.clock.now }, calendar: TestCalendar.utc, log: { _ in },
             grants: .engine { link.withLock { $0 } })
+        let (runtime, recorder) = ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers)
         let engine = HostEngine(
             store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
             notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
             clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(),
             git: .none(hostRoot: harness.paths.root), review: ChangeReview.none,
-            runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: DriveScripts.drivers).0,
+            runtime: runtime,
             agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)
         link.withLock { $0 = engine }
-        return (engine, supervisor)
+        return (engine, supervisor, recorder)
     }
 }
 

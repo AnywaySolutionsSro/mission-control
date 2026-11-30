@@ -122,6 +122,14 @@ extension SupervisorService {
         broadcastGrants()
     }
 
+    /// The act on proposal `id` by `grant` has settled: it is no longer in flight. Once the
+    /// grant has none left, it leaves `interruptOnStart`, which so only ever holds grants with
+    /// a start still on its way.
+    func settleAct(_ id: UUID, grant: UUID) {
+        grantActs[id] = nil
+        if !grantActs.values.contains(grant) { interruptOnStart.remove(grant) }
+    }
+
     /// Who carried out a proposal that is now done: the grant acting on it, else the user.
     func doneBy(_ id: UUID) -> SupervisorProposal.Actor {
         grantActs[id].map { .grant($0) } ?? .user
