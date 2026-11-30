@@ -60,64 +60,29 @@ public struct DashboardModel: Equatable, Sendable {
     public let healthFacts: String
     public let healthIsStale: Bool
     public let sessions: [SessionLoadRow]
-    /// The sidebar's small meter: Claude weekly, else Codex's first window, else nothing.
-    public let compact: MeterModel?
+    /// The sidebar's meters: each shown agent's headline row of `usage` (`UsageMeters`).
+    public let sidebar: [MeterModel]
 
-    public static func make(_ data: DashboardData, sessions: [SessionInfo], now: Date) -> DashboardModel {
-        let claudeWeekly = window(data.claude.weekly, id: "claude-weekly", title: "Claude weekly", now: now)
-        let codex = codexMeters(data.health?.codex, now: now)
-        var usage = [claudeWeekly]
-        if let fiveHour = data.claude.fiveHour {
-            usage.append(window(fiveHour, id: "claude-5h", title: "Claude 5-hour", now: now))
-        }
-        usage.append(window(data.claude.fable, id: "fable-weekly", title: "Fable weekly", now: now))
-        usage += codex
-        usage.append(budget(data.budget, now: now))
+    /// `installed`: the agents the inventory found, nil before it is known (`UsageMeters.make`).
+    public static func make(_ data: DashboardData, sessions: [SessionInfo], installed: Set<AgentKind>? = nil, now: Date) -> DashboardModel {
+        let agents = UsageMeters.make(data, installed: installed, now: now)
         let stale = data.health.map { now.timeIntervalSince($0.sampledAt) > Thresholds.healthStaleAfter } ?? false
-        let compact = [claudeWeekly, codex[0]].first { $0.level != .unavailable }
         return DashboardModel(
-            usage: usage,
+            usage: agents.rows + [budget(data.budget, now: now)],
             health: healthMeters(data.health, stale: stale),
             healthFacts: facts(data.health, now: now),
             healthIsStale: stale,
             sessions: rows(sessions, data: data),
-            compact: compact
+            sidebar: agents.sidebar
         )
     }
 
     // MARK: Usage
 
-    static func window(_ window: UsageWindow?, id: String, title: String, now: Date) -> MeterModel {
-        guard let window else { return .unavailable(id: id, title: title) }
-        let stale = window.isStale(now: now)
-        let resets = DashboardFormat.resets(at: window.resetsAt, now: now)
-        let seen = "seen " + DashboardFormat.duration(now.timeIntervalSince(window.observedAt)) + " ago"
-        let caption = stale ? ["stale", seen].joined(separator: " · ") : resets ?? seen
-        return MeterModel(
-            id: id, title: title, value: DashboardFormat.percent(window.usedPercent), fraction: window.usedPercent / 100,
-            level: .of(window.usedPercent, warning: Thresholds.usage.warning, critical: Thresholds.usage.critical),
-            caption: caption, isStale: stale)
-    }
-
-    static func codexMeters(_ limits: CodexLimits?, now: Date) -> [MeterModel] {
-        guard let limits, limits.primary != nil || limits.secondary != nil else {
-            return [.unavailable(id: "codex-primary", title: "Codex", caption: "not available")]
-        }
-        return [("codex-primary", limits.primary), ("codex-secondary", limits.secondary)].compactMap { id, value in
-            value.map { window($0, id: id, title: "Codex " + windowName($0.windowMinutes, fallback: id), now: now) }
-        }
-    }
-
-    static func windowName(_ minutes: Int?, fallback id: String) -> String {
-        switch minutes {
-        case 10_080: "weekly"
-        case 300: "5-hour"
-        default: id == "codex-primary" ? "primary" : "secondary"
-        }
-    }
-
+    /// The Supervisor's own spending on its API key this month, against its cap: not a
+    /// subscription's limit.
     static func budget(_ budget: SupervisorBudget?, now: Date) -> MeterModel {
-        let title = "Supervisor"
+        let title = "Supervisor API budget"
         guard let budget else { return .unavailable(id: "supervisor", title: title) }
         guard budget.state != .notConfigured, budget.monthlyCapUSD.isFinite, budget.monthlyCapUSD > 0,
               budget.spentUSD.isFinite, budget.spentUSD >= 0

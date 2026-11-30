@@ -97,12 +97,12 @@ struct HostErrorWireTests {
     }
 
     @Test func aClientAnnouncesItsFeaturesInItsHello() throws {
-        #expect(ClientFeature.announced == ["adaptiveAck", "lineParts", "notesCards", "structuredErrors", "threadDeltas", "timelineAppend"])
+        #expect(ClientFeature.announced == ["adaptiveAck", "agentUsage", "lineParts", "notesCards", "structuredErrors", "threadDeltas", "timelineAppend"])
         let hello = ClientMessage.hello(cursor: 2, features: ClientFeature.announced)
         try roundTrip(hello)
         guard case .hello(_, _, let features) = try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(hello).dropLast())
         else { Issue.record("not a hello"); return }
-        #expect(ClientFeature.named(in: features) == [.structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas])
+        #expect(ClientFeature.named(in: features) == [.structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas, .agentUsage])
     }
 
     /// Review round 1: a host that predates `features` still reads a new client's hello.
@@ -112,7 +112,7 @@ struct HostErrorWireTests {
 
     @Test func anOlderHostReadsAHelloWithFeatures() throws {
         let line = try LineCodec.encode(ClientMessage.hello(cursor: 5, features: ClientFeature.announced))
-        #expect(String(decoding: line, as: UTF8.self).contains(#""features":["adaptiveAck","lineParts","notesCards","structuredErrors","threadDeltas","timelineAppend"]"#))
+        #expect(String(decoding: line, as: UTF8.self).contains(#""features":["adaptiveAck","agentUsage","lineParts","notesCards","structuredErrors","threadDeltas","timelineAppend"]"#))
         #expect(try LineCodec.decode(OlderClientMessage.self, from: line.dropLast()) == .hello(cursor: 5, protocolVersion: 3))
     }
 

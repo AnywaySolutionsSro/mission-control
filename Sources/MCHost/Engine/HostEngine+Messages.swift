@@ -115,6 +115,8 @@ extension HostEngine {
         case .listChanges, .readFile:
             return await handleReview(message)
 
+        case .refreshUsage(let agent):
+            return await refreshUsage(agent)
         case .watchHealth, .unwatchHealth:
             // Served per connection by `ControlServer` when the host has a `HealthMonitor`.
             return [.error(HealthWatch.unavailable)]

@@ -58,11 +58,14 @@ public struct AgentLimits: Sendable, Equatable {
     public let windows: [UsageWindow]
     /// A window is used up: the agent refuses turns until it resets.
     public let rejected: Bool
+    /// Claude only: a window is used up and the account goes on on extra usage.
+    public let usingOverage: Bool
     public let observedAt: Date
 
-    public init(windows: [UsageWindow], rejected: Bool, observedAt: Date) {
+    public init(windows: [UsageWindow], rejected: Bool, usingOverage: Bool = false, observedAt: Date) {
         self.windows = windows
         self.rejected = rejected
+        self.usingOverage = usingOverage
         self.observedAt = observedAt
     }
 }

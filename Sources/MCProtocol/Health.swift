@@ -85,21 +85,35 @@ public struct UsageWindow: Codable, Sendable, Hashable {
     public let windowMinutes: Int?
     /// When this reading was taken; older than `UsageWindow.staleAfter` it is shown as stale.
     public let observedAt: Date
+    /// The model the window counts alone ("Fable" for Claude's Fable-only weekly limit); nil
+    /// for a window every model counts toward. Cleaned and at most `maxModelLength` long.
+    public let model: String?
+    /// The host saw this window's share drop sharply before its scheduled reset
+    /// (`HostEngine.earlyReset`), at this time: a reset the provider gave early. Nil otherwise.
+    public let resetEarlyAt: Date?
 
     /// A reading this old may no longer be true.
     public static let staleAfter: TimeInterval = 15 * 60
+    public static let maxModelLength = 24
+    /// How long a window is shown as reset early after the host saw it (`resetEarlyAt`).
+    public static let earlyResetShownFor: TimeInterval = 12 * 3_600
 
     /// Nil when `usedPercent` is not a finite non-negative number.
-    public init?(usedPercent: Double, resetsAt: Date?, windowMinutes: Int?, observedAt: Date) {
+    public init?(
+        usedPercent: Double, resetsAt: Date?, windowMinutes: Int?, observedAt: Date, model: String? = nil,
+        resetEarlyAt: Date? = nil
+    ) {
         guard let percent = HealthBounds.percent(usedPercent) else { return nil }
         self.usedPercent = percent
         self.resetsAt = resetsAt
         self.windowMinutes = windowMinutes.flatMap { (1...HealthBounds.maxCount).contains($0) ? $0 : nil }
         self.observedAt = observedAt
+        self.model = HealthBounds.text(model, maxLength: Self.maxModelLength)
+        self.resetEarlyAt = resetEarlyAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case usedPercent, resetsAt, windowMinutes, observedAt
+        case usedPercent, resetsAt, windowMinutes, observedAt, model, resetEarlyAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -108,7 +122,9 @@ public struct UsageWindow: Codable, Sendable, Hashable {
             usedPercent: try container.decode(Double.self, forKey: .usedPercent),
             resetsAt: try container.decodeIfPresent(Date.self, forKey: .resetsAt),
             windowMinutes: try container.decodeIfPresent(Int.self, forKey: .windowMinutes),
-            observedAt: try container.decode(Date.self, forKey: .observedAt)
+            observedAt: try container.decode(Date.self, forKey: .observedAt),
+            model: try? container.decodeIfPresent(String.self, forKey: .model),
+            resetEarlyAt: try? container.decodeIfPresent(Date.self, forKey: .resetEarlyAt)
         ) else {
             throw DecodingError.dataCorruptedError(forKey: .usedPercent, in: container, debugDescription: "invalid percent")
         }

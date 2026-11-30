@@ -75,7 +75,8 @@ struct DashboardWatchTests {
     @Test func aStaleSidebarMeterStillDraws() {
         let model = Models.typical()
         model.applyClaudeUsage(ClaudeUsage(weekly: DashboardFixtures.window(50, age: 3_600)))
-        #expect(model.dashboard.compact?.isStale == true)
+        #expect(model.dashboard.sidebar.first?.isStale == true)
+        #expect(model.dashboard.sidebar.first?.caption == "resets in 3d 4h · as of 1h 0m ago")
         let controller = NSHostingController(rootView: SidebarUsageMeter(model: model, isExpanded: true))
         #expect(renderPNG(controller, size: CGSize(width: Metrics.sidebarWidth, height: 60)) != nil)
     }
@@ -112,13 +113,15 @@ struct DashboardModelTests {
 
     @Test func normalReadsCalm() throws {
         let dashboard = DashboardFixtures.model(.normal).dashboard
-        #expect(dashboard.usage.map(\.id) == ["claude-weekly", "fable-weekly", "codex-primary", "supervisor"])
+        #expect(dashboard.usage.map(\.id) == ["claude-weekly", "claude-weekly-fable", "codex-weekly", "supervisor"])
         let weekly = try #require(meter(dashboard, "claude-weekly"))
         #expect(weekly.value == "36 %")
         #expect(weekly.fraction == 0.36)
-        #expect(weekly.caption == "resets in 3d 4h")
+        #expect(weekly.caption == "resets in 3d 4h · as of 1m ago")
         #expect(weekly.level == .normal)
-        #expect(meter(dashboard, "codex-primary")?.title == "Codex weekly")
+        #expect(meter(dashboard, "claude-weekly-fable")?.title == "Fable weekly")
+        #expect(meter(dashboard, "codex-weekly")?.title == "Codex weekly")
+        #expect(meter(dashboard, "supervisor")?.title == "Supervisor API budget")
         #expect(meter(dashboard, "supervisor")?.value == "$41.20 / $200.00")
         #expect(meter(dashboard, "supervisor")?.caption == "resets in 12d 0h")
         #expect(dashboard.health.allSatisfy { $0.level == .normal })
@@ -127,7 +130,8 @@ struct DashboardModelTests {
         #expect(meter(dashboard, "thermal")?.value == "nominal")
         #expect(dashboard.healthFacts == "Up 13d 21h · 5 agent processes · sampled <1m ago")
         #expect(!dashboard.healthIsStale)
-        #expect(dashboard.compact == weekly)
+        // The sidebar shows the same rows the card heads each agent with.
+        #expect(dashboard.sidebar == [weekly, meter(dashboard, "codex-weekly")])
         #expect(dashboard.sessions.first?.id == "s-9b10")
         #expect(dashboard.sessions.first?.cost == "≈ $4.20")
         #expect(dashboard.sessions.count == Fixtures.sessions.count)
@@ -135,7 +139,7 @@ struct DashboardModelTests {
 
     @Test func warningAndCriticalTurnAmberAndRed() throws {
         let warning = DashboardFixtures.model(.warning).dashboard
-        #expect(warning.usage.map(\.id) == ["claude-weekly", "claude-5h", "fable-weekly", "codex-primary", "supervisor"])
+        #expect(warning.usage.map(\.id) == ["claude-5h", "claude-weekly", "claude-weekly-fable", "codex-weekly", "supervisor"])
         #expect(warning.usage.filter { $0.id != "claude-5h" }.allSatisfy { $0.level == .warning })
         #expect(warning.health.map(\.level) == [.warning, .warning, .warning, .warning])
         let busy = try #require(warning.sessions.first)
@@ -145,24 +149,27 @@ struct DashboardModelTests {
         #expect(warning.sessions[1].memoryLevel == .warning)
 
         let critical = DashboardFixtures.model(.critical).dashboard
-        #expect(critical.usage.map(\.id) == ["claude-weekly", "fable-weekly", "codex-primary", "codex-secondary", "supervisor"])
+        #expect(critical.usage.map(\.id) == ["claude-weekly", "claude-weekly-fable", "codex-weekly", "codex-5h", "supervisor"])
         #expect(critical.usage.allSatisfy { $0.level == .critical })
         #expect(critical.health.map(\.level) == [.critical, .critical, .critical, .critical])
-        #expect(meter(critical, "codex-secondary")?.title == "Codex 5-hour")
-        let fable = try #require(meter(critical, "fable-weekly"))
+        #expect(meter(critical, "codex-5h")?.title == "Codex 5-hour")
+        let fable = try #require(meter(critical, "claude-weekly-fable"))
         #expect(fable.isStale)
-        #expect(fable.caption == "stale · seen 20m ago")
+        #expect(fable.caption == "resets in 3d 4h · as of 20m ago")
         #expect(critical.sessions.first?.level == .critical)
         #expect(critical.sessions.first?.memoryLevel == .critical)
     }
 
-    @Test func nothingReportedReadsAsNotAvailable() {
+    @Test func nothingReportedReadsAsNotKnownYet() {
         let dashboard = DashboardFixtures.empty().dashboard
         #expect(dashboard.usage.allSatisfy { $0.level == .unavailable && $0.fraction == nil })
-        #expect(dashboard.usage.first { $0.id == "codex-primary" }?.caption == "not available")
+        // Before the inventory is known: Claude, not known yet; Codex only once it reports.
+        #expect(dashboard.usage.map(\.id) == ["claude-weekly", "supervisor"])
+        #expect(dashboard.usage.first?.caption == "not known yet")
+        #expect(dashboard.usage.first?.value == "—")
         #expect(dashboard.health.map(\.caption) == ["no sample", "no sample", "no sample", "no sample"])
         #expect(dashboard.healthFacts == "Waiting for the first sample from the Studio")
-        #expect(dashboard.compact == nil)
+        #expect(dashboard.sidebar.isEmpty)
         #expect(dashboard.sessions.isEmpty)
     }
 
@@ -183,23 +190,23 @@ struct DashboardModelTests {
         #expect(DashboardModel.make(data, sessions: [], now: now).health[1].caption == "pressure unknown")
     }
 
-    @Test func codexFallsBackToTheCompactMeterAndNamesItsWindows() {
+    @Test func codexFromAnOlderHostsHealthIsNamedByItsWindows() {
         var data = DashboardData()
         data.health = StudioHealth(
             sampledAt: now,
             codex: CodexLimits(primary: DashboardFixtures.window(10, minutes: 60), secondary: DashboardFixtures.window(5, minutes: nil), planType: nil))
         let dashboard = DashboardModel.make(data, sessions: [], now: now)
-        #expect(dashboard.compact?.id == "codex-primary")
-        #expect(dashboard.usage.filter { $0.id.hasPrefix("codex") }.map(\.title) == ["Codex primary", "Codex secondary"])
+        #expect(dashboard.sidebar.map(\.id) == ["codex-60m"])
+        #expect(dashboard.usage.filter { $0.id.hasPrefix("codex") }.map(\.title) == ["Codex 1-hour", "Codex limit"])
         data.health = StudioHealth(sampledAt: now, codex: CodexLimits(primary: nil, secondary: nil, planType: nil))
-        #expect(DashboardModel.make(data, sessions: [], now: now).usage.contains { $0.caption == "not available" })
+        #expect(!DashboardModel.make(data, sessions: [], now: now).usage.contains { $0.id.hasPrefix("codex") })
     }
 
     @Test func usageWindowsWithoutAResetShowWhenTheyWereSeen() throws {
         let window = try #require(UsageWindow(usedPercent: 5, resetsAt: nil, windowMinutes: nil, observedAt: now.addingTimeInterval(-300)))
-        #expect(DashboardModel.window(window, id: "w", title: "W", now: now).caption == "seen 5m ago")
+        #expect(UsageMeters.row(window, id: "w", title: "W", extra: false, now: now).caption == "as of 5m ago")
         let past = try #require(UsageWindow(usedPercent: 5, resetsAt: now.addingTimeInterval(-1), windowMinutes: nil, observedAt: now))
-        #expect(DashboardModel.window(past, id: "w", title: "W", now: now).caption == "reset due")
+        #expect(UsageMeters.row(past, id: "w", title: "W", extra: false, now: now).caption == "not known yet · reset <1m ago")
     }
 
     @Test(arguments: [

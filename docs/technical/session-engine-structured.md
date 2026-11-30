@@ -289,9 +289,14 @@ be shown in full, so it can only be denied.
   shown. `ClaudeSession` refuses both, so the CLI does not wait (see below).
 - `resolved(_:)` tells the mapper the session answered a request.
 
-**`ClaudeUsage.swift`.** `limits` reads a `rate_limit_event` into `AgentLimits`.
-- `five_hour` is the 300-minute window and `seven_day` the 10 080-minute one. Any other window
-  changes none. Earlier windows are kept.
+**`ClaudeUsage.swift`.** `limits` reads a `rate_limit_event` into `AgentLimits`: the window
+`rateLimitType` names and every window of its `unifiedWindows` map.
+- `ClaudeWindows` reads the names: `five_hour` is the 300-minute window, `seven_day` the
+  10 080-minute one, and `seven_day_<model>` that model's own weekly window (`UsageWindow.model`).
+  Any other name changes no window. Earlier windows are kept.
+- `isUsingOverage` becomes `AgentLimits.usingOverage`.
+- `limits(usageReply:at:)` reads `get_usage`'s `rate_limits` the same way, for the usage probe
+  ([health-and-housekeeping.md](health-and-housekeeping.md#usage-probes)).
 - The share used is `utilization` times 100, or 100 for a rejected window without one.
 - A reset time that is not in the future, or more than 31 days ahead, is left out.
 - `rejected` is true when the status is `rejected` and overage is not in use.

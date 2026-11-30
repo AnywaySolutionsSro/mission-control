@@ -106,6 +106,8 @@ public final class AppModel {
     public let attention = AttentionQueue()
     /// What the Dashboard draws, as the host sent it (see `AppModel+Dashboard`).
     public internal(set) var dashboardData = DashboardData()
+    /// When the user last asked the Studio for the agents' usage (`refreshUsage`).
+    var lastUsageRefresh: Date?
     /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
     public let supervisorPanel = SupervisorPanelStore()
     /// The Supervisor's replies being written (`threadDelta`, `threadActivity`).
@@ -569,6 +571,8 @@ public final class AppModel {
             git.apply(message)
         case .health(let health):
             dashboardData.health = health
+        case .agentUsage(let reports):
+            applyAgentUsage(reports)
         case .agentInventory, .conversations, .sessionLifecycle, .loginPrompt, .loginCompleted, .loginFailed,
              .signInTerminal, .agentUpdate:
             applyAgentMessage(message)

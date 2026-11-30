@@ -89,8 +89,11 @@ public actor HostEngine {
     let runtime: AgentRuntime
     /// The requests live agents wait on, by the decision each is shown as.
     var pending = PendingApprovals()
-    /// Each agent's subscription windows as a session of it last reported them.
+    /// Each agent's subscription windows as a session of it or a usage probe last reported them.
     var limits: [AgentKind: AgentLimits] = [:]
+    /// Who reads every agent's windows, what they heard, early resets and the usage probes
+    /// (`HostEngine+Usage`, `HostEngine+UsageProbe`).
+    var usageState = UsageState()
     /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
     var drive = DriveState()
     /// What the composer, the commands and the catalogs keep (`HostEngine+Compose`).
