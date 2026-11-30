@@ -15,8 +15,9 @@ extension AppModel {
     }
 
     static let usageRefreshEvery: TimeInterval = 60
-    static let usageRefreshHelp = "Reads Claude's and Codex's limits now. It starts each agent briefly; "
-        + "starting Claude runs your SessionStart hooks, plugins and MCP servers. Once a minute at most."
+    static let usageRefreshHelp = "Reads Claude's and Codex's limits now. It starts each agent briefly in an empty "
+        + "folder of Octopod's; starting Claude runs your SessionStart hooks, plugins and user MCP servers. "
+        + "Once a minute at most."
 
     /// The Studio reads the agents' usage on request (`ClientMessage.refreshUsage`).
     public var offersUsageRefresh: Bool { hostFeatures.contains(.agentUsage) }

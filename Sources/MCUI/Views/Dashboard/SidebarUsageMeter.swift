@@ -42,7 +42,7 @@ struct SidebarUsageMeter: View {
                 Text(verbatim: meter.title)
                     .foregroundStyle(Palette.textTertiary)
                 Spacer(minLength: 0)
-                Text(verbatim: meter.fraction == nil ? meter.caption : meter.value)
+                Text(verbatim: meter.fraction == nil ? UsageMeters.notKnown : meter.value)
                     .foregroundStyle(meter.fraction == nil ? Palette.textTertiary : meter.level.textColor)
             }
             .font(Typography.small)

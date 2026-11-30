@@ -14,6 +14,8 @@ struct UsageState {
     var lastProbe: [AgentKind: Date] = [:]
     /// When the user last asked for each agent's usage (`refreshUsage`).
     var lastRefresh: [AgentKind: Date] = [:]
+    /// Whether each agent's windows held now came from a probe (true) or a live session.
+    var probed: [AgentKind: Bool] = [:]
 
     struct WindowKey: Hashable {
         let agent: AgentKind
@@ -47,13 +49,18 @@ extension HostEngine {
     /// so their "as of" stays true.
     static let usageReannounceAfter: TimeInterval = 60
 
-    /// A session of `agent` reported its subscription's windows.
-    func limitsArrived(_ reported: AgentLimits, agent: AgentKind) {
+    /// A session of `agent` (or, `probed`, a usage probe) reported its subscription's windows.
+    func limitsArrived(_ reported: AgentLimits, agent: AgentKind, probed: Bool = false) {
         let previous = limits[agent]
         // Claude reports a window at a time: what it did not name this time stands.
         let windows = agent == .claude
             ? ClaudeWindows.merged(reported.windows, into: previous?.windows ?? []) : reported.windows
-        noteEarlyResets(agent, from: previous?.windows ?? [], to: windows, at: reported.observedAt)
+        // Claude's two sources (`rate_limit_event`, `get_usage`) are not compared: their
+        // figures need not agree, and a gap between them is no reset.
+        if agent != .claude || usageState.probed[agent] == probed {
+            noteEarlyResets(agent, from: previous?.windows ?? [], to: windows, at: reported.observedAt)
+        }
+        usageState.probed[agent] = probed
         let kept = AgentLimits(
             windows: windows, rejected: reported.rejected, usingOverage: reported.usingOverage, observedAt: reported.observedAt)
         limits[agent] = kept
@@ -64,7 +71,21 @@ extension HostEngine {
     /// A probe read `agent`'s windows. Kept unless a newer reading arrived meanwhile.
     func limitsProbed(_ probed: AgentLimits, agent: AgentKind) {
         if let current = limits[agent], current.observedAt >= probed.observedAt { return }
-        limitsArrived(probed, agent: agent)
+        limitsArrived(probed, agent: agent, probed: true)
+    }
+
+    /// `agent`'s sign-in changed (signed out, signed in again, or maybe another account): what
+    /// is held of its windows may be another account's, so it is dropped with its early resets,
+    /// and readers hear the agent has none. An older client keeps Claude's last
+    /// `HostEvent.usage`, which has no form for "none".
+    func forgetUsage(of agent: AgentKind) {
+        guard limits[agent] != nil else { return }
+        limits[agent] = nil
+        usageState.probed[agent] = nil
+        usageState.earlyResets = usageState.earlyResets.filter { $0.key.agent != agent }
+        if agent == .claude { usage = nil }
+        log("host: \(agent.rawValue)'s sign-in changed; its usage is no longer known")
+        announceAgentUsage()
     }
 
     private func announceSubscriptionUsage(_ observed: SubscriptionUsage) {

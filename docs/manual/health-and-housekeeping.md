@@ -25,9 +25,9 @@ Where the numbers come from:
 
 - A running session of the agent reports them as it works.
 - **Codex:** while none of its sessions runs and the app is connected, the Studio checks Codex itself every 5 minutes. The check starts Codex briefly with your Codex hooks turned off and asks only for its limits. No conversation starts and nothing is sent to a model.
-- **Claude:** the Studio never starts Claude by itself, because starting Claude runs your SessionStart hooks, plugins and MCP servers. Between sessions its numbers age, and the caption says how old they are. Click **Refresh** at the bottom of the card, or choose **Refresh Usage** from the sidebar meters' context menu, to check now. That starts Claude briefly, which runs your hooks; no conversation starts and nothing is sent to a model. **Refresh** checks Codex too, and works once a minute.
+- **Claude:** the Studio never starts Claude by itself, because starting Claude runs your SessionStart hooks, plugins and MCP servers. Between sessions its numbers age, and the caption says how old they are. Click **Refresh** at the bottom of the card, or choose **Refresh Usage** from the sidebar meters' context menu, to check now. That starts Claude briefly in an empty folder of Octopod's, which runs your SessionStart hooks, plugins and user MCP servers (not a project's); no conversation starts and nothing is sent to a model. **Refresh** checks Codex too, and works once a minute.
 
-An installed agent that has reported nothing yet reads **not known yet**, never 0 %. An agent that is not installed has no meter.
+An installed agent that has reported nothing yet reads **not known yet**, never 0 %. So does a limit whose reset time has passed since it was read ("not known yet · reset 3m ago"), and an agent you signed out of or signed in to again: the old numbers may be another account's. An agent that is not installed has no meter.
 
 The sidebar shows **Claude weekly** and **Codex weekly**, the same readings as the card. A stale reading shows its age under the bar. When the sidebar is collapsed, the rail shows the two numbers. Click the meters to open the Dashboard, or hover them for the details.
 

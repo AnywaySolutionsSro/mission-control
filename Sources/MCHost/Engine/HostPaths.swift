@@ -41,6 +41,9 @@ public struct HostPaths: Sendable, Equatable {
     /// The doctor's hook tests run in a new empty folder below it, removed afterwards
     /// (`HookTestRunner`), never in a project.
     public var hookTestsDir: URL { root.appendingPathComponent("hook-tests") }
+    /// The empty folder the usage probes run in (`HostEngine+UsageProbe`): no project's
+    /// settings or MCP servers are found there, and whatever an agent writes for it lands here.
+    public var usageProbeDir: URL { root.appendingPathComponent("usage-probe") }
 
     /// `~/Library/Application Support/Octopod`. Never moves anything: the app's entry point
     /// moves the pre-rename `MissionControl` folder first (`DataFolderMigration`).

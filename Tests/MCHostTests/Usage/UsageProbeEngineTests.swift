@@ -30,8 +30,9 @@ import Testing
         recorder.transportSpecs.filter { $0.executable.lastPathComponent == name }
     }
 
-    static func expectScrubbed(_ spec: TransportSpec, home: String) {
-        #expect(spec.workingDirectory.path == home)
+    /// Run in Octopod's own empty folder, never the home, with the keys gone.
+    static func expectScrubbed(_ spec: TransportSpec, folder: String) {
+        #expect(spec.workingDirectory.path == folder)
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_ENTRYPOINT"] {
             #expect(spec.environment[key] == nil, "\(key)")
         }
@@ -57,7 +58,7 @@ import Testing
         let codex = try #require(Self.specs(recorder, "codex").first)
         #expect(codex.executable.path == h.codex)
         #expect(codex.arguments == ["app-server", "--disable", "hooks", "-c", "check_for_update_on_startup=false"])
-        Self.expectScrubbed(codex, home: h.home)
+        Self.expectScrubbed(codex, folder: h.paths.usageProbeDir.path)
         // Claude is never started by itself, however long it waits.
         for _ in 0..<4 {
             h.clock.advance(by: 10 * 60)
@@ -152,7 +153,7 @@ import Testing
         let claude = try #require(Self.specs(recorder, "claude").first)
         #expect(claude.executable.path == Fake.claude)
         #expect(claude.arguments == ClaudeUsageProbe.arguments)
-        Self.expectScrubbed(claude, home: h.home)
+        Self.expectScrubbed(claude, folder: h.paths.usageProbeDir.path)
         // The user's own Claude config folder is kept, as for a session.
         #expect(claude.environment["CLAUDE_CONFIG_DIR"] == "/kept")
         // Again within the minute: refused, nothing started.
@@ -175,9 +176,21 @@ import Testing
         #expect(await h.engine.handle(.refreshUsage(agent: .claude))
             == [.error("Claude's usage could not be read. The Studio's log says why.")])
         #expect(await h.engine.handle(.refreshUsage(agent: .unknown)) == [.error("unknown agent")])
+        // While Codex's own check runs, a refresh gets what is known now; the check's result follows.
         await h.engine.markProbing(.codex)
         h.clock.advance(by: HostEngine.usageRefreshEvery + 1)
-        #expect(await h.engine.handle(.refreshUsage(agent: .codex)) == [.error(HostEngine.usageRefreshRunning)])
+        #expect(await h.engine.handle(.refreshUsage(agent: .codex)) == [.agentUsage([])])
+    }
+
+    /// The probes' folder must be Octopod's own: anything else there is refused, nothing runs.
+    @Test func aProbeFolderThatIsNotOctopodsOwnStopsTheCheck() async throws {
+        let (h, recorder) = try Self.harness()
+        defer { h.cleanup() }
+        _ = await h.engine.handle(.listAgents)
+        try FileManager.default.createSymbolicLink(atPath: h.paths.usageProbeDir.path, withDestinationPath: h.home)
+        #expect(await h.engine.handle(.refreshUsage(agent: .claude))
+            == [.error("Claude's usage could not be read. The Studio's log says why.")])
+        #expect(recorder.transportSpecs.isEmpty)
     }
 
     @Test func aRefreshIsAnsweredInTheBackgroundAndNeedsTheFeature() {

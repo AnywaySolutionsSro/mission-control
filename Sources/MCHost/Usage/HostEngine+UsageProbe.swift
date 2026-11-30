@@ -12,7 +12,8 @@ import MCProtocol
 ///   SessionStart hooks, plugins and MCP servers, which nothing may do unasked.
 ///
 /// A probe runs only for an agent the inventory found installed, usable and not signed out,
-/// through the configured executable, with the home folder as its working directory. Its
+/// through the configured executable, in Octopod's own empty folder (`HostPaths.usageProbeDir`,
+/// mode 0700): no project's settings or MCP servers are found there. Its
 /// process gets the sessions' environment with API keys scrubbed and nothing that would open
 /// a browser or an editor. One probe per agent at a time.
 extension HostEngine {
@@ -25,7 +26,6 @@ extension HostEngine {
     /// Set in every probe's environment so nothing it runs can open an app.
     static let noLaunchEnvironment = ["BROWSER", "GH_BROWSER", "GIT_EDITOR", "EDITOR", "VISUAL", "PAGER"]
     static let usageRefreshTooSoon = "Usage was checked less than a minute ago."
-    static let usageRefreshRunning = "Usage is being checked."
 
     /// Starts Codex's probe when it is due (see the type's comment).
     func usageProbeTick() {
@@ -57,7 +57,8 @@ extension HostEngine {
         if let last = usageState.lastRefresh[agent], clock().timeIntervalSince(last) < Self.usageRefreshEvery {
             return [.error(Self.usageRefreshTooSoon)]
         }
-        guard !usageState.probing.contains(agent) else { return [.error(Self.usageRefreshRunning)] }
+        // A check already runs (Codex's own): what is known now, and the check's result follows.
+        guard !usageState.probing.contains(agent) else { return [.agentUsage(agentUsageReport())] }
         usageState.lastRefresh[agent] = clock()
         startProbe(agent)
         guard let failure = await probeUsage(agent, lifecycle) else { return [.agentUsage(agentUsageReport())] }
@@ -78,11 +79,17 @@ extension HostEngine {
         guard let found = await lifecycle.inventory.probe(agent), found.usable, found.loggedIn != false,
               let path = found.path
         else { return .unavailable }
+        do {
+            try HostPaths.secureDirectory(paths.usageProbeDir.path)
+        } catch {
+            log("host: the usage probe's folder cannot be used: \(error)")
+            return .spawn
+        }
         let codex = agent == .codex
         let spec = TransportSpec(
             executable: URL(fileURLWithPath: path), arguments: codex ? Self.codexProbeArguments : ClaudeUsageProbe.arguments,
             environment: codex ? await codexProbeEnvironment() : await claudeProbeEnvironment(),
-            workingDirectory: URL(fileURLWithPath: lifecycle.home))
+            workingDirectory: paths.usageProbeDir)
         let transport = runtime.makeTransport(spec)
         let result = codex
             ? await CodexUsageProbe.read(transport: transport, clock: clock)

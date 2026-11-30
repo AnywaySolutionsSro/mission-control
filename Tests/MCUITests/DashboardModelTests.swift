@@ -206,7 +206,7 @@ struct DashboardModelTests {
         let window = try #require(UsageWindow(usedPercent: 5, resetsAt: nil, windowMinutes: nil, observedAt: now.addingTimeInterval(-300)))
         #expect(UsageMeters.row(window, id: "w", title: "W", extra: false, now: now).caption == "as of 5m ago")
         let past = try #require(UsageWindow(usedPercent: 5, resetsAt: now.addingTimeInterval(-1), windowMinutes: nil, observedAt: now))
-        #expect(UsageMeters.row(past, id: "w", title: "W", extra: false, now: now).caption == "reset due · as of <1m ago")
+        #expect(UsageMeters.row(past, id: "w", title: "W", extra: false, now: now).caption == "not known yet · reset <1m ago")
     }
 
     @Test(arguments: [

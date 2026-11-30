@@ -220,6 +220,8 @@ extension HostEngine {
             return
         }
         log("host: \(agent.rawValue) is signed in again")
+        // The sign-in may be another account's: its old windows are not this one's.
+        forgetUsage(of: agent)
         await lifecycle.inventory.setLoggedIn(agent, true)
         clearSignIn(of: agent)
         broadcast(.loginCompleted(agent: agent))

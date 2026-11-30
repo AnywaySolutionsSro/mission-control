@@ -94,6 +94,18 @@ struct UsageMetersTests {
         #expect(UsageMeters.row(old, id: "w", title: "W", extra: false, now: now).caption == "resets in 4d 20h · as of 3m ago")
     }
 
+    /// Past its reset the window was emptied: the old share is not shown as current.
+    @Test func aWindowPastItsResetIsNotKnownYet() {
+        let expired = UsageMeters.row(window(80, resetsIn: -600, age: 3_600), id: "w", title: "Claude weekly", extra: true, now: now)
+        #expect(expired.value == "—" && expired.fraction == nil && expired.level == .unavailable)
+        #expect(expired.caption == "not known yet · reset 10m ago")
+        let model = Models.typical()
+        model.apply(.agentInventory(AgentFixtures.both))
+        model.apply(.agentUsage([AgentUsage(agent: .codex, windows: [window(80, resetsIn: -60)], limitReached: false, observedAt: now)]))
+        #expect(model.dashboard.sidebar.last?.value == "—")
+        #expect(model.dashboard.sidebar.last?.caption == "not known yet · reset 1m ago")
+    }
+
     @Test func aStaleReadingSaysHowOldItIs() {
         let stale = UsageMeters.row(window(50, age: 20 * 60), id: "w", title: "W", extra: false, now: now)
         #expect(stale.isStale)

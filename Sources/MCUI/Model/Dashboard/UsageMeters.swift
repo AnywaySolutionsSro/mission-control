@@ -85,7 +85,13 @@ enum UsageMeters {
     }
 
     /// "resets in 4d 20h · as of 3m ago", led by an early reset and extra usage when there are.
+    /// A window whose reset time has passed was emptied since it was read: "not known yet ·
+    /// reset 3m ago", with no value and no bar, until a new reading arrives.
     static func row(_ window: UsageWindow, id: String, title: String, extra: Bool, now: Date) -> MeterModel {
+        if let reset = window.resetsAt, reset <= now {
+            let ago = "reset " + DashboardFormat.duration(now.timeIntervalSince(reset)) + " ago"
+            return .unavailable(id: id, title: title, caption: notKnown + " · " + ago)
+        }
         let percent = DashboardFormat.percent(window.usedPercent)
         let early = window.resetEarlyAt.flatMap {
             now.timeIntervalSince($0) < UsageWindow.earlyResetShownFor ? "Reset early, now " + percent : nil
