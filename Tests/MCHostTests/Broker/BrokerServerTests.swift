@@ -619,4 +619,12 @@ private struct RawHost {
         defer { close(listener.descriptor) }
         #expect(fcntl(listener.descriptor, F_GETFD) & FD_CLOEXEC != 0)
     }
+
+    @Test func aSocketThatCannotBeBoundSaysWhy() throws {
+        let root = try BrokerRoot()
+        defer { root.cleanUp() }
+        let missing = root.url.appendingPathComponent("gone/b.sock").path
+        #expect(throws: BrokerSocketError.system(call: "bind", code: ENOENT)) { _ = try BrokerServer.listen(missing) }
+        #expect(throws: BrokerSocketError.invalidPath) { _ = try BrokerServer.listen("relative.sock") }
+    }
 }

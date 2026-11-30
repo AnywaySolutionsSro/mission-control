@@ -112,7 +112,7 @@ extension HostRuntime {
             runner: SystemProcessRunner(environment: agentEnvironment),
             updateRunner: SystemProcessRunner(timeout: .seconds(600), environment: agentEnvironment),
             // This Mac's git, located once: every part of the host runs it.
-            git: GitTools.locate(lookup: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16)),
+            git: GitTools.locate(lookup: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16), isExecutable: GitTools.isExecutableFile),
             hookProcesses: SpawnedHookProcess(),
             portRunner: SystemProcessRunner(timeout: PortScanner.timeout, outputLimit: PortScanner.outputLimit),
             http: URLSessionPoster(), replies: URLSessionNtfyStream(), secrets: KeychainSecretStore(),

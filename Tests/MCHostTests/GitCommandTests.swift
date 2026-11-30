@@ -85,6 +85,18 @@ import Testing
         #expect(lookup.calls.count == 2)
     }
 
+    @Test func aCandidateIsTakenOnlyWhenItIsAFileThatMayRun() throws {
+        let folder = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-exec-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let tool = folder.appendingPathComponent("tool").path
+        #expect(!GitTools.isExecutableFile(tool))
+        try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: tool))
+        #expect(!GitTools.isExecutableFile(tool))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool)
+        #expect(GitTools.isExecutableFile(tool))
+    }
+
     @Test func noToolsAndKnownInstallsRunNothing() async throws {
         await #expect(throws: GitToolError.gitMissing) {
             try await HardenedGit(runner: NoProcessRunner(), tools: .none).run(["status"], in: "/p")
@@ -92,6 +104,11 @@ import Testing
         let known = GitInstalls(known: [GitInstall.fake()])
         #expect(try await known.install(of: GitTools.systemGit) == GitInstall.fake())
         await #expect(throws: GitToolError.gitMissing) { try await known.install(of: URL(fileURLWithPath: "/opt/homebrew/bin/git")) }
+        // Two installs named for one git: the first is the one known.
+        let other = GitInstall(
+            git: GitTools.systemGit, binary: URL(fileURLWithPath: "/other/bin/git"), version: GitInstall.Version(major: 2, minor: 51, patch: 0),
+            programs: [], folders: [])
+        #expect(try await GitInstalls(known: [GitInstall.fake(), other]).install(of: GitTools.systemGit) == GitInstall.fake())
     }
 
     @Test func toolsRunThroughEnvInTheDirectoryWithAFixedEnvironment() async throws {

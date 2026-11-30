@@ -202,6 +202,18 @@ private func mode(_ path: String) throws -> Int {
         #expect(again == created)
     }
 
+    @Test func aLoadedConfigWithoutCodexGetsTheFirstOneFoundAndKeepsIt() throws {
+        let base = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let url = base.appendingPathComponent("config.json")
+        try HostConfig(projectRoots: ["~/code"], ntfy: NtfyConfig(topic: "t"), claudePath: "/c", tmuxPath: "/t").save(to: url)
+        let codex = try #require(HostConfig.locateCodex(home: home) { _ in true })
+        let loaded = try HostConfig.loadOrCreate(at: url, home: home) { $0 == codex }
+        #expect(loaded.codexPath == codex)
+        // Saved: the next start reads it, and looks for nothing.
+        #expect(try HostConfig.loadOrCreate(at: url, home: home) { _ in false }.codexPath == codex)
+    }
+
     @Test func saveRefusesToReplaceADirectory() throws {
         let base = try makeTempRoot()
         defer { try? FileManager.default.removeItem(at: base) }

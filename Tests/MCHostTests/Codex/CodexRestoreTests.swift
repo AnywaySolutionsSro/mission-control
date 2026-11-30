@@ -27,6 +27,21 @@ struct CodexRestoreTests {
         #expect(transport.replayCalls == 1)
     }
 
+    /// What the engine's replay gate and history cut read of a restored session
+    /// (`EventCounting`, `HandshakePinning`).
+    @Test func aRestoreCountsWhatItToldAndSaysWhereItsHandshakeEnds() async throws {
+        let (session, _) = R.make(replay: "codex/journal-mid-turn")
+        try await session.start()
+        let seqs = R.replay("codex/journal-mid-turn").records.map(\.seq)
+        let end = await session.handshakeEnd
+        #expect(seqs.contains(end))
+        #expect(end < (seqs.max() ?? 0), "the conversation follows the handshake")
+        let told = await session.emittedEvents
+        #expect(told >= 8)
+        // Nothing more was told: the count is what the replay queued.
+        #expect(await session.emittedEvents == told)
+    }
+
     @Test func theListsThatChangedAreReadAgainAfterARestore() async throws {
         // A command ran in the journal's turn: it may have left a background terminal behind.
         let (session, transport) = R.make(replay: "codex/journal-answered-approval")

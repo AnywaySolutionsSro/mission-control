@@ -83,19 +83,17 @@ extension HostEngine {
     /// first, so the client's chip never waits for a word that will not come.
     /// A message held back by an old terminal (I7): answered `dropped` first, then the hold.
     private func refusing(_ message: Outgoing, _ held: [ServerMessage]) -> [ServerMessage] {
-        let dropped: [ServerMessage] = message.clientId.flatMap { clientId in
-            Self.isBoundedId(message.sessionId)
-                ? [.inputState(sessionId: message.sessionId, clientId: clientId, state: .dropped)] : nil
-        } ?? []
-        return dropped + held
+        dropped(message) + held
     }
 
     private func refusing(_ message: Outgoing, _ reason: String) -> [ServerMessage] {
-        let dropped: [ServerMessage] = message.clientId.flatMap { clientId in
-            Self.isBoundedId(message.sessionId)
-                ? [.inputState(sessionId: message.sessionId, clientId: clientId, state: .dropped)] : nil
-        } ?? []
-        return dropped + [.error(reason)]
+        dropped(message) + [.error(reason)]
+    }
+
+    /// `dropped` for a message with a `clientId`, when its session id may be told back.
+    private func dropped(_ message: Outgoing) -> [ServerMessage] {
+        guard let clientId = message.clientId, Self.isBoundedId(message.sessionId) else { return [] }
+        return [.inputState(sessionId: message.sessionId, clientId: clientId, state: .dropped)]
     }
 
     /// An id the client may be told back: 1 to 128 bytes.

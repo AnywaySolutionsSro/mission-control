@@ -44,10 +44,14 @@ enum TrashMove {
         let leaf = (destination as NSString).lastPathComponent
         var info = stat()
         guard fstatat(parent, leaf, &info, AT_SYMLINK_NOFOLLOW) != 0 else { throw .occupied }
-        guard renameatx_np(trashFolder, name, parent, leaf, UInt32(RENAME_EXCL)) == 0 else {
-            let code = errno
-            throw code == EEXIST ? .occupied : code == ENOENT ? .gone : .failed(errno: code)
-        }
+        guard renameatx_np(trashFolder, name, parent, leaf, UInt32(RENAME_EXCL)) == 0 else { throw moveFailure(errno: errno) }
+    }
+
+    /// What a refused move means. Both named cases come only from a change between the
+    /// checks above and the move: something appeared at the name (`RENAME_EXCL`), or the
+    /// item left the Trash.
+    static func moveFailure(errno code: Int32) -> Failure {
+        code == EEXIST ? .occupied : code == ENOENT ? .gone : .failed(errno: code)
     }
 
     /// Deletes the folder `name` in `trash` for good when it is still the folder `expected`,

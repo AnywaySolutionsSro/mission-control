@@ -187,4 +187,16 @@ import MCProtocol
         #expect(encodes == 1)
         #expect(scheduler.count(in: .push) == 256)
     }
+
+    @Test func aPriorityMessageWithNothingElseWaitingGoesLast() {
+        #expect(Self.squash([Self.decision(1)]) == [Self.decision(1)])
+        #expect(Self.squash([Self.decision(1), Self.decision(2)]) == [Self.decision(1), Self.decision(2)])
+    }
+
+    @Test func aResetDropsOnlyItsOwnSessionsTimeline() {
+        let other: ServerMessage = .error("kept")
+        let reset: ServerMessage = .timeline(sessionId: "a", items: [Self.item("m", "new")], reset: true)
+        #expect(Self.squash([other, Self.text("m", "old"), Self.text("n", "b", session: "b"), reset])
+            == [other, Self.text("n", "b", session: "b"), reset])
+    }
 }

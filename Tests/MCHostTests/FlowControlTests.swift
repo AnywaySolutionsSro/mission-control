@@ -12,6 +12,14 @@ import Testing
         #expect(FlowWindow.minimumBytes == 2 * LinkAck.ackEveryBytes)
     }
 
+    @Test func beforeTheLinkIsMeasuredNothingIsHeldBackByTime() {
+        let window = FlowWindow(acknowledged: 0, at: start)
+        #expect(window.rate == nil && !window.isAtFloor)
+        // No rate: one usual piece may be on the way, within the window.
+        #expect(window.pieceBytes == LineParts.splitAbove)
+        #expect(window.admissionBytes == min(LineParts.splitAbove, window.bytes))
+    }
+
     @Test func followsTheDeliveryRateBetweenItsLimits() {
         var window = FlowWindow(acknowledged: 0, at: start)
         // Too soon after the mark to be a sample.

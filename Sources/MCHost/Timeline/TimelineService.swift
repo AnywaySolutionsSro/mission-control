@@ -194,15 +194,16 @@ public actor TimelineService {
         let now = now()
         let ends = timeline.watchers.values.filter(\.isOwed).map(\.paceEnds)
         guard let due = ends.filter({ $0 > now }).min() else { return }
-        let (id, sleep, wait) = (timeline.id, sleep, due - now)
+        let (sleep, wait) = (sleep, due - now)
+        // Cancelled when the session goes (`remove`), on this actor: a push that runs finds
+        // its timeline still held.
         timeline.pacedPush = Task {
             guard (try? await sleep(wait)) != nil, !Task.isCancelled else { return }
-            self.pacedPush(id)
+            self.pacedPush(timeline)
         }
     }
 
-    private func pacedPush(_ sessionId: String) {
-        guard let timeline = sessions[sessionId] else { return }
+    private func pacedPush(_ timeline: SessionTimeline) {
         timeline.pacedPush = nil
         flush(timeline, by: .ingest)
         schedulePacedPush(timeline)
@@ -287,8 +288,10 @@ public actor TimelineService {
             log("timeline: dropped item \(item.id) of session \(timeline.id): too large")
             return
         }
-        timeline.store.apply(item, bytes: bytes)
+        let dropped = timeline.store.apply(item, bytes: bytes)
         for id in timeline.watchers.keys {
+            // A dropped id may come back as another item: what a client held of it is forgotten.
+            timeline.watchers[id]?.forgetTexts(of: dropped)
             timeline.watchers[id]?.enqueue(item.id, limit: settings.maxItems)
         }
     }
@@ -297,8 +300,10 @@ public actor TimelineService {
     /// watcher's own pace (`Watcher.refreshPace`).
     func flush(_ timeline: SessionTimeline, by push: Watcher.Push) {
         let now = now()
-        for id in Array(timeline.watchers.keys) {
-            guard var watcher = timeline.watchers[id] else { continue }
+        // Only the watcher at hand can lose its watch meanwhile (`send`): the others are
+        // still as copied here.
+        for (id, copied) in timeline.watchers {
+            var watcher = copied
             watcher.refreshPace(fixed: settings.pushInterval)
             watcher.noteFinished(newest: timeline.store.newestId, at: now, limit: settings.maxItems)
             timeline.watchers[id] = watcher

@@ -134,4 +134,26 @@ struct CodexSubagentTests {
         let usage = M.notification("thread/tokenUsage/updated", ["threadId": "sub-0", "tokenUsage": ["total": ["totalTokens": 1]]])
         #expect(mapper.map(usage, at: t0).isEmpty)
     }
+
+    @Test func aThreadNamedAgainByAnotherSpawnStartsThatSpawnsCountAfresh() {
+        var mapper = openedMapper()
+        _ = mapper.map(M.notification("turn/started", ["threadId": .string(M.thread), "turn": ["id": "turn-1"]]), at: t0)
+        func spawn(_ id: String) -> JSONRPCMessage {
+            let item: JSONValue = [
+                "type": "collabAgentToolCall", "id": .string(id), "tool": "spawnAgent", "status": "completed",
+                "senderThreadId": .string(M.thread), "receiverThreadIds": [.string(Self.subagent)],
+            ]
+            return M.notification("item/completed", ["item": item, "threadId": .string(M.thread)])
+        }
+        let usage = M.notification("thread/tokenUsage/updated", ["threadId": .string(Self.subagent), "tokenUsage": ["total": ["totalTokens": 70]]])
+        _ = mapper.map(spawn("s1"), at: t0)
+        #expect(mapper.map(usage, at: t0 + 1).compactMap(\.codexToolCall).map(\.tokens) == [70])
+        // The second call does not take the first one's count, nor its start.
+        let second = mapper.map(spawn("s2"), at: t0 + 2)
+        #expect(second.compactMap(\.codexToolCall).map(\.tokens) == [nil])
+        #expect(second.compactMap(\.codexItem).map(\.id) == ["s2"])
+        #expect(second.compactMap(\.codexItem).map(\.at) == [t0 + 2])
+        // The thread's reports go to the newer call now.
+        #expect(mapper.map(usage, at: t0 + 3).compactMap(\.codexItem).map(\.id) == ["s2"])
+    }
 }

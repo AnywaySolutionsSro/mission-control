@@ -87,7 +87,7 @@ struct FlowWindow: Sendable, Equatable {
         // At the floor, lines also wait for the host's own admission: such a sample may raise
         // the rate but never lower it, or the host would take its throttling for the link and
         // shrink. Only a standing queue says the link is slower.
-        let selfLimited = held && !queued && isAtFloor && sample < (rate ?? 0)
+        let selfLimited = if held, !queued, isAtFloor, let rate { sample < rate } else { false }
         if (held || queued) && !selfLimited {
             heldSamples.append(sample)
             heldSamples = Array(heldSamples.suffix(Self.samplesKept))

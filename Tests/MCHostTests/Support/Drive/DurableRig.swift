@@ -14,6 +14,10 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     private var failed: BrokerFailure?
     private var continuation: AsyncStream<TransportEvent>.Continuation?
     var exitsOnStop = true
+    /// `start` fails with this: the broker could not be reached.
+    var startFailure: TransportFailure?
+    /// A stop reports a line of output before the exit.
+    var talksOnStop = false
     /// The agent's process as the broker names it.
     var agent: ProcessIdentity? = DurableRig.process
     /// What an attach replays (only its records' numbers and times are read here).
@@ -33,6 +37,7 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     }
 
     func start() throws(TransportFailure) -> AsyncStream<TransportEvent> {
+        if let startFailure { throw startFailure }
         let (stream, continuation) = AsyncStream<TransportEvent>.makeStream()
         lock.withLock { self.continuation = continuation }
         return stream
@@ -43,10 +48,11 @@ final class FakeDurable: DurableTransport, @unchecked Sendable {
     func closeInput() async {}
 
     func stop(grace: Duration) async -> AgentExit {
-        let (continuation, exits) = lock.withLock { () -> (AsyncStream<TransportEvent>.Continuation?, Bool) in
+        let (continuation, exits, talks) = lock.withLock { () -> (AsyncStream<TransportEvent>.Continuation?, Bool, Bool) in
             stops += 1
-            return (self.continuation, exitsOnStop)
+            return (self.continuation, exitsOnStop, talksOnStop)
         }
+        if talks { continuation?.yield(.line(Data("{}".utf8))) }
         if exits { continuation?.yield(.exited(StubAgent.stopped)) }
         continuation?.finish()
         return StubAgent.stopped
@@ -77,11 +83,17 @@ final class FakeBrokers: @unchecked Sendable {
     var afterDrain: [String: BrokerScan] = [:]
     /// A stray broker's transport does not exit on stop.
     var straysHang = false
+    /// Transports made from now on fail to start with this.
+    var attachFailure: TransportFailure?
+    /// Transports made from now on report a line before the exit a stop brings.
+    var talkOnStop = false
     /// What a scan left out: folders it did not judge, or an `agents` folder it could not read.
     var unjudged: [String] = []
     var unreadable = false
     /// Whether this build's broker program is there (`BrokerRuntime.launches`).
     var launches = true
+    /// What `removeFolder` answers.
+    var removesFolders = true
     /// The agent process the next transports name.
     var process: ProcessIdentity? = DurableRig.process
     /// Runs at each pause of a wait for a broker to let go (`BrokerRuntime.sleep`).
@@ -110,6 +122,8 @@ final class FakeBrokers: @unchecked Sendable {
             transport: { [self] id, _, use, _ in
                 let transport = FakeDurable(sessionId: id, use: use)
                 transport.exitsOnStop = !straysHang
+                transport.startFailure = attachFailure
+                transport.talksOnStop = talkOnStop
                 transport.agent = process
                 lock.withLock { made.append(transport) }
                 return transport
@@ -141,7 +155,7 @@ final class FakeBrokers: @unchecked Sendable {
             removeFolder: { [self] id in
                 lock.withLock {
                     removedIds.append(id)
-                    return true
+                    return removesFolders
                 }
             },
             sleep: { [self] _ in
@@ -208,6 +222,11 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
     var applyFailure: AgentFailure?
     /// Runs when the engine asks for the open requests (once): a test emits events then.
     var onOpenRequests: (@Sendable () -> Void)?
+    /// Awaited when the engine asks for the open requests (once), after `onOpenRequests`: the
+    /// engine waits on the answer meanwhile, so a test acts on it at that exact point.
+    var whileAskedForOpenRequests: (@Sendable () async -> Void)?
+    /// Runs when an attach starts, before the replay is told.
+    var onAttach: (@Sendable () -> Void)?
     /// The conversation from the agent's own files; nil: none.
     var past: [TimelineItem]?
     /// Where its handshake ends in the journal (`HandshakePinning`).
@@ -259,6 +278,7 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
             transport?.failureValue = transportFailure
             throw startFailure
         }
+        if isAttached { onAttach?() }
         (isAttached ? replay : greeting).forEach(emit)
         if isAttached, endsAfterReplay { lose(.gone) }
     }
@@ -318,6 +338,11 @@ final class DurableStub: DurableSession, EventCounting, HandshakePinning, @unche
                 return onOpenRequests
             }
             hook?()
+            let waiting = lock.withLock { () -> (@Sendable () async -> Void)? in
+                defer { whileAskedForOpenRequests = nil }
+                return whileAskedForOpenRequests
+            }
+            await waiting?()
             // Lets the pump take what the hook emitted while the engine waits here.
             try? await Task.sleep(for: openRequestsDelay)
             return lock.withLock { open }
@@ -491,5 +516,50 @@ final class IdCounter: Sendable {
 extension AgentEvent {
     static func row(_ n: Int) -> AgentEvent {
         .item(TimelineItem(id: "row-\(n)", at: Date(timeIntervalSince1970: Double(n)), kind: .assistantText(text: "row \(n)")))
+    }
+}
+
+/// A durable stub that cannot say how many events it emitted (no `EventCounting`): the
+/// engine then takes its replay as told, and settles the restore at once.
+final class UncountedStub: DurableSession, HandshakePinning, @unchecked Sendable {
+    let stub: DurableStub
+
+    init(_ stub: DurableStub) {
+        self.stub = stub
+    }
+
+    var events: AsyncStream<AgentEvent> { stub.events }
+    var handshakeEnd: Int64 { stub.handshakeEnd }
+    func start() async throws(AgentFailure) { try await stub.start() }
+    func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt { try await stub.send(input) }
+    func cancelInput(_ clientId: UUID) async throws(AgentFailure) { try await stub.cancelInput(clientId) }
+    func interrupt() async throws(AgentFailure) { try await stub.interrupt() }
+    func answer(_ id: AgentRequestID, digest: String?, with answer: ApprovalAnswer) async throws(AgentFailure) {
+        try await stub.answer(id, digest: digest, with: answer)
+    }
+    func apply(_ change: SessionSettingsChange) async throws(AgentFailure) { try await stub.apply(change) }
+    func perform(_ command: SessionCommand) async throws(AgentFailure) -> CommandOutput { try await stub.perform(command) }
+    func searchFiles(_ query: String) async throws(AgentFailure) -> [FileMatch] { try await stub.searchFiles(query) }
+    func history() async throws(AgentFailure) -> [TimelineItem] { try await stub.history() }
+    func stop() async -> AgentExit { await stub.stop() }
+    func detach() async { await stub.detach() }
+    func checkpoint() async -> Bool { await stub.checkpoint() }
+    func brokerFailure() async -> BrokerFailure? { await stub.brokerFailure() }
+    var openRequests: [AgentRequestID] { get async { await stub.openRequests } }
+    var answeredRequests: [AgentRequestID] { get async { stub.answeredRequests } }
+}
+
+extension DurableRig {
+    /// The rig's runtime, its brokers too, whose drivers cannot count their events.
+    var uncountedRuntime: AgentRuntime {
+        var runtime = AgentRuntime(
+            makeTransport: { _ in NoTransport() },
+            makeSession: { [agents] spec, make in
+                guard let stub = agents.driver(spec, make) as? DurableStub else { return nil }
+                return UncountedStub(stub)
+            },
+            clock: { Date() })
+        runtime.broker = brokers.runtime
+        return runtime
     }
 }

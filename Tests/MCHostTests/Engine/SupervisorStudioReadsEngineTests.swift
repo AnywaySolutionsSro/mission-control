@@ -107,6 +107,17 @@ private final class SlowRunner: ProcessRunning, Sendable {
         #expect(await panes.engine.supervisorPorts(sessionIds: [terminal.id], using: sources(ports()))?.ports.map(\.port) == [8976])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aTerminalSessionWithoutAListedPaneHasNoProcesses() async throws {
+        let h = try EngineHarness(respond: { _ in ProcessResult(status: 0, stdout: Data("other 5000\n".utf8), stderr: Data()) })
+        defer { h.cleanup() }
+        let terminal = try h.addSession(status: .idle).with(drive: .terminal)
+        try h.store.upsert(terminal)
+        #expect(await h.engine.strictRoots(of: [terminal]) == [terminal.id: []])
+        let runner = ports()
+        #expect(await h.engine.supervisorPorts(sessionIds: [terminal.id], using: sources(runner)) == Self.none)
+        #expect(runner.recorded.isEmpty)
+    }
+
     /// A transport that does not say which process it runs in time makes the scan
     /// unavailable; one that is gone, or says pid 0, has no processes.
     @Test(.timeLimit(.minutes(1)), arguments: [IdentityAnswer.slow, .none, .zero])

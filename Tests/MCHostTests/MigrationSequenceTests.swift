@@ -484,6 +484,11 @@ struct MigrationSequenceTests {
             #expect(try store.rawDatabase.query("SELECT agent_pid FROM decision_requests") { $0.optionalInt(0) } == [nil])
             // Opening it again changes nothing.
             #expect(try Store(path: path).rawDatabase.query("SELECT COUNT(*) FROM decision_requests") { $0.int(0) } == [1])
+            // A database without the table at all gets nothing: no table is made here.
+            let raw = try Store(path: ":memory:").rawDatabase
+            try raw.execute("DROP TABLE decision_requests")
+            try Store.addAgentColumns(to: raw)
+            #expect(try raw.query("SELECT name FROM pragma_table_info('decision_requests')") { try $0.text(0) }.isEmpty)
         }
     }
 }

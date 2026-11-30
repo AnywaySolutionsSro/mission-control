@@ -70,6 +70,22 @@ import Testing
         try Data("soon".utf8).write(to: root.appendingPathComponent("bad"))
         try Data(String(repeating: "1", count: 40).utf8).write(to: root.appendingPathComponent("long"))
         #expect(store.date(for: "bad") == nil && store.date(for: "long") == nil && store.date(for: "missing") == nil)
+        // An id that is not a file's name removes nothing.
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("a"), withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: root.appendingPathComponent("a/b"))
+        store.remove("a/b")
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("a/b").path))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOpeningOfASessionTheStoreDoesNotHoldIsNotRecorded() async throws {
+        let h = try EngineHarness()
+        defer { h.cleanup() }
+        await h.engine.noteReviewOpened("nope")
+        #expect(h.engine.reviewOpenings.date(for: "nope") == nil)
+        try stored(h, "s1")
+        try h.store.rawDatabase.execute("ALTER TABLE sessions RENAME TO gone")
+        await h.engine.noteReviewOpened("s1")
+        #expect(h.engine.reviewOpenings.date(for: "s1") == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func readinessMakesNoGitHubCall() async throws {

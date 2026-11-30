@@ -203,4 +203,13 @@ private final class SlowClient: Sendable {
             #expect(count <= TimelineService.Settings().maxItems)
         }
     }
+
+    @Test func aSessionTheServiceHoldsNothingForHasNoExcerptsAndATickMakesNoTimeline() async throws {
+        try await withService { service, _ in
+            #expect(await service.excerpts(of: timelineSession(), limit: 5).isEmpty)
+            await service.tick("s-1")
+            #expect(await service.itemCount("s-1") == nil)
+            #expect(await service.watcherCount("s-1") == 0)
+        }
+    }
 }

@@ -86,7 +86,7 @@ extension Store {
                 try database.execute(
                     "DELETE FROM spent_presence WHERE signed_at < ?", [.real(forgetBefore.timeIntervalSince1970)])
                 let seen = try database.query("SELECT 1 FROM spent_presence WHERE message_hash = ?", [.text(key)]) { _ in true }
-                let kept = try database.query("SELECT COUNT(*) FROM spent_presence") { $0.int(0) }.first ?? 0
+                let kept = try database.query("SELECT 1 FROM spent_presence LIMIT ?", [.int(Int64(limit))]) { _ in true }.count
                 guard seen.isEmpty, kept < limit else { return false }
                 try database.execute(
                     "INSERT INTO spent_presence (message_hash, signed_at) VALUES (?, ?)",

@@ -168,9 +168,9 @@ extension OwnedCaches {
     /// Whether connecting to the socket at `path` is refused: nothing listens on it, or a
     /// listener's backlog is full. Any other answer, or a path that cannot be a socket's, says
     /// someone may. Never enough alone: `socket(named:)` also asks for a free path lock.
-    static func nobodyListens(_ path: String) -> Bool {
+    static func nobodyListens(_ path: String, makeStream: () throws -> Int32 = BrokerSocket.stream) -> Bool {
         // (A descriptor that could not be made fails to connect with EBADF: someone may listen.)
-        let descriptor = (try? BrokerSocket.stream()) ?? -1
+        let descriptor = (try? makeStream()) ?? -1
         defer { close(descriptor) }
         _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
         let code = try? BrokerSocket.withAddress(path) { address, length in connect(descriptor, address, length) == 0 ? 0 : errno }

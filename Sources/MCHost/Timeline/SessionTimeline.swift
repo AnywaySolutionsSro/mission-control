@@ -140,12 +140,21 @@ struct Watcher {
     // MARK: Appends
 
     /// What the client holds of `entry`'s text when the rest may go as an append: it
-    /// announced appends, was sent this item, and the item only grew since.
+    /// announced appends, was sent this item, the item is still a text, and it only grew since.
     func heldText(of entry: TimelineStore.Entry) -> SentText? {
-        guard client.appends, !owedWhole.contains(entry.item.id), let held = sentTexts[entry.item.id],
+        guard client.appends, entry.item.kind.appendableText != nil, !owedWhole.contains(entry.item.id),
+              let held = sentTexts[entry.item.id],
               held.rewrites == entry.rewrites, held.scalars <= entry.scalars
         else { return nil }
         return held
+    }
+
+    /// Items the store dropped: nothing the client held of them counts any more.
+    mutating func forgetTexts(of ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let gone = Set(ids)
+        for id in gone { sentTexts[id] = nil }
+        sentOrder.removeAll { gone.contains($0) }
     }
 
     /// The client now holds `entry` whole.

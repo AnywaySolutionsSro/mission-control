@@ -103,7 +103,7 @@ enum LingeringTerminals {
     /// `/usr/bin/env` with its `-u NAME` and `NAME=value` in front (what `TmuxController`
     /// puts there) is passed over; the program is the next word, by its file name.
     static func agentCommand(_ command: String) -> Reading? {
-        var words = tokens(command)[...]
+        var words = ArraySlice(tokens(command))
         if let first = words.first, fileName(first) == "env" {
             words = words.dropFirst()
             while let word = words.first, word.hasPrefix("-") || isAssignment(word) {

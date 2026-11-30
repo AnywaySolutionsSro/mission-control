@@ -1,5 +1,6 @@
 import Foundation
 import MCProtocol
+import Synchronization
 import Testing
 @testable import MCHost
 
@@ -49,6 +50,27 @@ import Testing
         #expect(cli.calls.filter { $0.last == "models" }.count == 1)
         await inventory.setLoggedIn(.codex, false)
         #expect(await inventory.probe(.codex)?.loggedIn == false)
+    }
+
+    /// A state told before the agent was ever probed has no probe to land on: the probe
+    /// under way then says what it found.
+    @Test func aStateToldBeforeTheFirstProbeLeavesThatProbesAnswer() async throws {
+        let cli = CLIRunner()
+        LifecycleHarness.answerHealthy(cli, codex: "/home/me/.local/bin/codex")
+        let told = Mutex<AgentInventory?>(nil)
+        let runner = HookedRunner(cli) { args in
+            guard args == ["auth", "status", "--json"], let inventory = told.withLock({ $0 }) else { return }
+            told.withLock { $0 = nil }
+            await inventory.setLoggedIn(.claude, false)
+        }
+        let inventory = AgentInventory(
+            runner: runner,
+            environment: .init(home: "/home/me", isExecutable: { $0 == Fake.claude }, readFile: { _, _ in nil }, searchPath: { nil }),
+            configured: [.claude: Fake.claude])
+        told.withLock { $0 = inventory }
+        let probes = await inventory.refresh()
+        #expect(told.withLock { $0 } == nil, "the state was told while the probe ran")
+        #expect(probes.first?.agent == .claude && probes.first?.loggedIn == true)
     }
 
     @Test func aMissingOrBrokenAgentIsReportedAsSuch() async {
@@ -215,5 +237,21 @@ import Testing
                 [#"{"type":"session_meta","payload":{"id":"\#(id)","cwd":"\#(project)"}}"#], modified: TimeInterval(day))
         }
         #expect(ConversationIndex(home: home).codex(projectPath: project).count == ConversationIndex.maxItems)
+    }
+}
+
+/// Runs `before` with each command's arguments, then answers as `inner`.
+private final class HookedRunner: ProcessRunning, Sendable {
+    let inner: CLIRunner
+    let before: @Sendable ([String]) async -> Void
+
+    init(_ inner: CLIRunner, before: @escaping @Sendable ([String]) async -> Void) {
+        self.inner = inner
+        self.before = before
+    }
+
+    func run(_ executable: URL, _ args: [String], stdin: Data?) async throws -> ProcessResult {
+        await before(args)
+        return try await inner.run(executable, args, stdin: stdin)
     }
 }

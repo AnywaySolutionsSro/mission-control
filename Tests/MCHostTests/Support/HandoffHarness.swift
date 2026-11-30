@@ -96,6 +96,8 @@ final class HandoffAgent: DurableSession, @unchecked Sendable {
 
 /// A durable transport whose broker is gone: what its agent does is not known.
 struct GoneBroker: DurableTransport {
+    /// How the broker was lost.
+    var lost: BrokerFailure = .gone
     let gaps = AsyncStream<ClosedRange<Int64>> { $0.finish() }
     let degradation = AsyncStream<BrokerDegradation?> { $0.finish() }
 
@@ -107,7 +109,7 @@ struct GoneBroker: DurableTransport {
     func identity() async -> ProcessIdentity? { nil }
     func replay() async -> TransportReplay? { nil }
     func position() async -> Int64 { 0 }
-    func failure() async -> BrokerFailure? { .gone }
+    func failure() async -> BrokerFailure? { lost }
     func pin(through seq: Int64) async {}
     func checkpoint(through seq: Int64) async {}
     func detach() async {}
@@ -185,7 +187,8 @@ struct HandoffHarness {
     /// `agents` are made over `order`; with `brokerGone`, each runs under a broker that is lost.
     /// With `brokers`, agents run under those brokers (a fake `BrokerRuntime`).
     init(
-        agents count: Int = 2, brokerGone: Bool = false, identified: Bool = false, brokers: BrokerRuntime? = nil,
+        agents count: Int = 2, brokerGone: Bool = false, lostWith: BrokerFailure = .gone, identified: Bool = false,
+        brokers: BrokerRuntime? = nil,
         tmuxSocket: TmuxSocketProbe = .assumeLive,
         log: LogSink = LogSink { _ in },
         sessionPath: PathSource = PathSource { nil }, configure: ([HandoffAgent]) -> Void = { _ in },
@@ -209,7 +212,7 @@ struct HandoffHarness {
             let (scripted, _) = ScriptedRuntime.runtime(scripts: [:], clock: { Date() }, drivers: [.claude: next])
             runtime = AgentRuntime(
                 makeTransport: { _ in
-                    if brokerGone { return GoneBroker() }
+                    if brokerGone { return GoneBroker(lost: lostWith) }
                     return IdentifiedTransport(identity: { identity.value })
                 },
                 makeSession: scripted.makeSession, clock: scripted.clock)
