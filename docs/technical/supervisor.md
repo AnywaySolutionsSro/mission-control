@@ -1696,7 +1696,7 @@ Each check (`Sources/MCHost/Initiative/InitiativeCheck.swift`) has an `id`, the 
   - A version: `^[0-9A-Za-z][0-9A-Za-z+._~-]{0,63}$`.
   - Each manager narrows the name (`PackageName.parse(_:for:)`): brew allows no `@scope/`; npm and pnpm allow no `@` or `+` after the optional scope; pip names must match `[a-z0-9][a-z0-9._-]*`.
   - A cask's versions may also hold `,` (`4.30.0,149282`). They are only shown; a cask's command uses only its name.
-  - The patterns are byte scans built once, not regular expressions, and a value longer than any match is rejected before it is split. A hostile entry costs time linear in its length (a test bounds 2 000 entries at under 3 times 1 000).
+  - The patterns are byte scans built once, not regular expressions, and a value longer than any match is rejected before it is split. A hostile entry costs time linear in its length. `PackageCheckLimitTests.hostileEntriesCostLinearWork` counts the bytes the patterns inspect (`ByteScan.counter`, a task-local `ByteScanCounter` that is nil outside that test): 2 000 hostile entries inspect exactly 4 times the bytes of 500, and 500 inspect at most 500 × `PackageName.maxLength`.
   - A value that passes never starts with `-`, so it cannot be read as an option.
   - pip names are folded to lower case (ASCII letters only) before validation.
 - **What is left out without counting:**

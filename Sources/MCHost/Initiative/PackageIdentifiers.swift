@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A package name read from a package manager's output, which is untrusted (spec §17.1).
 ///
@@ -62,6 +63,21 @@ enum PackageVersion {
     }
 }
 
+/// The work the patterns do, for the test that bounds what hostile entries cost: the bytes
+/// each match inspects are added to `counter`. Nil, and nothing counted, everywhere else.
+enum ByteScan {
+    @TaskLocal static var counter: ByteScanCounter?
+}
+
+/// A running total of inspected bytes.
+final class ByteScanCounter: Sendable {
+    private let total = Mutex(0)
+
+    var value: Int { total.withLock { $0 } }
+
+    func add(_ bytes: Int) { total.withLock { $0 += bytes } }
+}
+
 /// One pattern of the form `[first][rest]{0,maxLength-1}` over bytes.
 private struct BytePattern: Sendable {
     let first: Set<UInt8>
@@ -76,7 +92,9 @@ private struct BytePattern: Sendable {
 
     func matches<C: Collection>(_ bytes: C) -> Bool where C.Element == UInt8 {
         guard let head = bytes.first, first.contains(head), bytes.count <= maxLength else { return false }
-        return bytes.dropFirst().allSatisfy { rest.contains($0) }
+        var inspected = 1
+        defer { ByteScan.counter?.add(inspected) }
+        return bytes.dropFirst().allSatisfy { inspected += 1; return rest.contains($0) }
     }
 
     private static let lower = "abcdefghijklmnopqrstuvwxyz0123456789"

@@ -191,11 +191,12 @@ private let end = LoginShellPath.endMarker
         try "#!/bin/sh\necho 'profile noise'\nPATH=/opt/tools/bin:/usr/bin:/bin\nexport PATH\nexec /bin/sh -c \"$4\"\n"
             .write(to: shell, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
+        // Both deadlines only have to catch a hang; the probe's own is tested above. A full
+        // parallel run can keep two shells from starting and ending for seconds (it once held
+        // every thread of Dispatch's shared pool), and the probe's 5 s would then fire first.
         let probe = LoginShellPath(
-            // A busy machine can take seconds to start two shells; the deadline itself is
-            // tested elsewhere, so this one only has to catch a hang.
             runner: SystemProcessRunner(timeout: .seconds(120), outputLimit: LoginShellPath.outputLimit),
-            shell: shell.path, currentPath: nil
+            shell: shell.path, currentPath: nil, timeout: .seconds(120)
         )
         let lines = Lines()
         #expect(await probe.resolve(log: lines.append) == "/opt/tools/bin:/usr/bin:/bin")
