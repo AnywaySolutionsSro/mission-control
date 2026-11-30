@@ -203,15 +203,38 @@ extension HostEngine {
         drive.collectWaiters[sessionId]?.count ?? 0
     }
 
-    /// Returns once the session's collection under way has ended.
+    /// Returns once the session's collection under way has ended, or after `collectLimit`:
+    /// an attach whose events never end does not hold its caller for ever. The collection
+    /// goes on; a launch is refused until it ends (`spawn`).
     private func collected(_ sessionId: String) async {
-        await withCheckedContinuation { done in
-            if drive.collecting.contains(sessionId) {
-                drive.collectWaiters[sessionId, default: []].append(done)
-            } else {
-                done.resume()
-            }
+        guard drive.collecting.contains(sessionId) else { return }
+        let waiter = UUID()
+        let (limit, wait) = (drive.collectLimit, drive.collectWait)
+        let timer = Task {
+            await wait(limit)
+            guard !Task.isCancelled else { return }
+            self.stopWaitingForCollect(waiter, of: sessionId)
         }
+        await withCheckedContinuation { done in
+            drive.collectWaiters[sessionId, default: []].append((waiter, done))
+        }
+        timer.cancel()
+    }
+
+    /// A caller stops waiting for the session's collection; the collection goes on.
+    private func stopWaitingForCollect(_ waiter: UUID, of sessionId: String) {
+        guard var waiting = drive.collectWaiters[sessionId],
+              let index = waiting.firstIndex(where: { $0.id == waiter }) else { return }
+        let released = waiting.remove(at: index)
+        drive.collectWaiters[sessionId] = waiting.isEmpty ? nil : waiting
+        log("host: the journal of session \(sessionId) is not read to its end yet; the wait for it stops")
+        released.done.resume()
+    }
+
+    // Test hook.
+    func useCollectLimit(_ limit: Duration, wait: @escaping @Sendable (Duration) async -> Void) {
+        drive.collectLimit = limit
+        drive.collectWait = wait
     }
 
     /// A collection ended: the session is interrupted, with a notice, and nothing of it
@@ -237,7 +260,7 @@ extension HostEngine {
             log("host: the broker folder of session \(sessionId) could not be deleted")
         }
         if read { log("host: collected the journal of session \(sessionId); it is interrupted") }
-        for waiter in drive.collectWaiters.removeValue(forKey: sessionId) ?? [] { waiter.resume() }
+        for waiter in drive.collectWaiters.removeValue(forKey: sessionId) ?? [] { waiter.done.resume() }
     }
 }
 

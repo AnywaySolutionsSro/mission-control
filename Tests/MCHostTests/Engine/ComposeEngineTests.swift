@@ -179,9 +179,11 @@ import Testing
         #expect(await h.status(id) == .idle)
     }
 
-    /// A repeat from another connection while the first send is still under way is not sent
-    /// again and is not answered yet: the send's answer reaches that connection when it returns.
-    /// (A repeat without a connection waits for that answer instead: `RecentInputsTests`.)
+    /// A repeat made from inside the send itself (`ComposeAgent.whileSending`), from another
+    /// connection: it is answered at once with nothing and never waits on the send it is part
+    /// of, and the send's answer reaches that connection when it returns. Unlike
+    /// `RecentInputsTests.aRepeatWhileTheSendIsUnderWayIsAnsweredWhenItReturns` (a repeat beside
+    /// a gated send), this pins the re-entrant case, which once hung this suite.
     @Test func aRepeatDuringTheSendWaits() async throws {
         let agent = ComposeAgent()
         let (h, _) = try await composeHarness([agent])
