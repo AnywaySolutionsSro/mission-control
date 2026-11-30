@@ -393,6 +393,13 @@ read the transport then. A `stop` from the host or a `SIGTERM` ends that wait.
 After either, the agent runs on unattended, and the host gets what it missed from the journal
 when it attaches again.
 
+Both deadlines, and the hello deadline below, are checked on `BrokerChannel`'s own serial
+queue, `octopod.broker.timer` (`BrokerChannel.schedule` in
+`Sources/MCHost/Broker/BrokerServer.swift`), not on Dispatch's shared pool
+(`DispatchQueue.global()`). When that pool is full, a deadline still fires on time; it is not
+held back until the hello or the write it guards has happened anyway. Tests replace the timer
+with `Limits.schedule`.
+
 ### Attaching
 
 `BrokerServer` accepts on the socket.
