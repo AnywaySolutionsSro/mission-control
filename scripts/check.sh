@@ -37,6 +37,19 @@ stop_helpers() {
     # shellcheck disable=SC2086
     [[ -z "$running" ]] || kill -9 $running 2>/dev/null || true
 }
+# The tests a stalled helper started and never ended, from the event stream SwiftPM gave it
+# (`--experimental-event-stream-output <file>` on its command line; coverage.sh asks for one).
+# A test that awaits something that never comes holds no thread, so its stacks cannot name it.
+name_open_tests() {
+    local pid="$1" events
+    events="$(python3 -I scripts/open-tests.py --path-in "$(ps -o command= -ww -p "$pid")")" || true
+    if [[ -z "$events" || ! -f "$events" ]]; then
+        echo "check: helper $pid has no event stream; the tests it was running are not known" >&2
+        return 0
+    fi
+    cp "$events" ".build/hung-helper-$pid-events.jsonl" 2>/dev/null || true
+    python3 -I scripts/open-tests.py "$events" | sed "s/^/check: helper $pid never ended test /" >&2 || true
+}
 tests=""
 watchdog=""
 # The test step runs in a process group of its own: ending the group ends coverage.sh,
@@ -80,6 +93,7 @@ set +m
     for pid in $(helpers); do
         echo "check: helper $pid's stacks are in .build/hung-helper-$pid.txt" >&2
         /usr/bin/sample "$pid" 5 -file ".build/hung-helper-$pid.txt" >/dev/null 2>&1 || true
+        name_open_tests "$pid"
     done
     kill -TERM -- "-$tests" 2>/dev/null || true
     stop_helpers
@@ -109,6 +123,7 @@ fi
 python3 -I scripts/fake-agent.py --self-test
 # The reader of the test log that tells snapshot drift from a real failure.
 python3 -I scripts/snapshot-drift.py --self-test
+python3 -I scripts/open-tests.py --self-test
 # This script, stopped while its tests run, leaves nothing behind (never from inside itself).
 [[ -n "${MC_CHECK_COVERAGE:-}" ]] || scripts/check-selftest.sh
 

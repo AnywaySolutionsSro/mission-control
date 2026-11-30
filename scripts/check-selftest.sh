@@ -72,6 +72,37 @@ stop_with() {
     eventually "! pgrep -f '$marker' >/dev/null" || fail "the watchdog outlived check.sh ($signal)"
 }
 
+# A stalled test step: a stand-in helper (its command line as SwiftPM starts one, with an event
+# stream in which one test started and never ended) outlives the deadline. The watchdog must
+# fail the check, end the stand-in and name that test from the stream.
+stalled() {
+    local log="$WORK/stalled.log" status=0 helper
+    cat > "$WORK/events.jsonl" <<'EOF'
+{"kind":"event","version":0,"payload":{"kind":"runStarted","instant":{"since1970":100.0}}}
+{"kind":"event","version":0,"payload":{"kind":"testStarted","testID":"M.S/ends()/F.swift:1:2","instant":{"since1970":100.5}}}
+{"kind":"event","version":0,"payload":{"kind":"testStarted","testID":"M.S/neverEnds()/F.swift:3:4","instant":{"since1970":101.0}}}
+{"kind":"event","version":0,"payload":{"kind":"testEnded","testID":"M.S/ends()/F.swift:1:2","instant":{"since1970":102.0}}}
+EOF
+    cat > "$WORK/stalled.sh" <<EOF
+#!/bin/sh
+sh -c 'echo \$\$ > "$WORK/helper.pid"; sleep 300' swiftpm-testing-helper --test-bundle-path "$(pwd -P)/.build/coverage/stand-in" \
+    --experimental-event-stream-output "$WORK/events.jsonl" &
+wait
+EOF
+    chmod +x "$WORK/stalled.sh"
+    MC_TEST_DEADLINE=3 MC_CHECK_BUILD=true MC_CHECK_COVERAGE="$WORK/stalled.sh" SNAPSHOT_ARTIFACTS="$WORK" \
+        bash scripts/check.sh > "$log" 2>&1 || status=$?
+    [[ -s "$WORK/helper.pid" ]] || fail "the stalled stand-in did not start"
+    helper="$(cat "$WORK/helper.pid")"
+    [[ $status -ne 0 ]] || fail "a stalled test step passed the check"
+    grep -q "check: helper $helper never ended test M.S/neverEnds()/F.swift:3:4" "$log" || fail "the stalled test was not named: $(cat "$log")"
+    ! grep -q "ends()/F.swift:1:2" "$log" || fail "a test that ended was named as stalled"
+    eventually "! alive $helper" || fail "the stalled stand-in helper outlived the check"
+    # Its stacks and events, saved by the watchdog, are this self-test's own.
+    rm -f ".build/hung-helper-$helper.txt" ".build/hung-helper-$helper-events.jsonl"
+}
+
+stalled
 stop_with TERM 143
 stop_with INT 130
 # KILL runs no trap: the watchdog sees the script gone and ends the test step.
