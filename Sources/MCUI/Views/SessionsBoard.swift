@@ -2,43 +2,62 @@ import MCProtocol
 import SwiftUI
 
 /// Sessions grouped by project, the list beside the open session. The list shows by
-/// default; only the header's list button hides it (then the session fills the area), and
-/// leaving the area brings it back.
+/// default; only the session header's list button hides it (then the session takes its
+/// room), and leaving the area brings it back.
 ///
 /// Each session gets its own session view (`.id`): one view reused for the next session
 /// carried its state over (W4-FIX bug 2), so the ended conversation's rows animated out
 /// inside the next session's list, with its scroll position, the composer's text view
 /// (and undo history), slash suggestions and open panels.
+///
+/// Hiding or showing the list keeps that one view (FEEL1): it sits in the same place of the
+/// same tree either way. The list's column changes width with `PanelMotion`, so the session's
+/// leading edge moves a little on each frame while its trailing edge, its top and its
+/// composer stay put; its conversation keeps its text width until the move settles. The
+/// list rides out with the session's edge, fading and clipped to its column, inert from the
+/// first frame, and leaves the tree once hidden. The header stays.
 struct SessionsBoard: View {
     @Bindable var model: AppModel
     let host: HostAddress?
 
-    /// The inset around an open session, tighter than a list's.
-    static let sessionInset: CGFloat = Metrics.lg
+    /// The gap between the list and the session.
+    static let listGap: CGFloat = Metrics.lg
+    /// The list's column, with its gap, while it shows.
+    static let listColumnWidth: CGFloat = Metrics.sessionListWidth + listGap
 
     /// When the last switch faded: a switch during that fade happens at once.
     @State private var fade = SessionSwitchFade()
+    /// The list as drawn: open or closed, and moving.
+    @State private var panel: PanelMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A panel further out (the sidebar's slot) is moving.
+    @Environment(\.conversationWidthChange) private var outerChange
 
-    var body: some View {
-        content
-            // Only another session cross-fades; the list shown or hidden does not.
-            .animation(fade.animation(at: model.clock(), reduceMotion: reduceMotion), value: model.shownSession?.id)
-            .onChange(of: model.shownSession?.id, switched)
+    init(model: AppModel, host: HostAddress?) {
+        self.model = model
+        self.host = host
+        _panel = State(initialValue: PanelMotion(isOpen: Self.showsList(model)))
     }
 
-    @ViewBuilder private var content: some View {
-        if let session = model.shownSession, !model.isSessionListShown {
-            SessionView(model: model, session: session, host: host)
-                .id(session.id)
-                .padding(Self.sessionInset)
-        } else {
-            board
-        }
+    var body: some View {
+        board
+            // Only another session cross-fades; the list shown or hidden moves its column.
+            .animation(fade.animation(at: model.clock(), reduceMotion: reduceMotion), value: model.shownSession?.id)
+            .onChange(of: model.shownSession?.id, switched)
+            .onChange(of: Self.showsList(model), listChanged)
     }
 
     func switched() {
         fade = fade.switched(at: model.clock())
+    }
+
+    /// The list shows unless it was hidden with a session open.
+    static func showsList(_ model: AppModel) -> Bool {
+        model.isSessionListShown || model.shownSession == nil
+    }
+
+    func listChanged() {
+        PanelMotion.move($panel, to: Self.showsList(model), animation: PanelMotion.animation(reduceMotion: reduceMotion))
     }
 
     private var board: some View {
@@ -54,18 +73,54 @@ struct SessionsBoard: View {
                     EmptyStates.noMatches
                 }
             } else {
-                HStack(alignment: .top, spacing: Metrics.lg) {
-                    list.frame(width: Metrics.sessionListWidth)
-                    if let session = model.shownSession {
-                        SessionView(model: model, session: session, host: host)
-                            .id(session.id)
-                    } else {
-                        EmptyStates.pickSession
-                    }
+                HStack(alignment: .top, spacing: 0) {
+                    listColumn
+                    sessionSlot
                 }
             }
         }
         .padding(Metrics.contentInset)
+        .clipped()
+        .environment(
+            \.conversationWidthChange,
+            PanelMotion.combined(outerChange, panel.widthChange(narrowingBy: Self.listColumnWidth)))
+    }
+
+    /// The list at its full width always (it never wraps or squeezes), at the trailing edge
+    /// of a column whose width moves: it rides with the session's edge, fades, and is cut
+    /// only by its own column. Inert while it closes; gone once closed.
+    @ViewBuilder private var listColumn: some View {
+        let open = panel.isOpen
+        if Self.isListBuilt(panel) {
+            list
+                .frame(width: Metrics.sessionListWidth)
+                .padding(.trailing, Self.listGap)
+                .frame(width: open ? Self.listColumnWidth : 0, alignment: .trailing)
+                .clipped()
+                .opacity(open ? 1 : 0)
+                .modifier(Inert(isInert: !Self.listTakesInput(panel)))
+        }
+    }
+
+    /// The list is in the tree while open and while it closes; once closed it is gone, so it
+    /// neither redraws for the model's changes nor sits in the focus loop.
+    static func isListBuilt(_ panel: PanelMotion) -> Bool {
+        panel.isOpen || panel.isMoving
+    }
+
+    /// Only an open list takes clicks, the keyboard's focus and VoiceOver: from the first
+    /// frame of its closing it is `Inert` (disabled, so a focused row loses the focus).
+    static func listTakesInput(_ panel: PanelMotion) -> Bool {
+        panel.isOpen
+    }
+
+    @ViewBuilder private var sessionSlot: some View {
+        if let session = model.shownSession {
+            SessionView(model: model, session: session, host: host)
+                .id(session.id)
+        } else {
+            EmptyStates.pickSession
+        }
     }
 
     /// Grouped by project, each under a small header (badge and name); every session is
