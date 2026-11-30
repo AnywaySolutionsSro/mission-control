@@ -76,7 +76,7 @@ import Testing
         #expect(await eventually { (try? await BrokerClient(path: path).hello())??.isWelcome == true })
         await live.stop()
         // Stopped: the lock is free and the path is claimed as usual.
-        #expect(SocketPathLock.isFree(socket: path))
+        #expect(eventuallyFree(socket: path))
         let next = BrokerServer(path: path, broker: b.broker)
         try next.start()
         #expect(try await BrokerClient(path: path).hello()?.isWelcome == true)
@@ -90,10 +90,11 @@ import Testing
         // A broker that died left its socket and its lock file; the kernel let go of the lock.
         _ = try SocketPathLock.claim(socket: path)
         try leaveStaleSocketFile(at: path)
-        #expect(SocketPathLock.isFree(socket: path))
+        #expect(eventuallyFree(socket: path))
         let started = ContinuousClock.now
         let server = BrokerServer(path: path, broker: b.broker)
         try server.start()
+        // Guards against the ~2 s wait of a held lock (`SocketPathLock.attempts` × 10 ms), not speed.
         #expect(ContinuousClock.now - started < .seconds(SocketPathLock.attempts / 100))
         #expect(try await BrokerClient(path: path).hello()?.isWelcome == true)
         await server.stop()
@@ -125,14 +126,20 @@ import Testing
         try f.socket("0123456789ab.sock")
         try f.socket("0123456789ac.sock")
         _ = try SocketPathLock.claim(socket: f.root + "/0123456789ac.sock")
+        #expect(eventuallyFree(socket: f.root + "/0123456789ac.sock"))
         #expect(f.listed() == ["0123456789ab.sock", "0123456789ac.sock"].map { f.root + "/" + $0 })
         // A lock path that is no lock file of ours counts as held.
         #expect(mkfifo(SocketPathLock.path(forSocket: f.root + "/0123456789ab.sock"), 0o600) == 0)
         #expect(!SocketPathLock.isFree(socket: f.root + "/0123456789ab.sock"))
         #expect(f.listed() == [f.root + "/0123456789ac.sock"])
         let path = f.root + "/0123456789ac.sock"
-        try SafeRemover.removeSocket(at: path, expected: try #require(Self.identity(path)), inside: f.root)
+        let identity = try #require(Self.identity(path))
+        try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root)
         #expect(Self.identity(path) == nil)
+        #expect(Self.identity(SocketPathLock.path(forSocket: path)) == nil, "its lock file went with it")
+        // A removal that fails leaves no lock file of its own where no socket is.
+        #expect(throws: SafeRemover.Failure.changed) { try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root) }
+        #expect(Self.identity(SocketPathLock.path(forSocket: path)) == nil)
     }
 
     /// Housekeeping judged a socket dead; then a broker started on its path. The new socket stays.

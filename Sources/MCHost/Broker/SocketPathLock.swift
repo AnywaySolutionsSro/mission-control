@@ -82,12 +82,14 @@ final class SocketPathLock: Sendable {
         return unlink(lockPath) == 0
     }
 
-    /// Removes the lock file this lock holds, after its holder removed the socket at `socket`:
-    /// only while the path still names the locked file. A broker waiting for the lock then
-    /// finds the path no longer names its file, and starts again on a new one.
-    func removeFile(socket: String) {
+    /// Removes the lock file this lock holds when no socket is at `socket` (its holder removed
+    /// it, or there was none), and only while the path still names the locked file. A broker
+    /// waiting for the lock then finds the path no longer names its file, and starts again on
+    /// a new one.
+    func removeFileIfUnused(socket: String) {
         let lockPath = Self.path(forSocket: socket)
-        if isNamed(by: lockPath) { unlink(lockPath) }
+        var info = stat()
+        if lstat(socket, &info) != 0, errno == ENOENT, isNamed(by: lockPath) { unlink(lockPath) }
     }
 
     /// Whether no process holds the lock of `socket`'s path right now: there is no lock file,

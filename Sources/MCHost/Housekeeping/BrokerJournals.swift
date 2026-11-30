@@ -196,6 +196,9 @@ extension SafeRemover {
         } catch {
             throw .failed(errno: lockErrno(error))
         }
+        // Its path's lock file goes with it, while it is still held here; also one the claim
+        // just made, when this removal fails and no socket is there.
+        defer { claim.removeFileIfUnused(socket: path) }
         let parent = open(realRoot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard parent >= 0 else { throw .failed(errno: errno) }
         defer { close(parent) }
@@ -204,8 +207,6 @@ extension SafeRemover {
               Identity(device: info.st_dev, inode: info.st_ino) == expected
         else { throw .changed }
         guard unlinkat(parent, name, 0) == 0 else { throw .failed(errno: errno) }
-        // Its path's lock goes with it, while it is still held here.
-        claim.removeFile(socket: path)
     }
 
     /// What a socket path lock that could not be taken says: `EBUSY` when another process
