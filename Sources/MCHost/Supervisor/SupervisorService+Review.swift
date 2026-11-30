@@ -15,7 +15,7 @@ extension SupervisorService {
     typealias ReviewState = [String: (at: Date, files: Int)]
 
     /// The derived board of the goals `keep` takes.
-    func derivedBoard(where keep: (Goal) -> Bool = { _ in true }) async throws -> [GoalWithSteps] {
+    func derivedBoard(where keep: (Goal) -> Bool) async throws -> [GoalWithSteps] {
         let review = await reviewState(for: try boardStore.board().filter { keep($0.goal) })
         return try derive(try boardStore.board().filter { keep($0.goal) }, review: review)
     }
@@ -46,7 +46,7 @@ extension SupervisorService {
     /// counts as one unreviewed file (the placeholder until its count arrives); in a closed
     /// goal it counts none.
     func derive(_ plans: [GoalWithSteps], review: ReviewState) throws -> [GoalWithSteps] {
-        let listed = Dictionary(try sessions.sessions().map { ($0.id, $0) }) { first, _ in first }
+        let listed = Dictionary(firstOfEachKey: try sessions.sessions().map { ($0.id, $0) })
         let proposed = Set(openRecords().flatMap { Self.briefs(of: $0.proposal.action) ?? [] }.compactMap(\.stepId))
         return plans.map { plan in
             GoalWithSteps(goal: plan.goal, steps: plan.steps.map { step in

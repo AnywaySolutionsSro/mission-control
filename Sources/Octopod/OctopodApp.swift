@@ -104,9 +104,13 @@ extension HostRuntime {
         runsInitiative: Bool
     ) -> HostRuntime {
         let log = AppLog.host(writingTo: paths.logsDir)
+        let agentEnvironment = AgentEnvironment.scrubbed(ProcessInfo.processInfo.environment, path: nil)
         return HostRuntime(
             paths: paths, helpers: helpers, tmuxServer: tmuxServer, home: NSHomeDirectory(),
-            runner: SystemProcessRunner(), updateRunner: SystemProcessRunner(timeout: .seconds(600)),
+            // The agents' probes and updates (and tmux) get the environment the agents get, so a
+            // probe never reports a sign-in by an API key that sessions do not have (Z3 M-5).
+            runner: SystemProcessRunner(environment: agentEnvironment),
+            updateRunner: SystemProcessRunner(timeout: .seconds(600), environment: agentEnvironment),
             // This Mac's git, located once: every part of the host runs it.
             git: GitTools.locate(lookup: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16)),
             hookProcesses: SpawnedHookProcess(),

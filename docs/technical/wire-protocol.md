@@ -159,7 +159,9 @@ Every subscription starts with a snapshot. `HostEngine.subscribe` (`Sources/MCHo
 1. The snapshot.
 2. `usage`, at `lastSeq`, when the host has limits.
 3. The lifecycle greeting (`agentInventory` and lifecycle state).
-4. `supervisorBudget`, when the supervisor exists.
+4. `lingeringSessions`, when agents from before the update still run without Octopod.
+5. `lingeringCheckFailed(true)`, while the listing of those agents keeps failing.
+6. `supervisorBudget`, when the supervisor exists.
 
 A snapshot carries:
 
@@ -173,13 +175,16 @@ The snapshot is stored as an event at most once per `HostEngine.snapshotInterval
 
 ### The cursor
 
-The client sends the last `seq` it saw in `hello(cursor:)`. **The host does not use it.** `subscribe(from:)` always answers with a fresh snapshot and never replays stored events. The doc comment on `HostConnection` still says the host replays what was missed. The code does not.
+The client sends the last `seq` it saw in `hello(cursor:)`. **The host does not use it.** `subscribe(from:)` always answers with a fresh snapshot and never replays stored events, as the doc comment on `HostConnection` says.
 
 On the client, `HostConnection.deliver` (`Sources/MCClient/HostConnection.swift`) applies these rules:
 
 - A snapshot is always delivered and resets `lastSeq`.
 - A `usage` event is always delivered.
 - Any other event at or below `lastSeq` is dropped as a duplicate.
+- `decisionState` is not an event: it is delivered whatever `lastSeq` is, and does not move it.
+
+The host never answers a request with an event under a number it already used. Such a reply would be dropped by a client that is caught up, and one that arrived before the real event of that number would make the client drop the real event.
 
 ### Slow subscribers
 
@@ -189,7 +194,7 @@ Each subscriber has a buffer of `HostEngine.subscriberBuffer` (1 024) messages. 
 
 - `ProtocolVersion.current` is `3`. Version 2 added `DecidedBy.phone`. Version 3 added the structured-session types (see [Structured sessions](#structured-sessions-version-3)).
 - The client reads the snapshot's `protocolVersion`. If it is higher than its own, the client stops reconnecting and shows `HostConnection.updateMessage`. When a newer snapshot does not decode at all, `HostConnection.announcedVersion` still reads the version from the raw line.
-- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `adaptiveAck` (the host reads acknowledgements of bytes still arriving and admits lines by time on a slow link; only with it does a client acknowledge in small steps, see [remote-link.md](remote-link.md#flow-control)), `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds `ping`, `linkAck`, `structuredErrors` and `signInTerminal`: the host does not serve structured sessions yet. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)). `supervisorAssistant` says the host serves the [assistant's messages](#the-assistants-messages); `HostFeature.current` holds it. `ClientMessage.requiredFeature` names the feature a message needs (`supervisorAssistant` for those ten, nil for every other), and `isServed(by:)` says whether a host that announced a set of features serves it (`Sources/MCProtocol/AssistantMessages.swift`). A client sends none of them to a host that does not announce it. `assistantEdits` says the host serves `orderGoals`, `reviseBrief` and a batch's single proof (`StartOrigin.batch`); `HostFeature.current` holds it, and those two messages need it. `memoryView` says the host lists every note (`openMemory`, `closeMemory`, `memoryNotes`); `HostFeature.current` holds it and those two messages need it. `supervisorStreaming` says the host streams the Supervisor's answers and serves `stopSupervisorTurn` and `newSupervisorConversation` ([The Supervisor's streamed answers](#the-supervisors-streamed-answers)); `HostFeature.current` holds it, and those two messages need it. `SupervisorContext.Area` has `supervisor` (the Supervisor page); an older host decodes it as `unknown` and attaches no context. `grants` says the host serves [standing grants](#standing-grants); `HostFeature.current` holds it, and the grant messages need it. `supervisorHelping` says the host answers `supervisorHelping` with the last seven days' counts ([Is it helping?](#is-it-helping)); `HostFeature.current` holds it, and that message needs it. `messageAuthors` says the host marks a user message a standing grant sent with `TimelineItem.author` ([supervisor.md](supervisor.md#who-sent-a-message)); `HostFeature.current` holds it, and a client draws the mark only from such a host.
+- `HostFeature` (`Sources/MCProtocol/HostFeature.swift`) lists optional abilities: `ping`, `linkAck`, `adaptiveAck` (the host reads acknowledgements of bytes still arriving and admits lines by time on a slow link; only with it does a client acknowledge in small steps, see [remote-link.md](remote-link.md#flow-control)), `structuredSessions`, `structuredErrors`, `signInTerminal` (the host answers `openSignInTerminal` with `signInTerminal`; a client sends it to no other host) and `runsProposedControls` (the host claims and runs a supervisor's session control on `recordProposalControl`; a client sends that to no other host, see [supervisor.md](supervisor.md#session-control)). `HostFeature.current` is what the host announces. It is listed by hand and holds all fifteen features, `structuredSessions` and `confirmsInput` (the host answers `sendText` with `inputState`) among them. The client reads `features` from the raw snapshot line with `HostFeature.announced(in:)`. It pings only a host that announces `ping`, and sends acknowledgements and uses the fast liveness limits only with one that announces `linkAck` ([remote-link.md](remote-link.md#liveness)). `supervisorAssistant` says the host serves the [assistant's messages](#the-assistants-messages); `HostFeature.current` holds it. `ClientMessage.requiredFeature` names the feature a message needs (`supervisorAssistant` for those ten, nil for every other), and `isServed(by:)` says whether a host that announced a set of features serves it (`Sources/MCProtocol/AssistantMessages.swift`). A client sends none of them to a host that does not announce it. `assistantEdits` says the host serves `orderGoals`, `reviseBrief` and a batch's single proof (`StartOrigin.batch`); `HostFeature.current` holds it, and those two messages need it. `memoryView` says the host lists every note (`openMemory`, `closeMemory`, `memoryNotes`); `HostFeature.current` holds it and those two messages need it. `supervisorStreaming` says the host streams the Supervisor's answers and serves `stopSupervisorTurn` and `newSupervisorConversation` ([The Supervisor's streamed answers](#the-supervisors-streamed-answers)); `HostFeature.current` holds it, and those two messages need it. `SupervisorContext.Area` has `supervisor` (the Supervisor page); an older host decodes it as `unknown` and attaches no context. `grants` says the host serves [standing grants](#standing-grants); `HostFeature.current` holds it, and the grant messages need it. `supervisorHelping` says the host answers `supervisorHelping` with the last seven days' counts ([Is it helping?](#is-it-helping)); `HostFeature.current` holds it, and that message needs it. `messageAuthors` says the host marks a user message a standing grant sent with `TimelineItem.author` ([supervisor.md](supervisor.md#who-sent-a-message)); `HostFeature.current` holds it, and a client draws the mark only from such a host.
 - `ClientFeature` (same file) lists what a client announces in its `hello`: `structuredErrors`; `notesCards` (it draws `DecisionRecord.notes` on every card that offers Approve; without it the host refuses its approval of a record with notes); `timelineAppend` (it reads `timelineAppend`, see [Appended text](#appended-text)); `lineParts` (it joins `linePart` pieces, see [Long lines in pieces](#long-lines-in-pieces)); `adaptiveAck` (it acknowledges in steps of a tenth of a second of the link and once the host is quiet; only for such a client does the host admit lines by time on a slow link, see [remote-link.md](remote-link.md#flow-control)); and `threadDeltas` (it reads `threadDelta` and `threadActivity`, see [The Supervisor's streamed answers](#the-supervisors-streamed-answers)). `ClientFeature.current` is what this client announces (`ClientFeature.announced`, sent by `HostConnection`). The host reads the list with `ClientFeature.named(in:)` and skips unknown names; a `hello` without the field announces nothing.
 
 Compatibility inside one version rests on optional fields:
@@ -232,10 +237,27 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Doctor | `applyConfigChange`, `undoConfigChange` (only the message id; the host applies the change it stored) |
 | The terminal engine's, still read | `sendNow`, `answerTrustPrompt`, `submitLoginCode`: the current client sends none; the host answers each with `error("not available")`, code `unavailable`, and does nothing else ([session-engine-tmux.md](session-engine-tmux.md#wire-messages-of-the-old-engine)) |
 
-Twelve messages can carry a `PresenceProof` that the host checks: `decide`, `startSession` (a proposal's brief always, from a laptop: `PresenceStatement.startBrief(proposalId:brief:briefHash:)`, bound to the brief the host stored, see [supervisor.md](supervisor.md#briefs-acted-on-by-id)), `resumeConversation`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `purgeCleanup`, `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) `openSoftwareUpdate` (`PresenceStatement.openSoftwareUpdate`), `runHookTest` (`PresenceStatement.hookTest(messageId:detailHash:)`, signed as `hook-test|<message id>|<hash of the stored test>`; checked in the handler, `HostEngine.hookTestRefusal`), and `applyConfigChange` and `undoConfigChange` (always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes)). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
+These messages carry a `PresenceProof` that the host checks from a laptop (`HostEngine.presenceStatement`, `Sources/MCHost/Engine/HostEngine+Presence.swift`):
+
+- `decide`: an allow of a request the rules escalated, or any allow "for this session". The proof also covers its `scope`, `form` and `switchMode`.
+- `startSession` and `resumeConversation`: a start in a mode that does more without asking than `rules` (`PermissionMode.runNeedsPresence`: `acceptEdits` and `bypass`; `plan` and `rules` need none). A proposal's brief always needs one, whatever its mode: `PresenceStatement.startBrief(proposalId:brief:briefHash:)`, bound to the brief the host stored, see [supervisor.md](supervisor.md#briefs-acted-on-by-id).
+- `resumeSession` and `wakeSession`: a session whose stored mode needs one by the same rule (`PresenceStatement.resume`).
+- `setSessionMode`: any switch that is not to a narrower mode than the session's own (`HostEngine.modeStatement`).
+- `runCommand`: a command the agent's own table says needs presence (`HostEngine.commandNeedsPresence`).
+- `addProjectSource`, `removeProjectSource`, `purgeCleanup`.
+- `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) and `openSoftwareUpdate`.
+- `endLingeringSessions` (bound to the ids, in order) and `skipLingeringCheck`.
+- `applyConfigChange` and `undoConfigChange`: always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes).
+- `giveGrant`, bound to the draft's hash.
+- `beginLogin` and `openSignInTerminal` (`HostEngine.refuseSignIn`), and `updateAgent` (`HostEngine.refuseUpdate`), checked in `handle`.
+- `runHookTest` (`PresenceStatement.hookTest(messageId:detailHash:)`, signed as `hook-test|<message id>|<hash of the stored test>`; checked in the handler, `HostEngine.hookTestRefusal`).
+- `recordProposalControl`: the proof of the request it claims.
+- `openInTerminal` and `returnFromTerminal`: checked in the hand-off (`HostEngine+Handoff.swift`).
+
+See [presence-and-phone.md](presence-and-phone.md).
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
-A `decide` the host refuses while its decision is still pending is answered with the error and then `event(decisionResolved)` carrying the record with status `pending`, to that client only: the client's card comes back.
+A `decide` the host refuses while its decision is still pending is answered with the error and then `decisionState` carrying the record with status `pending`, to that client only (`HostEngine.decide`, `HostEngine.stillPending`). A `decide` of a decision that is already resolved is answered with `decisionState` carrying the resolved record. `decisionState` is a reply, not a numbered event: the client applies it whatever its last seq (`AppModel.applyDecisionState`), so the card comes back on a client that is caught up, on a laptop and on the Studio's own window. A pending record of a decision the client already saw resolved is older than that resolution and changes nothing. An older client skips the line; its card comes back with the next snapshot.
 
 ## Server messages
 
@@ -244,6 +266,7 @@ All cases of `ServerMessage`.
 | Area | Messages |
 |---|---|
 | Link | `event`, `error`, `failure`, `pong` |
+| Decisions | `decisionState` (the answer to this client's `decide`) |
 | Projects | `projects`, `conversations`, `projectLogo`, `projectLogoCandidates` |
 | Project sources | `projectSources` (each folder's `suggestions` ride in its `ProjectSourceStatus`; absent from an older host), `projectSourcePreview`, `directoryListing` |
 | Timeline | `timeline`, `timelineAppend` |

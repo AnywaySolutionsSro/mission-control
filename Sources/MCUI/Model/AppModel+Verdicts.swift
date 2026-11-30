@@ -16,6 +16,16 @@ extension AppModel {
         decided = Self.capped(merged.map(\.element))
     }
 
+    /// The host's answer to this client's verdict (`ServerMessage.decisionState`): a refused
+    /// verdict's record, still pending, brings the card back; a resolved one settles it as
+    /// `decisionResolved` does. It is no numbered event, so it may arrive after a resolution
+    /// broadcast later: a pending record this client already saw resolved is older than that
+    /// resolution and changes nothing.
+    func applyDecisionState(_ record: DecisionRecord) {
+        if record.status == .pending, decided.contains(where: { $0.id == record.id }) { return }
+        apply(.decisionResolved(record))
+    }
+
     /// At most `decidedLimit` of each kind, in order: what rules decided or expired (the
     /// feed) and what the user decided are capped apart, so neither crowds out the other.
     static func capped(_ records: [DecisionRecord]) -> [DecisionRecord] {

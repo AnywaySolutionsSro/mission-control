@@ -33,9 +33,8 @@ import Testing
         let allowed = try #require(try h.decision(pending.id))
         #expect(allowed.status == .allowed && allowed.decidedBy == .user)
         // The second decision changes nothing: this client gets the record as it is.
-        // (The agent goes on meanwhile, so the event's number is not compared.)
         let again = await h.engine.handle(.decide(id: pending.id, verdict: .deny, message: nil))
-        #expect(again.count == 1 && again.first?.hostEvent?.resolvedDecision == allowed)
+        #expect(again.count == 1 && again.first?.decisionState == allowed)
         #expect(await eventually { await h.status(id) == .idle })
         #expect(h.transport?.unmetExpectations == [])
         let responses = h.transport?.written.filter { $0["type"] == "control_response" } ?? []
@@ -218,7 +217,7 @@ import Testing
         let withdrawn = try rig.stored(first)
         #expect(withdrawn.status == .expired && withdrawn.reason == HostEngine.replacedReason)
         // The card the user read can no longer answer anything.
-        #expect(await rig.decide(first, .allow) == [.event(seq: await rig.engine.lastSeq, .decisionResolved(withdrawn))])
+        #expect(await rig.decide(first, .allow) == [.decisionState(withdrawn)])
         #expect(rig.stub.calls.answers.isEmpty)
         // A rule never allows under an id the user is deciding: denied, and the card goes.
         let third = try await rig.answered(Asked.tool("Read", ["file_path": .string(rig.h.projectPath + "/a")]))
@@ -293,7 +292,7 @@ import Testing
         let sent: ApprovalAnswer = stored.status == .allowed ? .allow(scope: .once, switchMode: nil) : .deny(message: nil)
         #expect(rig.stub.calls.answers == [sent])
         // The loser got the record as it is, to itself only.
-        #expect([first, second].contains([.event(seq: await rig.engine.lastSeq, .decisionResolved(stored))]))
+        #expect([first, second].contains([.decisionState(stored)]))
         // One resolution was announced: the stored events say so, whatever a subscriber has read by now.
         #expect(try rig.h.store.events(after: 0).compactMap(\.1.resolvedDecision) == [stored])
         for recorder in [rig.events, laptop] {
@@ -616,7 +615,7 @@ import Testing
         let replies = await rig.decide(record, .allow)
         let stored = try rig.stored(record)
         #expect(stored.status == .denied)
-        #expect(replies == [.event(seq: await rig.engine.lastSeq, .decisionResolved(stored))])
+        #expect(replies == [.decisionState(stored)])
         #expect(rig.stub.calls.answers.isEmpty)
     }
 
@@ -660,7 +659,7 @@ import Testing
         let expired = try rig.stored(pending)
         #expect(expired.status == .expired && expired.reason == HostEngine.turnInterruptedReason)
         // A late answer finds nothing to answer.
-        #expect(await rig.decide(pending, .allow) == [.event(seq: await rig.engine.lastSeq, .decisionResolved(expired))])
+        #expect(await rig.decide(pending, .allow) == [.decisionState(expired)])
         #expect(rig.stub.calls.answers.isEmpty)
         #expect(await rig.engine.heldRequestCount == 0)
         // An interrupt the agent does not take is reported; what was pending is gone all the same.
@@ -683,7 +682,7 @@ import Testing
         // The interrupt has not returned, and the decision is expired and unheld already.
         let expired = try rig.stored(pending)
         #expect(expired.status == .expired && expired.reason == HostEngine.turnInterruptedReason)
-        #expect(await rig.decide(pending, .allow) == [.event(seq: await rig.engine.lastSeq, .decisionResolved(expired))])
+        #expect(await rig.decide(pending, .allow) == [.decisionState(expired)])
         #expect(rig.stub.calls.answers.isEmpty)
         #expect(await rig.engine.heldRequestCount == 0)
         rig.stub.releaseInterrupt()

@@ -49,7 +49,7 @@ extension ProposalStore {
                 let highest = try db.query(
                     "SELECT COALESCE(MAX(revision), 0) FROM supervisor_brief_revisions WHERE proposal_id = ? AND brief = ?",
                     [.text(id.uuidString), .int(Int64(brief))]
-                ) { $0.int(0) }.first ?? 0
+                ) { $0.int(0) }.reduce(0, +)
                 guard highest >= 0, highest < BoardLimits.revisions else { return nil }
                 let next = Int(highest) + 1
                 try db.execute(
@@ -89,7 +89,7 @@ extension ProposalStore {
     }
 
     private static func kept(_ db: SQLiteDatabase) throws -> Int {
-        try db.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.first ?? 0
+        try db.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.reduce(0, +)
     }
 
     /// Deletes the revisions of the brief, of a record other than `id`, whose newest is oldest.

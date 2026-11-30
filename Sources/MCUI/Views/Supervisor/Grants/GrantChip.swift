@@ -27,12 +27,7 @@ struct GrantChip: View {
                 .fixedSize()
                 .help(Self.revokeAllTitle)
                 Menu {
-                    ForEach(live) { grant in
-                        Section(GrantWords.scope(of: grant, title: model.goalTitle)) {
-                            Button("Revoke") { model.revokeGrant(grant.id) }
-                            Button("Revoke and interrupt its sessions") { model.revokeGrant(grant.id, interruptSessions: true) }
-                        }
-                    }
+                    ForEach(live, content: grantSection)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -61,9 +56,25 @@ struct GrantChip: View {
         return pending ? pendingNote : staleNote
     }
 
+    /// One grant's rows of the menu: Revoke, and Revoke and interrupt its sessions.
+    func grantSection(_ grant: SupervisorGrant) -> some View {
+        Section(GrantWords.scope(of: grant, title: model.goalTitle)) {
+            ChoiceButton(value: grant.id, choose: revoke) { Text("Revoke") }
+            ChoiceButton(value: grant.id, choose: revokeAndInterrupt) { Text("Revoke and interrupt its sessions") }
+        }
+    }
+
+    func revoke(_ id: UUID) {
+        model.revokeGrant(id)
+    }
+
+    func revokeAndInterrupt(_ id: UUID) {
+        model.revokeGrant(id, interruptSessions: true)
+    }
+
     /// "Revoke all grants (⌃⌘.)": the key from the shortcut table.
     static var revokeAllTitle: String {
-        "Revoke all grants" + (ShortcutCatalog.hint(for: .revokeAllGrants).map { " (\($0))" } ?? "")
+        "Revoke all grants" + ShortcutCatalog.helpSuffix(ShortcutCatalog.hint(for: .revokeAllGrants))
     }
 }
 
@@ -91,7 +102,7 @@ struct GrantSessionEnd: View {
     var body: some View {
         if let session = model.grantSession(of: record) {
             let confirming = model.grants.endingSession == session.id
-            Button(action: { press(session) }) {
+            ChoiceButton(value: session, choose: press) {
                 PillLabel(title: confirming ? Self.confirmTitle : Self.title, symbol: "stop.circle", key: nil)
             }
             .buttonStyle(PillStyle(kind: confirming ? .deny : .outline))

@@ -156,6 +156,12 @@ import Testing
         #expect(sent.all == [.addSupervisorNote(projectPath: F.path, text: "Fridays only")])
     }
 
+    @Test func theFieldSendsItsTrimmedText() throws {
+        let page = try #require(model.projectPage)
+        NoteField(model: model, page: page, text: "  Fridays only  ").submit()
+        #expect(sent.all == [.addSupervisorNote(projectPath: F.path, text: "Fridays only")])
+    }
+
     @Test func aDoubleClickSendsOnceUntilTheHostAnswers() throws {
         let id = propose(8, .saveNote(projectPath: F.path, text: "Fridays only"))
         let page = try #require(model.projectPage)

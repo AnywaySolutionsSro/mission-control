@@ -52,7 +52,7 @@ extension HostEngine {
         guard case .success(let choice) = await sessionCatalog(of: session).validate(model: model, effort: effort) else {
             return [.error("unknown model or effort")]
         }
-        let driver = registry.session(session.id)
+        let driver = liveDriver(session.id)
         // Each part is stored once the agent took it: a model taken and an effort refused
         // leave the stored launch as the agent now runs. Only these two fields are written,
         // after the waits: whatever else of the launch was stored meanwhile (the

@@ -624,7 +624,7 @@ main() {
         live
         return 0
     fi
-    ph_require tmux jq python3 git uuidgen
+    ph_require tmux jq python3 git uuidgen openssl
     [[ -x "$PH_APP" ]] || ph_fail "$PH_APP not found: run swift build, or pass --app"
     CASES="$(realpath "$(mktemp -d "${TMPDIR:-/tmp}/mc-parity-cases.XXXXXX")")"
     local n

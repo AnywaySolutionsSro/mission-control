@@ -107,8 +107,8 @@ public actor TimelineService {
 
     // MARK: - Watches
 
-    /// Answers `client` (everything with `reset` when `after` is nil or unknown, else what
-    /// changed after it) and keeps pushing until it unwatches.
+    /// Answers `client` (everything with `reset` when `after` is nil, unknown or an item a
+    /// seed stored, else what changed after it) and keeps pushing until it unwatches.
     public func watch(_ session: SessionInfo, after: String?, client: TimelineClient) {
         let timeline = timeline(for: session.id)
         let changes = after.flatMap { timeline.store.changes(after: $0) }
@@ -179,6 +179,7 @@ public actor TimelineService {
         let timeline = timeline(for: sessionId)
         if reset { timeline.clear() }
         for item in items { store(item, in: timeline) }
+        if reset { timeline.store.markSeeded() }
         flush(timeline, by: .ingest)
         schedulePacedPush(timeline)
     }

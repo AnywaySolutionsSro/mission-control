@@ -18,6 +18,10 @@ extension AppModel {
         if error.code == .presenceRequired, proveWake(subject) { return }
         agents.requestFailed(subject)
         commandsFailed(subject)
+        if subject.answers(RequestName.sendText), let sessionId = subject.sessionId,
+           let clientId = subject.itemId.flatMap(UUID.init(uuidString:)) {
+            messageNotConfirmed(clientId, in: sessionId)
+        }
         if subject.answers(RequestName.runCommand), subject.itemId == SessionCommand.Name.stopTask.rawValue,
            let sessionId = subject.sessionId {
             // The refusal stays on the task's row; the toast below says it too.

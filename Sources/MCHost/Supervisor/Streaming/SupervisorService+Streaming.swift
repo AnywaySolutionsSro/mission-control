@@ -120,7 +120,7 @@ extension SupervisorService {
             draft.append(text)
             flush(&draft, force: false)
             drafts[path] = draft
-            scheduleFlush(path)
+            scheduleFlush(path, draft)
         case .activity(let name, let state):
             flush(&draft, force: true)
             let activity = ThreadActivity.tool(
@@ -155,8 +155,8 @@ extension SupervisorService {
     /// for the model's next event; then the next. One flush waits per thread.
     /// A client without room is not waited for: while only such clients are owed text, the
     /// flush looks again after `DeltaPacer.slowest`, so it never spins. Closed clients go.
-    private func scheduleFlush(_ path: String) {
-        guard draftFlushes[path] == nil, let draft = drafts[path] else { return }
+    private func scheduleFlush(_ path: String, _ draft: ThreadDraft) {
+        guard draftFlushes[path] == nil else { return }
         dropClosed(path)
         let owed = streamingClients(path).compactMap { client in
             draft.due(for: client.id, backlog: client.backlog).map { (due: $0, room: client.room > 0) }
@@ -166,7 +166,7 @@ extension SupervisorService {
         let (run, sleep) = (draft.run, draftSleep)
         draftFlushes[path] = Task {
             await sleep(wait)
-            await self.flushDue(path, run: run)
+            self.flushDue(path, run: run)
         }
     }
 
@@ -177,9 +177,7 @@ extension SupervisorService {
     }
 
     private func dropClosed(_ path: String) {
-        for (id, client) in subscribers[path] ?? [:] where client.isClosed {
-            subscribers[path]?[id] = nil
-        }
+        subscribers[path] = subscribers[path]?.filter { !$0.value.isClosed }
     }
 
     /// The held-back flush of `run`'s draft in `path`.
@@ -188,7 +186,7 @@ extension SupervisorService {
         draftFlushes[path] = nil
         flush(&draft, force: false)
         drafts[path] = draft
-        scheduleFlush(path)
+        scheduleFlush(path, draft)
     }
 
     private func flush(_ draft: inout ThreadDraft, force: Bool) {

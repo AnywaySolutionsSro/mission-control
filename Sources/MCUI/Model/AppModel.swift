@@ -488,6 +488,8 @@ public final class AppModel {
         switch message {
         case .event(_, let event):
             apply(event)
+        case .decisionState(let record):
+            applyDecisionState(record)
         case .projects(let list):
             projects = list.sorted { $0.name < $1.name }
             hasProjectList = true

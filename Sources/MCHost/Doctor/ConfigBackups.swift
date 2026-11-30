@@ -82,13 +82,16 @@ struct ConfigBackups: Sendable {
         return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
     }
 
-    /// Writes a new file `name` in `folder`, mode 600; never over an existing one.
-    func write(_ data: Data, named name: String, in folder: URL) throws(Failure) {
+    /// Writes a new file `name` in `folder`, mode 600; never over an existing one. `writeAll`
+    /// writes the bytes to the open file (tests pass one that fails, as a full disk would).
+    func write(
+        _ data: Data, named name: String, in folder: URL, writeAll: (Data, Int32) -> Bool = ConfigWriter.writeAll
+    ) throws(Failure) {
         let path = folder.appendingPathComponent(name).path
         let descriptor = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw .notWritten }
         defer { close(descriptor) }
-        guard fchmod(descriptor, 0o600) == 0, ConfigWriter.writeAll(data, to: descriptor) else { throw .notWritten }
+        guard fchmod(descriptor, 0o600) == 0, writeAll(data, descriptor) else { throw .notWritten }
     }
 
     /// The backup file `name` of `folder`; nil when there is none.

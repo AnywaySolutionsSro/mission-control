@@ -303,11 +303,12 @@ struct SupervisorTool: Sendable {
     }
 
     static func schema(_ properties: [String: JSONValue] = [:], required: [String] = []) -> JSONValue {
-        .object([
+        let schema: [String: JSONValue] = [
             "type": .string("object"),
             "properties": .object(properties),
             "additionalProperties": .bool(false),
-        ].merging(required.isEmpty ? [:] : ["required": .array(required.map(JSONValue.string))]) { $1 })
+        ]
+        return .object(required.isEmpty ? schema : schema.withValue(.array(required.map(JSONValue.string)), forKey: "required"))
     }
 
     /// A session id field, shared by every tool that takes one.

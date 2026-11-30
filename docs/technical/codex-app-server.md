@@ -930,7 +930,9 @@ messages, then checks the files and builds the parts.
 - A message that begins with `/<name>`, where `<name>` is in `CodexParity.names`, is
   refused before anything is written, with `refused("Use the command palette for /<name>")`.
   app-server reads no slash command, so the text would only reach the model; and a command
-  typed as text would go round the presence check. `/init` followed by anything is refused
+  typed as text would go round the presence check. The name is compared as typed: since
+  app-server runs no typed command in any case, `/MCP` only reaches the model as text, which
+  runs nothing (live check 2.12 records what Codex does). `/init` followed by anything is refused
   the same way.
 - Any other text is sent as typed.
 - A skill mention is a `skill` part when Codex listed the skill with a usable file. The

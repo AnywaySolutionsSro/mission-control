@@ -77,6 +77,10 @@ struct PresenceProtocolTests {
         #expect(PresenceStatement.formHash(["a": a, "b": b]) == PresenceStatement.formHash(["b": b, "a": a]))
         #expect(PresenceStatement.formHash(["a": a, "b": b]) != PresenceStatement.formHash(["a": b, "b": a]))
         #expect(PresenceStatement.formHash(["x": .number(.infinity)]) == PresenceStatement.unreadableForm)
+        // The signed JSON of a draft, a brief or a command sorts its keys; what cannot be
+        // written is signed as the fallback the caller names.
+        #expect(PresenceStatement.sortedJSON(["b": 1, "a": 2], or: "x") == #"{"a":2,"b":1}"#)
+        #expect(PresenceStatement.sortedJSON(["a": Double.nan], or: "x") == "x")
         // No detail or note can pass for the extras: they start after bytes no card shows.
         let forged = DecisionRecord(
             id: id, sessionId: "s", requestId: "r", toolName: "Bash", headline: "h", detail: "git push", status: .pending,

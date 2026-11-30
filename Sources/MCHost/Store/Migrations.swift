@@ -147,6 +147,9 @@ enum Migrations {
         // 21: what the host must know after a restart (`Store+Restarts`): each terminal
         // window's processes, and the presence proofs already used.
         Store.restartsMigration,
+        // 22: the messages handed to agents, by client id (`Store+Inputs`), so one sent again
+        // after a restart is not given to its agent twice.
+        Store.inputsMigration,
     ]
 
     static let sessionLaunch = [

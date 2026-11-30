@@ -110,7 +110,9 @@ public struct ReviewFileReader: Sendable {
     static func descriptorPath(_ fd: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(fd, F_GETPATH, &buffer) == 0 else { return nil }
-        return String(cString: buffer)
+        // The kernel's path ends at its NUL, within the buffer.
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Lines without their breaks (LF or CRLF); a final line break adds no empty line.

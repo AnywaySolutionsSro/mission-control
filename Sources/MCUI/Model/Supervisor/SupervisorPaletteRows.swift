@@ -61,8 +61,8 @@ public enum SupervisorPaletteRows {
     static let revokeGrantsRow = row(.revokeGrants)
     /// The rows a host without the assistant can serve.
     static let basic: [PaletteRow] = all.filter { row in
-        if case .supervisor(let kind) = row.action { return !kind.needsAssistant }
-        return false
+        guard case .supervisor(let kind) = row.action, !kind.needsAssistant else { return false }
+        return true
     }
 
     /// The section as this host can serve it; "Revoke all grants" only while a grant is live.

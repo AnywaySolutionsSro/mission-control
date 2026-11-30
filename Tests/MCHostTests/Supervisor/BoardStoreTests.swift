@@ -334,6 +334,13 @@ import Testing
                 + "VALUES (?, ?, 99, 'Extra', NULL, 'free', '', 'todo', NULL)", [.text(UUID().uuidString), .text(id.uuidString)])
         #expect(try board.board().first?.steps == saved.steps)
     }
+
+    @Test func aGoalWhoseStoredStatusIsUnknownReadsAsPausedAndCanBeReopened() throws {
+        let saved = try board.save(draft, id: id, at: t0)
+        try store.rawDatabase.execute("UPDATE supervisor_goals SET status = 'someday' WHERE id = ?", [.text(saved.goal.id.uuidString)])
+        try board.setGoal(saved.goal.id, status: .active, follows: nil)
+        #expect(try board.board().first?.goal.status == .active)
+    }
 }
 
 extension GoalWithSteps {

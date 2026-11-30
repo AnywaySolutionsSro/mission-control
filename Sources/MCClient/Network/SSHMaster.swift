@@ -35,17 +35,22 @@ public struct SSHMaster: Sendable {
     /// that path, is removed (`SSHControlDirectory.removeDeadSocket`). No other socket in the
     /// directory is touched.
     public func exit() async {
-        var masters: [String: SSHOptions] = [:]
+        // Each master's `ssh -O exit` and `ssh -G` arguments, by its ControlPath: all three
+        // exist together, for options with a ControlPath.
+        var masters: [String: (exit: [String], query: [String])] = [:]
         for options in [options, options.forControlChannel] {
-            if let path = options.controlPath {
-                masters[path] = options
+            if let path = options.controlPath, let exit = options.control(.exit, host: host),
+               let query = SSHControlPathQuery.arguments(options: options, host: host) {
+                masters[path] = (exit, query)
             }
         }
         guard !masters.isEmpty else { return }
-        let (host, launcher, timeout) = (host, launcher, timeout)
+        let (launcher, timeout) = (launcher, timeout)
         let reports = await withTaskGroup(of: Report.self) { group in
-            for (path, options) in masters {
-                group.addTask { await Self.report(path: path, options: options, host: host, launcher: launcher, timeout: timeout) }
+            for (path, arguments) in masters {
+                group.addTask {
+                    await Self.report(path: path, exit: arguments.exit, query: arguments.query, launcher: launcher, timeout: timeout)
+                }
             }
             return await group.reduce(into: []) { $0.append($1) }
         }
@@ -64,11 +69,8 @@ public struct SSHMaster: Sendable {
 
     /// Runs `ssh -O exit` and `ssh -G` for one master at the same time.
     static func report(
-        path: String, options: SSHOptions, host: HostAddress, launcher: any ProcessLauncher, timeout: Duration
+        path: String, exit: [String], query: [String], launcher: any ProcessLauncher, timeout: Duration
     ) async -> Report {
-        // Both are non-nil: `options` has a ControlPath.
-        let exit = options.control(.exit, host: host) ?? []
-        let query = SSHControlPathQuery.arguments(options: options, host: host) ?? []
         async let stderr = run(arguments: exit, launcher: launcher, timeout: timeout)
         async let expanded = SSHControlPathQuery.run(arguments: query, launcher: launcher, timeout: timeout)
         return Report(controlPath: path, stderr: await stderr, expandedPath: await expanded)

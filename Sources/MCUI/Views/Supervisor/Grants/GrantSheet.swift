@@ -24,7 +24,7 @@ struct GrantSheet: View {
                 Text("Message the sessions it started").tag(SupervisorGrant.Scope.Kind.messageOwnSessions)
                 Text("Interrupt or compact them").tag(SupervisorGrant.Scope.Kind.controlOwnSessions)
             }
-            .onChange(of: current.kind) { _, kind in reset(for: kind) }
+            .onChange(of: current.kind, kindChanged)
             if current.kind != .controlOwnSessions {
                 Stepper(value: field(\.count), in: current.counts) {
                     Text(verbatim: Self.countText(current))
@@ -77,7 +77,8 @@ struct GrantSheet: View {
         }
     }
 
-    private func reset(for kind: SupervisorGrant.Scope.Kind) {
+    /// Another kind: its count starts again at that kind's own default.
+    func kindChanged(_ old: SupervisorGrant.Scope.Kind, _ kind: SupervisorGrant.Scope.Kind) {
         var next = current
         next.count = kind == .messageOwnSessions ? 4 : 1
         model.updateGrantSheet(next)

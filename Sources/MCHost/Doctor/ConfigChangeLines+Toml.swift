@@ -79,7 +79,7 @@ struct TomlLines {
         let before = text(upTo: index)
         let probed = TomlScanner.scan(joined(before, Self.probe + " = 0"))
         guard case .pair(_, [Self.probe], _)? = probed.items.last else {
-            return .continuation(opener: TomlScanner.scan(before).items.compactMap(Self.pairPath).last ?? nil)
+            return .continuation(opener: TomlScanner.scan(before).items.compactMap(Self.pairPath).last.flatMap { $0 })
         }
         let trimmed = lines[index].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
         if trimmed.isEmpty { return .blank }

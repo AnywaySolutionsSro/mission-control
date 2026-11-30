@@ -119,11 +119,10 @@ extension AppModel {
                 assistantCards.refused(id)
             }
         }
-        guard sendAssistant(.actOnProposal(id: id, selection: selection)) else {
-            assistantCards.briefStarts[id] = nil
-            return
+        // Ready means a link up to a host that serves the assistant: the act is sent.
+        if sendAssistant(.actOnProposal(id: id, selection: selection)) {
+            assistantCards.sending.insert(id)
         }
-        assistantCards.sending.insert(id)
     }
 
     static let proposalActReason = "save what the Supervisor proposed"

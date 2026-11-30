@@ -400,6 +400,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
 
 public enum ServerMessage: Codable, Sendable, Hashable {
     case event(seq: Int64, HostEvent)
+    /// A decision as the host holds it now, to the client whose `decide` (or
+    /// `answerQuestion`) it answers: still pending after a refusal, so its card comes back,
+    /// or resolved before this client's verdict arrived. Never a numbered event: the client
+    /// applies it whatever its last seq and does not move that seq. An older client skips
+    /// the line.
+    case decisionState(DecisionRecord)
     case projects([ProjectInfo])
     /// A refusal or failure as bare text: to a client that did not announce
     /// `ClientFeature.structuredErrors`, and from a host that predates it.

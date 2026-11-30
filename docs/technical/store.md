@@ -155,7 +155,7 @@ Only two functions set `maintenance.active` to 1. Each does so inside its own tr
 
 | Columns | Written by | Meaning |
 |---|---|---|
-| `drive` | `upsert`, `Store.setDrive` (`Store+Drive.swift`) | `structured` or `terminal`. A value this code does not know reads as `structured`. `NULL` is a session that no driver runs (tests only: the migration leaves none) |
+| `drive` | `upsert`, `Store.setDrive` (`Store+Drive.swift`) | `structured` or `terminal`. A value this code does not know, and `NULL`, read as `structured` (`Store.swift`); the migration leaves no `NULL` |
 | `conversation_id` | `Store.setConversation`, `saveLaunch` | The agent's conversation: a Claude session id or a Codex thread id. `Store.session(conversationId:)` finds its session without regard to case |
 | `working_directory`, `launch_model`, `effort` | `Store.saveLaunch(LaunchRecord)` (`Sources/MCHost/Resilience/LaunchRecord.swift`) | What every launch of the session repeats. `launchRecord(sessionId:)` falls back to `project_path` for the folder |
 | `launched_version` | `Store.setLaunchedVersion`, `saveLaunch(SessionLaunch)` (`Sources/MCHost/Lifecycle/Store+Launch.swift`) | The CLI version the agent reported at its last handshake |
@@ -178,6 +178,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 - `session_policies` keeps one policy text per session (`setPolicy`, `policy(sessionId:)`), at most `Store.maxPolicyBytes`; a longer one is not kept.
 - `terminal_processes` (`Store+Restarts.swift`) keeps the processes a session's terminal window ran when it opened (pid, group, start time in microseconds), at most `Store.maxTerminalProcesses` (8). `saveTerminalProcesses` replaces them in one transaction (none forgets them); a row whose numbers do not fit a process reads as none. `removeSession` deletes them; it deletes a session and everything kept beside it in one transaction.
 - `set_aside_folders` keeps the sessions the user set aside with an untrusted helper folder and no recorded agent (`setAside`, `setAsideSessions`), the newest `Store.maxSetAside` (512). Housekeeping lists their folders for review.
+- `sent_inputs` (`Store+Inputs.swift`) keeps each message with a `clientId` that was handed to an agent: its session, and what became of it (`queued`, `delivered`, `dropped`, or `NULL` while unknown), the newest `Store.maxSentInputs` (4 096). `recordSentInput` writes and prunes in one transaction; `sentInput` reads a state this build does not know as unknown.
 - `spent_presence` keeps the presence proofs already used, keyed by the SHA-256 of the signed message, with the time it was signed. `spendPresence` forgets the expired ones, then records a new one in one transaction; it answers false for one used before or when `PresenceGate.maxSpent` are kept.
 - `Store.insert` keeps a decision's plan, form, session scope and notes in `decision_cards`, in the same transaction. Pruning a decision removes its card. `plan` is stored as text, `form` and `notes` as JSON. A stored `form` or `notes` that does not decode makes the record read with `detailTruncated` set and `offersSessionScope` cleared: the card would show less than was asked, so the record can only be denied.
 
@@ -215,6 +216,7 @@ A launch belongs to a stored session: `saveLaunch` for an unknown session stores
 | 19 | `supervisor_ideas_heads` (`SupervisorStore.ideasHeadsMigration`). It creates its table only if missing |
 | 20 | `decision_requests`, `session_policies` (`Store.durableMigration`, `Store+Durable.swift`). A database that ran its first form, without the agent columns, gets them at every open (`Store.addAgentColumns`, guarded by `pragma_table_info`); its old links name no process and match nothing |
 | 21 | `terminal_processes`, `spent_presence`, `set_aside_folders` (`Store.restartsMigration`, `Store+Restarts.swift`): what a host must know after a restart. It creates its tables only if missing |
+| 22 | `sent_inputs` (`Store.inputsMigration`, `Store+Inputs.swift`): the messages handed to agents, by client id. It creates its table only if missing |
 
 ### What version 18 does
 

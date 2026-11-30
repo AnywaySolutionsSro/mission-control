@@ -66,7 +66,7 @@ struct ApprovalRig {
 
     /// What a refused decide of a still-pending `record` answers: the error, then the record.
     func refused(_ record: DecisionRecord, _ text: String) async -> [ServerMessage] {
-        [.error(text), .event(seq: await engine.lastSeq, .decisionResolved(record))]
+        [.error(text), .decisionState(record)]
     }
 }
 

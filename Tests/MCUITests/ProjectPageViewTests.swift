@@ -111,6 +111,7 @@ struct ProjectPageActionTests {
         }
         #expect(gone == nil)
         textView.onFocusChange?(true)
+        #expect(textView.onOptionArrow?(KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option)) == false)
     }
 
     @Test func theEditorSendsOnReturnAndBreaksLinesOnShiftReturn() {

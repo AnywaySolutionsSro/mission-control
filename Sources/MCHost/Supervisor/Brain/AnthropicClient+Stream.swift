@@ -59,12 +59,10 @@ extension AnthropicClient {
                 }
             }
             group.addTask { await watchStream(state) }
-            for await outcome in group {
-                guard let outcome else { continue }
-                group.cancelAll()
-                return outcome
-            }
-            return Outcome.lost
+            // The stream's own task always ends with an outcome; the watch's is nil once cancelled.
+            let first = await group.first { $0 != nil }.flatMap { $0 }
+            group.cancelAll()
+            return first
         }
         return finish(outcome, state.answer.withLock { $0 })
     }
@@ -86,19 +84,19 @@ extension AnthropicClient {
         case lost
     }
 
-    private func finish(_ outcome: Outcome, _ answer: MessagesStream) -> StreamedReply {
+    private func finish(_ outcome: Outcome?, _ answer: MessagesStream) -> StreamedReply {
         let partial = answer.cutCharge
         switch outcome {
-        case .reply(let reply):
+        case .reply(let reply)?:
             if let error = Self.classify(reply) { return StreamedReply(result: .failure(error), charge: nil) }
             let result = answer.response()
             guard case .success = result else { return StreamedReply(result: result, charge: partial) }
             return StreamedReply(result: result, charge: nil)
-        case .broken(let error):
+        case .broken(let error)?:
             return StreamedReply(result: .failure(error), charge: partial)
-        case .timedOut(let reason):
+        case .timedOut(let reason)?:
             return StreamedReply(result: .failure(.badResponse(reason)), charge: partial)
-        case .lost:
+        case .lost?, nil:
             return StreamedReply(result: .failure(.transport), charge: .reservation)
         }
     }

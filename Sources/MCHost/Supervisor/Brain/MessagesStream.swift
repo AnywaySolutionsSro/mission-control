@@ -142,10 +142,10 @@ struct MessagesStream: Sendable {
         switch (blocks[index], delta["type"]?.stringValue) {
         case (.text?, "text_delta"):
             let more = delta["text"]?.stringValue ?? ""
-            parts[index, default: ""] += more
+            parts[index]?.append(more)
             return more.isEmpty ? nil : more
         case (.tool?, "input_json_delta"):
-            parts[index, default: ""] += delta["partial_json"]?.stringValue ?? ""
+            parts[index]?.append(delta["partial_json"]?.stringValue ?? "")
             return nil
         default:
             throw Failure(reason: "a delta for no block of its kind")

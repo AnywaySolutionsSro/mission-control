@@ -31,7 +31,7 @@ struct HookTestCard: View {
         ActionCardFrame {
             Chip(text: Self.title, tone: .accent, symbol: "stethoscope")
             CardFact(text: Self.headline(proposal))
-            ExpandableText(gate: command, help: "The command, exactly as your config has it") { openedCommand = proposal.command }
+            ExpandableText(gate: command, help: "The command, exactly as your config has it", expand: openCommand)
             CardFact(text: "From " + proposal.source)
             if proposal.projectFile {
                 Label(Self.projectFile, systemImage: "folder.badge.questionmark")
@@ -41,7 +41,7 @@ struct HookTestCard: View {
             Text("Sample input (stdin)")
                 .font(Typography.small)
                 .foregroundStyle(Palette.textTertiary)
-            ExpandableText(gate: sample, help: "The JSON the hook reads on stdin") { openedSample = proposal.sample }
+            ExpandableText(gate: sample, help: "The JSON the hook reads on stdin", expand: openSample)
             Text(Self.realPaths)
                 .font(Typography.small)
                 .foregroundStyle(Palette.textSecondary)
@@ -81,5 +81,15 @@ struct HookTestCard: View {
 
     func run() {
         model.runHookTest(messageId: messageId, proposal: proposal)
+    }
+
+    /// "Show all" on the command: the card keeps the text it opened (its state).
+    func openCommand() {
+        openedCommand = proposal.command
+    }
+
+    /// "Show all" on the sample.
+    func openSample() {
+        openedSample = proposal.sample
     }
 }

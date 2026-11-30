@@ -65,14 +65,11 @@ struct MemoryView: View {
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(phases: .down, action: handle)
-        .onChange(of: focused) { _, has in memory.hasKeyboard = has }
+        .onChange(of: focused, focusMoved)
         .onChange(of: memory.hasKeyboard, initial: true) { _, has in
             if focused != has { focused = has }
         }
-        .onChange(of: model.blurToken) {
-            focused = false
-            memory.hasKeyboard = false
-        }
+        .onChange(of: model.blurToken, blurred)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Notes")
     }
@@ -81,6 +78,17 @@ struct MemoryView: View {
     func take(_ id: UUID) {
         model.takeMemory(row: id)
         focused = true
+    }
+
+    /// The list gained or lost the keyboard (a click elsewhere, Tab): the store follows.
+    func focusMoved(_ old: Bool, _ has: Bool) {
+        memory.hasKeyboard = has
+    }
+
+    /// The window let go of the keyboard: the list lets go too.
+    func blurred() {
+        focused = false
+        memory.hasKeyboard = false
     }
 
     func copy() {
@@ -120,10 +128,8 @@ struct MemoryFilters: View {
     var body: some View {
         HStack(spacing: Metrics.sm) {
             Menu {
-                Button("All kinds") { setKind(nil) }
-                ForEach([MemoryKind.fact, .preference, .decision], id: \.self) { kind in
-                    Button(MemoryStore.kindLabel(kind)) { setKind(kind) }
-                }
+                kindChoice(nil)
+                ForEach(Self.kinds, id: \.self, content: kindChoice)
             } label: {
                 Chip(text: Self.kindTitle(memory.kindFilter), tone: memory.kindFilter == nil ? .neutral : .accent, symbol: "tag")
             }
@@ -131,11 +137,9 @@ struct MemoryFilters: View {
             .buttonStyle(.plain)
             .fixedSize()
             Menu {
-                Button("Every scope") { setScope(.all) }
-                Button("Global") { setScope(.global) }
-                ForEach(projects, id: \.path) { project in
-                    Button(project.name) { setScope(.project(project.path)) }
-                }
+                scopeChoice(.all)
+                scopeChoice(.global)
+                ForEach(projects.map { $0.path }, id: \.self, content: projectChoice)
             } label: {
                 Chip(text: Self.scopeTitle(memory.scopeFilter, projects: projects), tone: memory.scopeFilter == .all ? .neutral : .accent, symbol: "scope")
             }
@@ -145,6 +149,23 @@ struct MemoryFilters: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Metrics.xs)
+    }
+
+    static let kinds: [MemoryKind] = [.fact, .preference, .decision]
+
+    /// A row of the kind menu: its title, and it sets that filter.
+    func kindChoice(_ kind: MemoryKind?) -> ChoiceButton<MemoryKind?, Text> {
+        ChoiceButton(value: kind, choose: setKind) { Text(verbatim: Self.kindTitle(kind)) }
+    }
+
+    /// A row of the scope menu: its title, and it sets that filter.
+    func scopeChoice(_ scope: MemoryScopeFilter) -> ChoiceButton<MemoryScopeFilter, Text> {
+        ChoiceButton(value: scope, choose: setScope) { Text(verbatim: Self.scopeTitle(scope, projects: projects)) }
+    }
+
+    /// A project's row of the scope menu.
+    func projectChoice(_ path: String) -> ChoiceButton<MemoryScopeFilter, Text> {
+        scopeChoice(.project(path))
     }
 
     func setKind(_ kind: MemoryKind?) {

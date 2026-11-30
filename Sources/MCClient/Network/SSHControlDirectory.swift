@@ -120,11 +120,21 @@ public struct SSHControlDirectory: Sendable, Equatable {
     public func removeDeadSocket(
         reportedBy stderr: String?, expandedPath: String?, controlPath: String, owner: uid_t = getuid()
     ) -> Bool {
+        removeDeadSocket(reportedBy: stderr, expandedPath: expandedPath, controlPath: controlPath, owner: owner) {
+            Self.connectError($0)
+        }
+    }
+
+    /// `removeDeadSocket`, with `connect` as its connect check (`connectError`): a test's
+    /// stands in to change the file between the checks.
+    func removeDeadSocket(
+        reportedBy stderr: String?, expandedPath: String?, controlPath: String, owner: uid_t, connect: (String) -> Int32
+    ) -> Bool {
         guard let reported = stderr.flatMap(Self.refusedSocket), reported == expandedPath,
               isOwnSocket(reported, controlPath: controlPath) else { return false }
         var before = stat()
         guard lstat(reported, &before) == 0, before.st_mode & S_IFMT == S_IFSOCK, before.st_uid == owner,
-              Self.connectError(reported) == ECONNREFUSED else { return false }
+              connect(reported) == ECONNREFUSED else { return false }
         var now = stat()
         guard lstat(reported, &now) == 0, now.st_dev == before.st_dev, now.st_ino == before.st_ino else { return false }
         return unlink(reported) == 0

@@ -90,6 +90,7 @@ public enum AgentFailure: Error, Equatable, Sendable {
         case .handshakeFailed: "The agent did not complete its handshake."
         case .timedOut: "The agent did not answer in time."
         case .refused(HostEngine.lingeringCheckingCode): HostEngine.lingeringChecking
+        case .refused(HostEngine.collectingCode): HostEngine.collectingMessage
         case .refused(let code) where code.hasPrefix(HostEngine.lingeringCodePrefix):
             HostEngine.lingeringText(String(code.dropFirst(HostEngine.lingeringCodePrefix.count)))
         case .refused: "The agent refused the request."

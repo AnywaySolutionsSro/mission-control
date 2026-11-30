@@ -111,7 +111,7 @@ extension HostEngine {
     /// Nil when a grant may message or control the session now: `working` for an interrupt,
     /// idle otherwise. A store that cannot be read refuses.
     func grantedSessionRefusal(_ sessionId: String, working: Bool) -> [ServerMessage]? {
-        guard let session = (try? session(sessionId)) ?? nil, session.drive == .structured, registry.session(sessionId) != nil,
+        guard let session = (try? session(sessionId)) ?? nil, session.drive == .structured, liveDriver(sessionId) != nil,
               drive.paused[sessionId] == nil, session.status == (working ? .working : .idle),
               let pending = try? store.pendingDecisions(), !pending.contains(where: { $0.sessionId == sessionId })
         else { return [.error(Self.grantSessionState)] }
