@@ -30,11 +30,11 @@ import Testing
         recorder.transportSpecs.filter { $0.executable.lastPathComponent == name }
     }
 
-    /// Run in a new folder of its own under Octopod's probe folder, never the home, removed
-    /// afterwards, with the keys gone.
+    /// Run in its agent's folder under Octopod's probe folder (`claude`, `codex`), never the
+    /// home, removed afterwards, with the keys gone.
     static func expectScrubbed(_ spec: TransportSpec, in parent: URL) {
         #expect(spec.workingDirectory.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path)
-        #expect(spec.workingDirectory.lastPathComponent.hasPrefix("probe-"))
+        #expect(spec.workingDirectory.lastPathComponent == spec.executable.lastPathComponent)
         #expect(!FileManager.default.fileExists(atPath: spec.workingDirectory.path))
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_ENTRYPOINT"] {
             #expect(spec.environment[key] == nil, "\(key)")
@@ -185,26 +185,43 @@ import Testing
         #expect(await h.engine.handle(.refreshUsage(agent: .codex)) == [.agentUsage([])])
     }
 
-    /// What is planted in the probes' folder is never a probe's working folder: each probe gets
-    /// a new empty one, and no two share one.
-    @Test func eachProbeRunsInAFreshEmptyFolder() async throws {
+    /// Each agent's probe runs in the same-named folder every time, emptied first: what was
+    /// planted there, a link in its place and the folders earlier builds left are gone, a link's
+    /// target is untouched, and nothing planted beside it is ever the working folder.
+    @Test func eachProbeRunsInItsAgentsFolderEmptiedFirst() async throws {
         let (h, recorder) = try Self.harness()
         defer { h.cleanup() }
         _ = await h.engine.handle(.listAgents)
-        let planted = h.paths.usageProbeDir.appendingPathComponent(".claude")
-        try HostPaths.secureDirectory(h.paths.usageProbeDir.path)
-        try FileManager.default.createDirectory(at: planted, withIntermediateDirectories: true)
-        try Data(#"{"hooks":{}}"#.utf8).write(to: planted.appendingPathComponent("settings.json"))
+        let parent = h.paths.usageProbeDir
+        let files = FileManager.default
+        try HostPaths.secureDirectory(parent.path)
+        let besides = parent.appendingPathComponent(".claude")
+        try files.createDirectory(at: besides, withIntermediateDirectories: true)
+        try Data(#"{"hooks":{}}"#.utf8).write(to: besides.appendingPathComponent("settings.json"))
+        let claudeFolder = parent.appendingPathComponent("claude")
+        try files.createDirectory(at: claudeFolder.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try Data("planted".utf8).write(to: claudeFolder.appendingPathComponent(".claude/settings.json"))
+        let target = URL(fileURLWithPath: h.home).appendingPathComponent("keep")
+        try files.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: target.appendingPathComponent("file"))
+        try files.createSymbolicLink(at: parent.appendingPathComponent("codex"), withDestinationURL: target)
+        let old = parent.appendingPathComponent("probe-00000000-0000-4000-8000-000000000001")
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
         _ = await h.engine.handle(.refreshUsage(agent: .claude))
         _ = await h.engine.handle(.refreshUsage(agent: .codex))
-        let folders = recorder.transportSpecs.map(\.workingDirectory)
-        #expect(folders.count == 2 && Set(folders).count == 2)
-        for folder in folders {
-            #expect(folder.standardizedFileURL != h.paths.usageProbeDir.standardizedFileURL)
-            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let folders = recorder.transportSpecs.map { $0.workingDirectory.standardizedFileURL.path }
+        #expect(folders == [claudeFolder.standardizedFileURL.path, parent.appendingPathComponent("codex").standardizedFileURL.path])
+        // Both are gone afterwards, the earlier build's folder too; the link's target and the
+        // file beside them stay.
+        for name in ["claude", "codex", old.lastPathComponent] {
+            #expect(!files.fileExists(atPath: parent.appendingPathComponent(name).path), "\(name)")
         }
-        // The planted file is left as it was, unused.
-        #expect(FileManager.default.fileExists(atPath: planted.appendingPathComponent("settings.json").path))
+        #expect(files.fileExists(atPath: target.appendingPathComponent("file").path))
+        #expect(files.fileExists(atPath: besides.appendingPathComponent("settings.json").path))
+        // The same names the next time.
+        h.clock.advance(by: HostEngine.usageRefreshEvery + 1)
+        _ = await h.engine.handle(.refreshUsage(agent: .claude))
+        #expect(recorder.transportSpecs.last?.workingDirectory.standardizedFileURL.path == claudeFolder.standardizedFileURL.path)
     }
 
     /// The probes' folder must be Octopod's own: anything else there is refused, nothing runs.

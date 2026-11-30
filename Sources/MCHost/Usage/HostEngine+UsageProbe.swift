@@ -12,9 +12,10 @@ import MCProtocol
 ///   SessionStart hooks, plugins and MCP servers, which nothing may do unasked.
 ///
 /// A probe runs only for an agent the inventory found installed, usable and not signed out,
-/// through the configured executable, in a new empty folder of its own under Octopod's
-/// `HostPaths.usageProbeDir` (mode 0700), removed when it ends: no project's settings or MCP
-/// servers are found there, and nothing of one probe is seen by the next. Its
+/// through the configured executable, in its agent's folder under Octopod's
+/// `HostPaths.usageProbeDir` (`claude`, `codex`; mode 0700), made empty before the probe and
+/// removed when it ends: no project's settings or MCP servers are found there, nothing of one
+/// probe is seen by the next, and the folder's name is the same every time. Its
 /// process gets the sessions' environment with API keys scrubbed and nothing that would open
 /// a browser or an editor. One probe per agent at a time.
 extension HostEngine {
@@ -82,7 +83,7 @@ extension HostEngine {
         else { return .unavailable }
         let folder: URL
         do {
-            folder = try Self.newProbeFolder(in: paths.usageProbeDir)
+            folder = try Self.newProbeFolder(for: agent, in: paths.usageProbeDir)
         } catch {
             log("host: the usage probe's folder cannot be used: \(error)")
             return .spawn
@@ -122,11 +123,23 @@ extension HostEngine {
         })
     }
 
-    /// A new, empty folder of its own under `parent` (Octopod's: 0700, the user's, not a link).
-    static func newProbeFolder(in parent: URL) throws -> URL {
+    /// The probe folders of earlier builds, one per run: swept away.
+    static let oldProbeFolderPrefix = "probe-"
+
+    /// `agent`'s probe folder under `parent` (Octopod's: 0700, the user's, not a link), empty.
+    /// The name stays the same from run to run (`claude`, `codex`), so an agent that records
+    /// the folders it runs in records one. Whatever is there first (a folder, a file, a link,
+    /// which is removed, not followed) goes, and so do the earlier builds' `probe-*` folders.
+    static func newProbeFolder(for agent: AgentKind, in parent: URL) throws -> URL {
         try HostPaths.secureDirectory(parent.path)
-        let folder = parent.appendingPathComponent("probe-" + UUID().uuidString.lowercased(), isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let files = FileManager.default
+        for name in try files.contentsOfDirectory(atPath: parent.path) where name.hasPrefix(oldProbeFolderPrefix) {
+            try? files.removeItem(at: parent.appendingPathComponent(name))
+        }
+        let folder = parent.appendingPathComponent(agent.rawValue, isDirectory: true)
+        var info = stat()
+        if lstat(folder.path, &info) == 0 { try files.removeItem(at: folder) }
+        try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         return folder
     }
 
