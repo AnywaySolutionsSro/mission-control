@@ -41,7 +41,10 @@ extension SupervisorService {
         releaseBriefStart(proposal, brief: origin.briefIndex ?? 0)
     }
 
+    /// Why a v1 or v2 start (a message's or an idea's) is refused: it started already, or the
+    /// starts cannot be read (it fails closed, as every other start path does).
     private func v1StartRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
+        guard origin.messageId != nil || origin.ideaId != nil else { return nil }
         do {
             let starts = try ledger.starts(projectPath: projectPath)
             let message = try origin.messageId.flatMap { try ledger.message(id: $0, projectPath: projectPath) }
@@ -50,7 +53,7 @@ extension SupervisorService {
             return started ? Self.alreadyStarted : nil
         } catch {
             log("supervisor: reading proposal starts failed: \(error)")
-            return nil
+            return HostErrorText.storeFailure
         }
     }
 

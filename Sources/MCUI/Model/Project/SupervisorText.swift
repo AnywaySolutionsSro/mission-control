@@ -5,7 +5,8 @@ import MCProtocol
 /// it is made inert before it is shown: escape sequences and hidden scalars dropped, every
 /// line sanitized on its own (line breaks and indentation kept), runs of blank lines
 /// collapsed, and the whole bounded. Where it is then drawn as Markdown (`ProjectMarkdown`),
-/// the renderer keeps links and images as text: nothing is ever clickable or run.
+/// every link is taken off (`MarkdownBlock.withoutLinks`) and images become text: nothing is
+/// ever clickable, fetched or run.
 enum SupervisorText {
     /// Display limits, in Characters.
     enum Limits {

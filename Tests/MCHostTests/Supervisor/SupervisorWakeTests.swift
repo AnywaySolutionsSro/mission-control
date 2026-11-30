@@ -362,11 +362,16 @@ extension SupervisorService {
     }
 
     @Test func aProposalMadeInAWakeIsACard() async throws {
-        let brief = try #require(SessionBrief(
-            title: "Step 2", prompt: "Carry out step 2", workflow: .implement, agent: .claude, model: nil, effort: nil,
-            mode: .plan, isolation: .worktree, stepId: nil))
-        try await WakeRig.with([.proposal(.startBrief(brief)), .finished(text: "Step 2 is next.", usage: .dollars(0))]) { rig in
-            let plan = try rig.goal(steps: 2)
+        let brain = SettableBrain()
+        let rig = try WakeRig(brain: brain)
+        defer { rig.project.cleanup() }
+        do {
+            // Step 1 is worked on; step 2, not started, is the next step.
+            let plan = try rig.goal(steps: 2, linked: 1)
+            let brief = try #require(SessionBrief(
+                title: "Step 2", prompt: "Carry out step 2", workflow: .implement, agent: .claude, model: nil, effort: nil,
+                mode: .plan, isolation: .worktree, stepId: plan.steps[1].id))
+            brain.events.withLock { $0 = [.proposal(.startBrief(brief)), .finished(text: "Step 2 is next.", usage: .dollars(0))] }
             await rig.tick()
             try rig.set(plan, .idle)
             await rig.tick()
@@ -384,9 +389,10 @@ extension SupervisorService {
             #expect(records.map(\.proposal.action) == [.startBrief(brief)] && records[0].thread == rig.path)
             let message = try #require(try SupervisorStore(store: rig.store).thread(projectPath: rig.path).last)
             #expect(message.action == .startBrief(brief) && records[0].proposal.messageId == message.id)
-            // Nothing started: the same two sessions, and no draft.
-            #expect(try rig.store.sessions().count == 2)
+            // Nothing started: the same one session, and no draft.
+            #expect(try rig.store.sessions().count == 1)
         }
+        await rig.service.waitForRuns()
     }
 
     @Test func aWakeWaitsForABusyOrUnknownProjectAndForAStoreThatWorks() async throws {

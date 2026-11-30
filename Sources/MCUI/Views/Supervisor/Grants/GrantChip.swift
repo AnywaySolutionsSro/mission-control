@@ -14,6 +14,12 @@ struct GrantChip: View {
                 Chip(text: text, tone: .signal, symbol: "key.fill")
                     .help("The Supervisor acts without asking within these grants.")
                     .accessibilityLabel(text)
+                    .opacity(model.grantsAreStale ? 0.6 : 1)
+                if let note = Self.note(stale: model.grantsAreStale, pending: !model.grants.pendingRevokes.isEmpty) {
+                    Text(verbatim: note)
+                        .font(Typography.small)
+                        .foregroundStyle(Palette.textSecondary)
+                }
                 Button(action: revokeAll) {
                     PillLabel(title: "Revoke all", symbol: nil, key: ShortcutCatalog.hint(for: .revokeAllGrants))
                 }
@@ -40,6 +46,16 @@ struct GrantChip: View {
         _ = model.revokeAllGrants()
     }
 
+    static let staleNote = "Not connected: these grants may have changed on the Studio"
+    static let pendingNote = "Revoke pending: sent when the link returns"
+
+    /// What the chip says beside it while the link is down: a revoke waiting for the link, or
+    /// that what it shows may be out of date. Nil while connected.
+    static func note(stale: Bool, pending: Bool) -> String? {
+        guard stale else { return nil }
+        return pending ? pendingNote : staleNote
+    }
+
     /// One grant's rows of the menu: Revoke, and Revoke and interrupt its sessions.
     func grantSection(_ grant: SupervisorGrant) -> some View {
         Section(GrantWords.scope(of: grant, title: model.goalTitle)) {
@@ -62,7 +78,7 @@ struct GrantChip: View {
     }
 }
 
-/// "by Supervisor" on a session a standing grant started.
+/// "by Supervisor" on a session a standing grant started, or sent a message to or controlled.
 struct BySupervisorChip: View {
     let model: AppModel
     let sessionId: String
@@ -70,7 +86,7 @@ struct BySupervisorChip: View {
     var body: some View {
         if model.startedByGrant(sessionId) {
             Chip(text: Self.text, tone: .violet, symbol: "key")
-                .help("Started by the Supervisor under a grant you gave")
+                .help("The Supervisor started this session, or acted in it, under a grant you gave")
         }
     }
 

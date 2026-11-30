@@ -120,7 +120,9 @@ extension SupervisorService {
         } catch {
             return HostErrorText.storeFailure
         }
-        let listed = await listedProjects()
+        // A wake knows its own project only (Z3 I1): no other project can be named or read.
+        let isWake = run.origin == .event
+        let listed = isWake ? [project] : await listedProjects()
         // What is offered depends only on the kind, the project and where proposals may go.
         let parts = SupervisorTools.registry.promptParts(
             in: ToolContext(kind: run.kind, files: files, allowsProposals: true, isWake: run.origin == .event))
@@ -130,7 +132,8 @@ extension SupervisorService {
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,
-                ideas: ideas, isProjectThread: true, projects: listed, sessions: running, decisions: decisions(of: mine), app: app),
+                ideas: ideas, isProjectThread: true, projects: listed, sessions: isWake ? mine : running, decisions: decisions(of: mine),
+                app: app),
             projects: listed)
         let gate = spendGate(run)
         var turn = BrainTurn(task, thread: .project(project.path), origin: run.origin, gate: gate)
@@ -146,7 +149,8 @@ extension SupervisorService {
         case .success(let answer):
             backoff = 0
             do {
-                return try store(answer, of: run, work: work, headSha: context.headSha, replyId: replyId)
+                let kept = try await wakeAnswer(answer, work: work, projectPath: run.projectPath)
+                return try store(kept, of: run, work: work, headSha: context.headSha, replyId: replyId)
             } catch {
                 return HostErrorText.storeFailure
             }
@@ -238,6 +242,32 @@ extension SupervisorService {
         try ledger.insert(reply, runId: run.id)
         recordProposal(of: reply, thread: run.projectPath)
         postWake(goals, answer: reply.body)
+    }
+
+    /// A wake's answer with its action checked again (`wakeAction`); any other answer as it is.
+    func wakeAnswer(_ answer: SupervisorAnswer, work: SupervisorWork, projectPath: String) async throws -> SupervisorAnswer {
+        guard case .wake(let goals) = work, case .text(let text, let action) = answer else { return answer }
+        return .text(text, action: try await wakeAction(action, goals: goals, projectPath: projectPath))
+    }
+
+    /// What a wake's reply may carry (Z3 I1), checked again before it is stored, recorded and
+    /// offered to the grants (`recordProposal` → `considerGrant`): only one brief for the next
+    /// step (`StepStatus.next`, on the board as derived now) of a goal this wake was woken for,
+    /// of this project, active and followed. Anything else is dropped (logged): the reply stays,
+    /// with no card. The tool's own check (`DelegationTools.wakeRefusal`) is the first; this one
+    /// does not trust it.
+    func wakeAction(_ action: ThreadAction?, goals: [WakeGoal], projectPath: String) async throws -> ThreadAction? {
+        guard let action else { return nil }
+        let woken = Set(goals.filter { $0.projectPath == projectPath }.map(\.id))
+        guard case .startBrief(let brief) = action, let step = brief.stepId,
+              let plan = try await derivedBoard(where: { $0.projectPath == projectPath && woken.contains($0.id) })
+                .first(where: { $0.steps.contains { $0.id == step } }),
+              plan.goal.follows, plan.goal.status == .active, StepStatus.next(in: plan.steps)?.id == step
+        else {
+            log("supervisor: a wake proposed something a wake may not; its card was dropped")
+            return nil
+        }
+        return action
     }
 
     /// The ledger's error of a wake that gave way to a typed message.

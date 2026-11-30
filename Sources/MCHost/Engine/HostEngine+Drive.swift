@@ -209,6 +209,9 @@ extension HostEngine {
             throw .unsupported("no driver")
         }
         if use == .attach { drive.gate.begin(session.id) }
+        // Whatever the driver replays or seeds (an attach's replay, a resume's history), the
+        // Supervisor's messages keep their mark: the stored marks go in first.
+        await restoreAuthors(of: session.id)
         do throws(AgentFailure) {
             try await driver.start()
         } catch {
@@ -477,6 +480,7 @@ extension HostEngine {
         // An agent may have started meanwhile: its driver's history, or its events, win.
         guard !history.isEmpty, !drive.driven.contains(session.id), isKnown(session.id) else { return }
         drive.seeded.insert(session.id)
+        await restoreAuthors(of: session.id)
         await timeline.seed(sessionId: session.id, history: history)
     }
 

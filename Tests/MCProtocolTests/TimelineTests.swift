@@ -20,6 +20,21 @@ struct TimelineTests {
         #expect(try JSONDecoder().decode(TimelineItem.self, from: data) == item)
     }
 
+    /// ZF2: a message a grant sent carries its author; one without reads as the user's, as an
+    /// older host's does; an author this version does not know reads as `unknown`, never the user's.
+    @Test func anAuthorTravelsWithAUserMessage() throws {
+        let item = TimelineItem(id: "m", at: Self.at, kind: .userMessage(text: "go"), author: .supervisor)
+        let data = try JSONEncoder().encode(item)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""author":"supervisor""#))
+        #expect(try JSONDecoder().decode(TimelineItem.self, from: data) == item)
+        let plain = try JSONEncoder().encode(item.authored(by: nil))
+        #expect(!String(decoding: plain, as: UTF8.self).contains("author"))
+        #expect(try JSONDecoder().decode(TimelineItem.self, from: plain).author == nil)
+        let newer = String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""supervisor""#, with: #""robot""#)
+        #expect(try JSONDecoder().decode(TimelineItem.self, from: Data(newer.utf8)).author == .unknown)
+        #expect(HostFeature.current.contains(.messageAuthors))
+    }
+
     @Test(arguments: [#"{"kind":"diagram","x":1}"#, #"{"text":"no kind"}"#])
     func unknownKindsDecodeAsUnknown(_ json: String) throws {
         #expect(try JSONDecoder().decode(TimelineItem.Kind.self, from: Data(json.utf8)) == .unknown)

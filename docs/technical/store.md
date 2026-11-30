@@ -89,12 +89,36 @@ All tables are `STRICT`.
 | `supervisor_grant_uses` | The time of each use of a grant, which a message rate counts |
 | `supervisor_grant_errors` | Each session a grant started that was seen ending `errored`, once per grant and session; append-only (triggers refuse update and delete). Three end the grant |
 | `supervisor_proposals` | Proposal records: what a supervisor message proposed (`ThreadAction` as JSON, at most 128 KiB), its thread (a project's path or the global thread), its state (`open`, `done`, `dismissed`, `stale`) and who carried it out (`ProposalStore`, `Sources/MCHost/Supervisor/ProposalStore.swift`). Not a numbered migration: made on first use, see [supervisor.md](supervisor.md#proposal-records). Only the host writes it; a state is settled once |
-| `supervisor_brief_revisions` | The briefs the user edited on the start sheet (`ProposalStore+Revisions.swift`): per proposal record and brief position, revision 1 to 16 and its JSON (at most 32 KiB, read back only within that bound). Made at the supervisor's start; deleted when the record settles, pruned after 7 days, and at most 1 024 in all |
+| `supervisor_brief_revisions` | The briefs the user edited on the start sheet (`ProposalStore+Revisions.swift`): per proposal record and brief position, revision 1 to 16 and its JSON (at most 32 KiB, read back only within that bound). The next number is the highest kept plus one. Made at the supervisor's start; deleted when the record settles; a brief's revisions are pruned together, when its newest is 7 days old, and while 1 024 are kept in all |
 | `supervisor_goal_order` | The user's order of a project's open goals (`BoardStore.order(goals:)`): a rank per goal id. A goal without a row comes after those with one, by age; removing a goal removes its row |
 | `supervisor_brief_starts` | Per proposal record and brief position, the claim of its start (an empty `session_id`, made before the launch, `ProposalStore.claim`) and then the session it started (`recordStart`). The key (`proposal_id`, `brief`) allows one start per brief; a claim whose launch failed before any agent started is deleted (`release`) |
 | `supervisor_audit` | The grants' audit trail: given, used (proposal id and payload hash), revoked, expired (`AuditStore`), with an index on `(grant_id, kind)`. Not a numbered migration: made on first use. It and the use counts survive a restart |
+| `supervisor_initiative_runs` | When each initiative check last ran (`InitiativeRuns`, `Sources/MCHost/Initiative/InitiativeSetup.swift`). Made on first use |
+| `supervisor_conversations` | Per thread, the newest message row before its current conversation (`SupervisorStore+Conversations.swift`, **New conversation**). Made on first use |
+| `timeline_authors` | The user messages a standing grant sent, by session and item id, with their author (`TimelineAuthorStore`, `Sources/MCHost/Timeline/TimelineAuthorStore.swift`): a conversation read again after a restart still shows them as the Supervisor's. Made on first use; a session's newest 5 000 are read (as many items as its timeline keeps); removed with their session (`Store.removeSession`), never by age |
 
 See [supervisor.md](supervisor.md).
+
+### Tables made on first use
+
+The tables the table above calls "made on first use" are not numbered migrations. Each store runs its `CREATE TABLE IF NOT EXISTS` (and its indexes and triggers, also `IF NOT EXISTS`) before it reads or writes. This is safe on an older database:
+
+- each of these tables is new: no older shape of it exists to move from, so creating it is the whole migration;
+- `IF NOT EXISTS` makes a second run change nothing, and no numbered migration names these tables, so `PRAGMA user_version` is the same with or without them;
+- the one later change, the memory columns of `supervisor_notes`, is applied the same way, by `ALTER TABLE … ADD COLUMN` when `PRAGMA table_info` lacks them.
+
+`OnFirstUseTablesTests` opens a database with every numbered migration and none of these tables, and checks that each store works from its first call and that the database version does not move.
+
+### How long the Supervisor's history is kept
+
+`SupervisorStore.pruneHistory(now:)` (`Sources/MCHost/Supervisor/SupervisorStore+Retention.swift`) runs when the Supervisor starts and then at most once a day from the initiative tick (`pruneHistoryIfDue`):
+
+- a thread keeps its newest 200 messages; older ones go once they are 180 days old, with their actions and contexts;
+- a project keeps its newest 16 summaries;
+- a dismissed idea goes once it is 180 days old;
+- an open proposal record turns `stale` once it is 30 days old, and its revisions go; a settled record goes once it is 180 days old.
+
+Never pruned: the run ledger (its trigger forbids it), the single-use rows (brief claims and starts, proposal starts, grant uses), and the grants and their audit, which are append-only and read with a bound. At the start, `ProposalStore.sweepLeftClaims` turns the open record of each claim with no session (left by a host that stopped between the claim and the start) `stale` and deletes the claim.
 
 ## Audit rules enforced by triggers
 

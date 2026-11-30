@@ -52,6 +52,12 @@ extension SupervisorService {
     func handleStreaming(_ message: ClientMessage) async -> [ServerMessage] {
         switch message {
         case .stopSupervisorTurn(let thread):
+            // No turn holds the thread (it ended while the link was down, or never began): the
+            // asker is told at once, so its composer never waits for an end that will not come.
+            guard threadRuns[thread] != nil else {
+                userClaims &+= 1
+                return [.threadActivity(thread: thread, messageId: UUID(), activity: .ended)]
+            }
             await stopTurn(in: thread)
             return []
         case .newSupervisorConversation(let thread):

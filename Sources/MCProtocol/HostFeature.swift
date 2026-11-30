@@ -56,12 +56,16 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Answers `ClientMessage.supervisorHelping` with the last seven days' counts
     /// (`HelpingReport`). A client asks only a host with it.
     case supervisorHelping
+    /// Marks a message a standing grant sent to a session with its author
+    /// (`TimelineItem.author`), so a client draws it as the Supervisor's, not the user's.
+    case messageAuthors
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
+        .messageAuthors,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

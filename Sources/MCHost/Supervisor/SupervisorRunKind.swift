@@ -8,7 +8,7 @@ public enum SupervisorRunKind: String, Codable, Sendable, CaseIterable {
     /// reads, longer answers and a higher cap than a chat (spec §15.1, ruling R19).
     case doctor
     /// A daily or weekly briefing: what finished, what waits and what is next, for the feed
-    /// (assistant spec §5.4). Nothing starts one yet.
+    /// (assistant spec §5.4). The initiative tick starts one when it is due (`briefingTick`).
     case briefing
 
     /// The models the supervisor may use. Never Fable or Opus: those limits are the user's.

@@ -138,7 +138,7 @@ enum SessionReadTools {
         switch drive {
         case .structured?: "structured"
         case .terminal?: "open in a terminal"
-        case nil: "tmux"
+        case nil: "drive unknown"
         }
     }
 

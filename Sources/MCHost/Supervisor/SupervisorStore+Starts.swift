@@ -52,12 +52,19 @@ extension SupervisorStore {
         }
     }
 
-    /// The project's recorded starts, by proposal id.
+    /// The most starts one read returns: well past what a thread (`threadLimit` messages) and
+    /// its ideas can show.
+    static let maxStartsRead = 4_096
+
+    /// The project's recorded starts, by proposal id: the newest `maxStartsRead`.
     func starts(projectPath: String) throws -> [UUID: ProposalStart] {
         try store.withDatabase { db in
             let rows = try db.query(
-                "SELECT proposal_id, session_id, started_at, kind FROM supervisor_proposal_starts WHERE project_path = ?",
-                [.text(projectPath)]
+                """
+                SELECT proposal_id, session_id, started_at, kind FROM supervisor_proposal_starts WHERE project_path = ?
+                ORDER BY started_at DESC, rowid DESC LIMIT ?
+                """,
+                [.text(projectPath), .int(Int64(Self.maxStartsRead))]
             ) { row in
                 let at = Date(timeIntervalSince1970: row.real(2))
                 let start = try row.text(3) == ProposalKind.dismissed.rawValue

@@ -109,13 +109,23 @@ extension AppModel {
             assistantCards.briefStarts[id] = Set(rows)
             if hostServesAssistantEdits { return actOnBatch(id, rows: rows, briefs: rows.map { briefs[$0].brief }, selection: selection) }
         case .plan, .retire, .note:
-            break
+            // A plan or a note changes what a grant covers or the Supervisor's memory: a laptop
+            // proves it for the record's action (`PresenceStatement.actOnProposal`).
+            assistantCards.sending.insert(id)
+            let statement = PresenceStatement.actOnProposal(proposalId: id, action: record.action)
+            return prove(statement, reason: Self.proposalActReason, declined: { [assistantCards] in assistantCards.refused(id) }) {
+                [weak self] proof in
+                guard let self, !sendAssistant(.actOnProposal(id: id, proof: proof)) else { return }
+                assistantCards.refused(id)
+            }
         }
         // Ready means a link up to a host that serves the assistant: the act is sent.
         if sendAssistant(.actOnProposal(id: id, selection: selection)) {
             assistantCards.sending.insert(id)
         }
     }
+
+    static let proposalActReason = "save what the Supervisor proposed"
 
     /// `x` on a card, or its Dismiss: the record can never be carried out after that.
     public func dismissCard(_ id: UUID) {

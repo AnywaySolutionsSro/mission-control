@@ -89,6 +89,7 @@ import Testing
             case .none: "none"
             case .subprocess: "subprocess"
             case .external: "external"
+            case .scan: "scan"
             }
         }
         #expect(costs == ["subprocess", "subprocess", "subprocess", "external"])

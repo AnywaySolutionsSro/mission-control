@@ -6,7 +6,9 @@ import MCProtocol
 /// fills the sheet in. Giving it needs Touch ID or the Mac's password: with an approval key the
 /// Touch ID prompt signs the grant (`PresenceStatement.giveGrant`), else this Mac authenticates
 /// first and the Studio refuses a laptop's unsigned grant. Revoking needs nothing: ⌃⌘. revokes
-/// every grant at once.
+/// every grant at once. A revoke asked for while the link is down is never dropped: it is
+/// kept, said so, and sent the moment the link returns; meanwhile the chip says the grants it
+/// shows may be out of date (`grantsAreStale`).
 ///
 /// While grants are off on the host there is no sheet, no goal row entry and no ⌃⌘. hint.
 extension AppModel {
@@ -38,10 +40,50 @@ extension AppModel {
         id.flatMap { id in board.goals.first { $0.goal.id == id }?.goal.title }.map(InertActionModel.fact)
     }
 
-    /// Opens the grants on the host once per link, as soon as it announces them.
+    /// Whether the grants this client shows may be out of date: it has some, from a host that
+    /// serves them, and the link is down, or is back but the host has not sent the grants
+    /// again yet. The chip says so; a revoke waits for the link only.
+    public var grantsAreStale: Bool {
+        hasLiveGrants && (connection != .connected || !grants.isCurrent)
+    }
+
+    /// Keeps the pending revokes across launches in `memory`, and takes those an earlier
+    /// launch left: they go to the Studio once the link is up.
+    public func useRevokeMemory(_ memory: PendingRevokeMemory) {
+        grants.use(memory)
+        flushPendingRevokes()
+    }
+
+    /// Opens the grants on the host once per link, as soon as it announces them; a revoke asked
+    /// for while the link was down goes first.
     func syncGrantsSubscription() {
+        flushPendingRevokes()
         guard hostServesGrants, !grants.isOpenOnHost, sendAssistant(.openGrants) else { return }
         grants.isOpenOnHost = true
+    }
+
+    /// Sends the revokes kept while the link was down, oldest first, once the host serves grants.
+    /// One kept for another Studio, or older than `PendingRevoke.maxAge`, is dropped unsent; one
+    /// whose send fails stays for the next time.
+    func flushPendingRevokes() {
+        flushPendingRevokes { [weak self] in self?.sendAssistant($0) ?? false }
+    }
+
+    /// `flushPendingRevokes` through `send`, which says whether the request went.
+    func flushPendingRevokes(through send: (ClientMessage) -> Bool) {
+        guard hostServesGrants else { return }
+        let now = clock()
+        let host = grants.hostIdentity
+        grants.keepPendingRevokes { revoke in
+            guard revoke.isFor(host: host, at: now) else { return false }
+            return !send(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions))
+        }
+    }
+
+    /// Which Studio this client talks to (its SSH target, or this Mac's own), so a revoke kept
+    /// for one is never sent to another.
+    public func useHostIdentity(_ identity: String) {
+        grants.hostIdentity = identity
     }
 
     // MARK: The sheet
@@ -104,16 +146,32 @@ extension AppModel {
 
     // MARK: Revoking
 
-    /// ⌃⌘.: every grant ends at once. False (the key is not taken) while grants are not available.
+    static let revokePending = "Not connected: the grants are not revoked yet. The revoke goes to the Studio the moment the link returns."
+
+    /// ⌃⌘.: every grant ends at once. False (the key is not taken) while this client shows no
+    /// grant. With the link down it is kept, as the ids of the grants shown at the press (so a
+    /// grant given later is never touched), sent when the link returns, and said so.
     public func revokeAllGrants() -> Bool {
-        guard hostServesGrants, hasLiveGrants else { return false }
-        return sendAssistant(.revokeGrants(id: nil))
+        guard hasLiveGrants else { return false }
+        if hostServesGrants, sendAssistant(.revokeGrants(id: nil)) { return true }
+        for grant in liveGrants { grants.queue(pending(grant.id, interruptSessions: false)) }
+        showToast(.error, Self.revokePending)
+        return true
     }
 
     /// One grant's Revoke; `interruptSessions` also interrupts the working sessions it covers.
+    /// With the link down it is kept and sent when the link returns, and said so.
     public func revokeGrant(_ id: UUID, interruptSessions: Bool = false) {
-        guard hostServesGrants else { return }
-        sendAssistant(.revokeGrants(id: id, interruptSessions: interruptSessions))
+        guard hostFeatures.contains(.grants) else { return }
+        if hostServesGrants, sendAssistant(.revokeGrants(id: id, interruptSessions: interruptSessions)) { return }
+        // Kept for the link's return and said so: a revoke never does nothing silently.
+        grants.queue(pending(id, interruptSessions: interruptSessions))
+        showToast(.error, Self.revokePending)
+    }
+
+    /// A revoke of grant `id` kept now, for this Studio.
+    private func pending(_ id: UUID, interruptSessions: Bool) -> PendingRevoke {
+        PendingRevoke(id: id, interruptSessions: interruptSessions, at: clock(), host: grants.hostIdentity ?? "")
     }
 
     /// Asks for the activity list (Settings › Supervisor › Activity).
@@ -149,8 +207,15 @@ extension AppModel {
         }
     }
 
-    /// Whether a grant started this session: its "by Supervisor" chip.
+    /// Whether the session is the Supervisor's: a grant started it, or sent a message to it or
+    /// controlled it. Its "by Supervisor" chip.
     public func startedByGrant(_ sessionId: String) -> Bool {
         hostFeatures.contains(.grants) && grants.startedByGrant(sessionId)
+    }
+
+    /// The messages of `store`'s conversation the user did not type, from a host that marks
+    /// them (`HostFeature.messageAuthors`); none from an older host.
+    public func messageAuthors(in store: TimelineStore) -> [String: MessageAuthor] {
+        hostFeatures.contains(.messageAuthors) ? store.authors : [:]
     }
 }

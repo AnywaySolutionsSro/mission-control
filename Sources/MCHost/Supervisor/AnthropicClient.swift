@@ -57,9 +57,22 @@ struct URLSessionExchanger: HTTPExchanging, HTTPStreaming {
     /// backstop to the client's watch (`AnthropicClient.streamIdleTimeout`, `streamTotalTimeout`).
     private let streamSession: URLSession
 
+    /// Both sessions follow no redirect (`NoRedirects`): the API key is a custom header, which a
+    /// redirect would carry to wherever it points (Z3 M13). A 3xx comes back as the answer and
+    /// is refused as any status but 200 is.
     init(configuration: URLSessionConfiguration = URLSessionExchanger.makeConfiguration()) {
-        session = URLSession(configuration: configuration)
-        streamSession = URLSession(configuration: Self.streamConfiguration(configuration))
+        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        streamSession = URLSession(configuration: Self.streamConfiguration(configuration), delegate: NoRedirects(), delegateQueue: nil)
+    }
+
+    /// Refuses every redirect: the redirect's own response is the answer.
+    final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
     }
 
     /// `configuration` with the stream's timeouts: idle as the client's, whole a little longer.

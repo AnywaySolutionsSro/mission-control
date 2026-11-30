@@ -67,7 +67,8 @@ extension SupervisorService {
 
     /// Carries out the proposal `id` names, as the user's click: refused when it is unknown or
     /// not open, or when it no longer holds against the current state (then it turns
-    /// `stale`). `proof` is for an action that needs presence; none here does yet.
+    /// `stale`). `proof` was checked by the engine before this runs, for the actions that need
+    /// presence (`actNeedsPresence`): the engine's presence gate is the only reader of it.
     func actOnProposal(_ id: UUID, selection: [Int]?, proof: PresenceProof?, client: ClientOutbox?) async -> [ServerMessage] {
         let record: ProposalStore.Record
         switch openRecord(id) {
@@ -91,6 +92,21 @@ extension SupervisorService {
         default:
             return [.error(Self.unknownProposal)]
         }
+    }
+
+    /// Whether carrying out `action` needs presence from a laptop (Z3 M3, engine audit): a
+    /// saved plan changes what a goal's grant covers, and a saved or retired note changes the
+    /// Supervisor's durable memory. A brief only opens the start sheet; its start is proven.
+    nonisolated static func actNeedsPresence(_ action: ThreadAction) -> Bool {
+        switch action {
+        case .savePlan, .saveNote, .retireNote: true
+        default: false
+        }
+    }
+
+    /// The action record `id` stores, whatever its state; nil when there is none.
+    nonisolated func storedAction(_ id: UUID) throws -> ThreadAction? {
+        try ProposalStore(store: sessions).record(id)?.proposal.action
     }
 
     /// Dismisses an open record: it can never be carried out after that.

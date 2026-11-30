@@ -1,3 +1,4 @@
+import MCProtocol
 import SwiftUI
 import Synchronization
 
@@ -13,8 +14,24 @@ enum BubbleText {
     static let horizontalPadding: CGFloat = Metrics.lg
     static let verticalPadding: CGFloat = Metrics.md
 
-    static func userLabel(_ text: String) -> String {
-        "You: \(text)"
+    static func userLabel(_ text: String, author: MessageAuthor? = nil) -> String {
+        guard let author else { return "You: \(text)" }
+        return "\(authorChip(author)): \(text)"
+    }
+
+    /// The chip on a message the user did not type.
+    static func authorChip(_ author: MessageAuthor) -> String {
+        switch author {
+        case .supervisor: "Supervisor, under your grant"
+        case .unknown: "Not typed by you"
+        }
+    }
+
+    static func authorHelp(_ author: MessageAuthor) -> String {
+        switch author {
+        case .supervisor: "The Supervisor sent this under a standing grant you gave, not you"
+        case .unknown: "Someone other than you sent this"
+        }
     }
 
     static func assistantLabel(_ text: String, agentName: String) -> String {
@@ -96,17 +113,24 @@ struct BubbleColumn: Layout {
 }
 
 /// The user's message: trailing, accent-tinted, shown literally (never as Markdown). Lines
-/// that name an attachment this client sent show as its thumbnail instead.
+/// that name an attachment this client sent show as its thumbnail instead. A message someone
+/// else sent (the Supervisor under a grant, `TimelineItem.author`) carries a chip saying so.
 struct UserBubble: View {
     let text: String
     let at: Date
     /// Attachments this client sent, by host path.
     var known: [String: ComposerAttachment] = [:]
+    /// Who sent it, when the user did not.
+    var author: MessageAuthor?
 
     var body: some View {
         let split = BubbleAttachmentMatch.split(text, known: known)
         BubbleColumn(fraction: BubbleText.userWidthFraction, alignment: .trailing) {
             VStack(alignment: .leading, spacing: Metrics.sm) {
+                if let author {
+                    Chip(text: BubbleText.authorChip(author), tone: .violet, symbol: "key")
+                        .help(BubbleText.authorHelp(author))
+                }
                 if !split.attachments.isEmpty {
                     BubbleAttachments(attachments: split.attachments)
                 }
@@ -126,7 +150,7 @@ struct UserBubble: View {
             .modifier(CopyOnHover(text: text, alignment: .topLeading))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: BubbleText.userLabel(text)))
+        .accessibilityLabel(Text(verbatim: BubbleText.userLabel(text, author: author)))
     }
 }
 

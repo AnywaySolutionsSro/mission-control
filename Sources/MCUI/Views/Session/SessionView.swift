@@ -475,6 +475,7 @@ struct ConversationBody: View {
             expansion: model.stripExpansion(for: store),
             onToggleStrip: toggleStrip,
             userRowActions: userRowActions,
+            authors: model.messageAuthors(in: store),
             rewind: rewindBar,
             onShowEarlier: store.showEarlier
         )

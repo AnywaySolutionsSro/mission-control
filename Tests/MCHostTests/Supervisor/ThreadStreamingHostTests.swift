@@ -176,6 +176,23 @@ extension ServerMessage {
         #expect(rig.reader.messages.filter(\.streamed).count == 1)
     }
 
+    /// One `ended` activity of `thread`, for a reply no client holds (a fresh id).
+    static func isEnded(_ replies: [ServerMessage], _ thread: String) -> Bool {
+        guard replies.count == 1, case .threadActivity(thread, _, .ended) = replies[0] else { return false }
+        return true
+    }
+
+    /// Z3 I5: a stop that finds no turn (it ended while the link was down) is answered `ended`,
+    /// so the asker's panel stops waiting; a stop with a turn is answered by the turn's end.
+    @Test func aStopWithNoTurnIsAnsweredEnded() async throws {
+        let rig = try DraftRig(brain: GateBrain())
+        defer { rig.cleanup() }
+        let replies = await rig.service.handle(.stopSupervisorTurn(thread: ThreadMessage.globalThread), client: rig.reader.outbox)
+        #expect(Self.isEnded(replies, ThreadMessage.globalThread))
+        let (held, stopped) = (await rig.service.threadRuns, await rig.service.stoppedRuns)
+        #expect(held.isEmpty && stopped.isEmpty)
+    }
+
     @Test func stopEndsTheTurnOnceAndOnlyTheOlderRequesterIsToldOfAnError() async throws {
         for requester in [true, false] {
             let rig = try DraftRig(brain: GateBrain(progress: [.textDelta("Half")]))
@@ -196,8 +213,8 @@ extension ServerMessage {
                 await rig.older.waitFor { $0.contains { $0.errorText == "supervisor: \(SupervisorService.stoppedByUser)" } }
             }
             #expect(try rig.runErrors() == [SupervisorService.stoppedByUser])
-            // Nothing runs now: Stop does nothing.
-            #expect(await rig.service.handle(stop, client: nil) == [])
+            // Nothing runs now: Stop stops nothing and says the turn is over (Z3 I5).
+            #expect(Self.isEnded(await rig.service.handle(stop, client: nil), ThreadMessage.globalThread))
             let (held, stopped) = (await rig.service.threadRuns, await rig.service.stoppedRuns)
             #expect(held.isEmpty && stopped.isEmpty)
         }
@@ -433,7 +450,7 @@ extension [ServerMessage] {
         defer { rig.harness.cleanup() }
         let laptop = ClientOutbox()
         laptop.setPresence(.remote(key: nil))
-        #expect(await rig.engine.handle(.stopSupervisorTurn(thread: rig.path), client: laptop) == [])
+        #expect(ThreadStreamingHostTests.isEnded(await rig.engine.handle(.stopSupervisorTurn(thread: rig.path), client: laptop), rig.path))
         #expect(await rig.engine.handle(.newSupervisorConversation(thread: "/not/listed"), client: laptop)
             .contains { $0.errorText == HostErrorText.unknownProject })
         #expect(await rig.engine.handle(.newSupervisorConversation(thread: rig.path), client: laptop) == [])

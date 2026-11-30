@@ -1555,6 +1555,14 @@ push API.
   first.
 - `seed(sessionId:history:)` replaces the store with the conversation so far. Watchers get it
   with `reset`, and live items ingested later follow it in order.
+- `markAuthor(_:sessionId:itemIds:)` marks user messages someone other than the user sent (a
+  standing grant's, `HostEngine.markGrantAuthored`). `store` stamps the mark on a
+  `userMessage` with that id as it is stored (`TimelineItem.author`) and cleans an author a
+  driver set off every item. An item already stored is marked and pushed again. A session
+  keeps as many marks as items (`Settings.maxItems`), across a reset;
+  `HostEngine.restoreAuthors(of:)` reads them from `TimelineAuthorStore` before any driver of
+  the session starts (launch, resume, attach) and before a cold history is read. See
+  [supervisor.md](supervisor.md#who-sent-a-message).
 - **Watching with a cursor.** `watch(_:after:client:)` answers with the items stored or
   replaced after the cursor item was first stored (`TimelineStore.changes(after:)`), or with
   everything and `reset` when the cursor is nil or not stored. A cursor that a seed (a reset
