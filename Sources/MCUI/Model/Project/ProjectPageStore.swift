@@ -54,6 +54,20 @@ public final class ProjectPageStore {
     /// What was started from this page while it was open.
     public private(set) var started: Set<StartTarget> = []
 
+    /// The idea the feed's "Open Idea" showed: its card stands out, its rationale whole
+    /// (`ProjectPageStore+Reveal`).
+    public internal(set) var revealedIdeaId: UUID?
+    /// Bumped each time an idea is shown: the column scrolls to its card.
+    public internal(set) var revealToken = 0
+    /// The idea whose card is asked to take the keyboard, until that card lets it go.
+    public internal(set) var keyboardIdeaId: UUID?
+    /// The idea whose card holds the keyboard, as its view reports it.
+    public internal(set) var ideaWithKeyboard: UUID?
+    /// An idea asked for before the page's ideas arrived, and when the wait for them ends.
+    @ObservationIgnored var pendingReveal: (id: UUID, deadline: Date)?
+    /// Told, once, why an asked-for idea could not be shown (the window's toast).
+    @ObservationIgnored var onRevealFailed: @MainActor (String) -> Void = { _ in }
+
     init(projectPath: String, name: String, budget: SupervisorBudget?) {
         self.projectPath = projectPath
         self.name = name
@@ -126,6 +140,7 @@ public final class ProjectPageStore {
         if busy {
             runFailure = nil
         }
+        settleReveal()
     }
 
     /// A current host's error for a supervisor run of this project (its subject names the
@@ -151,6 +166,7 @@ public final class ProjectPageStore {
         confirmDismissals([idea])
         let card = IdeaCardModel(idea)
         ideas = visible(ideas.filter { $0.id != idea.id } + [card])
+        settleReveal()
     }
 
     func apply(_ message: ThreadMessage) {

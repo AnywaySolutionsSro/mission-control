@@ -234,6 +234,11 @@ struct StartKeys: ViewModifier {
     let target: StartTarget
     /// The prompt the card showed in full, nil until it has: only Escape is taken then.
     let approvedPrompt: String?
+    /// The card is asked to take the keyboard (an idea "Open Idea" showed): it does when it
+    /// appears asked, and each time it is asked again.
+    var takesKeyboard = false
+    /// Told when the card takes or lets go of the keyboard.
+    var keyboardChanged: (@MainActor (Bool) -> Void)?
     @FocusState private var focused: Bool
 
     private var isOpen: Bool {
@@ -247,6 +252,18 @@ struct StartKeys: ViewModifier {
             .focused($focused)
             .onKeyPress(phases: .down, action: handle)
             .onChange(of: isOpen, focusWhenOpened)
+            .onChange(of: takesKeyboard, initial: true, takeKeyboard)
+            .onChange(of: focused, focusChanged)
+    }
+
+    func takeKeyboard() {
+        if takesKeyboard {
+            focused = true
+        }
+    }
+
+    func focusChanged() {
+        keyboardChanged?(focused)
     }
 
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
