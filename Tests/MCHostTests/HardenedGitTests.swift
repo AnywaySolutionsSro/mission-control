@@ -57,6 +57,8 @@ import Testing
             "MCHost/Git/GitTools.swift", "MCHost/Review/ChangeReview.swift", "MCHost/Artifacts/ArtifactLister.swift",
             "MCHost/Supervisor/ProjectContext.swift", "MCHost/Supervisor/HardenedSupervisorGit.swift",
             "MCHost/Supervisor/SupervisorService+Scheduled.swift",
+            // A14: a briefing reads the followed goals' commits since the last one (fixed argv).
+            "MCHost/Supervisor/Briefing/SupervisorService+Briefing.swift",
         ])
     }
 
