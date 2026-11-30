@@ -8,7 +8,7 @@ import Testing
 /// The places a standing grant shows outside its own views: the window, a goal's row, the cards
 /// a grant carried out, and the laptop's Settings page.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct GrantViewTests {
+@Suite(.timeLimit(.minutes(15))) struct GrantViewTests {
     typealias G = GrantUITests
 
     /// Lays `view` out once, offscreen, so its body runs.

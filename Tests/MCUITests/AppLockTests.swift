@@ -36,16 +36,6 @@ final class LockClock {
     var now = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
-/// Lets tasks started by the code under test run, until `condition` holds.
-@MainActor
-func until(_ condition: @MainActor () -> Bool) async -> Bool {
-    for _ in 0..<2_000 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(1))
-    }
-    return condition()
-}
-
 struct FakeAuthContext: LocalAuthContext {
     var canEvaluate = true
     var outcome: Result<Bool, any Error> = .success(true)

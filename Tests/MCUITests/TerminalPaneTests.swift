@@ -82,8 +82,7 @@ struct TerminalPaneTests {
         let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
         window.contentView?.addSubview(other)
         window.contentView?.addSubview(terminal)
-        try await settle()
-        #expect(window.firstResponder === terminal)
+        #expect(await eventually { window.firstResponder === terminal })
 
         // Something else takes the keyboard; a click on the terminal takes it back.
         window.makeFirstResponder(other)
@@ -93,13 +92,11 @@ struct TerminalPaneTests {
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
         terminal.mouseDown(with: click)
-        try await settle()
-        #expect(window.firstResponder === terminal)
+        #expect(await eventually { window.firstResponder === terminal })
 
         // Already focused: nothing changes. Without a window: nothing happens.
         terminal.takeKeyboard()
-        try await settle()
-        #expect(window.firstResponder === terminal)
+        #expect(await eventually { window.firstResponder === terminal })
         terminal.removeFromSuperview()
         terminal.takeKeyboard()
         try await settle()

@@ -136,10 +136,7 @@ enum RecoveryFixtures {
         let resilience = StudioResilience(
             url: root.paths.resilienceConfig, runtime: nil, agent: nil, executable: nil, loginItem: nil, loginService: nil)
         ReadinessCard(resilience: resilience).check()
-        for _ in 0..<500 where resilience.readiness == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(resilience.readiness != nil)
+        #expect(await eventually { resilience.readiness != nil })
     }
 }
 

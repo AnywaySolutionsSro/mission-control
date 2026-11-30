@@ -40,13 +40,30 @@ extension AppModel {
             body(nil)
             return
         }
-        Task {
+        confirming {
             guard let proof = await signer.sign(statement, reason: reason) else {
-                showToast(.error, Self.presenceRefusedMessage)
+                self.showToast(.error, Self.presenceRefusedMessage)
                 declined?()
                 return
             }
             body(proof)
+        }
+    }
+
+    /// Runs `work` (a prompt and what follows it) as a task the model keeps until it ends.
+    func confirming(_ work: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        confirmations[id] = Task {
+            await work()
+            confirmations[id] = nil
+        }
+    }
+
+    /// Returns once every confirmation started so far has ended, and every one they started
+    /// meanwhile: its prompt answered, and what it sends sent or its refusal shown.
+    func confirmationsSettled() async {
+        while let next = confirmations.values.first {
+            await next.value
         }
     }
 

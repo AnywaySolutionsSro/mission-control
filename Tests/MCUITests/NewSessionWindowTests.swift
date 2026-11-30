@@ -40,33 +40,26 @@ struct NewSessionWindowTests {
         return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
     }
 
+    /// Lets SwiftUI apply what it would: for a check that something does not happen.
     func settle() async throws {
         try await Task.sleep(for: .milliseconds(50))
     }
 
-    /// Waits up to 5 s for `window`'s first responder to be `view`: in a full parallel run the
-    /// main actor is busy, and SwiftUI can apply focus later than the fixed pause.
+    /// Waits by polls (`eventually`) for `window`'s first responder to be `view`: in a full
+    /// parallel run the main actor is busy, and SwiftUI can apply focus late.
     func firstResponder(of window: NSWindow, becomes view: NSView) async -> Bool {
-        for _ in 0..<500 where window.firstResponder !== view {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return window.firstResponder === view
+        await eventually { window.firstResponder === view }
     }
 
-    /// Waits up to 5 s for a view of `type` to appear in `window` (SwiftUI can add it late).
+    /// Waits by polls for a view of `type` to appear in `window` (SwiftUI can add it late).
     func appears<View: NSView>(_ type: View.Type, in window: NSWindow) async -> View? {
-        for _ in 0..<500 where find(type, in: window.contentView) == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await eventually { find(type, in: window.contentView) != nil }
         return find(type, in: window.contentView)
     }
 
-    /// Waits up to 5 s for `field` to be edited (its field editor has the keyboard).
+    /// Waits by polls for `field` to be edited (its field editor has the keyboard).
     func editing(_ field: NSTextField) async -> Bool {
-        for _ in 0..<500 where field.currentEditor() == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return field.currentEditor() != nil
+        await eventually { field.currentEditor() != nil }
     }
 
     static let down = String(KeyEquivalent.downArrow.character)
@@ -78,10 +71,9 @@ struct NewSessionWindowTests {
         let window = makeWindow()
         window.contentView = NSHostingView(rootView: NewSessionSheet(model: model))
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
 
-        let keys = try #require(find(NewSessionKeyView.self, in: window.contentView))
-        let prompt = try #require(find(PromptTextView.self, in: window.contentView))
+        let keys = try #require(await appears(NewSessionKeyView.self, in: window))
+        let prompt = try #require(await appears(PromptTextView.self, in: window))
         #expect(await firstResponder(of: window, becomes: keys))
 
         // ↓ moves the highlight; Return goes to permissions, a pick to the optional Name.
@@ -89,14 +81,12 @@ struct NewSessionWindowTests {
         #expect(model.newSessionProjectPath == "/Users/me/code/billing-api")
         window.sendEvent(try key(Self.enter, code: 36, in: window))
         #expect(model.newSessionStep == .permissions)
-        try await settle()
         #expect(await firstResponder(of: window, becomes: keys))
         window.sendEvent(try key("4", code: 21, in: window))
         #expect(model.newSessionPermissionMode == .bypass)
         #expect(model.newSessionStep == .name)
 
         // The keyboard goes with it: typed letters are the name's.
-        try await settle()
         let name = try #require(await appears(NSTextField.self, in: window))
         #expect(await editing(name))
         window.sendEvent(try key("x", code: 7, in: window))
@@ -107,20 +97,17 @@ struct NewSessionWindowTests {
         window.sendEvent(try key(Self.enter, code: 36, in: window))
         #expect(model.newSessionStep == .prompt)
         #expect(model.isComposingSession)
-        try await settle()
         #expect(await firstResponder(of: window, becomes: prompt))
 
         // Shift-Tab in the prompt goes back to the Name, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .name)
-        try await settle()
         let nameAgain = try #require(await appears(NSTextField.self, in: window))
         #expect(await editing(nameAgain))
 
         // Shift-Tab again goes back to permissions, and the keyboard with it.
         window.sendEvent(try key("\u{19}", code: 48, .shift, in: window))
         #expect(model.newSessionStep == .permissions)
-        try await settle()
         #expect(await firstResponder(of: window, becomes: keys))
 
         // A key the panel does not use goes on up the responder chain.
@@ -149,12 +136,10 @@ struct NewSessionWindowTests {
         let keys = NewSessionKeyView(frame: .zero)
         keys.model = model
         window.contentView?.addSubview(keys)
-        try await settle()
         #expect(await firstResponder(of: window, becomes: keys))
 
         model.cancelNewSession()
         keys.removeFromSuperview()
-        try await settle()
         #expect(await firstResponder(of: window, becomes: terminal))
         #expect(FocusingTerminalView.first(in: nil) == nil)
         #expect(FocusingTerminalView.first(in: NSView()) == nil)

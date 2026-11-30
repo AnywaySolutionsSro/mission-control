@@ -45,13 +45,10 @@ struct ComposerHitTests {
             .environment(\.terminalSurface, .preview))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let textView = try #require(find(ComposerTextView.self, in: window.contentView))
         #expect(model.focusComposer())
-        for _ in 0..<50 where window.firstResponder !== textView {
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        #expect(window.firstResponder === textView)
+        #expect(await eventually { window.firstResponder === textView })
         #expect(!model.rootTakesKeyboard)
     }
 
@@ -73,14 +70,22 @@ struct ComposerHitTests {
             .environment(\.terminalSurface, .preview))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let textView = try #require(find(ComposerTextView.self, in: window.contentView))
         let scroll = try #require(textView.enclosingScrollView)
         let line = textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
+        let empty = scroll.frame.height
+        /// The editor's height once it shows `lines` typed lines. The text is cleared first and
+        /// the editor waited for back at one line; then, for more than one line, the wait is for
+        /// the update the typing makes (the height leaves one line), and the height is read once
+        /// after it. The value is asserted by the caller, so an overshoot past the cap is seen.
         func height(afterTyping lines: Int) async throws -> CGFloat {
-            textView.string = ""
+            textView.insertText("", replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+            #expect(await eventually { abs(scroll.frame.height - empty) < 2 }, "cleared: \(scroll.frame.height)")
             textView.insertText(Array(repeating: "x", count: lines).joined(separator: "\n"), replacementRange: textView.selectedRange())
-            for _ in 0..<10 { try await Task.sleep(for: .milliseconds(30)) }
+            if lines > 1 {
+                #expect(await eventually { scroll.frame.height > empty + 2 }, "\(lines) lines never grew the editor")
+            }
             return scroll.frame.height
         }
         let one = try await height(afterTyping: 1)
@@ -91,10 +96,9 @@ struct ComposerHitTests {
         #expect(abs(ten - one - 9 * line) < 2, "ten: \(ten)")
         #expect(abs(twenty - ten) < 1, "twenty: \(twenty)")
         // One long line with no breaks wraps onto several lines and grows the editor too.
-        textView.string = ""
+        _ = try await height(afterTyping: 1)
         textView.insertText(String(repeating: "word ", count: 400), replacementRange: textView.selectedRange())
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(30)) }
-        #expect(scroll.frame.height > one + 2 * line, "wrapped: \(scroll.frame.height)")
+        #expect(await eventually { scroll.frame.height > one + 2 * line }, "wrapped: \(scroll.frame.height)")
         #expect(textView.frame.width <= scroll.frame.width + 1, "text \(textView.frame.width) scroll \(scroll.frame.width)")
     }
 
@@ -116,20 +120,25 @@ struct ComposerHitTests {
             .environment(\.terminalSurface, .preview))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let textView = try #require(find(ComposerTextView.self, in: window.contentView))
         let scroll = try #require(textView.enclosingScrollView)
         let layout = textView.layoutManager!
         let line = layout.defaultLineHeight(for: ComposerEditor.font)
         var typed = 0
+        func needed() -> CGFloat {
+            layout.ensureLayout(for: textView.textContainer!)
+            return layout.usedRect(for: textView.textContainer!).height
+        }
         for character in String(repeating: "word ", count: 60) {
             textView.insertText(String(character), replacementRange: textView.selectedRange())
             typed += 1
-            for _ in 0..<3 { try await Task.sleep(for: .milliseconds(10)) }
-            layout.ensureLayout(for: textView.textContainer!)
-            let needed = layout.usedRect(for: textView.textContainer!).height
+            // The update this keystroke makes, waited for by polls: a text that never fits
+            // without a further keystroke fails.
+            let fits = await eventually { needed() <= scroll.contentSize.height + 1 }
             let shown = scroll.contentSize.height
-            if needed > shown + 1 {
+            if !fits {
+                let needed = needed()
                 Issue.record("after \(typed) characters the text needs \(needed) but the editor shows \(shown) (line \(line), text width \(textView.frame.width), scroll \(scroll.frame.width))")
                 return
             }

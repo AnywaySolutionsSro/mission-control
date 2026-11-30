@@ -515,15 +515,18 @@ struct ApprovalFocusTests {
 
     // MARK: Shortcut overlay
 
+    /// The palette's keys: the overlay lists them wherever it opens (the palette opens anywhere).
+    static let paletteKeys = ShortcutCatalog.assistant(thread: false, board: false, palette: true)
+
     @Test func theOverlayOpensAnywhereAndGivesTheComposerBack() {
         let model = makeModel()
         #expect(press(model, "/", .command))
         #expect(model.isShowingShortcuts)
         #expect(model.focus.current == .transient(.shortcuts))
         #expect(!model.isComposerFocused)
-        // It lists what works where focus was: the composer.
+        // It lists what works where focus was: the composer, and the palette's ⌥↩.
         #expect(model.activeShortcuts == ShortcutCatalog.active(
-            for: .composer(sessionId: Self.working), session: Fixtures.sessions[3]))
+            for: .composer(sessionId: Self.working), session: Fixtures.sessions[3]) + Self.paletteKeys)
         #expect(model.cancellable == .shortcuts)
         #expect(press(model, KeyInput.escape.key))
         #expect(!model.isShowingShortcuts)
@@ -544,7 +547,7 @@ struct ApprovalFocusTests {
         model.show(.decided)
         #expect(press(model, "?", .shift))
         #expect(model.isShowingShortcuts)
-        #expect(model.activeShortcuts == ShortcutCatalog.active(for: .sidebar, session: nil))
+        #expect(model.activeShortcuts == ShortcutCatalog.active(for: .sidebar, session: nil) + Self.paletteKeys)
         // ⌘/ is a window shortcut: it works while a field has the keyboard, `?` does not.
         model.closeShortcuts()
         model.setEditing(.search, true)

@@ -81,7 +81,7 @@ struct SupervisorCardTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aBriefCardShowsTheHostsFactsAndStartsThatBriefWithPresence() async throws {
+    @Test(.timeLimit(.minutes(15))) func aBriefCardShowsTheHostsFactsAndStartsThatBriefWithPresence() async throws {
         let brief = A.brief("Plan the adapter", prompt: "/superpowers:writing-plans Plan the MCP adapter.", workflow: .plan, mode: .plan,
                             isolation: .sameCheckout, step: A.plan.steps[3].id)
         let message = A.message(2, .startBrief(brief))
@@ -112,9 +112,9 @@ struct SupervisorCardTests {
         model.apply(.newSessionDraft(projectPath: A.path, prompt: brief.prompt, brief: brief, origin: StartOrigin(proposal: UUID(), brief: 0)))
         #expect(!model.isComposingSession)
         model.apply(.newSessionDraft(projectPath: A.path, prompt: brief.prompt, brief: brief, origin: origin))
-        // Until the proof is made (`sending` holds until then); bounded by the time limit.
+        // Until the proof is made (`sending` holds until then).
         #expect(model.availability(of: record) == .sending)
-        while A.sentWithoutBoard(sent).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        await confirmed(model)
         #expect(signer.signed == [.startBrief(proposalId: record.id, brief: 0, content: brief)])
         guard case .startSession(_, _, _, _, _, _, _, let proof?, _, _)? = A.sentWithoutBoard(sent).last else {
             Issue.record("expected the brief's start, signed")

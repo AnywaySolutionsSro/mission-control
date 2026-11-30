@@ -56,10 +56,10 @@ struct MentionModelTests {
         model.composerCaretMoved(sessionId: Self.id, text: text, caret: caret ?? text.utf16.count)
     }
 
+    /// Waits by polls (`eventually`) until the model's search task sleeps on `sleep`: an event
+    /// the test then answers by moving the virtual clock.
     func waitForSleepers(_ count: Int, _ sleep: VirtualSleep) async {
-        for _ in 0..<1_000 where sleep.waiting < count {
-            await Task.yield()
-        }
+        #expect(await eventually { sleep.waiting >= count })
     }
 
     // MARK: Budget (spec §8a.1)
@@ -147,9 +147,7 @@ struct MentionModelTests {
     @Test func theRealDebounceSendsAfterItsDelay() async {
         let model = makeModel()
         type("@Pack", in: model)
-        for _ in 0..<200 where searches.isEmpty {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(await eventually { !searches.isEmpty })
         #expect(searches.count == 1)
         model.closeMentionPicker()
     }

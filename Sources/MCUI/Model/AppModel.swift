@@ -405,6 +405,8 @@ public final class AppModel {
     @ObservationIgnored public var presenceSigner: (any PresenceSigning)?
     /// Approvals waiting for the user to authenticate.
     @ObservationIgnored var authorizing: Set<UUID> = []
+    /// Touch ID prompts and what follows each, until it ends (`AppModel+Presence.confirming`).
+    @ObservationIgnored var confirmations: [UUID: Task<Void, Never>] = [:]
     /// The Git panels and the New session worktree choice.
     public let git = GitPanelModel()
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).

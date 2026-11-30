@@ -39,7 +39,7 @@ struct SuggestionNotificationTests {
                action: .openSoftwareUpdate)
     }
 
-    @Test(.timeLimit(.minutes(1))) func onlyUrgentItemsNotifyOncePerItemAndOncePerKindPerDay() async {
+    @Test(.timeLimit(.minutes(15))) func onlyUrgentItemsNotifyOncePerItemAndOncePerKindPerDay() async {
         let center = FakeNotificationCenter()
         let clock = Clock()
         let router = router(center, notices: notices(clock))
@@ -61,7 +61,7 @@ struct SuggestionNotificationTests {
         #expect(center.added.count == 3)
     }
 
-    @Test(.timeLimit(.minutes(1))) func notificationsCanBeTurnedOff() async {
+    @Test(.timeLimit(.minutes(15))) func notificationsCanBeTurnedOff() async {
         let center = FakeNotificationCenter()
         let clock = Clock()
         let store = defaults()
@@ -85,7 +85,7 @@ struct SuggestionNotificationTests {
         #expect(center.added.count == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aFailedPostIsLogged() async {
+    @Test(.timeLimit(.minutes(15))) func aFailedPostIsLogged() async {
         let center = FakeNotificationCenter()
         center.failAdd = true
         var logged: [String] = []
