@@ -3,7 +3,7 @@ import MCProtocol
 import Observation
 
 /// A key the feed takes while it has the keyboard (spec §17.3): `j`/↓ and `k`/↑ move,
-/// Return acts, `d` dismisses, `s` snoozes for a day and `S` for a week. Read from the
+/// Return acts, `d` or ⌫ dismisses, `s` snoozes for a day and `S` for a week. Read from the
 /// keyboard in `SuggestionsFeed.swift`.
 public enum SuggestionKey: Hashable, Sendable {
     case down, up, act, dismiss, snoozeDay, snoozeWeek
@@ -28,6 +28,8 @@ public final class SuggestionsStore {
     static let dismissRequest = "dismissSuggestion"
     static let snoozeRequest = "snoozeSuggestion"
     static let muteRequest = "muteSuggestions"
+    /// Not a request: a swipe's dismissal held back by its Undo toast (`holdDismiss`).
+    static let heldDismissal = "held"
     static let softwareUpdateRequest = "openSoftwareUpdate"
     /// A sent update with no answer after this long is let go (`expireStarts`).
     static let startTimeout: TimeInterval = 60
@@ -306,6 +308,33 @@ public final class SuggestionsStore {
         return isHosts ? message(row) : nil
     }
 
+    /// A swipe to the left: the host's row `id` leaves at once, and nothing is sent until its
+    /// Undo toast goes (`commitDismiss`) or Undo puts it back (`releaseDismiss`). False for a
+    /// row the host no longer has (one kept for its result), which the plain Dismiss removes.
+    func holdDismiss(_ id: String) -> Bool {
+        guard hostItems.contains(where: { $0.id == id }) else { return false }
+        hiding[id] = Self.heldDismissal
+        rebuild()
+        return true
+    }
+
+    /// Undo: a held row comes back as it was, its result with it.
+    func releaseDismiss(_ id: String) {
+        guard hiding[id] == Self.heldDismissal else { return }
+        hiding[id] = nil
+        rebuild()
+    }
+
+    /// The Undo toast went: the dismissal its menu's Dismiss sends, while the host still has the
+    /// row (shown again by a dropped link or not). Nil when the host's feed left it out meanwhile.
+    func commitDismiss(_ id: String) -> ClientMessage? {
+        guard hostItems.contains(where: { $0.id == id }) else { return nil }
+        hiding[id] = Self.dismissRequest
+        runs[id] = nil
+        rebuild()
+        return .dismissSuggestion(id: id)
+    }
+
     /// "Don't suggest this again" for the row's subject, or for its whole kind: its rows leave.
     public func mute(_ row: SuggestionRowModel, wholeKind: Bool) -> ClientMessage? {
         guard row.canMute else { return nil }
@@ -328,7 +357,7 @@ public final class SuggestionsStore {
         let shown = hostItems.filter { hiding[$0.id] == nil }
         let shownIds = Set(shown.map(\.id))
         var merged = shown
-        for (index, item) in items.enumerated() where !shownIds.contains(item.id) && runs[item.id]?.result != nil {
+        for (index, item) in items.enumerated() where !shownIds.contains(item.id) && hiding[item.id] == nil && runs[item.id]?.result != nil {
             merged.insert(item, at: min(index, merged.count))
         }
         items = merged
