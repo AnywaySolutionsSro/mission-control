@@ -39,18 +39,17 @@ struct BoardView: View {
             .focusEffectDisabled()
             .focused($focused)
             .onKeyPress(phases: .down, action: handle)
-            .onChange(of: focused) { _, has in model.board.hasKeyboard = has }
+            .onChange(of: focused, focusMoved)
             .onChange(of: board.hasKeyboard, initial: true) { _, has in
                 if focused != has { focused = has }
             }
-            .onChange(of: model.blurToken) { focused = false }
+            .onChange(of: model.blurToken, blurred)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Goals")
         }
         .onAppear { model.openBoard(projectPath: projectPath) }
         .onDisappear { model.closeBoard() }
-        // Another project's page in the same place: the board shows that project's goals.
-        .onChange(of: projectPath) { _, path in model.showBoard(projectPath: path) }
+        .onChange(of: projectPath, projectChanged)
     }
 
     private var header: some View {
@@ -84,6 +83,22 @@ struct BoardView: View {
         focused = true
     }
 
+    /// The goals list gained or lost the keyboard (a click elsewhere, Tab): the board follows.
+    func focusMoved(_ old: Bool, _ has: Bool) {
+        model.board.hasKeyboard = has
+    }
+
+    /// The window let go of the keyboard: the list lets go too.
+    func blurred() {
+        focused = false
+        model.board.hasKeyboard = false
+    }
+
+    /// Another project's page in the same place: the board shows that project's goals.
+    func projectChanged(_ old: String?, _ path: String?) {
+        model.showBoard(projectPath: path)
+    }
+
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
         guard model.boardEditor == nil else { return .ignored }
         return model.boardKey(KeyInput(event)) ? .handled : .ignored
@@ -115,11 +130,16 @@ struct GoalTitleField: View {
             .focused($focused)
             .onSubmit(model.commitGoalEditor)
             .onExitCommand(perform: model.cancelGoalEditor)
-            .onAppear { focused = true }
+            .onAppear(perform: takeFocus)
             .padding(.horizontal, Metrics.xs)
     }
 
-    private var text: Binding<String> {
+    /// The field has the keyboard as soon as it shows.
+    func takeFocus() {
+        focused = true
+    }
+
+    var text: Binding<String> {
         Binding(get: { model.boardEditor?.text ?? "" }, set: { model.updateGoalEditor($0) })
     }
 }

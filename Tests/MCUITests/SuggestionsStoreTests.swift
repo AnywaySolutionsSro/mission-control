@@ -369,6 +369,17 @@ struct SuggestionsStoreTests {
         #expect(sent.all.count == 1, "never twice while it runs")
     }
 
+    @Test(.timeLimit(.minutes(1))) func aDeclinedAgentUpdateLeavesTheAgentAsItWas() async {
+        let declining = FakePresenceSigner()
+        declining.declines = true
+        let model = makeModel(signer: declining)
+        model.apply(.suggestions(items: [S.codex], more: 0, mutes: []))
+        model.handleSuggestionKey(.act, in: model.suggestions)
+        model.handleSuggestionKey(.act, in: model.suggestions)
+        await confirmed(model)
+        #expect(sent.all.isEmpty && model.agents.updates[.codex]?.phase != .started)
+    }
+
     @Test func nothingIsSentWhileDisconnectedButTheKeysStillMove() {
         let model = makeModel()
         model.apply(.suggestions(items: [S.rg, S.npm], more: 0, mutes: []))

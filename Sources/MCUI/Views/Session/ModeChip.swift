@@ -11,7 +11,7 @@ struct ModeChip: View {
     let mode: PermissionMode
     let onCycle: (() -> Void)?
     /// The mode was narrowed mid-turn: the running turn keeps the wider one.
-    var appliesNextTurn = false
+    let appliesNextTurn: Bool
 
     var body: some View {
         let style = PermissionModeStyle.of(mode)

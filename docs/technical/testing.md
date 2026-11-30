@@ -233,6 +233,17 @@ To change a view on purpose, delete its reference images, run the tests to recor
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
 
+## View actions in tests
+
+A view rendered offscreen (`NSHostingView`, `renderPNG`) runs its body and its `onAppear`, but no click, key or focus change reaches it, and a `Menu`'s rows are not built until the menu opens. So every action a view takes is a named method that a test calls directly, the way a click would:
+
+- a button's action is a method (`AssistantCardFooter.act`, `GoalRow.tap`, `HookTestCard.openCommand`), not a closure;
+- a button that hands a value on (a tab, a menu's row, "End session") is a `ChoiceButton` (`Sources/MCUI/Views/ChoiceButton.swift`), pressed in a test with `pick()`;
+- a menu builds its rows with named functions (`MemoryFilters.kindChoice`, `GrantChip.grantSection`), passed to `ForEach(content:)`, so a test builds and presses each row;
+- `onChange`, `onKeyPress` and `onSubmit` call methods (`BoardView.focusMoved`, `AssistantCardFrame.handle`), and a test calls them with the values SwiftUI would pass.
+
+A test then checks what the method changed in the model, not that it ran.
+
 ## Supervisor acceptance scenarios
 
 `Tests/MCHostTests/Supervisor/Scenarios/` runs the assistant spec's scenarios E1–E12 (§11) in the gate. They are deterministic: no model, no network, no git, no agent.

@@ -60,6 +60,12 @@ import Testing
         let row = try JSONEncoder().encode(GrantActivity(kind: .given, at: Date(timeIntervalSince1970: 0), grant: Self.grant, proposalId: nil))
         let renamed = String(decoding: row, as: UTF8.self).replacingOccurrences(of: "\"given\"", with: "\"paused\"")
         #expect(try JSONDecoder().decode(GrantActivity.self, from: Data(renamed.utf8)).kind == .unknown)
+        // So is an outcome of a kind it does not know; a known one reads as it is.
+        let used = try JSONEncoder().encode(GrantActivity(
+            kind: .used, at: Date(timeIntervalSince1970: 0), grant: Self.grant, proposalId: nil, outcome: .compacted))
+        #expect(try JSONDecoder().decode(GrantActivity.self, from: used).outcome == .compacted)
+        let newer = String(decoding: used, as: UTF8.self).replacingOccurrences(of: "\"compacted\"", with: "\"rewound\"")
+        #expect(try JSONDecoder().decode(GrantActivity.self, from: Data(newer.utf8)).outcome == .unknown)
     }
 
     @Test func eachScopeHasItsKindAndAProjectOneLiveGrantOfEach() {

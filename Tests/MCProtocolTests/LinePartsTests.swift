@@ -20,6 +20,13 @@ import Testing
         #expect(LineParts.split(invalid, id: Self.id) == nil)
     }
 
+    @Test func aLineWithoutItsNewlineIsCutWhole() throws {
+        let text = String(repeating: "b", count: LineParts.splitAbove + 1)
+        let cut = try pieces(Data(text.utf8))
+        #expect(cut.map(\.text).joined() == text)
+        #expect(cut.last?.last == true && cut.dropLast().allSatisfy { !$0.last })
+    }
+
     @Test func piecesNeverSplitACharacterAndJoinToTheLine() throws {
         // Two-, three- and four-byte characters across every boundary.
         let text = String(repeating: "aé€😀\"\\", count: 8_000)

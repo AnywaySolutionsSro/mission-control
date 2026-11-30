@@ -48,16 +48,23 @@ struct AssistantCardFrame<Content: View>: View {
         .focusable(record != nil)
         .focusEffectDisabled()
         .focused($focused)
-        .onKeyPress(phases: .down) { model.cardKey(KeyInput($0)) ? .handled : .ignored }
+        .onKeyPress(phases: .down, action: handle)
         .onChange(of: isFocused, initial: true) { _, wanted in
             if focused != wanted { focused = wanted }
         }
-        .onChange(of: focused) { _, has in
-            guard let record else { return }
-            if has, !isFocused { model.focusCard(record.id, on: surface) }
-            // Lost to a click elsewhere: the card lets go, and its key hints with it.
-            if !has, isFocused { model.cardLostFocus(record.id) }
-        }
+        .onChange(of: focused, focusMoved)
+    }
+
+    func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
+        model.cardKey(KeyInput(event)) ? .handled : .ignored
+    }
+
+    /// A click on the card gives it the keyboard; a click elsewhere takes it away, and its key
+    /// hints with it.
+    func focusMoved(_ old: Bool, _ has: Bool) {
+        guard let record else { return }
+        if has, !isFocused { model.focusCard(record.id, on: surface) }
+        if !has, isFocused { model.cardLostFocus(record.id) }
     }
 }
 
@@ -72,10 +79,6 @@ struct AssistantCardFooter: View {
     let enabled: Bool
     let doneText: String
 
-    private var keysShown: Bool {
-        record.map { model.assistantCards.focused == $0.id && model.assistantCards.focusedSurface == surface } ?? false
-    }
-
     var body: some View {
         switch model.availability(of: record) {
         case .inert:
@@ -88,11 +91,15 @@ struct AssistantCardFooter: View {
                 .font(Typography.small)
                 .foregroundStyle(Palette.textTertiary)
         case .ready, .sending:
-            buttons
+            // Ready or sending only with a record.
+            if let record {
+                buttons(keysShown: model.assistantCards.focused == record.id && model.assistantCards.focusedSurface == surface)
+            }
         }
     }
 
-    private var buttons: some View {
+    /// The main action and Dismiss, with their keys while the card has the keyboard.
+    private func buttons(keysShown: Bool) -> some View {
         HStack(spacing: Metrics.sm) {
             Button(action: act) {
                 PillLabel(title: title, symbol: symbol, key: keysShown ? AssistantKeys.hint(for: .cardPrimary, in: .proposalCard) : nil)

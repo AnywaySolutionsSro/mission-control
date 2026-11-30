@@ -160,6 +160,8 @@ struct MemoryViewTests {
         #expect(model.supervisorPage.memory.editor == nil && model.supervisorPage.memory.selection == note.id)
         #expect(sent.all.count == 1)
         // A note drawn with something hidden is never edited from its text.
+        model.commitNoteEditor()
+        #expect(sent.all.count == 1)
         let hidden = MemoryNoteModel(P.note(8, "Tabs\u{200B} not spaces"), now: Fixtures.now)
         #expect(!hidden.intact)
         model.beginEditNote(hidden)
@@ -287,5 +289,91 @@ struct MemoryViewTests {
         #expect(model.supervisorPage.memory.selection == model.memoryNotes[1].id)
         #expect(MemoryRow.tone(.fact) == .neutral && MemoryRow.tone(.preference) == .teal && MemoryRow.tone(.decision) == .violet)
         #expect(MemoryRow.day(Fixtures.now) == MemoryRow.day(Fixtures.now.addingTimeInterval(1)))
+    }
+
+    /// Lays `view` out once, offscreen, so its body runs.
+    func render(_ view: some View, size: CGSize = CGSize(width: 560, height: 700)) {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        _ = host.fittingSize
+    }
+
+    @Test func aRowWaitingOnTheStudioSaysSoAndTheListSaysWhatIsLeftOut() throws {
+        let (model, _) = memoryPage()
+        model.apply(.memoryNotes(notes: P.notes, more: 3))
+        let note = try #require(model.memoryNotes.first)
+        model.beginEditNote(note)
+        model.updateNoteEditor("Prefer small commits")
+        model.commitNoteEditor()
+        #expect(MemoryRow.state(note, in: model.supervisorPage.memory) == "Saving…")
+        render(MemoryView(model: model))
+        #expect(model.supervisorPage.memory.more == 3)
+        // The field's text is the editor's; with no editor it reads empty and typing does nothing.
+        let field = NoteEditorField(model: model)
+        #expect(field.text.wrappedValue.isEmpty)
+        field.text.wrappedValue = "ignored"
+        #expect(model.supervisorPage.memory.editor == nil)
+        model.apply(.failure(HostError(.refused, message: "x", subject: ClientMessage.editNote(id: note.id, text: "").errorSubject)))
+        model.beginEditNote(note)
+        field.text.wrappedValue = "Prefer one concern per commit"
+        #expect(model.supervisorPage.memory.editor?.text == "Prefer one concern per commit")
+    }
+
+    @Test func theListFollowsTheKeyboardAndAClickTakesIt() {
+        let (model, _) = memoryPage()
+        let view = MemoryView(model: model)
+        view.take(P.notes[1].id)
+        #expect(model.supervisorPage.memory.hasKeyboard && model.supervisorPage.memory.selection == P.notes[1].id)
+        view.focusMoved(true, false)
+        #expect(!model.supervisorPage.memory.hasKeyboard)
+        view.focusMoved(false, true)
+        #expect(model.supervisorPage.memory.hasKeyboard)
+        view.blurred()
+        #expect(!model.supervisorPage.memory.hasKeyboard)
+    }
+
+    @Test func eachMenuRowSetsItsFilter() {
+        let (model, sent) = memoryPage()
+        sent.clear()
+        let memory = model.supervisorPage.memory
+        let filters = MemoryFilters(model: model, projects: MemoryStore.projects(in: model.memoryNotes))
+        render(filters.kindChoice(.decision), size: CGSize(width: 200, height: 30))
+        filters.kindChoice(.decision).pick()
+        #expect(memory.kindFilter == .decision)
+        filters.kindChoice(nil).pick()
+        #expect(memory.kindFilter == nil)
+        render(filters.scopeChoice(.global), size: CGSize(width: 200, height: 30))
+        filters.scopeChoice(.global).pick()
+        #expect(memory.scopeFilter == .global)
+        filters.projectChoice(P.otherProject).pick()
+        #expect(memory.scopeFilter == .project(P.otherProject))
+        #expect(model.shownMemoryNotes.map(\.text) == ["The site deploys from main"])
+        // A filtered scope is drawn as chosen; a project no note names is still named by its path.
+        render(filters, size: CGSize(width: 400, height: 30))
+        #expect(MemoryFilters.scopeTitle(.project("/Users/me/code/gone"), projects: filters.projects) == "gone")
+        filters.scopeChoice(.all).pick()
+        #expect(memory.scopeFilter == .all && sent.all.isEmpty)
+    }
+
+    @Test func aNoteWithoutAKindIsAFactAndAnEmptyReasonIsNone() {
+        let bare = SupervisorNote(id: Fixtures.id(990), projectPath: "", text: "Plain", createdAt: Fixtures.now, reason: "  ", scope: .global)
+        let note = MemoryNoteModel(bare, now: Fixtures.now)
+        #expect(note.kind == .fact && note.reason == nil && note.projectPath == nil)
+    }
+
+    /// What waits on a note the host's new list no longer holds, or holds unchanged, is
+    /// settled by the list; a selection on a note that went goes with it.
+    @Test func aListThatDropsANoteSettlesWhatWaitedOnIt() throws {
+        let (model, _) = memoryPage()
+        let memory = model.supervisorPage.memory
+        let kept = P.notes[0], gone = P.notes[2]
+        memory.confirming = [gone.id]
+        memory.saving = [kept.id, gone.id]
+        memory.selection = gone.id
+        model.apply(.memoryNotes(notes: P.notes.filter { $0.id != gone.id }, more: 0))
+        #expect(memory.confirming.isEmpty && memory.selection == nil)
+        // An unchanged note keeps waiting for the edit.
+        #expect(memory.saving == [kept.id])
     }
 }

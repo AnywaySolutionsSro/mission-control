@@ -13,7 +13,17 @@ public protocol LocalPortProbing: Sendable {
 
 /// Probes with real sockets: a bind test and a connect test, each closed at once.
 public struct LoopbackPortProbe: LocalPortProbing {
-    public init() {}
+    /// Opens a TCP socket of an address family, or returns -1: `socket(2)`, unless a test
+    /// stands in for it.
+    private let makeSocket: @Sendable (Int32) -> Int32
+
+    public init() {
+        self.init(makeSocket: { socket($0, SOCK_STREAM, IPPROTO_TCP) })
+    }
+
+    init(makeSocket: @escaping @Sendable (Int32) -> Int32) {
+        self.makeSocket = makeSocket
+    }
 
     public func isFree(_ port: Int) -> Bool {
         canBind(port, family: AF_INET) && canBind(port, family: AF_INET6)
@@ -33,7 +43,7 @@ public struct LoopbackPortProbe: LocalPortProbing {
     }
 
     private func withSocket(family: Int32, _ body: (Int32) -> Bool) -> Bool {
-        let fd = socket(family, SOCK_STREAM, IPPROTO_TCP)
+        let fd = makeSocket(family)
         guard fd >= 0 else { return false }
         defer { _ = close(fd) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)

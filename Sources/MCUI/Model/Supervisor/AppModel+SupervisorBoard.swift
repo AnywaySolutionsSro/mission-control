@@ -242,7 +242,8 @@ extension AppModel {
             return isShowingProject ? select(session: session) : openLiveView(sessionId: session)
         }
         guard step.manual == .todo, step.sessionId == nil else { return }
-        let number = (plan.steps.sorted { $0.order < $1.order }.firstIndex { $0.id == step.id } ?? 0) + 1
+        // Its place in the plan's order, as the board numbers it.
+        let number = plan.steps.sorted { $0.order < $1.order }.prefix { $0.id != step.id }.count + 1
         guard let path = plan.goal.projectPath else {
             let title = SupervisorText.line(plan.goal.title, maxLength: BoardLimits.titleBytes)
             return askSupervisor(

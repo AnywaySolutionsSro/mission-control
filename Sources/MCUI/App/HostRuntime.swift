@@ -266,6 +266,8 @@ public final class HostRuntime {
         // The supervisor opens only projects the engine knows, and the engine hands it the
         // clients' messages: each refers to the other, the supervisor weakly.
         let link = EngineLink()
+        // The engine once it exists, for the supervisor's reads and its grants.
+        let currentEngine: @Sendable () -> HostEngine? = { link.engine }
         let supervisor = SupervisorService(
             store: store,
             keys: keys,
@@ -277,7 +279,7 @@ public final class HostRuntime {
             timeline: { await link.excerpts(projectPath: $0) },
             // The app's read tools (usage, git, artifacts, a session's messages): reads only.
             // Health and ports run `ps`, `sysctl`, `vm_stat` and `lsof` through the port runner.
-            app: .reading({ link.engine }, studio: SupervisorStudioSources(runner: portRunner)),
+            app: .reading(currentEngine, studio: SupervisorStudioSources(runner: portRunner)),
             runner: runner,
             git: git,
             log: log,
@@ -285,7 +287,7 @@ public final class HostRuntime {
             // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
             home: home,
             // What a standing grant covers is sent through the engine's own checks (`performGranted`).
-            grants: .engine({ link.engine })
+            grants: .engine(currentEngine)
         )
         self.supervisor = supervisor
         let engine = HostEngine(

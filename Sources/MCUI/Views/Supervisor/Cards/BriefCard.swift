@@ -23,22 +23,26 @@ struct BriefCard: View {
                 model: model, record: record, surface: surface, title: "Start session", symbol: "play.fill",
                 enabled: record.map { model.canAct(.brief(brief), id: $0.id) } ?? false, doneText: "Started")
             GrantSessionEnd(model: model, record: record)
-            if Self.offersEdit(record, in: model) {
+            if let record, Self.offersEdit(record, in: model) {
                 Button(action: edit) {
                     Label("Edit before starting…", systemImage: "pencil")
                         .font(Typography.small.weight(.semibold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.accent)
-                .disabled(!(record.map { model.canAct(.brief(brief), id: $0.id) } ?? false))
+                .disabled(!model.canAct(.brief(brief), id: record.id))
                 .help("Change the title, prompt, mode or place, then start that")
             }
         }
-        .sheet(item: sheet) { draft in BriefSheet(model: model, draft: draft) }
+        .sheet(item: sheet, content: sheetView)
+    }
+
+    func sheetView(_ draft: BriefSheetDraft) -> BriefSheet {
+        BriefSheet(model: model, draft: draft)
     }
 
     /// The sheet of this card's record, while it is open.
-    private var sheet: Binding<BriefSheetDraft?> {
+    var sheet: Binding<BriefSheetDraft?> {
         Binding(
             get: { model.assistantCards.briefSheet.flatMap { $0.proposalId == record?.id ? $0 : nil } },
             set: { if $0 == nil { model.closeBriefSheet() } })

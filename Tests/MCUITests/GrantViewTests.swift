@@ -186,4 +186,91 @@ import Testing
                                                                        durationSeconds: 60)!)
         render(card, size: CGSize(width: 520, height: 200))
     }
+
+    @Test func theChipsMenuRevokesOneGrantOrInterruptsItsSessionsToo() {
+        let grant = G.grant()
+        let (model, sent) = G.model(live: [grant])
+        sent.clear()
+        let chip = GrantChip(model: model)
+        render(chip, size: CGSize(width: 700, height: 40))
+        render(chip.grantSection(grant), size: CGSize(width: 300, height: 80))
+        chip.revoke(grant.id)
+        chip.revokeAndInterrupt(grant.id)
+        chip.revokeAll()
+        #expect(sent.all == [
+            .revokeGrants(id: grant.id, interruptSessions: false), .revokeGrants(id: grant.id, interruptSessions: true),
+            .revokeGrants(id: nil),
+        ])
+        #expect(GrantChip.revokeAllTitle == "Revoke all grants" + ShortcutCatalog.helpSuffix(ShortcutCatalog.hint(for: .revokeAllGrants)))
+        // A host without grants is asked nothing.
+        let off = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let offSent = SentMessages()
+        off.onSend = { offSent.record($0) }
+        off.apply(.connected)
+        off.revokeGrant(grant.id)
+        off.requestGrantActivity()
+        #expect(offSent.all.isEmpty)
+    }
+
+    @Test func theEndButtonEndsTheSessionItNames() {
+        let session = SessionInfo(id: "s-g", name: "atelier", projectPath: G.path, status: .working, lastActivity: Fixtures.ago(5), task: nil)
+        let button = ChoiceButton(value: session, choose: { _ in }) { Text("End") }
+        render(button, size: CGSize(width: 120, height: 30))
+        var ended: [String] = []
+        ChoiceButton(value: session, choose: { ended.append($0.id) }) { Text("End") }.pick()
+        #expect(ended == ["s-g"])
+    }
+
+    @Test func theSheetSaysWhatItGivesAndAnotherKindStartsItsCountAgain() throws {
+        let (model, _) = G.model()
+        let draft = GrantSheetDraft(projectPath: G.path)
+        // Drawn before the model holds a sheet: the draft it opened with.
+        render(GrantSheet(model: model, draft: draft), size: CGSize(width: 520, height: 600))
+        #expect(GrantSheet.place(draft).hasSuffix(" · any of its goals"))
+        var three = draft
+        three.count = 3
+        #expect(GrantSheet.countText(three) == "At most 3 sessions" && GrantSheet.countText(draft) == "At most 1 session")
+        model.openGrantSheet(for: AssistantFixtures.goal())
+        let sheet = GrantSheet(model: model, draft: try #require(model.grants.sheet))
+        sheet.field(\.kind).wrappedValue = .messageOwnSessions
+        sheet.kindChanged(.startSessions, .messageOwnSessions)
+        #expect(model.grants.sheet?.count == 4)
+        sheet.kindChanged(.messageOwnSessions, .controlOwnSessions)
+        #expect(model.grants.sheet?.count == 1)
+        // While a grant is being given the sheet says so.
+        #expect(model.grants.beginGiving())
+        render(sheet, size: CGSize(width: 520, height: 600))
+    }
+
+    @Test func aGrantProposedForSessionsFillsTheSheetAsProposed() throws {
+        let start = GrantDraft(scope: .startSessions(max: 2, modes: [.plan, .rules], worktreeOnly: false), projectPath: G.path,
+                               durationSeconds: 7_200)!
+        let sheet = GrantSheetDraft(proposed: start, goalTitle: nil)
+        #expect(sheet.count == 2 && sheet.allowsRules && !sheet.worktreeOnly && sheet.hours == 2)
+        let control = GrantDraft(scope: .controlOwnSessions, projectPath: G.path, durationSeconds: 3_600)!
+        var controlSheet = GrantSheetDraft(proposed: control, goalTitle: nil)
+        #expect(controlSheet.scope == .controlOwnSessions)
+        controlSheet.kind = .startSessions
+        #expect(controlSheet.draft?.scope == .startSessions(max: 1, modes: [.plan], worktreeOnly: true))
+        // A goal the board holds is named by its title, cleaned.
+        let (model, _) = AssistantFixtures.page([])
+        #expect(model.goalTitle(AssistantFixtures.goalId) == AssistantFixtures.plan.goal.title)
+        #expect(model.goalTitle(UUID()) == nil && model.goalTitle(nil) == nil)
+        // A message the grants do not answer is not theirs.
+        #expect(!model.grants.apply(.boardState([])))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aGrantSignedAfterTheLinkWentIsNotSentAndFreesTheSheet() async throws {
+        let signer = HeldSigner()
+        let (model, sent) = G.model()
+        model.presenceSigner = signer
+        sent.clear()
+        model.openGrantSheet(for: AssistantFixtures.goal())
+        model.giveGrant()
+        #expect(await waitUntil { signer.prompts == 1 })
+        model.apply(.reconnecting(attempt: 1))
+        signer.release()
+        await confirmed(model)
+        #expect(sent.all.isEmpty && !model.grants.giving)
+    }
 }
