@@ -132,13 +132,14 @@ The same file-identity rules guard other features:
 
 `PermissionMode` is chosen per session. It is passed to the agent at launch and also read by the host.
 
-| Mode | Claude Code (`ClaudeCommand`) | Codex (`CodexCommand`) |
+| Mode | Claude Code (`ClaudeLaunch.modeValue`) | Codex (`CodexLaunch.policy`) |
 |---|---|---|
-| `rules` | `--permission-mode default` | `--ask-for-approval on-request` |
-| `acceptEdits` | `--permission-mode acceptEdits` | `--ask-for-approval on-request` |
-| `bypass` | `--permission-mode bypassPermissions` | `--ask-for-approval never` |
+| `rules` | `--permission-mode default` | approval `on-request` |
+| `acceptEdits` | `--permission-mode acceptEdits` | approval `on-request` |
+| `plan` | `--permission-mode plan` | approval `on-request`, read-only, plan collaboration |
+| `bypass` | `--permission-mode bypassPermissions` | approval `never` |
 
-- Codex always runs with `--sandbox workspace-write`. No mode leaves the sandbox.
+- Codex always runs in its workspace-write sandbox, or read-only (plan mode, an untrusted folder). No mode leaves the sandbox ([codex-app-server.md](codex-app-server.md#launch-and-policy)).
 - A Codex session in `bypass` still asks about each MCP tool call. Codex marks every such call as the user's alone to allow, and it reaches the user: no mode answers for the user.
 - A Claude session in `bypass` still asks about its protected folders. Those requests go through the rules and reach the user.
 
@@ -237,13 +238,11 @@ Only `HostEngine.decide` writes a user's answer, and only three callers reach it
 
 ## Trust questions
 
-An agent asks before it works in a folder it has not seen. Accepting lets that folder's own hooks, MCP servers and permission rules run. The host never answers such a question by itself (`Sources/MCHost/Engine/HostEngine+Trust.swift`).
+An agent asks before it works in a folder it has not seen. Accepting lets that folder's own hooks, MCP servers and permission rules run. Nothing in Octopod answers such a question: the host types into no pane and reads no screen.
 
-- The session shows `SessionInfo.trustPrompt` (`.folder` or `.hooks`).
-- `ClientMessage.answerTrustPrompt` is the user's answer. From a laptop, a yes needs a presence proof.
-- For Claude Code the host presses the dialog's own answer, and only if that dialog is still on screen.
-- A Codex dialog is never given a key. Its card sends the user to the terminal.
-- The client has no trust card any more: a trust question is answered in a terminal only ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)). For Codex in an untrusted folder the session shows the `untrustedFolder` banner.
+- A trust question is answered in a terminal only ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)).
+- For Codex in an untrusted folder the session runs read-only and shows the `untrustedFolder` banner ([codex-app-server.md](codex-app-server.md#launch-and-policy)).
+- The terminal engine's `ClientMessage.answerTrustPrompt` is still read from an older client and refused with "not available" (code `unavailable`). The host never sets `SessionInfo.trustPrompt`.
 
 ## What the user sees
 

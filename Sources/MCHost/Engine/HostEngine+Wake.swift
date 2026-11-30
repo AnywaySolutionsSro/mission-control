@@ -16,8 +16,8 @@ import MCProtocol
 /// What provably starts nothing for a cold session: `setSessionModel` (it only stores the
 /// choice without a live agent), `setSessionMode` (bypass restarts only a live agent, and needs
 /// its own proof), `returnFromTerminal` (the agent starts on the next input), `openInTerminal`
-/// (a terminal window, behind its own proof), `interrupt`, `cancelInput`, and `sendNow` (not
-/// available on the structured engine).
+/// (a terminal window, behind its own proof), `interrupt`, `cancelInput`, and the terminal
+/// engine's `sendNow` (always refused).
 extension HostEngine {
     /// Nil when `message` may be applied for `client`; otherwise the answer. `sendText`,
     /// `runCommand` and `restartSession` from a laptop to a cold session in a wide mode are refused with the coded

@@ -19,7 +19,7 @@ import Testing
             #expect(pending.isEmpty)
             #expect(seq == (try h.store.events(after: 0).last?.0))
 
-            _ = await h.engine.handleHook(h.event(.stop))
+            _ = await h.engine.setStatus(of: "s-1", to: .idle)
             #expect(await recorder.waitFor { $0.count == 2 })
             guard case .event(let liveSeq, .sessionUpdated) = recorder.messages[1] else {
                 Issue.record("expected a live event")
@@ -68,8 +68,8 @@ import Testing
         try await withHarness(eventsKept: 2) { h in
             try h.addSession()
             for _ in 0..<5 {
-                _ = await h.engine.handleHook(h.event(.stop))
-                _ = await h.engine.handleHook(h.event(.stopFailure))
+                _ = await h.engine.setStatus(of: "s-1", to: .idle)
+                _ = await h.engine.setStatus(of: "s-1", to: .errored)
             }
             let first = await h.subscribe()
             #expect(await first.waitFor { !$0.isEmpty })
@@ -78,7 +78,7 @@ import Testing
             #expect(afterFirst.count == 2)
             #expect(afterFirst.last.map { $0.1.isSnapshot } == true)
 
-            _ = await h.engine.handleHook(h.event(.stop))
+            _ = await h.engine.setStatus(of: "s-1", to: .idle)
             let second = await h.subscribe()
             #expect(await second.waitFor { !$0.isEmpty })
             guard case .event(let seq, .snapshot) = try #require(second.messages.first) else {
@@ -134,7 +134,7 @@ import Testing
             try h.addSession()
             let stream = await h.engine.subscribe(from: nil)
             for index in 0...HostEngine.subscriberBuffer {
-                _ = await h.engine.handleHook(h.event(index.isMultiple(of: 2) ? .stop : .stopFailure))
+                _ = await h.engine.setStatus(of: "s-1", to: index.isMultiple(of: 2) ? .idle : .errored)
             }
             #expect(await h.engine.subscriberCount == 0)
             var count = 0
@@ -152,7 +152,7 @@ import Testing
             try h.addSession()
             try h.breakUpdates("sessions")
             try h.breakTable("sessions")
-            #expect(await h.engine.handleHook(h.event(.stop)).verdict == nil)
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle) == nil)
             #expect(try h.session()?.status == .working)
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)) == [.error("could not start session")])
             // M2: nothing is started for a session that could not be stored.
@@ -210,7 +210,7 @@ import Testing
         try await withHarness { h in
             try h.addSession()
             try h.store.rawDatabase.execute("DROP TABLE sessions")
-            #expect(await h.engine.handleHook(h.event(.stop)).verdict == nil)
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle) == nil)
             #expect(await h.engine.handle(.sendText(sessionId: "s-1", text: "x")) == [.error("store failure")])
         }
     }

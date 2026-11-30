@@ -1,37 +1,18 @@
 import Foundation
 import MCProtocol
 
-/// One session's reading state, owned by the service actor.
+/// One session's items and watchers, owned by the service actor.
 final class SessionTimeline {
     let id: String
-    var tailer: TranscriptTailer?
-    var parser: any TimelineParser
-    /// `parser` as it was made, before it read a line: what a truncated transcript restarts with.
-    private(set) var freshParser: any TimelineParser
     var store: TimelineStore
     var watchers: [UUID: Watcher] = [:]
     var loop: Task<Void, Never>?
     /// The push due when the pace of a watcher it held back runs out (`TimelineService`).
     var pacedPush: Task<Void, Never>?
-    var refusalLogged = false
-    /// The engine feeds it (`ingest`, `seed`): no transcript is read for it.
-    var fed = false
 
-    init(id: String, tailer: TranscriptTailer?, parser: any TimelineParser, capacity: Int, maxBytes: Int) {
+    init(id: String, capacity: Int, maxBytes: Int) {
         self.id = id
-        self.tailer = tailer
-        self.parser = parser
-        freshParser = parser
         store = TimelineStore(capacity: capacity, maxBytes: maxBytes)
-    }
-
-    /// Forgets every item: a fresh parser (and, when given, a new transcript), and every
-    /// watcher gets the store again with `reset` on the next push.
-    func restart(tailer newTailer: TranscriptTailer?, parser newParser: any TimelineParser) {
-        if let newTailer { tailer = newTailer }
-        parser = newParser
-        freshParser = newParser
-        clear()
     }
 
     /// Forgets every item; every watcher gets the store again with `reset` on the next push.
@@ -101,10 +82,10 @@ struct Watcher {
 
     /// Whether `push` may send it a message now: only after `pace` without one, except that
     /// the tick (which sets its own pace, `tickInterval`) need not wait after a message of
-    /// its own or a watch's answer: always for a transcript, and for a fed session while
-    /// `pace` is no longer than the tick (a wider pace holds the stream's updates apart).
-    func mayPush(by push: Push, at now: ContinuousClock.Instant, tickInterval: Duration, fed: Bool) -> Bool {
-        (push == .tick && !lastByIngest && (!fed || pace <= tickInterval)) || now - lastSent >= pace
+    /// its own or a watch's answer while `pace` is no longer than the tick (a wider pace
+    /// holds the stream's updates apart).
+    func mayPush(by push: Push, at now: ContinuousClock.Instant, tickInterval: Duration) -> Bool {
+        (push == .tick && !lastByIngest && pace <= tickInterval) || now - lastSent >= pace
     }
 
     /// When the pace lets an ingest reach it: `pace` after its last message.

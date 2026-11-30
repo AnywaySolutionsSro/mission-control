@@ -3,47 +3,25 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-// MARK: - Notifications and stops
+// MARK: - Status
 
 @Suite struct HostEngineEventTests {
-    @Test(arguments: ["agent_needs_input", "elicitation_dialog"])
-    func attentionNotificationsWaitOnMe(_ type: String) async throws {
+    @Test func aStatusChangeIsStoredAndAnnounced() async throws {
         try await withHarness { h in
             try h.addSession()
             let recorder = await h.subscribe()
-            let reply = await h.engine.handleHook(h.event(.notification, payload: ["notification_type": .string(type)]))
-            #expect(reply.verdict == nil)
-            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .waitingOnMe } })
-            #expect(await eventually { h.poster.posted == ["demo needs you"] })
-        }
-    }
-
-    @Test(arguments: [JSONValue.string("permission_prompt"), .string("auth_success"), .string("idle_prompt"), .number(1)])
-    func otherNotificationsChangeNothing(_ type: JSONValue) async throws {
-        try await withHarness { h in
-            try h.addSession()
-            _ = await h.engine.handleHook(h.event(.notification, payload: ["notification_type": type]))
-            #expect(try h.session()?.status == .working)
-            try await Task.sleep(for: .milliseconds(30))
-            #expect(h.poster.posted.isEmpty)
-        }
-    }
-
-    @Test func stopIdlesAndStopFailureErrors() async throws {
-        try await withHarness { h in
-            try h.addSession()
-            _ = await h.engine.handleHook(h.event(.stop))
+            h.clock.advance(by: 5)
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle)?.status == .working)
             #expect(try h.session()?.status == .idle)
             #expect(try h.session()?.lastActivity == h.clock.now)
-            _ = await h.engine.handleHook(h.event(.stopFailure, payload: ["error": .string("rate_limit")]))
-            #expect(try h.session()?.status == .errored)
+            #expect(await recorder.waitFor { $0.contains { $0.updatedSession?.status == .idle } })
         }
     }
 
-    @Test func eventsForUnknownSessionsAreIgnored() async throws {
+    @Test func anUnknownSessionIsIgnored() async throws {
         try await withHarness { h in
             let recorder = await h.subscribe()
-            _ = await h.engine.handleHook(h.event(.stop, session: "ghost"))
+            #expect(await h.engine.setStatus(of: "ghost", to: .idle) == nil)
             try await Task.sleep(for: .milliseconds(30))
             #expect(recorder.events.allSatisfy { $0.isSnapshot })
         }
@@ -53,7 +31,7 @@ import Testing
         try await withHarness { h in
             try h.addSession(status: .idle)
             let recorder = await h.subscribe()
-            _ = await h.engine.handleHook(h.event(.stop))
+            #expect(await h.engine.setStatus(of: "s-1", to: .idle)?.status == .idle)
             try await Task.sleep(for: .milliseconds(30))
             #expect(recorder.events.allSatisfy { $0.isSnapshot })
         }

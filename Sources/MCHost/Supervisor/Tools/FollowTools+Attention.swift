@@ -25,7 +25,7 @@ extension FollowTools {
         let decisions = pendingDecisions(context, now: facts.pendingDecisions)
         let deciding = Set(decisions.map(\.sessionId))
         let rows = decisions.map { decisionRow($0, context: context, now: facts.now) }
-            + sessions.filter { !deciding.contains($0.id) && ($0.status == .waitingOnMe || $0.needsTerminal == true) }.map(waitingRow)
+            + sessions.filter { !deciding.contains($0.id) && $0.status == .waitingOnMe }.map(waitingRow)
             + sessions.filter { $0.status == .errored || $0.status == .interrupted }.map { $0.status.rawValue + " · " + label($0) }
             + reviewRows(board, sessions: sessions)
             + sessions.compactMap { stuckRow($0, facts: facts) }
@@ -58,7 +58,7 @@ extension FollowTools {
     }
 
     private static func waitingRow(_ session: SessionInfo) -> String {
-        (session.needsTerminal == true ? "needs the terminal · " : "waiting on you · ") + label(session)
+        "waiting on you · " + label(session)
     }
 
     /// A step whose session's work waits for the user's review: still to do, derived as

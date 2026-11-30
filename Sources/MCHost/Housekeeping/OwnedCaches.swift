@@ -7,7 +7,7 @@ import Foundation
 ///
 /// The table is empty today: nothing under the host's data folder is both the app's to
 /// remake and without a sweep of its own. A session's attachments are removed by
-/// `AttachmentService.sweep`, and its settings file by `HostPaths.removeOrphanSettings`.
+/// `AttachmentService.sweep`; no session has a settings file any more.
 /// Worktrees, logs, logos, the database, the config and the cleanup log are never caches.
 struct OwnedCaches: Sendable {
     /// One kind of cache: `<app data>/<folder>/<session id>`, one folder per session.

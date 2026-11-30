@@ -13,7 +13,7 @@ Until the code is merged, the sources of truth are:
 - the plan: [docs/superpowers/plans/2026-11-29-structured-sessions.md](../superpowers/plans/2026-11-29-structured-sessions.md);
 - the spikes: [docs/research/2026-11-28-structured-sessions/](../research/2026-11-28-structured-sessions/).
 
-What is left of the earlier engine is described in [session-engine-tmux.md](session-engine-tmux.md).
+The earlier engine is gone. What tmux still does (hand-offs, sign-in windows, terminals from before the update) is described in [session-engine-tmux.md](session-engine-tmux.md).
 
 ## Driver contracts
 
@@ -1791,7 +1791,7 @@ Only the hand-off needs tmux. When tmux cannot run, open and return are refused 
 - The reconcile tick ignores it: it is no session's window.
 - No client message calls these yet. They are the host calls for the sign-in sheet's button. Whoever serves a message with them checks presence first: a local client, or a remote one with a proof.
 
-**The old engine's pane handlers.** `HostEngine.paneRefusal(for:)` (`HostEngine+HandoffSignIn.swift`) answers for every handler that types into a session's tmux pane or reads its screen: `sendText` and `sendNow`, `interrupt` (the Escape, the screen read and the cleared input), `restartSession` and `setSessionModel` (`withSettledSession`: typed commands, the effort slider, a respawned pane), and `answerTrustPrompt`. A session with `drive: terminal` gets "this conversation is open in a terminal"; one with `drive: structured` gets "not available". The sign-in error scan and the sign-in link scan skip every session that has a `drive`. So nothing is typed into, or read from, a hand-off window.
+**Nothing types into a window.** No handler types into a tmux pane or reads its screen any more (task D1, [session-engine-tmux.md](session-engine-tmux.md)). A message, a command, a mode, a model change or a restart for a session with `drive: terminal` is refused with "this conversation is open in a terminal" (`HostEngine.driveRefusal(for:)`), and so is an interrupt (`terminalInterruptRefusal`, `HostEngine+HandoffSignIn.swift`). The terminal engine's `sendNow`, `answerTrustPrompt` and `submitLoginCode` get "not available" for any session. The sign-in link scan reads recent output, not a pane. So nothing is typed into, or read from, a hand-off window.
 
 Not done here: a Codex fork that is still loaded read-only in the process that made it is not unloaded before the fork's own session opens in a terminal. `CodexMethod` has no unload request.
 
@@ -1855,7 +1855,7 @@ The client messages of a structured session reach its driver through these files
 | `HostEngine+Usage.swift` | `limitsArrived`, `subscriptionUsage`, `codexLimits()` |
 | `SessionExport.swift` | The conversation as Markdown, written inside the checkout |
 
-`HostEngine+Messages.swift` dispatches them. `openInTerminal` and `returnFromTerminal` are still answered "not available", and so is `sendNow`.
+`HostEngine+Messages.swift` dispatches them. The terminal engine's `sendNow` is answered "not available".
 
 ### Messages: `sendText`
 
@@ -1868,7 +1868,7 @@ The client messages of a structured session reach its driver through these files
    - a send whose write timed out answers `mayNotHaveBeenSent` again;
    - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
    A repeat from a connection binds that connection to the message (`RecentInputs.bind`): closed outboxes (`ClientOutbox.isClosed`) are let go, open ones stay bound, at most 4. The agent's later word goes to each.
-5. Then the session: a store failure, an unknown session, a session open in a terminal ("this conversation is open in a terminal"), or a session the old engine runs (no `drive`) that still needs its terminal (a Codex session before its first hook: "session needs the terminal") refuses it, and nothing is sent.
+5. Then the session: a store failure, an unknown session, a session open in a terminal ("this conversation is open in a terminal"), or a session a terminal from before the update may hold (`conflictRefusal`) refuses it, and nothing is sent.
 6. `ensureRunning` gives the session's agent; a session without one is started on its own conversation (`.resume`). Then `AgentSession.send`.
 7. The answer is `inputState(.delivered)` (the turn started or the message went into the running one) or `.queued`, or the state an `AgentEvent.inputState` already reported. A turn that started sets the session `working` and keeps its conversation (`keepConversation`).
 
@@ -1885,8 +1885,8 @@ Every refusal of a message with a `clientId` before it reached an agent (steps 1
 
 - `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it and is still open, and to no other (`inputStateArrived`).
 - `cancelInput` is always answered: `dropped` for an id the engine does not track or already dropped, and when the session has no live agent any more; `delivered` for one already taken. Otherwise `AgentSession.cancelInput` decides: `dropped` when it took the message back, `delivered` when it refused or failed (unless a drop arrived meanwhile).
-- `interrupt` first goes through I4's `paneInterruptReply` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
-- Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`, the counterpart of the pane handlers' `paneRefusal(for:)`.
+- `interrupt` first goes through `terminalInterruptRefusal` (a session in a terminal is refused). Then `interruptTurn` expires the session's pending decisions and calls `AgentSession.interrupt` on the live agent. A session without one answers "no turn is running" (`noTurnReason`); nothing is started for it.
+- Every structured request refuses a session open in a terminal through `HostEngine.driveRefusal(for:)`.
 
 ### Commands: `runCommand`
 

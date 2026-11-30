@@ -85,7 +85,6 @@ extension HostErrorCode {
         HostEngine.inTerminalReason: .refused,
         HandoffRefusal.working.reason: .busy,
         HandoffRefusal.busy.reason: .busy,
-        HandoffRefusal.notDriven.reason: .unavailable,
         HandoffRefusal.noConversation.reason: .refused,
         HandoffRefusal.agentMissing.reason: .unavailable,
         HandoffRefusal.stillDriven.reason: .busy,

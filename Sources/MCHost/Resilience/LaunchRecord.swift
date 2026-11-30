@@ -2,11 +2,11 @@ import Foundation
 import MCProtocol
 
 /// How a session was launched and which agent conversation it holds: everything a resume
-/// must repeat (`ResumeCommand`). Kept host-side only; never sent to clients.
+/// must repeat. Kept host-side only; never sent to clients.
 public struct LaunchRecord: Codable, Equatable, Sendable {
     static let maxIdBytes = 128
     static let maxOptionBytes = 64
-    static let maxExtraArguments = 32
+    /// The longest slash command line the host passes on (`HostEngine+Commands`).
     static let maxArgumentBytes = 1_024
 
     public let sessionId: String
@@ -17,8 +17,6 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
     public let effort: String?
     /// The folder the agent ran in (the project, or its worktree).
     public let workingDirectory: String
-    /// Launch arguments a resume must pass again (Codex `-c hooks.…`, `--add-dir …`).
-    public let extraArguments: [String]
 
     public init(
         sessionId: String,
@@ -26,8 +24,7 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
         conversationId: String?,
         model: String? = nil,
         effort: String? = nil,
-        workingDirectory: String,
-        extraArguments: [String] = []
+        workingDirectory: String
     ) {
         self.sessionId = sessionId
         self.agent = agent
@@ -35,18 +32,12 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
         self.model = model
         self.effort = effort
         self.workingDirectory = workingDirectory
-        self.extraArguments = extraArguments
-    }
-
-    /// The record of a session started before launches were recorded: Claude, in its project.
-    static func assumed(for session: SessionInfo) -> LaunchRecord {
-        LaunchRecord(sessionId: session.id, agent: .claude, conversationId: nil, workingDirectory: session.projectPath)
     }
 
     func with(conversationId: String) -> LaunchRecord {
         LaunchRecord(
             sessionId: sessionId, agent: agent, conversationId: conversationId, model: model, effort: effort,
-            workingDirectory: workingDirectory, extraArguments: extraArguments
+            workingDirectory: workingDirectory
         )
     }
 
@@ -68,14 +59,6 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
         return value.unicodeScalars.allSatisfy { isAlphanumeric($0) || ".-_:[]".unicodeScalars.contains($0) }
     }
 
-    /// At most `maxExtraArguments`, each non-empty, bounded and free of control characters.
-    static func areSafeArguments(_ arguments: [String]) -> Bool {
-        arguments.count <= maxExtraArguments && arguments.allSatisfy { argument in
-            (1...maxArgumentBytes).contains(argument.utf8.count)
-                && !argument.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-        }
-    }
-
     private static func isAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {
         scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)
     }
@@ -83,8 +66,7 @@ public struct LaunchRecord: Codable, Equatable, Sendable {
 
 /// The launch records, in the session's own row of `sessions`: the same columns as the
 /// lifecycle's `SessionLaunch`, seen with what a resume needs. The agent is the session's
-/// own (`sessions.agent`), never stored twice. Extra arguments are not stored: nothing
-/// passes any to a driven session.
+/// own (`sessions.agent`), never stored twice.
 extension Store {
     /// Replaces what a resume of `record.sessionId` repeats; the version the session was
     /// launched on is the lifecycle's and stays. Nothing is stored for a session that does

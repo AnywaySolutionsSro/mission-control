@@ -53,7 +53,6 @@ private final class StepClock: Sendable {
     private func withService(_ body: (TimelineService, StepClock) async throws -> Void) async throws {
         let clock = StepClock()
         let service = TimelineService(
-            roots: [:], locate: { _ in nil }, makeParser: { _ in FakeParser() },
             sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, now: { clock.now }, log: { _ in })
         try await body(service, clock)
         await service.remove(sessionId: "s-1")

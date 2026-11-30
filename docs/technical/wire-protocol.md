@@ -2,14 +2,13 @@
 
 The app and the host talk JSON lines over a Unix socket. The types live in `Sources/MCProtocol/`. The same protocol runs on the Studio (a direct socket) and from the laptop (the socket, reached through ssh).
 
-There are two sockets, both in the host folder:
+There is one socket, in the host folder:
 
 | Socket | Server | Peer | Lines |
 |---|---|---|---|
 | `control.sock` | `ControlServer` (`Sources/MCHost/Engine/ControlServer.swift`) | the app, `mc-relay` | `ClientMessage` in, `ServerMessage` out |
-| `hook.sock` | `HookIntake` (`Sources/MCHost/Engine/HookIntake.swift`): not started by the host any more | `mc-hook` | one `HookEnvelope` in, at most one `HookReply` out |
 
-The hook socket belongs to the tmux session engine. See [session-engine-tmux.md](session-engine-tmux.md).
+The terminal engine's hook socket, `hook.sock`, is gone; the host removes the file an earlier build left ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
 
 ## The line codec
 
@@ -114,7 +113,7 @@ How the client routes it (`Sources/MCUI/Model/AppModel+HostErrors.swift`): `AppM
 | `watchTimeline`, `unwatchTimeline` | `applyTimelineError(sessionId:_:)` | The named session's timeline, while loading, becomes unavailable; never a toast |
 | `runCommand` | `commandsFailed(_:)` | The named session's refresh of the named command's panel, its MCP sign-in page (`mcpLogin`) or its rewind dry run fails |
 | `openInTerminal`, `returnFromTerminal` | `commandsFailed(_:)` | The named session's hand-off stops waiting |
-| `setSessionModel`, `restartSession`, `listConversations`, `beginLogin`, `submitLoginCode` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
+| `setSessionModel`, `restartSession`, `listConversations`, `beginLogin` | `AgentStore.requestFailed(_:)` | Only the named session's switch or restart, the named project's list, or the named agent's sign-in stops waiting |
 | `sendSupervisorMessage` | `SupervisorPanelStore.noteError` | The global supervisor panel stops waiting |
 | none, code `failed`, with a `path` (a project's supervisor run) | `ProjectPageStore.noteRunFailure` | That project's page shows "Last run failed: …" beside Ideas until its next run |
 | `addSupervisorNote` | `ProjectPageStore.noteSaveFailed(path:)` | The page lets that project's notes be sent again (Save is no longer "Saving…") |
@@ -208,8 +207,8 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Area | Messages |
 |---|---|
 | Link | `hello`, `ping`, `relayHello` |
-| Decisions | `decide`, `answerQuestion`, `answerTrustPrompt` |
-| Sessions | `startSession`, `renameSession`, `sendText`, `sendNow`, `interrupt`, `retire`, `resumeSession`, `setSessionModel`, `restartSession`, `resumeConversation` |
+| Decisions | `decide`, `answerQuestion` |
+| Sessions | `startSession`, `renameSession`, `sendText`, `interrupt`, `retire`, `resumeSession`, `setSessionModel`, `restartSession`, `resumeConversation` |
 | Structured sessions | `runCommand`, `setSessionMode`, `searchFiles`, `openInTerminal`, `returnFromTerminal`, `cancelInput` |
 | Projects | `listProjects`, `listConversations`, `fetchProjectLogo`, `findProjectLogos`, `setProjectLogo` |
 | Project sources and projects | `listProjectSources`, `previewProjectSource`, `browseDirectory`, `addProjectSource` (with `kind: project`, an explicit project), `removeProjectSource` (a source or a project, by stored or full path) |
@@ -217,7 +216,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Supervisor | `openProject`, `closeProject`, `refreshProjectSummary`, `requestIdeas`, `acceptIdea`, `dismissIdea`, `dismissProposal`, `sendThreadMessage`, `openSupervisor`, `closeSupervisor`, `sendSupervisorMessage`, `runHookTest`, `addSupervisorNote`, `deleteSupervisorNote` |
 | Suggestions | `openSuggestions`, `closeSuggestions`, `dismissSuggestion`, `snoozeSuggestion`, `muteSuggestions`, `runSuggestedUpdate`, `openSoftwareUpdate` |
 | Supervisor assistant (`supervisorAssistant`) | `openBoard`, `closeBoard`, `saveGoal`, `setStep`, `removeGoal`, `followGoal`, `actOnProposal`, `dismissProposalRecord`, `editNote`, `confirmNote` |
-| Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
+| Agents | `listAgents`, `beginLogin`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
 | Review | `listChanges`, `fileDiff`, `readFile` |
 | Health | `watchHealth`, `unwatchHealth` |
@@ -226,8 +225,9 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Attachments | `beginAttachment`, `attachmentChunk`, `endAttachment`, `cancelAttachment` |
 | Housekeeping | `scanLeftovers`, `cleanUpLeftovers`, `restoreCleanup`, `purgeCleanup` |
 | Doctor | `applyConfigChange`, `undoConfigChange` (only the message id; the host applies the change it stored) |
+| The terminal engine's, still read | `sendNow`, `answerTrustPrompt`, `submitLoginCode`: the current client sends none; the host answers each with `error("not available")`, code `unavailable`, and does nothing else ([session-engine-tmux.md](session-engine-tmux.md#wire-messages-of-the-old-engine)) |
 
-Thirteen messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `answerTrustPrompt`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `purgeCleanup`, `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) `openSoftwareUpdate` (`PresenceStatement.openSoftwareUpdate`), `runHookTest` (`PresenceStatement.hookTest(messageId:detailHash:)`, signed as `hook-test|<message id>|<hash of the stored test>`; checked in the handler, `HostEngine.hookTestRefusal`), and `applyConfigChange` and `undoConfigChange` (always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes)). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
+Twelve messages can carry a `PresenceProof` that the host checks: `decide`, `startSession`, `resumeConversation`, `addProjectSource`, `removeProjectSource`, `setSessionMode` (for `bypass` only), `purgeCleanup`, `runSuggestedUpdate` (`PresenceStatement.runUpdate(suggestionId:facts:)`, bound to the facts the card showed) `openSoftwareUpdate` (`PresenceStatement.openSoftwareUpdate`), `runHookTest` (`PresenceStatement.hookTest(messageId:detailHash:)`, signed as `hook-test|<message id>|<hash of the stored test>`; checked in the handler, `HostEngine.hookTestRefusal`), and `applyConfigChange` and `undoConfigChange` (always, from a laptop; `PresenceStatement.configChange(messageId:undo:filesHash:)`, bound to the stored files' new hashes, see [supervisor.md](supervisor.md#config-changes)). The proof of a `decide` also covers its `scope`, `form` and `switchMode`. See [presence-and-phone.md](presence-and-phone.md). `openInTerminal` and `returnFromTerminal` carry one that the host checks in the hand-off (`HostEngine+Handoff.swift`). `runCommand` also has a `proof` field. The host does not check it yet, because it refuses those messages.
 The features of a client's `hello` are kept for its connection (`ClientOutbox.features`). A client that did not announce `ClientFeature.notesCards`, or has sent no `hello`, cannot approve a decision that has `notes`: it does not draw them. See [rules-and-decisions.md](rules-and-decisions.md#what-an-older-client-may-approve).
 
 A `decide` the host refuses while its decision is still pending is answered with the error and then `event(decisionResolved)` carrying the record with status `pending`, to that client only: the client's card comes back.
@@ -281,7 +281,7 @@ Three kinds of delivery exist:
 
 `Sources/MCProtocol/Models.swift`:
 
-- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`.
+- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`. The host never sets `needsTerminal` or `trustPrompt` (the terminal engine's), and the client shows nothing for them. A session stored without a `drive` is sent as `structured`.
 - `BackgroundTaskInfo` (`Sources/MCProtocol/BackgroundTasks.swift`): `id`, `kind` (`shell`, `agent`, `unknown`), `summary`, and the optional `startedAt` (when the host first heard of the task, on its clock), `toolUseId` (the call that launched it, 1–128 bytes) and `tokens` (`TokenCount`). Each optional field that is missing, malformed or out of bounds decodes as nil; an older host sends none.
 - `SessionStatus`: `working`, `waitingOnMe`, `idle`, `done`, `errored`, `interrupted`, `unknown`.
 - `AgentKind`: `claude`, `codex`, `unknown`.
@@ -456,7 +456,7 @@ What each side does with an unknown value:
 - `AppModel.apply` (`Sources/MCUI/Model/AppModel.swift`) reads `sessionCatalog`, `inputState`, `commandOutput` and `fileMatches` (see [client-structured-sessions.md](client-structured-sessions.md)).
 - `interrupt` reaches the driver of a session that has a live agent (`HostEngine.interruptTurn`), and what the session had pending expires first.
 - The client's timeline (`Sources/MCUI/Model/Timeline/TimelineStore.swift`) does not draw a `notice` item.
-- The tmux launch lines map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`Sources/MCHost/Sessions/ClaudeCommand.swift`) and to Codex's `on-request` approval policy (`Sources/MCHost/Sessions/CodexCommand.swift`).
+- The drivers map `PermissionMode.plan` to Claude Code's `--permission-mode plan` (`ClaudeLaunch.modeValue`) and to Codex's plan collaboration mode, read-only (`CodexLaunch.policy`).
 - The New session pickers offer `PermissionModeStyle.startModes`: rules, accept edits, plan and bypass, keys 1–4 (`Sources/MCUI/Views/PermissionModeViews.swift`).
 
 ## Text that crosses the wire
@@ -472,14 +472,4 @@ The protocol target also holds the checks both sides share:
 - `ShellQuote` quotes one argument for the remote shell and says which arguments are safe.
 - `HostAddress` validates an ssh destination so it can never be read as an option.
 - `SessionTitle` checks a session name the user typed.
-- `JSONValue` is the untyped JSON used for hook payloads and tool inputs.
-
-## The hook socket
-
-`mc-hook` opens one connection per hook, writes one `HookEnvelope` line and, for a permission request only, waits for one `HookReply`.
-
-- `HookEnvelope`: `kind` (`HookKind`), `sessionId` (the session's `MC_SESSION_ID`), `requestId` (a UUID made once per invocation and re-sent on retry), `payload` (`JSONValue`).
-- `HookReply`: `verdict` (`nil` means no decision), `message`, `requestId`, `updatedInput`. The host's reply never carries a verdict any more: approvals go only through the agents' protocols.
-- `HookIntake` allows 256 connections (`HookIntake.maxConnections`). A connection that sends no line within 5 s is closed.
-
-`mc-hook` ignores a verdict whose `requestId` does not match the request it sent.
+- `JSONValue` is the untyped JSON used for tool inputs and agent payloads.

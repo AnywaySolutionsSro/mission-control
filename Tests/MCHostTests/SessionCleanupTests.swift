@@ -40,68 +40,29 @@ private func pending(_ id: String, session: String = "s-1", at: Date) -> Decisio
 
 private func name(_ id: String) -> String { SessionNaming.name(project: "demo", id: id) }
 
-private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
-    h.paths.settingsDir.appendingPathComponent(id + ".json").path
-}
-
 @Suite struct SessionReconcileTests {
-    @Test func goneSessionsAreCleanedUpLikeRetire() async throws {
+    /// A driven session has no tmux session of its own: its driver says when its agent is
+    /// gone, so tmux not listing it removes nothing, with or without a server.
+    @Test func noSessionIsRemovedForWhatTmuxLists() async throws {
         let live = LiveSessions()
         try await withHarness(respond: live.respond) { h in
             try h.addSession(id: "s-1")
-            try h.addSession(id: "s-2")
-            _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "s-2")
-            try h.store.insert(resolved("old", session: "s-2", decidedAt: h.clock.now))
-            let recorder = await h.subscribe()
-            // A pending decision of the session that is about to be gone.
-            let record = DecisionRecord(
-                id: UUID(), sessionId: "s-2", requestId: UUID().uuidString, toolName: "Bash", headline: "h", detail: "ls",
-                status: .pending, decidedBy: nil, reason: nil, createdAt: h.clock.now, decidedAt: nil)
-            try h.store.insert(record)
-            h.clock.advance(by: HostEngine.sessionStartGrace)
-            // Started just now: stored, but tmux has not created it yet.
-            try h.addSession(id: "s-3")
+            try h.addSession(id: "s-2", status: .done)
+            h.clock.advance(by: 3_600)
             live.set([name("s-1")])
-
-            #expect(try await h.engine.reconcileSessions() == ["s-2"])
-
-            #expect(try h.store.sessions().map(\.id) == ["s-1", "s-3"])
-            #expect(!FileManager.default.fileExists(atPath: settingsFile(h, "s-2")))
-            let expired = try #require(try h.store.decision(requestId: record.requestId))
-            #expect(expired.status == .expired)
-            #expect(expired.reason == HostEngine.expiredReason)
-            #expect(try h.store.pendingDecisions().isEmpty)
-            #expect(await recorder.waitFor { $0.contains { $0 == .sessionRemoved(id: "s-2") } })
-            #expect(recorder.events.contains { $0.resolvedDecision?.id == record.id && $0.resolvedDecision?.status == .expired })
+            try await h.engine.reconcileSessions()
+            #expect(try h.store.sessions().map(\.id) == ["s-1", "s-2"])
         }
-    }
-
-    @Test func noTmuxServerMeansEverySessionIsGone() async throws {
         try await withHarness(respond: { args in
             args.first == "list-sessions"
                 ? ProcessResult(status: 1, stdout: Data(), stderr: Data("no server running on /tmp/tmux-501/mc-fake\n".utf8))
                 : ProcessResult(status: 0, stdout: Data(), stderr: Data())
         }) { h in
             try h.addSession(id: "s-1")
-            try h.addSession(id: "s-2", status: .done)
-            h.clock.advance(by: HostEngine.sessionStartGrace + 1)
-            #expect(try await h.engine.reconcileSessions() == ["s-1", "s-2"])
-            #expect(try h.store.sessions().isEmpty)
+            try await h.engine.reconcileSessions()
+            #expect(try h.store.sessions().map(\.id) == ["s-1"])
         }
     }
-
-    @Test func liveSessionsAndSessionsInTheStartGraceStay() async throws {
-        let live = LiveSessions()
-        try await withHarness(respond: live.respond) { h in
-            try h.addSession(id: "s-1")
-            h.clock.advance(by: HostEngine.sessionStartGrace - 1)
-            try h.addSession(id: "s-2")
-            live.set([name("s-2")])
-            #expect(try await h.engine.reconcileSessions().isEmpty)
-            #expect(try h.store.sessions().map(\.id) == ["s-1", "s-2"])
-        }
-    }
-
 }
 
 @Suite struct HostMaintenanceTests {
@@ -111,15 +72,14 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
         let h = try EngineHarness(respond: live.respond, log: log.append)
         defer { h.cleanup() }
         try h.addSession(id: "s-1")
-        live.set([name("s-1")])
         let longAgo = h.clock.now.addingTimeInterval(-HostEngine.decisionRetention + 60)
         try h.store.insert(resolved("aging", decidedAt: longAgo))
         let engine = h.engine
         let task = Task { await engine.maintain(every: .milliseconds(10)) }
 
-        h.clock.advance(by: HostEngine.sessionStartGrace)
-        live.set([])
-        #expect(await eventually { (try? h.store.sessions().isEmpty) == true })
+        // Each tick lists tmux's sessions; a session it does not list stays.
+        #expect(await eventually { h.runner.calls.filter { $0.contains("list-sessions") }.count >= 2 })
+        #expect(try h.store.sessions().map(\.id) == ["s-1"])
         // Old enough now, but the day since the last prune has not passed.
         h.clock.advance(by: 120)
         try await Task.sleep(for: .milliseconds(50))
@@ -128,7 +88,6 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
         #expect(await eventually { (try? h.store.decision(requestId: "aging")) == .some(nil) })
         // The line is written right after the row goes.
         #expect(await eventually { log.all.contains { $0.hasPrefix("host: pruned 1 decisions resolved before") } })
-        #expect(log.all.contains("host: session s-1 ended (tmux has no \(name("s-1"))); cleaned up"))
 
         task.cancel()
         await task.value
@@ -200,52 +159,102 @@ private func settingsFile(_ h: EngineHarness, _ id: String) -> String {
     }
 }
 
-@Suite struct OrphanSettingsTests {
-    @Test func startDeletesOnlyOrphanedRegularSettingsFiles() async throws {
+/// What the terminal engine of earlier builds left in the data folder goes at the host's
+/// start: only this user's own files of the expected kind, never through a symlink.
+@Suite struct OldEngineFilesTests {
+    /// A listening Unix socket at `path`, as the hook socket was; its descriptor is closed.
+    private func makeSocket(_ path: String) throws {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            _ = path.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
+        }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        try #require(bound == 0)
+    }
+
+    @Test func startRemovesTheSettingsTheHookSocketAndTheHookCopy() async throws {
         let log = CleanupLog()
         let h = try EngineHarness(log: log.append)
         defer { h.cleanup() }
-        let dir = h.paths.settingsDir
         let fm = FileManager.default
-        try h.addSession(id: "s-1")
-        _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "s-1")
-        _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "gone-1")
-        let target = h.base.appendingPathComponent("target.json")
-        try Data("keep".utf8).write(to: target)
-        symlink(target.path, dir.appendingPathComponent("link-1.json").path)
-        for other in ["notes.txt", "bad name.json", "gone-2.json.tmp"] {
-            try Data().write(to: dir.appendingPathComponent(other))
+        let root = h.paths.root
+        let settings = root.appendingPathComponent("settings")
+        try fm.createDirectory(at: settings, withIntermediateDirectories: false)
+        for id in ["s-1", "0f8e2c1a-0000-4000-8000-000000000001"] {
+            try Data("{}".utf8).write(to: settings.appendingPathComponent(id + ".json"))
         }
-        try fm.createDirectory(at: dir.appendingPathComponent("folder.json"), withIntermediateDirectories: false)
+        try makeSocket(root.appendingPathComponent("hook.sock").path)
+        try fm.createDirectory(at: h.paths.binDir, withIntermediateDirectories: false)
+        try Data("#!/bin/sh\n".utf8).write(to: h.paths.binDir.appendingPathComponent("mc-hook"))
+        try Data("relay".utf8).write(to: h.paths.installedRelay)
 
         try await h.engine.start()
 
-        let left = try fm.contentsOfDirectory(atPath: dir.path).sorted()
-        #expect(left == ["bad name.json", "folder.json", "gone-2.json.tmp", "link-1.json", "notes.txt", "s-1.json"])
-        #expect(try Data(contentsOf: target) == Data("keep".utf8))
-        #expect(log.all.contains("host: removed the orphaned settings of session gone-1"))
+        #expect(!fm.fileExists(atPath: settings.path))
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("hook.sock").path))
+        #expect(!fm.fileExists(atPath: h.paths.binDir.appendingPathComponent("mc-hook").path))
+        // Nothing else of the folder goes.
+        #expect(fm.fileExists(atPath: h.paths.installedRelay.path))
+        #expect(log.all.contains("host: removed 5 files the terminal engine left in the data folder"))
+        // Once gone, a later start finds nothing and says nothing.
+        try await h.engine.start()
+        #expect(log.all.filter { $0.hasPrefix("host: removed ") }.count == 1)
     }
 
-    @Test func aFileThatCannotBeDeletedIsLeftAndNotReported() throws {
+    @Test func onlyOwnRegularJSONFilesLeaveTheSettingsFolder() throws {
         let h = try EngineHarness()
-        let locked = try h.paths.writeSettings(Data("{}".utf8), sessionId: "locked")
+        defer { h.cleanup() }
+        let fm = FileManager.default
+        let settings = h.paths.root.appendingPathComponent("settings")
+        try fm.createDirectory(at: settings, withIntermediateDirectories: false)
+        try Data("{}".utf8).write(to: settings.appendingPathComponent("gone-1.json"))
+        let target = h.base.appendingPathComponent("target.json")
+        try Data("keep".utf8).write(to: target)
+        symlink(target.path, settings.appendingPathComponent("link-1.json").path)
+        try Data().write(to: settings.appendingPathComponent("notes.txt"))
+        try fm.createDirectory(at: settings.appendingPathComponent("folder.json"), withIntermediateDirectories: false)
+        let locked = settings.appendingPathComponent("locked.json")
+        try Data("{}".utf8).write(to: locked)
         #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
-        defer {
-            chflags(locked.path, 0)
-            h.cleanup()
-        }
-        #expect(try h.paths.removeOrphanSettings(keeping: []).isEmpty)
-        #expect(FileManager.default.fileExists(atPath: locked.path))
+        defer { chflags(locked.path, 0) }
+
+        #expect(h.paths.removeOldEngineFiles() == ["settings/gone-1.json"])
+
+        // A link, another kind of file, a folder and a file that cannot go stay; so does the folder.
+        let left = try fm.contentsOfDirectory(atPath: settings.path).sorted()
+        #expect(left == ["folder.json", "link-1.json", "locked.json", "notes.txt"])
+        #expect(try Data(contentsOf: target) == Data("keep".utf8))
     }
 
-    @Test func anInsecureSettingsDirectoryIsLoggedAndLeftAlone() async throws {
-        let log = CleanupLog()
-        let h = try EngineHarness(log: log.append)
+    @Test func aSettingsFolderThatIsALinkAndWrongKindsAreLeftAlone() throws {
+        let h = try EngineHarness()
         defer { h.cleanup() }
-        _ = try h.paths.writeSettings(Data("{}".utf8), sessionId: "gone-1")
-        #expect(chmod(h.paths.settingsDir.path, 0o755) == 0)
-        await h.engine.removeOrphanSettings()
-        #expect(log.all.contains { $0.hasPrefix("host: removing orphaned settings failed") })
-        #expect(FileManager.default.fileExists(atPath: settingsFile(h, "gone-1")))
+        let fm = FileManager.default
+        let root = h.paths.root
+        // The settings folder a link to a folder elsewhere: nothing in it is touched.
+        let elsewhere = h.base.appendingPathComponent("elsewhere")
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+        try Data("{}".utf8).write(to: elsewhere.appendingPathComponent("s-1.json"))
+        symlink(elsewhere.path, root.appendingPathComponent("settings").path)
+        // A regular file where the socket was, and a link where the hook copy was.
+        try Data("mine".utf8).write(to: root.appendingPathComponent("hook.sock"))
+        try fm.createDirectory(at: h.paths.binDir, withIntermediateDirectories: false)
+        let hook = h.base.appendingPathComponent("hook-target")
+        try Data("hook".utf8).write(to: hook)
+        symlink(hook.path, h.paths.binDir.appendingPathComponent("mc-hook").path)
+
+        #expect(h.paths.removeOldEngineFiles().isEmpty)
+
+        #expect(fm.fileExists(atPath: elsewhere.appendingPathComponent("s-1.json").path))
+        #expect(fm.fileExists(atPath: root.appendingPathComponent("hook.sock").path))
+        #expect(try Data(contentsOf: hook) == Data("hook".utf8))
+        // Another user's file is not this user's to remove.
+        #expect(HostPaths.removeOwn("/private/etc/hosts", kind: S_IFREG) == false)
+        #expect(fm.fileExists(atPath: "/private/etc/hosts"))
     }
 }

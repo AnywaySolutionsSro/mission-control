@@ -14,8 +14,7 @@ The host keeps its durable state in one SQLite database and a few files beside i
 | `run-state.json` | Whether the last run ended cleanly | `RunMarker` |
 | `host.lock` | An exclusive `flock` held by the running host | `HostLock` |
 | `control.sock` | The control socket, mode 0600 | `ControlServer` |
-| `settings/<session id>.json` | Per-session agent settings, mode 0600 | `HostPaths`, `WorkerSettings` |
-| `bin/mc-hook`, `bin/mc-relay` | The host's own copies of the helpers | `HostPaths+Replace.swift` |
+| `bin/mc-relay` | The host's own copy of the relay | `HostPaths+Replace.swift` |
 | `tmux.conf` | The locked tmux configuration | `TmuxLockdown` |
 | `logs/` | The host's rotating log files, directory 0700 | `RotatingLogFile` |
 | `logos/` | One PNG per project | `ProjectLogoStore` |
@@ -24,9 +23,9 @@ The host keeps its durable state in one SQLite database and a few files beside i
 | `review-opened/` | When a client was last served a diff of each session's review; removed with the session | `ReviewOpenedStore` |
 | `worktrees/registry.json` | Session worktrees | `WorktreeRegistry` |
 
-`HostPaths.prepare()` creates the folder and `settings/` with mode 0700. If they exist, it checks that each is a real directory, owned by this user, with mode 0700. It never changes an existing directory. A failed check throws `HostPathsError.insecureDirectory` and the host does not start.
+`HostPaths.prepare()` creates the folder with mode 0700. If it exists, it checks that it is a real directory, owned by this user, with mode 0700. It never changes an existing directory. A failed check throws `HostPathsError.insecureDirectory` and the host does not start.
 
-Session settings files are written with `O_CREAT | O_EXCL | O_NOFOLLOW`. A session id may only hold ASCII letters, digits and `-`, at most 128 bytes (`HostPaths.settingsURL`).
+The terminal engine of earlier builds kept `settings/<session id>.json`, `hook.sock` and `bin/mc-hook` here. The host removes them at start (`HostPaths.removeOldEngineFiles`, [session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
 
 ### The renamed folder
 

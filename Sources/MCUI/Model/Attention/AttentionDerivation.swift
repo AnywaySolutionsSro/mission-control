@@ -54,8 +54,6 @@ enum AttentionDerivation {
     static func kind(of session: SessionInfo, now: Date, stuckAfter: TimeInterval, signals: AttentionSignals) -> AttentionKind? {
         if signals.loginRequired(session) { return .loginRequired }
         if signals.limitReached(session) { return .limitReached }
-        // A trust question is answered by the user alone, in the terminal.
-        if session.needsTerminal == true || session.trustPrompt != nil { return .needsTerminal }
         switch session.status {
         case .errored: return .errored
         case .waitingOnMe: return .question
@@ -100,7 +98,6 @@ enum AttentionDerivation {
         case .errored: "Stopped with an error"
         case .loginRequired: "The agent’s login expired"
         case .limitReached: "Usage limit reached"
-        case .needsTerminal: "Stuck on a screen Octopod doesn’t recognise"
         case .finished: "Finished its turn"
         case .stuck: "No update for over \(max(1, Int(stuckAfter / 60))) min"
         }

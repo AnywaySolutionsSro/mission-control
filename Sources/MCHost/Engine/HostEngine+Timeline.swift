@@ -40,7 +40,7 @@ extension HostEngine {
     static let excerptsPerSession = 6
 
     /// Recent conversation excerpts of the project's sessions, most recently active session
-    /// first, for the supervisor. Raw transcript text: `ProjectContextGatherer` keeps at
+    /// first, for the supervisor. The agents' raw text: `ProjectContextGatherer` keeps at
     /// most `ProjectContext.maxExcerpts`, cleans and cuts each, and the prompt fences them
     /// as untrusted data.
     public func timelineExcerpts(projectPath: String) async -> [String] {
@@ -56,18 +56,5 @@ extension HostEngine {
     /// The excerpts as the supervisor asks for them (through its own wiring); none without one.
     public func supervisorExcerpts(projectPath: String) async -> [String] {
         await supervisor?.timeline(projectPath) ?? []
-    }
-
-    /// The session's agent moved to another transcript. Accepted only for a known session
-    /// that is not fed by its driver, and a path its agent may write:
-    /// `~/.claude/projects/<project>/<uuid>.jsonl`, or for Codex an existing
-    /// `~/.codex/sessions/…/rollout-*.jsonl` regular file owned by this user.
-    @discardableResult
-    public func transcriptMoved(sessionId: String, path: String) async -> Bool {
-        guard let timeline, let session = try? session(sessionId), await timeline.move(session, to: path) else {
-            log("host: ignored a transcript path for session \(sessionId)")
-            return false
-        }
-        return true
     }
 }

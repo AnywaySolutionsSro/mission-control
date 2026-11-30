@@ -114,14 +114,11 @@ import Testing
     // MARK: What the supervisor's tools read
 
     @Test func theSupervisorsAccessReadsThroughTheEngine() async throws {
-        let dir = try TranscriptDir()
-        let h = try EngineHarness(timeline: manualService(dir))
-        defer {
-            h.cleanup()
-            dir.cleanup()
-        }
+        let service = manualService()
+        let h = try EngineHarness(timeline: service)
+        defer { h.cleanup() }
         let session = try h.addSession()
-        try dir.append("a hello\n")
+        await TimelineFeed(service).append("a hello\n")
         let engine = h.engine
         let access = SupervisorAppAccess.reading({ engine }, studio: .none)
         #expect(await access.usage() == nil)

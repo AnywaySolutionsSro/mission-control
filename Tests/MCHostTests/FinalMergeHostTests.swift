@@ -10,50 +10,21 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
 /// Codex sessions start with the launch flags and tell the host their thread, Claude tells
 /// it its conversation, and the supervisor reads recent conversation through the timeline.
 @Suite struct FinalMergeHostTests {
-    // MARK: Conversations
-
-    @Test func aCodexSessionStartIsRecordedAndItsThreadComesFromSessionStart() async throws {
-        let h = try EngineHarness(codexPath: codex)
-        defer { h.cleanup() }
-        #expect(await h.startInTerminal(prompt: "fix the bug", mode: .rules, agent: .codex).isEmpty)
-        let session = try #require(try h.store.sessions().first)
-        // No thread yet: Codex names its own, and nothing looked at its dialogs.
-        #expect(try h.store.launchRecord(sessionId: session.id) == LaunchRecord(
-            sessionId: session.id, agent: .codex, conversationId: nil, workingDirectory: h.projectPath))
-        #expect(!h.runner.calls.contains { $0.first == "capture-pane" })
-
-        _ = await h.engine.handleHook(h.event(.sessionStart, session: session.id, payload: [
-            "session_id": .string(thread.uppercased()), "transcript_path": .string("/nowhere/rollout.jsonl"),
-        ]))
-        #expect(try h.store.launch(sessionId: session.id)?.conversationId == thread)
-    }
-
-
-    @Test func theAppsLifecycleStartsCodexWithItsSessionCommandLine() throws {
-        let request = CodexLaunchRequest(
-            codexPath: codex, hookBinary: URL(fileURLWithPath: "/h/mc-hook"), projectPath: "/p", mode: .bypass)
-        let expected = try CodexCommand.arguments(
-            codexPath: codex, hookBinary: request.hookBinary, projectPath: "/p", mode: .bypass, prompt: nil)
-        #expect(try AgentLifecycle.codexLaunch(request) == expected)
-    }
-
     // MARK: Supervisor excerpts
 
     @Test func theSupervisorReadsRecentMessagesOfTheProjectsSessions() async throws {
-        let dir = try TranscriptDir()
-        let h = try EngineHarness(timeline: manualService(dir))
-        defer {
-            h.cleanup()
-            dir.cleanup()
-        }
+        let service = manualService()
+        let dir = TimelineFeed(service)
+        let h = try EngineHarness(timeline: service)
+        defer { h.cleanup() }
         try h.addSession()
-        try dir.append("a hello\nb PLAN\nc world\n")
+        await dir.append("a hello\nb PLAN\nc world\n")
         // Only messages, oldest first; the plan is left out.
         #expect(await h.engine.timelineExcerpts(projectPath: h.projectPath) == ["User: hello#1", "User: world#3"])
         #expect(await h.engine.timelineExcerpts(projectPath: "/elsewhere").isEmpty)
 
         let lines = (0..<10).map { "m\($0) text\n" }.joined()
-        try dir.append(lines)
+        await dir.append(lines)
         let recent = await h.engine.timelineExcerpts(projectPath: h.projectPath)
         #expect(recent.count == HostEngine.excerptsPerSession)
         #expect(recent.last == "User: text#13")
@@ -61,6 +32,7 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
         // A second session of the project: the most recently active one comes first.
         h.clock.advance(by: 60)
         try h.addSession(id: "s-2")
+        await TimelineFeed(service, sessionId: "s-2").append(lines)
         let both = await h.engine.timelineExcerpts(projectPath: h.projectPath)
         #expect(both.count == 2 * HostEngine.excerptsPerSession)
         // No supervisor on this engine: it is shown nothing.

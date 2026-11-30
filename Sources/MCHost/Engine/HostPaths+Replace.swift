@@ -1,23 +1,17 @@
 import Darwin
 import Foundation
 
-/// Files the host replaces in place: its copy of `mc-hook` and the settings of sessions
-/// started earlier. Both are written to a temporary file in the same directory and renamed
-/// over the target, so a reader never sees half a file.
+/// Files the host replaces in place: its copy of `mc-relay` and the tmux configuration. Each
+/// is written to a temporary file in the same directory and renamed over the target, so a
+/// reader never sees half a file.
 extension HostPaths {
-    static let maxHookBytes = 64 << 20
+    static let maxHelperBytes = 64 << 20
 
-    /// Copies `source` (the bundle's `mc-hook`) to `installedHook`, mode 0755, inside a
-    /// 0700 directory of ours. Skips the copy when the installed file is already identical.
-    /// Refuses a symlink, a directory or another user's file at that path.
-    /// Returns whether it copied.
-    @discardableResult
-    public func installHook(from source: URL) throws -> Bool {
-        try install(source, at: installedHook.path)
-    }
-
-    /// The same for `mc-relay`, which sshd runs for the app's key: the `authorized_keys`
-    /// line names this copy, so it keeps working when the app bundle moves or updates.
+    /// Copies `source` (the bundle's `mc-relay`) to `installedRelay`, mode 0755, inside a
+    /// 0700 directory of ours. sshd runs it for the app's key: the `authorized_keys` line
+    /// names this copy, so it keeps working when the app bundle moves or updates. Skips the
+    /// copy when the installed file is already identical. Refuses a symlink, a directory or
+    /// another user's file at that path. Returns whether it copied.
     @discardableResult
     public func installRelay(from source: URL) throws -> Bool {
         try install(source, at: installedRelay.path)
@@ -46,20 +40,10 @@ extension HostPaths {
         return true
     }
 
-    /// Replaces an existing session's settings with `data` when they differ. A session
-    /// without a settings file gets none. Returns whether it changed the file.
-    public func rewriteSettings(_ data: Data, sessionId: String) throws -> Bool {
-        let url = try settingsURL(sessionId: sessionId)
-        try Self.secureDirectory(settingsDir.path)
-        guard let existing = try Self.existingFile(url.path), existing.data != data else { return false }
-        try Self.replaceAtomically(data, at: url.path, mode: 0o600)
-        return true
-    }
-
     static func readSource(_ url: URL) throws -> Data {
         let handle = try? FileHandle(forReadingFrom: url)
         defer { try? handle?.close() }
-        guard let data = try? handle?.read(upToCount: maxHookBytes + 1), data.count <= maxHookBytes else {
+        guard let data = try? handle?.read(upToCount: maxHelperBytes + 1), data.count <= maxHelperBytes else {
             throw HostPathsError.unreadableSource(url.path)
         }
         return data

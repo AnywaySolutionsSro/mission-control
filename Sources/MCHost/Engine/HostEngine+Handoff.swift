@@ -129,7 +129,6 @@ extension HostEngine {
         if let underway = handoffs.flights[sessionId] {
             return underway == flight && flight != .tidy ? [] : [Self.handoffError(.busy)]
         }
-        guard session.drive != nil else { return [Self.handoffError(.notDriven)] }
         guard session.drive != flight.target else { return [] }
         handoffs.flights[sessionId] = flight
         defer { handoffs.flights[sessionId] = nil }

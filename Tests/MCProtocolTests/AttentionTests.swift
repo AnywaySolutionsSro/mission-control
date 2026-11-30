@@ -8,7 +8,7 @@ import Testing
         let order = AttentionKind.allCases.sorted { $0.priority < $1.priority }
         #expect(order.first == .approval)
         #expect(AttentionKind.approval.priority < AttentionKind.question.priority)
-        for kind in [AttentionKind.errored, .loginRequired, .limitReached, .needsTerminal] {
+        for kind in [AttentionKind.errored, .loginRequired, .limitReached] {
             #expect(kind.priority > AttentionKind.question.priority)
             #expect(kind.priority < AttentionKind.finished.priority)
         }
@@ -29,6 +29,8 @@ import Testing
 
     @Test func kindsByNameIgnoreUnknownNames() {
         #expect(AttentionKind.kinds(named: ["finished", "nonsense", "stuck", ""]) == [.finished, .stuck])
+        // The terminal engine's kind, still in settings an older build saved.
+        #expect(AttentionKind.kinds(named: ["needsTerminal", "approval"]) == [.approval])
         #expect(AttentionKind.kinds(named: []).isEmpty)
     }
 }

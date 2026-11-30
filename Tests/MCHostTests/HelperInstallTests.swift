@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import MCHost
 
-/// A temporary host root with a fake bundled `mc-hook`; removed by `cleanUp()`.
+/// A temporary host root with a fake bundled `mc-relay`; removed by `cleanUp()`.
 private struct InstallRoot {
     let base: URL
     let paths: HostPaths
@@ -16,7 +16,7 @@ private struct InstallRoot {
         try paths.prepare()
         let bundle = base.appendingPathComponent("Old Name.app/Contents/MacOS")
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-        bundled = bundle.appendingPathComponent("mc-hook")
+        bundled = bundle.appendingPathComponent("mc-relay")
         try writeBundled("#!/bin/sh\necho v1\n")
     }
 
@@ -26,7 +26,7 @@ private struct InstallRoot {
     }
 
     func cleanUp() {
-        chmod(paths.installedHook.path, 0o600)
+        chmod(paths.installedRelay.path, 0o600)
         try? FileManager.default.removeItem(at: base)
     }
 
@@ -37,30 +37,30 @@ private struct InstallRoot {
     }
 }
 
-@Suite struct HookInstallTests {
+@Suite struct HelperInstallTests {
     @Test func installsACopyInAPrivateDirectory() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        #expect(try root.paths.installHook(from: root.bundled))
-        #expect(root.paths.installedHook.path == root.paths.root.path + "/bin/mc-hook")
-        #expect(try Data(contentsOf: root.paths.installedHook) == Data(contentsOf: root.bundled))
-        let hook = root.info(root.paths.installedHook.path)
-        #expect(hook.st_mode & S_IFMT == S_IFREG)
-        #expect(hook.st_mode & 0o7777 == 0o755)
-        #expect(hook.st_uid == getuid())
+        #expect(try root.paths.installRelay(from: root.bundled))
+        #expect(root.paths.installedRelay.path == root.paths.root.path + "/bin/mc-relay")
+        #expect(try Data(contentsOf: root.paths.installedRelay) == Data(contentsOf: root.bundled))
+        let relay = root.info(root.paths.installedRelay.path)
+        #expect(relay.st_mode & S_IFMT == S_IFREG)
+        #expect(relay.st_mode & 0o7777 == 0o755)
+        #expect(relay.st_uid == getuid())
         let dir = root.info(root.paths.binDir.path)
         #expect(dir.st_mode & 0o777 == 0o700)
         #expect(dir.st_uid == getuid())
-        #expect(!FileManager.default.fileExists(atPath: root.paths.installedHook.path + ".tmp"))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path + ".tmp"))
     }
 
     @Test func theInstalledCopyRunsAfterTheBundleIsGone() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try root.paths.installHook(from: root.bundled)
+        try root.paths.installRelay(from: root.bundled)
         try FileManager.default.removeItem(at: root.bundled)
         let process = Process()
-        process.executableURL = root.paths.installedHook
+        process.executableURL = root.paths.installedRelay
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
@@ -72,29 +72,29 @@ private struct InstallRoot {
     @Test func anIdenticalCopyIsLeftAlone() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try root.paths.installHook(from: root.bundled)
-        let before = root.info(root.paths.installedHook.path).st_ino
-        #expect(try !root.paths.installHook(from: root.bundled))
-        #expect(root.info(root.paths.installedHook.path).st_ino == before)
+        try root.paths.installRelay(from: root.bundled)
+        let before = root.info(root.paths.installedRelay.path).st_ino
+        #expect(try !root.paths.installRelay(from: root.bundled))
+        #expect(root.info(root.paths.installedRelay.path).st_ino == before)
     }
 
-    @Test func aChangedHookReplacesTheCopy() throws {
+    @Test func aChangedHelperReplacesTheCopy() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try root.paths.installHook(from: root.bundled)
+        try root.paths.installRelay(from: root.bundled)
         try root.writeBundled("#!/bin/sh\necho v2\n")
-        #expect(try root.paths.installHook(from: root.bundled))
-        #expect(try String(contentsOf: root.paths.installedHook, encoding: .utf8) == "#!/bin/sh\necho v2\n")
-        #expect(root.info(root.paths.installedHook.path).st_mode & 0o7777 == 0o755)
+        #expect(try root.paths.installRelay(from: root.bundled))
+        #expect(try String(contentsOf: root.paths.installedRelay, encoding: .utf8) == "#!/bin/sh\necho v2\n")
+        #expect(root.info(root.paths.installedRelay.path).st_mode & 0o7777 == 0o755)
     }
 
     @Test func aWrongModeIsRepaired() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try root.paths.installHook(from: root.bundled)
-        chmod(root.paths.installedHook.path, 0o777)
-        #expect(try root.paths.installHook(from: root.bundled))
-        #expect(root.info(root.paths.installedHook.path).st_mode & 0o7777 == 0o755)
+        try root.paths.installRelay(from: root.bundled)
+        chmod(root.paths.installedRelay.path, 0o777)
+        #expect(try root.paths.installRelay(from: root.bundled))
+        #expect(root.info(root.paths.installedRelay.path).st_mode & 0o7777 == 0o755)
     }
 
     @Test func aSymlinkInTheWayIsRefusedAndLeftAlone() throws {
@@ -104,32 +104,32 @@ private struct InstallRoot {
         chmod(root.paths.binDir.path, 0o700)
         let elsewhere = root.base.appendingPathComponent("elsewhere")
         try Data("keep".utf8).write(to: elsewhere)
-        symlink(elsewhere.path, root.paths.installedHook.path)
-        #expect(throws: HostPathsError.refusedFile(root.paths.installedHook.path)) {
-            try root.paths.installHook(from: root.bundled)
+        symlink(elsewhere.path, root.paths.installedRelay.path)
+        #expect(throws: HostPathsError.refusedFile(root.paths.installedRelay.path)) {
+            try root.paths.installRelay(from: root.bundled)
         }
-        #expect(root.info(root.paths.installedHook.path).st_mode & S_IFMT == S_IFLNK)
+        #expect(root.info(root.paths.installedRelay.path).st_mode & S_IFMT == S_IFLNK)
         #expect(try String(contentsOf: elsewhere, encoding: .utf8) == "keep")
     }
 
     @Test func aDirectoryInTheWayIsRefused() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try FileManager.default.createDirectory(at: root.paths.installedHook, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.paths.installedRelay, withIntermediateDirectories: true)
         chmod(root.paths.binDir.path, 0o700)
-        #expect(throws: HostPathsError.refusedFile(root.paths.installedHook.path)) {
-            try root.paths.installHook(from: root.bundled)
+        #expect(throws: HostPathsError.refusedFile(root.paths.installedRelay.path)) {
+            try root.paths.installRelay(from: root.bundled)
         }
     }
 
     @Test func anUnreadableFileInTheWayIsRefused() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        try root.paths.installHook(from: root.bundled)
+        try root.paths.installRelay(from: root.bundled)
         try root.writeBundled("#!/bin/sh\necho v2\n")
-        chmod(root.paths.installedHook.path, 0o000)
-        #expect(throws: HostPathsError.refusedFile(root.paths.installedHook.path)) {
-            try root.paths.installHook(from: root.bundled)
+        chmod(root.paths.installedRelay.path, 0o000)
+        #expect(throws: HostPathsError.refusedFile(root.paths.installedRelay.path)) {
+            try root.paths.installRelay(from: root.bundled)
         }
     }
 
@@ -147,7 +147,7 @@ private struct InstallRoot {
         try FileManager.default.createDirectory(at: root.paths.binDir, withIntermediateDirectories: false)
         chmod(root.paths.binDir.path, 0o755)
         #expect(throws: HostPathsError.insecureDirectory(root.paths.binDir.path)) {
-            try root.paths.installHook(from: root.bundled)
+            try root.paths.installRelay(from: root.bundled)
         }
     }
 
@@ -156,15 +156,15 @@ private struct InstallRoot {
         defer { root.cleanUp() }
         let missing = root.base.appendingPathComponent("missing")
         #expect(throws: HostPathsError.unreadableSource(missing.path)) {
-            try root.paths.installHook(from: missing)
+            try root.paths.installRelay(from: missing)
         }
         let huge = root.base.appendingPathComponent("huge")
         #expect(FileManager.default.createFile(atPath: huge.path, contents: nil))
-        truncate(huge.path, off_t(HostPaths.maxHookBytes + 1))
+        truncate(huge.path, off_t(HostPaths.maxHelperBytes + 1))
         #expect(throws: HostPathsError.unreadableSource(huge.path)) {
-            try root.paths.installHook(from: huge)
+            try root.paths.installRelay(from: huge)
         }
-        #expect(!FileManager.default.fileExists(atPath: root.paths.installedHook.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
     }
 
     @Test func aStaleTemporaryFileIsReplaced() throws {
@@ -172,19 +172,19 @@ private struct InstallRoot {
         defer { root.cleanUp() }
         try FileManager.default.createDirectory(at: root.paths.binDir, withIntermediateDirectories: false)
         chmod(root.paths.binDir.path, 0o700)
-        try Data("half".utf8).write(to: URL(fileURLWithPath: root.paths.installedHook.path + ".tmp"))
-        #expect(try root.paths.installHook(from: root.bundled))
-        #expect(!FileManager.default.fileExists(atPath: root.paths.installedHook.path + ".tmp"))
+        try Data("half".utf8).write(to: URL(fileURLWithPath: root.paths.installedRelay.path + ".tmp"))
+        #expect(try root.paths.installRelay(from: root.bundled))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path + ".tmp"))
     }
 
     @Test func aTemporaryPathThatCannotBeCreatedFails() throws {
         let root = try InstallRoot()
         defer { root.cleanUp() }
-        let temp = root.paths.installedHook.path + ".tmp"
+        let temp = root.paths.installedRelay.path + ".tmp"
         try FileManager.default.createDirectory(atPath: temp, withIntermediateDirectories: true)
         chmod(root.paths.binDir.path, 0o700)
         #expect(throws: HostPathsError.writeFailed(temp)) {
-            try root.paths.installHook(from: root.bundled)
+            try root.paths.installRelay(from: root.bundled)
         }
     }
 
@@ -197,40 +197,5 @@ private struct InstallRoot {
             try HostPaths.replaceAtomically(Data("x".utf8), at: target.path, mode: 0o600)
         }
         #expect(!FileManager.default.fileExists(atPath: target.path + ".tmp"))
-    }
-}
-
-@Suite struct RewriteSettingsTests {
-    @Test func rewritesAnExistingSessionsSettings() throws {
-        let root = try InstallRoot()
-        defer { root.cleanUp() }
-        let old = try WorkerSettings.make(hookBinary: root.bundled)
-        let url = try root.paths.writeSettings(old, sessionId: "s-1")
-        let new = try WorkerSettings.make(hookBinary: root.paths.installedHook)
-        #expect(try root.paths.rewriteSettings(new, sessionId: "s-1"))
-        #expect(try Data(contentsOf: url) == new)
-        #expect(root.info(url.path).st_mode & 0o7777 == 0o600)
-        #expect(!FileManager.default.fileExists(atPath: url.path + ".tmp"))
-        #expect(try !root.paths.rewriteSettings(new, sessionId: "s-1"))
-    }
-
-    @Test func aSessionWithoutSettingsGetsNone() throws {
-        let root = try InstallRoot()
-        defer { root.cleanUp() }
-        #expect(try !root.paths.rewriteSettings(Data("{}".utf8), sessionId: "s-2"))
-        #expect(!FileManager.default.fileExists(atPath: root.paths.settingsDir.appendingPathComponent("s-2.json").path))
-    }
-
-    @Test func refusesASymlinkAndAnInvalidId() throws {
-        let root = try InstallRoot()
-        defer { root.cleanUp() }
-        let link = root.paths.settingsDir.appendingPathComponent("s-3.json")
-        symlink(root.bundled.path, link.path)
-        #expect(throws: HostPathsError.refusedFile(link.path)) {
-            try root.paths.rewriteSettings(Data("{}".utf8), sessionId: "s-3")
-        }
-        #expect(throws: HostPathsError.invalidSessionId) {
-            try root.paths.rewriteSettings(Data("{}".utf8), sessionId: "../x")
-        }
     }
 }

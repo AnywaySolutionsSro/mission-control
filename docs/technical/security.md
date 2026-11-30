@@ -21,7 +21,7 @@ SECURITY.md defines it: the user's macOS account on each Mac. Read "What the con
 | Proof of presence | `PresenceGate`, `HostEngine+Presence.swift`, `PresenceKeyStore` | [presence-and-phone.md](presence-and-phone.md) |
 | App lock | `AppLock` | [presence-and-phone.md](presence-and-phone.md#app-lock) |
 | Phone approvals | `PhoneApprovals`, `PhoneTokenSigner`, `PhoneScope` | [presence-and-phone.md](presence-and-phone.md#approve-from-phone) |
-| Trust questions are the user's | `HostEngine+Trust.swift`, `DialogWatcher` | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
+| Trust questions are the user's | Nothing answers one: no pane is typed into; Codex runs read-only in an untrusted folder | [rules-and-decisions.md](rules-and-decisions.md#trust-questions) |
 | tmux clients cannot run commands | `TmuxLockdown` | [session-engine-tmux.md](session-engine-tmux.md#lockdown) |
 | Git never runs a repository's programs or reads outside it | `HardenedGit`, `GitInstall` (the sandbox profile), `GitHardening`, `GitConfirmations` | [git-and-review.md](git-and-review.md#hardening) |
 | Files served to a client stay in scope | `ArtifactScope`, `ReviewFileReader`, `PathGuard`, `SensitiveNames` | [artifacts-attachments-ports.md](artifacts-attachments-ports.md), [git-and-review.md](git-and-review.md) |
