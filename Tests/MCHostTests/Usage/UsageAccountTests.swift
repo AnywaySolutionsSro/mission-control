@@ -84,4 +84,50 @@ import Testing
         await h.engine.limitsProbed(try Self.limits(5, resets: reset, at: t0.addingTimeInterval(180)), agent: .claude)
         #expect(await h.engine.agentUsageReport().first?.windows.first?.resetEarlyAt == t0.addingTimeInterval(180))
     }
+
+    /// Each window is compared only with its own last reading from the same source: a
+    /// Refresh reads every window from `get_usage`; live events then name one window each.
+    @Test func eachWindowIsComparedOnlyWithItsOwnSource() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        _ = try await h.start()
+        let t0 = h.clock.now
+        let reset = t0.addingTimeInterval(4 * 86_400)
+        func window(_ percent: Double, _ minutes: Int, at seconds: TimeInterval) throws -> UsageWindow {
+            try #require(UsageWindow(
+                usedPercent: percent, resetsAt: reset, windowMinutes: minutes, observedAt: t0.addingTimeInterval(seconds)))
+        }
+        // Refresh: both windows from `get_usage`, which reads them higher than the stream does.
+        await h.engine.limitsProbed(
+            AgentLimits(windows: [try window(60, 300, at: 0), try window(70, 10_080, at: 0)], rejected: false, observedAt: t0),
+            agent: .claude)
+        // Live event A names the weekly window, event B the five-hour one.
+        let a = t0.addingTimeInterval(60)
+        drivers.last?.emit(.limits(AgentLimits(windows: [try window(30, 10_080, at: 60)], rejected: false, observedAt: a)))
+        let b = t0.addingTimeInterval(120)
+        drivers.last?.emit(.limits(AgentLimits(windows: [try window(10, 300, at: 120)], rejected: false, observedAt: b)))
+        #expect(await eventually { await h.engine.agentUsageReport().first?.windows.first?.usedPercent == 10 })
+        #expect(await h.engine.agentUsageReport().first?.windows.allSatisfy { $0.resetEarlyAt == nil } == true)
+        // The stream itself dropping that far is an early reset.
+        let c = t0.addingTimeInterval(180)
+        drivers.last?.emit(.limits(AgentLimits(windows: [try window(2, 10_080, at: 180)], rejected: false, observedAt: c)))
+        #expect(await eventually { await h.engine.agentUsageReport().first?.windows.last?.resetEarlyAt == c })
+        #expect(await h.engine.agentUsageReport().first?.windows.first?.resetEarlyAt == nil)
+    }
+
+    /// A probe that started before a sign-in change may have read the old account: its result
+    /// is dropped, and the next probe's is kept.
+    @Test func aProbeFromBeforeASignInChangeIsDropped() async throws {
+        let (h, _) = try await composeHarness()
+        defer { h.cleanup() }
+        let now = h.clock.now
+        let started = await h.engine.usageGeneration(.codex)
+        await h.engine.forgetUsage(of: .codex)
+        await h.engine.limitsProbed(try Self.limits(40, resets: now.addingTimeInterval(86_400), at: now), agent: .codex, generation: started)
+        #expect(await h.engine.codexLimits() == nil)
+        let current = await h.engine.usageGeneration(.codex)
+        #expect(current == started + 1)
+        await h.engine.limitsProbed(try Self.limits(40, resets: now.addingTimeInterval(86_400), at: now), agent: .codex, generation: current)
+        #expect(await h.engine.codexLimits()?.primary?.usedPercent == 40)
+    }
 }

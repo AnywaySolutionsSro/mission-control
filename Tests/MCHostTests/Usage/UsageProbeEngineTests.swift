@@ -30,9 +30,12 @@ import Testing
         recorder.transportSpecs.filter { $0.executable.lastPathComponent == name }
     }
 
-    /// Run in Octopod's own empty folder, never the home, with the keys gone.
-    static func expectScrubbed(_ spec: TransportSpec, folder: String) {
-        #expect(spec.workingDirectory.path == folder)
+    /// Run in a new folder of its own under Octopod's probe folder, never the home, removed
+    /// afterwards, with the keys gone.
+    static func expectScrubbed(_ spec: TransportSpec, in parent: URL) {
+        #expect(spec.workingDirectory.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path)
+        #expect(spec.workingDirectory.lastPathComponent.hasPrefix("probe-"))
+        #expect(!FileManager.default.fileExists(atPath: spec.workingDirectory.path))
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_ENTRYPOINT"] {
             #expect(spec.environment[key] == nil, "\(key)")
         }
@@ -58,7 +61,7 @@ import Testing
         let codex = try #require(Self.specs(recorder, "codex").first)
         #expect(codex.executable.path == h.codex)
         #expect(codex.arguments == ["app-server", "--disable", "hooks", "-c", "check_for_update_on_startup=false"])
-        Self.expectScrubbed(codex, folder: h.paths.usageProbeDir.path)
+        Self.expectScrubbed(codex, in: h.paths.usageProbeDir)
         // Claude is never started by itself, however long it waits.
         for _ in 0..<4 {
             h.clock.advance(by: 10 * 60)
@@ -153,7 +156,7 @@ import Testing
         let claude = try #require(Self.specs(recorder, "claude").first)
         #expect(claude.executable.path == Fake.claude)
         #expect(claude.arguments == ClaudeUsageProbe.arguments)
-        Self.expectScrubbed(claude, folder: h.paths.usageProbeDir.path)
+        Self.expectScrubbed(claude, in: h.paths.usageProbeDir)
         // The user's own Claude config folder is kept, as for a session.
         #expect(claude.environment["CLAUDE_CONFIG_DIR"] == "/kept")
         // Again within the minute: refused, nothing started.
@@ -180,6 +183,28 @@ import Testing
         await h.engine.markProbing(.codex)
         h.clock.advance(by: HostEngine.usageRefreshEvery + 1)
         #expect(await h.engine.handle(.refreshUsage(agent: .codex)) == [.agentUsage([])])
+    }
+
+    /// What is planted in the probes' folder is never a probe's working folder: each probe gets
+    /// a new empty one, and no two share one.
+    @Test func eachProbeRunsInAFreshEmptyFolder() async throws {
+        let (h, recorder) = try Self.harness()
+        defer { h.cleanup() }
+        _ = await h.engine.handle(.listAgents)
+        let planted = h.paths.usageProbeDir.appendingPathComponent(".claude")
+        try HostPaths.secureDirectory(h.paths.usageProbeDir.path)
+        try FileManager.default.createDirectory(at: planted, withIntermediateDirectories: true)
+        try Data(#"{"hooks":{}}"#.utf8).write(to: planted.appendingPathComponent("settings.json"))
+        _ = await h.engine.handle(.refreshUsage(agent: .claude))
+        _ = await h.engine.handle(.refreshUsage(agent: .codex))
+        let folders = recorder.transportSpecs.map(\.workingDirectory)
+        #expect(folders.count == 2 && Set(folders).count == 2)
+        for folder in folders {
+            #expect(folder.standardizedFileURL != h.paths.usageProbeDir.standardizedFileURL)
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+        // The planted file is left as it was, unused.
+        #expect(FileManager.default.fileExists(atPath: planted.appendingPathComponent("settings.json").path))
     }
 
     /// The probes' folder must be Octopod's own: anything else there is refused, nothing runs.

@@ -12,8 +12,9 @@ import MCProtocol
 ///   SessionStart hooks, plugins and MCP servers, which nothing may do unasked.
 ///
 /// A probe runs only for an agent the inventory found installed, usable and not signed out,
-/// through the configured executable, in Octopod's own empty folder (`HostPaths.usageProbeDir`,
-/// mode 0700): no project's settings or MCP servers are found there. Its
+/// through the configured executable, in a new empty folder of its own under Octopod's
+/// `HostPaths.usageProbeDir` (mode 0700), removed when it ends: no project's settings or MCP
+/// servers are found there, and nothing of one probe is seen by the next. Its
 /// process gets the sessions' environment with API keys scrubbed and nothing that would open
 /// a browser or an editor. One probe per agent at a time.
 extension HostEngine {
@@ -79,24 +80,28 @@ extension HostEngine {
         guard let found = await lifecycle.inventory.probe(agent), found.usable, found.loggedIn != false,
               let path = found.path
         else { return .unavailable }
+        let folder: URL
         do {
-            try HostPaths.secureDirectory(paths.usageProbeDir.path)
+            folder = try Self.newProbeFolder(in: paths.usageProbeDir)
         } catch {
             log("host: the usage probe's folder cannot be used: \(error)")
             return .spawn
         }
+        // Nothing of one probe is ever seen by the next.
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let generation = usageGeneration(agent)
         let codex = agent == .codex
         let spec = TransportSpec(
             executable: URL(fileURLWithPath: path), arguments: codex ? Self.codexProbeArguments : ClaudeUsageProbe.arguments,
             environment: codex ? await codexProbeEnvironment() : await claudeProbeEnvironment(),
-            workingDirectory: paths.usageProbeDir)
+            workingDirectory: folder)
         let transport = runtime.makeTransport(spec)
         let result = codex
             ? await CodexUsageProbe.read(transport: transport, clock: clock)
             : await ClaudeUsageProbe.read(transport: transport, clock: clock)
         switch result {
         case .success(let read):
-            limitsProbed(read, agent: agent)
+            limitsProbed(read, agent: agent, generation: generation)
             return nil
         case .failure(let failure):
             log("host: reading \(agent.rawValue)'s usage failed: \(failure)")
@@ -115,6 +120,14 @@ extension HostEngine {
         return Self.withoutLaunchers(scrubbed.filter { name, _ in
             ClaudeLaunch.keptVariables.contains(name) || !ClaudeLaunch.strippedPrefixes.contains { name.hasPrefix($0) }
         })
+    }
+
+    /// A new, empty folder of its own under `parent` (Octopod's: 0700, the user's, not a link).
+    static func newProbeFolder(in parent: URL) throws -> URL {
+        try HostPaths.secureDirectory(parent.path)
+        let folder = parent.appendingPathComponent("probe-" + UUID().uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return folder
     }
 
     static func withoutLaunchers(_ environment: [String: String]) -> [String: String] {
