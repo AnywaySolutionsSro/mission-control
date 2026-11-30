@@ -25,6 +25,20 @@ struct DegradedLink {
     }
 
     static let good = DegradedLink(bytesPerSecond: 10_000_000, oneWayDelay: .milliseconds(10), lossPerSegment: 0)
+    /// A steady link for counting bytes: fast, no loss.
+    static let steady = DegradedLink(rtt: .milliseconds(20), loss: 0, kbps: 10_000)
+
+    /// The plan's form (N2): a round trip, a loss rate per segment and a rate in kilobits per
+    /// second, with the default stall per lost segment.
+    init(rtt: Duration, loss: Double, kbps: Int) {
+        self.init(bytesPerSecond: Double(kbps) * 1_000 / 8, oneWayDelay: rtt / 2, lossPerSegment: loss)
+    }
+
+    init(bytesPerSecond: Double, oneWayDelay: Duration, lossPerSegment: Double) {
+        self.bytesPerSecond = bytesPerSecond
+        self.oneWayDelay = oneWayDelay
+        self.lossPerSegment = lossPerSegment
+    }
 
     static let step: Duration = .milliseconds(1)
     static let segmentBytes = 1_200
@@ -43,9 +57,14 @@ struct DegradedLink {
     var intermediateBuffer = 2 * 1024 * 1024
     /// False for a client that predates acknowledgements: its pings carry plain counters.
     var clientAcknowledges = true
+    /// False for an L1-era client: it acknowledges every 8 KiB and at the heartbeat only
+    /// (no `ClientFeature.adaptiveAck`).
+    var clientAdapts = true
     /// The client's heartbeat (`Heartbeat.default`).
     var heartbeat: Duration = .seconds(2)
     var silenceLimit: Duration = .seconds(6)
+    /// Keeps every line the client received, in order (`Run.received`).
+    var recordsLines = false
 
     /// One run: the scheduler under test, the lines the test feeds it and when each arrived.
     struct Run {
@@ -67,6 +86,7 @@ struct DegradedLink {
         fileprivate var toHost: [(at: ContinuousClock.Instant, nonce: Int64)] = []
         fileprivate var pinger = Pinger()
         fileprivate var nextHeartbeat: ContinuousClock.Instant
+        fileprivate var nextAckPoll: ContinuousClock.Instant
         fileprivate var lastPong: ContinuousClock.Instant
         /// When each line reached the client, by its bytes (tests use distinct lines).
         private(set) var arrivals: [Data: Duration] = [:]
@@ -76,6 +96,8 @@ struct DegradedLink {
         private(set) var longestPongGap: Duration = .zero
         /// True once the client's heartbeat found the link silent: it would reconnect.
         private(set) var declaredDead = false
+        /// Every line but pongs, in the order the client received them (`recordsLines`).
+        private(set) var received: [(at: Duration, line: Data)] = []
 
         fileprivate init(link: DegradedLink) {
             self.link = link
@@ -84,8 +106,10 @@ struct DegradedLink {
             lastPong = now
             random = link.seed &* 0x9E37_79B9_7F4A_7C15 | 1
             nextHeartbeat = now + link.heartbeat
+            nextAckPoll = now
             pinger.isEnabled = true
             pinger.acknowledges = link.clientAcknowledges
+            pinger.adapts = link.clientAdapts
         }
 
         var elapsed: Duration { now - start }
@@ -101,13 +125,17 @@ struct DegradedLink {
             now += DegradedLink.step
             while let ack = toHost.first, ack.at <= now {
                 toHost.removeFirst()
-                if let received = LinkAck.received(in: ack.nonce) {
+                let received = LinkAck.received(in: ack.nonce)
+                if let received {
                     scheduler.acknowledge(received, at: now)
                 }
-                scheduler.enqueuePong(Data("pong \(ack.nonce)\n".utf8))
+                // As `ClientWriter.answerPing`.
+                if scheduler.answersPing(acknowledging: received != nil, at: now) {
+                    scheduler.enqueuePong(Data("pong \(ack.nonce)\n".utf8))
+                }
             }
             while bufferedBytes < link.intermediateBuffer, let line = scheduler.next() {
-                let wire = line.starts(with: DegradedLink.textMark) ? max(line.count / link.textCompression, 1) : line.count
+                let wire = DegradedLink.isText(line) ? max(line.count / link.textCompression, 1) : line.count
                 buffered.append((line, wire, wire))
                 bufferedBytes += line.count
             }
@@ -123,6 +151,10 @@ struct DegradedLink {
             if now >= nextHeartbeat {
                 nextHeartbeat = now + link.heartbeat
                 beat()
+            } else if now >= nextAckPoll {
+                // As `HostConnection.scheduleAckPoll`: what arrived, a line still arriving included.
+                nextAckPoll = now + Pinger.ackPoll
+                if pinger.owesAck(channelBytes: clientBytes) { ping() }
             }
         }
 
@@ -170,6 +202,7 @@ struct DegradedLink {
             } else {
                 arrivals[line] = now - start
                 delivered += 1
+                if link.recordsLines { received.append((now - start, line)) }
             }
             if due { ping() }
         }
@@ -195,6 +228,11 @@ struct DegradedLink {
         var run = Run(link: self)
         run.connect()
         return run
+    }
+
+    /// JSON as ssh compresses it: a marked test line, or a real message (`{…}`).
+    static func isText(_ line: Data) -> Bool {
+        line.starts(with: textMark) || line.first == UInt8(ascii: "{")
     }
 
     /// A line of `bytes` bytes, newline included, that no other `id` produces. `text` lines

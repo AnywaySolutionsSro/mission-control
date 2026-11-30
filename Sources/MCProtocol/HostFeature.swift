@@ -20,6 +20,10 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// fast liveness limits (`Heartbeat.default`): an older host answers a ping in turn,
     /// behind a slow request, and would be declared dead.
     case linkAck
+    /// Reads acknowledgements of bytes still arriving and admits lines by time on a slow link
+    /// (`ClientFeature.adaptiveAck`). Only with such a host does a client acknowledge in small
+    /// steps and every `Pinger.ackPoll`: an older host would answer each with a pong.
+    case adaptiveAck
     /// Sends `ServerMessage.failure` (a `HostError` with its subject and code) instead of
     /// `ServerMessage.error` to a client that announced `ClientFeature.structuredErrors`.
     case structuredErrors
@@ -38,7 +42,7 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
-        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
+        .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant,
     ]
 
@@ -93,9 +97,20 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// command runs, and what "for this session" would add. The host refuses an approval
     /// of a record with notes from a client that does not announce it.
     case notesCards
+    /// Reads `ServerMessage.timelineAppend`: a streamed message's new text comes as an
+    /// appended delta instead of the whole item again, and its updates are paced to the link.
+    case timelineAppend
+    /// Joins `ServerMessage.linePart` pieces: the host may cut a long line (a diff, a logo, a
+    /// large item) into pieces, so an approval never waits behind one long line.
+    case lineParts
+    /// Acknowledges in steps of a tenth of a second of the link and once the host is quiet
+    /// (`ReceiveCounter.step`, `Pinger.ackPoll`), a line still arriving included. Only for such a client does the host admit
+    /// lines by time on a slow link (`FlowWindow.isAtFloor`): an older client acknowledges
+    /// only every 8 KiB or every 2 s, and would be starved.
+    case adaptiveAck
 
     /// What a client built from this code announces.
-    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards]
+    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck]
 
     /// `current` as the `hello` carries it: raw values, sorted.
     public static var announced: [String] { current.map(\.rawValue).sorted() }

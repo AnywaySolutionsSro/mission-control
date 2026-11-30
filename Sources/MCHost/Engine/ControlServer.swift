@@ -172,6 +172,12 @@ public final class ControlServer: Sendable {
                 if ClientFeature.named(in: features).contains(.structuredErrors) {
                     await writer.useStructuredErrors()
                 }
+                if ClientFeature.named(in: features).contains(.lineParts) {
+                    await writer.useLineParts()
+                }
+                if ClientFeature.named(in: features).contains(.adaptiveAck) {
+                    await writer.useAdaptiveAck()
+                }
                 let stream = await engine.subscribe(from: cursor, remote: isRemote)
                 let writer = writer
                 subscription = Task { await ControlServer.forward(stream, to: writer) }

@@ -135,7 +135,14 @@ extension AppModel {
     /// carries everything) and is applied at once. Nothing held is lost: leaving the session
     /// applies it first (`syncWatch`).
     func applyTimeline(sessionId: String, items: [TimelineItem], reset: Bool) {
-        guard sessionId == watchedSessionId, timelines[sessionId] != nil else { return }
+        guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        if reset { store.appends.reset() }
+        store.appends.note(items)
+        gateTimeline(items, reset: reset)
+    }
+
+    /// The frame gate of `applyTimeline`, for the watched session.
+    private func gateTimeline(_ items: [TimelineItem], reset: Bool) {
         let flow = timelineFlow
         let now = clock()
         if reset {
@@ -150,6 +157,23 @@ extension AppModel {
         }
         guard flow.coalescer.count < TimelineStore.Limits.items else { return flushTimeline() }
         scheduleTimelineFlush(at: now)
+    }
+
+    /// More text for an item of the watched conversation (spec §8a.7). It becomes the whole
+    /// item and goes the way of any other, through the frame gate. When the offset does not match
+    /// the text held (an append was missed), the conversation is asked for again from the
+    /// item before it, and further appends to that item are dropped until it comes back.
+    func applyTimelineAppend(sessionId: String, itemId: String, offset: Int, text: String) {
+        guard sessionId == watchedSessionId, let store = timelines[sessionId] else { return }
+        switch store.appends.apply(itemId: itemId, offset: offset, text: text) {
+        case .item(let item):
+            // `apply` has noted the item already.
+            gateTimeline([item], reset: false)
+        case .mismatch:
+            onSend(.watchTimeline(sessionId: sessionId, after: store.appends.id(before: itemId)))
+        case .ignored:
+            return
+        }
     }
 
     /// A window draws this model: from now on the watched conversation gets at most one

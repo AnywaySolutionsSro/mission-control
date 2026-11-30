@@ -38,6 +38,25 @@ import Testing
         await connection.stop()
     }
 
+    /// N2: a long line in pieces is delivered once whole; a broken piece ends the connection,
+    /// so a line with a piece missing is never acted on.
+    @Test func piecesAreJoinedAndABrokenOneEndsTheLink() async throws {
+        let first = FakeChannel()
+        let second = FakeChannel()
+        let connection = connection(ChannelScript([.channel(first), .channel(second)]))
+        var states = connection.states.makeAsyncIterator()
+        var messages = connection.messages.makeAsyncIterator()
+        await connection.start()
+        #expect(await states.next(2) == [.connecting, .connected])
+        let long = ServerMessage.error(String(repeating: "é\"", count: 20_000))
+        let parts = try #require(LineParts.split(try LineCodec.encode(long), id: UUID()))
+        for part in parts { try first.serve(part) }
+        #expect(await messages.next(2) == [FakeChannel.greeting, long])
+        try first.serve(.linePart(id: UUID(), index: 3, last: true, text: "x"))
+        #expect(await states.next(2) == [.reconnecting(attempt: 1), .connected])
+        await connection.stop()
+    }
+
     @Test func reconnectsAfterADropWithTheLastSeq() async throws {
         let first = FakeChannel()
         let second = FakeChannel()

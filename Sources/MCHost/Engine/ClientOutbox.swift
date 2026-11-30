@@ -75,8 +75,17 @@ public final class ClientOutbox: Sendable {
         max(OutboundScheduler.Lane.push.capacity / 2 - pushBacklog.load(ordering: .relaxed), 0)
     }
 
-    /// This client as the timeline service sees it.
+    /// Lines waiting in the writer's push lane now.
+    public var backlog: Int { pushBacklog.load(ordering: .relaxed) }
+
+    /// This client as the timeline service sees it. A client that announced
+    /// `ClientFeature.timelineAppend` gets appends, paced by its backlog (`DeltaPacer`); an
+    /// older one gets whole items, at most every `DeltaPacer.slowest` (spec §8a.7).
     public var timelineClient: TimelineClient {
-        TimelineClient(id: id, room: { [self] in room }) { [self] in send($0) }
+        let appends = features.contains(.timelineAppend)
+        return TimelineClient(
+            id: id, room: { [self] in room }, backlog: { [self] in backlog },
+            pacing: appends ? .adaptive : .slow, appends: appends
+        ) { [self] in send($0) }
     }
 }

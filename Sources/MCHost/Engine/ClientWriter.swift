@@ -62,6 +62,19 @@ actor ClientWriter {
         structuredErrors = true
     }
 
+    /// From now on, a line longer than the link's piece size outside the event stream goes
+    /// in pieces (the client announced `ClientFeature.lineParts`). The scheduler cuts a line
+    /// when it is next to go (`OutboundScheduler.cutsLongLines`).
+    func useLineParts() {
+        scheduler.cutsLongLines = true
+    }
+
+    /// From now on, on a slow link, lines are admitted by time and cut to the link (the
+    /// client announced `ClientFeature.adaptiveAck`, so it acknowledges in small steps).
+    func useAdaptiveAck() {
+        scheduler.adaptsToSlowLinks = true
+    }
+
     /// `message` as one line, in the form this client reads errors in.
     private func line(_ message: ServerMessage) -> Data? {
         ControlServer.encode(message.forClient(structuredErrors: structuredErrors))
@@ -72,12 +85,12 @@ actor ClientWriter {
     /// means queued, not written: a failed write ends `run()`.
     @discardableResult
     func send(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) async -> Bool {
-        guard let line = line(message) else { return false }
         let lane = lane ?? message.lane
+        guard let line = line(message) else { return false }
         while !closed, !finishing, !scheduler.hasRoom(in: lane) {
             await withCheckedContinuation { waiting[lane.rawValue].append($0) }
         }
-        return enqueue(line, in: lane)
+        return enqueue(line, of: message, in: lane)
     }
 
     /// `send` without waiting: false also when the lane is full.
@@ -85,7 +98,7 @@ actor ClientWriter {
     func offer(_ message: ServerMessage, lane: OutboundScheduler.Lane? = nil) -> Bool {
         let lane = lane ?? message.lane
         guard let line = line(message), scheduler.hasRoom(in: lane) else { return false }
-        return enqueue(line, in: lane)
+        return enqueue(line, of: message, in: lane)
     }
 
     /// Queues `message` without waiting, or cuts the client off: a message that does not
@@ -98,9 +111,15 @@ actor ClientWriter {
         return false
     }
 
-    private func enqueue(_ line: Data, in lane: OutboundScheduler.Lane) -> Bool {
+    /// Queues the line of `message`. In the push lane it is squashed into what waits there
+    /// (`OutboxSquash`). A long line takes one place in its lane, also once it is cut.
+    private func enqueue(_ line: Data, of message: ServerMessage, in lane: OutboundScheduler.Lane) -> Bool {
         guard !closed, !finishing else { return false }
-        scheduler.enqueue(line, in: lane)
+        if lane == .push {
+            scheduler.enqueue(squashing: message, line: line, in: lane, encode: self.line)
+        } else {
+            scheduler.enqueue(line, in: lane)
+        }
         pushBacklog(scheduler.count(in: .push))
         wake()
         return true
@@ -110,10 +129,13 @@ actor ClientWriter {
     /// may carry (`LinkAck`).
     func answerPing(_ nonce: Int64) {
         guard !closed, !finishing, let line = ControlServer.encode(.pong(nonce: nonce)) else { return }
-        if let received = LinkAck.received(in: nonce) {
+        let received = LinkAck.received(in: nonce)
+        if let received {
             acknowledge(received)
         }
-        scheduler.enqueuePong(line)
+        if scheduler.answersPing(acknowledging: received != nil, at: now()) {
+            scheduler.enqueuePong(line)
+        }
         wake()
     }
 

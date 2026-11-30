@@ -111,6 +111,50 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
         }
     }
 
+    /// N2: a client that announced `lineParts` gets a long line in pieces of at most 32 KiB,
+    /// and a client that reads appends is paced and sent appends (`timelineClient`).
+    @Test(.timeLimit(.minutes(1))) func aClientThatJoinsPiecesGetsALongAnswerInPieces() async throws {
+        try await withTimelineEngine(servers: true) { h, dir, _ in
+            try h.addSession()
+            let long = String(repeating: "word ", count: 20_000)
+            try dir.append("a \(long)\n")
+            let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            try await send(ClientMessage.hello(cursor: nil, features: ClientFeature.announced), on: connection)
+            try await send(ClientMessage.watchTimeline(sessionId: "s-1", after: nil), on: connection)
+            var assembler = LineAssembler()
+            var pieces = 0
+            var answer: ServerMessage?
+            while answer == nil {
+                let message = try await readMessage(ServerMessage.self, from: connection)
+                guard case .linePart(let id, let index, let last, let text) = message else { continue }
+                pieces += 1
+                if let line = try assembler.take(id: id, index: index, last: last, text: text) {
+                    answer = try LineCodec.decode(ServerMessage.self, from: line)
+                }
+            }
+            #expect(pieces > 3)
+            guard case .timeline("s-1", let items, true)? = answer else {
+                Issue.record("unexpected \(String(describing: answer))")
+                return
+            }
+            #expect(items.map(\.id) == ["a"])
+            await connection.close()
+        }
+    }
+
+    @Test func theClientsFeaturesDecideAppendsAndPacing() {
+        let outbox = ClientOutbox()
+        #expect(outbox.timelineClient.appends == false)
+        #expect(outbox.timelineClient.pacing == .slow)
+        outbox.setFeatures([.timelineAppend])
+        outbox.notePushBacklog(5)
+        let client = outbox.timelineClient
+        #expect(client.appends)
+        #expect(client.pacing == .adaptive)
+        #expect(client.backlog() == 5)
+        #expect(outbox.backlog == 5)
+    }
+
     @Test func pushesReachOnlyTheWatchingConnection() async throws {
         try await withTimelineEngine(servers: true) { h, dir, service in
             try h.addSession()

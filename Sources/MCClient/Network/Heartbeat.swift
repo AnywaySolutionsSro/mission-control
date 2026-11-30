@@ -52,6 +52,7 @@ extension HostConnection {
     func startHeartbeat(features: Set<HostFeature>?, on channel: any ByteChannel) {
         pinger.isEnabled = features?.contains(.ping) == true
         pinger.acknowledges = pinger.isEnabled && features?.contains(.linkAck) == true
+        pinger.adapts = pinger.acknowledges && features?.contains(.adaptiveAck) == true
         timing = pinger.acknowledges ? heartbeat : legacyHeartbeat
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -64,6 +65,8 @@ extension HostConnection {
     func stopHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        ackPollTask?.cancel()
+        ackPollTask = nil
         probeTask?.cancel()
         probeTask = nil
         helloTask?.cancel()
@@ -132,6 +135,30 @@ extension HostConnection {
         // `lastHeard` is set whenever anything was heard; here a line was heard before.
         guard pinger.lastHeard.map({ $0 <= started }) != false else { return }
         await closeDeadChannel()
+    }
+
+    /// While bytes are owed (`Pinger.owesAck`, counting a line still arriving), acknowledges
+    /// them every `Pinger.ackPoll`. One poll at a time; it ends at the first look that finds
+    /// less than `LinkAck.minimumAckBytes` owed, so an idle link has none, and a pong (less
+    /// than that) never starts one. At most one ping per `ackPoll`.
+    func scheduleAckPoll(on channel: any ByteChannel) {
+        guard pinger.owesAck(channelBytes: channel.bytesReceived), ackPollTask == nil else { return }
+        let current = generation
+        ackPollTask = Task {
+            while (try? await self.tick(Pinger.ackPoll)) != nil {
+                guard self.ackPollStep(on: channel, generation: current) else { return }
+            }
+        }
+    }
+
+    /// True while the poll goes on.
+    private func ackPollStep(on channel: any ByteChannel, generation current: Int) -> Bool {
+        guard generation == current, pinger.owesAck(channelBytes: channel.bytesReceived) else {
+            ackPollTask = nil
+            return false
+        }
+        sendPing(on: channel)
+        return true
     }
 
     /// Queues a ping ahead of everything else. It acknowledges what `channel` has read,

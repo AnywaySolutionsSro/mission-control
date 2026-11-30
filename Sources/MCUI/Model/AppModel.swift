@@ -487,6 +487,8 @@ public final class AppModel {
             applyHostError(error)
         case .timeline(let sessionId, let items, let reset):
             applyTimeline(sessionId: sessionId, items: items, reset: reset)
+        case .timelineAppend(let sessionId, let itemId, let offset, let text):
+            applyTimelineAppend(sessionId: sessionId, itemId: itemId, offset: offset, text: text)
         case .projectState(let state):
             projectPage?.apply(state)
             applyProjectSuggestions(state)
@@ -516,7 +518,7 @@ public final class AppModel {
             suggestions.apply(items: items, more: more, mutes: mutes)
         case .updateProgress(let id, let state, let logTail):
             applySuggestionProgress(id: id, state: state, logTail: logTail)
-        case .pong, .ports, .forwardAuthorized, .signInLinks:
+        case .pong, .ports, .forwardAuthorized, .signInLinks, .linePart:
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return
