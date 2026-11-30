@@ -30,7 +30,7 @@ struct PanelSnapshotTests {
             failure: failure)
         return SessionPanelSheet(
             panel: panel, state: state, agent: agent, signIn: signIn, signInTitle: agent == .claude ? "Sign in in terminal" : "Sign in",
-            isOffline: offline, now: Self.now, onSignIn: { _ in }, onClose: {})
+            isOffline: offline, now: Self.now, onSignIn: { _ in }, onClose: {}, onOpenMcp: {})
     }
 
     @Test func mcpServersForCodexWithASignInPage() {
