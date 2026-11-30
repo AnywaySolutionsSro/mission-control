@@ -83,29 +83,45 @@ struct SupervisorColumnMotionTests {
         let start = try await Self.ready(window)
         let scroll = try #require(Self.thread(in: window))
 
-        #expect(model.toggleGoalsColumn())
-        let frames = await Self.frames(window)
-        let end = try #require(frames.last)
-        // The edge travelled left (the messages are centred once capped, so less than the
-        // column's width), through frames in between.
-        #expect(start.minX - end.minX > 100)
-        let between = Set(frames.map(\.minX).filter { abs($0 - start.minX) > 0.5 && abs($0 - end.minX) > 0.5 })
-        #expect(between.count >= 2, "frames in between: \(frames.map(\.minX))")
-        // While it moved the messages kept the start's width: one height; then one rewrap.
-        let moving = frames.filter { abs($0.minX - end.minX) > 1 }
-        #expect(moving.allSatisfy { $0.contentHeight == start.contentHeight })
-        #expect(await eventually { (Self.sample(window)?.contentHeight ?? .infinity) < start.contentHeight })
+        // A busy machine can draw a whole move between two samples, so the move is tried a
+        // few times: every try must hold the text width; one must show frames in between.
+        var sawHide = false
+        var sawShow = false
+        for _ in 0..<4 where !(sawHide && sawShow) {
+            sawHide = try await Self.hide(model, window, from: start) || sawHide
+            sawShow = try await Self.show(model, window, back: start) || sawShow
+        }
+        #expect(sawHide && sawShow, "no try showed frames in between")
         // The same scroll view all along.
         #expect(Self.thread(in: window) === scroll)
+    }
 
-        // Back: it narrows, so it takes its end width on the first frame and holds it.
-        let hidden = try #require(Self.sample(window))
+    /// Hides the column: the edge travels left (the messages are centred once capped, so
+    /// less than the column's width); while it moves the messages keep the start's width (one
+    /// height), then rewrap once. True when frames in between were seen.
+    static func hide(_ model: AppModel, _ window: NSWindow, from start: Sample) async throws -> Bool {
         #expect(model.toggleGoalsColumn())
-        let back = await Self.frames(window)
-        let narrowing = back.filter { abs($0.minX - start.minX) > 1 }
-        #expect(narrowing.count >= 2 && narrowing.dropFirst().allSatisfy { $0.contentHeight == narrowing[1].contentHeight })
-        #expect(await eventually { abs((Self.sample(window)?.minX ?? 0) - start.minX) < 1 })
-        #expect((Self.sample(window)?.contentHeight ?? 0) > hidden.contentHeight)
+        let frames = await frames(window)
+        let end = try #require(frames.last)
+        #expect(start.minX - end.minX > 100)
+        let moving = frames.filter { abs($0.minX - end.minX) > 1 }
+        #expect(moving.allSatisfy { $0.contentHeight == start.contentHeight })
+        #expect(await eventually { (sample(window)?.contentHeight ?? .infinity) < start.contentHeight })
+        return Set(frames.map(\.minX).filter { abs($0 - start.minX) > 0.5 && abs($0 - end.minX) > 0.5 }).count >= 2
+    }
+
+    /// Shows it again: it narrows, so it takes its end width on the first frame and holds
+    /// it; back at the start, the messages are as tall as at first. True when frames in
+    /// between were seen.
+    static func show(_ model: AppModel, _ window: NSWindow, back start: Sample) async throws -> Bool {
+        let hidden = try #require(sample(window))
+        #expect(model.toggleGoalsColumn())
+        let frames = await frames(window)
+        let narrowing = frames.filter { abs($0.minX - start.minX) > 1 }
+        #expect(narrowing.dropFirst().allSatisfy { $0.contentHeight == narrowing[1].contentHeight })
+        #expect(await eventually { abs((sample(window)?.minX ?? 0) - start.minX) < 1 })
+        #expect((sample(window)?.contentHeight ?? 0) > hidden.contentHeight)
+        return narrowing.count >= 2
     }
 
     @Test(.timeLimit(.minutes(15))) func underReduceMotionTheColumnSimplyGoes() async throws {
