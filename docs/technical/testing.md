@@ -7,12 +7,12 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 `scripts/check.sh` runs five steps and stops at the first failure.
 
 1. `swift build`.
-2. `scripts/coverage.sh`: the whole test suite with coverage.
+2. `scripts/coverage.sh`: the whole test suite with coverage. When the only failures are snapshot mismatches, it runs those tests once more, alone (see [Snapshot drift under load](#snapshot-drift-under-load)).
 3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays every `.agentscript` fixture against itself, plus each way a process ends.
 4. `scripts/terminal-parity-selftest.sh`: `terminal-parity.sh`'s exit status on a failed and a clean run, with a stand-in app that exits at once, so no host, broker or agent starts. It needs `tmux`, `jq`, `python3`, `git`, `uuidgen` and `openssl` (`ph_require`).
 5. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
-It prints `check: OK` at the end.
+It also runs `python3 -I scripts/snapshot-drift.py --self-test`. Before `check: OK` at the end, it repeats each drift warning from step 2.
 
 The tests never outlive the check. `swift test` runs each test target in a `swiftpm-testing-helper` process. A test that never ends keeps its helper alive: a `.timeLimit` only cancels the test, and a test that ignores cancellation runs on, so the run never finishes. A run stopped from outside (`timeout`, Ctrl-C) used to leave its helpers behind too, with their test windows. So `scripts/check.sh`:
 
@@ -233,6 +233,31 @@ Test rigs hold themselves weakly in the closures they hand to the app (`[weak se
 - Suites are marked `@Suite(.snapshots(record: .missing))`. A missing reference is recorded. An existing one is compared.
 - Some suites are `.serialized`.
 - A failed comparison writes the actual image to `$SNAPSHOT_ARTIFACTS`.
+
+### Snapshot drift under load
+
+Observed, not explained: in a whole-target run on a loaded machine, SwiftUI now and then lays out a plain `TextField` at the line height of another font in the same view. The field's text then sits 1 or 2 pixels higher or lower than in the reference.
+
+- **Seen.** A 13 pt field (16 high) was laid out 15 or 13 high. A mono 11.5 pt field (13 high) was laid out 16 high.
+- **Probes (FLK22, not kept).** They dumped the view tree and logged every AppKit sizing call:
+  - only that field and its container differ;
+  - `intrinsicContentSize`, `fittingSize` and the cell's `cellSize(forBounds:)` all return the right height in the bad render;
+  - the same view built again in a new hosting controller is right.
+- **Rate.** About one whole `MCUITests` run in three fails this way with three runs side by side and eight busy loops. A run alone passes. Every failed image since FLK21 was this shift and nothing else: the ntfy Server field, "Other…", "~/c", "Add a note…", the reply field, the sessions search field.
+- **Ruled out:**
+  - it is not cured by invalidating the field's size, resizing the hosting view, keeping every font or every rendered view alive, or `--no-parallel`;
+  - it is not reproduced by 1 500 renders in isolation, a display scale of 1, 2 or 3, focused fields, or Core Text on eight background threads.
+- **A related crash.** `NSAttributedString.size()` on background threads, while the main thread lays out text fields, crashes the process in Core Text. The text stack shares state across threads.
+
+So the gate checks such a failure again. `scripts/coverage.sh`:
+
+1. Keeps the test log in `.build/coverage/tests.log`.
+2. Classifies the log with `scripts/snapshot-drift.py`. Every recorded issue must be a "does not match reference" snapshot issue, every test run must have reported its end, and no test process may have crashed. Anything else fails the gate as before.
+3. Runs the failed snapshot tests once more, by name (`--filter`), in a fresh `swift test` with `--no-parallel` and no other test. The reference images and the tolerance are the same in both runs.
+4. Fails the gate if any of them does not match there either: a real visual change fails both runs.
+5. Otherwise warns, for each one, `snapshot <test> drifted under load, matched in a fresh process`, and writes the names to `.build/snapshot-drift.txt`. `scripts/check.sh` repeats the warnings before `check: OK`.
+
+Coverage comes from the whole run. The second run's profile does not replace it.
 
 Text and blur rasterise differently between macOS releases and between machines. So references are compared only on the macOS version they were recorded on (`SnapshotPolicy`).
 

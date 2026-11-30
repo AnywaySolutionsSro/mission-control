@@ -70,6 +70,8 @@ fi
 
 # The fake agent replays the .agentscript fixtures as an executable; it must agree with them.
 python3 -I scripts/fake-agent.py --self-test
+# The reader of the test log that tells snapshot drift from a real failure.
+python3 -I scripts/snapshot-drift.py --self-test
 
 # terminal-parity.sh's exit status, which callers read: a stand-in app that exits at once, so
 # no host, broker or agent starts (needs tmux, jq, python3, git, uuidgen and openssl).
@@ -85,6 +87,13 @@ if [[ $status -eq 0 ]]; then
 elif [[ $status -ne 1 ]]; then
     echo "check: FAILED, grep exited with $status" >&2
     exit 1
+fi
+
+# Snapshots that drifted under load and matched when run alone (scripts/coverage.sh).
+if [[ -s .build/snapshot-drift.txt ]]; then
+    while read -r name; do
+        echo "check: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
+    done < .build/snapshot-drift.txt
 fi
 
 echo "check: OK"
