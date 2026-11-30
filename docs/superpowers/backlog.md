@@ -65,3 +65,12 @@ Added 2026-11-30. Reported by the owner; not fixed yet.
   - **Not relied on:** Claude Code's `mcp_reconnect` request reconnects a server in a running session, but whether it can load a server added after the session started is unknown. The repo has no evidence and agents may not run the real `claude`. If a live check shows it works, the button can use it and skip the restart; otherwise the restart alone fixes it.
   - **Tests:** a server added while a session runs; the row's text and button; restart then sign-in on a fake agent; refused while busy, with an approval open, or without presence.
 - **Related:** a server that refuses Claude Code's `localhost` sign-in callback (such as the production admin, which allows it only in `local` and `testing`) fails after the browser step. The sheet could say so when the sign-in ends in an error, and point to the claude.ai connector.
+
+## Test gate: tests that fail only under heavy load
+
+Added 2026-11-30, from FLK23 (`.superpowers/sdd/2026-11-29-structured-sessions/task-FLK23-report.md`). Not scheduled.
+
+- **1-minute time limits under coverage load.** All tests start at once and wait for a thread, so under heavy load almost none ends in the first ~50 s. `TmuxControllerTests.theDefaultWaitIsARealOneThatACancelEnds` hit its limit 5 times in 60 loaded runs, and `LoginDriveTests.aCodexSignInStartingIsReplacedQuietly` once.
+  - Option: cap parallel tests (`--experimental-maximum-parallelization-width`) so a test's clock starts when it really runs. The gate gets slower.
+- **Other load-sensitive tests:** the housekeeping, leftover and Supervisor git suites, the `< 4 s` wall-clock check in `DurabilityEngineTests`, and `CheckProcessRunnerTests.aCheckIgnoringTermIsKilledAfterTheGrace`, whose 1 s timeout fires before `sh` writes its pid file. Each should wait on a condition, not the clock.
+- **The host test helper hang** seen once (FLK22) is still unexplained; the gate now names a stalled test (`scripts/open-tests.py`). Fix it when the next stall names its test.
