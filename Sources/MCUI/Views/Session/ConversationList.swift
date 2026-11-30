@@ -9,9 +9,10 @@ import SwiftUI
 /// - Rows keep their ids, and each row view is compared before it is drawn again
 ///   (`TimelineRowView.==`), so an update draws the one row it changed.
 /// - No row reads its own geometry.
-/// - While the user reads history, nothing anchors the list to its bottom: SwiftUI keeps
-///   the row the scroll position names (the list's `ScrollPosition`, by row id) where it
-///   is, as rows below grow and rows above are added (`sizeChangeAnchor`).
+/// - While the user reads history, the list's `ScrollPosition` names a row (SwiftUI records
+///   the user's scroll by row id), and SwiftUI keeps that row where it is as rows below
+///   grow and rows above are added. The position holds the row, not `sizeChangeAnchor`;
+///   the list never scrolls itself while not following.
 struct ConversationList: View {
     /// The reading column fills the window (the user wants the room a wide window gives);
     /// only the session view's side margins hold it in.
@@ -104,7 +105,8 @@ struct ConversationList: View {
     }
 
     /// Where the list holds on when its content changes size: the bottom while following,
-    /// nothing otherwise, so a reading user's line never moves as a row below grows.
+    /// nothing otherwise. A reading user's row is held by the row-named `ScrollPosition`,
+    /// which wins over this anchor.
     static func sizeChangeAnchor(isFollowing: Bool) -> UnitPoint? {
         isFollowing ? .bottom : nil
     }

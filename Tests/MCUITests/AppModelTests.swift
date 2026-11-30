@@ -599,9 +599,7 @@ struct AppModelTests {
     @Test func clockTicksUntilCancelled() async {
         let model = AppModel(now: .distantPast)
         let task = Task { await model.runClock(interval: .milliseconds(1)) }
-        while model.now == .distantPast {
-            await Task.yield()
-        }
+        _ = await eventually { model.now != .distantPast }
         task.cancel()
         await task.value
         #expect(model.now > .distantPast)

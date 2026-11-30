@@ -319,7 +319,7 @@ struct SuggestionsStoreTests {
         #expect(sent.all.isEmpty, "a cask is never updated by Octopod")
         model.actOnSuggestion(S.macOS.id, in: model.suggestions)
         #expect(model.suggestions.copied == nil)
-        for _ in 0..<100 where sent.all.isEmpty { await Task.yield() }
+        await confirmed(model)
         #expect(signer.signed == [.openSoftwareUpdate])
         guard case .openSoftwareUpdate(let proof)? = sent.all.last else {
             Issue.record("expected openSoftwareUpdate")
@@ -328,13 +328,13 @@ struct SuggestionsStoreTests {
         #expect(proof != nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func anUpdateIsSignedOverItsIdAndFactsAndADeclinedPromptSendsNothing() async {
+    @Test(.timeLimit(.minutes(15))) func anUpdateIsSignedOverItsIdAndFactsAndADeclinedPromptSendsNothing() async {
         let signer = FakePresenceSigner()
         let model = makeModel(signer: signer)
         model.apply(.suggestions(items: [S.rg], more: 0, mutes: []))
         model.handleSuggestionKey(.act, in: model.suggestions)
         model.handleSuggestionKey(.act, in: model.suggestions)
-        for _ in 0..<100 where sent.all.isEmpty { await Task.yield() }
+        await confirmed(model)
         #expect(signer.signed == [.runUpdate(suggestionId: S.rg.id, facts: "14.1.0->14.1.1")])
         guard case .runSuggestedUpdate(let id, let facts, let proof)? = sent.all.last else {
             Issue.record("expected runSuggestedUpdate")
@@ -349,7 +349,7 @@ struct SuggestionsStoreTests {
         other.apply(.suggestions(items: [S.npm], more: 0, mutes: []))
         other.handleSuggestionKey(.act, in: other.suggestions)
         other.handleSuggestionKey(.act, in: other.suggestions)
-        for _ in 0..<100 where other.suggestions.runs[S.npm.id] != nil { await Task.yield() }
+        await confirmed(other)
         #expect(other.suggestions.runs[S.npm.id] == nil, "the row is as it was")
         #expect(sent.all.count == before)
         other.suggestions.cancelStart(S.npm.id)

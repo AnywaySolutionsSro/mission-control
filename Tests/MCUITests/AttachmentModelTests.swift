@@ -79,16 +79,6 @@ final class AttachmentBench {
     }
 }
 
-/// Polls on the main actor for up to about 60 s (a loaded machine is slow).
-@MainActor
-func until(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<6_000 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
-}
-
 @MainActor
 struct AttachmentIntakeTests {
     @Test func filesAreCopiedWithThumbnailsOrRefusedWithAReason() throws {

@@ -82,6 +82,12 @@ func eventually(_ condition: () -> Bool) async -> Bool {
     return condition()
 }
 
+/// `eventually` under the name the presence, lock and attachment suites use.
+@MainActor
+func until(_ condition: () -> Bool) async -> Bool {
+    await eventually(condition)
+}
+
 @MainActor
 @Suite(.serialized)
 struct AppCoordinatorTests {
@@ -125,8 +131,11 @@ struct AppCoordinatorTests {
                 return true
             }
         }
-        #expect(await eventually { written().count == 6 })
-        #expect(written().dropFirst() == [
+        #expect(await eventually { written().count == 7 })
+        // The host announces grants: they are opened once on the link (`syncGrantsSubscription`),
+        // whenever its features arrive among the rest.
+        #expect(written().filter { $0 == .openGrants }.count == 1)
+        #expect(written().dropFirst().filter { $0 != .openGrants } == [
             .listAgents,
             .listProjects,
             .listProjectSources,

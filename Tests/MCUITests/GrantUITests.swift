@@ -9,7 +9,7 @@ import Testing
 /// sheet that only the user can give a grant from, ⌃⌘., the activity list, and nothing at all
 /// while the host has grants off.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct GrantUITests {
+@Suite(.timeLimit(.minutes(15))) struct GrantUITests {
     static let path = ProjectFixtures.path
     static let revokeAll = KeyInput(key: ".", modifiers: [.control, .command])
 

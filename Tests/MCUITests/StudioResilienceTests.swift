@@ -206,7 +206,7 @@ final class ReadinessRunner: ProcessRunning, Sendable {
             runtime: HostRuntime.fake(paths: rig.root.paths, helpers: nil, runner: runner, loginPath: nil, powerAssertions: NoPowerAssertions()),
             agent: nil, executable: nil, loginItem: nil, loginService: nil)
         let first = Task { await model.checkReadiness() }
-        while !model.isChecking { await Task.yield() }
+        try #require(await eventually { model.isChecking })
         await model.checkReadiness()
         #expect(model.readiness == nil)
         runner.release()

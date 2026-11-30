@@ -43,6 +43,47 @@ final class FakePresenceSigner: PresenceSigning {
     }
 }
 
+/// Awaits `model.confirmationsSettled()` with a bound of its own: a fake prompt that never
+/// answers fails the test here, with a message, instead of hanging until the time limit.
+/// Bounded by `confirmationPolls` polls of `MainActorWait.pause`, at least 30 s on an idle
+/// machine; a busy one stretches every poll, as `eventually`'s do.
+@MainActor
+func confirmed(_ model: AppModel, polls: Int = confirmationPolls, sourceLocation: SourceLocation = #_sourceLocation) async {
+    final class Done { var value = false }
+    let done = Done()
+    let waiter = Task { @MainActor in
+        await model.confirmationsSettled()
+        done.value = true
+    }
+    for _ in 0..<polls where !done.value {
+        try? await Task.sleep(for: MainActorWait.pause)
+    }
+    if !done.value {
+        waiter.cancel()
+        Issue.record("a confirmation never ended: a prompt that is never answered?", sourceLocation: sourceLocation)
+    }
+}
+
+/// The polls `confirmed` waits at most.
+let confirmationPolls = 3_000
+
+/// A signer whose prompt waits until the test answers it.
+final class HeldSigner: PresenceSigning {
+    var hasKey: Bool { true }
+    private var waiting: [CheckedContinuation<PresenceProof?, Never>] = []
+    var prompts: Int { waiting.count }
+
+    func sign(_ statement: PresenceStatement, reason: String) async -> PresenceProof? {
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /// Answers every prompt with a proof.
+    func release() {
+        waiting.forEach { $0.resume(returning: PresenceProof(signedAt: Date(timeIntervalSince1970: 1_800_000_000), signature: Data([1]))) }
+        waiting = []
+    }
+}
+
 /// W4-SEC2 on the laptop: sensitive requests are signed with the approval key (one Touch ID
 /// prompt, from the Enclave) and carry the proof; a declined prompt sends nothing.
 @MainActor
@@ -69,6 +110,50 @@ struct PresenceClientTests {
 
     private var proofs: [PresenceProof?] {
         sent.all.compactMap { if case .decide(_, .allow, _, let proof, _, _, _) = $0 { proof } else { nil } }
+    }
+
+    /// A test waits for the model's own confirmations, never for a time or a count of turns:
+    /// one resume, however busy the main actor is (`docs/technical/testing.md`).
+    @Test func confirmationsSettledWaitsForEveryPromptAndWhatItStarts() async throws {
+        let signer = FakePresenceSigner()
+        let dangerous = record(ruleReason: "git push")
+        let model = model([dangerous], signer: signer)
+        await confirmed(model)
+        model.decide(id: dangerous.id, verdict: .allow)
+        model.sendProven(.returnFromTerminal(sessionId: "s-1"), reason: AppModel.returnFromTerminalReason) { proof in
+            // A confirmation that starts another: the wait covers that one too.
+            model.sendProven(.openInTerminal(sessionId: "s-2", interrupt: false), reason: AppModel.openInTerminalReason) {
+                .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0)
+            }
+            return .returnFromTerminal(sessionId: "s-1", proof: proof)
+        }
+        #expect(sent.all.isEmpty && !model.confirmations.isEmpty)
+        await confirmed(model)
+        #expect(model.confirmations.isEmpty)
+        #expect(proofs.count == 1)
+        #expect(sent.all.contains { if case .returnFromTerminal("s-1", .some) = $0 { true } else { false } })
+        #expect(sent.all.contains { if case .openInTerminal("s-2", false, .some) = $0 { true } else { false } })
+        // Declined: the refusal is shown by the time the wait returns.
+        signer.declines = true
+        model.sendProven(.returnFromTerminal(sessionId: "s-3"), reason: AppModel.returnFromTerminalReason) { .returnFromTerminal(sessionId: "s-3", proof: $0) }
+        await confirmed(model)
+        #expect(model.toast?.message == AppModel.presenceRefusedMessage)
+    }
+
+    /// A prompt that is never answered fails the wait with a message, within its bound.
+    @Test func aPromptThatIsNeverAnsweredFailsTheWait() async {
+        let signer = HeldSigner()
+        let model = model(signer: nil)
+        model.presenceSigner = signer
+        model.sendProven(.returnFromTerminal(sessionId: "s-1"), reason: AppModel.returnFromTerminalReason) { .returnFromTerminal(sessionId: "s-1", proof: $0) }
+        #expect(await eventually { signer.prompts == 1 })
+        await withKnownIssue {
+            await confirmed(model, polls: 3)
+        }
+        #expect(sent.all.isEmpty)
+        signer.release()
+        await confirmed(model)
+        #expect(sent.all.count == 1)
     }
 
     @Test func aDangerousApprovalIsSignedAndCarriesTheProof() async throws {

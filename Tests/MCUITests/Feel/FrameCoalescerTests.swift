@@ -306,11 +306,7 @@ struct TimelineFlowTests {
         send(model, [F.assistant("m-last", 0, "two")])
         send(model, [F.assistant("m-last", 0, "three")])
         #expect(model.timeline(for: L.sessionId).version == version)
-        var turns = 0
-        while model.timelineFlow.isScheduled, turns < 600 {
-            try? await Task.sleep(for: .milliseconds(10))
-            turns += 1
-        }
+        #expect(await eventually { !model.timelineFlow.isScheduled })
         #expect(L.text(of: "m-last", in: model) == "three")
         #expect(model.timeline(for: L.sessionId).version == version + 1)
         var ran = false

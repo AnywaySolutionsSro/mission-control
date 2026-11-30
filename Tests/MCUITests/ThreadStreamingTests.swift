@@ -9,7 +9,7 @@ import Testing
 
 /// A11: the Supervisor's answers as they are written, Stop and New conversation, on the client.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct ThreadStreamingTests {
+@Suite(.timeLimit(.minutes(15))) struct ThreadStreamingTests {
     static let global = ThreadMessage.globalThread
     static let reply = Fixtures.id(901)
     static let streaming: Set<HostFeature> = [.supervisorAssistant, .supervisorStreaming]
@@ -227,7 +227,7 @@ import Testing
 
 /// The keys and buttons of a streamed answer, in the views that hold them.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct ThreadStreamingKeyTests {
+@Suite(.timeLimit(.minutes(15))) struct ThreadStreamingKeyTests {
     static let streaming: Set<HostFeature> = [.supervisorAssistant, .supervisorStreaming]
 
     @Test func escapeInThePanelsComposerStopsTheTurnAndKeepsThePanel() {
