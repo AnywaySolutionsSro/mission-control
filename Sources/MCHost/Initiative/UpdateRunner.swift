@@ -51,7 +51,8 @@ struct UpdateRunner: Sendable {
     var prepareFolder: @Sendable () throws -> Void = {}
     /// The live log goes out at most this often (`LiveLog`).
     var logInterval: Duration = .milliseconds(250)
-    /// Shared by every copy: one update at a time.
+    /// Shared by every copy: one update at a time. Never replace it; `var` only so the
+    /// initializer is counted by coverage.
     var gate = UpdateGate()
 
     /// The update runner of the app's checks: the same folder, environment and process groups

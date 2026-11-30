@@ -5,7 +5,7 @@ import Testing
 
 /// What the Supervisor's tools do at their edges: inputs that are absent or of the wrong
 /// kind, a name two projects share, a goal of no project, and v1's `propose_session`.
-@Suite struct SupervisorToolEdgeTests {
+@Suite(.timeLimit(.minutes(1))) struct SupervisorToolEdgeTests {
     static let at = Date(timeIntervalSince1970: 1_800_000_000)
 
     // MARK: Delegation
