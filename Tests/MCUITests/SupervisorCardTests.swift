@@ -343,7 +343,7 @@ struct SupervisorCardSnapshotTests {
         let plan = A.message(33, .savePlan(PlanDraft(goalId: nil, goalTitle: title, projectPath: A.path, steps: steps, baseRevision: nil)))
         let brief = A.message(34, .startBrief(A.brief(String(long.prefix(BoardLimits.briefTitleBytes)))))
         let view = cards([plan, brief]) { model in model.openPayload(A.record(plan).id) }
-        assertAppearances(of: view, size: CGSize(width: 580, height: 2_600), named: "long-titles-open-plan")
+        assertAppearances(of: view, size: CGSize(width: 580, height: 1_980), named: "long-titles-open-plan")
         let (model, _) = A.page([], board: [GoalWithSteps(goal: A.goal(title), steps: [A.step(1, title: title)])])
         let board = Canvas(alignment: .top) { BoardView(model: model, projectPath: A.path).frame(width: 460) }
         assertAppearances(of: board, size: CGSize(width: 520, height: 160), named: "goals-board-long-titles")

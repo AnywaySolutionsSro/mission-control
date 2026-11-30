@@ -356,7 +356,7 @@ Sent only to a host that announces `HostFeature.supervisorAssistant`; a host wit
 | `setStep(id:status:)` | The user's mark (`ManualStatus`) on a step |
 | `removeGoal(id:)` | Removes a goal and its plan; board clients get `goalRemoved` |
 | `followGoal(id:on:)` | The goal's Follow switch |
-| `orderGoals(ids:)` | The user's order of one project's goals (or of the goals of no project): 1 to 64 ids (`BoardLimits.orderedGoals`), each once, each a goal of that same project. Board clients get `goalsOrdered`. Needs `assistantEdits` |
+| `orderGoals(ids:)` | The user's order of one listed project's open goals (or of the open goals of no project): 1 to 64 ids (`BoardLimits.orderedGoals`), each once, exactly those open goals; closed goals are not ordered. Board clients get `goalsOrdered`. Needs `assistantEdits` |
 | `reviseBrief(proposalId:brief:revised:)` | A brief the user edited on the start sheet. The host checks it (same workflow and step, an effort only with a model, the agent's catalog, a free step, not started, at most 16 revisions) and stores it; the answer is its `newSessionDraft` with `StartOrigin.revision`. Needs `assistantEdits` |
 | `actOnProposal(id:selection:proof:)` | Carries out a proposal record by its id. A plan or a note: nothing on success. A brief or a batch: one `newSessionDraft` per chosen brief. `selection` (positions; nil is every brief) and `proof` (unused so far) default to nil |
 | `dismissProposalRecord(id:)` | Dismisses an open record |

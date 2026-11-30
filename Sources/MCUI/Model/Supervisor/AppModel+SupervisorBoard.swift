@@ -108,10 +108,10 @@ extension AppModel {
     static let goalRemovedMessage = "Goal removed"
     static let goalNotRemovedMessage = "Not connected to the Studio: the goal was not removed."
 
-    /// ⌥↑ / ⌥↓: the goal moves past its neighbour among the shown goals; the whole order of
-    /// the project's goals (dropped ones too) is sent.
+    /// ⌥↑ / ⌥↓: an open goal moves past its open neighbour among the shown goals; the whole
+    /// order of the project's open goals is sent (a closed goal does not move).
     public func moveGoal(_ id: UUID, by step: Int) {
-        let shown = board.shownGoals.map(\.id)
+        let shown = board.shownGoals.filter { GoalBoardStore.isOpen($0.goal) }.map(\.id)
         var ids = board.projectGoalIds
         guard let index = shown.firstIndex(of: id), shown.indices.contains(index + step), ids.count <= BoardLimits.orderedGoals,
               let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: shown[index + step]) else { return }

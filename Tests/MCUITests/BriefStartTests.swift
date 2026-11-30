@@ -144,6 +144,14 @@ struct BriefStartTests {
         _ = model.boardKey(optionUp)
         model.apply(.goalsOrdered([second.id, A.goalId]))
         #expect(model.board.pending.isEmpty && model.board.confirmed.map(\.id) == [second.id, A.goalId])
+        // A closed goal neither moves nor is named in an order.
+        let done = GoalWithSteps(goal: A.goal("Done", id: Fixtures.id(906), status: .done), steps: [])
+        model.apply(.goalUpdated(done))
+        #expect(model.board.projectGoalIds == [second.id, A.goalId])
+        let before = sent.all.count
+        model.moveGoal(done.id, by: -1)
+        #expect(sent.all.count == before)
+        model.apply(.goalRemoved(done.id))
         // ← folds the goal: its steps leave the walk, and a selected step hands over to its goal.
         model.board.select(A.plan.steps[1].id)
         _ = model.boardKey(KeyInput(key: KeyEquivalent.leftArrow.character, modifiers: []))
@@ -257,6 +265,20 @@ struct BriefSheetReviewTests {
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: briefs[0], origin: StartOrigin(proposal: id, brief: 0)))
         while signer.signed.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(signer.signed.last == .startBrief(proposalId: id, brief: 0, content: briefs[0]))
+    }
+
+    @Test func theRecencyOrderTouchesAndEvictsInConstantSteps() {
+        var order = LRUOrder<Int>()
+        #expect(order.removeOldest() == nil)
+        for n in 1...4 { order.touch(n) }
+        order.touch(2)
+        order.remove(3)
+        order.remove(9)
+        #expect(order.count == 3 && order.oldest == 1)
+        #expect(order.removeOldest() == 1 && order.removeOldest() == 4 && order.removeOldest() == 2 && order.count == 0)
+        order.touch(5)
+        order.remove(5)
+        #expect(order.oldest == nil)
     }
 
     @Test func briefModelsAreKeptLeastRecentlyUsedAndGoWithTheirRecord() {

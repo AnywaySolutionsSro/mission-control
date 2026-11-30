@@ -141,9 +141,14 @@ public final class GoalBoardStore {
         }
     }
 
-    /// The ids of every goal of `projectPath`, dropped ones too, in order: what an order names.
+    /// The ids of the open goals of `projectPath`, in order: what an order names (closed goals
+    /// are not ordered).
     var projectGoalIds: [UUID] {
-        goals.filter { $0.goal.projectPath == projectPath }.map(\.id)
+        goals.filter { $0.goal.projectPath == projectPath && Self.isOpen($0.goal) }.map(\.id)
+    }
+
+    static func isOpen(_ goal: Goal) -> Bool {
+        goal.status != .done && goal.status != .dropped
     }
 
     // MARK: Selection

@@ -49,7 +49,7 @@ public final class AssistantCardStore {
     /// Brief card models by message and row: the cleaned prompt is made once per brief.
     @ObservationIgnored private var briefModels: [PayloadKey: BriefCardModel] = [:]
     /// Their keys, least recently used first.
-    @ObservationIgnored private var briefUse: [PayloadKey] = []
+    @ObservationIgnored private var briefUse = LRUOrder<PayloadKey>()
     /// Brief card models kept: every row of every kept record.
     static let maxBriefModels = maxRecords * BoardLimits.batch
 
@@ -57,10 +57,9 @@ public final class AssistantCardStore {
     /// it is of this same brief, else a new one, kept; the least recently used goes first.
     func briefModel(messageId: UUID, row: Int, _ brief: SessionBrief) -> BriefCardModel {
         let key = PayloadKey(id: messageId, row: row)
-        if let index = briefUse.firstIndex(of: key) { briefUse.remove(at: index) }
-        briefUse.append(key)
+        briefUse.touch(key)
         if let known = briefModels[key], known.brief == brief { return known }
-        if briefUse.count > Self.maxBriefModels { briefModels[briefUse.removeFirst()] = nil }
+        if briefUse.count > Self.maxBriefModels, let oldest = briefUse.removeOldest() { briefModels[oldest] = nil }
         let made = BriefCardModel(brief)
         briefModels[key] = made
         return made
@@ -129,8 +128,11 @@ public final class AssistantCardStore {
 
     private func forget(_ id: UUID, message: UUID) {
         opened = opened.filter { $0.id != id }
-        briefUse.removeAll { $0.id == message }
-        briefModels = briefModels.filter { $0.key.id != message }
+        for row in 0..<BoardLimits.batch {
+            let key = PayloadKey(id: message, row: row)
+            briefUse.remove(key)
+            briefModels[key] = nil
+        }
         unticked[id] = nil
         refused(id)
         if focused == id {

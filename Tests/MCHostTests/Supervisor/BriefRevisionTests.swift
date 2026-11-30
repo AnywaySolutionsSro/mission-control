@@ -118,10 +118,21 @@ import Testing
         let store = ProposalStore(store: harness.store)
         _ = try store.settle(id, to: .dismissed, doneBy: nil, at: harness.clock.now)
         #expect(try store.revision(id, brief: 0, 1) == nil)
-        for n in 0..<ProposalStore.maxRevisions {
-            _ = try store.addRevision(UUID(), brief: n % 4, brief("x", step: nil), at: harness.clock.now)
+        // At the overall cap the oldest revisions of other records make room: editing never stops.
+        let oldest = UUID()
+        _ = try store.addRevision(oldest, brief: 0, brief("x", step: nil), at: harness.clock.now)
+        for n in 1..<ProposalStore.maxRevisions {
+            _ = try store.addRevision(UUID(), brief: n % 4, brief("x", step: nil), at: harness.clock.now.addingTimeInterval(Double(n)))
         }
-        #expect(try store.addRevision(UUID(), brief: 0, brief("x", step: nil), at: harness.clock.now) == nil)
+        let latest = UUID()
+        #expect(try store.addRevision(latest, brief: 0, brief("x", step: nil), at: harness.clock.now.addingTimeInterval(2_000)) == 1)
+        #expect(try store.revision(oldest, brief: 0, 1) == nil && store.revision(latest, brief: 0, 1) != nil)
+        let kept = try harness.store.rawDatabase.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.first
+        #expect(kept == ProposalStore.maxRevisions)
+        // A week later the revisions of records left open are pruned by the next edit.
+        let later = harness.clock.now.addingTimeInterval(ProposalStore.maxRevisionAge + 3_000)
+        #expect(try store.addRevision(UUID(), brief: 0, brief("x", step: nil), at: later) == 1)
+        #expect(try store.revision(latest, brief: 0, 1) == nil)
         #expect(SupervisorService.revisionRefusal(of: brief("a", step: step), brief("b", step: step)) == nil)
     }
 
@@ -256,12 +267,27 @@ import Testing
         for bad in [[order[0], order[0]], [order[0], UUID()], [order[0], global.goal.id], []] {
             #expect(await supervisor.handle(.orderGoals(ids: bad), client: nil) == [.error(SupervisorService.message(for: .unknownGoal))])
         }
-        // Every goal of the project, or none is moved.
+        // Every open goal of the project, or none is moved; a closed goal is not ordered.
         #expect(await supervisor.handle(.orderGoals(ids: [order[0], order[1]]), client: nil)
             == [.error(SupervisorService.message(for: .partialOrder))])
+        try board.setGoal(order[2], status: .done, follows: nil)
+        #expect(await supervisor.handle(.orderGoals(ids: [order[1], order[0], order[2]]), client: nil)
+            == [.error(SupervisorService.message(for: .partialOrder))])
+        // Many closed goals do not count against the limit.
+        for n in 0..<(BoardLimits.orderedGoals + 2) {
+            let closed = try board.save(PlanDraft(goalId: nil, goalTitle: "Old \(n)", projectPath: harness.projectPath, steps: [], baseRevision: nil),
+                                        id: UUID(), at: harness.clock.now)
+            try board.setGoal(closed.goal.id, status: .dropped, follows: nil)
+        }
+        #expect(await supervisor.handle(.orderGoals(ids: [order[1], order[0]]), client: nil) == [])
+        #expect(try board.board().prefix(2).map(\.goal.id) == [order[1], order[0]])
         #expect(throws: BoardStore.Failure.unknownGoal) { try board.order(goals: Array(repeating: UUID(), count: BoardLimits.orderedGoals + 1)) }
         try board.remove(goal: order[0])
-        #expect(try board.board().map(\.goal.id).prefix(2) == [order[1], order[2]])
+        #expect(try board.board().first?.goal.id == order[1])
+        // A board that cannot be read refuses the order.
+        try harness.store.rawDatabase.execute("DROP TABLE supervisor_goals")
+        try harness.store.rawDatabase.execute("CREATE VIEW supervisor_goals AS SELECT 1 AS id")
+        #expect(await supervisor.handle(.orderGoals(ids: [order[1]]), client: nil) == [.error(HostErrorText.storeFailure)])
     }
 }
 
