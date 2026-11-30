@@ -1,8 +1,8 @@
 import MCProtocol
 import SwiftUI
 
-/// The right column: the project's notes, its suggestions (only when it has any), the
-/// supervisor's ideas, then the thread, with the
+/// The right column: the project's notes, its suggestions (only when it has any), its goals
+/// board (from a host that serves one), the supervisor's ideas, then the thread, with the
 /// composer below. Until the supervisor is set up it explains where to do that instead. It is never
 /// narrower than `CardTextLayout.minColumnWidth`, the width the cards' text is measured at.
 struct ProjectSupervisorColumn: View {
@@ -23,6 +23,9 @@ struct ProjectSupervisorColumn: View {
                         ProjectNotes(model: model, page: page)
                         if let feed = model.projectFeed {
                             SuggestionsFeed(model: model, store: feed, showsWhenEmpty: false)
+                        }
+                        if model.hostServesAssistant {
+                            BoardView(model: model, projectPath: page.projectPath)
                         }
                         ideasSection
                         ProjectThreadView(model: model, page: page)

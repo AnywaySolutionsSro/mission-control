@@ -175,6 +175,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case setStep(id: UUID, status: ManualStatus)
     case removeGoal(id: UUID)
     case followGoal(id: UUID, on: Bool)
+    /// The user's order of one project's goals (or of the goals of no project): at most
+    /// `BoardLimits.orderedGoals` ids, each a goal of that same project, once.
+    case orderGoals(ids: [UUID])
+    /// A brief the user edited on the start sheet: brief `brief` of proposal record
+    /// `proposalId`, as `revised`. The host checks it as it checks a proposed brief, stores it
+    /// as the brief's next revision and answers with its draft (`StartOrigin.revision`).
+    case reviseBrief(proposalId: UUID, brief: Int, revised: SessionBrief)
     /// Carries out a proposal record (`SupervisorProposal`) by its id: the host looks up what
     /// it proposed and checks it again against the current state first. `selection` names the
     /// rows of a batch to start (nil: all). `proof` is for a proposal that needs presence.
@@ -519,6 +526,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case boardState([GoalWithSteps])
     case goalUpdated(GoalWithSteps)
     case goalRemoved(UUID)
+    /// The order of goals the user set (`orderGoals`), to the board's clients.
+    case goalsOrdered([UUID])
     /// A proposal record, when its message is shown and whenever its state changes.
     case proposalUpdated(SupervisorProposal)
     /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and

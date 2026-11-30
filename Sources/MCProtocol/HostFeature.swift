@@ -38,12 +38,17 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// and step messages), proposal records acted on by id (`actOnProposal`), and note edits
     /// (`editNote`, `confirmNote`). A client sends none of them to a host without it.
     case supervisorAssistant
+    /// Serves the assistant's later requests: the user's order of goals (`orderGoals`), a
+    /// brief the user edited before starting it (`reviseBrief`, `StartOrigin.revision`), and
+    /// one presence proof for the ticked briefs of a batch (`StartOrigin.batch`,
+    /// `PresenceStatement.startBriefs`). A client sends none of them to a host without it.
+    case assistantEdits
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-        .supervisorAssistant,
+        .supervisorAssistant, .assistantEdits,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

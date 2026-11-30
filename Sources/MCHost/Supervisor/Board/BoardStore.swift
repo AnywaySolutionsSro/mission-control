@@ -37,6 +37,8 @@ struct BoardStore: Sendable {
         ) STRICT
         """,
         "CREATE INDEX IF NOT EXISTS supervisor_steps_goal ON supervisor_steps (goal_id, position)",
+        // The user's order of goals (`order(goals:)`); a goal with no row comes after those with one.
+        "CREATE TABLE IF NOT EXISTS supervisor_goal_order (goal_id TEXT PRIMARY KEY NOT NULL, rank INTEGER NOT NULL) STRICT",
     ]
 
     /// Why a change was not made.
@@ -55,6 +57,8 @@ struct BoardStore: Sendable {
         case cycle
         /// A title is empty once cleaned.
         case empty
+        /// An order that leaves out a goal of its project.
+        case partialOrder
     }
 
     /// Goals read back: every open goal (at most `BoardLimits.goals`, unless rows were edited
@@ -150,6 +154,43 @@ struct BoardStore: Sendable {
                 let removed = try db.query("DELETE FROM supervisor_goals WHERE id = ? RETURNING id", [.text(goal.uuidString)]) { _ in () }
                 guard !removed.isEmpty else { throw Failure.unknownGoal }
                 try db.execute("DELETE FROM supervisor_steps WHERE goal_id = ?", [.text(goal.uuidString)])
+                try db.execute("DELETE FROM supervisor_goal_order WHERE goal_id = ?", [.text(goal.uuidString)])
+            }
+        }
+    }
+
+    /// The user's order of goals: `ids` (1 to `BoardLimits.orderedGoals`, each once, every open
+    /// goal of one project, or of no project) take the ranks 0, 1, …, in one transaction. Closed
+    /// goals are not ordered. `.unknownGoal` for an id the board does not hold or a list that
+    /// mixes projects; `.partialOrder` for one that names a closed goal or leaves an open one out.
+    func order(goals ids: [UUID]) throws {
+        guard (1...BoardLimits.orderedGoals).contains(ids.count), Set(ids).count == ids.count else { throw Failure.unknownGoal }
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            try db.transaction {
+                // A goal of no project reads as "", which no project path is.
+                var paths: Set<String> = []
+                for id in ids {
+                    let found = try db.query("SELECT project_path FROM supervisor_goals WHERE id = ?", [.text(id.uuidString)]) {
+                        try $0.optionalText(0) ?? ""
+                    }
+                    guard let path = found.first else { throw Failure.unknownGoal }
+                    paths.insert(path)
+                }
+                guard paths.count == 1, let path = paths.first else { throw Failure.unknownGoal }
+                // The open goals of that project, each named: a closed goal is not ordered.
+                let closed = Self.closedNames
+                let open = try db.query(
+                    """
+                    SELECT id FROM supervisor_goals WHERE coalesce(project_path, '') = ?
+                    AND status NOT IN (\(Self.placeholders(closed.count)))
+                    """, [.text(path)] + closed.map(SQLValue.text)) { try $0.text(0) }
+                guard Set(open) == Set(ids.map(\.uuidString)) else { throw Failure.partialOrder }
+                for (rank, id) in ids.enumerated() {
+                    try db.execute(
+                        "INSERT INTO supervisor_goal_order (goal_id, rank) VALUES (?, ?) ON CONFLICT (goal_id) DO UPDATE SET rank = excluded.rank",
+                        [.text(id.uuidString), .int(Int64(rank))])
+                }
             }
         }
     }
@@ -349,7 +390,8 @@ extension BoardStore {
         try db.query(
             """
             SELECT id, substr(title, 1, ?), substr(project_path, 1, ?), status, follows, created_at, revision
-            FROM supervisor_goals WHERE id IN (\(chosen.sql)) ORDER BY created_at, rowid
+            FROM supervisor_goals LEFT JOIN supervisor_goal_order ON goal_id = id WHERE id IN (\(chosen.sql))
+            ORDER BY rank IS NULL, rank, created_at, supervisor_goals.rowid
             """,
             [.int(Int64(BoardLimits.titleBytes + 1)), .int(Int64(BoardLimits.pathBytes + 1))] + chosen.values
         ) { row -> Goal? in

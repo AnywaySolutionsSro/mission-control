@@ -201,3 +201,18 @@ extension ThreadMessage {
         projectPath == Self.globalThread
     }
 }
+
+extension DecisionRecord {
+    /// The rule reason of a request the rules merely do not cover (`HostEngine.undecidedReason`).
+    public static let undecidedRuleReason = "not covered by rules"
+
+    /// Whether the supervisor may suggest approving this request (spec §8.5): pending, merely
+    /// not covered by the rules (not one they always send to the user, nor one with no reason),
+    /// not touching secrets, its detail shown whole, and a plain tool call (no question, plan
+    /// or form). The host's tool refuses any other "allow"; the client checks again on its own
+    /// record before it shows one.
+    public var mayGetAllowSuggestion: Bool {
+        status == .pending && ruleReason == Self.undecidedRuleReason && !SupervisorContext.isSecretRelated(self) && !detailTruncated
+            && question == nil && plan == nil && form == nil
+    }
+}

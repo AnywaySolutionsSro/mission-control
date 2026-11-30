@@ -11,6 +11,8 @@ extension ClientMessage {
         case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .actOnProposal, .dismissProposalRecord,
              .editNote, .confirmNote:
             .supervisorAssistant
+        case .orderGoals, .reviseBrief:
+            .assistantEdits
         default:
             nil
         }

@@ -49,6 +49,8 @@ extension AppModel {
             // Claimed by another client, or refused: the card follows the host's record again.
             controlClaimFailed(id, CardText.plain(error.message, maxLength: Limits.toast))
         }
+        proposalRefused(subject, message: error.message)
+        boardEditRefused(subject)
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
         }

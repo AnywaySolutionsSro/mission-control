@@ -7,7 +7,9 @@ import Testing
 /// only propose.
 @Suite struct SupervisorToolRegistryTests {
     static let registry = SupervisorTools.registry
-    static let proposing = ["propose_session", "propose_project_logo", "propose_session_reply"]
+    /// v1's proposing tools left in the `proposals` group: its `propose_session` gave way to the
+    /// delegation tool of that name.
+    static let proposing = ["propose_project_logo", "propose_session_reply"]
     static let projectTools = ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
 
     static func session(_ id: String, project: String = "/p/demo", task: String? = "Fix the parser") -> SessionInfo {
@@ -49,8 +51,8 @@ import Testing
         }
         // Exactly the proposing tools are not read-only, and none of them can do anything.
         let mutating = tools.filter { $0["annotations"]?["readOnlyHint"] == .bool(false) }.compactMap { $0["name"]?.stringValue }
-        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change"] + JSONValue.memoryProposals)
-        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change"] + JSONValue.memoryProposals)
+        #expect(mutating == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.delegationTools + JSONValue.memoryProposals)
+        #expect(Self.registry.tools.filter { !$0.isReadOnly }.map(\.name) == Self.proposing + ["propose_cleanup", "propose_git_action", "propose_session_control", "propose_decision_review", "propose_hook_test", "propose_config_change", "propose_plan"] + JSONValue.delegationTools + JSONValue.memoryProposals)
         // Nothing serves the registry to sessions.
         #expect(!SupervisorToolRegistry.isExposedToSessions)
         let read = try #require(Self.registry.tool(named: "read_file"))
@@ -71,13 +73,14 @@ import Testing
             + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
             + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
             + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"]
-            + JSONValue.planTools + JSONValue.memoryProposals + JSONValue.followTools)
+            + JSONValue.planTools + JSONValue.delegationTools + JSONValue.memoryProposals + JSONValue.followTools)
         // The panel with a project attached: reads only.
         #expect(names(ToolContext(kind: .chat, files: files))
             == Self.projectTools + JSONValue.appToolNames + JSONValue.housekeepingReads + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
                 + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfAndSessionReadsWithProject + ["read_board"]
                 + JSONValue.followTools)
-        // The panel may also propose a clean-up, a decision review and a plan, and nothing else.
+        // The panel may also propose a clean-up, a decision review, a plan and a note (or its
+        // retirement), and nothing else.
         #expect(names(ToolContext(kind: .chat, allowsPanelProposals: true)) == JSONValue.panelToolNames)
         // The panel without one: the app, the files of listed projects and the supervisor's own records.
         #expect(names(ToolContext(kind: .chat))
@@ -362,7 +365,8 @@ import Testing
             #expect(request.json["system"]?.stringValue?.contains("propose_project_logo") == true)
             #expect(request.json["system"]?.stringValue?.contains("list_sessions") == true)
 
-            // The panel: the same question, with only the panel's proposals (clean-up, decision review, plan).
+            // The panel: the same question, with only the panel's proposals (clean-up, decision review,
+            // plan, note and its retirement).
             h.http.enqueue(
                 .reply(Responses.message([Self.use("list_decisions", .object([:]))], stop: "tool_use")),
                 .reply(Responses.text("Nothing waits.")))
@@ -375,7 +379,7 @@ import Testing
                     + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
                     + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + JSONValue.liveSessionReads
                     + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools
-                    + JSONValue.followTools)
+                    + JSONValue.memoryProposals + JSONValue.followTools)
             #expect(panel["system"]?.stringValue?.contains("never say something was cleaned") == true)
             #expect(panel["system"]?.stringValue?.contains("list_decisions") == true)
             #expect(try #require(h.http.requests.last).text.contains("(none)"))

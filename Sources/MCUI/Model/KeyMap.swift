@@ -39,6 +39,7 @@ public struct KeyInput: Hashable, Sendable {
     public static let end = KeyInput(key: KeyEquivalent.end.character, modifiers: [])
     public static let pageUp = KeyInput(key: KeyEquivalent.pageUp.character, modifiers: [])
     public static let pageDown = KeyInput(key: KeyEquivalent.pageDown.character, modifiers: [])
+    public static let delete = KeyInput(key: KeyEquivalent.delete.character, modifiers: [])
 
     /// A plain character key.
     public static func character(_ key: Character) -> KeyInput {
@@ -100,9 +101,11 @@ public struct KeyInput: Hashable, Sendable {
         KeyEquivalent.upArrow.character: "↑",
         KeyEquivalent.downArrow.character: "↓",
         KeyEquivalent.rightArrow.character: "→",
+        KeyEquivalent.leftArrow.character: "←",
         KeyEquivalent.end.character: "End",
         KeyEquivalent.pageUp.character: "⇞",
         KeyEquivalent.pageDown.character: "⇟",
+        KeyEquivalent.delete.character: "⌫",
     ]
 
     static func name(of key: Character) -> String {
@@ -167,6 +170,17 @@ public enum KeyIntent: Hashable, Sendable {
     case armStopAll
     /// ⌃K right after ⌃X in the Agents view: asks once, then stops every one.
     case stopAllAgents
+    /// ⌥↑ / ⌥↓ in a Supervisor thread: the keyboard moves to the previous or next proposal card.
+    case previousCard, nextCard
+    /// Return and `x` on the proposal card the keyboard is on: its main action, or dismiss it.
+    case cardPrimary, dismissCard
+    /// The goals board: Return opens the selected step's brief (or asks for one), `n` a new
+    /// goal, `e` edits the goal's title, `x` marks done, `f` follows, ⌫ removes the goal.
+    case boardOpen, newGoal, editGoal, markDone, toggleFollow, removeGoal
+    /// ⌥↑ / ⌥↓ on the board: the selected goal moves up or down; ← / → fold or unfold it.
+    case moveGoalUp, moveGoalDown, collapseGoal, expandGoal
+    /// Return and Escape on the brief's start sheet: start it (revised if edited), or close.
+    case startBrief
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -188,7 +202,8 @@ public enum KeyIntent: Hashable, Sendable {
         .nextSession, .previousSession, .renameSession, .openPalette, .openRewind, .cycleMode,
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
         .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
-        .stopAllAgents,
+        .stopAllAgents, .previousCard, .nextCard, .cardPrimary, .dismissCard, .boardOpen, .newGoal, .editGoal, .markDone,
+        .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

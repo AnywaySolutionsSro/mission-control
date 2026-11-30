@@ -32,6 +32,22 @@ extension SupervisorService {
                 staleOpenPlans(goal: id, revision: nil)
                 return nil
             }
+        case .orderGoals(let ids):
+            // The goals' project must be one the host lists (a goal of no project has none). A
+            // board that cannot be read refuses the order.
+            let path: String?
+            do {
+                path = try boardStore.board().first { $0.id == ids.first }?.goal.projectPath
+            } catch {
+                log("supervisor: cannot read the board to order it: \(error)")
+                return [.error(HostErrorText.storeFailure)]
+            }
+            if let path, await project(path) == nil { return [.error(HostErrorText.unknownProject)] }
+            return await changeBoard { board in
+                try board.order(goals: ids)
+                broadcast(.goalsOrdered(ids), to: Self.boardKey)
+                return nil
+            }
         case .followGoal(let id, let on):
             return await changeBoard { board in
                 try board.setGoal(id, status: nil, follows: on)
@@ -146,6 +162,7 @@ extension SupervisorService {
         case .changed: "the goal changed since you last saw it"
         case .cycle: "a step depends on itself"
         case .empty: "a title is empty"
+        case .partialOrder: "an order names every goal of its project, each once"
         }
     }
 }

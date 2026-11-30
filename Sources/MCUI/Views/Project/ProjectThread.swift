@@ -39,7 +39,10 @@ struct ProjectThreadView: View {
                     ReplyProposalCard(model: model, messageId: message.id, proposal: proposal)
                         .padding(.trailing, Metrics.xxl)
                 }
-                if !ThreadActionCards.kinds(message.actions, surface: .project).isEmpty {
+                if let card = model.assistantCard(messageId: message.id, action: message.action) {
+                    AssistantCard(model: model, messageId: message.id, kind: card, surface: .project)
+                        .padding(.trailing, Metrics.xxl)
+                } else if !ThreadActionCards.kinds(message.actions, surface: .project).isEmpty {
                     ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .project)
                         .padding(.trailing, Metrics.xxl)
                 }
@@ -210,6 +213,10 @@ final class ThreadEditorCoordinator: NSObject, NSTextViewDelegate {
         // Weak: the text view can outlive its coordinator, and report focus as it goes.
         textView.onFocusChange = { [weak self] focused in
             self?.model.setEditing(.threadMessage, focused)
+        }
+        // ⌥↑ / ⌥↓: the keyboard moves to the thread's proposal cards.
+        textView.onOptionArrow = { [weak self] key in
+            self?.model.threadKey(key, on: .project) ?? false
         }
     }
 

@@ -21,7 +21,7 @@ struct SupervisorPanelComposer: View {
                 }
                 ComposerEditor(
                     text: $panel.draft, isFocused: $panel.isFocused, isEnabled: model.connection == .connected,
-                    onSubmit: send, onCommand: command)
+                    onSubmit: send, onCommand: command, onOptionArrow: cardKey)
             }
             HStack {
                 Spacer(minLength: 0)
@@ -56,6 +56,11 @@ struct SupervisorPanelComposer: View {
 
     func send() {
         model.sendSupervisorMessage()
+    }
+
+    /// ⌥↑ / ⌥↓: the keyboard moves to the thread's proposal cards.
+    func cardKey(_ key: KeyInput) -> Bool {
+        model.threadKey(key, on: .panel)
     }
 
     /// Escape closes the panel (docked: leaves it); the editor then hands the keyboard back itself.

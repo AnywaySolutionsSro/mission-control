@@ -23,7 +23,7 @@ The left column holds:
 - **Sessions**: the project's sessions. **Open** watches one live. Each row also has **Review changes (N)**, the artifacts button and the ports chip.
 - **Summary**: the supervisor's summary of the project, with "As of COMMIT · 5m ago". **Refresh** asks for a new one.
 
-The right column holds the project's **Notes**, the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
+The right column holds the project's **Notes**, its **Goals** (see [Goals and plans](#goals-and-plans)), the supervisor's **Ideas** and the **Thread**. While the supervisor works on the project, "Supervisor is working…" shows beside **Ideas**. If its last run failed, "Last run failed:" and the reason show there instead, until the next run starts.
 
 ## What the supervisor is
 
@@ -80,7 +80,29 @@ Notes are short facts about the project that the supervisor should always keep i
 - **Limits.** A project keeps at most 20 notes, of at most 500 bytes each. The list shows how many it has ("3 of 20"). With 20 notes, the field and the cards say "20 notes is the limit": delete one first. A note that is already saved, ignoring case and spacing, can't be saved twice. A note that looks like a password, token or key is refused: "that looks like a secret".
 - **Where they live.** Notes stay on the Studio, in Octopod's own store. The laptop shows the Studio's notes and can add and delete them; nothing is kept on the laptop. Notes are sent to the supervisor's API with each run of the project, so never put a secret in one.
 - A note is one line: line breaks become spaces.
-- A **Proposed note** marked **Global** is meant for every project. This version shows it but can't save it.
+- A **Proposed note** marked **Global** is meant for every project. With a current Studio, **Save note** saves it for every project, with its kind and reason. An older Studio shows it but can't save it.
+- The supervisor may propose to **retire** or **replace** a saved note that is wrong or old: see [Proposal cards](#proposal-cards).
+
+## Goals and plans
+
+A **goal** is one line of what you want done in the project, such as "Ship the login" or "Cut cold start under a second". Its **plan** is a list of steps. The **Goals** board on the project page shows each goal of the project with its steps. It appears only with a Studio that serves it.
+
+![The goals board](../../Tests/MCUITests/__Snapshots__/SupervisorCardTests/theBoardShowsGoalsStepsAndTheNextStep.goals-board-light.png)
+
+- **A goal row** shows its title, **Follow** or **Following**, and how many steps are done ("2 / 5"). A paused goal says **Paused**.
+- **A step row** shows its number, title, workflow (implement, review, research and so on) and status:
+  - **to do**, or **next** for the first step whose steps before it are done;
+  - **brief proposed** while a proposal for it waits in the Thread;
+  - **running**, **needs you** or **failed**, from the session started for it;
+  - **done**, when you marked it or its session finished with nothing left to review;
+  - **skipped**.
+  The supervisor never sets a status: it comes from the step's session, or from you.
+- **You edit directly.** **New goal** adds one: type its title and press Return (Escape cancels). Click a row, then use the keys: `n` new goal, `e` edit the goal's title, `x` done (again: to do), `f` follow, ⌫ remove, ⌥↑/⌥↓ move an open goal up or down (done goals stay where they are), ← / → (or the chevron) fold or unfold its steps, `j`/`k` move, Escape leaves. A folded goal stays folded while the page is open. Moving goals needs a current Studio. See [Keyboard shortcuts](keyboard-shortcuts.md#goals-board).
+- **Edits show at once.** If the Studio refuses one, that edit goes back to what the Studio has, and a message says why. If the connection drops, edits not yet confirmed are dropped and the board shows the Studio's state when it is back.
+- **Removing a goal** (⌫ on a goal's row) hides it with "Goal removed" and **Undo**; it is removed on the Studio when the message goes. ⌫ on a step does nothing.
+- **Return on a step** opens its brief: the keyboard moves to its **Proposed session** card in the Thread, and Escape there brings you back to the board. When there is none, Octopod sends "Write the brief for step N" to the Thread for you, and the supervisor answers with a card. Return on a step that has a session opens that session.
+- **The supervisor writes plans only as proposals.** Ask it for a plan in the Thread; it answers with a **Proposed goal** or **Proposed plan** card. The board changes only when you press **Save plan**.
+- A goal of no project shows nowhere on a project page; its steps are asked about in the supervisor panel.
 
 ## Ideas
 
@@ -127,6 +149,22 @@ The supervisor can't act, but it can propose. A proposal appears in the Thread a
 | **Proposed git action** | **Review and confirm…** opens the Git sheet and shows the exact command. Nothing runs until you press **Run** there. See [A git action](#a-git-action). |
 | **Proposed: interrupt**, **compact**, **change model**, **stop a task**, **resume** | One button that does that to the session, once. See [Interrupt, compact, model, stop a task, resume](#interrupt-compact-model-stop-a-task-resume). |
 | **Review request** | The approval card from the Inbox, with the supervisor's suggestion beside it. **Approve** or **Deny** there, as in the Inbox. See [Reviewing a request](#reviewing-a-request). |
+| **Proposed goal** / **Proposed plan** | Every step of a plan, with its workflow and the steps it waits for ("after 1, 2"). For a goal you have, the card first reads that goal ("Reading the goal's current plan, so the changes can be shown…"); **Save plan** waits for it. For a goal you have, each step says **New**, **Changed** or **Was N** (moved), and the steps it leaves out show struck through as **Removed**. **Save plan** saves it to the board. A plan of more than 8 steps shows **Show all (N)** first. If the goal changed since, the card says **Out of date: ask the Supervisor again**. |
+| **Proposed session** | A session in full: its workflow, how its prompt opens (a skill such as `/superpowers:writing-plans`, or **plain prompt**), the agent, model, effort, mode (plan or rules, never more) and where it works (**own worktree** or **same checkout**), then the whole prompt. **Start session** starts exactly that, at once. **Edit before starting…** opens the start sheet first (below). It then reads **Started**, and its step on the board shows the session. |
+| **Proposed sessions · N** | Two to four sessions for steps that do not wait for each other, one row each with its tick and its own **Show all**. **Start selected (n)** starts the ticked rows, each as its own session, after one Touch ID for all of them. |
+| **Retire a note** / **Replace a note** | The saved note beside its replacement (if any), with the supervisor's reason. **Retire note** or **Replace note** changes it. A note this page does not show ("This note is not shown here. Open its project to retire it.") can't be changed from here. |
+
+What happens to these four cards, and to a **Proposed note** from a current Studio:
+
+- **Each acts once.** The click asks the Studio to carry out what it stored; the card's text is never what is sent. While the Studio answers, the button is disabled. Then the card reads **Saved to the board**, **Started**, **Retired**, **Replaced** or **Saved**; **Dismiss** reads **Dismissed**. If what it proposed no longer holds (the plan changed, the step was started, the note is gone), it reads **Out of date: ask the Supervisor again**.
+- **On a laptop**, **Start session** asks for Touch ID (or your password) for exactly that brief, and **Start selected (n)** asks once for exactly the ticked briefs, in their order. Declining starts nothing.
+- **The start sheet.** **Edit before starting…** (enabled once the whole prompt is shown) opens a sheet with the brief filled in. You can change its title, its prompt, its mode (**Plan** or **Rules engine**) and where it works (**Own worktree** or **Same checkout**); its workflow, step, agent, model and effort stay as proposed. **Start session** (⌘↩) starts it. Unchanged ("Unchanged: starts as proposed."), it starts as the card would. Changed ("Edited: the Studio checks it before it starts."), the Studio first checks your version by the same rules as the supervisor's and keeps it, then that version starts, and Touch ID is for that version. If the Studio refuses it, a message says why and nothing starts. **Cancel** (Escape) closes the sheet. While the Studio checks your version the sheet says "The Studio is checking your version…" and waits; if it refuses, your text stays and the reason shows (for example "an edited brief keeps its agent, model and effort"). An edited brief keeps the skill its prompt opened with, and cannot hold hidden characters. An older Studio has no sheet.
+- **Without a link** to the Studio a card reads **Waiting for the Studio** and does nothing. An older Studio's card reads "Open this in a newer Octopod".
+- **Keys.** ⌥↑ in the composer moves the keyboard to the newest card, Return presses its button and `x` dismisses it; see [Keyboard shortcuts](keyboard-shortcuts.md#supervisor-cards). A card never takes the keyboard by itself.
+
+![A plan to save, and a plan with its changes](../../Tests/MCUITests/__Snapshots__/SupervisorCardTests/thePlanCardsShowEveryStepOrTheDifference.plan-cards-light.png)
+
+![Proposed sessions](../../Tests/MCUITests/__Snapshots__/SupervisorCardTests/aBriefCardShowsTheHostsFacts.brief-cards-light.png)
 
 A proposed session starts once only. After starting it shows **Session started** with **Open session**; when that session ends, **Session ended** ("It is not started again from here"); after Dismiss, **Dismissed**.
 
@@ -184,6 +222,8 @@ Ask the supervisor about a request that waits for you ("is this safe to approve?
   - touches secrets (a key file, a password, a token);
   - was too long to show in full;
   - is a question, a plan or a form.
+
+  Octopod checks this again on the request as your Mac knows it. If the supervisor suggested approving one of these anyway, the card shows no suggestion and says "The supervisor suggested approving this, but it needs your own judgement, so the suggestion is not shown." A request that is no longer waiting shows no "approve" either.
 - **Once it is decided** the card reads **Already decided** with how it ended ("Denied by you", "Approved by the rule …", "Expired") and has no buttons. While your answer is on its way it says "Your answer is on its way". A request that is no longer listed says so.
 
 ![Review request cards](../../Tests/MCUITests/__Snapshots__/DecisionReviewCardTests/theCardInEachState.decision-review-light.png)
@@ -201,7 +241,7 @@ Every proposal card shows the whole text it would send before its button does an
 - **A prompt checked again is started after the check.** If Octopod has to check a prompt again when you pick a mode, it starts nothing and says "Still checking… Try again in a moment." Pick it again.
 - **Text is shown as plain text.** Hidden and invisible characters and terminal escapes are removed, and nothing in a card is formatted or clickable.
 
-The supervisor panel shows the clean-up, session control and review cards, and in Doctor mode the hook test and change cards; the git action and note cards appear only in a project's Thread. A **Proposed note** has its own button: see [Notes](#notes).
+The supervisor panel shows the clean-up, session control, review, plan, note and retire cards, and in Doctor mode the hook test and change cards; the git action and session cards appear only in a project's Thread. In the panel the supervisor proposes only global notes. A **Proposed note** has its own button: see [Notes](#notes).
 
 ![A proposed note with Save note, the session control cards with their buttons, and two review requests](../../Tests/MCUITests/__Snapshots__/ActionCardViewTests/eachCardShowsItsFactsAndTheReviewCardItsRequest.action-cards-light.png)
 
@@ -477,11 +517,11 @@ The list is on Home and, for a project's own items, on its page: see [Suggestion
 
 ### Following a goal
 
-A goal on the board has a **Follow** switch. While a goal is followed and active, the supervisor keeps up with its steps by itself. The board and its switch are not drawn in the app yet; the host already does the following, and its items show on Home's **Suggestions** ([Suggestions](suggestions.md)).
+A goal on the board has a **Follow** switch (see [Goals and plans](#goals-and-plans)). While a goal is followed and active, the supervisor keeps up with its steps by itself. Its items show on Home's **Suggestions** ([Suggestions](suggestions.md)).
 
 - **What it watches.** The sessions started for the goal's steps and each step's status. It looks about every 5 minutes, and not while the Studio is busy with heavy work. It sees what the Studio knows: a session finished its turn, ended, failed or waits on you; a step needs you, finished or failed. It never reads what the session wrote for this.
 - **When it speaks up.** When something changed, it may think it over by itself: at most once every 5 minutes for a goal, at most 24 times a day in all, and only while its budget is **Active** (not past the warning, not stopped). Each time costs at most $0.30 of the API key, so at most $7.20 a day.
-- **What you see.** One row in **Suggestions** for the goal, **Next step** ("Ship the login: the next step is ready") or **Review** ("Ship the login: ready for review"), with its answer in a sentence or two, for example "Step 2 finished; step 3 is ready." The row has no button. Nothing takes focus, no panel opens and no sound plays. Its answer is also in the project's Thread the next time you open it. It does not propose anything by itself yet; you ask in the Thread.
+- **What you see.** One row in **Suggestions** for the goal, **Next step** ("Ship the login: the next step is ready") or **Review** ("Ship the login: ready for review"), with its answer in a sentence or two, for example "Step 2 finished; step 3 is ready." The row has no button. Nothing takes focus, no panel opens and no sound plays. Its answer is also in the project's Thread the next time you open it. When it thinks by itself it may propose one thing only: the goal's next step, as a **Proposed session** card in the Thread. It starts nothing; you press **Start session**.
 - **Dismiss, snooze, mute.** Dismiss the row and it stays hidden while the goal's steps stand where they stood, even when its work moves from "next step" to "ready for review"; it comes back only when a step changes. Snoozing the row or choosing **Don't suggest this again** also stops the supervisor from thinking about that goal by itself while it lasts, so it spends nothing.
 - **You always come first.** If you send a message in the project's Thread while it is thinking by itself, it stops that and answers you. What it was about to say is dropped. A message that is refused stops nothing.
 - **What it is told next.** Whatever happened to a followed goal since its last answer (including cards you accepted or dismissed) is told to it with your next message in the Thread, once. For a goal of no project, that is the supervisor panel; such a goal never speaks up by itself.

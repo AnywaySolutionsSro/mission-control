@@ -4,8 +4,8 @@ import Testing
 @testable import MCHost
 
 /// `propose_session` and `propose_sessions`: briefs the host checks, proposed as cards. The
-/// chat registry does not offer them yet (`DelegationTools.isOffered`), so they are tested
-/// through a registry with the switch on.
+/// chat registry offers them (`DelegationTools.isOffered`, on since A6 draws their cards);
+/// they are tested through a registry of the group alone.
 @Suite struct DelegationToolsTests {
     /// The registry with the delegation tools switched on.
     static let registry = SupervisorToolRegistry(tools: DelegationTools.group(enabled: true).tools)
@@ -54,6 +54,12 @@ import Testing
         ].merging(extra) { $1 })
     }
 
+    /// `stepBrief`'s fields, as a tool's input.
+    func stepFields(_ step: UUID) -> [String: JSONValue] {
+        guard case .object(let fields) = stepBrief(step) else { return [:] }
+        return fields
+    }
+
     var dependent: [String: JSONValue] {
         ["briefs": .array([stepBrief(BriefFixtures.step1), stepBrief(BriefFixtures.step3)])]
     }
@@ -74,10 +80,7 @@ import Testing
     // MARK: propose_session
 
     @Test(.timeLimit(.minutes(1))) func theV1PromptOnlyInputStillWorks() async {
-        // What the chat calls today: v1's tool, whose card starts a session.
-        #expect(await call("propose_session", ["prompt": .string("Fix login")], registry: SupervisorTools.registry)
-            == .proposal(.startSession(ideaId: nil, prompt: "Fix login")))
-        // With the switch on, the same input is a free brief.
+        // v1's input, a bare prompt, is a free brief: the chat's registry and the group's agree.
         #expect(await call("propose_session", ["prompt": .string("Fix login")]) == .proposal(.startBrief(freeBrief)))
     }
 
@@ -213,16 +216,58 @@ import Testing
         ])]) == .refused("at most one session of a batch may change the project's checkout"))
     }
 
+    // MARK: Wakes
+
+    /// A wake's context: the demo board with its first goal followed (or not) and active.
+    static func wakeContext(follows: Bool = true, status: Goal.Status = .active) -> ToolContext {
+        var context = context()
+        context.isWake = true
+        let board = BriefFixtures.board.map { plan in
+            guard plan.goal.id == BriefFixtures.goalId else { return plan }
+            let goal = Goal(
+                id: plan.goal.id, title: plan.goal.title, projectPath: plan.goal.projectPath, status: status, follows: follows,
+                createdAt: plan.goal.createdAt)
+            return GoalWithSteps(goal: goal, steps: plan.steps)
+        }
+        context.reads.board = { path in board.filter { $0.goal.projectPath == path } }
+        return context
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aWakeProposesOnlyTheNextStepOfAFollowedGoal() async {
+        let next = stepFields(BriefFixtures.step1)
+        let refused = ToolOutcome.refused(DelegationTools.wakeNextStep)
+        // The next step of a followed, active goal: a card.
+        if case .proposal(.startBrief(let brief)) = await call("propose_session", next, context: Self.wakeContext()) {
+            #expect(brief.stepId == BriefFixtures.step1)
+        } else {
+            Issue.record("the next step should be proposed")
+        }
+        // A step that is not next, no step, an idea, a goal not followed or not active: refused.
+        #expect(await call("propose_session", stepFields(BriefFixtures.step3), context: Self.wakeContext()) == refused)
+        #expect(await call("propose_session", ["prompt": .string("Fix login")], context: Self.wakeContext()) == refused)
+        #expect(await call("propose_session", ["ideaId": .string(Self.idea.id.uuidString)], context: Self.wakeContext()) == refused)
+        #expect(await call("propose_session", next, context: Self.wakeContext(follows: false)) == refused)
+        #expect(await call("propose_session", next, context: Self.wakeContext(status: .paused)) == refused)
+        // A wake is never offered the batch tool.
+        #expect(!Self.registry.offered(in: Self.wakeContext()).contains { $0.name == DelegationTools.proposeSessions })
+        // Outside a wake the same step that is not next is a card.
+        if case .proposal = await call("propose_session", stepFields(BriefFixtures.step3)) {} else {
+            Issue.record("a chat may propose any free step")
+        }
+    }
+
     // MARK: The group
 
-    @Test func theSwitchIsOffAndTheChatKeepsV1() {
-        #expect(!DelegationTools.isOffered)
+    @Test func theSwitchIsOnAndTheBriefToolReplacesV1() {
+        #expect(DelegationTools.isOffered)
         #expect(SupervisorToolGroup.delegation.name == "delegation")
-        #expect(SupervisorToolGroup.delegation.tools.isEmpty && SupervisorToolGroup.delegation.guidance.isEmpty)
+        #expect(SupervisorToolGroup.delegation.tools.map(\.name) == [DelegationTools.proposeSession, DelegationTools.proposeSessions])
         #expect(DelegationTools.group(enabled: false).tools.isEmpty && DelegationTools.group(enabled: false).guidance.isEmpty)
-        #expect(SupervisorTools.registry.tool(named: DelegationTools.proposeSessions) == nil)
+        #expect(SupervisorTools.registry.tool(named: DelegationTools.proposeSessions) != nil)
+        // One `propose_session`: the delegation tool's; v1's is left out of the proposals group.
         #expect(SupervisorTools.registry.tools.filter { $0.name == DelegationTools.proposeSession }.count == 1)
-        #expect(ProposalTools.group.tools.contains { $0.name == SessionProposal.tool })
+        #expect(!ProposalTools.group.tools.contains { $0.name == SessionProposal.tool })
+        #expect(ProposalTools.tools(delegation: false).contains { $0.name == SessionProposal.tool })
     }
 
     @Test func theToolsAreChatOnlyAndNeedAProjectThread() {
@@ -237,12 +282,12 @@ import Testing
     }
 
     @Test func theGroupFitsTheChatDefinitionBudget() {
-        // With the switch on, the brief tools replace v1's propose_session among every group's tools.
+        // The chat's registry, every group offered, with the brief tools in place of v1's.
         let tools = DelegationTools.group(enabled: true).tools
-        let offered = SupervisorTools.registry.offered(in: fullContext(.chat)).filter { $0.name != SessionProposal.tool }
-            + Self.registry.offered(in: fullContext(.chat))
+        let offered = SupervisorTools.registry.offered(in: fullContext(.chat))
         #expect(offered.filter { tools.map(\.name).contains($0.name) }.count == tools.count)
-        #expect(encodedBytes(offered.map(\.apiDefinition)) <= SupervisorTools.definitionBudget(.chat))
+        let bytes = encodedBytes(offered.map(\.apiDefinition))
+        #expect(bytes <= SupervisorTools.definitionBudget(.chat), "\(bytes) bytes")
         #expect(tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
     }
 }

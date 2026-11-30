@@ -57,6 +57,8 @@ extension AppModel {
         if hostFeatures != features {
             hostFeatures = features
         }
+        // A board a view opened before the host said it serves one.
+        syncBoardSubscription()
         // Whether the Studio takes a repeated message once: learnt from every announcement.
         noteStudioConfirms()
         guard canSearchFiles, mentionSearch == nil, let picker = mentionPicker, picker.isSearching,

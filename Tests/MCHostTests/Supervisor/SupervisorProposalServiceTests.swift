@@ -516,6 +516,8 @@ extension ServerMessage {
     @Test(.timeLimit(.minutes(1))) func recordsThatCannotBeKeptOrReadAreLogged() async throws {
         try await withProposalRig { r in
             #expect(await r.service.proposalReplies(for: [], in: r.path).isEmpty)
+            // The service made the table at its start: a view in its place breaks every read and write.
+            try r.store.rawDatabase.execute("DROP TABLE supervisor_proposals")
             try r.store.rawDatabase.execute("CREATE VIEW supervisor_proposals AS SELECT 1 AS id")
             let message = ThreadMessage(id: UUID(), projectPath: r.path, role: .supervisor, body: "x", at: r.clock.now, ideaId: nil,
                                         action: .saveNote(projectPath: r.path, text: "x"))
@@ -785,6 +787,56 @@ extension ServerMessage {
         #expect(try harness.store.sessions().count == 1)
         let session = try #require(try harness.store.sessions().first)
         #expect(try BoardStore(store: harness.store).board()[0].steps[0].sessionId == session.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBriefStartsOnlyAsStoredAndALaptopProvesThatContent() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, supervisor, origin) = try await Self.engineWithBrief(harness)
+        let id = try #require(origin.proposalId)
+        let brief = try #require(try supervisor.storedBrief(id, index: 0))
+        // Anything but the brief as stored is not its start, and claims nothing.
+        for changed in [
+            ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it better", origin: origin),
+            .startSession(projectPath: harness.projectPath, prompt: "Do it", permissionMode: .plan, origin: origin),
+        ] {
+            #expect(await engine.handle(changed) == [.error(SupervisorService.briefChanged)])
+        }
+        // The other fields, as the engine compares them (an agent change or a model the host
+        // cannot launch is refused before this check).
+        func matches(agent: AgentKind = .claude, model: String? = nil, effort: String? = nil, isolation: SessionIsolation = .sameCheckout) -> Bool {
+            SupervisorService.startMatches(
+                brief, prompt: "Do it", mode: .rules, isolation: isolation, agent: agent, model: model, effort: effort)
+        }
+        #expect(matches() && !matches(agent: .codex) && !matches(model: "opus") && !matches(effort: "high") && !matches(isolation: .worktree))
+        #expect(try ProposalStore(store: harness.store).starts(id).isEmpty)
+        // From a laptop, even in rules mode, a start needs a proof of exactly this brief.
+        let laptop = LaptopKey()
+        let client = ClientOutbox()
+        client.setFeatures(ClientFeature.current)
+        client.setPresence(.remote(key: laptop.raw))
+        func start(_ proof: PresenceProof?) async -> [ServerMessage] {
+            await engine.handle(
+                .startSession(projectPath: harness.projectPath, prompt: "Do it", permissionMode: .rules, proof: proof, origin: origin),
+                client: client)
+        }
+        #expect(await start(nil) == [.error(PresenceGate.Refusal.missing.message)])
+        let modeOnly = try laptop.proof(.start(projectPath: harness.projectPath, mode: .rules), at: harness.clock.now)
+        #expect(await start(modeOnly) == [.error(PresenceGate.Refusal.invalid.message)])
+        let other = try #require(SessionBrief(
+            title: "One", prompt: "Do it", workflow: .implement, agent: .claude, model: nil, effort: nil, mode: .plan,
+            isolation: .sameCheckout, stepId: brief.stepId))
+        let otherProof = try laptop.proof(.startBrief(proposalId: id, brief: 0, content: other), at: harness.clock.now)
+        #expect(await start(otherProof) == [.error(PresenceGate.Refusal.invalid.message)])
+        let proof = try laptop.proof(.startBrief(proposalId: id, brief: 0, content: brief), at: harness.clock.now)
+        #expect(await start(proof) == [])
+        #expect(try harness.store.sessions().count == 1)
+        // A record the host does not hold has no statement: the request is refused outright.
+        await #expect(throws: ToolRefusal(SupervisorService.unknownProposal)) {
+            try await engine.presenceStatement(for: .startSession(
+                projectPath: harness.projectPath, prompt: "x", origin: StartOrigin(proposal: UUID(), brief: 2)))
+        }
+        #expect(try supervisor.storedBrief(id, index: 1) == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func aStartThatFailsBeforeItsAgentGivesItsClaimBack() async throws {

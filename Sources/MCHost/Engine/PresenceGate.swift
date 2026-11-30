@@ -63,8 +63,11 @@ struct PresenceGate {
         }
     }
 
+    /// `use` names what the proof is spent on when one proof covers several requests (a batch's
+    /// rows): it is spent once per use, never twice for the same one.
     mutating func check(
-        _ proof: PresenceProof?, for statement: PresenceStatement, from connection: ConnectionPresence, now: Date
+        _ proof: PresenceProof?, for statement: PresenceStatement, from connection: ConnectionPresence, now: Date,
+        use: String? = nil
     ) -> Refusal? {
         guard case .remote(let enrolled) = connection else { return nil }
         // x963 checks the point is on the curve (the raw form does not).
@@ -79,7 +82,7 @@ struct PresenceGate {
         else { return .invalid }
         // Keyed by what was signed, not by the signature: an ECDSA signature can be
         // rewritten into a second valid one for the same message.
-        let message = statement.message(signedAt: proof.signedAt)
+        let message = statement.message(signedAt: proof.signedAt) + Data((use.map { "#" + $0 } ?? "").utf8)
         spent = spent.filter { now.timeIntervalSince($0.value) <= Self.maxAge + Self.maxSkew }
         guard spent[message] == nil, spent.count < Self.maxSpent else { return .replayed }
         if let ledger {

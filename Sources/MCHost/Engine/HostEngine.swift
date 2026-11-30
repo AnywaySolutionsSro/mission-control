@@ -27,7 +27,7 @@ public actor HostEngine {
     static let expiredReason = "session ended"
     static let unannouncedReason = "host could not announce the decision"
     /// `DecisionRecord.ruleReason` when no rule covers the request.
-    public static let undecidedReason = "not covered by rules"
+    public static let undecidedReason = DecisionRecord.undecidedRuleReason
     /// Snapshots carry at most this many resolved decisions, the newest first.
     public static let maxSnapshotResolved = 50
     /// Notifications that really ask the user for something. Not `idle_prompt`: Claude Code

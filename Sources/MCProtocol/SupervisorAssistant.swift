@@ -26,6 +26,10 @@ public enum BoardLimits {
     public static let idBytes = 128
     /// A project path.
     public static let pathBytes = 4_096
+    /// Goals one `orderGoals` may name.
+    public static let orderedGoals = 64
+    /// Revisions the user may make of one brief.
+    public static let revisions = 16
 }
 
 /// The checks the assistant's types share.

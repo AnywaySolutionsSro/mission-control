@@ -38,17 +38,32 @@ public struct StartOrigin: Codable, Sendable, Hashable {
     /// Which brief of the proposal it starts: its position in a batch, 0 (or absent) for a
     /// single brief. Absent from older clients.
     public let briefIndex: Int?
+    /// The revision of the brief the user edited on the start sheet (`reviseBrief`); absent
+    /// for the brief as proposed.
+    public let revision: Int?
+    /// The ticked rows of a batch, in the order one presence proof signed them
+    /// (`PresenceStatement.startBriefs`); absent for a start proven on its own.
+    public let batch: [Int]?
 
-    public init(messageId: UUID?, ideaId: UUID?, proposalId: UUID? = nil, briefIndex: Int? = nil) {
+    public init(
+        messageId: UUID?, ideaId: UUID?, proposalId: UUID? = nil, briefIndex: Int? = nil, revision: Int? = nil, batch: [Int]? = nil
+    ) {
         self.messageId = messageId
         self.ideaId = ideaId
         self.proposalId = proposalId
         self.briefIndex = briefIndex
+        self.revision = revision
+        self.batch = batch
     }
 
     /// The origin of a session started from a proposal record, for its brief at `brief`.
-    public init(proposal: UUID, brief: Int? = nil) {
-        self.init(messageId: nil, ideaId: nil, proposalId: proposal, briefIndex: brief)
+    public init(proposal: UUID, brief: Int? = nil, revision: Int? = nil, batch: [Int]? = nil) {
+        self.init(messageId: nil, ideaId: nil, proposalId: proposal, briefIndex: brief, revision: revision, batch: batch)
+    }
+
+    /// The same origin, started as part of the batch `rows`.
+    public func with(batch rows: [Int]) -> StartOrigin {
+        StartOrigin(messageId: messageId, ideaId: ideaId, proposalId: proposalId, briefIndex: briefIndex, revision: revision, batch: rows)
     }
 }
 

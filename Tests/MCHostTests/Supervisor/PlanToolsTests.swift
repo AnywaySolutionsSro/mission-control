@@ -314,13 +314,14 @@ import Testing
 
     @Test func thePlanToolsAreOfferedToChatsAndThePanelOnly() {
         defer { project.cleanup() }
-        // Until A6 draws the plan card, the chat registry offers `read_board` alone.
-        #expect(!PlanTools.proposesPlans)
-        #expect(SupervisorToolGroup.plan.tools.map(\.name) == ["read_board"])
-        #expect(SupervisorToolGroup.plan.guidance == PlanTools.readGuidance && !PlanTools.readGuidance.contains("propose_plan"))
+        // A6 draws the plan card, so the chat registry offers both tools.
+        #expect(PlanTools.proposesPlans)
+        #expect(SupervisorToolGroup.plan.tools.map(\.name) == ["read_board", "propose_plan"])
+        #expect(SupervisorToolGroup.plan.guidance == PlanTools.guidance && !PlanTools.readGuidance.contains("propose_plan"))
+        #expect(PlanTools.group(proposing: false).tools.map(\.name) == ["read_board"])
         #expect(PlanTools.group(proposing: true).tools.map(\.name) == ["read_board", "propose_plan"])
         #expect(PlanTools.group(proposing: true).guidance == PlanTools.guidance)
-        #expect(!SupervisorTools.registry.offered(in: context()).map(\.name).contains("propose_plan"))
+        #expect(SupervisorTools.registry.offered(in: context()).map(\.name).contains("propose_plan"))
         let names = { (context: ToolContext) in Self.registry.offered(in: context).map(\.name) }
         #expect(names(context()).contains("propose_plan") && names(context(projectThread: false)).contains("propose_plan"))
         var summary = context()

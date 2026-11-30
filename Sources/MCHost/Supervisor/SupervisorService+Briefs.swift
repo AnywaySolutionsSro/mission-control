@@ -57,6 +57,31 @@ extension SupervisorService {
         }
     }
 
+    static let briefChanged = "this start differs from the brief it names; start it from its card"
+
+    /// Brief `index` of proposal record `id` as the host stored it, or its `revision` the user
+    /// made (`reviseBrief`); nil for an unknown record, one that carries no briefs, an index it
+    /// does not have, or a revision not stored. Read without the actor, for
+    /// the presence check (`HostEngine.presenceStatement`), which signs this content.
+    public nonisolated func storedBrief(_ id: UUID, index: Int, revision: Int? = nil) throws -> SessionBrief? {
+        let store = ProposalStore(store: sessions)
+        guard let record = try store.record(id), let briefs = Self.briefs(of: record.proposal.action),
+              briefs.indices.contains(index) else { return nil }
+        guard let revision else { return briefs[index] }
+        return try store.revision(id, brief: index, revision)
+    }
+
+    /// Whether a start carries exactly what `brief` says: its prompt, mode and isolation, and
+    /// the agent, model and effort it names (an agent it leaves to the project's default may be
+    /// any). A card starts a brief as it is; anything else is not that brief's start.
+    public static func startMatches(
+        _ brief: SessionBrief, prompt: String?, mode: PermissionMode, isolation: SessionIsolation, agent: AgentKind,
+        model: String?, effort: String?
+    ) -> Bool {
+        prompt == brief.prompt && mode == brief.mode && isolation == brief.isolation && (brief.agent ?? agent) == agent
+            && model == brief.model && effort == brief.effort
+    }
+
     /// The last known catalog of each agent the host knows of (`SupervisorAppAccess.catalog`).
     func agentCatalogs() async -> [AgentKind: SessionBriefCheck.AgentCatalogFacts] {
         var catalogs: [AgentKind: SessionBriefCheck.AgentCatalogFacts] = [:]
