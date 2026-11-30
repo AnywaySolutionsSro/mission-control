@@ -219,6 +219,7 @@ Test rigs hold themselves weakly in the closures they hand to the app (`[weak se
 `MCUITests` renders views and compares them with stored images, using swift-snapshot-testing.
 
 - `Tests/MCUITests/SnapshotSupport.swift` holds the helpers. Each view is rendered offscreen in dark and light appearance, with SwiftUI, AppKit and Core Animation animations off.
+- Each render is built, drawn and compared in its own autorelease pool (`inFreshPool`). An AppKit text field (a `TextField`'s value or placeholder) draws its text a pixel or two off its baseline when other views were drawn on the main thread earlier in the same pool. The main run loop drains its pool once per turn, and in a whole-target run one turn holds many tests' main-actor work, so that earlier drawing is usually another test's. Every render in that pool repeats the same offset, so retaking the picture does not help; the first render in a fresh pool is right. A mismatch is reported the first time; there are no retakes. The views drawn are handed to the caller's pool, so they stay alive as long as before: a view that leaves runs its `onDisappear`, and the memory list would then forget its notes before the next appearance is drawn. `StreamingViewTests` draws its pictures the same way.
 - Reference images are in `Tests/MCUITests/__Snapshots__/<suite>/`. `Package.swift` excludes the folder from the target.
 - Suites are marked `@Suite(.snapshots(record: .missing))`. A missing reference is recorded. An existing one is compared.
 - Some suites are `.serialized`.
