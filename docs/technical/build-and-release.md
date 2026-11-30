@@ -8,7 +8,7 @@ Octopod is a SwiftPM package. The app bundle is assembled by shell scripts in `s
 
 - macOS 26 on Apple silicon.
 - Xcode 27 (Swift 6.2 or newer, the macOS 26 SDK). `Package.swift` declares `swift-tools-version: 6.2`.
-- For `scripts/e2e.sh`: tmux, jq, nc and python3.
+- For `scripts/e2e.sh`: tmux, jq, nc, git, curl and python3.
 
 ## Plain SwiftPM
 
@@ -32,7 +32,8 @@ A build without a Sparkle public key leaves updates off and logs why. See [updat
 | `scripts/build-app.sh` | Builds `build/Octopod.app` |
 | `scripts/dev.sh` | The fast local loop: build without the gate and relaunch |
 | `scripts/install.sh` | Builds with the gate and installs, on this Mac or on another over ssh |
-| `scripts/e2e.sh` | End-to-end test of the built bundle |
+| `scripts/e2e.sh` | End-to-end test of the built bundle, with fake agents. See [testing.md](testing.md#end-to-end-scriptse2esh) |
+| `scripts/live-smoke.sh` | One real Claude and one real Codex turn, by hand with `OCTOPOD_LIVE=1` only. See [testing.md](testing.md#live-smoke-test-scriptslive-smokesh) |
 | `scripts/supervisor-goldens.sh` | The Supervisor's live golden tasks: manual, opt-in (`OCTOPOD_LIVE=1`), spends API money, never in the gate. See [testing.md](testing.md#supervisor-goldens-scriptssupervisor-goldenssh) |
 | `scripts/sign-app.sh` | Re-signs a built bundle with a Developer ID |
 | `scripts/release.sh` | Version logic, notarisation, packaging, the appcast, publishing |

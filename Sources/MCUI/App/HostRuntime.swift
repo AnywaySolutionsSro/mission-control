@@ -306,7 +306,7 @@ public final class HostRuntime {
             gitTools: git,
             hookProcesses: hookProcesses,
             lifecycle: .standard(
-                runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
+                runner: runner, updateRunner: updateRunner, claudePath: config.claudePath, codexPath: config.codexPath,
                 home: home, searchPath: searchPath),
             home: home,
             runtime: Self.prepared(agentRuntime, dataRoot: paths.root, helpers: helpers, build: Self.appBuild, log: log),
