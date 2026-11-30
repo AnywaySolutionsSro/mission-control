@@ -197,8 +197,12 @@ extension OldJournals {
         // When the store's file was made is not known: every journal stays.
         await r.tick(after: 601)
         #expect(r.exists(agents + "/" + ended + "/meta.json"))
+        // The socket path's lock (a broker's, from its start) goes with the socket.
+        let lock = SocketPathLock.path(forSocket: agents + "/" + OwnedCaches.socketName(of: ended))
+        #expect(FileManager.default.createFile(atPath: lock, contents: Data()))
         try storeFile(in: r)
         await r.tick(after: 6 * 3600)
+        #expect(!r.exists(lock))
         let socket = agents + "/" + OwnedCaches.socketName(of: ended)
         #expect(!r.exists(agents + "/" + ended) && SafeRemover.identity(of: socket) == nil)
         #expect(r.exists(agents + "/" + live + "/meta.json"))

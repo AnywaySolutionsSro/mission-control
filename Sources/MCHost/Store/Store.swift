@@ -37,11 +37,11 @@ public final class Store: @unchecked Sendable {
     }
 
     private static func prepareFile(_ path: String) throws -> String {
-        var descriptor = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR, 0o600)
+        var descriptor = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC, 0o600)
         if descriptor < 0 && errno == EEXIST {
             // Opening the existing path ourselves (no symlinks) and checking the
             // descriptor leaves no window between the check and the chmod.
-            descriptor = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+            descriptor = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         }
         let fd = try posix(descriptor)
         defer { close(fd) }
