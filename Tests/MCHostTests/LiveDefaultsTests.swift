@@ -64,6 +64,9 @@ import Testing
             "Sources/MCHost/Process/RealProcesses.swift", "Sources/MCUI/App/HostRuntime.swift",
             "Sources/MCUI/App/LaunchOptions.swift", "Sources/MCUI/Model/Feel/FeelBudget.swift",
             "Sources/MCUI/Views/TerminalPane.swift",
+            // The hidden-change scan's git: Foundation `Process` passed this on implicitly
+            // before FLK12 moved the scan to `Spawn.process`; the same environment, now named.
+            "Sources/MCHost/Housekeeping/HiddenChangeScan.swift",
             // A default argument from before this rule. Do not add to it.
             "Sources/MCHost/Initiative/InitiativeSetup.swift",
         ],
