@@ -377,8 +377,9 @@ import Testing
         #expect(percentile95(of: .urgent, under: old) > .milliseconds(500))
     }
 
-    /// The known exception (N2's work): a diff is one line of up to 512 KiB, and a card
-    /// behind one waits about two seconds.
+    /// A client that does not join pieces (`ClientFeature.lineParts`) gets a diff as one line
+    /// of up to 512 KiB, and a card behind one waits about two seconds. In pieces it does not
+    /// (`LongLinePieceTests`).
     @Test func aCardBehindAHalfMegabyteDiffWaitsAboutTwoSeconds() {
         let diffs = Load(lane: .bulk, lineBytes: 512 * 1024, text: true)
         let p95 = percentile95(of: .urgent, under: diffs)

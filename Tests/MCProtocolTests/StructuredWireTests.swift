@@ -141,6 +141,18 @@ struct StructuredWireTests {
 
     // MARK: Timeline
 
+    /// N2 (R25): an append round-trips, and an older client skips it as a message it does
+    /// not know (`decodeKnown`); the host sends it only to a client that announced it.
+    @Test func anAppendRoundTripsAndAnOlderClientSkipsIt() throws {
+        let append = ServerMessage.timelineAppend(sessionId: "s", itemId: "m", offset: 5, text: " world")
+        #expect(try roundTrip(append) == append)
+        #expect(try json(append) == #"{"timelineAppend":{"itemId":"m","offset":5,"sessionId":"s","text":" world"}}"#)
+        let newer = Data(#"{"timelineSplice":{"sessionId":"s"}}"#.utf8)
+        #expect(try LineCodec.decodeKnown(ServerMessage.self, from: newer) == nil)
+        #expect(ClientFeature.current.isSuperset(of: [.timelineAppend, .lineParts, .adaptiveAck]))
+        #expect(ClientFeature.named(in: ["timelineAppend", "lineParts"]) == [.timelineAppend, .lineParts])
+    }
+
     @Test func noticeItemsRoundTripAndOlderKindsStillDecode() throws {
         let item = TimelineItem(id: "n1", at: .init(timeIntervalSince1970: 1), kind: .notice(text: "Interrupted"))
         #expect(try roundTrip(item) == item)

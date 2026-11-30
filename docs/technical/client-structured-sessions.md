@@ -758,6 +758,33 @@ batch per frame while `TimelineFlow.isCoalescing` is on. `RootView` turns it on 
 - `syncWatch` applies what is held before it leaves a session. Nothing received is dropped.
 - At `TimelineStore.Limits.items` held items the model applies them without waiting.
 
+### Appended text
+
+A growing message comes as `timelineAppend` (spec §8a.7, R25; the client announces
+`ClientFeature.timelineAppend`). `AppModel.applyTimelineAppend` (`Model/AppModel+Timeline.swift`)
+turns it into the whole item and hands that to `applyTimeline`, so it takes the frame gate and
+the store like any other item.
+
+- `TimelineAppends` (`Model/Timeline/TimelineAppends.swift`), held by each `TimelineStore`
+  (`appends`), keeps the host's own text of 32 text items (as many as the host remembers per
+  watcher, `Watcher.maxSentTexts`), the least recently updated forgotten first, and the order of the last
+  512 item ids. `applyTimeline` feeds it every batch before the frame gate, so an append counts
+  from the newest text even while the batch that carried the text before it waits for the
+  frame. A reset empties it. The store's drawn text is bounded (`TimelineText.bounded`) and is
+  never the base of an offset.
+- The offset is in Unicode scalars. When it matches, the text is added (at most 2 MiB in all,
+  `maxTextBytes`).
+- When it does not (an append was missed, the item is not held, or it is no longer text), the
+  model sends `watchTimeline(sessionId:after:)` with the id that came in just before the item
+  (nil when there is none or it is not known: the whole conversation). The host answers with
+  everything changed after that id, the item whole among it. Until the item comes back whole,
+  further appends to it are dropped, so one gap asks once. At most 32 items wait like that.
+- Appends to another session than the watched one are dropped, as late timeline batches are.
+
+The connection joins `linePart` pieces before the model sees a line
+([wire-protocol.md](../technical/wire-protocol.md#long-lines-in-pieces)); the model ignores a
+stray piece.
+
 ### One row per update
 
 - The store builds only the row that changed (`lastBuiltRowIds`); the others are the cached

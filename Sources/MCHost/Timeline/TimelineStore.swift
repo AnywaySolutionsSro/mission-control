@@ -3,9 +3,13 @@ import MCProtocol
 /// One session's conversation items in transcript order, keyed by id.
 ///
 /// An item whose id is already stored replaces it in place (a tool call that finished keeps
-/// its position). Beyond `capacity` the oldest items are dropped, except the newest plan,
-/// which the session view always shows.
+/// its position). Beyond `capacity` items, or `maxBytes` of encoded items (spec §8a.2: 32 MB
+/// per session), the oldest items are dropped, except the newest plan, which the session
+/// view always shows.
 struct TimelineStore {
+    /// The default byte budget: spec §8a.2's 32 MB per session's timeline.
+    static let defaultMaxBytes = 32 * 1_024 * 1_024
+
     struct Entry {
         /// When the item was first stored: its position.
         let seq: Int
@@ -14,9 +18,18 @@ struct TimelineStore {
         var item: TimelineItem
         /// Its encoded size, for splitting messages.
         var bytes: Int
+        /// Counts the updates that were not text added at the end (`TimelineItem.extends`).
+        /// While it holds, a client that has the item's first `scalars` can be sent the rest
+        /// as an append (`TimelineService`).
+        var rewrites = 0
+        /// The length of the item's text in Unicode scalars (0 for an item without text).
+        var scalars = 0
     }
 
     let capacity: Int
+    let maxBytes: Int
+    /// The encoded size of every stored item.
+    private(set) var totalBytes = 0
     private var entries: [String: Entry] = [:]
     /// Ids in position order from `head` on; the slots before `head` were dropped.
     private var order: [String] = []
@@ -24,11 +37,15 @@ struct TimelineStore {
     private var counter = 0
     private var planId: String?
 
-    init(capacity: Int) {
+    init(capacity: Int, maxBytes: Int = TimelineStore.defaultMaxBytes) {
         self.capacity = capacity
+        self.maxBytes = maxBytes
     }
 
     var count: Int { entries.count }
+
+    /// The id of the item stored last in position order.
+    var newestId: String? { order.last }
 
     func entry(_ id: String) -> Entry? { entries[id] }
 
@@ -36,10 +53,14 @@ struct TimelineStore {
     mutating func apply(_ item: TimelineItem, bytes: Int) {
         counter += 1
         let isPlan = if case .plan = item.kind { true } else { false }
+        let scalars = item.kind.appendableText?.unicodeScalars.count ?? 0
         if var existing = entries[item.id] {
+            if !item.extends(existing.item) { existing.rewrites += 1 }
+            totalBytes += bytes - existing.bytes
             existing.rev = counter
             existing.item = item
             existing.bytes = bytes
+            existing.scalars = scalars
             entries[item.id] = existing
             if isPlan, existing.seq > planSeq {
                 planId = item.id
@@ -47,7 +68,8 @@ struct TimelineStore {
                 planId = nil
             }
         } else {
-            entries[item.id] = Entry(seq: counter, rev: counter, item: item, bytes: bytes)
+            entries[item.id] = Entry(seq: counter, rev: counter, item: item, bytes: bytes, scalars: scalars)
+            totalBytes += bytes
             order.append(item.id)
             if isPlan { planId = item.id }
         }
@@ -61,10 +83,10 @@ struct TimelineStore {
     }
 
     private mutating func evict() {
-        while entries.count > capacity {
+        while entries.count > capacity || (totalBytes > maxBytes && entries.count > 1) {
             // The plan moves up one slot instead of going; the item behind it goes.
             if order[head] == planId { order.swapAt(head, head + 1) }
-            entries[order[head]] = nil
+            totalBytes -= entries.removeValue(forKey: order[head])?.bytes ?? 0
             head += 1
         }
         if head > capacity {
@@ -83,5 +105,36 @@ struct TimelineStore {
     func changes(after id: String) -> [Entry]? {
         guard let anchor = entries[id] else { return nil }
         return all.filter { $0.rev > anchor.seq }
+    }
+}
+
+extension TimelineItem {
+    /// True when this item is `earlier` with text added at the end and nothing else changed:
+    /// a client that holds `earlier` can be sent just the new text (`timelineAppend`).
+    func extends(_ earlier: TimelineItem) -> Bool {
+        guard at == earlier.at, let text = kind.appendableText, let before = earlier.kind.appendableText,
+              kind.withAppendableText(before) == earlier.kind
+        else { return false }
+        return text.unicodeScalars.starts(with: before.unicodeScalars)
+    }
+}
+
+extension TimelineItem.Kind {
+    /// The text an append may add to: a message's or a notice's.
+    var appendableText: String? {
+        switch self {
+        case .userMessage(let text), .assistantText(let text), .notice(let text): text
+        case .toolCall, .plan, .unknown: nil
+        }
+    }
+
+    /// The same kind with `text` instead; nil for a kind without text.
+    func withAppendableText(_ text: String) -> TimelineItem.Kind? {
+        switch self {
+        case .userMessage: .userMessage(text: text)
+        case .assistantText: .assistantText(text: text)
+        case .notice: .notice(text: text)
+        case .toolCall, .plan, .unknown: nil
+        }
     }
 }

@@ -14,6 +14,8 @@ final class PingChannel: ByteChannel {
     static let snapshot = ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: []))
     /// A host from before `linkAck`: it answers pings, in turn, and knows no acknowledgements.
     static let pingOnlySnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[],"features":["ping"]}}}}"#.utf8)
+    /// An L1-era host's snapshot: pings and acknowledgements, not `adaptiveAck`.
+    static let linkAckSnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[],"features":["ping","linkAck"]}}}}"#.utf8)
     /// An older host's snapshot: no `features`.
     static let olderSnapshot = Data(#"{"event":{"seq":1,"_1":{"snapshot":{"sessions":[],"pending":[]}}}}"#.utf8)
     /// A snapshot whose `features` is not a list of names.
@@ -41,6 +43,8 @@ final class PingChannel: ByteChannel {
         case current
         /// Announces `ping` only.
         case pingOnly
+        /// Announces `ping` and `linkAck`, not `adaptiveAck` (an L1-era host).
+        case linkAckOnly
         /// Announces nothing.
         case older
         /// Announces something that is not a list of features.
@@ -55,6 +59,7 @@ final class PingChannel: ByteChannel {
         greeting = switch host {
         case .current: try! LineCodec.encode(Self.snapshot).dropLast()
         case .pingOnly: Self.pingOnlySnapshot
+        case .linkAckOnly: Self.linkAckSnapshot
         case .older: Self.olderSnapshot
         case .malformed: Self.malformedSnapshot
         }

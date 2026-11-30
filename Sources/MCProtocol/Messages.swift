@@ -420,6 +420,15 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// (first answer to a watch, or the transcript was rewritten); otherwise items are
     /// appended, or replace an earlier item with the same id.
     case timeline(sessionId: String, items: [TimelineItem], reset: Bool)
+    /// More text at the end of an item the client holds (spec §8a.7, R25): `text` goes after
+    /// the first `offset` Unicode scalars of the item's text. Only to a client that announced
+    /// `ClientFeature.timelineAppend`; an older client gets the whole item in `timeline`. A
+    /// client whose item is not `offset` scalars long asks for the item again.
+    case timelineAppend(sessionId: String, itemId: String, offset: Int, text: String)
+    /// One piece of a line longer than `LineParts.splitAbove`, to a client that announced
+    /// `ClientFeature.lineParts`: the pieces of one `id`, `index` 0, 1, … in order, joined,
+    /// are that line. Lines of other lanes may come between them (`LineParts`).
+    case linePart(id: UUID, index: Int, last: Bool, text: String)
     /// The whole supervisor state of an opened project (on open, and after big changes).
     case projectState(ProjectSupervisorState)
     case ideaUpdated(SupervisorIdea)

@@ -19,6 +19,8 @@ public enum LinkAck {
     /// host's smallest window is a multiple of it, so a host that waits for an
     /// acknowledgement is always owed one.
     public static let ackEveryBytes = 8 * 1024
+    /// The smallest step a client acknowledges in, on the slowest link (`ReceiveCounter.step`).
+    public static let minimumAckBytes = 256
 
     static let mark: Int64 = 1 << 62
     static let sequenceBits: Int64 = 12
@@ -38,18 +40,69 @@ public enum LinkAck {
 }
 
 /// The client's half: counts what arrived and says when an acknowledgement is due.
+///
+/// The step is `LinkAck.ackEveryBytes` until the client has measured the link, then what
+/// arrives in `ackHorizon` at the best rate of the last `ratesKept` samples, between
+/// `LinkAck.minimumAckBytes` and `ackEveryBytes`. On a slow link the host keeps less than
+/// 16 KiB on the way (`FlowWindow.admissionBytes`), and is owed an acknowledgement within a
+/// tenth of a second instead of waiting for the heartbeat.
 public struct ReceiveCounter: Sendable, Equatable {
+    public static let ackHorizon = 0.1
+    static let sampleInterval: Duration = .milliseconds(200)
+    static let ratesKept = 5
+
     /// Bytes received on this connection, newlines included.
     public private(set) var received: Int64 = 0
+    /// Bytes after which an acknowledgement is due.
+    public private(set) var step = LinkAck.ackEveryBytes
+    /// Bytes of whole lines received and not yet acknowledged.
+    public var unacknowledged: Int64 { max(received - acknowledged, 0) }
+
+    /// Bytes not yet acknowledged, counting those of a line still arriving: the channel has
+    /// read `channelBytes` in all.
+    public func owed(channelBytes: Int64) -> Int64 {
+        max(received, channelBytes) - acknowledged
+    }
     private var acknowledged: Int64 = 0
     private var sequence: Int64 = 0
+    private var markedAt: ContinuousClock.Instant?
+    private var markedBytes: Int64 = 0
+    private var rates: [Double] = []
 
     public init() {}
 
     /// Counts one line (given without its newline). True when an acknowledgement is due.
     public mutating func receive(lineBytes: Int) -> Bool {
         received += Int64(lineBytes) + 1
-        return received - acknowledged >= Int64(LinkAck.ackEveryBytes)
+        return received - acknowledged >= Int64(step)
+    }
+
+    /// `receive(lineBytes:)`, measuring the link's rate at `now` to size the step.
+    public mutating func receive(lineBytes: Int, at now: ContinuousClock.Instant) -> Bool {
+        received += Int64(lineBytes) + 1
+        measure(at: now)
+        return received - acknowledged >= Int64(step)
+    }
+
+    /// One sample per `sampleInterval`. A gap of over five intervals (the link was idle) is
+    /// no sample: it says nothing about what the link carries.
+    private mutating func measure(at now: ContinuousClock.Instant) {
+        guard let start = markedAt else {
+            markedAt = now
+            markedBytes = received
+            return
+        }
+        let elapsed = now - start
+        guard elapsed >= Self.sampleInterval else { return }
+        if elapsed <= Self.sampleInterval * 5 {
+            rates.append(Double(received - markedBytes) / (elapsed / .seconds(1)))
+            rates = Array(rates.suffix(Self.ratesKept))
+        }
+        markedAt = now
+        markedBytes = received
+        if let best = rates.max() {
+            step = min(max(Int(best * Self.ackHorizon), LinkAck.minimumAckBytes), LinkAck.ackEveryBytes)
+        }
     }
 
     /// The nonce of the next ping, which acknowledges everything received so far:
@@ -57,7 +110,7 @@ public struct ReceiveCounter: Sendable, Equatable {
     /// includes the bytes of a line still arriving, so a long line on a slow link shows as
     /// progress to the host and is not mistaken for a stalled window.
     public mutating func acknowledge(channelBytes: Int64 = 0) -> Int64 {
-        acknowledged = received
+        acknowledged = max(received, channelBytes)
         sequence += 1
         return LinkAck.nonce(received: max(received, channelBytes), sequence: sequence)
     }
@@ -71,6 +124,11 @@ public struct Pinger: Sendable {
     /// Whether pings acknowledge received bytes: only for a host that announced
     /// `HostFeature.linkAck`. Otherwise nonces are plain counters.
     public var acknowledges = false
+    /// Whether the step follows the link and owed bytes are acknowledged every `ackPoll`:
+    /// only with a host that announced `HostFeature.adaptiveAck` (and to it, the client
+    /// announced `ClientFeature.adaptiveAck`). False, as with an older host: every
+    /// `LinkAck.ackEveryBytes`, and at the heartbeat.
+    public var adapts = false
     /// The newest ping sent and not yet answered, and when it was sent.
     public private(set) var outstanding: (nonce: Int64, sentAt: ContinuousClock.Instant)?
     /// When the host was last heard: a line, or bytes of one still arriving.
@@ -80,6 +138,12 @@ public struct Pinger: Sendable {
     /// Bytes of an unfinished line count as life only this many at a time: a link that
     /// delivers less within the silence limit (a byte now and then) is as good as dead.
     public static let progressFloorBytes: Int64 = 2 * 1024
+    /// While at least `LinkAck.minimumAckBytes` arrived unacknowledged, counting the bytes of a
+    /// line still arriving, the client acknowledges every `ackPoll` (`owesAck`), not only when
+    /// a whole line made a step: a host that keeps less than a second of a slow link on the way
+    /// (`FlowWindow.admissionBytes`) then sends its next piece while this one arrives, and
+    /// never waits for the heartbeat. A pong is less than that and never calls for a ping.
+    public static let ackPoll: Duration = .milliseconds(100)
     /// The channel's byte count at the last look (`progress`), and at the last time it
     /// counted as life.
     public private(set) var bytesSeen: Int64 = 0
@@ -94,7 +158,8 @@ public struct Pinger: Sendable {
     public mutating func heard(lineBytes: Int, at time: ContinuousClock.Instant) -> Bool {
         lastHeard = time
         linesHeard += 1
-        return counter.receive(lineBytes: lineBytes) && acknowledges
+        let due = adapts ? counter.receive(lineBytes: lineBytes, at: time) : counter.receive(lineBytes: lineBytes)
+        return due && acknowledges
     }
 
     /// Notes how many bytes the channel has read in all. Once `progressFloorBytes` more have
@@ -107,6 +172,19 @@ public struct Pinger: Sendable {
         bytesCredited = bytes
         lastHeard = time
         return true
+    }
+
+    /// Bytes received and not yet acknowledged (always 0 without acknowledgements).
+    public var unacknowledged: Int64 { acknowledges ? counter.unacknowledged : 0 }
+
+    /// Bytes after which an acknowledgement is due (`ReceiveCounter.step`).
+    public var step: Int { counter.step }
+
+    /// At least `LinkAck.minimumAckBytes` are unacknowledged, counting the bytes of a line
+    /// still arriving (the channel has read `channelBytes` in all). Only for a client that
+    /// adapts and acknowledges.
+    public func owesAck(channelBytes: Int64) -> Bool {
+        adapts && acknowledges && counter.owed(channelBytes: channelBytes) >= Int64(LinkAck.minimumAckBytes)
     }
 
     /// Whether the host has been silent for `limit`.

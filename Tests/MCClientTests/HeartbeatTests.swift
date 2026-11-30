@@ -144,6 +144,71 @@ actor LinkScript {
         await connection.stop()
     }
 
+    /// N2 review: on a slow link the step shrinks to a tenth of a second of the link, and
+    /// while bytes are owed, a line still arriving included, the client acknowledges them
+    /// every `Pinger.ackPoll`; the poll ends once nothing is owed.
+    /// Re-review: with an L1-era host (no `HostFeature.adaptiveAck`) the client acknowledges
+    /// as before, every 8 KiB and at the heartbeat: no step from the link, no poll, so the
+    /// host is not made to send a pong for each. A reconnect to a current host adapts again.
+    @Test func anOlderHostGetsOnlyStepAndHeartbeatAcknowledgements() async throws {
+        let older = PingChannel(pongs: .ignore, host: .linkAckOnly)
+        let current = PingChannel(pongs: .ignore)
+        let connection = connection(LinkScript([older, current]))
+        _ = await connected(connection)
+        await waitUntil { older.pings.count == 1 }
+        #expect(await connection.pinger.acknowledges)
+        #expect(await !connection.pinger.adapts)
+        let line = ServerMessage.error(String(repeating: "x", count: 980))
+        for count in 2...4 {
+            older.serve(line)
+            await waitUntil { await connection.pinger.linesHeard == count }
+            clock.advance(.milliseconds(200))
+        }
+        older.serve(.error(String(repeating: "y", count: LinkAck.minimumAckBytes)))
+        await waitUntil { await connection.pinger.linesHeard == 5 }
+        #expect(await connection.pinger.step == LinkAck.ackEveryBytes)
+        #expect(clock.waiting(for: Pinger.ackPoll) == 0)
+        #expect(older.pings.count == 1)
+        // The link drops; the next host is current: the client adapts to it.
+        older.hangUp()
+        await waitUntil { await connection.pinger.adapts }
+        #expect(await connection.pinger.acknowledges)
+        await connection.stop()
+    }
+
+    @Test func owedBytesAreAcknowledgedEveryPollUntilNoneAreOwed() async throws {
+        let channel = PingChannel(pongs: .ignore)
+        let connection = connection(LinkScript([channel]))
+        _ = await connected(connection)
+        await waitUntil { channel.pings.count == 1 }
+        // About 5 KB/s: three lines of 1 000 bytes, 200 ms apart.
+        let line = ServerMessage.error(String(repeating: "x", count: 980))
+        for count in 2...4 {
+            channel.serve(line)
+            await waitUntil { await connection.pinger.linesHeard == count }
+            clock.advance(.milliseconds(200))
+        }
+        // A current host: the client adapts.
+        #expect(await connection.pinger.adapts)
+        let step = await connection.pinger.step
+        #expect(step < LinkAck.ackEveryBytes && step >= LinkAck.minimumAckBytes)
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 0 }
+        let pings = channel.pings.count
+        channel.serve(.error(String(repeating: "y", count: LinkAck.minimumAckBytes)))
+        await waitUntil { await connection.pinger.linesHeard == 5 }
+        #expect(channel.pings.count == pings)
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 1 }
+        clock.advance(Pinger.ackPoll)
+        await waitUntil { channel.pings.count == pings + 1 }
+        #expect(await connection.pinger.unacknowledged == 0)
+        // Nothing owed at the next look: the poll ends, no more pings.
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 1 }
+        clock.advance(Pinger.ackPoll)
+        await waitUntil { await connection.ackPollTask == nil }
+        #expect(channel.pings.count == pings + 1)
+        await connection.stop()
+    }
+
     @Test func aLatePongMeasuresNothing() async throws {
         let channel = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([channel]))
