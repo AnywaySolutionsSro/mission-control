@@ -72,7 +72,8 @@ import Testing
         #expect(trust.confirmation == "Codex will record that it trusts ~/work/demo.")
         // What trusting lets Codex do, said plainly: its MCP servers run now and later.
         #expect(FolderTrust.disclosure == "Codex will load this folder's own settings, including any MCP servers it defines, "
-            + "now and in every later session. Trust only folders you trust.")
+            + "now and in every later session. Every later Codex session in this folder may then run without asking. "
+            + "Trust only folders you trust.")
         let statement = PresenceStatement.trustFolder(agent: .codex, path: Self.path)
         let at = Date(timeIntervalSince1970: 1_000)
         #expect(statement.message(signedAt: at) != PresenceStatement.trustFolder(agent: .codex, path: Self.path + "x").message(signedAt: at))

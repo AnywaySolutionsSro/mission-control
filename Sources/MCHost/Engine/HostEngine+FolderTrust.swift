@@ -146,7 +146,8 @@ extension HostEngine {
         switch result {
         case .success(let recording):
             log("host: Codex was asked, on the user's click, to trust a project folder: "
-                + (recording.trusted ? "recorded" : "not recorded") + ", \(recording.otherFolders.count) other entries changed")
+                + (recording.trusted ? "recorded" : "not recorded") + ", \(recording.otherFolders.count) other entries changed"
+                + (recording.otherFolders.isEmpty ? "" : ": " + recording.otherFolders.joined(separator: ", ")))
             var failure = recording.trusted ? nil : Self.trustNotRecorded
             if !recording.otherFolders.isEmpty {
                 let others = recording.otherFolders.map { FolderTrust.shown($0, home: projectHome) }.joined(separator: ", ")

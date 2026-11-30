@@ -81,7 +81,7 @@ extension HostEngine {
                 await releaseProposalStart(request.origin)
             }
             // Where its agent was to run (its worktree, once it has one), read before the rollback.
-            let folder = ((try? store.launchRecord(sessionId: id)) ?? nil)?.workingDirectory ?? project.path
+            let folder = launchFolder(of: id, else: project.path)
             await rollBack(session)
             log("host: starting session \(id) failed: \(Self.startFailureCode(error))")
             return [startFailure(error, folder: folder, resume: false)]
@@ -138,6 +138,13 @@ extension HostEngine {
         try? store.removeSession(id: session.id)
         await timeline?.remove(sessionId: session.id)
         try? emit(.sessionRemoved(id: session.id))
+    }
+
+    /// Where session `id`'s agent was to run, as its launch record says; `fallback` when
+    /// there is none (the start failed before it was recorded) or it cannot be read.
+    func launchFolder(of id: String, else fallback: String) -> String {
+        guard let record = try? store.launchRecord(sessionId: id) else { return fallback }
+        return record.workingDirectory
     }
 
     /// A start failure as a word for the log: an agent failure's code, else the error's type.

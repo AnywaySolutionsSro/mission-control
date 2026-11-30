@@ -2013,7 +2013,7 @@ CDX1. Host: `Sources/MCHost/Engine/HostEngine+StartOutcome.swift`,
   confirmation also shows `FolderTrust.disclosure`. The host refuses a folder that is the
   home, `/` or a system tree, is not its own real path, or lies inside a Git repository
   without being its top level (`HostEngine.recordingRefusal`), and reports any other
-  `projects` entry Codex wrote. It answers with a new reading; **Allow everything** is allowed only when that reading says
+  `projects` entry Codex wrote (in `failure`, and in the host log with the cleaned keys); a client shows that report in the note, or once as an info toast when the reading says trusted (`AppModel.applyFolderTrust`). It answers with a new reading; **Allow everything** is allowed only when that reading says
   `trusted`. A reading or recording that failed is shown in the note with **Check again**.
 - **The panel waits.** With `startOutcomes`, the panel stays open after **Start session**
   or **Resume** (`newSessionStarting`), keeping the name, the first prompt, the choices and

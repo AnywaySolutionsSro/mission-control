@@ -28,6 +28,8 @@ import Testing
         let expected = HostError(.failed, message: "Codex doesn't trust ~/demo, so it refuses Allow everything there.", reason: .untrustedFolder)
         #expect(reply == [.failure(expected)])
         #expect(await h.sessions().isEmpty)
+        // Without a launch record (a session unknown to the store) the project is the folder.
+        #expect(await h.engine.launchFolder(of: "none", else: "/fallback") == "/fallback")
         // On the wire it names the request and its folder, and keeps its reason.
         guard case .failure(let sent) = reply[0].answering(request) else { return #expect(Bool(false)) }
         #expect(sent.reason == .untrustedFolder && sent.subject?.request == RequestName.startSession && sent.subject?.path == h.project)

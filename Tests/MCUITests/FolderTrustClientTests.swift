@@ -145,7 +145,11 @@ struct FolderTrustClientTests {
         // Allow everything stays blocked until the host's new reading says trusted.
         #expect(model.newSessionBypassBlock == .untrusted)
         model.apply(Self.trust(.trusted))
-        #expect(model.newSessionBypassBlock == nil)
+        #expect(model.newSessionBypassBlock == nil && model.toast == nil)
+        // Trusted, and Codex recorded another folder too: said once, as the note is gone.
+        let report = "Codex also recorded trust for other folders: ~/code."
+        model.apply(Self.trust(.trusted, failure: report))
+        #expect(model.newSessionBypassBlock == nil && model.toast?.message == report && model.toast?.kind == .info)
     }
 
     @Test func aDeclinedTouchIDOrAFailedTrustIsShown() async {

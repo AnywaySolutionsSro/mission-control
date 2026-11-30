@@ -36,7 +36,8 @@ public struct FolderTrust: Codable, Sendable, Hashable {
 
     /// What trusting a folder lets Codex do, shown with the confirmation, word for word.
     public static let disclosure = "Codex will load this folder's own settings, including any MCP servers it defines, "
-        + "now and in every later session. Trust only folders you trust."
+        + "now and in every later session. Every later Codex session in this folder may then run without asking. "
+        + "Trust only folders you trust."
 
     /// What the confirmation shows before **Trust this folder in Codex** runs, word for word.
     public var confirmation: String {

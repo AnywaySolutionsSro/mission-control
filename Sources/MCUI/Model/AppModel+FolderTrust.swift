@@ -118,8 +118,10 @@ extension AppModel {
     /// `folderTrust`: the answer to a read or to the trust action, for a folder asked about.
     func applyFolderTrust(_ trust: FolderTrust) {
         guard trust.agent == .codex, folderTrust[trust.projectPath] != nil else { return }
-        folderTrust[trust.projectPath] = FolderTrustEntry(
-            trust: trust, failure: trust.failure.map { CardText.plain($0, maxLength: Limits.detail) })
+        let failure = trust.failure.map { CardText.plain($0, maxLength: Limits.detail) }
+        folderTrust[trust.projectPath] = FolderTrustEntry(trust: trust, failure: failure)
+        // Trusted, so the note goes: what else Codex recorded is said once, here.
+        if trust.isTrusted, let failure { showToast(.info, CardText.plain(failure, maxLength: Limits.toast)) }
     }
 
     /// A read or trust action the host refused. True when the panel shows it (no toast).

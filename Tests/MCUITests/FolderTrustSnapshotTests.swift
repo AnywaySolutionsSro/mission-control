@@ -90,6 +90,22 @@ struct FolderTrustSnapshotTests {
         #expect(renderPNG(NSHostingController(rootView: NewSessionSheet(model: model)), size: Self.sheet) != nil)
     }
 
+    /// A start or resume waiting for the Studio's answer: its button says so.
+    @Test func aPendingStartAndResumeRender() {
+        let model = model()
+        composing(model, mode: .rules)
+        model.submitNewSession()
+        #expect(model.newSessionStarting)
+        #expect(renderPNG(NSHostingController(rootView: NewSessionSheet(model: model)), size: Self.sheet) != nil)
+        let resuming = self.model()
+        resuming.beginResume(projectPath: Self.path)
+        resuming.apply(.conversations(projectPath: Self.path, items: AgentFixtures.conversations))
+        resuming.newSessionPermissionMode = .rules
+        resuming.submitNewSession()
+        #expect(resuming.newSessionStarting && resuming.newSessionMode == .resume)
+        #expect(renderPNG(NSHostingController(rootView: NewSessionSheet(model: resuming)), size: Self.sheet) != nil)
+    }
+
     @Test func resumeInAnUntrustedFolder() {
         let model = model()
         model.beginResume(projectPath: Self.path)
