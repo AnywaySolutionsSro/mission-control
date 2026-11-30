@@ -288,15 +288,30 @@ final class IdleStudio: ByteChannel, Sendable {
     private let session: SessionInfo
     private let clock: LinkClock
     private let roundTrips: [Duration]
+    private let history: [TimelineItem]
+    private let answerDelay: Duration
     private let counts = Mutex<(pings: Int, pongs: Int, git: Int, holding: Bool)>((0, 0, 0, false))
+    private let received = Mutex<[String]>([])
 
     /// Each pong first moves `clock` by the next of `roundTrips`, in turn (none: by nothing).
-    init(session: SessionInfo, clock: LinkClock, roundTrips: [Duration] = []) {
+    /// A watch is answered with `history` (none: 30 short replies); every answer but a pong
+    /// comes `answerDelay` after its request, as over a slow SSH link.
+    init(
+        session: SessionInfo, clock: LinkClock, roundTrips: [Duration] = [], history: [TimelineItem]? = nil,
+        answerDelay: Duration = .zero
+    ) {
         (stream, input) = AsyncThrowingStream.makeStream()
         self.session = session
         self.clock = clock
         self.roundTrips = roundTrips
+        self.history = history ?? (0..<30).map {
+            TimelineFixtures.assistant("r-\($0)", TimeInterval($0), "Row \($0). A reply long enough to wrap once.")
+        }
+        self.answerDelay = answerDelay
     }
+
+    /// Every request the client sent, by its wire name, in order (pings left out).
+    var requests: [String] { received.withLock { $0 } }
 
     var pings: Int { counts.withLock { $0.pings } }
     var pongs: Int { counts.withLock { $0.pongs } }
@@ -311,6 +326,9 @@ final class IdleStudio: ByteChannel, Sendable {
 
     func write(_ data: Data) async throws {
         let message = try LineCodec.decode(ClientMessage.self, from: data.dropLast())
+        if case .ping = message {} else {
+            received.withLock { $0.append(message.requestName) }
+        }
         switch message {
         case .hello:
             let line = try LineCodec.encode(ServerMessage.event(seq: 1, .snapshot(sessions: [session], pending: [])))
@@ -332,10 +350,11 @@ final class IdleStudio: ByteChannel, Sendable {
             }
         case .gitStatus(let target):
             counts.withLock { $0.git += 1 }
-            push(.gitInfo(GitFixtures.info(target, worktree: nil)))
+            answer(.gitInfo(GitFixtures.info(target, worktree: nil)))
         case .watchTimeline(let sessionId, _):
-            let items = (0..<30).map { TimelineFixtures.assistant("r-\($0)", TimeInterval($0), "Row \($0). A reply long enough to wrap once.") }
-            push(.timeline(sessionId: sessionId, items: items, reset: true))
+            answer(.timeline(sessionId: sessionId, items: history, reset: true))
+        case .listArtifacts(let sessionId):
+            answer(.artifacts(sessionId: sessionId, items: []))
         default:
             break
         }
@@ -343,6 +362,15 @@ final class IdleStudio: ByteChannel, Sendable {
 
     func close() async {
         input.finish()
+    }
+
+    /// `message`, `answerDelay` from now.
+    func answer(_ message: ServerMessage) {
+        guard answerDelay > .zero else { return push(message) }
+        Task { [answerDelay] in
+            try? await Task.sleep(for: answerDelay)
+            push(message)
+        }
     }
 
     func push(_ message: ServerMessage) {

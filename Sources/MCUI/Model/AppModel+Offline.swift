@@ -359,6 +359,7 @@ extension AppModel {
     public func apply(latency: Duration?) {
         let shown = connection == .connected ? latency : nil
         guard shown.map(LinkQuality.init) != self.latency.map(LinkQuality.init) else { return }
+        probe?.noteWrite(.latency)
         self.latency = shown
     }
 }

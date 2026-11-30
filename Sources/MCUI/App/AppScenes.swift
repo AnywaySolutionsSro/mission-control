@@ -5,32 +5,44 @@ import SwiftUI
 public struct ShellView: View {
     let shell: AppShell
 
+    /// The smallest the window gets while no role runs (choosing one, locked, failed).
+    static let minimumSize = CGSize(width: 760, height: 560)
+
     public init(shell: AppShell) {
         self.shell = shell
     }
 
     public var body: some View {
         content
+            .environment(\.renderProbe, shell.diagnostics.probe)
+            .background { frameMeter }
             .environment(\.terminalFont, shell.settings.terminalFont)
             .environment(\.sshOptions, shell.sshOptions)
             .environment(\.terminalAccess, shell.terminalAccess)
             .modifier(WindowOpenerRegistration(shell: shell))
     }
 
+    /// The frame clock, while performance diagnostics are on.
+    @ViewBuilder private var frameMeter: some View {
+        if let probe = shell.diagnostics.probe {
+            FrameMeter(probe: probe)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch shell.phase {
         case .choosingRole:
             RoleSetupView(shell: shell)
-                .frame(minWidth: 760, minHeight: 560)
+                .windowMinimum(width: Self.minimumSize.width, height: Self.minimumSize.height)
         case .running where shell.lock.isLocked:
             // Nothing of the sessions is built, let alone shown, while locked.
             LockScreen(lock: shell.lock)
-                .frame(minWidth: 760, minHeight: 560)
+                .windowMinimum(width: Self.minimumSize.width, height: Self.minimumSize.height)
         case .running:
             RootView(model: shell.model, terminalHost: shell.terminalHost, sidebar: shell.sidebar, settings: shell.settings)
         case .failed(let message):
             EmptyStateView(symbol: "exclamationmark.triangle", title: "Octopod can’t start", message: message)
-                .frame(minWidth: 760, minHeight: 560)
+                .windowMinimum(width: Self.minimumSize.width, height: Self.minimumSize.height)
                 .background { Backdrop(isWaiting: false) }
         }
     }

@@ -85,7 +85,10 @@ struct Composer: View {
         listing.rows
     }
 
+    @Environment(\.renderProbe) private var probe
+
     var body: some View {
+        let _ = probe?.note(.composer)
         let listed = listing
         let items = listed.rows
         VStack(alignment: .leading, spacing: Metrics.md) {

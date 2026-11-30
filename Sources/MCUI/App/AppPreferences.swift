@@ -43,6 +43,9 @@ public struct AppPreferences: @unchecked Sendable {
     static let fontSizeKey = "MissionControl.terminalFontSize"
     static let toolStepsKey = "MissionControl.toolSteps"
     static let supervisorGoalsHiddenKey = "MissionControl.supervisorGoalsHidden"
+    /// Also a launch argument: `-MissionControl.performanceDiagnostics YES` (UserDefaults reads
+    /// its arguments domain first).
+    public static let performanceDiagnosticsKey = "MissionControl.performanceDiagnostics"
 
     // UserDefaults is documented thread-safe.
     let defaults: UserDefaults
@@ -72,6 +75,12 @@ public struct AppPreferences: @unchecked Sendable {
     public var supervisorGoalsHidden: Bool {
         get { defaults.object(forKey: Self.supervisorGoalsHiddenKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.supervisorGoalsHiddenKey) }
+    }
+
+    /// Performance diagnostics (`PerfDiagnostics`); off unless turned on.
+    public var performanceDiagnostics: Bool {
+        get { defaults.bool(forKey: Self.performanceDiagnosticsKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.performanceDiagnosticsKey) }
     }
 
     public var terminalFont: TerminalFont {

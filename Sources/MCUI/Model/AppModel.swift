@@ -255,6 +255,9 @@ public final class AppModel {
     @ObservationIgnored var timelineOrder: [String] = []
     /// The per-frame gate for timeline items and the idle sessions' clocks (`AppModel+Timeline`).
     @ObservationIgnored let timelineFlow = TimelineFlow()
+    /// Counts the model's writes and the host's messages while performance diagnostics are
+    /// on (`PerfDiagnostics`), and in tests; nil otherwise.
+    @ObservationIgnored var probe: RenderProbe?
 
     // MARK: Drafts and modes
 
@@ -769,6 +772,7 @@ public final class AppModel {
     }
 
     public func tick() {
+        probe?.noteWrite(.clock)
         now = clock()
         refreshReconnectChip()
         expireModeChanges()

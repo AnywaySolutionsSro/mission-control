@@ -17,6 +17,10 @@ public struct RootView: View {
     /// The sidebar's slot as drawn: full or rail, and moving.
     @State private var slot: PanelMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.renderProbe) private var probe
+
+    /// The smallest the window gets while a role runs.
+    static let minimumSize = CGSize(width: 960, height: 620)
 
     public init(
         model: AppModel, terminalHost: HostAddress?, sidebar: SidebarLayout = SidebarLayout(), settings: AppSettings? = nil
@@ -105,7 +109,8 @@ public struct RootView: View {
         .onChange(of: model.isComposingSession, composerChanged)
         .task { await model.runClock() }
         .onAppear(perform: model.coalesceTimelineFrames)
-        .frame(minWidth: 960, minHeight: 620)
+        // The window's minimum, answered without measuring the window (FEEL3).
+        .windowMinimum(width: Self.minimumSize.width, height: Self.minimumSize.height, probe: probe)
     }
 
     @ViewBuilder private var content: some View {

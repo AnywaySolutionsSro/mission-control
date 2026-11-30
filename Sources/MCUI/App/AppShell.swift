@@ -245,6 +245,8 @@ public final class AppShell {
     @ObservationIgnored public private(set) var updater: (any Updater)?
     /// The Settings window's app-wide choices.
     @ObservationIgnored public private(set) var settings: AppSettings!
+    /// Performance diagnostics (`client-perf.log`), on while the setting is.
+    @ObservationIgnored public private(set) var diagnostics: PerfDiagnostics!
     /// The host's own settings, while this Mac runs the host.
     public private(set) var hostSettings: HostSettings?
     /// The supervisor's API key, while this Mac runs the host (which owns the key).
@@ -290,6 +292,7 @@ public final class AppShell {
         )
         model.toolSteps = settings.toolSteps
         settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
+        startDiagnostics(logs: try? environment.options.get().paths.logsDir)
         model.attention.use(store: store.preferences.attentionMarks)
         let preferences = store.preferences
         model.supervisorPage.useGoalsColumnPreference(collapsed: preferences.supervisorGoalsHidden) {
@@ -328,6 +331,17 @@ public final class AppShell {
     }
 
     public var versionLabel: String { environment.versionLabel }
+
+    /// Performance diagnostics, writing to `logs` (nowhere when the launch failed), on as
+    /// the setting says.
+    private func startDiagnostics(logs: URL?) {
+        let diagnostics = PerfDiagnostics(
+            model: model, makeWriter: { logs.map(PerfDiagnostics.logWriter(directory:)) },
+            link: { [weak self] in PerfDiagnostics.linkName(isRemote: self?.terminalHost != nil) })
+        self.diagnostics = diagnostics
+        settings.onDiagnosticsChange = { diagnostics.set(on: $0) }
+        diagnostics.set(on: settings.performanceDiagnostics)
+    }
 
     /// The update prompt's line about pending decisions: only where the host runs, since
     /// only there does the update restart the engine that holds them.

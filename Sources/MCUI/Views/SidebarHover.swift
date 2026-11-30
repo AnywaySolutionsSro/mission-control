@@ -72,7 +72,14 @@ final class SidebarPointer {
     private(set) var isInside = false
 
     func set(_ inside: Bool) {
+        _ = update(inside)
+    }
+
+    /// Writes only a change, so a repeated report invalidates nothing; true when it changed.
+    func update(_ inside: Bool) -> Bool {
+        guard inside != isInside else { return false }
         isInside = inside
+        return true
     }
 }
 

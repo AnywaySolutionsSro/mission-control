@@ -102,6 +102,10 @@ struct ConversationList: View {
 
     var body: some View {
         let _ = probe?.note(.conversationList)
+        SizingProbe(probe: probe) { list }
+    }
+
+    private var list: some View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
                 if hasEarlier {
@@ -243,6 +247,7 @@ struct ConversationList: View {
     /// The list's real follow-tail path: report crossing the follow line, and scroll as
     /// `TailFollower` says (`TailFollowLogic.react`).
     func geometryChanged(_ old: ListMetrics, _ new: ListMetrics) {
+        probe?.noteScroll()
         seen.distanceFromBottom = new.distanceFromBottom
         apply(TailFollowLogic.react(
             old: old, new: new, follower: follow.follower, userScrolling: TailFollowLogic.isUserDriven(phase)))

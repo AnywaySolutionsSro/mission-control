@@ -37,6 +37,17 @@ public final class AppSettings {
     /// Hands a new tool-steps choice to whatever draws conversations (the shell: its model).
     @ObservationIgnored public var onToolStepsChange: @MainActor (ToolStepsChoice) -> Void = { _ in }
 
+    /// Performance diagnostics: one summary line a second in `client-perf.log` while on.
+    public var performanceDiagnostics: Bool {
+        didSet {
+            preferences.performanceDiagnostics = performanceDiagnostics
+            onDiagnosticsChange(performanceDiagnostics)
+        }
+    }
+
+    /// Hands the diagnostics switch to whatever counts (the shell: its `PerfDiagnostics`).
+    @ObservationIgnored public var onDiagnosticsChange: @MainActor (Bool) -> Void = { _ in }
+
     public var terminalFont: TerminalFont {
         didSet { preferences.terminalFont = terminalFont }
     }
@@ -78,6 +89,7 @@ public final class AppSettings {
         suggestions = SuggestionNoticeSettings(preferences: preferences)
         terminalFont = preferences.terminalFont
         toolSteps = preferences.toolSteps
+        performanceDiagnostics = preferences.performanceDiagnostics
         checksForUpdatesAutomatically = updater?.automaticallyChecksForUpdates ?? false
         applyAppearance(appearance)
     }

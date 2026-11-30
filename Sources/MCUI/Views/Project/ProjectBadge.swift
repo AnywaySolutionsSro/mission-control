@@ -10,7 +10,10 @@ struct ProjectBadge: View {
     let name: String
     let size: CGFloat
 
+    @Environment(\.renderProbe) private var probe
+
     var body: some View {
+        let _ = probe?.note(.projectBadge)
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
         Group {
             if let image = logos.image(for: projectPath) {
