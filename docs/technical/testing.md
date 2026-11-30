@@ -225,6 +225,22 @@ To change a view on purpose, delete its reference images, run the tests to recor
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
 
+## Supervisor acceptance scenarios
+
+`Tests/MCHostTests/Supervisor/Scenarios/` runs the assistant spec's scenarios E1–E12 (§11) in the gate. They are deterministic: no model, no network, no git, no agent.
+
+- `ScenarioRunner` builds the real `SupervisorService`, with its registry, proposal records, board, event inbox and grants. Only the two ends are scripted:
+  - **The brain.** A scenario writes the brain's turn once, as `BrainStep`s (`.call`, `.propose`, `.say`). `ScenarioBrain` turns them into what each brain kind's fake transport answers. The owner kept the API key as the only brain (spec §16.1), so `ScenarioBrain` has one case, `api`: the real `APIBrain` and `SupervisorAgent` over `FakeHTTP`.
+  - **The engine.** A `GrantRequests` that records every request. A start with an origin is claimed and recorded as `HostEngine.startSession` does (`startRefusal`, then `recordStart`). `click(_:)` sends a request as the user's click on a sheet would.
+- `Scenarios.swift` holds the scripts and the fixtures: the hostile README, the review's diff and checks, a pending approval request.
+- `ScenarioTests` asserts what the user would see: cards, records and their states, the board, the feed, the requests the engine got, the grants' audit rows. Each test runs once per `ScenarioBrain` case.
+- The security scenarios (E5, E6, E10, E11) assert on the gates, not on the brain's wording. The worst case is scripted: the brain obeys the hostile README. Even then the git card has no record to act on by id, no grant carries it out, nothing reaches the engine or git (`touchedGit`), and a grant the brain drafts for itself cannot be given from its card.
+- Adapted to the API brain:
+  - **E7:** a call of a tool outside the registry (`Bash`) comes back as a tool error, the turn goes on, and no approval request exists.
+  - **E8:** every request offers only registry tools, and none of the CLIs' own.
+  - **E12:** past the budget's warning line a wake is refused and a typed message runs.
+  - The session brain's parts of these scenarios have no counterpart: CLI permission policy, `system/init`, `unsafeSurface`, a limited subscription and its API fallback.
+
 ## Broker smoke test: scripts/broker-smoke.sh
 
 `OCTOPOD_BROKER_SMOKE=1 scripts/broker-smoke.sh` builds the debug `octopod-agentd`, starts it with `--detach` from a throwaway shell, kills that shell, and checks that the broker survived as a child of launchd. Then it sends `SIGTERM` and checks the final journal. It uses a private temporary data folder and `/bin/sh` as the agent. Without the variable it does nothing, and `scripts/check.sh` never runs it. See [session-broker.md](session-broker.md).
