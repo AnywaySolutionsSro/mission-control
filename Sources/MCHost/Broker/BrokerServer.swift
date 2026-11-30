@@ -126,10 +126,16 @@ final class BrokerChannel: Sendable {
         _ = fcntl(descriptor, F_SETFL, 0)
     }
 
+    /// Where deadlines are checked. A queue of its own gets a thread even when Dispatch's
+    /// shared pool (`DispatchQueue.global()`) is full, so a deadline is not held back until
+    /// what it guards against (a slow hello, a stuck write) has already happened. Its work is
+    /// short: a look at the state and at most a `shutdown`.
+    private static let timerQueue = DispatchQueue(label: "octopod.broker.timer")
+
     static let schedule: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = { delay, work in
         let (seconds, attoseconds) = delay.components
         let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
-        DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
+        timerQueue.asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
     }
 
     deinit {

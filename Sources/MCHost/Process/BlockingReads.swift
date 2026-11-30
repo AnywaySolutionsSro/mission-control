@@ -14,6 +14,10 @@ public struct BlockingReads: Sendable {
     public static let defaultTimeout: Duration = .seconds(5)
     public static let defaultMaxWaiting = 16
 
+    /// Where every instance's deadline fires. Not the shared pool: a held pool would keep the
+    /// caller waiting past `timeout`. Its work only resumes a continuation.
+    private static let deadlines = DispatchQueue(label: "octopod.blocking-reads.deadlines")
+
     private let queue: DispatchQueue
     private let timeout: Duration
     private let maxWaiting: Int
@@ -40,7 +44,7 @@ public struct BlockingReads: Sendable {
             }
             let (seconds, attoseconds) = timeout.components
             let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
-            DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds)) { answer.resume(nil) }
+            Self.deadlines.asyncAfter(deadline: .now() + .nanoseconds(nanoseconds)) { answer.resume(nil) }
         }
     }
 
