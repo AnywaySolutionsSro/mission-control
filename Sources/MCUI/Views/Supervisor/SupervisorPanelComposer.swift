@@ -63,14 +63,11 @@ struct SupervisorPanelComposer: View {
         model.threadKey(key, on: .panel)
     }
 
-    /// Escape closes the panel (docked: leaves it); the editor then hands the keyboard back itself.
+    /// Escape closes the panel (docked: leaves it), and the keyboard goes back to where a
+    /// question asked from the palette took it from; else the editor hands it back itself.
     func command(_ command: EditorCommand) -> Bool {
         if command == .cancel {
-            if isDocked {
-                model.leaveDockedSupervisor()
-            } else {
-                model.closeSupervisorPanel()
-            }
+            model.cancelSupervisorComposer(isDocked: isDocked)
         }
         return false
     }

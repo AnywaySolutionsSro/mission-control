@@ -2,7 +2,7 @@
 
 ## The Dashboard
 
-The Dashboard (⌘4) shows how the Studio and your subscriptions are doing.
+The Dashboard (⌘5) shows how the Studio and your subscriptions are doing.
 
 ![The Dashboard](../../Tests/MCUITests/__Snapshots__/DashboardSnapshotTests/dashboardNormal.dashboard-normal-light.png)
 

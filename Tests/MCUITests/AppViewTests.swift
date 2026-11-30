@@ -141,6 +141,8 @@ struct AppViewTests {
         #expect(running.model.selection.area == .sessions)
         actions.showDecided()
         #expect(running.model.selection.area == .decided)
+        actions.showSupervisor()
+        #expect(running.model.selection.area == .supervisor)
         actions.showDashboard()
         #expect(running.model.selection.area == .dashboard)
         actions.showInbox()

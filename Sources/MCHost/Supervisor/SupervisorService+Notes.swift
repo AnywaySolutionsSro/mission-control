@@ -34,7 +34,7 @@ extension SupervisorService {
             log("supervisor: cannot save a note: \(error)")
             return [.error(HostErrorText.storeFailure)]
         }
-        return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
+        return pushNotes(of: projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }
 
     /// Deletes one of a listed project's notes, or (`SupervisorNotesStore.globalScope`) a
@@ -50,11 +50,7 @@ extension SupervisorService {
             log("supervisor: cannot delete a note: \(error)")
             return [.error(HostErrorText.storeFailure)]
         }
-        guard !isGlobal else {
-            pushNotes(of: projectPath)
-            return []
-        }
-        return pushState(projectPath) ? [] : [.error(HostErrorText.storeFailure)]
+        return pushNotes(of: projectPath) ? [] : [.error(HostErrorText.storeFailure)]
     }
 
     /// "that looks like a secret", as `propose_note` refuses it; the other two do not arise

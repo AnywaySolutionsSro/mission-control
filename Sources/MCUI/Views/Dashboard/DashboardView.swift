@@ -1,7 +1,7 @@
 import MCProtocol
 import SwiftUI
 
-/// The Dashboard (⌘4): usage limits, the Studio's health and what each session uses,
+/// The Dashboard (⌘5): usage limits, the Studio's health and what each session uses,
 /// on flat cards. The host samples health only while this shows.
 struct DashboardView: View {
     @Bindable var model: AppModel

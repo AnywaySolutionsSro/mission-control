@@ -6,9 +6,10 @@ import MCProtocol
 /// ⌘J panel is not drawn on Home (no second copy). In a narrow window Home shows the usual
 /// edge tab and panel instead (`dockFits`).
 extension AppModel {
-    /// The docked panel is on screen: Home shows, and its window is wide enough.
+    /// The docked panel is on screen: Home shows, and its window is wide enough; or the
+    /// Supervisor page shows, whose thread column it is at every width.
     public var isSupervisorDocked: Bool {
-        isShowingHome && supervisorPanel.dockFits
+        (isShowingHome && supervisorPanel.dockFits) || isShowingSupervisorPage
     }
 
     /// The thread is wanted: the ⌘J panel is open, or the docked one shows.
@@ -55,6 +56,7 @@ extension AppModel {
 
     /// Escape in the docked composer: the panel stays, the window takes the keyboard back.
     public func leaveDockedSupervisor() {
+        supervisorPanel.askedFrom = nil
         guard supervisorPanel.isFocused else { return }
         supervisorPanel.isFocused = false
         blurToken += 1

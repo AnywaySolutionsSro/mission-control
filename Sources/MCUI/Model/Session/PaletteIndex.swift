@@ -13,9 +13,18 @@ public struct PaletteIndex: Equatable, Sendable {
 
     init(rows: [PaletteRow]) {
         self.rows = rows
-        names = rows.map { String($0.title.dropFirst()).lowercased() }
+        names = rows.map { Self.name(of: $0.title) }
         summaries = rows.map { $0.summary.lowercased() }
         version = UUID()
+    }
+
+    /// The marks a title may start with, which ranking leaves out: a command's `/`, an agent's
+    /// `@`, a place's `›`.
+    static let marks: Set<Character> = ["/", "@", Character(CommandPalette.placeMark)]
+
+    /// A title as ranking compares it: without its leading mark, lower-cased.
+    static func name(of title: String) -> String {
+        (title.first.map(marks.contains) == true ? String(title.dropFirst()) : title).lowercased()
     }
 
     public static func == (lhs: PaletteIndex, rhs: PaletteIndex) -> Bool {

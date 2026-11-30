@@ -192,6 +192,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case editNote(id: UUID, text: String)
     /// The user vouches for a saved note again ("check" in the memory view).
     case confirmNote(id: UUID)
+    /// Subscribes this client to every note (the memory view): answered with `memoryNotes`,
+    /// sent again after every change of any note. Sent only to a host that announces
+    /// `HostFeature.memoryView`.
+    case openMemory
+    case closeMemory
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
     /// The host answers with `conversations` for this (scanned) project.
@@ -533,6 +538,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and
     /// after every change).
     case globalNotes([SupervisorNote])
+    /// Every note, global first, then each listed project's, to the memory view's clients (on
+    /// `openMemory` and after every change). `more` counts the notes left out to keep the line
+    /// within `MemoryWire.maxBytes`.
+    case memoryNotes(notes: [SupervisorNote], more: Int)
     /// What became of the config change of message `messageId`: after an apply or an undo,
     /// and with the global thread for every change applied before.
     case configChangeState(messageId: UUID, state: ConfigChangeState)

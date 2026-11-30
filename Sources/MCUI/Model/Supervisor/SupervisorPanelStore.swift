@@ -13,6 +13,10 @@ public enum SupervisorContextTarget: Hashable, Sendable {
     case project(String)
     /// Home, the landing page, with the panel docked beside it.
     case home
+    /// The Supervisor page: its goals board, with the thread docked beside it.
+    case supervisor
+    /// The Supervisor page's Memory tab: the notes it lists.
+    case memory
 }
 
 /// A one-tap question above the panel's composer, chosen by what the panel is about.
@@ -129,6 +133,9 @@ public final class SupervisorPanelStore {
     public internal(set) var isDoctor = false
     /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
     public internal(set) var dockFits = true
+    /// Where the keyboard was before a question asked from the palette put it in this
+    /// composer: Escape there gives it back (`cancelSupervisorComposer`).
+    public internal(set) var askedFrom: FocusReturn?
     /// The hook tests this client sent (`runHookTest`) and the host has neither marked as run
     /// nor refused: their cards wait and do not send again. An error answering one clears it.
     public internal(set) var hookTestsRunning: Set<UUID> = []

@@ -16,6 +16,9 @@ struct PaletteFieldActions {
     var onDigit: ((Int) -> Void)?
     /// The field gave up the keyboard (a click elsewhere).
     var onEnd: (() -> Void)?
+    /// ⌥↩ (`ShortcutCatalog`'s "palette-ask"), which AppKit delivers as a newline that ignores
+    /// the field editor; nil leaves it to the field.
+    var onAsk: (() -> Void)?
 }
 
 /// The keys of the palette's field, the sheet's field and the sheet's key catcher, in one
@@ -28,6 +31,9 @@ enum PaletteKeys {
             if !isRepeat { actions.onSubmit() }
         case #selector(NSResponder.cancelOperation(_:)):
             if !isRepeat { actions.onCancel() }
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            guard let ask = actions.onAsk else { return false }
+            if !isRepeat { ask() }
         case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)): break
         case #selector(NSResponder.moveUp(_:)): return call(actions.onMove, -1)
         case #selector(NSResponder.moveDown(_:)): return call(actions.onMove, 1)

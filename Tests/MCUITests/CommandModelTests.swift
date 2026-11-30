@@ -78,11 +78,12 @@ struct CommandModelTests {
         #expect(model.palette == nil)
     }
 
-    @Test func thePaletteNeedsAShownSession() {
+    @Test func outsideASessionThePaletteIsTheSupervisorsAndThePlaces() {
         let model = makeModel()
         model.selection.area = .inbox
-        #expect(!model.togglePalette())
-        #expect(model.palette == nil)
+        #expect(model.togglePalette())
+        #expect(model.palette?.sessionId == nil && model.commandBackdrop?.sessionId == nil)
+        #expect(model.palette?.rows.allSatisfy { $0.section == SupervisorPaletteRows.section } == true)
     }
 
     @Test func arrowsMoveAndWrapAndReturnChoosesTheHighlightedRow() {
@@ -106,8 +107,9 @@ struct CommandModelTests {
         let model = makeModel()
         model.togglePalette()
         model.setPaletteQuery("nothing-like-this")
+        // Only the row that would ask the Supervisor (A7): nothing else to move to or choose.
+        #expect(model.palette?.rows.map(\.title) == ["Ask the Supervisor: nothing-like-this"])
         model.movePaletteSelection(by: 1)
-        model.choosePaletteRow()
         model.choosePaletteRow(at: 5)
         #expect(model.palette?.selection == 0)
         #expect(sent.all.isEmpty)
@@ -126,9 +128,9 @@ struct CommandModelTests {
         #expect(model.commandArgument != nil)
         model.selection.area = .inbox
         #expect(model.commandArgument == nil && !model.isEditingText)
-        // A query for a session that went does nothing.
+        // Outside a session ⌘K opens the palette of every area (A7).
         model.togglePalette()
-        #expect(model.palette == nil)
+        #expect(model.palette?.sessionId == nil)
     }
 
     // MARK: Actions

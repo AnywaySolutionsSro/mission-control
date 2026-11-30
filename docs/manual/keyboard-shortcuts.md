@@ -3,7 +3,7 @@
 Press ⌘/ anywhere, or `?` on a list, for the **Keyboard shortcuts** overlay. It lists every shortcut that works where the keyboard is at that moment. ↑, ↓, Page Up and Page Down scroll it. Escape, ⌘/ or a click outside closes it.
 
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
-⌘N, ⌘F, ⌘0–⌘4 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
+⌘N, ⌘F, ⌘0–⌘5 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
 
 ## Anywhere
 
@@ -14,7 +14,9 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘1 | Inbox |
 | ⌘2 | Sessions |
 | ⌘3 | Decided for you |
-| ⌘4 | Dashboard |
+| ⌘4 | The Supervisor page, with the keyboard in its message field |
+| ⌘5 | Dashboard |
+| ⌘K | Open or close the command palette |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
 | ⇧⌘J | Turn the supervisor's Doctor mode on or off |
@@ -79,7 +81,7 @@ After a decision moves the keyboard to the next waiting card, and when the windo
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
-| ⌘K | Open or close the command palette |
+| ⌘K | Open or close the command palette, with the session's commands first |
 | ⇧⌘A | Open or close the Agents view |
 
 On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
@@ -107,9 +109,10 @@ On the conversation, `j` and `k` move through the turns, `o` or Return opens or 
 
 | Keys | Does |
 |---|---|
-| Typing | Find a command |
+| Typing | Find a command, a supervisor row, a session or a project |
 | ↑ ↓ | Move through the list |
-| Return | Run the highlighted command. Right after ⌘K no row is highlighted: type or move first |
+| Return | Run the highlighted command. Right after ⌘K no row is highlighted (type or move first), except **Start the next step: …** on the Supervisor page or a project page |
+| ⌥Return | Ask the supervisor what you typed, with what is on screen. Escape in its message field brings the keyboard back where it was |
 | Escape, or a click outside | Close the palette; the keyboard goes back where it was |
 
 In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.
@@ -170,6 +173,20 @@ These work after you click a goal or a step on a project page's **Goals** board 
 | ⌥↑ / ⌥↓ | Move the selected goal up / down |
 | ← / → | Fold / unfold the selected goal's steps |
 | Escape | Leave the board |
+
+## Memory
+
+On the Supervisor page's **Memory** tab, after a click on a note:
+
+| Keys | Does |
+|---|---|
+| `j` / ↓, `k` / ↑ | Next / previous note |
+| Return | Confirm a note marked **check**; on any other note, edit it |
+| `e` | Edit the note |
+| ⌫ | Delete the note (with **Undo**) |
+| Escape | Leave the list |
+
+While a note is edited, Return saves it and Escape keeps it as it was.
 
 ## Supervisor cards
 
