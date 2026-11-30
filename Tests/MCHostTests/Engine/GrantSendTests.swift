@@ -6,6 +6,11 @@ import Testing
 /// A standing grant's message to its own idle session goes through `handle`, as a click's.
 @Suite(.timeLimit(.minutes(1)))
 struct GrantSendTests {
+    private static func isDelivered(_ reply: ServerMessage) -> Bool {
+        guard case .inputState(_, _, .delivered) = reply else { return false }
+        return true
+    }
+
     @Test func aGrantsMessageToItsIdleSessionIsSent() async throws {
         let harness = try EngineHarness()
         defer { harness.cleanup() }
@@ -25,7 +30,9 @@ struct GrantSendTests {
         try harness.store.upsert(session.with(status: .idle, lastActivity: harness.clock.now))
         let grant = try #require(try GrantStore(store: harness.store).live(now: harness.clock.now).first).id
         let before = recorder.transport?.written.count ?? 0
-        #expect(await engine.performGranted(.sendText(sessionId: session.id, text: "go on"), grant: grant) == [])
+        // Sent under an id of its own (the Supervisor's mark): delivered, nothing refused.
+        let reply = await engine.performGranted(.sendText(sessionId: session.id, text: "go on"), grant: grant)
+        #expect(!reply.isEmpty && reply.allSatisfy(Self.isDelivered), "\(reply)")
         #expect(await eventually { (recorder.transport?.written.count ?? 0) > before })
         #expect(recorder.transport?.written.last.map { "\($0)".contains("go on") } == true)
     }
