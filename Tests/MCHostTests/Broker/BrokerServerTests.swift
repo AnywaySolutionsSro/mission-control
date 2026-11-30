@@ -63,7 +63,64 @@ struct ServedBroker {
     }
 }
 
-@Suite struct BrokerServerTests {
+/// Hello deadlines that pass only when the test calls `pass()`. Every other scheduled check
+/// (a write's `sendTimeout`) is kept and never run.
+private final class HelloDeadlines: Sendable {
+    /// Far beyond any test: only `pass()` ends it.
+    static let timeout: Duration = .seconds(3_600)
+
+    private let scheduled = Mutex<[(delay: Duration, work: @Sendable () -> Void)]>([])
+
+    var schedule: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void {
+        { [self] delay, work in scheduled.withLock { $0.append((delay, work)) } }
+    }
+
+    /// Hello deadlines that are set and have not passed.
+    var armed: Int { scheduled.withLock { $0.filter { $0.delay == Self.timeout }.count } }
+
+    /// Every armed hello deadline passes now.
+    func pass() {
+        let due = scheduled.withLock { list -> [@Sendable () -> Void] in
+            defer { list.removeAll { $0.delay == Self.timeout } }
+            return list.filter { $0.delay == Self.timeout }.map(\.work)
+        }
+        due.forEach { $0() }
+    }
+}
+
+/// A host's end of the socket, written byte by byte with plain blocking writes: what was
+/// written is in the broker's socket when `write` returns.
+private struct RawHost {
+    let descriptor: Int32
+
+    init(path: String) throws {
+        descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(descriptor >= 0)
+        var one: Int32 = 1
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        let connected = try BrokerSocket.withAddress(path) { Darwin.connect(descriptor, $0, $1) }
+        try #require(connected == 0)
+    }
+
+    /// False when the broker has closed its end.
+    func write(_ bytes: [UInt8]) -> Bool { Darwin.write(descriptor, bytes, bytes.count) == bytes.count }
+
+    /// The broker closed the connection without a byte, read off the cooperative pool.
+    var endsWithoutAReply: Bool {
+        get async {
+            await withCheckedContinuation { done in
+                Thread.detachNewThread { [descriptor] in
+                    var byte: UInt8 = 0
+                    done.resume(returning: Darwin.read(descriptor, &byte, 1) <= 0)
+                }
+            }
+        }
+    }
+
+    func close() { Darwin.close(descriptor) }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct BrokerServerTests {
     @Test func aHostTalksToTheBrokerOverItsSocket() async throws {
         let served = try ServedBroker()
         #expect(TempDir.mode(URL(fileURLWithPath: served.path)) == 0o600)
@@ -188,28 +245,35 @@ struct ServedBroker {
         await served.shutDown()
     }
 
+    /// The hello deadline is the test's (`HelloDeadlines`): it passes when the test says so,
+    /// never because the machine is busy, so nothing here races real time.
     @Test func aConnectionThatSaysNothingIsDropped() async throws {
+        let deadlines = HelloDeadlines()
         var options = BrokerServer.Options()
-        options.helloTimeout = .milliseconds(50)
+        options.helloTimeout = HelloDeadlines.timeout
+        options.channel.schedule = deadlines.schedule
         let served = try ServedBroker(options)
         let silent = try served.client()
+        try #require(await eventually { deadlines.armed == 1 })
+        deadlines.pass()
         #expect(await silent.endsWithoutAReply)
-        // The time is for the whole hello: one that trickles in is dropped at the same moment.
-        let slow = try served.client()
+        // The time is for the whole hello: one that has all arrived but its last byte when
+        // the time is up is dropped, and the last byte comes too late.
+        let slow = try RawHost(path: served.path)
+        defer { slow.close() }
+        try #require(await eventually { deadlines.armed == 1 })
         let hello = try BrokerLine.encode(HostToBroker.hello(protocols: [1], build: BrokerFixture.build, afterSeq: nil), maxBytes: .max)
-        let trickle = Task {
-            for byte in hello {
-                slow.sendRaw(Data([byte]))
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-        }
+        for byte in hello.dropLast() { try #require(slow.write([byte])) }
+        deadlines.pass()
         #expect(await slow.endsWithoutAReply)
-        await trickle.value
+        _ = slow.write([try #require(hello.last)])
         #expect(await !served.b.broker.isAttached)
-        // Once attached, a host may stay silent for as long as it likes.
+        // Once attached, a host may stay silent for as long as it likes: its deadline passes
+        // and nothing happens.
         let client = try served.client()
         #expect(try await client.hello()?.isWelcome == true)
-        try await Task.sleep(for: .milliseconds(150))
+        #expect(deadlines.armed == 1)
+        deadlines.pass()
         try client.send(.ping)
         #expect(await client.next() == .pong)
         await served.shutDown()
@@ -321,7 +385,7 @@ struct ServedBroker {
 }
 
 /// The connection itself, over a socket pair.
-@Suite struct BrokerChannelTests {
+@Suite(.timeLimit(.minutes(1))) struct BrokerChannelTests {
     /// A channel and the raw descriptor of its other end.
     private func pair(_ limits: BrokerChannel.Limits = .init()) throws -> (channel: BrokerChannel, other: Int32) {
         var ends: [Int32] = [-1, -1]
@@ -438,6 +502,16 @@ struct ServedBroker {
         // A check that comes after the connection closed does nothing.
         channel.send(Data("late\n".utf8))
         #expect(scheduled.withLock { $0.isEmpty })
+    }
+
+    /// A deadline's check runs on the broker's own timer queue, never on Dispatch's shared
+    /// pool: a full pool (`SystemProcessRunnerPoolTests` holds it) would otherwise hold back
+    /// the hello deadline until a slow hello has landed in full.
+    @Test func aDeadlineRunsOnItsOwnQueue() async {
+        let label = await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+            BrokerChannel.schedule(.zero) { done.resume(returning: String(cString: __dispatch_queue_get_label(nil))) }
+        }
+        #expect(label == "octopod.broker.timer")
     }
 
     @Test func aWriteThatMakesNoProgressClosesTheConnection() async throws {
