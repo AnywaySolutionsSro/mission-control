@@ -20,7 +20,8 @@ Both run on the user's own login. The host sets no API key for a session, and it
 
 `AgentInventory` (`Sources/MCHost/Lifecycle/AgentInventory.swift`) finds the CLIs and asks them, read-only, for their version, sign-in state and, for Codex, models.
 
-- It looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on the login shell's `PATH`.
+- It probes the executables the config names first: `claudePath`, and `codexPath` when it names one (`AgentLifecycle.standard(claudePath:codexPath:…)`, from `HostRuntime`). So it asks the agents the sessions run. Only when a configured path is not an executable does it look further.
+- After those it looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on the login shell's `PATH`.
 - Every call goes through `ProcessRunning`, which bounds its time and output. Every answer is checked before use.
 - The result is cached until the next refresh.
 

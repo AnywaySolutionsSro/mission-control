@@ -111,9 +111,7 @@ struct GitPanelTests {
     @Test func refreshingRepeatsUntilCancelled() async {
         let model = makeModel()
         let task = Task { await model.git.keepRefreshed(GitFixtures.project, every: .milliseconds(5)) }
-        for _ in 0..<200 where sent.all.count < 2 {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        _ = await eventually { sent.all.count >= 2 }
         task.cancel()
         await task.value
         #expect(sent.all.count >= 2)
@@ -254,9 +252,7 @@ struct GitPanelTests {
     @Test func refreshModifierRefreshesItsTarget() async {
         let model = makeModel()
         let task = Task { await GitRefresh(model: model.git, target: GitFixtures.project).refresh() }
-        for _ in 0..<200 where sent.all.isEmpty {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        _ = await eventually { !sent.all.isEmpty }
         task.cancel()
         await task.value
         #expect(sent.all.first == .gitStatus(target: GitFixtures.project))

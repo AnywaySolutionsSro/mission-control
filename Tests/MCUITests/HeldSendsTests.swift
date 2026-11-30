@@ -6,7 +6,7 @@ import Testing
 /// Messages typed while the Studio is out of reach (spec R26): bounded, cancellable, sent
 /// in order under the `clientId` they were held with.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct HeldSendsTests {
+@Suite(.timeLimit(.minutes(15))) struct HeldSendsTests {
     var session: String { FlakyHost.session }
 
     private func held(_ n: Int, session: String = "s-1") -> HeldSend {

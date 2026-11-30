@@ -8,10 +8,12 @@ private func tempPath() -> String {
     NSTemporaryDirectory() + "mc-store-\(UUID().uuidString).sqlite"
 }
 
+/// Driven like every session this host stores: a session stored without a drive reads back
+/// as structured (`MigrationSequenceTests`), so only a driven one round-trips unchanged.
 private func session(_ id: String = "s1", status: SessionStatus = .working, task: String? = "task") -> SessionInfo {
     SessionInfo(
         id: id, name: "name-\(id)", projectPath: "/p/\(id)", status: status,
-        lastActivity: Date(timeIntervalSince1970: 1_700_000_000.25), task: task
+        lastActivity: Date(timeIntervalSince1970: 1_700_000_000.25), task: task, drive: .structured
     )
 }
 

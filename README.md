@@ -85,6 +85,8 @@ created with:
 - `projectRoots`: `["~/code"]`. The git repositories directly inside these folders are the
   projects you can start sessions in.
 - `claudePath` and `tmuxPath`: resolved once. Edit them if you move either tool.
+- `codexPath`: the first `codex` found, when there is one. Sessions run the `claude` and
+  `codex` these name, and the agent list in Settings asks those same programs.
 - `ntfy`: a random topic, disabled. Set it up in Settings, not here (see below).
 
 Restart the app after editing `config.json`.
@@ -316,12 +318,21 @@ scripts/e2e.sh          # end-to-end test of the built bundle
 ```
 
 `scripts/e2e.sh` starts the bundle's binary headless (`Octopod --host-only`) with a
-temporary `MC_HOST_ROOT` and a private tmux server (`MC_TMUX_SERVER`, honoured only with
-`--host-only`). No agent runs: sessions and approvals are covered by the Swift tests with
-scripted agents. The script drives the control socket with `nc -U` JSON lines and checks
-that the installed `mc-relay` bridges the control socket and refuses a shell command, a
-forward of a port no session owns and a forward of port 22, that the control socket answers (`hello` → snapshot, the
-configured project, an unknown session refused), that no file of the old terminal engine
-is in the host folder, and that the bundle holds only `Octopod`, `mc-relay` and
-`octopod-agentd`. The e2e script needs `tmux`, `jq`, `nc` and `python3`. It never touches your real host folder or your own tmux
-servers, and it removes everything it creates.
+temporary `MC_HOST_ROOT`, a temporary home and a private tmux server (`MC_TMUX_SERVER`,
+honoured only with `--host-only`). Two stand-ins replay recorded conversations with
+`scripts/fake-agent.py` as `claude` and `codex`; no real agent runs. The script drives the
+control socket with `nc -U` JSON lines and checks that the installed `mc-relay` bridges the
+control socket and refuses a shell command, a forward of a port no session owns and a
+forward of port 22, that the control socket answers (`hello` → snapshot, the configured
+project, an unknown session refused), that no file of the old terminal engine is in the
+host folder, and that the bundle holds only `Octopod`, `mc-relay` and `octopod-agentd`.
+Then it runs sessions: a Claude tool use the rules allow, that conversation opened in a
+terminal and returned, and a Codex turn whose first command the user allows and whose
+second the user denies with a message, with the host restarted while the turn waits and
+the session's agent kept by its broker. It needs `tmux`, `jq`, `nc`, `git`, `curl` and
+`python3`. It never touches your real host folder, your home or your own tmux servers, and
+it removes everything it creates, including every broker it started.
+
+`OCTOPOD_LIVE=1 scripts/live-smoke.sh` runs one real Claude turn (Haiku) and one real
+Codex read-only turn on your subscriptions, and checks that your Claude and Codex user
+config files are unchanged. It is never part of the gate.

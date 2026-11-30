@@ -170,8 +170,7 @@ struct SignInModelTests {
         let model = SignInModel(ports: PortsModel(opener: RecordingOpener()), opener: opener)
         await model.signIn(SignInFixtures.link)
         model.cancel(SignInFixtures.link.id)
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(model.pendingTimers == 0)
+        #expect(await eventually { model.pendingTimers == 0 })
         try? await SignInModel.taskSleep(.milliseconds(1))
     }
 

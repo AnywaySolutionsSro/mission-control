@@ -31,6 +31,9 @@ struct SuggestionRow: View {
                         .font(Typography.small)
                         .foregroundStyle(Palette.textTertiary)
                         .lineLimit(2)
+                    if let figures = row.figures {
+                        BriefingFigures(figures: figures)
+                    }
                 }
                 Spacer(minLength: Metrics.sm)
                 trailing
@@ -108,6 +111,29 @@ struct SuggestionRow: View {
         case .refused: "nosign"
         case .starting, .running, .lost: nil
         }
+    }
+}
+
+/// The host's figures under a weekly briefing, apart from the Supervisor's text and under the
+/// app's own label: they were counted by the Studio, not written by the model.
+struct BriefingFigures: View {
+    static let label = "Counted by Octopod"
+    let figures: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.xs) {
+            Image(systemName: "number")
+                .font(.system(size: 10, weight: .semibold))
+            Text(verbatim: Self.label + ":")
+                .font(Typography.small.weight(.semibold))
+            Text(verbatim: figures)
+                .font(Typography.small)
+                .lineLimit(3)
+        }
+        .foregroundStyle(Palette.textSecondary)
+        .padding(.horizontal, Metrics.sm)
+        .padding(.vertical, Metrics.xxs)
+        .background(Palette.textSecondary.opacity(0.08), in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
     }
 }
 

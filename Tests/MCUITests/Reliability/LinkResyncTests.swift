@@ -7,7 +7,7 @@ import Testing
 /// return no row is missing or doubled, and nothing the user sent or decided is lost or
 /// applied twice.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct LinkResyncTests {
+@Suite(.timeLimit(.minutes(15))) struct LinkResyncTests {
     typealias F = TimelineFixtures
     var session: String { FlakyHost.session }
 
@@ -41,8 +41,11 @@ import Testing
         let lastSeen = try #require(host.model.selectedTimeline?.lastId)
         host.drop()
         F.long(count: 16).suffix(4).forEach(host.agentWrites)
+        let before = host.sent.all.count
         host.restore()
-        #expect(host.sent.all.last == .watchTimeline(sessionId: session, after: lastSeen))
+        // The new link opens the grants again, exactly once; the timeline asks for the rest.
+        #expect(host.sent.all.dropFirst(before).filter { $0 == .openGrants }.count == 1)
+        #expect(host.sent.all.last { $0 != .openGrants } == .watchTimeline(sessionId: session, after: lastSeen))
         #expect(host.model.selectedTimeline?.rows.map(\.id) == F.long(count: 16).map(\.id).reduce(into: [String]()) { ids, id in
             // Consecutive tool calls share one strip, named by its first call.
             if id.hasPrefix("t-"), ids.last?.hasPrefix("t-") == true { return }

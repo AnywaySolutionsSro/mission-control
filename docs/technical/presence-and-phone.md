@@ -93,6 +93,8 @@ A refusal is answered with `error(<reason>)` and logged.
 
 `EnclavePresenceSigner` signs with the Enclave key. The Enclave itself asks for Touch ID, so the signature is the authentication. The blocking call runs off the main actor.
 
+Each prompt runs in a task the model keeps until it ends (`AppModel.confirming`, `Sources/MCUI/Model/AppModel+Presence.swift`, in `AppModel.confirmations`): every signed request through `prove` and `sendProven`, and an approval's Touch ID or app-lock prompt in `AppModel.decide`. The task includes what follows the answer: the send, or the refusal's toast and the `declined` action. `confirmationsSettled()` returns once every such task has ended, those started meanwhile included. The app does not call it; tests await it instead of polling (see [testing.md](testing.md#timing-in-tests)).
+
 ## New devices
 
 Every connection that `mc-relay` announces is recorded (`HostEngine.noteClient`).

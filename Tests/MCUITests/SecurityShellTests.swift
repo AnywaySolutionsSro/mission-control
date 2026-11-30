@@ -277,9 +277,10 @@ struct RelayRuntimeTests {
         try relay.run()
         defer { relay.terminate() }
         var devices: [ClientDevice] = []
-        for _ in 0..<500 where devices.isEmpty {
+        // Polled as `eventually` polls: bounded by a count, so a busy machine stretches it.
+        for _ in 0..<MainActorWait.polls where devices.isEmpty {
             devices = await runtime.clients()
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(for: MainActorWait.pause)
         }
         #expect(devices.map(\.address) == ["100.64.0.9"])
         try? input.fileHandleForWriting.close()

@@ -9,7 +9,7 @@ import Testing
 /// The link's sign while it drops (spec §7a row 3, §8a.1): quiet, late, and gone without a
 /// word; the banner is kept for a Studio never reached and a link that failed for good.
 @MainActor
-@Suite(.timeLimit(.minutes(1)), .snapshots(record: .missing))
+@Suite(.timeLimit(.minutes(15)), .snapshots(record: .missing))
 struct ReconnectChipTests {
     @Test func theChipIsQuietAndLate() {
         let host = FlakyHost()

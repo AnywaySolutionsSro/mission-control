@@ -19,6 +19,8 @@ extension ClientMessage {
             .memoryView
         case .stopSupervisorTurn, .newSupervisorConversation:
             .supervisorStreaming
+        case .supervisorHelping:
+            .supervisorHelping
         default:
             nil
         }

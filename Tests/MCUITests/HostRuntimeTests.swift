@@ -493,10 +493,12 @@ struct HeadlessHostTests {
             await TerminationSignals.waitForTermination()
             finished.set()
         }
-        for _ in 0..<500 where !finished.value {
-            kill(getpid(), SIGTERM)
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // The signal is sent again on each poll until the waiter has taken one: its source may
+        // not be listening yet when the first arrives.
+        #expect(await eventually {
+            if !finished.value { kill(getpid(), SIGTERM) }
+            return finished.value
+        })
         await waiter.value
         #expect(finished.value)
     }

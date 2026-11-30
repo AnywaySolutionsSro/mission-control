@@ -1,0 +1,121 @@
+# Live checks at install time
+
+The structured-sessions work left facts that only the real CLIs and the running app can
+show. This is the list the owner walks, in order, when a build is installed. Each item says
+what to run or click, what to look at, and when it passes.
+
+Record each result (pass, fail, or what was found) in the install's PR description. A fail
+or a surprising answer becomes a task; it is not fixed here.
+
+## Ground rules
+
+- Use a throwaway git repository (`git init` in a new folder) for every session below,
+  never a real project. Call it the *scratch repo*.
+- **No global config edits.** Hooks, skills, MCP servers and plugins for a check go in the
+  scratch repo (`.claude/settings.json`, `.claude/skills/`, `.mcp.json` there) or are passed
+  with `--plugin-dir` to a hand-run `claude`. The only global write is 2.1, which says how
+  to back it up and undo it.
+- **md5 before and after.** Record `md5 -q ~/.claude/settings.json ~/.codex/config.toml`
+  before the walk and compare after it. Step 0.3's live smoke does the same for its turns.
+- **Reading the wire.** A session's lines are in its broker's folder,
+  `~/Library/Application Support/Octopod/agents/<session id>/` (the newest folder there is the
+  session just started), one Base64 line per record:
+  - `journal-*.jsonl`: every line that matters to a restore;
+  - `stream-*.jsonl`: the streamed pieces (`stream_event` and other ephemeral lines);
+  - `pinned-*.jsonl`: a copy of the handshake.
+
+  Decode one file with:
+
+  ```sh
+  python3 -I -c 'import base64,json,sys; [print(r["seq"], r.get("dir"), base64.b64decode(r.get("line","")).decode()) for r in map(json.loads, open(sys.argv[1]))]' <file>
+  ```
+
+  `in` is what the agent wrote, `out` what Octopod wrote. These files can hold account
+  details: read them, never commit them.
+
+## 0. Before the walk
+
+| # | Run or click | Look at | Pass |
+|---|---|---|---|
+| 0.1 | `scripts/build-app.sh` (runs the gate, then builds and launch-checks the bundle) | Its last lines | It ends without error |
+| 0.2 | `scripts/e2e.sh` against the new bundle (D2: build-app, then e2e against the bundle) | The `PASS` lines | Every case passes, including "the bundle holds only the app and its helpers"; no `mc-hook` in `build/Octopod.app/Contents/MacOS`; `tmux -L mission-control ls` lists the same windows as before the run |
+| 0.3 | `OCTOPOD_LIVE=1 scripts/live-smoke.sh` | Its `PASS` lines and the output folder it names | One Haiku turn, one Codex read-only turn, both config files unchanged |
+| 0.4 | `claude --version`, `codex --version` | The versions | Claude 2.1.332 or newer; Codex 0.172.x. Note both in the PR |
+
+## 1. Claude CLI
+
+Each item runs in a Claude session in the scratch repo, started from Octopod unless it says
+otherwise, then reads the journal. *By hand* means a `claude -p` stream-json process started
+in the scratch repo with the launch line in
+[session-engine-structured.md](../technical/session-engine-structured.md#claude-launch-and-wire-codec),
+fed JSON lines on stdin (send `initialize` first).
+
+| # | Run or click | Look at | Pass, or what to record |
+|---|---|---|---|
+| 1.1 | Send a message that gets a streamed reply | The `stream_event` lines of that reply in `stream-*.jsonl`, and its `assistant` line in `journal-*.jsonl` (the handshake before it is in `pinned-*.jsonl`) | The stream's message id (`message_start`'s `message.id`, and any `api_message_id`) equals the `assistant` line's `message.id`: one item id for the streamed and the final text |
+| 1.2 | Add a hook that fails (`exit 1`) to the scratch repo's `.claude/settings.json`, send a message | The `hook_started` / `hook_response` lines | `hook_response` carries `outcome` and `exit_code` as `ClaudeWire` reads them; the session shows the "hook failed" warning, never the hook's output. Remove the hook after |
+| 1.3 | **API-key window.** Never with the live app's data folder or the real `~/.claude`. (a) Make a throwaway Claude folder, sign in there once with `CLAUDE_CONFIG_DIR=<it> claude auth login` (subscription), and give its `settings.json` an `env` `ANTHROPIC_API_KEY` with a dummy value (or an `apiKeyHelper` that prints one); never a real key. (b) Make a second, empty host root and write its `config.json` as `scripts/e2e.sh`'s `write_config` does, naming the real `claude`, the scratch repo as the one project, and `tmux`. (c) Start a second host on it: `CLAUDE_CONFIG_DIR=<it> MC_HOST_ROOT=<root> MC_TMUX_SERVER=octopod-livecheck MC_INITIATIVE=off /Applications/Octopod.app/Contents/MacOS/Octopod --host-only`. (d) Drive `<root>/control.sock` with `nc -U` as the e2e does: `hello`, then `startSession` in the scratch repo. (e) Clean up in this order, so no real `claude` keeps running: send `retire` for the session and wait for its `sessionRemoved`; stop that host with Ctrl-C; find that root's broker with `pgrep -f "octopod-agentd --session <session id> --data-root"` (its `--data-root` must be `<root>`), note the pid, `kill` it and check it is gone; `tmux -L octopod-livecheck kill-server`; only then delete both folders | The journal from the first line on, and the account dashboard | Record whether any API request or tool start happens before the first `system/init`, and that Octopod stops the session at `initialize` (`apiKeySource` / `account` check). Never put a key in the real settings |
+| 1.4 | Ask for a tool that needs approval; answer its `can_use_tool` by hand with a `control_response` of subtype `error` | What the CLI does next | Record: the turn fails, the tool is denied, or the CLI waits |
+| 1.5 | Approve an ordinary tool use in Octopod | The tool's `tool_result` and the mapped row | Record whether `updatedInput` on every allow makes the CLI report `userModified: true`. Pass when it is false for an unchanged input |
+| 1.6 | Plan mode: ask for a plan, approve it on the card | The `control_response` Octopod wrote (no `planFilePath` in `updatedInput`) and the CLI's next lines | The CLI accepts the allow and leaves plan mode |
+| 1.7 | By hand: after `initialize`, send `get_settings` before any user line | Its reply | Record what it returns, the API-key source in particular |
+| 1.8 | Record the reply shapes C4 read from the schema: run each from the app in a session of the scratch repo and keep one reply each: `file_suggestions` (type `@`), `mcp_status` (MCP panel; the server is in the scratch repo's `.mcp.json`), `rewind_files` (Rewind), `get_context_usage` (context meter), `get_usage` (usage), `get_settings`, rules (`list_permission_rules`), hooks (`get_hooks_listing`; the hook of 1.2), task output (`get_task_output` of a background task), `reload_plugins`, and a `commands_changed` (add a skill to the scratch repo's `.claude/skills/` while the session runs) | Each reply in the journal | Each decodes as the matching `agentscript` fixture expects; differences are recorded field by field |
+| 1.9 | Send `/compact`, then `/clear`, as messages | The user lines Octopod wrote and the CLI's answer | `/compact` compacts; after `/clear` the next `system/init` names a new conversation and Octopod follows it |
+| 1.10 | In the scratch repo, edit a file through the agent, then Rewind with the dry run first | The `rewind_files` request with `dry_run` and its reply, then the real one | The dry run changes no file (check with `git status`); only the real rewind restores it |
+| 1.11 | By hand, with `--plugin-dir <scratch repo>/plugin`: a plugin there declares a command named like a built-in with `builtin: true`. Nothing is installed | The `initialize` reply's commands list | The plugin cannot mark its command built-in: it shows as a plugin command |
+| 1.12 | Run a subagent on another model: an agent in the scratch repo's `.claude/agents/` whose `model:` differs from the session's, named with `@` | The context meter and `task_progress` lines | Record how the context share is reported for the subagent |
+| 1.13 | Mention the agent of 1.12 in the composer as `@name`, then as `@agent-name` | Which form the CLI treats as an agent mention | Record the form; the U2 palette and U3 picker insert `@name`, so a fail here is a task |
+| 1.14 | `/Compact` and `/CLEAR` (other case) as messages | Whether the CLI runs them | Record. If the CLI matches case-insensitively, the refusal list must compare that way too (Z0 audit M-9) |
+| 1.15 | Run a foreground subagent, then a background one | `task_progress` `usage.total_tokens`, and the result's `tool_use_result.totalTokens` | Both fields are there with these names, as `claude/lines-subagents.jsonl` assumes |
+| 1.16 | Compare `ConfigValidity.knownHookEvents` (Claude) with the hook events the installed CLI documents | The two lists | Same set, or the difference is recorded |
+| 1.17 | Sign-in: Settings, Agents, Claude, **Open sign-in in terminal** | The terminal window it opens | `claude auth login` runs; record whether it signs in with the subscription without `--claudeai` |
+
+## 2. Codex CLI
+
+Codex 0.172. Sessions in the scratch repo unless an item says otherwise.
+
+| # | Run or click | Look at | Pass, or what to record |
+|---|---|---|---|
+| 2.1 | **Trust lookup.** This is the walk's one global write: trusting a folder makes Codex add a `[projects."<path>"]` table to `~/.codex/config.toml`. Record its md5 and copy it to `~/.codex/config.toml.octopod-backup` first. Trust the scratch repo once in a Codex terminal there, then start Octopod sessions in: the repo, a subfolder of it, and a git worktree of it. After the check, delete exactly that `[projects."<scratch repo>"]` table (or put the backup back if nothing else changed), check the md5 equals the one recorded, and delete the backup | Each session's `config/read` reply and its read-only/workspace-write load | Record which folders Codex treats as trusted (exact folder, the repository's root, worktrees). Octopod's rule (exact folder only) must never load writable where Codex does not trust |
+| 2.2 | The same session's `config/read` with `includeLayers` | The `layers` list | Record which layer types come back (user, project, session flags, …) |
+| 2.3 | Start a thread | `thread/start`'s reply | Record whether it reports `modelProvider`. If a user `model_provider` with `env_key` could bypass the subscription check, that is a task |
+| 2.4 | `/compact` in a Codex session | The lines after `thread/compact/start` | Record whether `turn/started` comes |
+| 2.5 | Send a message while a turn runs, without steering | Whether Codex takes the queued message by itself after the turn | Record |
+| 2.6 | `/review` after a turn that ran under another policy | `review/start` and its turn | Record whether it keeps the last turn's policy |
+| 2.7 | Fork a session, then resume the fork | `ps` for `codex app-server` processes | Only one process drives the thread. Record whether `thread/unsubscribe` (or another unload request) exists and what `app/list` returns; then turn Codex fork on and read apps (I3 review) |
+| 2.8 | Look in the schema (`scripts/codex-schema.sh`) for a request that sets a thread's sandbox or approval policy without a turn | The schema | Record the method, if any: X1 would use it for `apply(.mode)` |
+| 2.9 | Start a Codex subagent (spawn) | `thread/tokenUsage/updated` lines | Record whether the subagent thread's usage arrives on the parent connection |
+| 2.10 | Compare `ConfigValidity.knownHookEvents` (Codex) with the installed CLI's hook events | The two lists | Same set, or the difference is recorded |
+| 2.11 | From the MacBook, sign in to Codex through the app (the localhost callback goes through the port forward) | The sign-in sheet | Sign-in completes and the session starts |
+| 2.12 | Slash commands in another case (`/Review`) | Whether Codex runs them | Record, as 1.14 |
+
+## 3. App UI walk
+
+In the installed app, on the Studio and then on the MacBook where an item says so.
+
+| # | Do | Look at | Pass |
+|---|---|---|---|
+| 3.1 | Open the command palette, click a row | The action | The clicked row runs, not the highlighted one |
+| 3.2 | Open the shortcut overlay and any sheet with a text field | Focus | `KeyboardTakingField` / `KeyCatcherView` take first responder in the overlay: typing goes there |
+| 3.3 | Open the review sheet, press Cmd-1 … Cmd-4 | Which tab or area moves | The review sheet's own Cmd-1…4 win over the area shortcuts |
+| 3.4 | In the composer, type with an input method (Japanese or Pinyin), then click an `@` suggestion while composing | The composer's text | The composition is committed once, the suggestion inserted once, nothing lost |
+| 3.5 | Run a Supervisor git card (a proposed git action) | The Git sheet | It opens and its confirmation is on top, not queued behind Done, within the two-minute token |
+| 3.6 | In a long session, scroll up to read while a reply streams and rows arrive above. Do it three ways: a trackpad scroll, dragging the scroller thumb, and Page Up / Page Down (FLK18) | The row you read | It never moves, and "following" stays off until you return to the bottom. The synthetic tests cannot prove that real scrolls update the list's `ScrollPosition` |
+| 3.7 | (Z2) With `OCTOPOD_PERF_STRICT=1` and Instruments, stream a reply with a 20–30 KB open code fence | The `timeline.apply` signpost and the frame rate | 60 fps |
+| 3.8 | (Z2) Show earlier on set-aside rows | The rows | They load and keep their place |
+| 3.9 | (Z2) Switch sessions; open the `@` list | The session-switch fade and the list's spring | Both animate (transitions pass through `.id` / `.padding`); with Reduce Motion on, neither does |
+| 3.10 | (Z2) Watch removals and `.id` swaps; a card or hand-off bar that leaves | The leaving view | Transitions animate; a leaving card or bar is never clickable and never hides the composer |
+| 3.11 | (Z2) VoiceOver through SessionView | The reading order of its regions | Record the order; it follows the screen from top to bottom |
+| 3.12 | (Z2) The shortcut overlay by keys; ⌥⌘1…9 and ⌘] / ⌘[ from the composer and from the terminal | Scrolling and switching | The overlay scrolls by keys; each shortcut works from both places |
+| 3.13 | Open a session in a terminal and return (the e2e covers the host side) | The window and the session | The TUI resumes the conversation; Return closes it and the session takes input again |
+
+## 4. Supervisor live streaming
+
+| # | Run | Look at | Pass |
+|---|---|---|---|
+| 4.1 | `OCTOPOD_LIVE=1 OCTOPOD_GOLDENS_KEY=… scripts/supervisor-goldens.sh`, once (A17) | The rubric scores the script reports, and the results file it writes | The rubric thresholds the script reports are met. Commit the results file. This run is also A11's hand-run live smoke of the Supervisor streaming API |
+| 4.2 | In the app, ask the Supervisor panel a question | The reply | Text streams in, and Stop ends it |
+
+## Not live checks
+
+- Widen the F3 personal-data scan to `*.jsonl` and `*.json` when F3 merges (a code task).

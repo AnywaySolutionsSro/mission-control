@@ -53,12 +53,15 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// (`threadDelta`, `threadActivity`), and answers `stopSupervisorTurn` and
     /// `newSupervisorConversation`. A client sends neither to a host without it.
     case supervisorStreaming
+    /// Answers `ClientMessage.supervisorHelping` with the last seven days' counts
+    /// (`HelpingReport`). A client asks only a host with it.
+    case supervisorHelping
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming,
+        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

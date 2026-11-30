@@ -9,6 +9,7 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
     enum Limits {
         static let title = 120
         static let detail = 240
+        static let figures = 300
         static let command = 400
         static let subject = 160
     }
@@ -40,6 +41,9 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
     public let facts: String
     public let title: String
     public let detail: String
+    /// The host's figures under a weekly briefing (`Suggestion.briefingParts`), shown on their
+    /// own line with the app's own label; nil for every other row.
+    public let figures: String?
     public let kindLabel: String
     public let symbol: String
     public let urgency: Suggestion.Urgency
@@ -53,7 +57,9 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         projectPath = item.projectPath
         facts = item.facts
         title = CardText.plain(item.title, maxLength: Limits.title)
-        detail = CardText.plain(item.detail, maxLength: Limits.detail)
+        let parts = item.briefingParts
+        detail = CardText.plain(parts.text, maxLength: Limits.detail)
+        figures = parts.figures.map { CardText.plain($0, maxLength: Limits.figures) }
         kindLabel = Self.label(item.kind)
         symbol = Self.symbol(item.kind)
         urgency = item.urgency

@@ -262,12 +262,8 @@ struct SessionNameViewTests {
         #expect(model.handle(KeyInput(key: "r", modifiers: [.command, .shift])))
         window.contentView = NSHostingView(rootView: header)
         window.contentView?.layoutSubtreeIfNeeded()
-        var field: NSTextField?
-        for _ in 0..<500 where field?.currentEditor() == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-            field = Self.find(NSTextField.self, in: window.contentView)
-        }
-        let found = try #require(field)
+        _ = await eventually { Self.find(NSTextField.self, in: window.contentView)?.currentEditor() != nil }
+        let found = try #require(Self.find(NSTextField.self, in: window.contentView))
         #expect(found.currentEditor() != nil)
         #expect(model.isTextInputFocused)
         for (character, code) in [("j", UInt16(38)), ("k", 40)] {

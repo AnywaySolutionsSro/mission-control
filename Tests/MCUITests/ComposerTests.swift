@@ -47,10 +47,10 @@ struct ComposerWindowTests {
         // while the model still says "not focused".
         window.makeFirstResponder(textView)
         box.text = "x"
-        window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
+        // The update has run once the editor shows "x"; the click's report reaches the model.
+        await applied(in: window, box)
+        #expect(await eventually { box.focused })
         #expect(window.firstResponder === textView)
-        #expect(box.focused)
     }
 
     func makeWindow() -> NSWindow {
@@ -63,7 +63,7 @@ struct ComposerWindowTests {
         let window = makeWindow()
         window.contentView = NSHostingView(rootView: harness)
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let textView = try #require(find(ComposerTextView.self, in: window.contentView))
         return (window, textView)
     }
@@ -77,16 +77,29 @@ struct ComposerWindowTests {
             keyCode: code))
     }
 
-    func type(_ text: String, in window: NSWindow) async throws {
+    func type(_ text: String, in window: NSWindow, _ box: ComposerBox) async throws {
         for character in text {
             window.sendEvent(try key(String(character), code: 0, in: window))
         }
-        try await settle()
+        await applied(in: window, box)
     }
 
-    func press(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) async throws {
+    func press(
+        _ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow, _ box: ComposerBox
+    ) async throws {
         window.sendEvent(try key(characters, code: code, flags, in: window))
-        try await settle()
+        await applied(in: window, box)
+    }
+
+    /// Waits until what a key did is applied: the window laid out (SwiftUI applies its pending
+    /// update there, the model's draft into the editor among it) and the editor shows the
+    /// model's draft. A condition, polled by `eventually`, never a time.
+    func applied(in window: NSWindow, _ box: ComposerBox) async {
+        let textView = find(ComposerTextView.self, in: window.contentView)
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return textView?.string == box.text
+        }, "the editor never showed the model's draft")
     }
 
     func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
@@ -94,20 +107,12 @@ struct ComposerWindowTests {
         return view as? View ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
     }
 
-    func settle() async throws {
-        try await Task.sleep(for: .milliseconds(50))
-    }
-
     /// Waits until the editor shows the draft the model holds. A change the model makes
     /// (an accepted completion, a send) reaches the text view on SwiftUI's next update, which
     /// a fixed wait does not always cover on a loaded machine; keys typed before it lands
     /// would go into the old text.
     func caughtUp(_ textView: ComposerTextView, with box: ComposerBox) async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while textView.string != box.text, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(textView.string == box.text, "the editor never showed the model's draft")
+        #expect(await eventually { textView.string == box.text }, "the editor never showed the model's draft")
     }
 
     static let up = String(KeyEquivalent.upArrow.character)
@@ -120,12 +125,12 @@ struct ComposerWindowTests {
     @Test func anAcceptedCompletionLeavesTheCaretAtTheEnd() async throws {
         let box = ComposerBox()
         let (window, textView) = try await host(ComposerHarness(box: box))
-        try await type("/co", in: window)
-        try await press("\t", code: 48, in: window)
+        try await type("/co", in: window, box)
+        try await press("\t", code: 48, in: window, box)
         #expect(box.text == "/compact ")
         try await caughtUp(textView, with: box)
         #expect(textView.selectedRange() == NSRange(location: 9, length: 0))
-        try await type("now", in: window)
+        try await type("now", in: window, box)
         #expect(box.text == "/compact now")
     }
 
@@ -135,37 +140,37 @@ struct ComposerWindowTests {
         #expect(window.firstResponder === textView)
 
         // "/c" opens the list; ↓ moves to the second command, Return accepts it.
-        try await type("/c", in: window)
+        try await type("/c", in: window, box)
         #expect(box.text == "/c")
-        try await press(Self.down, code: 125, in: window)
-        try await press(Self.down, code: 125, in: window)
-        try await press(Self.up, code: 126, in: window)
-        try await press(Self.enter, code: 36, in: window)
+        try await press(Self.down, code: 125, in: window, box)
+        try await press(Self.down, code: 125, in: window, box)
+        try await press(Self.up, code: 126, in: window, box)
+        try await press(Self.enter, code: 36, in: window, box)
         #expect(box.text == "/compact ")
         #expect(box.sent.isEmpty)
 
         // Tab accepts too.
         try await caughtUp(textView, with: box)
         textView.selectAll(nil)
-        try await type("/mo", in: window)
-        try await press("\t", code: 48, in: window)
+        try await type("/mo", in: window, box)
+        try await press("\t", code: 48, in: window, box)
         #expect(box.text == "/model ")
 
         // Escape closes the list; Return then sends what is typed.
         try await caughtUp(textView, with: box)
         textView.selectAll(nil)
-        try await type("/co", in: window)
-        try await press(Self.escape, code: 53, in: window)
+        try await type("/co", in: window, box)
+        try await press(Self.escape, code: 53, in: window, box)
         #expect(window.firstResponder === textView)
-        try await press(Self.enter, code: 36, in: window)
+        try await press(Self.enter, code: 36, in: window, box)
         #expect(box.sent == ["/co"])
         #expect(box.text.isEmpty)
         try await caughtUp(textView, with: box)
         #expect(textView.string.isEmpty)
 
         // A fully typed command sends on Return rather than being accepted again.
-        try await type("/clear", in: window)
-        try await press(Self.enter, code: 36, in: window)
+        try await type("/clear", in: window, box)
+        try await press(Self.enter, code: 36, in: window, box)
         #expect(box.sent == ["/co", "/clear"])
     }
 
@@ -174,37 +179,36 @@ struct ComposerWindowTests {
         let (window, textView) = try await host(ComposerHarness(box: box, agent: .codex))
 
         // Return on an empty draft sends nothing.
-        try await press(Self.enter, code: 36, in: window)
+        try await press(Self.enter, code: 36, in: window, box)
         #expect(box.sent.isEmpty)
 
-        try await type("Fix the build", in: window)
-        try await press(Self.enter, code: 36, .shift, in: window)
-        try await type("then test", in: window)
-        try await press(Self.enter, code: 36, .option, in: window)
-        try await type("and push", in: window)
+        try await type("Fix the build", in: window, box)
+        try await press(Self.enter, code: 36, .shift, in: window, box)
+        try await type("then test", in: window, box)
+        try await press(Self.enter, code: 36, .option, in: window, box)
+        try await type("and push", in: window, box)
         #expect(box.text == "Fix the build\nthen test\nand push")
         // ↑ with no list open moves the caret, as in any text view.
-        try await press(Self.up, code: 126, in: window)
+        try await press(Self.up, code: 126, in: window, box)
         #expect(box.text == "Fix the build\nthen test\nand push")
 
-        try await press(Self.enter, code: 36, in: window)
+        try await press(Self.enter, code: 36, in: window, box)
         #expect(box.sent == ["Fix the build\nthen test\nand push"])
         #expect(box.text.isEmpty)
 
         // Tab and Shift-Tab leave for the next key view; Escape gives the keyboard back.
-        try await press("\t", code: 48, in: window)
-        try await press("\u{19}", code: 48, .shift, in: window)
+        try await press("\t", code: 48, in: window, box)
+        try await press("\u{19}", code: 48, .shift, in: window, box)
         window.makeFirstResponder(textView)
-        try await settle()
-        #expect(box.focused)
-        try await press(Self.escape, code: 53, in: window)
-        #expect(!box.focused)
-        #expect(window.firstResponder !== textView)
+        #expect(await eventually { box.focused })
+        // Escape changes no draft: the focus it gives back is waited for itself.
+        try await press(Self.escape, code: 53, in: window, box)
+        #expect(await eventually { !box.focused })
+        #expect(await eventually { window.firstResponder !== textView })
 
         // Focusing again from the model takes the keyboard back.
         box.focused = true
-        try await settle()
-        #expect(window.firstResponder === textView)
+        #expect(await eventually { window.firstResponder === textView })
     }
 
     @Test func aDisabledComposerTakesNoKeyboardAndSendsNothing() async throws {
