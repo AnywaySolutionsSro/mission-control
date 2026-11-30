@@ -31,7 +31,7 @@ import Testing
     ) async -> (Result<Bool, UsageProbeFailure>, ScriptedTransport) {
         let transport = ScriptedTransport(AgentScript(steps: steps), startFailure: startFailure, recordsIssues: false)
         let result = record
-            ? await CodexTrustProbe.record(transport: transport, cwd: cwd)
+            ? (await CodexTrustProbe.record(transport: transport, cwd: cwd)).map(\.trusted)
             : await CodexTrustProbe.read(transport: transport, cwd: cwd)
         return (result, transport)
     }
@@ -93,6 +93,23 @@ import Testing
             "config": ["features.hooks": false],
         ])
         #expect(transport.stopCalls == 1)
+    }
+
+    /// I3: any other `projects` entry that appeared or changed while the thread loaded is
+    /// reported (a repository's top level, a link's target); entries that were already there
+    /// as they are are not.
+    @Test func anyOtherFolderCodexRecordedIsReported() async throws {
+        let before = CodexHarness.trustRead(["/kept": "trusted", "/flipped": "untrusted"])
+        let after = CodexHarness.trustRead(["/kept": "trusted", "/flipped": "trusted", "/work": "trusted", Self.cwd: "trusted"])
+        let steps = Self.greeting + Self.subscription + [S.expect("config/read"), S.reply(before)]
+            + Self.threadStarted + [S.expect("config/read"), S.reply(after)]
+        let transport = ScriptedTransport(AgentScript(steps: steps), recordsIssues: false)
+        let recording = try await CodexTrustProbe.record(transport: transport, cwd: Self.cwd).get()
+        #expect(recording == TrustRecording(trusted: true, otherFolders: ["/flipped", "/work"]))
+        // Many: capped, and cleaned for display.
+        let many = Dictionary(uniqueKeysWithValues: (0..<20).map { ("/r\($0)\u{7}", JSONValue.object(["trust_level": "trusted"])) })
+        let others = CodexTrustProbe.otherFolders(Self.cwd, before: [:], after: ["config": ["projects": .object(many)]])
+        #expect(others.count == CodexTrustProbe.maxOtherFolders && others.allSatisfy { !$0.contains("\u{7}") })
     }
 
     @Test func aFolderAlreadyTrustedIsNotLoadedAgain() async throws {

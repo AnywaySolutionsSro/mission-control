@@ -152,7 +152,8 @@ struct LifecycleHarness {
         runtime given: AgentRuntime? = nil,
         environment extra: [String: String] = [:],
         drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil,
-        base givenBase: URL? = nil
+        base givenBase: URL? = nil,
+        gitTools: GitTools = .none
     ) throws {
         base = givenBase ?? Self.newBase()
         let projects = base.appendingPathComponent("projects")
@@ -198,7 +199,8 @@ struct LifecycleHarness {
             store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, clock: { clock.now },
-            gitTools: .none, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: ChangeReview.none,
+            gitTools: gitTools, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root),
+            review: gitTools == .none ? ChangeReview.none : nil,
             runtime: given ?? scripted,
             agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } },
             orphanProbe: DriveScripts.probe)

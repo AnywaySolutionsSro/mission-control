@@ -34,6 +34,10 @@ public struct FolderTrust: Codable, Sendable, Hashable {
 
     public var isTrusted: Bool { state == .trusted }
 
+    /// What trusting a folder lets Codex do, shown with the confirmation, word for word.
+    public static let disclosure = "Codex will load this folder's own settings, including any MCP servers it defines, "
+        + "now and in every later session. Trust only folders you trust."
+
     /// What the confirmation shows before **Trust this folder in Codex** runs, word for word.
     public var confirmation: String {
         "Codex will record that it trusts \(displayPath)."

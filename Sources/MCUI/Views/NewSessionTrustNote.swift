@@ -53,8 +53,8 @@ struct NewSessionTrustNote: View {
                 ProgressView().controlSize(.small)
                 note(Self.recording, tone: Palette.textSecondary)
             }
-        } else if entry?.isConfirming == true, let confirmation = model.trustFolderConfirmation {
-            confirmBox(confirmation)
+        } else if entry?.isConfirming == true, let confirmation = model.trustFolderConfirmation, let path = model.newSessionTrustPath {
+            confirmBox(confirmation, path: path)
         } else {
             if let failure = entry?.failure {
                 note(failure, tone: Palette.danger)
@@ -67,19 +67,19 @@ struct NewSessionTrustNote: View {
         }
     }
 
-    private func confirmBox(_ confirmation: String) -> some View {
+    private func confirmBox(_ confirmation: String, path: String) -> some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Text(verbatim: confirmation)
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             // The folder in full, as the Studio names it and as Touch ID signs it.
-            Text(verbatim: CardText.plain(model.newSessionTrustPath ?? "", maxLength: AppModel.Limits.detail))
+            Text(verbatim: CardText.plain(path, maxLength: AppModel.Limits.detail))
                 .font(Typography.monoSmall)
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.head)
-            note("Codex writes this into its own settings. Every later Codex session in this folder may then run without asking.", tone: Palette.textSecondary)
+            note(FolderTrust.disclosure, tone: Palette.textSecondary)
             HStack(spacing: Metrics.sm) {
                 Button(action: model.confirmTrustFolder) { PillLabel(title: "Trust", symbol: "checkmark.shield", key: nil) }
                     .buttonStyle(PillStyle(kind: .primary))

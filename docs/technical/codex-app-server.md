@@ -437,6 +437,15 @@ does, as it does when a terminal user answers its trust question. `CodexTrustPro
   thread with no turns is never saved (probes.md, "Zero-turn thread"), so nothing shows in
   the Resume list. A last `config/read` says whether Codex recorded it.
 
+`record` reads the merged `projects` table before the thread load and after it, and returns
+every other key whose entry appeared or changed (`TrustRecording.otherFolders`, at most 8,
+cleaned); the host reports them in the answer's `failure`. The thread load makes Codex load
+the folder's own settings, so MCP servers in the user's or the project's
+`.codex/config.toml` may start for it. The repository has no evidence that a per-thread
+`config` override of `mcp_servers` is accepted, so none is sent; live check 2.18 records
+what starts. The host asks only for a folder that is its own real path and either outside
+Git or its repository's top level (`HostEngine.recordingRefusal`).
+
 The repository's schema notes list no direct config-write request that Octopod may use:
 `config/value/write` and `config/batchWrite` write the user's global Codex state and are
 banned (`CodexMethodTests`, spec §9), so the thread load is the Codex-owned way. A folder

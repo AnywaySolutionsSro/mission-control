@@ -2000,13 +2000,20 @@ CDX1. Host: `Sources/MCHost/Engine/HostEngine+StartOutcome.swift`,
   `worktree` (a new worktree is a folder Codex does not trust). While it is set,
   `submitNewSession` sends nothing and goes to the permissions step. The host answers from
   `CodexTrustProbe.read` ([codex-app-server.md](codex-app-server.md#asking-codex-to-record-trust)).
+  Both trust requests are answered in the background (`ClientMessage.answersInBackground`),
+  so Interrupt and Send never wait behind a probe. One probe runs and at most three wait
+  (`HostEngine.maxTrustWaiting`); a read never takes the last place, kept for Trust; two
+  reads of one folder share one probe.
 - **The trust action.** **Trust this folder in Codex…** shows `FolderTrust.confirmation`
   ("Codex will record that it trusts ~/…."), built from the host's answer for the same
   `projectPath` that `trustFolder` then sends, with that full path under it.
   `FolderTrust.displayPath` shows the host's `~` form only when it names the same folder and
   `~` stands for a macOS home folder (`/Users/<name>`, `/var/root`); otherwise the full path. From a laptop the client signs
-  `PresenceStatement.trustFolder(agent:path:)`; a declined prompt sends nothing. The host
-  answers with a new reading; **Allow everything** is allowed only when that reading says
+  `PresenceStatement.trustFolder(agent:path:)`; a declined prompt sends nothing. The
+  confirmation also shows `FolderTrust.disclosure`. The host refuses a folder that is the
+  home, `/` or a system tree, is not its own real path, or lies inside a Git repository
+  without being its top level (`HostEngine.recordingRefusal`), and reports any other
+  `projects` entry Codex wrote. It answers with a new reading; **Allow everything** is allowed only when that reading says
   `trusted`. A reading or recording that failed is shown in the note with **Check again**.
 - **The panel waits.** With `startOutcomes`, the panel stays open after **Start session**
   or **Resume** (`newSessionStarting`), keeping the name, the first prompt, the choices and

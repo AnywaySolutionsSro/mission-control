@@ -6,7 +6,10 @@ import Testing
 /// CDX1: New session reads Codex's trust of a listed project, and **Trust this folder in
 /// Codex** asks Codex itself to record it, on the user's click, on a short-lived app-server.
 /// Scripted processes only; nothing real is started and no config file is touched.
-@Suite(.timeLimit(.minutes(1))) struct FolderTrustEngineTests {
+@Suite(.timeLimit(.minutes(1)), .realProcesses) struct FolderTrustEngineTests {
+    /// The hardened git with the real binary: the top-level check runs it (`gitPlace`).
+    static let git = RealGitRunner.tools
+
     typealias S = CodexStep
 
     static func trustRead(_ path: String, _ level: String?) -> JSONValue {
@@ -25,11 +28,12 @@ import Testing
     /// A lifecycle harness whose Codex processes replay `steps` (for `demo`'s path), with the
     /// home of the Studio set to the projects' parent so paths show as `~/…`.
     static func harness(
-        _ steps: @escaping (String) -> [AgentScript.Step], codexInstalled: Bool = true, base: URL = LifecycleHarness.newBase()
+        _ steps: @escaping (String) -> [AgentScript.Step], codexInstalled: Bool = true, base: URL = LifecycleHarness.newBase(),
+        gitTools: GitTools = git
     ) async throws -> (LifecycleHarness, Recorder) {
         let path = base.appendingPathComponent("projects/demo").path
         let (runtime, recorder) = ScriptedRuntime.runtime(scripts: ["codex": AgentScript(steps: steps(path))], clock: { Date() })
-        let h = try LifecycleHarness(codexInstalled: codexInstalled, runtime: runtime, base: base)
+        let h = try LifecycleHarness(codexInstalled: codexInstalled, runtime: runtime, base: base, gitTools: gitTools)
         await h.engine.useProjectHome(URL(fileURLWithPath: h.projectPath).deletingLastPathComponent().path)
         _ = await h.engine.handle(.listAgents)
         return (h, recorder)
@@ -170,20 +174,162 @@ import Testing
         #expect(try await h.engine.presenceStatement(for: .readFolderTrust(agent: .codex, projectPath: h.projectPath)) == nil)
     }
 
-    @Test func probesRunOneAtATimeAndAFloodIsRefused() async throws {
-        let (h, recorder) = try await Self.harness { Self.readSteps($0, "trusted") }
+    // MARK: One at a time (M1, M2)
+
+    /// Two reads of one folder share one probe; a flood is refused, but a read never takes
+    /// the last place, which is kept for the user's Trust.
+    @Test func readsOfOneFolderShareAProbeAndTheLastPlaceIsTrusts() async throws {
+        let slow: (String) -> [AgentScript.Step] = { path in
+            CodexTrustProbeTests.greeting + [S.expect("config/read"), .send(["id": "${id}", "result": Self.trustRead(path, "trusted")], delayMs: 150)]
+        }
+        let (h, recorder) = try await Self.harness(slow)
         defer { h.cleanup() }
         let ask = ClientMessage.readFolderTrust(agent: .codex, projectPath: h.projectPath)
-        await h.engine.fillTrustQueue(HostEngine.maxTrustWaiting)
-        #expect(await h.engine.handle(ask) == [.error(HostEngine.trustBusy)])
-        await h.engine.fillTrustQueue(0)
         async let first = h.engine.handle(ask)
         async let second = h.engine.handle(ask)
         let both = await [first, second]
         #expect(both.allSatisfy { Self.answer($0)?.isTrusted == true })
-        #expect(recorder.transportSpecs.count == 2)
+        #expect(recorder.transportSpecs.count == 1)
         #expect(await h.engine.trustWaiting == 0)
+        await h.engine.fillTrustQueue(HostEngine.maxTrustWaiting - 1)
+        #expect(await h.engine.handle(ask) == [.error(HostEngine.trustBusy)])
+        await h.engine.fillTrustQueue(0)
+        // The last place goes to the user's Trust.
+        let (trusting, _) = try await Self.harness { Self.recordSteps($0, after: "trusted") }
+        defer { trusting.cleanup() }
+        let trust = ClientMessage.trustFolder(agent: .codex, projectPath: trusting.projectPath)
+        await trusting.engine.fillTrustQueue(HostEngine.maxTrustWaiting - 1)
+        #expect(Self.answer(await trusting.engine.handle(trust))?.isTrusted == true)
+        await trusting.engine.fillTrustQueue(HostEngine.maxTrustWaiting)
+        #expect(await trusting.engine.handle(trust) == [.error(HostEngine.trustBusy)])
+        await trusting.engine.fillTrustQueue(0)
     }
+
+    /// A probe never starts while another one runs: each process is made only once every
+    /// earlier one has been stopped.
+    @Test func probesRunOneAtATime() async throws {
+        let base = LifecycleHarness.newBase()
+        let path = base.appendingPathComponent("projects/demo").path
+        let made = ProbeLog()
+        // Slow to answer: a second probe would be made meanwhile if they were not serialized.
+        let record = CodexTrustProbeTests.greeting
+            + [S.expect("account/read"), .send(["id": "${id}", "result": ["account": ["type": "chatgpt"]]], delayMs: 150)]
+            + [S.expect("config/read"), S.reply(Self.trustRead(path, "trusted"))]
+        var (runtime, _) = ScriptedRuntime.runtime(scripts: [:], clock: { Date() })
+        runtime.makeTransport = { _ in made.next(steps: record) }
+        let h = try LifecycleHarness(runtime: runtime, base: base, gitTools: Self.git)
+        defer { h.cleanup() }
+        _ = try GitRepo(at: URL(fileURLWithPath: h.projectPath))
+        _ = await h.engine.handle(.listAgents)
+        let ask = ClientMessage.trustFolder(agent: .codex, projectPath: h.projectPath)
+        async let first = h.engine.handle(ask)
+        async let second = h.engine.handle(ask)
+        let both = await [first, second]
+        #expect(both.allSatisfy { Self.answer($0)?.isTrusted == true }, "\(both)")
+        #expect(made.count == 2)
+        #expect(made.overlapped == false)
+    }
+
+    // MARK: Which folders Codex is asked to trust (I3, M3)
+
+    @Test func aFolderInsideARepositoryIsNotAskedButItsTopLevelIs() async throws {
+        let repo = try GitRepo()
+        defer { repo.remove() }
+        let (inside, insideRecorder) = try await Self.harness({ Self.recordSteps($0, after: "trusted") }, base: repo.url.appendingPathComponent("sub"))
+        defer { inside.cleanup() }
+        let refused = await inside.engine.handle(.trustFolder(agent: .codex, projectPath: inside.projectPath))
+        #expect(refused.first?.errorText?.hasPrefix("This folder is inside the Git repository at ") == true, "\(refused)")
+        #expect(insideRecorder.transportSpecs.isEmpty)
+        let (top, _) = try await Self.harness { Self.recordSteps($0, after: "trusted") }
+        defer { top.cleanup() }
+        _ = try GitRepo(at: URL(fileURLWithPath: top.projectPath))
+        #expect(await top.engine.gitPlace(of: top.projectPath) == .topLevel)
+        #expect(Self.answer(await top.engine.handle(.trustFolder(agent: .codex, projectPath: top.projectPath)))?.isTrusted == true)
+    }
+
+    @Test func aLinkedPathHomeOrSystemFolderIsNotAsked() async throws {
+        let target = LifecycleHarness.newBase()
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: target) }
+        let link = LifecycleHarness.newBase()
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let (linked, recorder) = try await Self.harness({ Self.recordSteps($0, after: "trusted") }, base: link)
+        defer { linked.cleanup() }
+        #expect(await linked.engine.handle(.trustFolder(agent: .codex, projectPath: linked.projectPath)) == [.error(HostEngine.trustLinked)])
+        // A path that does not resolve at all is no real path either.
+        #expect(HostEngine.realPath(target.appendingPathComponent("gone").path) == nil)
+        let (home, _) = try await Self.harness { Self.recordSteps($0, after: "trusted") }
+        defer { home.cleanup() }
+        await home.engine.useProjectHome(home.projectPath)
+        #expect(await home.engine.handle(.trustFolder(agent: .codex, projectPath: home.projectPath)) == [.error(HostEngine.trustPlace)])
+        for system in ["/", "/usr/local/x", "/Users", home.projectPath + "/Library/x"] {
+            await home.engine.useProjectHome(home.projectPath)
+            #expect(await home.engine.recordingRefusal(system) == HostEngine.trustPlace, "\(system)")
+        }
+        #expect(recorder.transportSpecs.isEmpty)
+    }
+
+    @Test func gitThatCannotSayRefusesTheTrust() async throws {
+        let (h, recorder) = try await Self.harness({ Self.recordSteps($0, after: "trusted") }, gitTools: .none)
+        defer { h.cleanup() }
+        #expect(await h.engine.handle(.trustFolder(agent: .codex, projectPath: h.projectPath)) == [.error(HostEngine.trustGitUnknown)])
+        #expect(recorder.transportSpecs.isEmpty)
+        #expect(await h.engine.gitPlace(of: h.projectPath) == .unknown)
+        // Git refusing a checkout it cannot read is not "outside".
+        let (fake, _) = try await Self.harness({ Self.recordSteps($0, after: "trusted") }, gitTools: .fake)
+        defer { fake.cleanup() }
+        #expect(await fake.engine.gitPlace(of: fake.projectPath) == .unknown)
+    }
+
+    @Test func anotherFolderCodexRecordedIsReported() async throws {
+        let (h, _) = try await Self.harness { path in
+            CodexTrustProbeTests.greeting + CodexTrustProbeTests.subscription + [S.expect("config/read"), S.reply(Self.trustRead(path, nil))]
+                + CodexTrustProbeTests.threadStarted
+                + [S.expect("config/read"), S.reply(CodexHarness.trustRead([path: "trusted", "/elsewhere": "trusted"]))]
+        }
+        defer { h.cleanup() }
+        let trust = try #require(Self.answer(await h.engine.handle(.trustFolder(agent: .codex, projectPath: h.projectPath))))
+        #expect(trust.isTrusted && trust.failure == HostEngine.trustOtherFoldersPrefix + "/elsewhere.")
+    }
+
+    // MARK: Lanes and callers (I1, M4)
+
+    @Test func trustRequestsAreAnsweredInTheBackground() {
+        #expect(ClientMessage.readFolderTrust(agent: .codex, projectPath: "/a").answersInBackground)
+        #expect(ClientMessage.trustFolder(agent: .codex, projectPath: "/a").answersInBackground)
+        #expect(!ClientMessage.interrupt(sessionId: "s").answersInBackground)
+        #expect(!ClientMessage.sendText(sessionId: "s", text: "hi").answersInBackground)
+    }
+
+    /// The id-only entry answers artifact requests and nothing else: no other request skips
+    /// the presence checks through it.
+    @Test func theIdOnlyEntryAnswersOnlyArtifactRequests() async throws {
+        let (h, recorder) = try await Self.harness { Self.recordSteps($0, after: "trusted") }
+        defer { h.cleanup() }
+        #expect(await h.engine.handle(.trustFolder(agent: .codex, projectPath: h.projectPath), client: UUID())
+            == [.error(ControlServer.unsupportedMessage)])
+        #expect(recorder.transportSpecs.isEmpty)
+        #expect(await h.engine.handle(.listArtifacts(sessionId: "none"), client: UUID()) != [.error(ControlServer.unsupportedMessage)])
+    }
+}
+
+/// The processes a test's runtime made, and whether one was made while another still ran.
+final class ProbeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [ScriptedTransport] = []
+    private var sawOverlap = false
+
+    func next(steps: [AgentScript.Step]) -> ScriptedTransport {
+        lock.withLock {
+            if made.contains(where: { $0.stopCalls == 0 }) { sawOverlap = true }
+            let transport = ScriptedTransport(AgentScript(steps: steps), recordsIssues: false)
+            made.append(transport)
+            return transport
+        }
+    }
+
+    var count: Int { lock.withLock { made.count } }
+    var overlapped: Bool { lock.withLock { sawOverlap } }
 }
 
 extension HostEngine {

@@ -11,12 +11,21 @@ import MCProtocol
 ///   `sandbox: "workspace-write"`: Codex writes `[projects."<folder>"] trust_level = "trusted"`
 ///   into its own config while it loads such a thread (probes.md, case (b)). No turn is
 ///   started, and a thread with no turns is never saved (probes.md, "Zero-turn thread").
-///   `config/read` then says whether Codex recorded it.
+///   `config/read` then says whether Codex recorded it, and which other `projects` entries
+///   changed while the thread loaded (`TrustRecording.otherFolders`).
 ///
 /// Trust is judged as a session judges it before it loads a writable thread
 /// (`CodexTrust.recordsTrust`). The process is stopped at the end whatever happened; lines and
 /// time are bounded as for the usage probe (`UsageProbeRun`, `UsageProbeLines`).
+/// What `record` found: whether Codex now trusts the folder, and the other folders whose
+/// `projects` entry appeared or changed meanwhile (at most `maxOtherFolders`, cleaned).
+struct TrustRecording: Equatable, Sendable {
+    let trusted: Bool
+    let otherFolders: [String]
+}
+
 enum CodexTrustProbe {
+    static let maxOtherFolders = 8
     static let timeLimit: Duration = .seconds(30)
     static let initializeLine = CodexUsageProbe.initializeLine
     static let initializedLine = CodexUsageProbe.initializedLine
@@ -35,27 +44,43 @@ enum CodexTrustProbe {
     ) async -> Result<Bool, UsageProbeFailure> {
         await probe(transport, cwd: cwd, timeLimit: timeLimit, sleep: sleep) { (lines: inout UsageProbeLines) async throws(UsageProbeFailure) -> Bool in
             try await greet(transport, &lines)
-            return try await trusted(cwd, id: Id.firstRead, transport, &lines)
+            return CodexTrust.recordsTrust(cwd: cwd, configRead: try await configRead(cwd, id: Id.firstRead, transport, &lines))
         }
     }
 
     static func record(
         transport: any AgentTransport, cwd: String, timeLimit: Duration = timeLimit,
         sleep: @escaping @Sendable (Duration) async throws -> Void = BoundedWork.suspendingSleep
-    ) async -> Result<Bool, UsageProbeFailure> {
-        await probe(transport, cwd: cwd, timeLimit: timeLimit, sleep: sleep) { (lines: inout UsageProbeLines) async throws(UsageProbeFailure) -> Bool in
+    ) async -> Result<TrustRecording, UsageProbeFailure> {
+        await probe(transport, cwd: cwd, timeLimit: timeLimit, sleep: sleep) {
+            (lines: inout UsageProbeLines) async throws(UsageProbeFailure) -> TrustRecording in
             try await greet(transport, &lines)
             try await send(.accountRead, id: Id.account, transport)
             guard let account = try await reply(to: Id.account, &lines)["account"],
                   WireField.string(account, "type") == CodexSession.subscriptionAccount
             else { throw .notSubscription }
-            if try await trusted(cwd, id: Id.firstRead, transport, &lines) { return true }
+            let before = try await configRead(cwd, id: Id.firstRead, transport, &lines)
+            if CodexTrust.recordsTrust(cwd: cwd, configRead: before) { return TrustRecording(trusted: true, otherFolders: []) }
             let params = CodexThreadParams(
                 cwd: cwd, sandbox: .workspaceWrite, approvalPolicy: .onRequest, model: nil, effort: nil, hooksEnabled: false)
             try await send(.threadStart(params), id: Id.thread, transport)
             _ = try await reply(to: Id.thread, &lines)
-            return try await trusted(cwd, id: Id.lastRead, transport, &lines)
+            let after = try await configRead(cwd, id: Id.lastRead, transport, &lines)
+            return TrustRecording(
+                trusted: CodexTrust.recordsTrust(cwd: cwd, configRead: after), otherFolders: otherFolders(cwd, before: before, after: after))
         }
+    }
+
+    /// The `projects` keys other than `cwd` whose entry in the merged config appeared or
+    /// changed between two reads: Codex wrote them while it loaded the thread.
+    static func otherFolders(_ cwd: String, before: JSONValue, after: JSONValue) -> [String] {
+        func table(_ read: JSONValue) -> [String: JSONValue] {
+            if case .object(let projects)? = read["config"]?["projects"] { return projects }
+            return [:]
+        }
+        let old = table(before)
+        let changed = table(after).filter { $0.key != cwd && old[$0.key] != $0.value }.keys.sorted()
+        return changed.prefix(maxOtherFolders).map { TextSanitizer.plain($0, maxLength: CodexShown.pathLength) }
     }
 
     /// A folder Codex can be asked about: a plain absolute path that shows as it is, the same
@@ -64,10 +89,10 @@ enum CodexTrustProbe {
         CodexTrust.normalized(cwd) == cwd && CodexShown.isClean(cwd, maxLength: CodexShown.pathLength)
     }
 
-    private static func probe(
+    private static func probe<Value: Sendable>(
         _ transport: any AgentTransport, cwd: String, timeLimit: Duration, sleep: @escaping @Sendable (Duration) async throws -> Void,
-        _ exchange: @escaping @Sendable (inout UsageProbeLines) async throws(UsageProbeFailure) -> Bool
-    ) async -> Result<Bool, UsageProbeFailure> {
+        _ exchange: @escaping @Sendable (inout UsageProbeLines) async throws(UsageProbeFailure) -> Value
+    ) async -> Result<Value, UsageProbeFailure> {
         guard isAskable(cwd) else { return .failure(.unreadable) }
         return await UsageProbeRun.run(transport, timeLimit: timeLimit, sleep: sleep) { lines in
             var lines = lines
@@ -87,12 +112,12 @@ enum CodexTrustProbe {
         try await UsageProbeRun.write(initializedLine, to: transport)
     }
 
-    /// `config/read` for `cwd`: whether the user's own config records this very folder as trusted.
-    private static func trusted(
+    /// `config/read` for `cwd`, with its layers.
+    private static func configRead(
         _ cwd: String, id: Int64, _ transport: any AgentTransport, _ lines: inout UsageProbeLines
-    ) async throws(UsageProbeFailure) -> Bool {
+    ) async throws(UsageProbeFailure) -> JSONValue {
         try await send(.configRead(cwd: cwd), id: id, transport)
-        return CodexTrust.recordsTrust(cwd: cwd, configRead: try await reply(to: id, &lines))
+        return try await reply(to: id, &lines)
     }
 
     private static func send(_ method: CodexMethod, id: Int64, _ transport: any AgentTransport) async throws(UsageProbeFailure) {
