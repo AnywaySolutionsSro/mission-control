@@ -3,7 +3,7 @@
 Press ⌘/ anywhere, or `?` on a list, for the **Keyboard shortcuts** overlay. It lists every shortcut that works where the keyboard is at that moment. ↑, ↓, Page Up and Page Down scroll it. Escape, ⌘/ or a click outside closes it.
 
 Single-letter keys work when no text field has the keyboard. Escape leaves a text field.
-⌘N, ⌘F, ⌘0–⌘4 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
+⌘N, ⌘F, ⌘0–⌘5 and ⌘/ also work while you are typing in the composer, a reply or the search field. They wait while the New session panel or the lock is in front.
 
 ## Anywhere
 
@@ -14,7 +14,9 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘1 | Inbox |
 | ⌘2 | Sessions |
 | ⌘3 | Decided for you |
-| ⌘4 | Dashboard |
+| ⌘4 | The Supervisor page, with the keyboard in its message field |
+| ⌘5 | Dashboard |
+| ⌘K | Open or close the command palette |
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
 | ⇧⌘J | Turn the supervisor's Doctor mode on or off |
@@ -54,7 +56,7 @@ These work while the card has the keyboard (it shows the focus ring and the keys
 | `a` | Approve for this session, only when offered |
 | `n`, then Return | Deny, with or without a note |
 | `r` | Reply: deny with a message |
-| Escape | Back to the composer |
+| Escape | Back to the composer, or to the board when Return on a step brought you here |
 | Any other letter | Goes into the composer |
 
 After a decision moves the keyboard to the next waiting card, and when the window comes to the front, `y`, `a` and `n` wait a little over half a second before they act.
@@ -79,7 +81,7 @@ After a decision moves the keyboard to the next waiting card, and when the windo
 | ⌘. | Interrupt the agent's current turn |
 | ⌘E, then ⌘E again | End the session |
 | ⌘⇧R | Rename the session |
-| ⌘K | Open or close the command palette |
+| ⌘K | Open or close the command palette, with the session's commands first |
 | ⇧⌘A | Open or close the Agents view |
 
 On the conversation, `j` and `k` move through the turns, `o` or Return opens or folds a tool strip, and End or ⌘↓ goes back to the newest message. Any other letter goes into the composer.
@@ -107,9 +109,10 @@ On the conversation, `j` and `k` move through the turns, `o` or Return opens or 
 
 | Keys | Does |
 |---|---|
-| Typing | Find a command |
+| Typing | Find a command, a supervisor row, a session or a project |
 | ↑ ↓ | Move through the list |
-| Return | Run the highlighted command. Right after ⌘K no row is highlighted: type or move first |
+| Return | Run the highlighted command. Right after ⌘K no row is highlighted (type or move first), except **Start the next step: …** on the Supervisor page or a project page |
+| ⌥Return | Ask the supervisor what you typed, with what is on screen. Escape in its message field brings the keyboard back where it was |
 | Escape, or a click outside | Close the palette; the keyboard goes back where it was |
 
 In a command's details sheet, Return runs it and Escape cancels. In **Review**, ← → (with the field empty) or ⌘1–⌘4 choose **Uncommitted**, **Branch**, **Commit** or **Instructions**.
@@ -152,6 +155,67 @@ These work after you click a row of a **Suggestions** list (see [Suggestions](su
 | `s` | Snooze for a day |
 | `S` | Snooze for a week |
 | Escape | Put a shown command away, then leave the list |
+
+## Goals board
+
+These work after you click a goal or a step on a project page's **Goals** board (see [Goals and plans](project-page-and-supervisor.md#goals-and-plans)).
+
+| Keys | Does |
+|---|---|
+| `j` / ↓ | Next goal or step |
+| `k` / ↑ | Previous goal or step |
+| Return | On a step: its brief's card, when one is open; otherwise ask the supervisor for one ("Write the brief for step 4"). On a step with a session: open the session |
+| `n` | New goal |
+| `e` | Edit the goal's title. Return saves, Escape cancels |
+| `x` | Mark the step (or the goal) done; again, back to do |
+| `f` | Follow the goal, or stop following it |
+| ⌫ | Remove the goal (on a goal's row; **Undo** in the message that follows) |
+| ⌥↑ / ⌥↓ | Move the selected goal up / down |
+| ← / → | Fold / unfold the selected goal's steps |
+| Escape | Leave the board |
+
+## Memory
+
+On the Supervisor page's **Memory** tab, after a click on a note:
+
+| Keys | Does |
+|---|---|
+| `j` / ↓, `k` / ↑ | Next / previous note |
+| Return | Confirm a note marked **check**; on any other note, edit it |
+| `e` | Edit the note |
+| ⌫ | Delete the note (with **Undo**) |
+| Escape | Leave the list |
+
+While a note is edited, Return saves it and Escape keeps it as it was.
+
+## Supervisor cards
+
+A card never takes the keyboard by itself. In the Thread's composer or the supervisor panel's:
+
+| Keys | Does |
+|---|---|
+| ⌥↑ | Move the keyboard to the newest card; again, to the one before |
+| ⌥↓ | The next card; past the newest, back to the composer. These work from a card too |
+| Escape | While the supervisor answers your message: stop it; the keyboard stays in the composer. It never stops a summary, ideas, a briefing or a followed goal's check. Otherwise as before (the panel closes; the Thread hands the keyboard back) |
+
+On the card the keyboard is on (its border turns blue and its buttons show their keys):
+
+| Keys | Does |
+|---|---|
+| Return | Its main button: **Save plan**, **Start session**, **Start selected (n)**, **Retire note** or **Replace note**, **Save note**. Nothing while the button is disabled (a long text not yet opened with **Show all**) |
+| `x` | Dismiss it |
+| Escape | Back to the composer |
+
+So accepting the newest proposal takes two keys (⌥↑, Return), and dismissing it two (⌥↑, `x`).
+
+On the start sheet of a proposed session (**Edit before starting…**):
+
+| Keys | Does |
+|---|---|
+| ⌘Return | Start the session as shown |
+| Escape | Close without starting |
+
+The shortcut overlay (⌘/) lists the board's and the cards' keys while a project page or the supervisor panel is open.
 
 ## Start picker (ideas and proposals)
 

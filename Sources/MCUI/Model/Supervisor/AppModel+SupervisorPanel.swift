@@ -20,6 +20,7 @@ extension AppModel {
         case .inbox: return selectedCard.map { .decision($0.id) } ?? .inbox
         case .sessions: return selectedSession.map { .session($0.id) } ?? .sessions
         case .decided: return .decided
+        case .supervisor: return supervisorPage.tab == .memory ? .memory : .supervisor
         case .dashboard: return .dashboard
         case .home: return .home
         }
@@ -63,6 +64,9 @@ extension AppModel {
         case .dashboard: (area, item) = (.dashboard, nil)
         case .project(let path): (area, item) = (.project, projectName(path))
         case .home: return "Home · \(pending.count) waiting"
+        case .supervisor: (area, item) = (.supervisor, Self.goalCount(board.shownGoals.filter { GoalBoardStore.isOpen($0.goal) }.count))
+        // Short enough for the chip: the Memory tab says where it is.
+        case .memory: return "Memory · " + Self.noteCount(shownMemoryNotes.count)
         }
         return item.map { area.label + " · " + $0 } ?? area.label
     }
@@ -90,11 +94,23 @@ extension AppModel {
         case .home:
             return SupervisorContextBuilder.home(
                 usage: usage, health: dashboardHealth, pending: pending, sessions: sessions, projectCount: sidebarProjects.count)
+        case .supervisor:
+            return SupervisorContextBuilder.goals(board.shownGoals)
+        case .memory:
+            return SupervisorContextBuilder.memory(shownMemoryNotes)
         case .project(let path):
             let page = projectPage?.projectPath == path ? projectPage : nil
             return SupervisorContextBuilder.project(
                 path: path, name: projectName(path), summary: page?.summary?.body, ideas: page?.ideas.map(\.title) ?? [])
         }
+    }
+
+    nonisolated static func goalCount(_ count: Int) -> String {
+        count == 1 ? "1 open goal" : "\(count) open goals"
+    }
+
+    nonisolated static func noteCount(_ count: Int) -> String {
+        count == 1 ? "1 note" : "\(count) notes"
     }
 
     /// The Studio's health as the dashboard shows it, label and value.
@@ -181,6 +197,7 @@ extension AppModel {
     /// Closes the panel; if its editor had the keyboard, the window takes it back.
     public func closeSupervisorPanel() {
         guard supervisorPanel.isOpen else { return }
+        supervisorPanel.askedFrom = nil
         supervisorPanel.setOpen(false)
         if supervisorPanel.isFocused {
             supervisorPanel.isFocused = false
@@ -244,6 +261,7 @@ extension AppModel {
 
     private func sendToSupervisor(_ text: String) {
         supervisorPanel.isAwaitingReply = true
+        threadStreams.noteSent(ThreadMessage.globalThread)
         onSend(.sendSupervisorMessage(text: text, context: supervisorMessageContext))
     }
 

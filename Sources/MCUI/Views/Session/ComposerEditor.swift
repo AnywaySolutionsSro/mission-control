@@ -41,6 +41,8 @@ struct ComposerEditor: NSViewRepresentable {
     var selection: Range<Int>?
     var onSelection: ((Range<Int>) -> Void)?
     var onRecall: ((PromptRecall) -> Bool)?
+    /// ⌥↑ / ⌥↓ (a Supervisor thread's cards); nil leaves them to the text view.
+    var onOptionArrow: ((KeyInput) -> Bool)?
 
     static let font = NSFont.systemFont(ofSize: 14)
     static let lines = 1...10
@@ -67,6 +69,7 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.drawChips(chips)
         coordinator.textView.isEditable = isEnabled
         coordinator.textView.onPasteboard = onPasteboard
+        coordinator.textView.onOptionArrow = onOptionArrow
         // A session fading out after a switch never takes the keyboard from the new one.
         coordinator.applyFocusRequest(isFocused && isEnabled && !isLeaving)
     }

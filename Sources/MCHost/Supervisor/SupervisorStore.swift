@@ -360,13 +360,15 @@ struct SupervisorStore: Sendable {
         return try messages(projectPath: projectPath, limit: limit).map { Self.decorate($0, with: starts) }
     }
 
+    /// The thread's current conversation (`startConversation`), oldest first.
     private func messages(projectPath: String, limit: Int) throws -> [ThreadMessage] {
         try store.withDatabase { db in
-            try db.query(
+            try db.execute(Self.conversationsSchema)
+            return try db.query(
                 """
                 SELECT m.id, m.project_path, m.role, m.body, m.at, m.idea_id, a.action FROM supervisor_messages m
                 LEFT JOIN supervisor_message_actions a ON a.message_id = m.id
-                WHERE m.project_path = ? ORDER BY m.at DESC, m.rowid DESC LIMIT ?
+                WHERE m.project_path = ? AND \(Self.currentConversation) ORDER BY m.at DESC, m.rowid DESC LIMIT ?
                 """,
                 [.text(projectPath), .int(Int64(limit))]
             ) { row in

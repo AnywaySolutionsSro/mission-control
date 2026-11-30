@@ -203,6 +203,10 @@ extension AppModel {
     public var activeShortcuts: [Shortcut] {
         ShortcutCatalog.active(
             for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil)
+            + ShortcutCatalog.assistant(
+                thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
+                board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals)),
+                memory: isShowingSupervisorPage && supervisorPage.tab == .memory, palette: true)
     }
 
     // MARK: Rewind by keys

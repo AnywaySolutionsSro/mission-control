@@ -154,7 +154,7 @@ struct CheckProcessRunner: StreamingProcessRunning {
         reap: (pid_t) -> Int32?, onOutput: OutputHandler?
     ) throws -> ProcessResult {
         let deadline = DispatchWorkItem { control.stop(.timedOut) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + limits.timeout.seconds, execute: deadline)
+        checkDeadlines.asyncAfter(deadline: .now() + limits.timeout.seconds, execute: deadline)
         let readers = DispatchGroup()
         let boxes = [OutputBox(), OutputBox()]
         for (descriptor, box, pipe) in zip3([child.stdout, child.stderr], boxes, [OutputPipe.stdout, .stderr]) {
@@ -214,7 +214,7 @@ private final class GroupControl: Sendable {
             if current.reason == nil { current.reason = reason }
             if !current.exited { killpg(pid, SIGTERM) }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + killGrace.seconds) { [self] in
+        checkDeadlines.asyncAfter(deadline: .now() + killGrace.seconds) { [self] in
             state.withLock { current in
                 if !current.exited { killpg(pid, SIGKILL) }
             }
@@ -230,6 +230,11 @@ private final class GroupControl: Sendable {
         }
     }
 }
+
+/// Where a check's time limit and kill grace fire. A queue of its own is served by a thread
+/// of its own when Dispatch's shared pool is busy, so a held pool never delays a check's
+/// clock. Its work is a signal or a flag, never a wait.
+private let checkDeadlines = DispatchQueue(label: "octopod.check-runner.deadlines")
 
 /// One pipe's bytes, up to a limit.
 private final class OutputBox: Sendable {

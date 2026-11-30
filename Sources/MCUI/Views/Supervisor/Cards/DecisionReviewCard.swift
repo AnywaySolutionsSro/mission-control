@@ -35,10 +35,16 @@ struct DecisionReviewCard: View {
         ActionCardFrame {
             HStack(spacing: Metrics.xs + 2) {
                 Chip(text: "Review request", tone: .accent, symbol: "checkmark.shield")
-                if let suggestion = proposal.suggestion {
+                if let suggestion = Self.shownSuggestion(proposal, in: model) {
                     Chip(text: Self.suggestion(suggestion), tone: .neutral, symbol: nil)
                         .help("The supervisor's suggestion. The decision is yours.")
                 }
+            }
+            if Self.droppedApproval(proposal, in: model) {
+                Label(Self.droppedText, systemImage: "exclamationmark.shield")
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             SupervisorOpinion(reason: proposal.reason)
             request
@@ -103,6 +109,24 @@ struct DecisionReviewCard: View {
         case .rule(let name)?: return verb + " by the rule “" + CardText.plain(name, maxLength: AppModel.Limits.name) + "”"
         case nil: return verb
         }
+    }
+
+    static let droppedText = "The supervisor suggested approving this, but it needs your own judgement, so the suggestion is not shown."
+
+    /// The suggestion to show: "approve" only while the client's own pending record of the
+    /// request may get one (`DecisionRecord.mayGetAllowSuggestion`), checked here again rather
+    /// than taken from the host. A request no longer pending shows none.
+    static func shownSuggestion(_ proposal: DecisionReviewProposalModel, in model: AppModel) -> Verdict? {
+        guard proposal.suggestion == .allow else { return proposal.suggestion }
+        return model.pending.first { $0.id == proposal.decisionId }?.mayGetAllowSuggestion == true ? .allow : nil
+    }
+
+    /// An "approve" suggestion for a pending request that may not get one: the card says so.
+    static func droppedApproval(_ proposal: DecisionReviewProposalModel, in model: AppModel) -> Bool {
+        guard proposal.suggestion == .allow, let record = model.pending.first(where: { $0.id == proposal.decisionId }) else {
+            return false
+        }
+        return !record.mayGetAllowSuggestion
     }
 
     static func suggestion(_ verdict: Verdict) -> String {

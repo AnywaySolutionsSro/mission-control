@@ -46,14 +46,16 @@ extension SupervisorStore {
     }
 
     /// The latest `limit` messages of the global thread, oldest first.
+    /// The global thread's current conversation (`startConversation`), oldest first.
     func globalThread(limit: Int = SupervisorStore.threadLimit) throws -> [ThreadMessage] {
         try store.withDatabase { db in
-            try db.query(
+            try db.execute(Self.conversationsSchema)
+            return try db.query(
                 """
                 SELECT m.id, m.role, m.body, m.at, c.context_label, a.action FROM supervisor_messages m
                 LEFT JOIN supervisor_message_contexts c ON c.message_id = m.id
                 LEFT JOIN supervisor_message_actions a ON a.message_id = m.id
-                WHERE m.project_path = ? ORDER BY m.at DESC, m.rowid DESC LIMIT ?
+                WHERE m.project_path = ? AND \(Self.currentConversation) ORDER BY m.at DESC, m.rowid DESC LIMIT ?
                 """,
                 [.text(ThreadMessage.globalThread), .int(Int64(limit))]
             ) { row in

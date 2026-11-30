@@ -16,6 +16,12 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
 
     public enum Scope: Equatable, Sendable, CaseIterable {
         case anywhere, session, composer, list, approvalCard, transient
+        /// A Supervisor thread's composer, a proposal card with the keyboard, and the goals
+        /// board: their keys are routed by `AssistantKeys`, not by `KeyRouter`.
+        case thread, proposalCard, board, briefSheet
+        /// The command palette's field, the memory view's list and its note editor: their
+        /// keys are their views' own, read from these rows (`AssistantKeys`).
+        case palette, memory, noteEditor
     }
 
     public init(
@@ -45,7 +51,7 @@ public enum ShortcutCatalog {
     private static let returnKey = KeyEquivalent.return.character
     private static let tabKey = KeyEquivalent.tab.character
 
-    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient
+    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant
 
     static let anywhere: [Shortcut] = [
         Shortcut("new-session", command("n"), "New session", .newSession, .anywhere),
@@ -54,7 +60,9 @@ public enum ShortcutCatalog {
         Shortcut("area-inbox", command("1"), "Inbox", .showArea(.inbox), .anywhere),
         Shortcut("area-sessions", command("2"), "Sessions", .showArea(.sessions), .anywhere),
         Shortcut("area-decided", command("3"), "Decided for you", .showArea(.decided), .anywhere),
-        Shortcut("area-dashboard", command("4"), "Dashboard", .showArea(.dashboard), .anywhere),
+        Shortcut("area-supervisor", command("4"), "Supervisor page", .showArea(.supervisor), .anywhere),
+        Shortcut("area-dashboard", command("5"), "Dashboard", .showArea(.dashboard), .anywhere),
+        Shortcut("palette", command("k"), "Command palette", .openPalette, .anywhere),
         Shortcut("supervisor", command("j"), "Supervisor", .toggleSupervisor, .anywhere),
         Shortcut(
             "supervisor-doctor", KeyInput(key: "j", modifiers: [.command, .shift]), "Supervisor Doctor",
@@ -74,7 +82,6 @@ public enum ShortcutCatalog {
     }
 
     static let session: [Shortcut] = [
-        Shortcut("palette", command("k"), "Command palette", .openPalette, .session),
         Shortcut("focus-composer", command("l"), "Message the session", .focusComposer, .session),
         Shortcut(
             "focus-conversation", KeyInput(key: "l", modifiers: [.command, .shift]), "Conversation",
@@ -142,6 +149,61 @@ public enum ShortcutCatalog {
             "agents-stop-all", KeyInput(key: "k", modifiers: .control), "Stop all of them (asks first)", .stopAllAgents,
             .transient, prefix: stopAllPrefix),
     ]
+
+    /// The Supervisor's thread, its proposal cards and the goals board (spec §8.4).
+    static let assistant: [Shortcut] = [
+        Shortcut("card-previous", KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option), "Previous card", .previousCard, .thread),
+        Shortcut("card-next", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option), "Next card", .nextCard, .thread),
+        Shortcut("thread-stop", .escape, "Stop the Supervisor's answer, while it answers", .cancel, .thread),
+        Shortcut("card-primary", .return, "The card's main action", .cardPrimary, .proposalCard),
+        Shortcut("card-dismiss", plain("x"), "Dismiss the card", .dismissCard, .proposalCard),
+        Shortcut("card-leave", .escape, "Back to the composer", .cancel, .proposalCard),
+        Shortcut("board-next", plain("j"), "Next", .moveNext, .board),
+        Shortcut("board-next-arrow", .down, "Next", .moveNext, .board),
+        Shortcut("board-previous", plain("k"), "Previous", .movePrevious, .board),
+        Shortcut("board-previous-arrow", .up, "Previous", .movePrevious, .board),
+        Shortcut("board-open", .return, "Open the step's brief, or ask for one", .boardOpen, .board),
+        Shortcut("board-new", plain("n"), "New goal", .newGoal, .board),
+        Shortcut("board-edit", plain("e"), "Edit the goal's title", .editGoal, .board),
+        Shortcut("board-done", plain("x"), "Done, or to do again", .markDone, .board),
+        Shortcut("board-follow", plain("f"), "Follow the goal, or stop", .toggleFollow, .board),
+        Shortcut("board-remove", .delete, "Remove the goal", .removeGoal, .board),
+        Shortcut("board-move-up", KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option), "Move the goal up", .moveGoalUp, .board),
+        Shortcut(
+            "board-move-down", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option), "Move the goal down", .moveGoalDown,
+            .board),
+        Shortcut("board-collapse", KeyInput(key: KeyEquivalent.leftArrow.character, modifiers: []), "Fold the goal's steps", .collapseGoal, .board),
+        Shortcut("board-expand", .right, "Unfold the goal's steps", .expandGoal, .board),
+        Shortcut("board-leave", .escape, "Leave the board", .cancel, .board),
+        Shortcut("brief-start", KeyInput(key: returnKey, modifiers: .command), "Start the session as shown", .startBrief, .briefSheet),
+        Shortcut("brief-close", .escape, "Close without starting", .cancel, .briefSheet),
+        Shortcut("palette-ask", KeyInput(key: returnKey, modifiers: .option), "Ask the Supervisor", .askSupervisor, .palette),
+        Shortcut("memory-next", plain("j"), "Next", .moveNext, .memory),
+        Shortcut("memory-next-arrow", .down, "Next", .moveNext, .memory),
+        Shortcut("memory-previous", plain("k"), "Previous", .movePrevious, .memory),
+        Shortcut("memory-previous-arrow", .up, "Previous", .movePrevious, .memory),
+        Shortcut("memory-open", .return, "Confirm a note marked check, or edit it", .openNote, .memory),
+        Shortcut("memory-edit", plain("e"), "Edit the note", .editNote, .memory),
+        Shortcut("memory-delete", .delete, "Delete the note", .deleteNote, .memory),
+        Shortcut("memory-leave", .escape, "Leave the list", .cancel, .memory),
+        Shortcut("note-save", .return, "Save the note", .confirm, .noteEditor),
+        Shortcut("note-cancel", .escape, "Keep the note as it was", .cancel, .noteEditor),
+    ]
+
+    /// The Supervisor's rows the shortcut overlay lists: the threads' and cards' while a thread
+    /// is on screen, the board's while a page shows it, the memory view's while it shows, and
+    /// the palette's ⌥↩ (the palette opens anywhere).
+    static func assistant(thread: Bool, board: Bool, memory: Bool = false, palette: Bool = false) -> [Shortcut] {
+        assistant.filter { shortcut in
+            switch shortcut.scope {
+            case .thread, .proposalCard: thread
+            case .board: board
+            case .memory, .noteEditor: memory
+            case .palette: palette
+            default: false
+            }
+        }
+    }
 
     /// The first key of the Agents view's ⌃X ⌃K.
     static let stopAllPrefix = KeyInput(key: "x", modifiers: .control)
@@ -257,5 +319,30 @@ public enum ShortcutCatalog {
     /// The hint of the first key that asks for `intent` ("Y", "⌘↩"), or nil when none does.
     public static func hint(for intent: KeyIntent) -> String? {
         all.first { $0.intent == intent }?.hint
+    }
+}
+
+/// The keys of the Supervisor's thread, its proposal cards and the goals board, read from
+/// the same rows as their hints (`ShortcutCatalog.assistant`). Only a key with no ⌘ or ⌃ is
+/// theirs; the window keeps the rest.
+public enum AssistantKeys {
+    /// What `input` asks for in `scope`; nil when it is not one of that scope's keys.
+    public static func intent(for input: KeyInput, in scope: Shortcut.Scope) -> KeyIntent? {
+        let key = input.canonical
+        // The sheet's Start is ⌘↩; everywhere else ⌘ and ⌃ stay the window's.
+        guard scope == .briefSheet || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
+        return ShortcutCatalog.intent(for: key, in: [scope])
+    }
+
+    /// The SwiftUI shortcut of `intent`'s first key in `scope`, for a button that must answer it
+    /// in a sheet (where the window's key handling does not reach).
+    public static func keyboardShortcut(for intent: KeyIntent, in scope: Shortcut.Scope) -> KeyboardShortcut? {
+        ShortcutCatalog.all.first { $0.scope == scope && $0.intent == intent }
+            .map { KeyboardShortcut(KeyEquivalent($0.keys.key), modifiers: $0.keys.modifiers) }
+    }
+
+    /// The hint of `intent`'s first key in `scope` ("↩", "X", "⌥↑").
+    public static func hint(for intent: KeyIntent, in scope: Shortcut.Scope) -> String? {
+        ShortcutCatalog.all.first { $0.scope == scope && $0.intent == intent }?.hint
     }
 }

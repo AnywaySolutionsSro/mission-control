@@ -1,7 +1,9 @@
+import MCProtocol
 import SwiftUI
 
 /// The panel's composer: a multi-line editor (Return sends, Shift-Return a new line, Escape
-/// closes the panel and hands the keyboard back) and Send. While it has the keyboard the
+/// stops the Supervisor's turn while it answers, else closes the panel and hands the
+/// keyboard back) and Send. While it has the keyboard the
 /// window's root steps aside (`AppModel.rootTakesKeyboard`); a click anywhere on the card
 /// asks for the keyboard, since SwiftUI does not always hand clicks to the AppKit text view.
 struct SupervisorPanelComposer: View {
@@ -21,7 +23,7 @@ struct SupervisorPanelComposer: View {
                 }
                 ComposerEditor(
                     text: $panel.draft, isFocused: $panel.isFocused, isEnabled: model.connection == .connected,
-                    onSubmit: send, onCommand: command)
+                    onSubmit: send, onCommand: command, onOptionArrow: cardKey)
             }
             HStack {
                 Spacer(minLength: 0)
@@ -58,14 +60,20 @@ struct SupervisorPanelComposer: View {
         model.sendSupervisorMessage()
     }
 
-    /// Escape closes the panel (docked: leaves it); the editor then hands the keyboard back itself.
+    /// ⌥↑ / ⌥↓: the keyboard moves to the thread's proposal cards.
+    func cardKey(_ key: KeyInput) -> Bool {
+        model.threadKey(key, on: .panel)
+    }
+
+    /// Escape while the Supervisor answers stops its turn and nothing else (the keyboard
+    /// stays). Otherwise it closes the panel (docked: leaves it), and the keyboard goes back
+    /// to where a question asked from the palette took it from; else the editor hands it back.
     func command(_ command: EditorCommand) -> Bool {
+        if command == .cancel, model.stopSupervisorTurn(in: ThreadMessage.globalThread) {
+            return true
+        }
         if command == .cancel {
-            if isDocked {
-                model.leaveDockedSupervisor()
-            } else {
-                model.closeSupervisorPanel()
-            }
+            model.cancelSupervisorComposer(isDocked: isDocked)
         }
         return false
     }

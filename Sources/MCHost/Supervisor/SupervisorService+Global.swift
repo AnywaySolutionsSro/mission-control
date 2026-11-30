@@ -20,6 +20,7 @@ extension SupervisorService {
         case .openSupervisor:
             guard let client else { return [.error("no client channel")] }
             subscribers[Self.globalKey, default: [:]][client.id] = client
+            resumeDraft(Self.globalKey, for: client.id)
             do {
                 let thread = try globalState()
                 return [.supervisorThread(thread), .supervisorBudget(await budget())]
@@ -116,19 +117,22 @@ extension SupervisorService {
         }
         busy.insert(Self.globalKey)
         userRuns.insert(Self.globalKey)
+        holdThread(Self.globalKey, run: run.id, key: turn.kind == .doctor ? .doctor : .global)
         runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
         return []
     }
 
     private func executeGlobal(_ run: SupervisorStore.Run, turn: GlobalTurn, client: ClientOutbox?) async {
         let failure = await performGlobal(run, turn: turn)
-        if let failure {
+        let stopped = releaseThread(Self.globalKey, run: run.id, answered: failure == nil)
+        if let reported = Self.reportable(failure, stopped: stopped, to: client) {
             // The answer to the client's `sendSupervisorMessage`, which ends its wait.
             let subject = HostErrorSubject(request: RequestName.sendSupervisorMessage)
-            client?.send(.failure(HostError(.failed, message: "supervisor: \(failure)", subject: subject)))
+            client?.send(.failure(HostError(.failed, message: "supervisor: \(reported)", subject: subject)))
         }
         do {
-            try ledger.finish(run.id, status: failure == nil ? "ok" : "error", error: failure, at: clock())
+            try ledger.finish(
+                run.id, status: failure == nil ? "ok" : "error", error: failure.map { stopped ? Self.stoppedByUser : $0 }, at: clock())
         } catch {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }
@@ -169,28 +173,35 @@ extension SupervisorService {
                 allowsProposals: false, allowsPanelProposals: true, projects: listed, sessions: turn.sessions,
                 decisions: turn.decisions, app: app),
             projects: listed)
-        let gate = SupervisorSpendGate(
-            reserve: { amount in await self.reserve(amount, for: run) },
-            settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
-        let brainTurn = BrainTurn(task, thread: turn.kind == .doctor ? .doctor : .global, origin: run.origin, gate: gate)
-        switch await BrainEvent.answer(of: brain.turn(brainTurn)) {
+        var brainTurn = BrainTurn(task, thread: turn.kind == .doctor ? .doctor : .global, origin: run.origin, gate: spendGate(run))
+        brainTurn.streams = true  // The user waits in the panel: the reply shows as it is written.
+        let replyId = UUID()
+        // A run stopped before its turn began spends nothing.
+        guard let events = begin(brainTurn, run: run.id, in: Self.globalKey, replyId: replyId) else { return Self.stoppedByUser }
+        switch await fold(events, run: run.id, in: Self.globalKey) {
         case .failure(let failure):
             return await note(failure)
         case .success(let answer):
             backoff = 0
-            let reply = ThreadMessage(
-                id: UUID(), projectPath: Self.globalKey, role: .supervisor,
-                body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil,
-                action: answer.action)
-            do {
-                try ledger.insertGlobal(reply, context: nil, runId: run.id)
-            } catch {
-                return HostErrorText.storeFailure
-            }
-            broadcast(.threadMessage(reply), to: Self.globalKey)
-            recordProposal(of: reply, thread: Self.globalKey)
-            return nil
+            return storeGlobal(answer, id: replyId, of: run)
         }
+    }
+
+    /// Stores and pushes a panel run's reply under the id its draft was streamed with. Nil on
+    /// success, else why it was not stored.
+    private func storeGlobal(_ answer: SupervisorAnswer, id: UUID, of run: SupervisorStore.Run) -> String? {
+        let reply = ThreadMessage(
+            id: id, projectPath: Self.globalKey, role: .supervisor,
+            body: SupervisorText.clean(answer.text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil,
+            action: answer.action)
+        do {
+            try ledger.insertGlobal(reply, context: nil, runId: run.id)
+        } catch {
+            return HostErrorText.storeFailure
+        }
+        broadcast(.threadMessage(reply), to: Self.globalKey)
+        recordProposal(of: reply, thread: Self.globalKey)
+        return nil
     }
 
     /// A doctor run is told the project's name only (`SupervisorPrompts.doctor`), and a run

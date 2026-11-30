@@ -35,10 +35,9 @@ enum PlanTools {
     static let goalFields: Set<String> = ["goalId", "goalTitle", "project", "steps"]
     static let stepFields: Set<String> = ["stepId", "title", "note", "workflow", "dependsOn"]
 
-    /// Whether the chat registry offers `propose_plan`. Off until a thread draws the plan card
-    /// (A6): a proposal the user can neither see nor act on is no proposal. `read_board` is
-    /// offered either way.
-    static let proposesPlans = false
+    /// Whether the chat registry offers `propose_plan`: on, since the threads draw the plan card.
+    /// Off, a chat would get `read_board` alone (`group(proposing:)`).
+    static let proposesPlans = true
 
     /// The group as the registry lists it.
     static let group = group(proposing: proposesPlans)

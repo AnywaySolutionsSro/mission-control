@@ -60,6 +60,24 @@ struct DecisionReviewCardTests {
         model.apply(.event(seq: 9, .decisionResolved(resolved)))
     }
 
+    @Test func anApproveSuggestionIsCheckedAgainstTheClientsOwnRecord() {
+        let model = F.model([F.ordinary, F.escalated, F.truncated], sent: sent)
+        // A request the rules merely do not cover may show "approve".
+        #expect(DecisionReviewCard.shownSuggestion(F.proposal(F.ordinary.id, .allow), in: model) == .allow)
+        #expect(!DecisionReviewCard.droppedApproval(F.proposal(F.ordinary.id, .allow), in: model))
+        // An escalated or truncated one never does, whatever the host sent; the card says why.
+        for record in [F.escalated, F.truncated] {
+            #expect(DecisionReviewCard.shownSuggestion(F.proposal(record.id, .allow), in: model) == nil)
+            #expect(DecisionReviewCard.droppedApproval(F.proposal(record.id, .allow), in: model))
+        }
+        // Deny is always shown; a request no longer pending shows no approval, and says nothing.
+        #expect(DecisionReviewCard.shownSuggestion(F.proposal(F.escalated.id, .deny), in: model) == .deny)
+        #expect(DecisionReviewCard.shownSuggestion(F.proposal(UUID(), .allow), in: model) == nil)
+        #expect(!DecisionReviewCard.droppedApproval(F.proposal(UUID(), .allow), in: model))
+        #expect(!DecisionReviewCard.droppedApproval(F.proposal(F.escalated.id, nil), in: model))
+        #expect(DecisionRecord.undecidedRuleReason == "not covered by rules")
+    }
+
     @Test func theCardShowsTheClientsOwnRecordInFull() throws {
         let model = F.model([F.ordinary, F.escalated], sent: sent)
         let review = card(model, F.escalated, .deny)
@@ -439,9 +457,11 @@ struct DecisionReviewCardSnapshotTests {
                 DecisionReviewCard(model: model, proposal: F.proposal(F.record(5).id, .deny, reason: "Not needed."))
                 DecisionReviewCard(model: model, proposal: F.proposal(Fixtures.id(999), reason: ""))
                 DecisionReviewCard(model: model, proposal: F.proposal(F.scoped.id, .allow))
+                // A6: an "approve" the client's own record may not get is not shown, and the card says so.
+                DecisionReviewCard(model: model, proposal: F.proposal(F.escalated.id, .allow, reason: "Looks fine."))
             }
             .frame(width: 560)
         }
-        assertAppearances(of: view, size: CGSize(width: 620, height: 1_300), named: "decision-review")
+        assertAppearances(of: view, size: CGSize(width: 620, height: 1_720), named: "decision-review")
     }
 }

@@ -84,6 +84,14 @@ public enum PresenceStatement: Equatable, Sendable {
     /// whose files' new hashes hash to `filesHash` (`configChange(messageId:undo:newHashes:)`):
     /// a proof for one message, one content, or for an apply, never fits another.
     case configChange(messageId: UUID, undo: Bool, filesHash: String)
+    /// Starting brief `brief` of proposal record `proposalId`, whose content (as the host
+    /// stored it) hashes to `briefHash` (`startBrief(proposalId:brief:content:)`): a proof for
+    /// one brief never starts another, nor the same brief changed.
+    case startBrief(proposalId: UUID, brief: Int, briefHash: String)
+    /// Starting the ticked briefs `rows` of proposal record `proposalId`, in that order, with one
+    /// proof: `listHash` hashes the ordered list of their content hashes
+    /// (`startBriefs(proposalId:rows:contents:)`). Each row's start uses it once.
+    case startBriefs(proposalId: UUID, rows: [Int], listHash: String)
 
     static let version = "mc-presence-1"
 
@@ -160,6 +168,10 @@ public enum PresenceStatement: Equatable, Sendable {
         case .skipLingeringCheck: ["lingering-skip"]
         case .configChange(let messageId, let undo, let filesHash):
             ["config-change", undo ? "undo" : "apply", messageId.uuidString.lowercased(), filesHash]
+        case .startBrief(let proposalId, let brief, let briefHash):
+            ["brief-start", proposalId.uuidString.lowercased(), String(brief), briefHash]
+        case .startBriefs(let proposalId, let rows, let listHash):
+            ["briefs-start", proposalId.uuidString.lowercased(), String(rows.count), rows.map(String.init).joined(separator: ","), listHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
@@ -168,6 +180,27 @@ public enum PresenceStatement: Equatable, Sendable {
     /// `ConfigFileChange.newSHA256`, in order), hashed one per line.
     public static func configChange(messageId: UUID, undo: Bool, newHashes: [String]) -> PresenceStatement {
         .configChange(messageId: messageId, undo: undo, filesHash: hash(newHashes.joined(separator: "\n")))
+    }
+
+    /// The statement for starting `content`, brief `brief` of proposal `proposalId`: its hash
+    /// is the SHA-256 of the brief's JSON with sorted keys, the same bytes on both sides.
+    public static func startBrief(proposalId: UUID, brief: Int, content: SessionBrief) -> PresenceStatement {
+        .startBrief(proposalId: proposalId, brief: brief, briefHash: briefHash(content))
+    }
+
+    /// The statement for starting `contents`, the briefs at `rows` of proposal `proposalId`, in
+    /// that order: the hash of their content hashes, one per line. A list in another order, of
+    /// other rows, or with one brief changed signs differently.
+    public static func startBriefs(proposalId: UUID, rows: [Int], contents: [SessionBrief]) -> PresenceStatement {
+        .startBriefs(proposalId: proposalId, rows: rows, listHash: hash(contents.map(briefHash).joined(separator: "\n")))
+    }
+
+    /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.
+    public static func briefHash(_ content: SessionBrief) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = (try? encoder.encode(content)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm
+        return hash(json)
     }
 
     /// The command as JSON with sorted keys: the same bytes on both sides for the same command.

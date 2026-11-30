@@ -92,6 +92,15 @@ public actor SupervisorService {
     var userClaims = 0
     /// The keys (a project's path, the panel's) of the runs the user asked for that are in flight.
     var userRuns: Set<String> = []
+    /// The run that holds each thread and the brain thread it answers in, the runs the user
+    /// stopped, and the reply each thread is drafting (`SupervisorService+Streaming`).
+    var threadRuns: [String: (id: UUID, key: ThreadKey)] = [:]
+    var stoppedRuns: Set<UUID> = []
+    var drafts: [String: ThreadDraft] = [:]
+    /// The flush each thread's draft waits for (text its pace held back), and the sleep it
+    /// waits with; tests pass a virtual one (`useDraftSleep`).
+    var draftFlushes: [String: Task<Void, Never>] = [:]
+    var draftSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -153,6 +162,12 @@ public actor SupervisorService {
         } catch {
             log("supervisor: could not settle runs left in flight: \(error)")
         }
+        do {
+            // The proposal tables, revisions included, exist before any start reads them.
+            try ProposalStore(store: store).prepare()
+        } catch {
+            log("supervisor: could not prepare the proposal tables: \(error)")
+        }
         // The loop holds the service weakly: it ends with it.
         if let sleep = setup?.sleep {
             initiativeLoop.start { [weak self] in
@@ -186,6 +201,7 @@ public actor SupervisorService {
             guard let client else { return [.error("no client channel")] }
             guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
             subscribers[project.path, default: [:]][client.id] = client
+            resumeDraft(project.path, for: client.id)
             do {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
@@ -218,8 +234,12 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
-        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal:
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            return await handleStreaming(message)
+        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .orderGoals:
             return await handleBoard(message, client: client)
+        case .reviseBrief(let id, let index, let revised):
+            return await reviseBrief(id, brief: index, revised)
         case .actOnProposal(let id, let selection, let proof):
             return await actOnProposal(id, selection: selection, proof: proof, client: client)
         case .dismissProposalRecord(let id):
@@ -228,6 +248,8 @@ public actor SupervisorService {
             return editNote(id, text: text)
         case .confirmNote(let id):
             return confirmNote(id)
+        case .openMemory, .closeMemory:
+            return await handleMemory(message, client: client)
         case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             // The suggestions feed (`SupervisorService+Initiative`).
@@ -469,7 +491,7 @@ public actor SupervisorService {
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,
-            periodStart: period.start, periodEnd: period.end, reason: reason)
+            periodStart: period.start, periodEnd: period.end, reason: reason, today: unattendedToday())
     }
 
     static func fingerprint(_ key: String) -> String {

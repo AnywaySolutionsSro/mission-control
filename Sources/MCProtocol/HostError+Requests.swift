@@ -61,8 +61,11 @@ extension ClientMessage {
              .attachmentChunk(let id, _, _), .endAttachment(let id), .cancelAttachment(let id),
              .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _),
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
-             .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _):
+             .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _),
+             .reviseBrief(let id, _, _):
             id.uuidString
+        case .orderGoals(let ids):
+            ids.first?.uuidString
         case .saveGoal(let goal):
             goal.id.uuidString
         case .readArtifactChunk(_, let id, _, _), .prepareArtifactDownload(_, let id):
@@ -112,4 +115,8 @@ public enum RequestName {
     public static let actOnProposal = "actOnProposal"
     public static let saveGoal = "saveGoal"
     public static let editNote = "editNote"
+    public static let confirmNote = "confirmNote"
+    public static let deleteSupervisorNote = "deleteSupervisorNote"
+    public static let orderGoals = "orderGoals"
+    public static let reviseBrief = "reviseBrief"
 }

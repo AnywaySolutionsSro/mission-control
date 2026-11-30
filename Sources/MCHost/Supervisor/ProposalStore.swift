@@ -7,7 +7,8 @@ import MCProtocol
 /// A record is made when a supervisor message proposes an action that is carried out by id
 /// (`SupervisorService.recordsProposal`), and only the host changes it: from `open` to `done`,
 /// `dismissed` or `stale`, once (`settle`). What it proposes never changes. Each brief's start
-/// is claimed beside it before its session is launched (`claim`), so none starts twice.
+/// is claimed beside it before its session is launched (`claim`), so none starts twice. The
+/// briefs the user edited are kept beside it (`ProposalStore+Revisions.swift`) until it settles.
 struct ProposalStore: Sendable {
     static let schema = [
         """
@@ -34,6 +35,7 @@ struct ProposalStore: Sendable {
             PRIMARY KEY (proposal_id, brief)
         ) STRICT
         """,
+        revisionsSchema,
     ]
 
     /// A proposal and the thread it was made in: a project's path, or `ThreadMessage.globalThread`.
@@ -98,10 +100,17 @@ struct ProposalStore: Sendable {
         let actor = try doneBy.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         let changed: [Void] = try store.withDatabase { db in
             try Self.makeSchema(db)
-            return try db.query(
-                "UPDATE supervisor_proposals SET state = ?, done_by = ?, updated_at = ? WHERE id = ? AND state = 'open' RETURNING id",
-                [.text(state.rawValue), actor.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(id.uuidString)]
-            ) { _ in () }
+            return try db.transaction {
+                let changed = try db.query(
+                    "UPDATE supervisor_proposals SET state = ?, done_by = ?, updated_at = ? WHERE id = ? AND state = 'open' RETURNING id",
+                    [.text(state.rawValue), actor.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(id.uuidString)]
+                ) { _ in () }
+                // A settled record can never start again: its brief revisions go with it.
+                if !changed.isEmpty {
+                    try db.execute("DELETE FROM supervisor_brief_revisions WHERE proposal_id = ?", [.text(id.uuidString)])
+                }
+                return changed
+            }
         }
         return changed.isEmpty ? nil : try record(id)
     }

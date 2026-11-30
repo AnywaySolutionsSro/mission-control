@@ -60,6 +60,32 @@ import Testing
             #expect(!message.isServed(by: [.ping, .structuredSessions]))
             #expect(message.isServed(by: [.supervisorAssistant]))
         }
+        // The later requests need `assistantEdits`: a host of the first assistant does not serve them.
+        let brief = SessionBrief(
+            title: "t", prompt: "p", workflow: .free, agent: nil, model: nil, effort: nil, mode: .rules, isolation: .sameCheckout,
+            stepId: nil)!
+        for message in [ClientMessage.orderGoals(ids: [UUID()]), .reviseBrief(proposalId: UUID(), brief: 0, revised: brief)] {
+            #expect(message.requiredFeature == .assistantEdits)
+            #expect(!message.isServed(by: [.supervisorAssistant]) && message.isServed(by: [.assistantEdits]))
+            #expect(message.errorSubject.itemId != nil)
+        }
+        #expect(ClientMessage.orderGoals(ids: []).errorSubject.itemId == nil)
+        // The memory view's list needs `memoryView`: an assistant host without it is not asked.
+        for message in [ClientMessage.openMemory, .closeMemory] {
+            #expect(message.requiredFeature == .memoryView)
+            #expect(!message.isServed(by: [.supervisorAssistant, .assistantEdits]) && message.isServed(by: [.memoryView]))
+            #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(message)) == message)
+        }
+        let notes = ServerMessage.memoryNotes(notes: [SupervisorNote(id: Self.id, projectPath: "", text: "Tabs", createdAt: Self.at)], more: 2)
+        #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(notes)) == notes)
+        // A brief's content hashes the same however it is built, and a batch's list depends on order.
+        let other = SessionBrief(
+            title: "u", prompt: "p", workflow: .free, agent: nil, model: nil, effort: nil, mode: .rules, isolation: .sameCheckout,
+            stepId: nil)!
+        let id = UUID()
+        #expect(PresenceStatement.startBriefs(proposalId: id, rows: [0, 1], contents: [brief, other])
+            != PresenceStatement.startBriefs(proposalId: id, rows: [0, 1], contents: [other, brief]))
+        #expect(StartOrigin(proposal: id, brief: 1).with(batch: [1, 0]) == StartOrigin(proposal: id, brief: 1, batch: [1, 0]))
         // The messages an older host already serves need nothing.
         #expect(ClientMessage.openSupervisor.requiredFeature == nil)
         #expect(ClientMessage.addSupervisorNote(projectPath: "/p", text: "x").isServed(by: []))

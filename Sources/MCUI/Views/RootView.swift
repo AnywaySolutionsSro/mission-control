@@ -34,6 +34,8 @@ public struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { reviewPane }
+                // ⌘K outside a session: over the area, under the window's banners.
+                .overlay { AnywherePalette(model: model) }
                 // Over the content, never in its layout: a drop moves nothing (spec §7a row 3).
                 .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -54,9 +56,10 @@ public struct RootView: View {
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: sidebar.isPinned)
         .background { Backdrop(isWaiting: model.waitingCount > 0) }
         // The supervisor panel, in every area (⌘J): over the content, never re-laying it out.
-        // Home docks it (or, narrow, draws this same overlay itself): never a second copy.
+        // Home docks it (or, narrow, draws this same overlay itself), and the Supervisor page
+        // shows it as its thread column: never a second copy.
         .overlay(alignment: .trailing) {
-            if !model.isShowingHome {
+            if !model.isShowingHome && !model.isShowingSupervisorPage {
                 SupervisorPanelOverlay(model: model)
             }
         }
@@ -97,6 +100,7 @@ public struct RootView: View {
         case .inbox: InboxView(model: model)
         case .sessions: SessionsBoard(model: model, host: terminalHost)
         case .decided: DecidedFeed(model: model)
+        case .supervisor: SupervisorPage(model: model)
         case .dashboard: DashboardView(model: model)
         }
     }

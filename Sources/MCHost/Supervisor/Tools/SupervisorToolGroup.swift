@@ -18,13 +18,13 @@ struct SupervisorToolGroup: Sendable {
 /// The assistant's groups, empty until their tasks give them tools. A run offered none of
 /// their tools gets none of their guidance.
 extension SupervisorToolGroup {
-    /// Goals and plans: reading the board, and proposing a plan once A6 draws its card.
+    /// Goals and plans: reading the board, and proposing a plan.
     static let plan = PlanTools.group
 
     /// Session briefs and batches of them.
     static let delegation = DelegationTools.group(enabled: DelegationTools.isOffered)
 
-    /// Note kinds, the global scope, and retiring a note once A6 draws its card.
+    /// Note kinds, the global scope, and retiring a note.
     static let memory = MemoryTools.group
 
     /// What a session's checks say, what is ready to ship and what needs the user.

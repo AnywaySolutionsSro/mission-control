@@ -108,6 +108,8 @@ public final class AppModel {
     public internal(set) var dashboardData = DashboardData()
     /// The supervisor panel available in every area (see `AppModel+SupervisorPanel`).
     public let supervisorPanel = SupervisorPanelStore()
+    /// The Supervisor's replies being written (`threadDelta`, `threadActivity`).
+    public let threadStreams = ThreadStreams()
     /// AI leftovers on the Studio's disk (see `AppModel+Housekeeping`).
     public let housekeeping = HousekeepingStore()
     /// Agents that run on the Studio without Octopod, and the Ends sent for them
@@ -119,6 +121,14 @@ public final class AppModel {
     public let logos = ProjectLogos()
     /// The supervisor's suggestions feed (see `AppModel+Suggestions`).
     public let suggestions = SuggestionsStore()
+    /// The goals board (A6), shown on a project page.
+    public let board = GoalBoardStore()
+    /// The assistant's proposal records and the state of their cards (A6).
+    public let assistantCards = AssistantCardStore()
+    /// The Supervisor page (⌘4): its tab, the memory view, a "next step" waiting for the board.
+    public let supervisorPage = SupervisorPageStore()
+    /// A goal's title being typed on the board.
+    public internal(set) var boardEditor: GoalEditor?
     public internal(set) var toast: Toast? {
         didSet { commitHeldActionIfGone() }
     }
@@ -490,28 +500,45 @@ public final class AppModel {
         case .timelineAppend(let sessionId, let itemId, let offset, let text):
             applyTimelineAppend(sessionId: sessionId, itemId: itemId, offset: offset, text: text)
         case .projectState(let state):
+            // A state pushed while the project's run drafts keeps the draft (the host resumes it).
+            if !state.busy {
+                threadStreams.clear(state.projectPath)
+                threadStreams.settle(state.projectPath)
+            }
             projectPage?.apply(state)
             applyProjectSuggestions(state)
         case .ideaUpdated(let idea):
             projectPage?.apply(idea)
         case .threadMessage(let message):
+            threadStreams.apply(message)
             projectPage?.apply(message)
             supervisorPanel.apply(message)
+        case .threadDelta(let thread, let messageId, let offset, let text):
+            applyThreadDelta(thread: thread, messageId: messageId, offset: offset, text: text)
+        case .threadActivity(let thread, let messageId, let activity):
+            applyThreadActivity(thread: thread, messageId: messageId, activity: activity)
         case .supervisorThread(let messages):
+            threadStreams.clear(ThreadMessage.globalThread)
             applySupervisorThread(messages)
         case .projectSummary(let summary):
             projectPage?.apply(summary)
         case .supervisorBudget(let budget):
             applySupervisor(budget: budget)
             dashboardData.budget = budget
-        case .newSessionDraft(let path, let prompt, _, _):
-            // A brief's draft (`brief`, `origin`) is drawn by the assistant's cards; until then
-            // it opens like any other draft, without them.
-            applyDraft(projectPath: path, prompt: prompt)
-        case .boardState, .goalUpdated, .goalRemoved, .proposalUpdated, .globalNotes:
-            // The assistant's board, proposal records and global notes: drawn by its views, which
-            // this client does not have yet. It sends no request that asks for them.
-            return
+        case .newSessionDraft(let path, let prompt, let brief, let origin):
+            // A brief's draft answers this client's act on its card: it starts as the card showed
+            // it. One this client did not ask for opens nothing.
+            guard let brief, let origin else { return applyDraft(projectPath: path, prompt: prompt) }
+            _ = startProposedBrief(projectPath: path, brief: brief, origin: origin)
+        case .boardState, .goalUpdated, .goalRemoved, .goalsOrdered:
+            _ = board.apply(message)
+            boardArrivedForPage()
+        case .memoryNotes(let notes, let more):
+            supervisorPage.memory.apply(notes: notes, more: more, now: clock())
+        case .proposalUpdated(let proposal):
+            assistantCards.apply(proposal)
+        case .globalNotes(let notes):
+            assistantCards.apply(globalNotes: notes)
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
         case .suggestions(let items, let more, let mutes):
@@ -651,6 +678,8 @@ public final class AppModel {
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
                 resubscribeSuggestions()
+                syncBoardSubscription()
+                syncMemorySubscription()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
@@ -659,6 +688,9 @@ public final class AppModel {
             suggestionsLinkLost()
             handoffLinkLost()
             housekeepingLinkLost()
+            boardLinkLost()
+            memoryLinkLost()
+            assistantCards.linkLost()
             linkReset()
         }
     }

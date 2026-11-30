@@ -10,7 +10,7 @@ import Testing
             text, kind: .preference, reason: nil, scope: SupervisorNotesStore.globalScope, source: nil, id: UUID(), at: h.clock.now)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aGlobalNoteReachesAGlobalRunAndIsNotRetiredUntilItsCardIsDrawn() async throws {
+    @Test(.timeLimit(.minutes(1))) func aGlobalNoteReachesAGlobalRunAndItsRetirementIsACard() async throws {
         try await withService { h in
             let note = try Self.addGlobal(h, "Prefer short commits")
             h.http.enqueue(.reply(Responses.text("Noted.")))
@@ -25,11 +25,9 @@ import Testing
             #expect(await h.service.handle(
                 .sendThreadMessage(projectPath: h.path, text: "The commits note is wrong", ideaId: nil), client: nil) == [])
             await h.service.waitForRuns()
-            // `propose_note_retire` waits for A6 (`MemoryTools.retiresNotes`): the run is told the
-            // tool is unknown and answers in words, with no card.
-            #expect(h.http.requests.last?.text.contains("unknown tool or missing arguments") == true)
+            // A6 draws the retire card (`MemoryTools.retiresNotes`): the proposal is a card.
             let last = try #require(try await h.service.state(of: h.path).thread.last)
-            #expect(last.body == "Retire it?" && last.action == nil)
+            #expect(last.action == .retireNote(noteId: note.id, reason: "we squash now", replacement: nil))
         }
     }
 

@@ -14,6 +14,15 @@ extension SupervisorService {
     public func startRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
         if let refusal = v1StartRefusal(origin, projectPath: projectPath) { return refusal }
         guard let proposal = origin.proposalId else { return nil }
+        // A revision the start names must be stored (the engine checks its content first).
+        if let revision = origin.revision {
+            do {
+                guard try storedBrief(proposal, index: origin.briefIndex ?? 0, revision: revision) != nil else { return Self.unknownProposal }
+            } catch {
+                log("supervisor: reading a brief's revision failed: \(error)")
+                return HostErrorText.storeFailure
+            }
+        }
         // Last, so nothing else refuses a start after its claim. It fails closed.
         return claimBriefStart(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath)
     }

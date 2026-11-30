@@ -75,11 +75,12 @@ import Testing
     // MARK: - propose_note
 
     @Test func theMemoryGroupHoldsBothToolsAndOffersRetiringOnlyOnceItsCardIsDrawn() {
-        // Until A6 draws the retire card, the chat registry offers `propose_note` alone.
-        #expect(!MemoryTools.retiresNotes)
-        #expect(SupervisorToolGroup.memory.tools.map(\.name) == [MemoryTools.proposeNote])
-        #expect(!SupervisorToolGroup.memory.guidance.contains(MemoryTools.proposeRetire))
-        #expect(SupervisorTools.registry.tool(named: MemoryTools.proposeRetire) == nil)
+        // A6 draws the retire card, so the chat registry offers both.
+        #expect(MemoryTools.retiresNotes)
+        #expect(SupervisorToolGroup.memory.tools.map(\.name) == [MemoryTools.proposeNote, MemoryTools.proposeRetire])
+        #expect(SupervisorToolGroup.memory.guidance.contains(MemoryTools.proposeRetire))
+        #expect(SupervisorTools.registry.tool(named: MemoryTools.proposeRetire) != nil)
+        #expect(MemoryTools.group(retiring: false).tools.map(\.name) == [MemoryTools.proposeNote])
         let full = MemoryTools.group(retiring: true)
         #expect(full.tools.map(\.name) == [MemoryTools.proposeNote, MemoryTools.proposeRetire])
         #expect(full.tools.allSatisfy { !$0.isReadOnly })
@@ -146,12 +147,13 @@ import Testing
             == .refused("this scope already has 20 notes"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func thePanelIsNotOfferedTheMemoryToolsYet() async {
+    @Test(.timeLimit(.minutes(1))) func thePanelIsOfferedTheMemoryToolsForGlobalNotes() async {
+        // The panel draws the note and retire cards (A6), so both are offered there.
         let panel = Self.context(projectThread: false)
         #expect(await call("propose_note", ["text": .string("Tabs"), "scope": .string("global")], panel)
-            == .refused("unknown tool or missing arguments"))
+            == .proposal(.saveNote(projectPath: "", text: "Tabs", kind: .fact, reason: nil, scope: .global)))
         #expect(await call("propose_note_retire", ["noteId": .string(Self.savedGlobal.uuidString), "reason": .string("r")], panel)
-            == .refused("unknown tool or missing arguments"))
+            == .proposal(.retireNote(noteId: Self.savedGlobal, reason: "r", replacement: nil)))
         // Called without a project all the same, a project note is refused and a global one is not.
         #expect(await MemoryTools.proposeNote(.object(["text": .string("Tabs")]), panel)
             == .failure(ToolRefusal("a project note needs a project thread")))

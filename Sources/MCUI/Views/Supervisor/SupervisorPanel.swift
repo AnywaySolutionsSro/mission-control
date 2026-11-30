@@ -113,6 +113,7 @@ struct SupervisorPanelHeader: View {
                 Chip(text: budget.label, tone: BudgetPill.tone(budget.tone))
                     .help(budget.reason)
             }
+            NewConversationButton(model: model, thread: ThreadMessage.globalThread)
             if isDocked {
                 KeyCap(label: "⌘J")
                     .help("⌘J types to the supervisor")
@@ -235,11 +236,15 @@ struct SupervisorPanelThread: View {
                     if let proposal = message.cleanup {
                         CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
                     }
-                    if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
+                    if let card = model.assistantCard(messageId: message.id, action: message.action) {
+                        AssistantCard(model: model, messageId: message.id, kind: card, surface: .panel)
+                    } else if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
                         ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .panel)
                     }
                 }
-                if panel.isAwaitingReply {
+                if let draft = model.threadStreams.draft(for: ThreadMessage.globalThread) {
+                    ThreadDraftRow(draft: draft)
+                } else if panel.isAwaitingReply {
                     HStack(spacing: Metrics.sm) {
                         ProgressView().controlSize(.small)
                         Text("Supervisor is thinking…")

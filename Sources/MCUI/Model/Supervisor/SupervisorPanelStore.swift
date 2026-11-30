@@ -13,6 +13,10 @@ public enum SupervisorContextTarget: Hashable, Sendable {
     case project(String)
     /// Home, the landing page, with the panel docked beside it.
     case home
+    /// The Supervisor page: its goals board, with the thread docked beside it.
+    case supervisor
+    /// The Supervisor page's Memory tab: the notes it lists.
+    case memory
 }
 
 /// A one-tap question above the panel's composer, chosen by what the panel is about.
@@ -58,9 +62,12 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let cleanup: CleanupProposalModel?
     /// A session control, request review or hook test it proposes (the panel's v2 cards).
     public let actions: ActionProposals
+    /// The supervisor's proposal, as sent: the assistant's cards are drawn from it and its record.
+    public let action: ThreadAction?
 
     init(_ message: ThreadMessage) {
         let action = message.role == .supervisor ? message.action : nil
+        self.action = action
         cleanup = action.flatMap(CleanupProposalModel.init)
         actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         id = message.id
@@ -126,6 +133,9 @@ public final class SupervisorPanelStore {
     public internal(set) var isDoctor = false
     /// Home's window is wide enough for the docked panel (Home reports it as it lays out).
     public internal(set) var dockFits = true
+    /// Where the keyboard was before a question asked from the palette put it in this
+    /// composer: Escape there gives it back (`cancelSupervisorComposer`).
+    public internal(set) var askedFrom: FocusReturn?
     /// The hook tests this client sent (`runHookTest`) and the host has neither marked as run
     /// nor refused: their cards wait and do not send again. An error answering one clears it.
     public internal(set) var hookTestsRunning: Set<UUID> = []

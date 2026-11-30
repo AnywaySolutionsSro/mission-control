@@ -11,6 +11,9 @@ import Foundation
 public struct SupervisorContext: Codable, Sendable, Hashable {
     public enum Area: String, Codable, Sendable, Hashable, CaseIterable {
         case inbox, sessions, decided, dashboard, project
+        /// The Supervisor page: its goals board. A host from before it reads it as `unknown`
+        /// and attaches no context.
+        case supervisor
         /// The panel's "Doctor" switch: the question is about the agents' setup, and the host
         /// answers it as a doctor run. A host from before it reads it as `unknown` and answers
         /// as a normal chat.
@@ -29,6 +32,7 @@ public struct SupervisorContext: Codable, Sendable, Hashable {
             case .decided: "Decided for you"
             case .dashboard: "Dashboard"
             case .project: "Project"
+            case .supervisor: "Supervisor"
             case .doctor: "Doctor"
             case .unknown: "Elsewhere"
             }
@@ -199,5 +203,20 @@ extension ThreadMessage {
 
     public var isGlobal: Bool {
         projectPath == Self.globalThread
+    }
+}
+
+extension DecisionRecord {
+    /// The rule reason of a request the rules merely do not cover (`HostEngine.undecidedReason`).
+    public static let undecidedRuleReason = "not covered by rules"
+
+    /// Whether the supervisor may suggest approving this request (spec §8.5): pending, merely
+    /// not covered by the rules (not one they always send to the user, nor one with no reason),
+    /// not touching secrets, its detail shown whole, and a plain tool call (no question, plan
+    /// or form). The host's tool refuses any other "allow"; the client checks again on its own
+    /// record before it shows one.
+    public var mayGetAllowSuggestion: Bool {
+        status == .pending && ruleReason == Self.undecidedRuleReason && !SupervisorContext.isSecretRelated(self) && !detailTruncated
+            && question == nil && plan == nil && form == nil
     }
 }

@@ -61,9 +61,7 @@ enum DecisionReviewTools {
     /// does not touch secrets, whose detail the host showed whole, and that is a plain tool
     /// call: no question, no plan, no form.
     static func mayAllow(_ record: DecisionRecord) -> Bool {
-        record.status == .pending && record.ruleReason == HostEngine.undecidedReason
-            && !SupervisorContext.isSecretRelated(record) && !record.detailTruncated
-            && record.question == nil && record.plan == nil && record.form == nil
+        record.mayGetAllowSuggestion
     }
 
     /// The pending request `value` names: exactly a UUID (any case), among the requests the

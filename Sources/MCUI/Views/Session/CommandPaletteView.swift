@@ -20,10 +20,10 @@ struct CommandPaletteView: View {
             HStack(spacing: Metrics.sm) {
                 Image(systemName: "command").foregroundStyle(Palette.textTertiary)
                 PaletteField(
-                    text: state.query, placeholder: "Run a command, or find one",
+                    text: state.query, placeholder: Self.placeholder(state),
                     actions: PaletteFieldActions(
                         onChange: actions.setQuery, onSubmit: actions.chooseHighlighted, onCancel: actions.close,
-                        onMove: actions.move, onEnd: actions.close))
+                        onMove: actions.move, onEnd: actions.close, onAsk: actions.ask))
                     .frame(height: 22)
             }
             .padding(Metrics.md)
@@ -85,6 +85,11 @@ struct CommandPaletteView: View {
     static func moreText(_ hidden: Int) -> String {
         "\(hidden) more. Keep typing to narrow the list."
     }
+
+    /// Over a session: its commands; anywhere else: a place, or a question.
+    static func placeholder(_ state: PaletteState) -> String {
+        state.sessionId == nil ? "Go somewhere, or ask the Supervisor" : "Run a command, or find one"
+    }
 }
 
 /// What the palette's keys and clicks do (the model's palette intents).
@@ -94,6 +99,8 @@ struct PaletteActions {
     var choose: (Int) -> Void
     var chooseHighlighted: () -> Void
     var close: () -> Void
+    /// ⌥↩: the typed text goes to the Supervisor.
+    var ask: () -> Void
 
     @MainActor
     init(model: AppModel) {
@@ -101,6 +108,7 @@ struct PaletteActions {
         move = model.movePaletteSelection
         choose = { model.choosePaletteRow(at: $0) }
         chooseHighlighted = { model.choosePaletteRow() }
+        ask = { model.askSupervisorFromPalette() }
         // Closing by the field (Escape, or losing the keyboard) closes this opening only.
         let opening = model.palette?.opening
         close = { model.closePalette(opening: opening) }
@@ -233,5 +241,27 @@ enum CommandMotion {
     @MainActor
     static func transition(reduceMotion: Bool) -> AnyTransition {
         Motion.transition(.paletteOpen, reduceMotion: reduceMotion)
+    }
+}
+
+/// The palette (⌘K) opened outside a session: over whatever area shows, on the same backdrop
+/// and with the same motion as over a session.
+struct AnywherePalette: View {
+    let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if let backdrop = model.commandBackdrop, backdrop.sessionId == nil {
+                CommandBackdropView(backdrop: backdrop, onTap: model.tapBackdrop)
+            }
+            if let palette = model.palette, palette.sessionId == nil {
+                CommandPaletteView(state: palette, actions: PaletteActions(model: model))
+                    .padding(.top, 72)
+                    .transition(CommandMotion.transition(reduceMotion: reduceMotion))
+            }
+        }
+        .animation(CommandMotion.animation(reduceMotion: reduceMotion), value: model.commandBackdrop)
+        .task(id: model.commandBackdrop, model.lingerBackdrop)
     }
 }

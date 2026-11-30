@@ -19,7 +19,8 @@ struct APIBrain: SupervisorBrain {
 
     /// Runs the agent once. Its answer becomes `.proposal` (if it proposed), `.ideas` (an
     /// ideas turn), then `.finished` with what the turn's requests were charged; an error
-    /// becomes one `.failed`. No text deltas or activity: the agent does not stream. The last
+    /// becomes one `.failed`. A turn that `streams` first reports, as they happen, each
+    /// request (`.restart`), its text (`.textDelta`) and its tool calls (`.activity`). The last
     /// event is sent after the agent returned, so after every request was settled. A turn
     /// nobody reads any more is cancelled; its request is still settled, by the agent.
     func turn(_ input: BrainTurn) -> AsyncStream<BrainEvent> {
@@ -31,7 +32,8 @@ struct APIBrain: SupervisorBrain {
                     charged.withLock { $0 += cost }
                     await input.gate.settle(reserved, cost, usage)
                 }
-                let result = await agent.run(SupervisorTask(input), gate: metered)
+                let progress = input.streams ? Self.reporter(continuation) : nil
+                let result = await agent.run(SupervisorTask(input), gate: metered, progress: progress)
                 turns.finish(id, for: input.thread)
                 for event in Self.events(result, usage: .dollars(charged.withLock { $0 })) {
                     continuation.yield(event)
@@ -50,6 +52,20 @@ struct APIBrain: SupervisorBrain {
 
     /// Threads with a turn in flight.
     var threadsInFlight: Set<ThreadKey> { turns.threads }
+
+    /// What reports the agent's progress as events on `continuation`.
+    static func reporter(_ continuation: AsyncStream<BrainEvent>.Continuation) -> @Sendable (SupervisorAgent.Progress) -> Void {
+        { progress in continuation.yield(event(progress)) }
+    }
+
+    /// The event of one step of the agent's progress.
+    static func event(_ progress: SupervisorAgent.Progress) -> BrainEvent {
+        switch progress {
+        case .request: .restart
+        case .text(let text): .textDelta(text)
+        case .tool(let name, let state): .activity(toolName: name, state: state)
+        }
+    }
 
     /// The events of one agent result, in order.
     static func events(_ result: Result<SupervisorAnswer, SupervisorAgentError>, usage: BrainUsage) -> [BrainEvent] {

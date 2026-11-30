@@ -6,13 +6,14 @@ import MCProtocol
 /// `SessionBriefCheck` against the project's board and the agents' catalogs, and the result is
 /// a card; only the user's click starts a session, through the ordinary `startSession`.
 ///
-/// The chat registry does not offer them yet (`isOffered`): v1's `propose_session`
-/// (`ProposalTools`) stays the one the chat calls, with its working Start session card.
+/// The chat registry offers them (`isOffered`): the client draws the brief and batch cards.
+/// This `propose_session` replaces v1's tool of that name (`ProposalTools.tools(delegation:)`)
+/// and still takes an open idea's id. A wake is offered `propose_session` alone, and only for
+/// the next step of a goal the user follows (`wakeRefusal`); a briefing is offered neither.
 enum DelegationTools {
-    /// Whether the chat registry offers these tools. Off until the brief and batch cards and
-    /// the board and catalog reads are wired (A5, A6). Turning it on also removes v1's
-    /// `propose_session` from `ProposalTools.all`, which has the same name.
-    static let isOffered = false
+    /// Whether the chat registry offers these tools. Turning it off brings v1's
+    /// `propose_session` back.
+    static let isOffered = true
 
     static let proposeSession = SessionProposal.tool
     static let proposeSessions = "propose_sessions"
@@ -22,6 +23,7 @@ enum DelegationTools {
     static let dependent = "these steps depend on each other"
     static let mixed = "give either an ideaId or a brief, not both"
     static let sharedCheckout = "at most one session of a batch may change the project's checkout"
+    static let wakeNextStep = "refused: a wake proposes only the next step of a goal the user follows, as a brief with its stepId"
 
     /// The workflows that only read: their default mode is `plan`.
     static let readingWorkflows: Set<DelegationWorkflow> = [.brainstorm, .plan, .review, .research]
@@ -80,6 +82,7 @@ enum DelegationTools {
     /// One brief, or the v1 forms: a bare prompt (a `free` brief) or an open idea (`startSession`).
     @Sendable static func proposeOne(_ input: JSONValue, _ context: ToolContext) async -> Result<ThreadAction, ToolRefusal> {
         let ideaId = input["ideaId"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
+        if context.isWake, !ideaId.isEmpty { return .failure(ToolRefusal(wakeNextStep)) }
         if !ideaId.isEmpty {
             guard briefOnly.allSatisfy({ input[$0] == nil }) else { return .failure(ToolRefusal(mixed)) }
             return Result { () throws(SessionProposal.Refused) in
@@ -90,7 +93,21 @@ enum DelegationTools {
             return .failure(ToolRefusal("refused: give an ideaId or a prompt"))
         }
         let catalogs = await catalogs(context)
-        return SessionBriefCheck.check(brief, project: await project(context), catalogs: catalogs).map { .startBrief($0.brief) }
+        let project = await project(context)
+        return SessionBriefCheck.check(brief, project: project, catalogs: catalogs).flatMap { resolved in
+            if context.isWake, let refusal = wakeRefusal(resolved.brief, in: project) { return .failure(refusal) }
+            return .success(.startBrief(resolved.brief))
+        }
+    }
+
+    /// Why a wake may not propose `brief`, or nil: it must carry the next step (`StepStatus.next`)
+    /// of an active goal the user follows. A wake thinks about followed goals' news; anything
+    /// else it proposed would be a card the user did not ask for.
+    static func wakeRefusal(_ brief: SessionBrief, in project: SessionBriefCheck.ProjectFacts) -> ToolRefusal? {
+        guard let step = brief.stepId, let plan = project.plan(of: step), plan.goal.follows, plan.goal.status == .active,
+              StepStatus.next(in: plan.steps)?.id == step
+        else { return ToolRefusal(wakeNextStep) }
+        return nil
     }
 
     /// Two to four briefs, each for a distinct step of one plan, none depending on another.

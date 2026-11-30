@@ -59,7 +59,7 @@ extension AppModel {
         let path: String? = switch selection.area {
         case .inbox, .home: selectedCard.flatMap { card in sessions.first { $0.id == card.sessionId }?.projectPath }
         case .sessions: selectedSession?.projectPath
-        case .decided, .dashboard: nil
+        case .decided, .supervisor, .dashboard: nil
         }
         guard let path else { return false }
         openProject(path)
@@ -252,6 +252,17 @@ extension AppModel {
             return
         }
         guard let message = page.takeMessage() else { return }
+        threadStreams.noteSent(page.projectPath)
         onSend(.sendThreadMessage(projectPath: page.projectPath, text: message.text, ideaId: message.ideaId))
+    }
+
+    /// Sends `text` to the open page's thread as if typed there, leaving the composer's draft
+    /// as it is (the board's "Write the brief for step N"). False when it cannot be sent now.
+    @discardableResult
+    func sendThreadMessage(_ text: String) -> Bool {
+        guard canSendThreadMessage, let page = projectPage, text.utf8.count <= Self.threadMessageLimit else { return false }
+        threadStreams.noteSent(page.projectPath)
+        onSend(.sendThreadMessage(projectPath: page.projectPath, text: text, ideaId: nil))
+        return true
     }
 }

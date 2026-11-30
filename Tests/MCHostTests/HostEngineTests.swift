@@ -127,7 +127,7 @@ import Testing
                 .openProject(projectPath: "/p"), .closeProject(projectPath: "/p"), .refreshProjectSummary(projectPath: "/p"),
                 .requestIdeas(projectPath: "/p"), .acceptIdea(id: id), .dismissIdea(id: id, reason: nil),
                 .sendThreadMessage(projectPath: "/p", text: "x", ideaId: nil),
-                .openSupervisor, .closeSupervisor, .sendSupervisorMessage(text: "x", context: nil),
+                .openSupervisor, .closeSupervisor, .sendSupervisorMessage(text: "x", context: nil), .openMemory, .closeMemory,
             ]
             for message in messages {
                 #expect(await h.engine.handle(message) == [.error("supervisor not available")])

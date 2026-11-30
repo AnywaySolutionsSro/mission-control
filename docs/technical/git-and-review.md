@@ -273,7 +273,7 @@ A base from a newer peer reads as `head`.
 - The file is opened without following a final symlink. The opened descriptor's own path is checked again.
 - Only regular UTF-8 files without NUL bytes are served.
 
-No file is read on the engine's actor. Reads run on `BlockingReads` (`Sources/MCHost/Process/BlockingReads.swift`) with a 5 s deadline, so a read that hangs on a dead network volume cannot keep the host from answering an approval.
+No file is read on the engine's actor. Reads run on `BlockingReads` (`Sources/MCHost/Process/BlockingReads.swift`) with a 5 s deadline, which fires on a queue of its own (`octopod.blocking-reads.deadlines`), never Dispatch's shared pool, so a read that hangs on a dead network volume cannot keep the host from answering an approval.
 
 ### Limits
 

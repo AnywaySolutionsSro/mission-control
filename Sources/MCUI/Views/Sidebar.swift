@@ -142,7 +142,7 @@ struct Sidebar: View {
         case .inbox: model.attention.unseenCount
         case .sessions: model.sessions.count
         case .decided: model.decidedRows.count
-        case .dashboard: 0
+        case .supervisor, .dashboard: 0
         }
     }
 }

@@ -47,31 +47,42 @@ struct HiddenChangeScan: Sendable {
     var read: @Sendable (FileHandle, Int) throws -> Data? = { try $0.read(upToCount: $1) }
 
     /// True only when `executable` with `arguments` printed a listing with no hit and exited with 0.
+    /// The scan runs on a thread of its own, never on Dispatch's shared pool.
     func showsNone(_ executable: URL, _ arguments: [String]) async -> Bool {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            Thread.detachNewThread {
                 continuation.resume(returning: readsNone(executable, arguments))
             }
         }
     }
 
+    /// Starts git as the leader of its own process group (`Spawn.process`), with this
+    /// process's environment and folder, as `Process` did. Its stdin is closed and its stderr
+    /// is read and dropped. Past the deadline, or at a hit, the group gets SIGKILL: the listing
+    /// then ends, and the exit is not a clean one. The group is signalled only until git is
+    /// seen to exit, and git is collected only after that (`GroupKiller`), so no signal can
+    /// reach a process that reused its id.
     private func readsNone(_ executable: URL, _ arguments: [String]) -> Bool {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.standardOutput = output
-        guard (try? process.run()) != nil else { return false }
-        // Past the deadline git is killed: the listing then ends, and its exit is not a clean one.
-        // (The timer knows only the process id, and is cancelled as soon as the scan is over.)
-        let pid = process.processIdentifier
-        let deadline = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        deadline.schedule(deadline: .now() + timeout)
-        deadline.setEventHandler { kill(pid, SIGKILL) }
-        deadline.resume()
-        defer { deadline.cancel() }
+        let spec = TransportSpec(
+            executable: executable, arguments: arguments, environment: ProcessInfo.processInfo.environment,
+            workingDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+        guard let child = try? Spawn.process(spec) else { return false }
+        close(child.stdin)
+        Self.dropAll(child.stderr)
+        let group = GroupKiller(pid: child.pid)
+        let deadline = DispatchWorkItem { group.kill(timedOut: true) }
+        scanDeadlines.asyncAfter(deadline: .now() + timeout, execute: deadline)
+        let isHit = hides(FileHandle(fileDescriptor: child.stdout, closeOnDealloc: true))
+        if isHit { group.kill(timedOut: false) }
+        let exited = Spawn.awaitExit(child.pid)
+        deadline.cancel()
+        group.finish(killing: exited)
+        let status = Spawn.reap(child.pid)
+        return !isHit && !group.timedOut && status == 0
+    }
+
+    /// Reads `output` until the listing ends, a hit, too much output or a failed read.
+    private func hides(_ output: FileHandle) -> Bool {
         var records = Records()
         var total = 0
         var isHit = false
@@ -81,7 +92,7 @@ struct HiddenChangeScan: Sendable {
             // would stay alive until the whole listing had been read.
             autoreleasepool {
                 do {
-                    let chunk = try read(output.fileHandleForReading, chunkBytes) ?? Data()
+                    let chunk = try read(output, chunkBytes) ?? Data()
                     isOpen = !chunk.isEmpty
                     total += chunk.count
                     isHit = total > maxBytes || records.hides(chunk)
@@ -91,8 +102,21 @@ struct HiddenChangeScan: Sendable {
                 }
             }
         }
-        if isHit { kill(process.processIdentifier, SIGKILL) }
-        process.waitUntilExit()
-        return !isHit && process.terminationReason == .exit && process.terminationStatus == 0
+        return isHit
+    }
+
+    /// Reads `descriptor` to its end on a thread of its own and drops what it reads, so git
+    /// never blocks on a full stderr pipe. Then closes it.
+    private static func dropAll(_ descriptor: Int32) {
+        Thread.detachNewThread {
+            var buffer = [UInt8](repeating: 0, count: 4 << 10)
+            while Spawn.retrying({ Darwin.read(descriptor, &buffer, buffer.count) }) > 0 {}
+            close(descriptor)
+        }
     }
 }
+
+/// Where a scan's deadline fires. A queue of its own is served by a thread of its own when
+/// Dispatch's shared pool is busy, so a held pool never lets git run past it. Its work is a
+/// signal under a lock, never a wait.
+private let scanDeadlines = DispatchQueue(label: "octopod.hidden-change-scan.deadlines")

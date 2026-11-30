@@ -175,6 +175,13 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case setStep(id: UUID, status: ManualStatus)
     case removeGoal(id: UUID)
     case followGoal(id: UUID, on: Bool)
+    /// The user's order of one project's goals (or of the goals of no project): at most
+    /// `BoardLimits.orderedGoals` ids, each a goal of that same project, once.
+    case orderGoals(ids: [UUID])
+    /// A brief the user edited on the start sheet: brief `brief` of proposal record
+    /// `proposalId`, as `revised`. The host checks it as it checks a proposed brief, stores it
+    /// as the brief's next revision and answers with its draft (`StartOrigin.revision`).
+    case reviseBrief(proposalId: UUID, brief: Int, revised: SessionBrief)
     /// Carries out a proposal record (`SupervisorProposal`) by its id: the host looks up what
     /// it proposed and checks it again against the current state first. `selection` names the
     /// rows of a batch to start (nil: all). `proof` is for a proposal that needs presence.
@@ -185,6 +192,11 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case editNote(id: UUID, text: String)
     /// The user vouches for a saved note again ("check" in the memory view).
     case confirmNote(id: UUID)
+    /// Subscribes this client to every note (the memory view): answered with `memoryNotes`,
+    /// sent again after every change of any note. Sent only to a host that announces
+    /// `HostFeature.memoryView`.
+    case openMemory
+    case closeMemory
     /// Session lifecycle (Lifecycle.swift). The host answers with `agentInventory`.
     case listAgents
     /// The host answers with `conversations` for this (scanned) project.
@@ -264,6 +276,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// Stops the Supervisor's turn in flight in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread` for the panel), if one runs: its text so far is dropped
+    /// and nothing else changes. A client sends it only to a host that announces
+    /// `HostFeature.supervisorStreaming`; with nothing running it does nothing.
+    case stopSupervisorTurn(thread: String)
+    /// Starts a new conversation in `thread`: the messages so far stay stored but are no
+    /// longer shown or sent with the next turn. Refused while the Supervisor answers there
+    /// (a wake gives way). Only to a host that announces `HostFeature.supervisorStreaming`.
+    case newSupervisorConversation(thread: String)
     /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
     /// the host looks the test up by its message, runs it once if the config still has that
     /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
@@ -426,6 +447,15 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectState(ProjectSupervisorState)
     case ideaUpdated(SupervisorIdea)
     case threadMessage(ThreadMessage)
+    /// More text of the reply `messageId` being drafted in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread`): `text` goes after the first `offset` Unicode scalars of
+    /// the draft. Offset 0 starts the draft again. A client whose draft is not `offset`
+    /// scalars long waits for the whole message (`threadMessage`, same id). Only to a client
+    /// that announced `ClientFeature.threadDeltas`.
+    case threadDelta(thread: String, messageId: UUID, offset: Int, text: String)
+    /// What the Supervisor does while it drafts `messageId` (`ThreadActivity`). Only to a
+    /// client that announced `ClientFeature.threadDeltas`.
+    case threadActivity(thread: String, messageId: UUID, activity: ThreadActivity)
     case projectSummary(ProjectSummary)
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
@@ -519,11 +549,17 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case boardState([GoalWithSteps])
     case goalUpdated(GoalWithSteps)
     case goalRemoved(UUID)
+    /// The order of goals the user set (`orderGoals`), to the board's clients.
+    case goalsOrdered([UUID])
     /// A proposal record, when its message is shown and whenever its state changes.
     case proposalUpdated(SupervisorProposal)
     /// The global notes, to the panel's clients (on `openSupervisor` when there are any, and
     /// after every change).
     case globalNotes([SupervisorNote])
+    /// Every note, global first, then each listed project's, to the memory view's clients (on
+    /// `openMemory` and after every change). `more` counts the notes left out to keep the line
+    /// within `MemoryWire.maxBytes`.
+    case memoryNotes(notes: [SupervisorNote], more: Int)
     /// What became of the config change of message `messageId`: after an apply or an undo,
     /// and with the global thread for every change applied before.
     case configChangeState(messageId: UUID, state: ConfigChangeState)
