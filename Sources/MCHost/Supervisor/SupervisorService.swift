@@ -98,6 +98,8 @@ public actor SupervisorService {
     /// The grant carrying out each proposal now (`SupervisorService.doneBy`), and the proposals
     /// being offered to the grants.
     var grantActs: [UUID: UUID] = [:]
+    /// The brief starts a grant claimed, by proposal: only that grant's engine request uses them.
+    var grantClaims: [UUID: UUID] = [:]
     var grantTasks: [UUID: Task<Void, Never>] = [:]
 
     /// `projects` lists the projects the host knows (only those can be opened);

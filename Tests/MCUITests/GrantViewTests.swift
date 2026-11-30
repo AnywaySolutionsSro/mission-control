@@ -108,6 +108,28 @@ import Testing
         #expect(!bare.isReplySent(reply.id))
     }
 
+    @Test func aProposedMessageIsClaimedByTheHostAndARefusalFreesTheCard() throws {
+        let model = Models.projectPage()
+        let sent = SentMessages()
+        model.onSend = { sent.record($0) }
+        let session = try #require(model.projectPageSessions.first)
+        let message = LogoFixtures.proposal(7, .replyToSession(sessionId: session.id, text: "Please run the tests."))
+        model.apply(.threadMessage(message))
+        model.apply(hostFeatures: [.supervisorAssistant, .grants])
+        sent.clear()
+        model.sendProposedReply(messageId: message.id)
+        let path = try #require(model.projectPage?.projectPath)
+        #expect(sent.all == [.sendProposedReply(messageId: message.id, projectPath: path, text: "Please run the tests.")])
+        #expect(model.isReplySent(message.id))
+        let request = ClientMessage.sendProposedReply(messageId: message.id, projectPath: path, text: "Please run the tests.")
+        model.apply(.failure(HostError(.refused, message: "that message was already sent", subject: request.errorSubject)))
+        #expect(!model.isReplySent(message.id))
+        // Another request's refusal frees nothing.
+        model.sendProposedReply(messageId: message.id)
+        model.apply(.failure(HostError(.refused, message: "no", subject: HostErrorSubject(request: RequestName.giveGrant))))
+        #expect(model.isReplySent(message.id))
+    }
+
     @Test func aLaptopsSettingsPageListsTheActivity() {
         let (model, sent) = G.model()
         sent.clear()

@@ -7,18 +7,19 @@ import MCProtocol
 public struct GrantRequests: Sendable {
     static let noEngine = "the Studio's engine is not running"
 
-    let send: @Sendable (ClientMessage) async -> [ServerMessage]
+    /// The request, and the grant carrying it out (a brief's start uses that grant's claim).
+    let send: @Sendable (ClientMessage, UUID) async -> [ServerMessage]
 
-    init(send: @escaping @Sendable (ClientMessage) async -> [ServerMessage]) {
+    init(send: @escaping @Sendable (ClientMessage, UUID) async -> [ServerMessage]) {
         self.send = send
     }
 
     /// No engine: every request is refused, so every proposal stays a card.
-    public static let none = GrantRequests { _ in [.error(noEngine)] }
+    public static let none = GrantRequests { _, _ in [.error(noEngine)] }
 
     /// Through the engine `engine()` gives, which may be gone (then: refused).
     public static func engine(_ engine: @escaping @Sendable () -> HostEngine?) -> GrantRequests {
-        GrantRequests { request in await engine()?.performGranted(request) ?? [.error(noEngine)] }
+        GrantRequests { request, grant in await engine()?.performGranted(request, grant: grant) ?? [.error(noEngine)] }
     }
 }
 
@@ -36,8 +37,9 @@ enum GrantOutcome: Equatable, Sendable {
 /// 1. `request(for:proposal:)`: the request the action is, or none (it is never a grant's).
 /// 2. The gate (`SupervisorService.grantVerdict`, over `GrantGate.evaluate`), after the grants
 ///    were swept for expiry and ends.
-/// 3. The claim, so nothing else carries the card out meanwhile: a session's message or control
-///    is marked sent (`claimGranted`); a brief's start is claimed by the engine as a click's is.
+/// 3. The claim, so nothing else carries the card out meanwhile (`claimGranted`): a brief's
+///    start is claimed for this grant, a session's message or control is marked sent. A click
+///    that claimed first wins, and the proposal stays a card here.
 /// 4. The audit row and the use (`GrantStore.recordUse`), written together. It checks again that
 ///    the grant is live and has room: a grant revoked after the gate stops here. A throw
 ///    gives the claim back and leaves the card.
@@ -88,7 +90,7 @@ enum GrantExecutor {
             return .card(refused)
         }
         // From here to the request nothing suspends.
-        if let refusal = service.claimGranted(record) { return .card(refusal) }
+        if let refusal = service.claimGranted(record, grant: grantId) { return .card(refusal) }
         do {
             try service.grantStore.recordUse(grantId, proposalId: record.proposal.id, action: action, at: service.clock())
         } catch {
@@ -97,7 +99,8 @@ enum GrantExecutor {
             return .card(notUsable)
         }
         service.grantActs[record.proposal.id] = grantId
-        let replies = await service.grantRequests.send(request)
+        let replies = await service.grantRequests.send(request, grantId)
+        service.grantClaims[record.proposal.id] = nil
         if let refusal = replies.lazy.compactMap(\.refusalText).first {
             service.log("supervisor: the engine refused a request under a grant: \(refusal)")
             service.grantActs[record.proposal.id] = nil

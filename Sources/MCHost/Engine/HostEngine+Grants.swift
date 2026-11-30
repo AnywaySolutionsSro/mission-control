@@ -6,7 +6,8 @@ import MCProtocol
 /// would at a click (S10: a grant skips the client's `controlAvailability`):
 ///
 /// - a brief's start: Claude Code, in `plan` or `rules` mode, from one proposal record, with no
-///   proof, batch or revision; then every check of a click's start applies (`handle`).
+///   proof, batch or revision; then every check of a click's start applies (`startSession`),
+///   and it uses the claim the grant made (`SupervisorService.claimGranted`).
 /// - a message to a session: plain text, to an idle session;
 /// - an interrupt: of a working session;
 /// - a compact: of an idle session.
@@ -18,12 +19,16 @@ extension HostEngine {
     static let notGrantRequest = "a grant cannot send that"
     static let grantSessionState = "the session is not in a state a grant may act on"
 
-    public func performGranted(_ request: ClientMessage) async -> [ServerMessage] {
+    /// `grant` is the grant sending it: a brief's start uses that grant's claim of the brief.
+    public func performGranted(_ request: ClientMessage, grant: UUID) async -> [ServerMessage] {
         switch request {
-        case .startSession(_, _, let mode?, .claude?, _, _, _, nil, let origin?, _)
+        case .startSession(let path, let prompt, let mode?, .claude?, let model, let effort, let isolation?, nil, let origin?, let title)
             where origin.proposalId != nil && origin.messageId == nil && origin.ideaId == nil && origin.batch == nil
             && origin.revision == nil && SessionBrief.allowedModes.contains(mode):
-            return await handle(request, client: nil)
+            // As a local click's start (no proof is asked of the Studio itself), with the grant's claim.
+            return await startSession(NewSession(
+                projectPath: path, prompt: prompt, mode: mode, agent: .claude, model: model, effort: effort, isolation: isolation,
+                origin: origin, title: title, grant: grant))
         case .sendText(let sessionId, _, nil, nil, nil):
             if let refusal = grantedSessionRefusal(sessionId, working: false) { return refusal }
             return await handle(request, client: nil)

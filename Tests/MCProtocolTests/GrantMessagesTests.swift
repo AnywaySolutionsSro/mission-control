@@ -14,7 +14,7 @@ import Testing
     @Test func theMessagesRoundTripAndNeedTheGrantsFeature() throws {
         let messages: [ClientMessage] = [
             .openGrants, .giveGrant(draft: Self.draft), .revokeGrants(id: nil), .revokeGrants(id: Self.grant.id, interruptSessions: true),
-            .auditEntries,
+            .auditEntries, .sendProposedReply(messageId: Self.grant.id, projectPath: Self.path, text: "Carry on"),
         ]
         for message in messages {
             #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(message)) == message)

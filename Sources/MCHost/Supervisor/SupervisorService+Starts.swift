@@ -11,7 +11,8 @@ extension SupervisorService {
     /// A start of a session brief's record is claimed here when it is not refused
     /// (`claimBriefStart`): the engine then either records it (`recordStart`) or, when the
     /// launch failed before any agent started, releases it (`releaseStart`).
-    public func startRefusal(_ origin: StartOrigin, projectPath: String) -> String? {
+    /// `grant` is the grant whose own claim this start uses (`GrantExecutor`); nil for a click.
+    public func startRefusal(_ origin: StartOrigin, projectPath: String, grant: UUID? = nil) -> String? {
         if let refusal = v1StartRefusal(origin, projectPath: projectPath) { return refusal }
         guard let proposal = origin.proposalId else { return nil }
         // A revision the start names must be stored (the engine checks its content first).
@@ -24,7 +25,7 @@ extension SupervisorService {
             }
         }
         // Last, so nothing else refuses a start after its claim. It fails closed.
-        return claimBriefStart(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath)
+        return claimBriefStart(proposal, brief: origin.briefIndex ?? 0, projectPath: projectPath, grant: grant)
     }
 
     /// The start failed after its agent may have started: a brief's claim stays and its

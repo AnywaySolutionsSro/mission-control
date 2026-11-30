@@ -72,6 +72,8 @@ extension HostEngine {
         case .recordProposalControl(let messageId, let projectPath, let proof, let requestId):
             let carried = ClaimedControl.Carried(proof: proof, requestId: requestId)
             return await runProposedControl(messageId, projectPath: projectPath, carrying: carried, client: client)
+        case .sendProposedReply(let messageId, let projectPath, let text):
+            return await runProposedReply(messageId, projectPath: projectPath, shownText: text, client: client)
         case .runHookTest(let messageId, let proof):
             guard let supervisor else { return [.error("supervisor not available")] }
             if let refusal = await hookTestRefusal(messageId, proof: proof, supervisor: supervisor, client: client) { return [refusal] }

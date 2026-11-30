@@ -19,6 +19,10 @@ final class GrantRig: Sendable {
     let sessionStates = SupervisorLogs.Box<[String: SessionStatus]>([:])
     /// Whether the project list answers, how many asked, and whether it lists the project.
     let gate = SupervisorLogs.Box<(open: Bool, asked: Int, listed: Bool)>((true, 0, true))
+    /// Runs inside the fake engine before it handles each request: a click racing the grant.
+    let during = SupervisorLogs.Box<(@Sendable (ClientMessage) async -> Void)?>(nil)
+    /// When set, a brief's start is refused with this before it reaches the claim.
+    let startAnswer = SupervisorLogs.Box<[ServerMessage]?>(nil)
     private let link = SupervisorLogs.Box<SupervisorService?>(nil)
     private let started = SupervisorLogs.Box<Int>(0)
     private let ownsProject: Bool
@@ -27,8 +31,8 @@ final class GrantRig: Sendable {
         project = try shared ?? TempProject()
         ownsProject = shared == nil
         self.store = try store ?? Store(path: ":memory:")
-        let (path, gate, clock, logs, received, answer, link, started, states) =
-            (project.info, gate, clock, logs, received, answer, link, started, sessionStates)
+        let (path, gate, clock, logs, received, answer, link, started, states, during, startAnswer) =
+            (project.info, gate, clock, logs, received, answer, link, started, sessionStates, during, startAnswer)
         var app = SupervisorAppAccess()
         app.sessionState = { id in
             states.withLock { $0[id] }.map {
@@ -37,12 +41,14 @@ final class GrantRig: Sendable {
                     mcp: [], pendingApprovals: 0, needsLogin: false, models: [], effort: nil)
             }
         }
-        let grants = GrantRequests { request in
+        let grants = GrantRequests { request, grant in
             received.withLock { $0.append(request) }
+            if let hook = during.withLock({ $0 }) { await hook(request) }
             guard case .startSession(let projectPath, _, _, _, _, _, _, _, let origin?, _) = request,
                   let service = link.withLock({ $0 }) else { return answer.withLock { $0 } }
-            // As the engine: the start is claimed, then recorded once its session runs.
-            if let refusal = await service.startRefusal(origin, projectPath: projectPath) { return [.error(refusal)] }
+            if let refused = startAnswer.withLock({ $0 }) { return refused }
+            // As the engine: the start uses the grant's claim, then is recorded once its session runs.
+            if let refusal = await service.startRefusal(origin, projectPath: projectPath, grant: grant) { return [.error(refusal)] }
             let id = "s-grant-" + String(started.withLock { $0 += 1; return $0 })
             await service.recordStart(origin, sessionId: id, projectPath: projectPath)
             return []

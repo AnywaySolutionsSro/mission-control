@@ -17,6 +17,8 @@ extension HostEngine {
         var origin: StartOrigin?
         /// The name the user gave it, unchecked (`SessionTitle`).
         var title: String?
+        /// The standing grant starting it with its own claim of the brief (`performGranted`); nil for a client's start.
+        var grant: UUID?
     }
 
     static let startFailed = "could not start session"
@@ -51,7 +53,9 @@ extension HostEngine {
         }
         guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
         if let refusal = briefStartMismatch(request) { return [.error(refusal)] }
-        if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
+        if let refusal = await proposalRefusal(request.origin, projectPath: project.path, grant: request.grant) {
+            return [.error(refusal)]
+        }
         let id = newSessionId()
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: project.name, id: id), projectPath: project.path, status: .working,

@@ -4,8 +4,11 @@ import MCProtocol
 /// The Supervisor's side of `GrantExecutor.perform`: when a proposal is offered to the gate,
 /// and how a session's message or control is claimed, given back and marked done under a grant.
 ///
-/// A brief is a proposal record already (`isRecorded`); its start is claimed by the engine as a
-/// click's is (`claimBriefStart`). A message to a session or a control has no record of its
+/// A brief is a proposal record already (`isRecorded`); the grant claims its start here, as a
+/// click's start is claimed (`ProposalStore.claim`), and only the engine request carrying that
+/// grant's id may use the claim (`claimBriefStart(_:brief:projectPath:grant:)`). So whichever
+/// claims first, the user's click or the grant, is the one start, and the proposal is labelled
+/// by it. A message to a session or a control has no record of its
 /// own: one is made only when a grant carries it out, so its card can read "Done under your
 /// grant", and its message is claimed like a sent control, so no client can send it again.
 extension SupervisorService {
@@ -37,21 +40,22 @@ extension SupervisorService {
         }
     }
 
-    /// Claims what the grant is about to carry out, without suspending: a session's message or
-    /// control gets its record and its message's mark. Nil when claimed; else why not.
-    func claimGranted(_ record: ProposalStore.Record) -> String? {
+    /// Claims what grant `grant` is about to carry out, without suspending: a brief's start (held
+    /// for that grant in `grantClaims`), or a session's message or control, which gets its record
+    /// and its message's mark. Nil when claimed; else why not.
+    func claimGranted(_ record: ProposalStore.Record, grant: UUID) -> String? {
         let kind: SupervisorStore.ProposalKind
         let sessionId: String
         switch record.proposal.action {
         case .replyToSession(let id, _): (kind, sessionId) = (.reply, id)
         case .sessionControl(let id, _, _): (kind, sessionId) = (.control, id)
-        default: return nil
+        default: return claimGrantedStart(record, grant: grant)
         }
         do {
             guard let message = try ledger.message(id: record.proposal.messageId, projectPath: record.thread),
                   message.role == .supervisor, message.action == record.proposal.action
             else { return Self.unknownProposal }
-            guard message.started == nil else { return Self.grantClaimed }
+            guard message.started == nil else { return kind == .reply ? Self.replyAlreadySent : Self.grantClaimed }
             try proposals.insert(record.proposal, thread: record.thread, at: clock())
             let start = ProposalStart(sessionId: sessionId, at: clock())
             try ledger.recordStart(message.id, kind: kind, projectPath: record.thread, sessionId: sessionId, at: start.at)
@@ -64,14 +68,37 @@ extension SupervisorService {
         }
     }
 
-    /// Gives back a claim whose request was not sent or was refused: the message's mark goes,
-    /// so the user can still send it from its card, and its record turns stale.
+    /// Claims the start of a brief for `grant`: refused when the brief is not open or its start
+    /// is claimed already (by a click, or the engine's own).
+    private func claimGrantedStart(_ record: ProposalStore.Record, grant: UUID) -> String? {
+        do {
+            guard let current = try proposals.record(record.proposal.id), current.proposal.state == .open else {
+                return Self.proposalDone
+            }
+            guard try proposals.claim(record.proposal.id, brief: 0, at: clock()) else { return Self.alreadyStarted }
+            grantClaims[record.proposal.id] = grant
+            return nil
+        } catch {
+            log("supervisor: cannot claim a brief's start for a grant: \(error)")
+            return HostErrorText.storeFailure
+        }
+    }
+
+    /// Gives back a claim whose request was not sent or was refused. A brief's start claim goes
+    /// while its record is still open (a launch the engine abandoned keeps it: the record is
+    /// stale then). A message's or control's mark goes, so the user can still send it from its
+    /// card, and its record turns stale.
     func releaseGranted(_ record: ProposalStore.Record) {
         let kind: SupervisorStore.ProposalKind
         switch record.proposal.action {
         case .replyToSession: kind = .reply
         case .sessionControl: kind = .control
-        default: return
+        default:
+            grantClaims[record.proposal.id] = nil
+            if (try? proposals.record(record.proposal.id))??.proposal.state == .open {
+                releaseBriefStart(record.proposal.id, brief: 0)
+            }
+            return
         }
         settle(record, to: .stale)
         do {

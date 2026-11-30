@@ -138,7 +138,7 @@ import Testing
             #expect(try [again, compact].map { try rig.record(of: $0)?.doneBy } == [.grant(grant.id), .grant(grant.id)])
             #expect(try rig.record(of: model) == nil)
             // A card already sent is not sent again under the grant.
-            #expect(await rig.service.claimGranted(ProposalStore.Record(proposal: try #require(try rig.record(of: again)), thread: rig.path))
+            #expect(await rig.service.claimGranted(ProposalStore.Record(proposal: try #require(try rig.record(of: again)), thread: rig.path), grant: grant.id)
                 == SupervisorService.grantClaimed)
         }
     }
@@ -208,16 +208,6 @@ import Testing
             await rig.service.sweepGrants()
             #expect(try !rig.grantStore.live(now: rig.clock.now).contains { $0.id == control.id })
             #expect(try rig.audit().filter { $0.kind == .revoked }.count == 3)
-        }
-    }
-
-    @Test func aGrantEndsWhenTheBrainFailsItsSurfaceCheck() async throws {
-        try await withGrantRig { rig in
-            try await rig.give(Self.sessions)
-            try await rig.give(.controlOwnSessions)
-            let text = await rig.service.note(.unsafeSurface("unexpected tool: Read"))
-            #expect(text.hasSuffix("unexpected tool: Read"))
-            #expect(try rig.grantStore.live(now: rig.clock.now).isEmpty)
         }
     }
 
@@ -305,12 +295,12 @@ import Testing
             .revokeGrants(id: nil), .retire(sessionId: "s"),
         ]
         for message in others {
-            #expect(await engine.performGranted(message) == [.error(HostEngine.notGrantRequest)], "\(message)")
+            #expect(await engine.performGranted(message, grant: UUID()) == [.error(HostEngine.notGrantRequest)], "\(message)")
         }
         // A session's message or control: never to an unknown session.
         for message in [ClientMessage.sendText(sessionId: "s", text: "t"), .interrupt(sessionId: "s"),
                         .runCommand(sessionId: "s", command: .compact(instructions: nil))] {
-            #expect(await engine.performGranted(message) == [.error(HostEngine.grantSessionState)])
+            #expect(await engine.performGranted(message, grant: UUID()) == [.error(HostEngine.grantSessionState)])
         }
     }
 
@@ -344,9 +334,42 @@ import Testing
         try harness.store.insert(DecisionRecord(
             id: UUID(), sessionId: session.id, requestId: "r-1", toolName: "Bash", headline: "h", detail: "ls", status: .pending,
             decidedBy: nil, reason: nil, createdAt: harness.clock.now, decidedAt: nil))
-        #expect(await engine.performGranted(.sendText(sessionId: session.id, text: "go")) == [.error(HostEngine.grantSessionState)])
-        #expect(await engine.performGranted(.runCommand(sessionId: session.id, command: .compact(instructions: nil)))
+        #expect(await engine.performGranted(.sendText(sessionId: session.id, text: "go"), grant: UUID()) == [.error(HostEngine.grantSessionState)])
+        #expect(await engine.performGranted(.runCommand(sessionId: session.id, command: .compact(instructions: nil)), grant: UUID())
             == [.error(HostEngine.grantSessionState)])
+    }
+
+    @Test func aProposedMessageIsSentFromItsCardOnceThroughTheEngine() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, _) = try Self.grantEngine(harness)
+        let started = await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Say hello please", permissionMode: .rules))
+        #expect(started == [])
+        let session = try #require(try harness.store.sessions().first)
+        let ledger = SupervisorStore(store: harness.store)
+        func proposal(_ session: String) throws -> ThreadMessage {
+            let message = ThreadMessage(id: UUID(), projectPath: harness.projectPath, role: .supervisor, body: "x", at: harness.clock.now,
+                                        ideaId: nil, action: .replyToSession(sessionId: session, text: "Carry on"))
+            try ledger.insert(message, runId: nil)
+            return message
+        }
+        let reply = try proposal(session.id)
+        let send = ClientMessage.sendProposedReply(messageId: reply.id, projectPath: harness.projectPath, text: "Carry on")
+        let first = await engine.handle(send)
+        #expect(!first.contains(where: HostEngine.isRefusal))
+        #expect(await engine.handle(send) == [.error(SupervisorService.replyAlreadySent)])
+        #expect(send.errorSubject.itemId == reply.id.uuidString && send.errorSubject.path == harness.projectPath)
+        // A session of no project here: refused, and the card is free again.
+        let stray = try proposal("s-elsewhere")
+        let strayed = ClientMessage.sendProposedReply(messageId: stray.id, projectPath: harness.projectPath, text: "Carry on")
+        #expect(await engine.handle(strayed) == [.error(HostEngine.replyOtherProject)])
+        #expect(try ledger.message(id: stray.id, projectPath: harness.projectPath)?.started == nil)
+        // A send the engine refuses gives the claim back.
+        try harness.store.upsert(session.with(drive: .terminal))
+        let again = try proposal(session.id)
+        let refused = await engine.handle(.sendProposedReply(messageId: again.id, projectPath: harness.projectPath, text: "Carry on"))
+        #expect(refused.contains(where: HostEngine.isRefusal))
+        #expect(try ledger.message(id: again.id, projectPath: harness.projectPath)?.started == nil)
     }
 
     // MARK: Helpers

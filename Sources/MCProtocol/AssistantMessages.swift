@@ -13,7 +13,7 @@ extension ClientMessage {
             .supervisorAssistant
         case .orderGoals, .reviseBrief:
             .assistantEdits
-        case .openGrants, .giveGrant, .revokeGrants, .auditEntries:
+        case .openGrants, .giveGrant, .revokeGrants, .auditEntries, .sendProposedReply:
             .grants
         default:
             nil

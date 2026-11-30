@@ -1575,7 +1575,7 @@ Grants are the one way the Supervisor acts without a click per action. The owner
 - **Project removed.** A live grant whose project the host no longer lists is revoked. When the list cannot be read, nothing is ended there; the gate itself refuses a project it cannot find.
 - **Errored sessions.** A grant that started three sessions (`erroredSessionsToEnd`) the engine lists as `errored` is revoked.
 - **Goal closed.** `goalChanged` revokes the grants given for a goal that is no longer `active`; `removeGoal` revokes them too (`endGrants(ofGoal:)`).
-- **Surface check.** A run that fails with `BrainFailure.unsafeSurface` revokes every live grant (`note(_:)`). The API brain never reports it today; a brain whose tools are wider than its registry would.
+- **No surface check.** Spec §7.3.5 also ends grants when the brain fails its surface check. That check belongs to the subscription brain (`SessionBrain`), which the owner dropped (§16, item 1). The API brain's only tools are its registry, so nothing can fail such a check and no code path for it exists. A brain added later must add this end.
 
 Each such end is a `revoked` row in the audit, and the reason is logged.
 

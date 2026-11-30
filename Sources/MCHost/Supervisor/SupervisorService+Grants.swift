@@ -9,7 +9,7 @@ import MCProtocol
 /// Every client that opened the grants (`openGrants`) gets `grants` on every change: the chip
 /// and the "by Supervisor" sessions. A grant ends by itself when it expires, when its goal is
 /// closed or removed, when its project is no longer listed, when three sessions it started
-/// ended `errored`, and when the brain fails its surface check; each such end is a revoke in
+/// ended `errored`, and when grants are switched off; each such end is a revoke in
 /// the audit.
 extension SupervisorService {
     static let grantsKey = "\u{0}grants"
@@ -81,8 +81,14 @@ extension SupervisorService {
         }
         broadcastGrants()
         guard interruptSessions else { return [] }
-        for session in ownSessions(of: ending).sorted() where await app.sessionState(session)?.session.status == .working {
-            _ = await grantRequests.send(.interrupt(sessionId: session))
+        // The user's own request, sent through the same checked path (`performGranted` interrupts
+        // only a working session); the grant named is the one that covered the session.
+        var interrupted: Set<String> = []
+        for grant in ending {
+            for session in ownSessions(of: [grant]).sorted() where interrupted.insert(session).inserted {
+                guard await app.sessionState(session)?.session.status == .working else { continue }
+                _ = await grantRequests.send(.interrupt(sessionId: session), grant.id)
+            }
         }
         return []
     }
@@ -101,7 +107,7 @@ extension SupervisorService {
         broadcastGrants()
     }
 
-    /// Every live grant ends: the brain failed its surface check, or grants were switched off.
+    /// Every live grant ends: grants were switched off.
     func endAllGrants(because reason: String) {
         endGrants((try? grantStore.live(now: clock())) ?? [], because: reason)
     }

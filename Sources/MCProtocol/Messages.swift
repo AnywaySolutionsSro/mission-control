@@ -419,6 +419,12 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case revokeGrants(id: UUID?, interruptSessions: Bool = false)
     /// The grants' audit trail, newest first: answered with `auditEntries`.
     case auditEntries
+    /// "Send to session" on a proposed message (`ThreadAction.replyToSession`) of `projectPath`'s
+    /// thread: the host claims the message once, across clients and against a standing grant,
+    /// and sends its stored text only when it is exactly `text`, the text the card showed. A
+    /// second send is refused ("that message was already sent"). Needs `HostFeature.grants`; to
+    /// an older host the client sends `sendText` as before.
+    case sendProposedReply(messageId: UUID, projectPath: String, text: String)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {

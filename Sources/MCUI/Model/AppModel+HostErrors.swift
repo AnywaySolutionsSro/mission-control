@@ -52,6 +52,7 @@ extension AppModel {
         proposalRefused(subject, message: error.message)
         boardEditRefused(subject)
         if subject.answers(RequestName.giveGrant) { grantRefused() }
+        proposedReplyRefused(subject)
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
         }

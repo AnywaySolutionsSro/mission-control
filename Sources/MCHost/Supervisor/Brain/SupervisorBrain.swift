@@ -77,9 +77,6 @@ enum BrainFailure: Error, Sendable, Equatable {
     case runCap
     case api(AnthropicError)
     case noAnswer(String)
-    /// The brain's tools are wider than the registry it was given (spec §5.3): it must not
-    /// run, and every standing grant ends.
-    case unsafeSurface(String)
 }
 
 enum BrainEvent: Sendable, Equatable {
