@@ -34,24 +34,4 @@ struct CodexProtocolTests {
             try decode(ClientMessage.self, #"{"startSession":{"projectPath":"/p","agent":7}}"#)
         }
     }
-
-    @Test func theNewHookKindsRoundTrip() throws {
-        for kind in [HookKind.sessionStart, .preToolUse] {
-            let envelope = HookEnvelope(kind: kind, sessionId: "s", requestId: UUID(), payload: .object([:]))
-            #expect(try LineCodec.decode(HookEnvelope.self, from: LineCodec.encode(envelope)).kind == kind)
-        }
-        #expect(HookKind.sessionStart.rawValue == "sessionStart")
-        #expect(HookKind.preToolUse.rawValue == "preToolUse")
-    }
-}
-
-struct CodexHookFieldTests {
-    @Test func controlCharactersAreC0DelAndC1() {
-        for bad in ["a\nb", "a\tb", "\u{0}", "a\u{7F}", "a\u{85}b", "\u{1B}[0m"] {
-            #expect(HookFields.hasControlCharacters(bad), "\(bad.unicodeScalars.map(\.value))")
-        }
-        for good in ["", "plain", "/Users/tester/.codex/sessions/rollout-x.jsonl", "é ü 字"] {
-            #expect(!HookFields.hasControlCharacters(good))
-        }
-    }
 }

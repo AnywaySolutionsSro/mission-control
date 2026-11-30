@@ -8,7 +8,7 @@ There is one socket, in the host folder:
 |---|---|---|---|
 | `control.sock` | `ControlServer` (`Sources/MCHost/Engine/ControlServer.swift`) | the app, `mc-relay` | `ClientMessage` in, `ServerMessage` out |
 
-The terminal engine's hook socket, `hook.sock`, is gone; the host removes the file an earlier build left ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
+The terminal engine's hook socket, `hook.sock`, and the hook relay `mc-hook` with its wire types are gone; the host removes the files an earlier build left ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
 
 ## The line codec
 
@@ -287,7 +287,7 @@ Three kinds of delivery exist:
 
 `Sources/MCProtocol/Models.swift`:
 
-- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `needsTerminal`, `model`, `contextUsedPercent`, `costUSD`, `trustPrompt`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`. The host never sets `needsTerminal` or `trustPrompt` (the terminal engine's), and the client shows nothing for them. A session stored without a `drive` is sent as `structured`.
+- `SessionInfo`: `id`, `name` (the tmux name), `projectPath`, `status`, `lastActivity`, `task`, `agent`, `permissionMode`, and the optional `model`, `contextUsedPercent`, `costUSD`, `backgroundTasks`, `title`, `drive`, `restriction`. `displayName` is `title ?? name`. An older host's `needsTerminal` and `trustPrompt` keys (the terminal engine's) are ignored when decoding, and never sent. A session stored without a `drive` is sent as `structured`.
 - `BackgroundTaskInfo` (`Sources/MCProtocol/BackgroundTasks.swift`): `id`, `kind` (`shell`, `agent`, `unknown`), `summary`, and the optional `startedAt` (when the host first heard of the task, on its clock), `toolUseId` (the call that launched it, 1–128 bytes) and `tokens` (`TokenCount`). Each optional field that is missing, malformed or out of bounds decodes as nil; an older host sends none.
 - `SessionStatus`: `working`, `waitingOnMe`, `idle`, `done`, `errored`, `interrupted`, `unknown`.
 - `AgentKind`: `claude`, `codex`, `unknown`.

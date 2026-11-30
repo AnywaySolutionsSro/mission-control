@@ -53,7 +53,6 @@ All tests use Swift Testing (`import Testing`). There is one test target per lib
 | `MCSocketTests` | The Unix socket server and client |
 | `MCCoreTests` | The rules engine: `RuleEngineTests.swift`, `EvasionTests.swift`, `ShellSplitterTests.swift`, `ReadScopeTests.swift`, `ArtifactScopeTests.swift`, `SensitiveNamesTests.swift` |
 | `MCHostTests` | The engine, store, migrations, tmux control, parsers, git, review, supervisor, artifacts, attachments, ports, health, housekeeping, phone approvals, resilience |
-| `MCHookKitTests` | `HookRunner`, the Codex hook path |
 | `MCClientTests` | `HostConnection`, ssh command lines, heartbeat, reconnect triggers, the offline cache, forwards, downloads, uploads |
 | `MCAccessTests` | The app key, `authorized_keys` lines, the presence key |
 | `MCRelayKitTests` | `mc-relay`'s classification, bridge and forward |
@@ -194,7 +193,7 @@ The gate runs on a machine that is often busy, and Swift Testing runs a whole ta
 - **Keystroke counts.** `Tests/MCUITests/Feel/KeystrokeLoopTests.swift` plays each loop of spec §8a.6 through `KeyScript` on `LoopHarness` and asserts its chord count and what the host is sent. `EfficiencyLoops` reads the loop table from the spec itself.
 - **Incremental Markdown is checked against the whole renderer.** `StreamingMarkdownTests` compares every prefix of its samples with `MarkdownRenderer.render`, and streams generated documents (seeded, with hostile lines mixed in) in chunks of random size.
 - **Feel timings measure the thread, not the machine.** `StreamingTimingTests` measures cost as the calling thread's CPU time (`PerfHarness`, `CLOCK_THREAD_CPUTIME_ID`). Time spent waiting for a processor is not counted, so every run counts, the worst included. Budgets come from `FeelBudget`, multiplied by `FeelBudget.headroom` (5 in the gate, 1 with `OCTOPOD_PERF_STRICT=1`). Ratios compare 5 000 items with 400 and a reply of 1 000 paragraphs with 20.
-- **Motion and scrolling are tested in a window.** `StreamingViewTests` hosts the real views in a window that is never shown. It compares pictures: a reply that grows inside a ten-minute animation must look settled at once (a second test proves that text outside a conversation row does animate there), and the rows a reading user sees must be drawn in the same place while the reply below grows and rows arrive above. The user's scroll is a synthetic trackpad event.
+- **Motion and scrolling are tested in a window.** `StreamingViewTests` hosts the real views in a window that is never shown. It compares pictures: a reply that grows inside a ten-minute animation must look settled at once (a second test proves that text outside a conversation row does animate there), and the rows a reading user sees must be drawn in the same place while the reply below grows and rows arrive above. The user's scroll is set through the list's scroll position: the test names the row the user reads (`ConversationList.cursorId`, which scrolls the list's `ScrollPosition` to that row, as SwiftUI records a user's scroll) and gives the follower the list's report of a user's scroll. Synthetic trackpad events are not used: an unshown window gets them only when the system routes them, which it does not do with the display asleep.
 - **"Stopped early" is relative to the child.** `SystemProcessRunnerLimitsTests` starts children that would run for an hour and expects the run back within ten minutes. The escalation test's child ignores SIGTERM and never ends, so its run returning proves the SIGKILL; a lower bound proves the grace came first.
 - **Fake hosts answer pings.** `ScriptedChannel` answers every `ping` with its `pong`, as a host that announces pings does. Otherwise `HostConnection`'s heartbeat declares the link dead after 30 s, which a busy run can spend inside one test.
 - **Time limits are hang guards.** A `.timeLimit` also counts the time a test waits for its turn, so on `MCUITests` suites it is far above the test's own duration.
@@ -275,11 +274,12 @@ Cases:
 - the installed `mc-relay` bridges the control socket and refuses a shell command;
 - `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
 - the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
-- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`).
+- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`);
+- the bundle's `Contents/MacOS` holds exactly `Octopod`, `mc-relay` and `octopod-agentd`.
 
 The script never touches the host's real folder or the user's own tmux servers.
 
-`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server.
+`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
 
 ## What CI runs
 

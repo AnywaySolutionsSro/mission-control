@@ -84,9 +84,9 @@ struct OctopodApp: App {
 extension HostRuntime {
     /// The windowed app's host: its supervisor reads its API key from the Keychain (where
     /// Settings stores it) and runs its initiative checks.
-    @MainActor static func standard(paths: HostPaths, hookBinary: URL?, loginItem: LoginItem?) -> HostRuntime {
+    @MainActor static func standard(paths: HostPaths, helpers: URL?, loginItem: LoginItem?) -> HostRuntime {
         live(
-            paths: paths, hookBinary: hookBinary, tmuxServer: TerminalCommand.tmuxServer, loginItem: loginItem,
+            paths: paths, helpers: helpers, tmuxServer: TerminalCommand.tmuxServer, loginItem: loginItem,
             keys: KeychainAPIKeyStore(backend: SystemKeychain()), runsInitiative: true)
     }
 
@@ -94,18 +94,18 @@ extension HostRuntime {
     /// own tmux server. It reads no API key.
     @MainActor static func headless(_ launch: LaunchOptions, executable: URL?) -> HostRuntime {
         live(
-            paths: launch.paths, hookBinary: HostRuntime.locateHook(executable: executable),
+            paths: launch.paths, helpers: HostRuntime.helperFolder(executable: executable),
             tmuxServer: launch.tmuxServer ?? TerminalCommand.tmuxServer, loginItem: nil, keys: NoAPIKey(),
             runsInitiative: launch.runsInitiative)
     }
 
     @MainActor private static func live(
-        paths: HostPaths, hookBinary: URL?, tmuxServer: String, loginItem: LoginItem?, keys: any APIKeyProvider,
+        paths: HostPaths, helpers: URL?, tmuxServer: String, loginItem: LoginItem?, keys: any APIKeyProvider,
         runsInitiative: Bool
     ) -> HostRuntime {
         let log = AppLog.host(writingTo: paths.logsDir)
         return HostRuntime(
-            paths: paths, hookBinary: hookBinary, tmuxServer: tmuxServer, home: NSHomeDirectory(),
+            paths: paths, helpers: helpers, tmuxServer: tmuxServer, home: NSHomeDirectory(),
             runner: SystemProcessRunner(), updateRunner: SystemProcessRunner(timeout: .seconds(600)),
             // This Mac's git, located once: every part of the host runs it.
             git: GitTools.locate(lookup: SystemProcessRunner(timeout: .seconds(15), outputLimit: 1 << 16)),

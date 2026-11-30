@@ -6,7 +6,7 @@ An agent asks before it uses a tool. The host answers from deterministic rules w
 - The decision flow lives in `Sources/MCHost/Engine/HostEngine+Approvals.swift` (arrival), `HostEngine+Deciding.swift` (deciding, delivery, expiry), `HostEngine+Messages.swift` (dispatch) and `HostEngine+Phone.swift`.
 - What a request becomes, and what a resolved decision sends back, is decided by `ApprovalBroker` (`Sources/MCHost/Drive/ApprovalBroker.swift`), which is pure. See [session-engine-structured.md](session-engine-structured.md#approval-broker).
 
-A request reaches the host only through an agent's own protocol: an `AgentEvent.approval` of the session's live driver. The hook relay answers nothing any more: a permission hook gets no verdict (`HostEngine.handleHook`).
+A request reaches the host only through an agent's own protocol: an `AgentEvent.approval` of the session's live driver. There is no hook relay: Octopod installs no hooks of its own and has no hook socket.
 
 ## The fail-safe rule
 
@@ -242,7 +242,7 @@ An agent asks before it works in a folder it has not seen. Accepting lets that f
 
 - A trust question is answered in a terminal only ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)).
 - For Codex in an untrusted folder the session runs read-only and shows the `untrustedFolder` banner ([codex-app-server.md](codex-app-server.md#launch-and-policy)).
-- The terminal engine's `ClientMessage.answerTrustPrompt` is still read from an older client and refused with "not available" (code `unavailable`). The host never sets `SessionInfo.trustPrompt`.
+- The terminal engine's `ClientMessage.answerTrustPrompt` is still read from an older client and refused with "not available" (code `unavailable`). `SessionInfo` has no `trustPrompt` any more; an older host's key is ignored.
 
 ## What the user sees
 

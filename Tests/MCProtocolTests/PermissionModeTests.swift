@@ -66,41 +66,29 @@ struct PermissionModeTests {
     }
 }
 
-/// `SessionInfo.needsTerminal`: optional, omitted when absent, tolerant of odd values.
-struct NeedsTerminalTests {
-    private func session(_ flag: Bool?) -> SessionInfo {
-        SessionInfo(
-            id: "s", name: "n", projectPath: "/p", status: .working,
-            lastActivity: Date(timeIntervalSince1970: 1_800_000_000), task: nil, needsTerminal: flag)
+/// An older host's session carries the old engine's `needsTerminal` and `trustPrompt`.
+/// This version ignores both keys, whatever their value, and never sends them.
+struct OldEngineSessionKeysTests {
+    private let plain = SessionInfo(
+        id: "s", name: "n", projectPath: "/p", status: .working,
+        lastActivity: Date(timeIntervalSince1970: 1_800_000_000), task: nil)
+
+    @Test(arguments: [
+        #""needsTerminal":true"#, #""needsTerminal":false"#, #""needsTerminal":"yes""#, #""needsTerminal":{}"#,
+        #""trustPrompt":"folder""#, #""trustPrompt":"hooks""#, #""trustPrompt":"network""#, #""trustPrompt":3"#,
+        #""needsTerminal":true,"trustPrompt":"folder""#,
+    ])
+    func anOlderHostsSessionDecodesWithoutThem(_ keys: String) throws {
+        let json = #"{"id":"s","name":"n","projectPath":"/p","status":"working","lastActivity":"2027-01-15T08:00:00Z","#
+            + keys + "}"
+        let decoded = try LineCodec.decode(SessionInfo.self, from: Data(json.utf8))
+        #expect(decoded == plain)
+        let event = #"{"sessionUpdated":{"_0":"# + json + "}}"
+        #expect(try LineCodec.decode(HostEvent.self, from: Data(event.utf8)) == .sessionUpdated(plain))
     }
 
-    @Test(arguments: [true, false, nil] as [Bool?])
-    func theFlagRoundTrips(_ flag: Bool?) throws {
-        let data = try LineCodec.encode(session(flag))
-        #expect(try LineCodec.decode(SessionInfo.self, from: data.dropLast()) == session(flag))
-        let event = HostEvent.sessionUpdated(session(flag))
-        #expect(try LineCodec.decode(HostEvent.self, from: try LineCodec.encode(event).dropLast()) == event)
-    }
-
-    @Test func anAbsentFlagIsOmitted() throws {
-        let json = String(decoding: try LineCodec.encode(session(nil)), as: UTF8.self)
-        #expect(!json.contains("needsTerminal"))
-        #expect(String(decoding: try LineCodec.encode(session(true)), as: UTF8.self).contains(#""needsTerminal":true"#))
-    }
-
-    @Test(arguments: [#""yes""#, "1", "null", "{}"])
-    func anOddValueReadsAsAbsent(_ value: String) throws {
-        let json = #"{"id":"s","name":"n","projectPath":"/p","status":"working","lastActivity":"2027-01-15T08:00:00Z","needsTerminal":"#
-            + value + "}"
-        #expect(try LineCodec.decode(SessionInfo.self, from: Data(json.utf8)).needsTerminal == nil)
-    }
-
-    @Test func statusChangesKeepTheFlagAndItCanBeCleared() {
-        let later = Date(timeIntervalSince1970: 1_900_000_000)
-        let moved = session(true).with(status: .idle, lastActivity: later)
-        #expect(moved.needsTerminal == true)
-        #expect(moved.status == .idle)
-        #expect(moved.with(needsTerminal: nil) == SessionInfo(
-            id: "s", name: "n", projectPath: "/p", status: .idle, lastActivity: later, task: nil))
+    @Test func noSessionCarriesThemOnTheWire() throws {
+        let json = String(decoding: try LineCodec.encode(plain), as: UTF8.self)
+        #expect(!json.contains("needsTerminal") && !json.contains("trustPrompt"))
     }
 }

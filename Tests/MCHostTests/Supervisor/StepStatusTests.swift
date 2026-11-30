@@ -21,9 +21,9 @@ import Testing
     let unlinked = Self.step("Adapter")
 
     /// The linked session as the host lists it.
-    static func session(_ status: SessionStatus, needsTerminal: Bool? = nil) -> SessionInfo {
+    static func session(_ status: SessionStatus) -> SessionInfo {
         SessionInfo(id: "s-1", name: "demo-s-1", projectPath: "/p/demo", status: status,
-                    lastActivity: Date(timeIntervalSince1970: 0), task: nil, needsTerminal: needsTerminal)
+                    lastActivity: Date(timeIntervalSince1970: 0), task: nil)
     }
 
     static let working = session(.working)
@@ -41,12 +41,6 @@ import Testing
         for status in [SessionStatus.idle, .interrupted] {
             #expect(StepStatus.derived(step: s, session: Self.session(status), unreviewedChanges: 0, proposalOpen: false) == .needsYou)
         }
-    }
-
-    /// The terminal engine's flag, from an older host, says nothing: the session's status does.
-    @Test func theTerminalEnginesFlagIsNotRead() {
-        let flagged = Self.session(.working, needsTerminal: true)
-        #expect(StepStatus.derived(step: s, session: flagged, unreviewedChanges: 0, proposalOpen: false) == .running)
     }
 
     @Test func anEndedSessionWithUnreviewedChangesNeedsYou() {

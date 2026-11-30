@@ -3,7 +3,7 @@
 Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, and lets the user answer their permission requests from the app, on the Studio itself or from a laptop.
 
 - One Swift package, `Package.swift`, Swift 6 language mode, macOS 26.
-- One app, `Octopod`, and three helper executables: `mc-hook`, `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); the host's side exists, and nothing in the app starts a broker yet).
+- One app, `Octopod`, and two helper executables: `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); the host's side exists, and nothing in the app starts a broker yet).
 - No server and no TCP listener. Everything goes through Unix sockets in one private folder, and through ssh.
 
 [targets.md](targets.md) lists every target. The user's view is in the manual: [../manual/README.md](../manual/README.md).
@@ -87,7 +87,7 @@ ssh -T <options> -- <host> "nc -U '<socket>'"
 
 `SSHOptions` (`Sources/MCClient/Network/SSHOptions.swift`) holds the options every connection uses: `BatchMode=yes`, a 10 s connect timeout, `ServerAliveInterval` 3 with a count of 3 for the control channel (15 and 2 for terminals and forwards), and connection multiplexing (`ControlMaster`) with 60 s of `ControlPersist`. A multiplexed channel opens on an authenticated TCP connection without a new handshake. Each key has two masters: one for the control channel, with `Compression=yes`, and a shared one for live terminals. An `ssh -L` port forward (`PortForwardCommand`) sets `ControlMaster=no` and uses a connection of its own.
 
-`SSHControlDirectory` holds the multiplexing sockets in a private (0700) directory. `SSHMaster.exit()` closes both masters of a key when the link died, so the next ssh opens a fresh connection.
+`SSHControlDirectory` holds the multiplexing sockets in a private (0700) directory. `SSHMaster.exit()` closes both masters of a key when the link died, so the next ssh opens a fresh connection. It removes only the socket of one of those masters that ssh found nobody listening on (see [remote-link.md](remote-link.md#ssh-options)).
 
 ### Staying connected
 
@@ -150,11 +150,9 @@ The relay never starts a shell. It always opens its own socket path, not the one
 
 The `relayHello` line tells the host the client's address (from `SSH_CONNECTION`), the key's fingerprint and the presence key. The host honours it only from its own copy of `mc-relay`. See [presence-and-phone.md](presence-and-phone.md).
 
-## mc-hook
+## Where the helpers come from
 
-`mc-hook` relayed the hooks of the terminal engine, which is gone. It still ships in the bundle, and nothing runs it; task D2 removes it. The host removes the copy an earlier build put in its folder (`bin/mc-hook`) and the old `hook.sock` at start ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
-
-`mc-relay` ships inside the app bundle next to the main executable. At start the host copies it to `bin/` in its folder (`HostPaths.installRelay`). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
+`mc-relay` and `octopod-agentd` ship inside the app bundle next to the main executable (`HostRuntime.helperFolder`, `Sources/MCUI/App/HostRuntime.swift`). At start the host copies `mc-relay` to `bin/` in its folder (`HostPaths.installRelay`), and installs `octopod-agentd` for its build ([session-broker.md](session-broker.md)). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
 
 ## A permission request, end to end
 

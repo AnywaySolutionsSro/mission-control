@@ -253,15 +253,6 @@ struct QuestionWireTests {
         }
     }
 
-    @Test func aReplyCarriesTheUpdatedInput() throws {
-        let reply = HookReply(verdict: .allow, message: nil, requestId: UUID(), updatedInput: .object(["a": .bool(true)]))
-        let decoded = try JSONDecoder().decode(HookReply.self, from: JSONEncoder().encode(reply))
-        #expect(decoded.updatedInput == reply.updatedInput)
-        // An older host's reply has none.
-        let old = try JSONDecoder().decode(HookReply.self, from: Data(#"{"verdict":"allow"}"#.utf8))
-        #expect(old.updatedInput == nil)
-    }
-
     @Test func aToolCallCarriesItsQuestionAndOlderOnesDecode() throws {
         let call = ToolCall(toolUseId: "t", name: "AskUserQuestion", summary: "s", status: .running, question: prompt)
         let decoded = try JSONDecoder().decode(ToolCall.self, from: JSONEncoder().encode(call))

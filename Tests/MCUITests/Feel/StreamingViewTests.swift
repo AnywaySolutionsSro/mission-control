@@ -128,6 +128,8 @@ struct StreamingViewTests {
         var rows: [TimelineRow]
         /// The list's own reports drive it, as the model's store does.
         var follower = TailFollower()
+        /// The row the list's scroll position names (`ConversationList.cursorId`).
+        var positionId: String?
         var isFollowing: Bool { follower.isFollowing }
 
         init(_ rows: [TimelineRow]) {
@@ -145,6 +147,7 @@ struct StreamingViewTests {
                     follower: conversation.follower,
                     onScroll: { conversation.follower = conversation.follower.scrolled(distanceFromBottom: $0, byUser: $1) },
                     onJumpToLatest: {}),
+                cursorId: conversation.positionId,
                 onShowEarlier: {}
             )
             .frame(width: 600, height: 500)
@@ -162,18 +165,22 @@ struct StreamingViewTests {
 
     static let replyId = UUID().uuidString
 
-    /// Scrolls the list up as a trackpad does: the only kind of scroll the list takes for
-    /// the user's.
-    func scrollUp(_ scroll: NSScrollView, by points: Int32) throws {
-        for phase in [CGScrollPhase.began, .changed, .changed, .changed, .ended] {
-            let moving = phase == .changed
-            let event = try #require(CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: moving ? points / 3 : 0, wheel2: 0, wheel3: 0))
-            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
+    /// Leaves the list where a user's scroll up to `rowId` leaves it: its scroll position
+    /// names that row (as SwiftUI records a user's scroll in a list of scroll targets), and
+    /// the follower has the list's report of a user's scroll away from the bottom
+    /// (`TailFollowInput.onScroll` with `byUser`). Synthetic trackpad events move a window's
+    /// scroll view only when the system routes them to it, which an unshown window on a
+    /// machine with its display asleep does not get, so they cannot drive this test.
+    func readUp(to rowId: String, in conversation: Conversation) {
+        conversation.positionId = rowId
+        conversation.follower = conversation.follower.scrolled(distanceFromBottom: 1_000, byUser: true)
+    }
+
+    /// Moves the list by `points` through its clip view, as any scroll does.
+    func nudge(_ scroll: NSScrollView, by points: CGFloat) {
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y - points))
+        scroll.reflectScrolledClipView(clip)
     }
 
     /// The list's offset from the top of its content, the content's height, and so the
@@ -206,8 +213,9 @@ struct StreamingViewTests {
 
         // The user scrolls up a little to read: the list stops following. The top of the
         // reply is still in view at the bottom, the messages before it fill the rest.
-        try scrollUp(scroll, by: 240)
-        #expect(stage.settle { !conversation.isFollowing })
+        readUp(to: "u-157", in: conversation)
+        #expect(stage.settle { Place(scroll).offset < followed.offset - 100 })
+        #expect(!conversation.isFollowing)
         stage.settle()
         let reading = Place(scroll)
         #expect(reading.offset < followed.offset - 100)
@@ -233,7 +241,7 @@ struct StreamingViewTests {
         #expect(!conversation.isFollowing)
 
         // The probe sees a row that moves: one line of scrolling changes the picture.
-        try scrollUp(scroll, by: 30)
+        nudge(scroll, by: 30)
         stage.settle()
         #expect(stage.picture(top: 0.5) != read)
     }

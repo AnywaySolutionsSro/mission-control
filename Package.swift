@@ -6,7 +6,6 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [
         .executable(name: "Octopod", targets: ["Octopod"]),
-        .executable(name: "mc-hook", targets: ["mc-hook"]),
         .executable(name: "mc-relay", targets: ["mc-relay"]),
         .executable(name: "octopod-agentd", targets: ["octopod-agentd"]),
     ],
@@ -20,7 +19,6 @@ let package = Package(
         .target(name: "MCSocket", dependencies: ["MCProtocol"]),
         .target(name: "MCCore", dependencies: ["MCProtocol"]),
         .target(name: "MCHost", dependencies: ["MCProtocol", "MCSocket", "MCCore"]),
-        .target(name: "MCHookKit", dependencies: ["MCProtocol", "MCSocket"]),
         .target(name: "MCClient", dependencies: ["MCProtocol", "MCSocket"]),
         // G5: the app's own restricted SSH key, host-key pinning and authorized_keys lines.
         .target(name: "MCAccess", dependencies: ["MCProtocol", "MCHost"]),
@@ -39,7 +37,6 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "Octopod", dependencies: ["MCUI", "MCHost"]),
-        .executableTarget(name: "mc-hook", dependencies: ["MCHookKit"]),
         .executableTarget(name: "mc-relay", dependencies: ["MCRelayKit"]),
         // The per-session broker that outlives the app. All logic is in MCHost (`Broker/`).
         .executableTarget(name: "octopod-agentd", dependencies: ["MCHost"]),
@@ -50,7 +47,6 @@ let package = Package(
         .testTarget(name: "MCCoreTests", dependencies: ["MCCore"]),
         // Fixtures are read from disk by path (#filePath), not bundled.
         .testTarget(name: "MCHostTests", dependencies: ["MCHost"], exclude: ["Fixtures"]),
-        .testTarget(name: "MCHookKitTests", dependencies: ["MCHookKit"]),
         .testTarget(name: "MCClientTests", dependencies: ["MCClient"]),
         .testTarget(
             name: "MCUpdateTests",
