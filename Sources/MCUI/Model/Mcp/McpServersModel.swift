@@ -62,7 +62,9 @@ public final class McpServersModel {
         refresh()
     }
 
+    /// Closes the sheet; a confirmation still open is discarded on the host.
     public func close() {
+        if case .confirm(let preview) = phase { send(.discardMcpChange(token: preview.token)) }
         sheet = nil
         phase = .list
         notice = nil

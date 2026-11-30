@@ -38,7 +38,7 @@ final class McpConfigService: Sendable {
 
     static let expired = "That preview has expired. Preview the change again."
     static let unreadableList = "The agent's list of MCP servers could not be read."
-    static let didNotRun = "The agent's CLI could not be run."
+    static let didNotRun = "The agent's CLI did not finish, so the change may or may not have been made. Read the list again."
 
     let runner: any HookProcessRunning
     let clock: @Sendable () -> Date
@@ -196,6 +196,10 @@ final class McpConfigService: Sendable {
         switch first {
         case .add(let spec):
             return "Added " + spec.name + ", but removing the old server failed: " + failure
+        case .remove(let name, _) where failure == Self.didNotRun:
+            // The add may have run: putting the old server back could make two of it.
+            return "Removed " + name + "; the new server may not have been added (the agent's CLI did not finish). "
+                + "Read the list again; if it is missing, enter its values again."
         case .remove(let name, _):
             let lost = "Removed " + name + "; adding it again failed (" + failure + "): enter its values again."
             guard let spec = original?.restoreSpec else { return lost }

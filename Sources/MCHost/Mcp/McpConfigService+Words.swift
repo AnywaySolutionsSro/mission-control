@@ -67,8 +67,10 @@ extension McpConfigService {
 extension McpServerDetails {
     /// The server as an add would write it back, or nil when it cannot be written as it is:
     /// a place or kind Octopod does not write, or anything cut.
+    /// Nil too when a value looks masked or cut (`looksMasked`): it would be written as such.
     var restoreSpec: McpServerSpec? {
-        guard !isCut, McpValidation.scopes(for: .claude).contains(scope), McpValidation.transports(for: .claude).contains(transport)
+        guard !isCut, McpValidation.scopes(for: .claude).contains(scope), McpValidation.transports(for: .claude).contains(transport),
+              !secrets.contains(where: McpConfigService.looksMasked)
         else { return nil }
         return McpServerSpec(
             name: name, scope: scope, transport: transport, command: transport == .stdio ? command : nil, args: args,

@@ -145,8 +145,14 @@ import Testing
     }
 
     @Test func aReAddThatNeverRanOrARestoreThatFailsSaysToEnterTheValuesAgain() async throws {
-        let (timedOut, _) = try await edit(Self.editing(adds: [nil, McpFixtures.output("", status: 1)]))
-        #expect(timedOut.message == "Removed files; adding it again failed (\(McpConfigService.didNotRun)): enter its values again. Putting the old server back failed too.")
+        // An add that did not finish may have run: nothing is put back, and the sheet says so.
+        let (timedOut, waited) = try await edit(Self.editing(adds: [nil]))
+        #expect(timedOut.message
+            == "Removed files; the new server may not have been added (the agent's CLI did not finish). Read the list again; if it is missing, enter its values again.")
+        #expect(waited.seen.filter { $0.args.starts(with: ["mcp", "add-json"]) }.count == 1)
+        let (bothFailed, _) = try await edit(Self.editing(adds: [McpFixtures.output("", status: 1), McpFixtures.output("", status: 1)]))
+        #expect(bothFailed.message
+            == "Removed files; adding it again failed (\(McpConfigService.refusedChange)): enter its values again. Putting the old server back failed too.")
         // Nothing to put back from: a server Octopod does not write.
         let managed = "files:\n  Scope: Local config (private to you in this project)\n  Type: ws\n  URL: https://x.example\n  Environment:\n    API_TOKEN=v"
         let (lost, cli) = try await edit(Self.editing(adds: [McpFixtures.output("", status: 1)], getText: managed))
@@ -170,6 +176,30 @@ import Testing
             case .mcpChangeResult(let result)? = await h.engine.handle(.confirmMcpChange(token: shown.token)).first
         else { Issue.record("no result"); return }
         #expect(result.message == "Added files2, but removing the old server failed: " + McpConfigService.didNotRun)
+    }
+
+    /// R2: a server whose value the CLI showed masked or cut is never written back as such.
+    @Test func aServerWithAMaskedLookingValueIsNotPutBack() {
+        var shown = McpServerDetails(name: "s")
+        shown.scope = .user
+        shown.transport = .stdio
+        shown.command = "x"
+        #expect(shown.restoreSpec != nil)
+        shown.env = [(name: "K", value: "abc…")]
+        #expect(shown.restoreSpec == nil)
+        shown.env = []
+        shown.headers = [(name: "Authorization", value: "*****")]
+        #expect(shown.restoreSpec == nil)
+    }
+
+    /// R1: what the engine keeps of a list holds names, never a value.
+    @Test func theListCacheKeepsNoValue() async throws {
+        let h = try EngineHarness(hookProcesses: FakeMcpCli.claude())
+        defer { h.cleanup() }
+        _ = await h.engine.handle(.listMcpServers(agent: .claude, projectPath: h.projectPath))
+        let kept = try #require(await h.engine.mcpLists.read["claude|" + h.projectPath])
+        #expect(kept.servers.count == 6 && kept.servers.first?.envNames == ["API_TOKEN"])
+        #expect(!String(decoding: try JSONEncoder().encode(kept.servers), as: UTF8.self).contains(Self.secret))
     }
 
     @Test func aKeptValueThatLooksMaskedOrCutIsNeverWrittenBack() {

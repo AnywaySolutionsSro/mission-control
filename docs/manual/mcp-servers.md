@@ -90,7 +90,8 @@ commands can't be shown in full, the confirmation says so and **Run** stays off.
 
 - **Run** (⌘↩) runs it. From the laptop it asks for Touch ID first, for exactly these
   commands. If you cancel Touch ID, nothing runs and the confirmation stays.
-- **Cancel** (Escape) goes back, and the Studio forgets the preview.
+- **Cancel** (Escape) goes back, and the Studio forgets the preview. Closing the sheet does
+  the same.
 - A confirmation works once, within five minutes. After that: "That preview has expired.
   Preview the change again."
 
@@ -100,7 +101,9 @@ refused. An edit that keeps the name and place removes the server and adds it ag
 adding it fails, Octopod puts the old server back and says so: "Adding web again failed
 (…). The old server was put back as the agent showed it." If that fails too: "Removed web;
 adding it again failed (…): enter its values again." Before an edit runs, the Studio reads
-the server again; if it can't, nothing changes and the sheet says so.
+the server again; if it can't, nothing changes and the sheet says so. If the agent's command
+doesn't finish in time, the change may or may not have been made: the sheet says so, and
+**Refresh** shows where things stand.
 
 ## New and running sessions
 

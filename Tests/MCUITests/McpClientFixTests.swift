@@ -114,6 +114,16 @@ struct McpClientFixTests {
         sent.clear()
         model.mcp.cancel()
         #expect(sent.all == [.discardMcpChange(token: shown.token)] && model.mcp.phase == .list)
+        // R3: closing the sheet on a confirmation discards it too; closing a list sends nothing.
+        let again = Self.preview(.remove(name: "web", scope: .user))
+        model.mcp.apply(.mcpChangePreview(again))
+        sent.clear()
+        model.mcp.close()
+        #expect(sent.all == [.discardMcpChange(token: again.token)] && model.mcp.sheet == nil)
+        model.openMcpServers(projectPath: nil)
+        sent.clear()
+        model.mcp.close()
+        #expect(sent.all.isEmpty)
     }
 
     @Test func theConfirmationRunsOnlyWhatItShowsInFull() {

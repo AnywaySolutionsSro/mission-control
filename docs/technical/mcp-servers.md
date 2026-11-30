@@ -77,7 +77,8 @@ after which the whole process group is killed, and 256 KiB of output.
 
 `HostEngine.listMcpServers(_:_:force:)` answers from the last read of that agent and
 project for 30 s (`mcpListFresh`); an ask while a read runs waits for it, and the list sent
-after a change always reads again (`McpListCache`).
+after a change always reads again (`McpListCache`). The cache keeps the entries a client
+gets (names only, issues masked), never a value a read saw.
 
 `McpConfigService.list(_:)`:
 
@@ -154,13 +155,16 @@ edit that keeps them. `entry` drops them.
 - `McpConfigService.apply` runs the steps in order and stops at the first that fails,
   including a step that never started or timed out. When an edit removed the server and
   adding it again failed, it puts the server back from what `get` showed
-  (`McpServerDetails.restoreSpec`) and says which happened:
+  (`McpServerDetails.restoreSpec`, nil for a server Octopod does not write, one cut when read,
+  or one with a value that looks masked or cut) and says which happened:
   - "Adding web again failed (…). The old server was put back as the agent showed it."
     (plus "Check its arguments" when they were read back from text);
   - "Removed web; adding it again failed (…): enter its values again." (plus "Putting the
     old server back failed too." when that was tried).
-  An add that worked before a failed removal says "Added X, but removing the old server
-  failed: …".
+  An add that did not finish (no answer, or the time limit) may have run, so nothing is put
+  back: "Removed web; the new server may not have been added (the agent's CLI did not
+  finish). Read the list again; if it is missing, enter its values again." An add that
+  worked before a failed removal says "Added X, but removing the old server failed: …".
 - What the CLI said is masked first (`McpMask`: every value and its JSON-escaped form,
   longest first; values of one or two characters are left), then cleaned and cut to 300
   characters.
@@ -213,7 +217,7 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
   8 000-character cap would change any of it, says so and keeps Run off
   (`McpChangeConfirmView.shown`). An edit shows the server before and after. A Codex program
   server with variables says they travel on the command line. Cancel there sends
-  `discardMcpChange`.
+  `discardMcpChange`, and so does closing the sheet on a confirmation.
 - `AppModel.openMcpServers(projectPath:agent:)` opens it from the project page's header,
   Settings › Agents (each agent's **MCP servers…**, the user's own) and the session's MCP
   panel (**Manage servers…**). `mcpServersUnavailable` says why it can't: offline, or a

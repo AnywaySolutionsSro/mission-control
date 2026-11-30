@@ -44,15 +44,17 @@ extension HostEngine {
             return [.mcpServers(McpServerList(agent: agent, projectPath: projectPath, servers: [], failure: McpConfigService.unreadableList))]
         case .success(let servers):
             let mine = projectPath == nil ? servers.filter { $0.scope == .user } : servers
-            return [.mcpServers(McpServerList(agent: agent, projectPath: projectPath, servers: withLiveState(mine.map(\.entry), agent, projectPath)))]
+            return [.mcpServers(McpServerList(agent: agent, projectPath: projectPath, servers: withLiveState(mine, agent, projectPath)))]
         }
     }
 
-    private func cachedList(_ cli: McpCli, key: String, force: Bool) async -> Result<[McpServerDetails], McpListFailure> {
+    /// What is kept are the entries a client gets (names only, issues masked), never the
+    /// values a read saw: those are dropped as soon as the read ends.
+    private func cachedList(_ cli: McpCli, key: String, force: Bool) async -> Result<[McpServerEntry], McpListFailure> {
         if !force, let kept = mcpLists.read[key], clock().timeIntervalSince(kept.at) < Self.mcpListFresh { return .success(kept.servers) }
         if !force, let running = mcpLists.running[key] { return await running.value }
         let service = mcpConfig
-        let reading = Task { await service.list(cli) }
+        let reading = Task { await service.list(cli).map { $0.map(\.entry) } }
         mcpLists.running[key] = reading
         let result = await reading.value
         if mcpLists.running[key] == reading { mcpLists.running[key] = nil }
@@ -229,9 +231,10 @@ extension HostEngine {
 }
 
 /// What the engine keeps of MCP lists (`HostEngine.listMcpServers`), by "agent|project".
+/// Entries only: no value of a variable or header is ever kept here.
 struct McpListCache {
-    var read: [String: (at: Date, servers: [McpServerDetails])] = [:]
-    var running: [String: Task<Result<[McpServerDetails], McpListFailure>, Never>] = [:]
+    var read: [String: (at: Date, servers: [McpServerEntry])] = [:]
+    var running: [String: Task<Result<[McpServerEntry], McpListFailure>, Never>] = [:]
 }
 
 /// Why a confirmed change did not run, in the user's words.
