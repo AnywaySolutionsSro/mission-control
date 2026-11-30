@@ -42,7 +42,7 @@ struct HookTestFolder {
     let base: URL
 
     init() throws {
-        base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-hooktest-" + UUID().uuidString.prefix(8))
+        base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("octopod-hooktest-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     }
 

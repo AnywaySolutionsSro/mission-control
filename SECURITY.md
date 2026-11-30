@@ -1,7 +1,10 @@
 # Security policy
 
 Octopod approves shell actions of AI coding agents on your machine, so we treat
-every security report as high priority.
+every security report as high priority. It drives each agent through the agent's own
+structured protocol (Claude Code's `claude -p` stream-json, Codex's `codex app-server`):
+a permission request arrives as a protocol message and is answered the same way. Octopod
+installs no hooks of its own, types into no terminal and reads no screen.
 
 ## Reporting a vulnerability
 
@@ -13,8 +16,8 @@ Report it privately through GitHub:
 
 Please include:
 
-- what an attacker can do and under which conditions (for example "a crafted hook payload
-  gets a command approved without the user", "a malicious appcast installs an update");
+- what an attacker can do and under which conditions (for example "a crafted agent protocol
+  message gets a command approved without the user", "a malicious appcast installs an update");
 - the version (**Octopod → About Octopod**, or the release tag) and macOS version;
 - steps or a proof of concept, kept as small and harmless as possible.
 
@@ -57,8 +60,8 @@ far to trust a session.
   after Touch ID or your password; its public half goes onto the Studio's
   `authorized_keys` line with the SSH key (`mc-relay --presence`). On a connection that
   came through that line, the host applies an approval of a request the rules escalated,
-  a session that accepts edits or runs without asking, and "trust this folder" only with a
-  fresh signature (two minutes, used once) over exactly that request. A copied SSH key, a
+  and a session that accepts edits or runs without asking only with a fresh signature (two
+  minutes, used once) over exactly that request. A copied SSH key, a
   process riding the laptop's ssh connection, or anyone on a laptop whose line has no
   approval key cannot make one. Ordinary approvals ("not covered by rules") and denials
   need no proof; the app lock and "ask again before approving" still guard them in the
@@ -72,9 +75,10 @@ far to trust a session.
   window, and re-pinning the Studio or going back to your own SSH keys asks for Touch ID.
 - **The app's SSH key has no passphrase** (it must work unattended) and is restricted on
   the Studio instead: it can only run `mc-relay`, which bridges to the control socket,
-  attaches to one of the app's own tmux sessions, or carries a live session's dev-server
-  port. The app's tmux server runs without a prefix key or any key binding, so an attached
-  client can type into its pane and do nothing else. Treat a copy of that key as access to
+  attaches to one of the app's own tmux sessions (a session opened in a terminal, or a
+  sign-in window), or carries a live session's dev-server port. The app's tmux server runs
+  without a prefix key or any key binding, so an attached client can type into its pane and
+  do nothing else. Treat a copy of that key as access to
   your sessions, and revoke it (Settings → Security) if a laptop is lost.
 - **"New device" alerts rely on `mc-relay` saying who connects.** The host accepts that
   announcement only from a process whose executable is its own installed `mc-relay`, so
@@ -85,11 +89,12 @@ far to trust a session.
 - **Approve from phone** goes through your ntfy server. Whoever runs that server, or
   learns your topic, can read the push and press its buttons. So the phone may only ever
   approve a plain test run (`npm test`, `swift test`, `pytest`, …; no options, no shell
-  syntax) whose hook ran inside the session's own folder, each button is bound to the exact
+  syntax) that runs inside the session's own checkout, each button is bound to the exact
   command it was shown for, and everything else is deny-only. Use a private or self-hosted ntfy server.
 - **An agent's "trust this folder?" is never answered for you.** Trusting lets that
-  folder's own hooks and MCP servers run outside Octopod's approvals; it shows as
-  a card and is answered only by your click (Claude Code) or in the terminal (Codex).
+  folder's own hooks and MCP servers run outside Octopod's approvals; you answer it in a
+  terminal (*Open in terminal*), and nothing in Octopod answers it. Until then a Codex
+  session there reads only and asks before every change.
 - **Git run by the app** (the Git panel, push, draft pull request, the review, worktrees,
   housekeeping, the supervisor's reads) runs in a sandbox that lets git start only its own
   programs: no hook, filter, pager, signature program, external diff, textconv or credential

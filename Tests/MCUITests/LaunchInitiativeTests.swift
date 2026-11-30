@@ -33,7 +33,7 @@ struct LaunchInitiativeTests {
     @Test func aRuntimeRunsTheChecksOnlyWhenAsked() throws {
         let root = try HostRoot()
         defer { root.cleanUp() }
-        #expect(HostRuntime.fake(paths: root.paths, hookBinary: nil, runsInitiative: true).runsInitiative)
+        #expect(HostRuntime.fake(paths: root.paths, helpers: nil, runsInitiative: true).runsInitiative)
         #expect(!makeRuntime(root).runsInitiative)
     }
 
@@ -41,7 +41,7 @@ struct LaunchInitiativeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let runtime = HostRuntime.fake(
-            paths: root.paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"), runner: NoTmuxRunner(), http: NoHTTP(),
+            paths: root.paths, helpers: URL(fileURLWithPath: "/usr/bin"), runner: NoTmuxRunner(), http: NoHTTP(),
             loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions(), runsInitiative: true)
         try await runtime.start()
         let folder = root.paths.root.appendingPathComponent(HostRuntime.initiativeFolder)

@@ -216,21 +216,21 @@ final class LogBox: Sendable {
 @MainActor
 @Suite(.serialized)
 struct RelayRuntimeTests {
-    /// A folder holding a stand-in `mc-hook` and, optionally, `mc-relay`.
+    /// A helper folder holding a stand-in `Octopod` and, optionally, `mc-relay`.
     func bundle(_ root: HostRoot, relay: Bool) throws -> URL {
         let directory = root.base.appendingPathComponent("bundle")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for name in relay ? ["mc-hook", "mc-relay"] : ["mc-hook"] {
+        for name in relay ? ["Octopod", "mc-relay"] : ["Octopod"] {
             let file = directory.appendingPathComponent(name)
             try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
             chmod(file.path, 0o755)
         }
-        return directory.appendingPathComponent("mc-hook")
+        return directory
     }
 
-    func runtime(_ root: HostRoot, hook: URL, logged: LogBox) -> HostRuntime {
+    func runtime(_ root: HostRoot, helpers: URL, logged: LogBox) -> HostRuntime {
         HostRuntime.fake(
-            paths: root.paths, hookBinary: hook, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
+            paths: root.paths, helpers: helpers, runner: NoTmuxRunner(), http: NoHTTP(), loginPath: stubLoginPath(),
             log: { line in logged.lines.withLock { $0.append(line) } }
         )
     }
@@ -243,11 +243,11 @@ struct RelayRuntimeTests {
         // tell the process running its installed copy from every other one.
         let built = Bundle(for: LogBox.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mc-relay")
         try #require(FileManager.default.isExecutableFile(atPath: built.path), "mc-relay is not built next to the tests")
-        let hook = try bundle(root, relay: true)
-        let standIn = hook.deletingLastPathComponent().appendingPathComponent("mc-relay")
+        let helpers = try bundle(root, relay: true)
+        let standIn = helpers.appendingPathComponent("mc-relay")
         try FileManager.default.removeItem(at: standIn)
         try FileManager.default.copyItem(at: built, to: standIn)
-        let runtime = runtime(root, hook: hook, logged: logged)
+        let runtime = runtime(root, helpers: helpers, logged: logged)
         #expect(await runtime.clients().isEmpty) // not started
         try await runtime.start()
         defer { runtime.stop() }
@@ -290,10 +290,10 @@ struct RelayRuntimeTests {
         let root = try HostRoot()
         defer { root.cleanUp() }
         let logged = LogBox()
-        let runtime = runtime(root, hook: try bundle(root, relay: false), logged: logged)
+        let runtime = runtime(root, helpers: try bundle(root, relay: false), logged: logged)
         try await runtime.start()
         runtime.stop()
-        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: no mc-relay next to mc-hook") } })
+        #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: no mc-relay in bundle") } })
         #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
     }
 
@@ -304,7 +304,7 @@ struct RelayRuntimeTests {
         try FileManager.default.createDirectory(
             at: root.paths.installedRelay, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let logged = LogBox()
-        let runtime = runtime(root, hook: try bundle(root, relay: true), logged: logged)
+        let runtime = runtime(root, helpers: try bundle(root, relay: true), logged: logged)
         try await runtime.start()
         runtime.stop()
         #expect(logged.lines.withLock { $0.contains { $0.hasPrefix("host: could not install mc-relay") } })

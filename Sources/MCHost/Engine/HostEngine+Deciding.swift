@@ -238,8 +238,8 @@ extension SessionInfo {
     func with(permissionMode mode: PermissionMode) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity, task: task,
-            agent: agent, permissionMode: mode, needsTerminal: needsTerminal, model: model,
-            contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            agent: agent, permissionMode: mode, model: model,
+            contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction)
     }
 }

@@ -19,7 +19,7 @@ swift test --parallel       # the tests, without coverage
 swift run Octopod           # run from the build directory
 ```
 
-`HostRuntime.locateHook` finds `mc-hook` in the executable's own directory. That is `Contents/MacOS` in a bundle and the build products directory under `swift run`. `mc-relay` is looked up next to it.
+`HostRuntime.helperFolder` names the executable's own directory as the place of the helpers, `mc-relay` and `octopod-agentd`. That is `Contents/MacOS` in a bundle and the build products directory under `swift run`.
 
 A build without a Sparkle public key leaves updates off and logs why. See [updates.md](updates.md).
 
@@ -45,15 +45,15 @@ Each script's header comment is its reference. The summaries below state what th
 Builds `build/Octopod.app` from the SwiftPM release products.
 
 1. Runs `scripts/check.sh` first. A failure stops the build.
-2. `swift build -c release`.
+2. `swift build -c release`, and checks that the three products `Octopod`, `mc-relay` and `octopod-agentd` exist.
 3. Lints `Resources/Info.plist` and `Resources/Octopod.entitlements`.
 4. Assembles the bundle in a private staging directory, then swaps it into place. A failed build never leaves a half-made bundle.
 5. Writes the version into `Info.plist`.
 6. Copies the icon.
 7. Embeds `Sparkle.framework` in `Contents/Frameworks` and adds the rpath, so the app finds Sparkle only in its own bundle.
-8. Signs every embedded piece inside-out with one identity. `mc-hook`, `mc-relay` and `octopod-agentd` get no entitlements. `scripts/sign-app.sh` signs every helper it finds in `Contents/MacOS`, so it needs no list.
+8. Signs every embedded piece inside-out with one identity. `mc-relay` and `octopod-agentd` get no entitlements. `scripts/sign-app.sh` signs every helper it finds in `Contents/MacOS`, so it needs no list.
 9. Verifies the signature (`codesign --verify --strict --deep`).
-10. Runs a launch check: the headless host must load and keep running, with a private temporary root and tmux server.
+10. Runs a launch check: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
 
 Environment:
 
@@ -109,7 +109,6 @@ Turns a signed bundle into a release. Its subcommands are `version`, `latest-tag
 Octopod.app/Contents/
   Info.plist
   MacOS/Octopod          the app
-  MacOS/mc-hook          the hook relay
   MacOS/mc-relay         the forced command for the app's SSH key
   MacOS/octopod-agentd   the per-session broker (see session-broker.md)
   Frameworks/Sparkle.framework
@@ -118,7 +117,7 @@ Octopod.app/Contents/
 
 - The bundle identifier is `app.missioncontrol.MissionControl`. It was kept across the rename, so settings, Keychain items, notification permission and the login item carry over.
 - `Resources/Octopod.entitlements` is empty. There is no App Sandbox, because the app runs the agents, tmux and ssh for the user. There are no hardened-runtime exceptions, and library validation stays on.
-- At start the host copies `mc-relay` into `bin/` in its folder, and removes the `bin/mc-hook` an earlier build put there. `mc-hook` still ships in the bundle with nothing to run it (task D2 removes it). See [resilience.md](resilience.md) and [session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder).
+- At start the host copies `mc-relay` into `bin/` in its folder, and removes the hook relay copy an earlier build put there (the bundle no longer has a hook relay). See [resilience.md](resilience.md) and [session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder).
 
 ## Versions
 

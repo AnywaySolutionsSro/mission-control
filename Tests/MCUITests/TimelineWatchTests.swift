@@ -25,7 +25,7 @@ struct CodexTimelineRetryTests {
         // Another session's update changes nothing.
         model.apply(.event(seq: 3, .sessionUpdated(claude)))
         #expect(sent.all.count == 1)
-        model.apply(.event(seq: 4, .sessionUpdated(codex.with(needsTerminal: nil))))
+        model.apply(.event(seq: 4, .sessionUpdated(codex.with(title: "Renamed"))))
         #expect(sent.all.suffix(1) == [.watchTimeline(sessionId: codex.id, after: nil)])
         #expect(sent.all.count == 2)
         #expect(model.selectedTimeline?.state == .loading)

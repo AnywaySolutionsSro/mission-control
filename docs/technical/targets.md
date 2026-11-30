@@ -15,7 +15,6 @@ Octopod (app) ──► MCUI ──► MCClient ──► MCSocket ──► MCP
      │             │  └──► SwiftTerm
      └──► MCHost
 
-mc-hook  ──► MCHookKit  ──► MCSocket, MCProtocol
 mc-relay ──► MCRelayKit ──► MCProtocol
 octopod-agentd ──► MCHost
 ```
@@ -46,7 +45,7 @@ All three are pinned to an exact version.
 
 | Types | File |
 |---|---|
-| `ClientMessage`, `ServerMessage`, `HostEvent`, `HookEnvelope`, `HookReply`, `HookKind`, `ProtocolVersion` | `Messages.swift` |
+| `ClientMessage`, `ServerMessage`, `HostEvent`, `ProtocolVersion` | `Messages.swift` |
 | `LineCodec`, `LineCodecError` | `LineCodec.swift` |
 | `HostFeature`, `LineCodec.decodeKnown` | `HostFeature.swift` |
 | `SessionInfo`, `SessionStatus`, `AgentKind`, `PermissionMode`, `DecisionRecord`, `DecidedBy`, `Verdict`, `ProjectInfo`, `ConnectionState` | `Models.swift` |
@@ -69,7 +68,6 @@ All three are pinned to an exact version.
 | `AttentionKind`, `AttentionCoalescer` | `Attention.swift` |
 | `ProjectSource`, `ProjectSourceStatus`, `ProjectLogo` | `ProjectSources.swift`, `ProjectLogos.swift` |
 | `TextSanitizer`, `ScalarFilter`, `EscapeSequence`, `ShellQuote`, `SessionTitle`, `MentionedPaths`, `JSONValue` | Files of the same names |
-| `HookFields`, `LifecycleReport`, `StatusReport` | `HookFields.swift`, `HookReports.swift` |
 
 See [wire-protocol.md](wire-protocol.md).
 
@@ -122,17 +120,6 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 
 See [host-engine.md](host-engine.md) for the engine's extensions.
 
-### MCHookKit
-
-`Sources/MCHookKit/`. The logic of `mc-hook`. Depends on `MCProtocol`, `MCSocket`.
-
-- `HookRunner` (`HookRunner.swift`): validates a hook's input, relays it, turns the reply into output.
-- `CodexHookRunner`, `CodexHookPayload`: the same for Codex hooks.
-- `HookTransport`, `UnixSocketHookTransport` (`HookTransport.swift`).
-- `HookOutput` (`HookOutput.swift`), `StatusLine` (`StatusLine.swift`).
-
-This target belonged to the terminal engine, which is gone: nothing runs `mc-hook` any more. Task D2 removes it ([session-engine-tmux.md](session-engine-tmux.md)).
-
 ### MCClient
 
 `Sources/MCClient/`. The client's link to a host, without any UI. Depends on `MCProtocol`, `MCSocket`.
@@ -140,7 +127,7 @@ This target belonged to the terminal engine, which is gone: nothing runs `mc-hoo
 | Area | Main types |
 |---|---|
 | Link | `HostConnection`, `ByteChannel`, `LocalSocketChannel`, `SSHChannel`, `SSHCommand`, `SSHIdentity`, `Backoff`, `LineBuffer` |
-| `Network/` | `Heartbeat`, `ReconnectTriggers`, `SSHOptions`, `SSHMaster`, `SSHControlDirectory` |
+| `Network/` | `Heartbeat`, `ReconnectTriggers`, `SSHOptions`, `SSHMaster`, `SSHControlDirectory`, `SSHControlPathQuery` |
 | `Offline/` | `OfflineCache`, `OfflineCacheStore`, `CachedState`, `TimelineRecorder` |
 | `Artifacts/` | `ArtifactDownloader`, `DittoExtractor` |
 | `Attachments/` | `AttachmentUploader` |
@@ -193,20 +180,18 @@ See [updates.md](updates.md).
 | Product | Target | Source | Depends on |
 |---|---|---|---|
 | `Octopod` | `Octopod` | `Sources/Octopod/OctopodApp.swift` | `MCUI`, `MCHost` |
-| `mc-hook` | `mc-hook` | `Sources/mc-hook/main.swift` | `MCHookKit` |
 | `mc-relay` | `mc-relay` | `Sources/mc-relay/main.swift` | `MCRelayKit` |
 | `octopod-agentd` | `octopod-agentd` | `Sources/octopod-agentd/main.swift` | `MCHost` |
 
 Each `main` is wiring only. The logic lives in a library target so it can be tested.
 
 - `OctopodApp.swift` moves the renamed data folder, tries the headless host, then starts the SwiftUI app. It is excluded from the coverage gate, and so is `octopod-agentd/main.swift`.
-- `mc-hook/main.swift` calls `HookRunner.runCommand` and exits with its code.
 - `mc-relay/main.swift` ignores `SIGPIPE` and calls `Relay.run`.
 - `octopod-agentd/main.swift` ignores `SIGPIPE` and calls `BrokerMain.run` (`Sources/MCHost/Broker/BrokerMain.swift`). See [session-broker.md](session-broker.md#the-broker-process-octopod-agentd).
 
 ## Test targets
 
-One per library target: `MCProtocolTests`, `MCSocketTests`, `MCCoreTests`, `MCHostTests`, `MCHookKitTests`, `MCClientTests`, `MCAccessTests`, `MCRelayKitTests`, `MCUpdateTests`, `MCUITests`.
+One per library target: `MCProtocolTests`, `MCSocketTests`, `MCCoreTests`, `MCHostTests`, `MCClientTests`, `MCAccessTests`, `MCRelayKitTests`, `MCUpdateTests`, `MCUITests`.
 
 - `MCHostTests` excludes `Fixtures/`. Fixtures are read from disk by path.
 - `MCUITests` excludes `__Snapshots__/` and depends on swift-snapshot-testing.

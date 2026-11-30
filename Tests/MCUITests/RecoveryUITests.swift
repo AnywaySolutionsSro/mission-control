@@ -182,7 +182,7 @@ struct RecoverySnapshotTests {
         defer { root.cleanUp() }
         let resilience = StudioResilience(
             url: URL(fileURLWithPath: "/nonexistent-mc/resilience.json"),
-            runtime: HostRuntime.fake(paths: root.paths, hookBinary: nil, runner: ReadinessRunner(), loginPath: nil, powerAssertions: NoPowerAssertions()),
+            runtime: HostRuntime.fake(paths: root.paths, helpers: nil, runner: ReadinessRunner(), loginPath: nil, powerAssertions: NoPowerAssertions()),
             agent: nil, executable: nil, loginItem: nil, loginService: FakeLoginService(status: .requiresApproval))
         resilience.autoResume = true
         await resilience.checkReadiness()

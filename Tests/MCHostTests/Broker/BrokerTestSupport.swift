@@ -514,3 +514,13 @@ func leaveStaleSocketFile(at path: String) throws {
     defer { close(descriptor) }
     try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(descriptor, $0, $1) }, "bind")
 }
+
+/// Whether the lock of `socket`'s path is free within about 200 ms. A lock that was just let go
+/// can still be held for a moment by a copy in a child that another test is spawning.
+func eventuallyFree(socket: String) -> Bool {
+    for _ in 0..<20 {
+        if SocketPathLock.isFree(socket: socket) { return true }
+        usleep(10_000)
+    }
+    return false
+}

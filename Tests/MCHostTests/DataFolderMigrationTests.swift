@@ -285,7 +285,7 @@ private func read(_ url: URL) -> String? {
         try makeFolder(old)
         #expect(chmod(old.path, 0o700) == 0)
         // The host from before the update is still listening while the new build starts.
-        let server = try UnixSocketServer(path: old.appendingPathComponent("hook.sock").path) { connection in
+        let server = try UnixSocketServer(path: old.appendingPathComponent("control.sock").path) { connection in
             while let line = try? await connection.readLine() {
                 try? await connection.write(line + Data("\n".utf8))
             }
@@ -295,8 +295,8 @@ private func read(_ url: URL) -> String? {
 
         #expect(DataFolderMigration.run(support: support).outcome == .moved)
 
-        for path in [old.appendingPathComponent("hook.sock").path,
-                     DataFolderMigration.currentFolder(in: support).appendingPathComponent("hook.sock").path] {
+        for path in [old.appendingPathComponent("control.sock").path,
+                     DataFolderMigration.currentFolder(in: support).appendingPathComponent("control.sock").path] {
             let connection = try await UnixSocketClient.connect(path: path)
             try await connection.write(Data("ping\n".utf8))
             #expect(try await connection.readLine() == Data("ping".utf8))
@@ -308,11 +308,11 @@ private func read(_ url: URL) -> String? {
         let support = try makeSupport()
         defer { try? FileManager.default.removeItem(at: support) }
         let old = DataFolderMigration.legacyFolder(in: support)
-        try makeFolder(old.appendingPathComponent("bin"), files: ["mc-relay": "relay", "mc-hook": "hook"])
+        try makeFolder(old.appendingPathComponent("bin"), files: ["mc-relay": "relay", "octopod-agentd": "broker"])
         let result = DataFolderMigration.run(support: support)
         let paths = HostPaths(root: result.root)
         // The peer check compares device and inode, so the old line's path still passes it.
         #expect(RelayPeerCheck.isSameFile(old.appendingPathComponent("bin/mc-relay").path, paths.installedRelay.path))
-        #expect(read(old.appendingPathComponent("bin/mc-hook")) == "hook")
+        #expect(read(old.appendingPathComponent("bin/octopod-agentd")) == "broker")
     }
 }
