@@ -66,6 +66,9 @@ import Testing
             "Sources/MCHost/Process/RealProcesses.swift", "Sources/MCUI/App/HostRuntime.swift",
             "Sources/MCUI/App/LaunchOptions.swift", "Sources/MCUI/Model/Feel/FeelBudget.swift",
             "Sources/MCUI/Views/TerminalPane.swift",
+            // The composition root scrubs the app's environment once for the agents' probes,
+            // sign-ins and updates (ZF3 M-5) and hands it to the host runtime.
+            "Sources/Octopod/OctopodApp.swift",
             // The hidden-change scan's git: Foundation `Process` passed this on implicitly
             // before FLK12 moved the scan to `Spawn.process`; the same environment, now named.
             "Sources/MCHost/Housekeeping/HiddenChangeScan.swift",
