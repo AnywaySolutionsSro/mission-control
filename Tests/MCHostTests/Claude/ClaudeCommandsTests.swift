@@ -380,7 +380,7 @@ struct ClaudeCommandsTests {
         try await session.start()
         await #expect(throws: AgentFailure.unsupported("queueList")) { _ = try await session.perform(.queueList) }
         let none: [SessionCommand] = [
-            .review(.uncommitted), .rewindConversation(itemId: message), .fork(itemId: nil), .mcpLogin(server: "example-server"),
+            .review(.uncommitted), .rewindConversation(itemId: message), .fork(itemId: nil),
             .addDirectory(path: "/tmp/extra"), .export, .goal("ship it"), .memoryMode(true), .queueDelete(id: "q"), .cleanBackground, .unknown,
         ]
         for command in none {

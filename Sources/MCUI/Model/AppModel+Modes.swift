@@ -34,6 +34,7 @@ extension AppModel {
     func applyCatalog(_ catalog: SessionCatalog) {
         guard sessions.contains(where: { $0.id == catalog.sessionId }) else { return }
         catalogs = catalogs.applying(catalog)
+        followCatalogServers(catalog)
     }
 
     public func catalog(for sessionId: String) -> SessionCatalog? {

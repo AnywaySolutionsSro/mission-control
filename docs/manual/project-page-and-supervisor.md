@@ -14,7 +14,7 @@ Each project has a page with its sessions, git state, a summary, notes, ideas an
 
 ![A project page](../../Tests/MCUITests/__Snapshots__/ProjectPageViewTests/populated.project-light.png)
 
-The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
+The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**. Beside **Back**, **MCP servers** opens the project's MCP servers (see [MCP servers](mcp-servers.md)).
 
 The left column holds:
 
@@ -118,6 +118,8 @@ Its buttons:
 - **Start session** (`s`): opens the start picker (below). Starting marks the idea **Accepted**.
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
 - **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
+
+**Open Idea** on an idea's row in **Suggestions** (Home or the Supervisor page) opens this page on that idea: its card scrolls into view with an accent outline, its rationale shows in full, and the keyboard is on it. The outline goes when you move the keyboard to another idea card or start a discussion. If the idea arrives after you moved to another field or list, the keyboard stays where you put it. See [Suggestions](suggestions.md#each-row).
 
 ### Ideas the supervisor has by itself
 

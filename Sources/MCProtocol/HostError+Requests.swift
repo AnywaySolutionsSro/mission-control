@@ -45,7 +45,7 @@ extension ClientMessage {
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
              .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _),
-             .sendProposedReply(_, let path, _):
+             .sendProposedReply(_, let path, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _):
             path
         case .saveGoal(let goal):
             goal.projectPath
@@ -64,7 +64,7 @@ extension ClientMessage {
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
              .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _),
              .sendProposedReply(let id, _, _),
-             .reviseBrief(let id, _, _):
+             .reviseBrief(let id, _, _), .confirmMcpChange(let id, _), .discardMcpChange(let id):
             id.uuidString
         case .orderGoals(let ids):
             ids.first?.uuidString
@@ -118,6 +118,9 @@ public enum RequestName {
     public static let saveGoal = "saveGoal"
     public static let editNote = "editNote"
     public static let confirmNote = "confirmNote"
+    public static let listMcpServers = "listMcpServers"
+    public static let previewMcpChange = "previewMcpChange"
+    public static let confirmMcpChange = "confirmMcpChange"
     public static let deleteSupervisorNote = "deleteSupervisorNote"
     public static let orderGoals = "orderGoals"
     public static let reviseBrief = "reviseBrief"

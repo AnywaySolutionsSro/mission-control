@@ -48,6 +48,8 @@ extension HostEngine {
             }
             lifecycleTick()
             usageProbeTick()
+            // Previews hold the user's secrets: none outlives its five minutes.
+            mcpConfig.purgeExpired()
             await sweepAttachmentsIfDue()
             await housekeepIfDue()
             if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {

@@ -54,6 +54,41 @@ public final class ProjectPageStore {
     /// What was started from this page while it was open.
     public private(set) var started: Set<StartTarget> = []
 
+    /// The idea the feed's "Open Idea" showed: its card stands out, its rationale whole, until
+    /// another card takes the keyboard or a discussion starts (`ProjectPageStore+Reveal`).
+    public internal(set) var revealedIdeaId: UUID? {
+        didSet {
+            if revealedIdeaId != oldValue {
+                revealedCardFrame = nil
+            }
+        }
+    }
+    /// Bumped each time an idea is shown (the keyboard request's token).
+    public internal(set) var revealToken = 0
+    /// Bumped to scroll the shown card into view: when it is shown, and again (a few times at
+    /// most) when its first measures find it outside the column, as layout settles.
+    public internal(set) var scrollToken = 0
+    @ObservationIgnored var scrollRetries = 0
+    /// A one-shot request for a card to take the keyboard: the card consumes it as it acts on
+    /// it, so a card drawn again later never takes the keyboard by itself.
+    public internal(set) var keyboardRequest: KeyboardRequest?
+    /// The shown idea's card has held the keyboard since it was shown: another card taking it
+    /// after that is the user moving on.
+    @ObservationIgnored var revealedCardHadKeyboard = false
+    /// The idea whose card holds the keyboard, as its view reports it.
+    public internal(set) var ideaWithKeyboard: UUID?
+    /// Where the shown idea's card sits in the column's visible area, and that area's height,
+    /// as the views last measured them (`revealedCardIsInView`).
+    @ObservationIgnored var revealedCardFrame: CGRect?
+    @ObservationIgnored var ideasViewportHeight: CGFloat = 0
+    /// An idea asked for before the page's ideas arrived, and when the wait for them ends.
+    @ObservationIgnored var pendingReveal: (id: UUID, deadline: Date)?
+    /// Told, once, why an asked-for idea could not be shown (the window's toast).
+    @ObservationIgnored var onRevealFailed: (@MainActor (String) -> Void)?
+    /// Something else holds the keyboard now (a text input, a list on the page): an idea
+    /// shown later than the click then leaves it there.
+    @ObservationIgnored var keyboardIsTaken: (@MainActor () -> Bool)?
+
     init(projectPath: String, name: String, budget: SupervisorBudget?) {
         self.projectPath = projectPath
         self.name = name
@@ -126,6 +161,7 @@ public final class ProjectPageStore {
         if busy {
             runFailure = nil
         }
+        settleReveal()
     }
 
     /// A current host's error for a supervisor run of this project (its subject names the
@@ -151,6 +187,7 @@ public final class ProjectPageStore {
         confirmDismissals([idea])
         let card = IdeaCardModel(idea)
         ideas = visible(ideas.filter { $0.id != idea.id } + [card])
+        settleReveal()
     }
 
     func apply(_ message: ThreadMessage) {
@@ -227,6 +264,7 @@ public final class ProjectPageStore {
 
     func discuss(_ id: UUID) {
         discussingIdeaId = id
+        revealedIdeaId = nil
         composerFocusToken += 1
     }
 

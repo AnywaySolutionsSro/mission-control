@@ -18,25 +18,43 @@ struct ProjectSupervisorColumn: View {
             SupervisorNotConfigured()
         } else {
             VStack(spacing: Metrics.md) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Metrics.lg) {
-                        ProjectNotes(model: model, page: page)
-                        if let feed = model.projectFeed {
-                            SuggestionsFeed(model: model, store: feed, showsWhenEmpty: false)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Metrics.lg) {
+                            ProjectNotes(model: model, page: page)
+                            if let feed = model.projectFeed {
+                                SuggestionsFeed(model: model, store: feed, showsWhenEmpty: false)
+                            }
+                            if model.hostServesAssistant {
+                                BoardView(model: model, projectPath: page.projectPath)
+                            }
+                            ideasSection
+                            ProjectThreadView(model: model, page: page)
                         }
-                        if model.hostServesAssistant {
-                            BoardView(model: model, projectPath: page.projectPath)
-                        }
-                        ideasSection
-                        ProjectThreadView(model: model, page: page)
+                        .padding(.horizontal, Metrics.xxs)
                     }
-                    .padding(.horizontal, Metrics.xxs)
+                    .scrollIndicators(.never)
+                    .defaultScrollAnchor(.bottom)
+                    .coordinateSpace(.named(Self.scrollSpace))
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height, action: viewportChanged)
+                    .onChange(of: page.scrollToken, initial: true) { scrollToRevealed(proxy) }
                 }
-                .scrollIndicators(.never)
-                .defaultScrollAnchor(.bottom)
                 ThreadComposer(model: model, page: page)
             }
         }
+    }
+
+    /// The column's scroll view, which the shown card measures itself against.
+    nonisolated static let scrollSpace = "ideasScroll"
+
+    func viewportChanged(_ height: CGFloat) {
+        page.ideasViewportHeight = height
+    }
+
+    /// The idea "Open Idea" showed, in the middle of the column (`ProjectPageStore.scrollToken`).
+    func scrollToRevealed(_ proxy: ScrollViewProxy) {
+        guard let id = page.revealedIdeaId else { return }
+        proxy.scrollTo(id, anchor: .center)
     }
 
     private var ideasSection: some View {
@@ -64,7 +82,20 @@ struct ProjectSupervisorColumn: View {
             }
             ForEach(page.ideas) { idea in
                 IdeaCard(model: model, idea: idea, isDiscussing: idea.id == page.discussingIdeaId)
+                    .id(idea.id)
+                    .onGeometryChange(for: CGRect.self, of: Self.frameInColumn) { cardMoved(idea.id, to: $0) }
             }
+        }
+    }
+
+    nonisolated static func frameInColumn(_ proxy: GeometryProxy) -> CGRect {
+        proxy.frame(in: .named(scrollSpace))
+    }
+
+    /// Only the shown idea's card is followed (`ProjectPageStore.revealedCardIsInView`).
+    func cardMoved(_ id: UUID, to frame: CGRect) {
+        if id == page.revealedIdeaId {
+            page.revealedCardMeasured(frame)
         }
     }
 
@@ -151,16 +182,43 @@ struct IdeaCard: View {
                 .font(Typography.bodyEmphasis)
                 .foregroundStyle(Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-            ProjectMarkdown(text: idea.rationale, font: Typography.secondary, color: Palette.textSecondary, lineLimit: 6)
+            ProjectMarkdown(text: idea.rationale, font: Typography.secondary, color: Palette.textSecondary, lineLimit: rationaleLines)
             ExpandableText(gate: gate, help: "The prompt a new session would start with", expand: expand)
             actions
         }
         .padding(Metrics.lg)
-        .flatLayer(shape, stroke: isDiscussing ? Palette.accent.opacity(0.45) : Palette.stroke)
-        .modifier(StartKeys(model: model, target: target, approvedPrompt: gate.approvedText))
+        .flatLayer(shape, stroke: isDiscussing || isRevealed ? Palette.accent.opacity(0.45) : Palette.stroke)
+        .modifier(StartKeys(
+            model: model, target: target, approvedPrompt: gate.approvedText,
+            keyboardToken: keyboardToken, keyboardRequested: keyboardRequested, keyboardChanged: keyboardChanged))
     }
 
     private var target: StartTarget { .idea(idea.id) }
+
+    /// The rationale's lines until it is cut.
+    static let collapsedRationaleLines = 6
+
+    /// "Open Idea" showed this idea: it stands out, its rationale whole.
+    var isRevealed: Bool {
+        model.projectPage?.revealedIdeaId == idea.id
+    }
+
+    var rationaleLines: Int? {
+        isRevealed ? nil : Self.collapsedRationaleLines
+    }
+
+    func keyboardChanged(_ has: Bool) {
+        model.projectPage?.ideaKeyboardChanged(idea.id, has: has)
+    }
+
+    /// The page's one-shot keyboard request, when it is for this card.
+    var keyboardToken: Int? {
+        model.projectPage?.keyboardRequest.flatMap { $0.ideaId == idea.id ? $0.token : nil }
+    }
+
+    func keyboardRequested(_ token: Int) {
+        model.projectPage?.consumeKeyboardRequest(KeyboardRequest(ideaId: idea.id, token: token))
+    }
 
     @ViewBuilder private var actions: some View {
         if model.projectPage?.startPicker == target, let approved = gate.approvedText {

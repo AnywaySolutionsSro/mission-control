@@ -193,6 +193,9 @@ public enum KeyIntent: Hashable, Sendable {
     case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
     /// The Supervisor page's goals column (`⌃⌘G`), and its feed on a narrow page (`⌃⌘U`).
     case toggleGoalsColumn, toggleFeedColumn
+    /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
+    /// list again, `a` shows the other agent's.
+    case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -219,6 +222,7 @@ public enum KeyIntent: Hashable, Sendable {
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
         .toggleGoalsColumn, .toggleFeedColumn,
+        .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

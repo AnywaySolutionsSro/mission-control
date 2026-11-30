@@ -100,6 +100,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// (`actOnProposal(proposalId:action:)`): saving a plan, saving a note or retiring one. A
     /// proof for one record, or one content, never carries out another.
     case actOnProposal(proposalId: UUID, actionHash: String)
+    /// Running the MCP change previewed under `token`, whose commands as shown hash to
+    /// `commandHash` (`mcpChange(_:)`): a proof for one preview never runs another, nor the
+    /// same token with other commands.
+    case mcpChange(token: UUID, commandHash: String)
 
     static let version = "mc-presence-1"
 
@@ -182,6 +186,7 @@ public enum PresenceStatement: Equatable, Sendable {
             ["briefs-start", proposalId.uuidString.lowercased(), String(rows.count), rows.map(String.init).joined(separator: ","), listHash]
         case .giveGrant(let draftHash): ["grant-give", draftHash]
         case .actOnProposal(let proposalId, let actionHash): ["proposal-act", proposalId.uuidString.lowercased(), actionHash]
+        case .mcpChange(let token, let commandHash): ["mcp-change", token.uuidString.lowercased(), commandHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
@@ -214,6 +219,14 @@ public enum PresenceStatement: Equatable, Sendable {
     /// of the action's JSON with sorted keys, the same bytes on both sides.
     public static func actOnProposal(proposalId: UUID, action: ThreadAction) -> PresenceStatement {
         .actOnProposal(proposalId: proposalId, actionHash: hash(sortedJSON(action, or: unreadableForm)))
+    }
+
+    /// The statement for running `preview`: the SHA-256 of its agent, project, folder, input
+    /// and command lines as shown, each after a NUL. The secrets are masked in what is
+    /// hashed; the host holds them under the token, which the statement also binds.
+    public static func mcpChange(_ preview: McpChangePreview) -> PresenceStatement {
+        let fields = [preview.agent.rawValue, preview.projectPath ?? "", preview.directory, preview.input ?? ""] + preview.displayLines
+        return .mcpChange(token: preview.token, commandHash: hash(fields.joined(separator: "\u{0}")))
     }
 
     /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.

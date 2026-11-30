@@ -537,6 +537,7 @@ session's deadline, or one bounded write. `ClaudeReplies`
 | `rewindFiles(itemId:dryRun:)` | `rewind_files {user_message_id, dry_run}` | `rewindPreview` for a dry run; `done` for a confirmed rewind, `text` for one the CLI did not confirm |
 | `mcpList` | `mcp_status` | `mcp`; the list also goes out as an `mcp` event |
 | `mcpReconnect`, `mcpToggle` | `mcp_reconnect`, `mcp_toggle` | `done` |
+| `mcpLogin` | `mcp_authenticate {serverName}` | `openURL` with the page to open (`authUrl`, only a plain `https` address, `ClaudeReplies.signIn`); `mcp` with the servers as they are when the answer says `requiresUserAction: false`. See [mcp-servers.md](mcp-servers.md#signing-in) |
 | `context` | `get_context_usage` | a table: the total, then a row per category. The share goes out as `metrics` |
 | `memoryFiles` | `get_context_usage` | a table of its `memoryFiles`: path, kind, tokens |
 | `usage` | `get_usage` | a table: list-price cost, lines, plan, the 5-hour and 7-day windows |
@@ -546,7 +547,7 @@ session's deadline, or one bounded write. `ClaudeReplies`
 | `stopTask`, `taskOutput` | `stop_task`, `get_task_output` | `done`; `text` |
 | `reloadPlugins` | `reload_plugins` | `done`; a new `catalog` when the lists changed |
 | `reloadSkills` | `reload_skills` | `done`; the CLI then sends `commands_changed` |
-| `review`, `rewindConversation`, `fork`, `mcpLogin`, `addDirectory`, `export`, `goal`, `memoryMode`, `queueList`, `queueDelete`, `cleanBackground`, `unknown` | none | throws `unsupported(<name>)` |
+| `review`, `rewindConversation`, `fork`, `addDirectory`, `export`, `goal`, `memoryMode`, `queueList`, `queueDelete`, `cleanBackground`, `unknown` | none | throws `unsupported(<name>)` |
 
 A fork, a folder added and an export are the engine's work (a relaunch, or the host's own
 rendering); the driver has no request for them.

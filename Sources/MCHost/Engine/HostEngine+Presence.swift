@@ -13,8 +13,9 @@ extension HostEngine {
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
     /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
-    /// undoing a doctor's config change, giving a standing grant, and carrying out a proposed
-    /// plan, note or note retirement (bound to the stored action). A doctor's
+    /// undoing a doctor's config change, giving a standing grant, carrying out a proposed
+    /// plan, note or note retirement (bound to the stored action), and running a previewed MCP
+    /// server change (bound to its commands). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -78,6 +79,12 @@ extension HostEngine {
         case .giveGrant(let draft, let proof):
             // A standing grant lets the Supervisor act without a click: only the user, present.
             return (.giveGrant(draft), proof)
+        case .confirmMcpChange(let token, let proof):
+            // An MCP server runs programs and reaches addresses as the user: a laptop proves it
+            // for exactly the commands the preview showed. A token the host does not hold
+            // signs as nothing a proof can match, and is then refused as expired.
+            let statement = mcpConfig.held(token).map(PresenceStatement.mcpChange) ?? .mcpChange(token: token, commandHash: "")
+            return (statement, proof)
         case .actOnProposal(let id, _, let proof):
             // A saved or retired note (durable memory) and a saved plan (what a goal's grant
             // covers): a laptop proves it for the record's stored action (Z3 M3).

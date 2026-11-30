@@ -73,6 +73,44 @@ enum ClaudeReplies {
         return Array(servers.prefix(ClaudeEventMapper.maxServers))
     }
 
+    /// What `mcp_authenticate` answered.
+    enum SignIn: Sendable, Equatable {
+        /// The page to open: a plain `https` address, and the Studio's localhost port the CLI
+        /// waits on for its callback (nil when it expects none, as for a claude.ai connector).
+        case page(String, callbackPort: Int?)
+        /// The server needs no sign-in (`requiresUserAction: false`).
+        case signedIn
+    }
+
+    static let maxPageBytes = 2_048
+    private static let hostScalars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".unicodeScalars)
+
+    /// `mcp_authenticate`: `{authUrl, requiresUserAction, callbackExpected, callbackPort, …}`.
+    /// A page is handed on only as an `https` address of printable ASCII within
+    /// `maxPageBytes`, with a plain host and no user or password. When the CLI expects a
+    /// callback, its `callbackPort` must be a port and the page's loopback `redirect_uri`
+    /// must name exactly that port: a page that sends the browser elsewhere on the Studio is
+    /// refused. A page with a loopback `redirect_uri` while the CLI expects no callback is
+    /// refused too. Nil for anything else: an answer that does not say, or a page Octopod
+    /// would not open.
+    static func signIn(_ reply: JSONValue) -> SignIn? {
+        guard case .bool(let needed) = reply["requiresUserAction"] else { return nil }
+        guard needed else { return .signedIn }
+        guard let raw = reply["authUrl"]?.stringValue, isPage(raw) else { return nil }
+        let redirect = SignInLinks.callback(of: raw)?.port
+        guard case .bool(true) = reply["callbackExpected"] else { return redirect == nil ? .page(raw, callbackPort: nil) : nil }
+        guard let port = count(reply["callbackPort"]), SessionPort.isValid(port: port), redirect == port else { return nil }
+        return .page(raw, callbackPort: port)
+    }
+
+    static func isPage(_ raw: String) -> Bool {
+        guard raw.utf8.count <= maxPageBytes, raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F && $0 != "\\" }),
+              let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              let host = parts.host, !host.isEmpty, host.unicodeScalars.allSatisfy(hostScalars.contains)
+        else { return false }
+        return true
+    }
+
     // MARK: Rewind
 
     /// What the CLI said about a rewind.

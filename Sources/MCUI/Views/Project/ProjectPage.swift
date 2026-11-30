@@ -61,6 +61,13 @@ struct ProjectHeader: View {
                 BudgetPill(budget: budget)
             }
             ProjectPortsButton(ports: model.ports, sessionIds: model.projectPageSessions.map(\.id))
+            Button(action: mcpServers) {
+                PillLabel(title: "MCP servers", symbol: "server.rack", key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+            .disabled(model.mcpServersUnavailable != nil)
+            .help(model.mcpServersUnavailable ?? "Add, edit, remove and sign in to this project's MCP servers")
             Button(action: close) {
                 PillLabel(title: "Back", symbol: "chevron.left", key: "esc")
             }
@@ -71,6 +78,10 @@ struct ProjectHeader: View {
 
     func close() {
         model.closeProjectPage()
+    }
+
+    func mcpServers() {
+        model.openMcpServers(projectPath: page.projectPath)
     }
 }
 
