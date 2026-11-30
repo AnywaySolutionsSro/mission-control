@@ -620,7 +620,7 @@ Input rules, checked before the engine is asked:
 They read through two closures of `SupervisorAppAccess` (`Tools/SupervisorTool.swift`), `sessionState` and `sessionActivity`, and the existing `agents`. `SupervisorAppAccess.reading` wires them to `Sources/MCHost/Engine/HostEngine+SupervisorSessionReads.swift`. The engine answers from what it already holds and calls no `AgentSession` method: a read never starts, resumes, messages or changes a session.
 
 - `HostEngine.supervisorSessionState(sessionId:)` returns a `SupervisorSessionState`: the stored session as clients see it (`flagged`: background tasks and the restriction added), its MCP servers (`ComposeState.mcp`, else the catalog's), its pending decisions in the store, whether its agent's sign-in ended (`lifecycleRuntime.needsLogin`), the model ids its catalog lists (`ComposeState.catalogs`) and the effort it was launched with (`storedLaunch`). It does not probe the CLI. Nil for a session the store does not hold.
-- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. A held timeline that tails a transcript (a session a client opened) reads the transcript's new lines first, as any read of it does. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
+- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
 
 `session_state` (`SessionReadTools.describe(_: SupervisorSessionState)`), at most 4 KiB (`maxStateBytes`):
 
@@ -1282,7 +1282,7 @@ The hook that runs is the one `resolve` found: its real command, from the config
 
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
-`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`). A session whose conversation no one loaded in this run is first seeded from what its agent left on disk (`HostEngine.supervisorExcerpts` → `seedColdHistory` → `ColdHistory`, Claude's transcript or Codex's rollout): bounded, read off the engine's actor, once per run, as a watch would. The same holds for the `session_timeline` read (`supervisorTimeline`).
 
 ## The assistant's contracts
 
@@ -1351,7 +1351,6 @@ A7 adds the fourth area, the memory view and the palette's Supervisor rows.
 | no session linked, a brief for it is an open card | `proposed` |
 | no session linked, no open card | none |
 | linked, but the host no longer lists the session | `needsYou` |
-| `needsTerminal` is true | `needsYou` |
 | `working` | `running` |
 | `waitingOnMe`, `idle` (its turn ended; it waits for a prompt) or `interrupted` | `needsYou` |
 | `done` or `errored`, with unreviewed changes | `needsYou` |

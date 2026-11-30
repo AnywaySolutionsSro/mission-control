@@ -3,9 +3,9 @@ import MCProtocol
 import Testing
 @testable import MCHost
 
-/// The old engine's handlers type into a session's tmux pane and read its screen. A window
-/// named like a driven session is the user's terminal (a hand-off) or does not exist: none
-/// of those handlers may touch it.
+/// Nothing types into a session's tmux pane or reads its screen any more. A window named
+/// like a session is the user's terminal (a hand-off) or does not exist: no request may
+/// touch it, and what the terminal engine's handlers did is refused with a code.
 @Suite struct HandoffPaneTests {
     /// tmux calls that type into a pane or read one.
     static let paneVerbs: Set<String> = [
@@ -25,52 +25,50 @@ import Testing
         h.tmux.calls.filter { Self.paneVerbs.contains($0.first ?? "") }
     }
 
-    @Test(arguments: [SessionDrive.terminal, .structured])
-    func nothingIsTypedIntoOrReadFromADrivenSessionsWindow(drive: SessionDrive) async throws {
+    @Test(arguments: [SessionDrive.terminal, .structured, nil])
+    func nothingIsTypedIntoOrReadFromASessionsWindow(drive: SessionDrive?) async throws {
         let h = try LifecycleHarness()
         defer { h.cleanup() }
         let session = try await session(h, drive: drive)
-        let refusal: [ServerMessage] = [.error(drive == .terminal ? HostEngine.inTerminalReason : HostEngine.structuredUnavailable)]
-        // The interrupt's Escape, and the look at the screen and the cleared input after it.
-        // A driven session with no agent has no turn: nothing is done, and the answer says so.
+        let unavailable: [ServerMessage] = [.error(HostEngine.structuredUnavailable)]
+        // An interrupt goes to a live agent's driver. A session in a terminal is the user's
+        // window; any other without an agent has no turn: nothing is done, and the answer says so.
         #expect(await h.engine.handle(.interrupt(sessionId: session.id))
-            == (drive == .terminal ? refusal : [.error(HostEngine.noTurnReason)]))
-        // "Send now" types into a pane: refused.
-        #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "hello there")) == refusal)
-        #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "")) == refusal)
-        // Messages, restart and model changes: refused in a terminal; a driven session's go
-        // to its driver (task I3), never to a pane.
-        let messages: [ClientMessage] = [
+            == [.error(drive == .terminal ? HostEngine.inTerminalReason : HostEngine.noTurnReason)])
+        // The terminal engine's "send now", trust answer and typed sign-in code: refused with a code.
+        #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "hello there")) == unavailable)
+        #expect(await h.engine.handle(.sendNow(sessionId: session.id, text: "")) == unavailable)
+        #expect(await h.engine.handle(.answerTrustPrompt(sessionId: session.id, trust: true)) == unavailable)
+        #expect(await h.engine.handle(.answerTrustPrompt(sessionId: "nobody", trust: false)) == unavailable)
+        #expect(await h.engine.handle(.submitLoginCode(agent: .claude, code: "abcdefgh")) == unavailable)
+        #expect(HostErrorCode(hostText: HostEngine.structuredUnavailable) == .unavailable)
+        // Messages, restart and model changes: refused in a terminal. Any other session's go
+        // to its driver (task I3, covered there), never to a pane: a message stands for them
+        // here, since the scripted agent answers no settings change and would only time out.
+        let messages: [ClientMessage] = drive == .terminal ? [
             .sendText(sessionId: session.id, text: "hello there"), .restartSession(sessionId: session.id),
             .setSessionModel(sessionId: session.id, model: nil, effort: "high"),
             .setSessionModel(sessionId: session.id, model: "opus", effort: nil),
-        ]
+        ] : [.sendText(sessionId: session.id, text: "hello there")]
         for message in messages {
             let reply = await h.engine.handle(message)
             if drive == .terminal { #expect(reply == [.error(HostEngine.inTerminalReason)]) }
         }
-        // A trust answer is a typed key.
-        #expect(await h.engine.handle(.answerTrustPrompt(sessionId: session.id, trust: true)) == refusal)
-        // The sign-in scan reads every session's screen; the sign-in links read none (I5).
-        let lifecycle = try #require(await h.engine.lifecycle)
-        await h.engine.scanForSignInErrors(lifecycle)
+        // The sign-in links read no pane (I5), nor does the lifecycle's tick.
         let port = SessionPort(sessionId: session.id, port: 8_976, processName: "node", address: .loopbackV4)
         _ = await h.engine.signInLinks(sessionId: session.id, ports: [port])
-        // The stall check looks at screens too.
-        await h.engine.checkStalledSessions()
+        await h.engine.lifecycleTick()
         #expect(touched(h) == [])
     }
 
-    @Test func aSessionOfTheOldEngineIsStillTypedInto() async throws {
+    /// Every session has a drive since migration 18. One stored without (a dev build in
+    /// between) reads as structured: its agent starts through a driver on its next input.
+    @Test func aSessionStoredWithoutADriveReadsAsStructured() async throws {
         let h = try LifecycleHarness()
         defer { h.cleanup() }
         let session = try await session(h, drive: nil)
-        let lifecycle = try #require(await h.engine.lifecycle)
-        await h.engine.scanForSignInErrors(lifecycle)
-        let port = SessionPort(sessionId: session.id, port: 8_976, processName: "node", address: .loopbackV4)
-        _ = await h.engine.signInLinks(sessionId: session.id, ports: [port])
-        // The sign-in scan reads its screen; the sign-in links come from recent output, no pane.
-        #expect(touched(h).filter { $0.first == "capture-pane" }.count == 1)
+        #expect(session.drive == nil)
+        #expect(try h.store.sessions().map(\.drive) == [.structured])
         // A session nobody has is its handler's to answer.
         #expect(await h.engine.handle(.interrupt(sessionId: "nobody")) == [.error(HostErrorText.unknownSession)])
     }
@@ -81,7 +79,6 @@ import Testing
         #expect(HostErrorCode(hostText: HandoffRefusal.busy.reason) == .busy)
         #expect(HostErrorCode(hostText: HandoffRefusal.stillDriven.reason) == .busy)
         #expect(HostErrorCode(hostText: HandoffRefusal.alreadyOpen.reason) == .busy)
-        #expect(HostErrorCode(hostText: HandoffRefusal.notDriven.reason) == .unavailable)
         #expect(HostErrorCode(hostText: HandoffRefusal.agentMissing.reason) == .unavailable)
         #expect(HostErrorCode(hostText: HandoffRefusal.noConversation.reason) == .refused)
         #expect(HostErrorCode(hostText: HandoffRefusal.notStopped.reason) == .failed)

@@ -37,14 +37,6 @@ private func withRollouts(_ body: (RolloutDir) async throws -> Void) async throw
     try await body(dir)
 }
 
-private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> TimelineService {
-    var roots: [AgentKind: URL] = [.codex: dir.root]
-    roots[.claude] = claudeRoot
-    return TimelineService(
-        roots: roots, locate: { _ in nil }, makeParser: { _ in FakeParser() },
-        sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, log: { _ in })
-}
-
 @Suite struct CodexRolloutPathTests {
     @Test func theRootIsUnderTheHome() {
         #expect(CodexRolloutPath.allowedRoot(home: "/Users/me").path == "/Users/me/.codex/sessions")
@@ -104,121 +96,6 @@ private func codexService(_ dir: RolloutDir, claudeRoot: URL? = nil) -> Timeline
             #expect(CodexRolloutPath.validate(dir.root.path + "/escape/rollout-out.jsonl", root: dir.root) == nil)
             // A root that does not exist.
             #expect(CodexRolloutPath.validate(dir.base.path + "/gone/rollout-x.jsonl", root: dir.base.appendingPathComponent("gone")) == nil)
-        }
-    }
-}
-
-@Suite struct AgentTimelineTests {
-    @Test func eachAgentGetsItsParser() {
-        #expect(TimelineService.parser(for: timelineSession(agent: .codex)) is CodexRolloutParser)
-        #expect(TimelineService.parser(for: timelineSession(agent: .claude)) is ClaudeTranscriptParser)
-        #expect(TimelineService.parser(for: timelineSession(agent: .unknown)) is ClaudeTranscriptParser)
-    }
-
-    @Test func codexSessionsAreNotLocatedButFollowAReportedRollout() async throws {
-        try await withRollouts { dir in
-            let home = dir.base.path
-            let service = TimelineService.agents(home: home, log: { _ in })
-            let session = timelineSession(agent: .codex)
-            let client = TimelineRecorder()
-            await service.watch(session, after: nil, client: client.client)
-            #expect(client.batches.map(\.ids) == [[]])
-            // A Claude transcript is not a Codex session's.
-            let claude = home + "/.claude/projects/-tmp-demo/" + UUID().uuidString.lowercased() + ".jsonl"
-            #expect(await service.move(session, to: claude) == false)
-            await service.remove(sessionId: session.id)
-        }
-    }
-
-    @Test func aReportedRolloutIsRead() async throws {
-        try await withRollouts { dir in
-            let service = codexService(dir)
-            let session = timelineSession(agent: .codex)
-            let client = TimelineRecorder()
-            await service.watch(session, after: nil, client: client.client)
-            try dir.write("a hello\n")
-            #expect(await service.move(session, to: dir.rollout.path))
-            await service.tick(session.id)
-            #expect(client.texts == ["hello#1"])
-            await service.remove(sessionId: session.id)
-        }
-    }
-
-    @Test func anAgentWithoutARootHasNoTimeline() async throws {
-        try await withRollouts { dir in
-            try dir.write("a hello\n")
-            let service = TimelineService(roots: [:], locate: { _ in dir.rollout }, makeParser: { _ in FakeParser() }, log: { _ in })
-            let session = timelineSession(agent: .unknown)
-            #expect(await service.move(session, to: dir.rollout.path) == false)
-            let client = TimelineRecorder()
-            await service.watch(session, after: nil, client: client.client)
-            #expect(client.batches.map(\.ids) == [[]])
-            await service.remove(sessionId: session.id)
-        }
-    }
-
-    @Test func theEngineFollowsACodexRollout() async throws {
-        try await withRollouts { dir in
-            let service = codexService(dir)
-            let h = try EngineHarness(timeline: service)
-            defer { h.cleanup() }
-            let session = SessionInfo(
-                id: "s-1", name: "mc-demo", projectPath: h.projectPath, status: .working, lastActivity: Date(), task: nil,
-                agent: .codex)
-            try h.store.upsert(session)
-            try dir.write("a hi\n")
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.rollout.path))
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: dir.root.path + "/notes.jsonl") == false)
-            await service.remove(sessionId: "s-1")
-        }
-    }
-
-    func codexSession(_ h: EngineHarness, id: String = "s-1") throws -> SessionInfo {
-        let session = SessionInfo(
-            id: id, name: "mc-demo", projectPath: h.projectPath, status: .working, lastActivity: Date(), task: nil,
-            agent: .codex)
-        try h.store.upsert(session)
-        return session
-    }
-
-    /// End to end on the host: the SessionStart hook's rollout is validated by the timeline
-    /// service (the one validator), followed, and served to a watcher.
-    @Test func aCodexSessionStartMakesItsConversationAvailable() async throws {
-        try await withRollouts { dir in
-            let service = codexService(dir)
-            let h = try EngineHarness(timeline: service)
-            defer { h.cleanup() }
-            _ = try codexSession(h)
-            try dir.write("a hi\n")
-            let client = OutboxRecorder()
-            defer { client.stop() }
-            _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["transcript_path": .string(dir.rollout.path)]))
-            #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox) == [])
-            #expect(await client.waitFor { $0.contains { if case .timeline("s-1", let items, true) = $0 { items.map(\.id) == ["a"] } else { false } } })
-            await service.remove(sessionId: "s-1")
-        }
-    }
-
-    /// What is not an existing rollout of this user under the root is ignored, never kept.
-    @Test func aCodexSessionStartCannotPointTheTimelineElsewhere() async throws {
-        try await withRollouts { dir in
-            let service = codexService(dir)
-            let lines = Mutex<[String]>([])
-            let h = try EngineHarness(log: { line in if !isFlowLog(line) { lines.withLock { $0.append(line) } } }, timeline: service)
-            defer { h.cleanup() }
-            _ = try codexSession(h)
-            try dir.write("a hi\n")
-            let outside = try dir.write(to: dir.base.appendingPathComponent("rollout-out.jsonl"))
-            let hostile = [
-                outside.path, "/etc/passwd", dir.day.path + "/../28/" + dir.rollout.lastPathComponent,
-                NSHomeDirectory() + "/.ssh/id_ed25519", "~/.codex/sessions/2026/11/28/rollout-nope.jsonl",
-                dir.root.path + "/gone/rollout-x.jsonl",
-            ]
-            for path in hostile {
-                _ = await h.engine.handleHook(h.event(.sessionStart, payload: ["transcript_path": .string(path)]))
-            }
-            #expect(lines.withLock { $0 } == Array(repeating: "host: ignored a transcript path for session s-1", count: hostile.count))
-            await service.remove(sessionId: "s-1")
         }
     }
 }

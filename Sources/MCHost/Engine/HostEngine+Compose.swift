@@ -65,9 +65,6 @@ extension HostEngine {
         guard let session = found else { return refusing(message, HostErrorText.unknownSession) }
         if let reason = Self.driveRefusal(for: session) { return refusing(message, reason) }
         if let held = conflictRefusal(session.id) { return refusing(message, held) }
-        // A session the old engine runs that still waits on its terminal (a Codex session
-        // before its first hook) gets nothing: it could answer a dialog there.
-        if session.drive == nil, needsTerminal(sessionId: session.id) { return refusing(message, Self.needsTerminalReason) }
         let input = AgentInput(
             clientId: message.clientId ?? UUID(), text: text, mentions: mentions, queueForNextTurn: message.queue ?? false)
         compose.inputs.track(input.clientId, sessionId: session.id, client: client)
@@ -131,7 +128,6 @@ extension HostEngine {
         } catch {
             return sendFailed(input.clientId, of: session.id, error, answering: answering)
         }
-        noteActivity(of: session.id)
         // The agent took a message: its conversation exists from here on.
         keepConversation(of: session.id)
         if receipt == .startedTurn { _ = setStatus(of: session.id, to: .working) }
@@ -241,7 +237,6 @@ extension HostEngine {
         guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
         guard registry.session(sessionId) != nil else { return [.error(Self.noTurnReason)] }
         return await withSession(sessionId) { session in
-            self.noteActivity(of: session.id)
             try await self.interruptTurn(of: session)
         }
     }

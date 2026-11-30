@@ -26,20 +26,9 @@ import Testing
         #expect(!LaunchRecord.isSafeOption(value))
     }
 
-    @Test func argumentsAreBoundedAndPlain() {
-        #expect(LaunchRecord.areSafeArguments([]))
-        #expect(LaunchRecord.areSafeArguments(["-c", "hooks.x=\"a b\""]))
-        #expect(!LaunchRecord.areSafeArguments([""]))
-        #expect(!LaunchRecord.areSafeArguments(["a\u{7}"]))
-        #expect(!LaunchRecord.areSafeArguments([String(repeating: "a", count: 1_025)]))
-        #expect(!LaunchRecord.areSafeArguments(Array(repeating: "a", count: 33)))
-    }
-
-    @Test func anOlderSessionIsAssumedToBeClaudeInItsProject() {
-        let session = SessionInfo(id: "s-1", name: "demo-s-1", projectPath: "/p/demo", status: .working, lastActivity: Date(), task: nil)
-        let assumed = LaunchRecord.assumed(for: session)
-        #expect(assumed == LaunchRecord(sessionId: "s-1", agent: .claude, conversationId: nil, workingDirectory: "/p/demo"))
-        let bound = assumed.with(conversationId: "c-1")
+    @Test func aConversationIsBoundAndTheRestKept() {
+        let record = LaunchRecord(sessionId: "s-1", agent: .claude, conversationId: nil, workingDirectory: "/p/demo")
+        let bound = record.with(conversationId: "c-1")
         #expect(bound.conversationId == "c-1")
         #expect(bound.workingDirectory == "/p/demo")
     }
@@ -87,8 +76,7 @@ import Testing
         // Neither view overwrites what only the other knows.
         try store.saveLaunch(LaunchRecord(
             sessionId: "s", agent: .claude, conversationId: "c-2", model: "opus", effort: "high",
-            workingDirectory: "/p/demo-wt", extraArguments: ["--add-dir", "/p/x"]))
-        // Extra arguments are not stored: nothing passes any to a driven session.
+            workingDirectory: "/p/demo-wt"))
         #expect(try store.launch(sessionId: "s") == SessionLaunch(
             sessionId: "s", conversationId: "c-2", model: "opus", effort: "high", launchedVersion: "2.1.0"))
         try store.saveLaunch(SessionLaunch(sessionId: "s", conversationId: "c-3", launchedVersion: "2.2.0"))

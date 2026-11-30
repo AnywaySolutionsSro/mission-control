@@ -134,7 +134,6 @@ struct LifecycleHarness {
     let home: String
     let projectPath: String
     let codex: String
-    let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
     let versionFile: SharedText
     /// What the scripted agent runtime made: launch specs and transports.
     let recorder: Recorder
@@ -142,7 +141,6 @@ struct LifecycleHarness {
     init(
         defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
         timing: LifecycleTiming = LifecycleHarness.fastTiming,
-        codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
         updateRunner: (any ProcessRunning)? = nil,
         codexInstalled: Bool = true,
         claudeInstalled: Bool = true,
@@ -181,7 +179,7 @@ struct LifecycleHarness {
             inventory: AgentInventory(runner: cli, environment: environment, configured: [.claude: Fake.claude]),
             login: LoginCoordinator(),
             conversations: ConversationIndex(home: home), updateRunner: updateRunner ?? updater, home: home, timing: timing,
-            sleep: { try await Task.sleep(for: $0) }, codexLaunch: codexLaunch)
+            sleep: { try await Task.sleep(for: $0) })
         let clock = clock
         // Agents complete their handshake and then take any input in silence; no process runs.
         var drivers = DriveScripts.drivers
@@ -193,8 +191,8 @@ struct LifecycleHarness {
         engine = HostEngine(
             store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
-            notifier: nil, paths: paths, config: config, hookBinary: hookBinary, clock: { clock.now },
-            dialogTiming: EngineHarness.quietDialogs, gitTools: .none, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: ChangeReview.none,
+            notifier: nil, paths: paths, config: config, clock: { clock.now },
+            gitTools: .none, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: ChangeReview.none,
             runtime: given ?? scripted,
             agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } },
             orphanProbe: DriveScripts.probe)
@@ -203,10 +201,6 @@ struct LifecycleHarness {
     static let fastTiming = LifecycleTiming(
         inventoryInterval: 60, exitPoll: .milliseconds(1), exitPolls: 3, loginPoll: .milliseconds(1), loginPolls: 5,
         settle: .milliseconds(1))
-
-    @Sendable static func codexLaunch(_ request: CodexLaunchRequest) throws -> [String]? {
-        [request.codexPath, "--cd", request.projectPath, "--sandbox", "workspace-write", "-c", "hooks.Stop=[]"]
-    }
 
     static func answerHealthy(_ cli: CLIRunner, codex: String) {
         cli.answer([Fake.claude, "--version"], .ok("2.1.332 (Claude Code)\n"))
@@ -221,29 +215,18 @@ struct LifecycleHarness {
         try? FileManager.default.removeItem(at: base)
     }
 
-    /// A stored session (Claude by default) with its launch row. A Codex session has
-    /// reported a hook already, unless `hooked` is false: before its first hook the host
-    /// types nothing into it.
+    /// A stored session (Claude by default) with its launch row.
     @discardableResult
     func addSession(
         id: String = Fake.claudeId, agent: AgentKind = .claude, status: SessionStatus = .idle,
-        launch: SessionLaunch? = nil, hooked: Bool = true
+        launch: SessionLaunch? = nil
     ) async throws -> SessionInfo {
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath, status: status,
             lastActivity: clock.now, task: nil, agent: agent)
         try store.upsert(session)
         try store.saveLaunch(launch ?? SessionLaunch(sessionId: id, conversationId: id))
-        if hooked { await engine.noteHook(from: id) }
         return session
-    }
-
-    /// The calls that type `text` into a session at its prompt: a look at the screen first.
-    static func typed(_ name: String, _ text: String) -> [[String]] {
-        [
-            ["capture-pane", "-p", "-t", "=\(name):"], ["send-keys", "-t", "=\(name):", "-l", "--", text],
-            ["send-keys", "-t", "=\(name):", "Enter"],
-        ]
     }
 
     func subscribe() async -> StreamRecorder {
@@ -258,14 +241,13 @@ struct LifecycleHarness {
 func withLifecycle(
     defaults: (AgentKind?, AgentDefaults?, AgentDefaults?) = (nil, nil, nil),
     timing: LifecycleTiming = LifecycleHarness.fastTiming,
-    codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]? = LifecycleHarness.codexLaunch,
     updateRunner: (any ProcessRunning)? = nil,
     codexInstalled: Bool = true,
     drivers: [AgentKind: ScriptedRuntime.Driver]? = nil,
     _ body: (LifecycleHarness) async throws -> Void
 ) async throws {
     let harness = try LifecycleHarness(
-        defaults: defaults, timing: timing, codexLaunch: codexLaunch, updateRunner: updateRunner,
+        defaults: defaults, timing: timing, updateRunner: updateRunner,
         codexInstalled: codexInstalled, drivers: drivers)
     defer { harness.cleanup() }
     try await body(harness)

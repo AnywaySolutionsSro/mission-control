@@ -46,16 +46,15 @@ extension HostEngine {
             if let refusal = grantedDuplicateRefusal(sessionId, text: text, client: client) { return refusal }
             let message = Outgoing(sessionId: sessionId, text: text, clientId: clientId, mentions: mentions, queue: queue)
             return await sendText(message, client: client)
-        case .sendNow(let sessionId, _):
-            // The TUI's "send now": a message sent while the agent works is taken at once.
-            return paneRefusal(sessionId) ?? [.error(Self.structuredUnavailable)]
+        case .sendNow, .answerTrustPrompt, .submitLoginCode:
+            // The terminal engine's "send now", trust card and typed sign-in code. Still read
+            // from an older client, and refused with a code: nothing types into a pane.
+            return [.error(Self.structuredUnavailable)]
         case .interrupt(let sessionId):
-            if let reply = paneInterruptReply(sessionId) { return reply }
+            if let refusal = terminalInterruptRefusal(sessionId) { return refusal }
             return await interruptSession(sessionId)
         case .retire(let sessionId):
             return await retire(sessionId)
-        case .answerTrustPrompt(let sessionId, let trust, _):
-            return await answerTrustPrompt(sessionId, trust: trust)
         case .resumeSession(let sessionId, _):
             return await resumeInterrupted(sessionId)
         case .wakeSession(let sessionId, _):
@@ -98,8 +97,7 @@ extension HostEngine {
         case .updateAgent(let agent, let facts, let proof):
             if let refused = refuseUpdate(agent, facts: facts, proof: proof, client: client) { return refused }
             return await handleLifecycle(message)
-        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation,
-             .submitLoginCode, .cancelLogin:
+        case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .cancelLogin:
             return await handleLifecycle(message)
         case .gitStatus(let target):
             return await gitStatus(target)

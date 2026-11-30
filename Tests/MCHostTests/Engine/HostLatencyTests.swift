@@ -34,7 +34,7 @@ struct LatencyRig {
         var settings = TimelineService.Settings()
         settings.pushInterval = pushInterval
         let timeline = TimelineService(
-            roots: [:], locate: { _ in nil }, makeParser: { _ in FakeParser() }, settings: settings,
+            settings: settings,
             sleep: { duration in
                 await time.sleep(duration, tag: "service")
                 try Task.checkCancellation()
@@ -144,7 +144,7 @@ struct LatencyRig {
     func settle() async {
         #expect(await eventually {
             let flush = await engine.flushScheduled(for: id) ? 1 : 0
-            let service = (await timeline.isTailing(id) ? 1 : 0) + (await timeline.hasPacedPush(id) ? 1 : 0)
+            let service = (await timeline.hasPushLoop(id) ? 1 : 0) + (await timeline.hasPacedPush(id) ? 1 : 0)
             return time.sleeping("flush") == flush && time.sleeping("service") == service
         })
     }

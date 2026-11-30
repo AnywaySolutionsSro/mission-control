@@ -6,29 +6,11 @@ import Testing
 /// Each session starts Claude Code in the permission mode the user chose, keeps that mode
 /// in the store, and reports it in snapshots and events.
 @Suite struct PermissionModeHostTests {
-    @Test(arguments: [
-        (PermissionMode.rules, "default"),
-        (.acceptEdits, "acceptEdits"),
-        (.plan, "plan"),
-        (.bypass, "bypassPermissions"),
-    ])
-    func eachModeMapsToClaudesFlag(_ mode: PermissionMode, _ value: String) {
-        #expect(ClaudeCommand.permissionModeValue(for: mode) == value)
-        let settings = URL(fileURLWithPath: "/s/x.json")
-        let id = "0f8e2c1a-6b1d-4c4e-9a37-5d2f1e8b7c90"
-        #expect(ClaudeCommand.arguments(claudePath: "/c", sessionId: id, settings: settings, mode: mode, prompt: "-rf now") == [
-            "/c", "--settings", "/s/x.json", "--permission-mode", value, "--session-id", id, "--", "-rf now",
-        ])
-        #expect(ClaudeCommand.arguments(claudePath: "/c", sessionId: id, settings: settings, mode: mode, prompt: nil) == [
-            "/c", "--settings", "/s/x.json", "--permission-mode", value, "--session-id", id,
-        ])
-    }
-
     @Test func theModeSurvivesStatusChangesAndReachesSnapshots() async throws {
         try await withHarness { h in
-            _ = await h.startInTerminal(mode: .bypass)
-            let id = try #require(try h.store.sessions().first?.id)
-            _ = await h.engine.handleHook(h.event(.stop, session: id))
+            let id = try h.addSession().id
+            try h.store.upsert(try #require(try h.session(id)).with(permissionMode: .bypass))
+            _ = await h.engine.setStatus(of: id, to: .idle)
             let idle = try #require(try h.session(id))
             #expect(idle.status == .idle)
             #expect(idle.permissionMode == .bypass)

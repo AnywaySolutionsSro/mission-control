@@ -45,20 +45,16 @@ private final class SlowClient: Sendable {
         TimelineItem(id: id, at: Self.at, kind: .assistantText(text: text))
     }
 
-    private func withService(_ body: (TranscriptDir, TimelineService, ManualClock) async throws -> Void) async throws {
-        let dir = try TranscriptDir()
-        defer { dir.cleanup() }
+    private func withService(_ body: (TimelineService, ManualClock) async throws -> Void) async throws {
         let clock = ManualClock()
-        let transcript = dir.transcript
         let service = TimelineService(
-            roots: [.claude: dir.root], locate: { _ in transcript }, makeParser: { _ in FakeParser() },
             sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, now: { clock.now }, log: { _ in })
-        try await body(dir, service, clock)
+        try await body(service, clock)
         await service.remove(sessionId: "s-1")
     }
 
     @Test func anIngestReachesAnIdleWatcherAtOnce() async throws {
-        try await withService { _, service, clock in
+        try await withService { service, clock in
             await service.ingest(sessionId: "s-1", items: [item("a")], reset: false)
             let client = TimelineRecorder()
             await service.watch(timelineSession(), after: nil, client: client.client)
@@ -70,7 +66,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func aBusyWatcherGetsAtMostOneMessagePerInterval() async throws {
-        try await withService { _, service, clock in
+        try await withService { service, clock in
             let client = TimelineRecorder()
             await service.watch(timelineSession(), after: nil, client: client.client)
             // Within the interval of the watch's answer: left to the tick.
@@ -97,7 +93,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func aBurstAgainstASlowWatcherNeitherOverflowsNorDisconnects() async throws {
-        try await withService { _, service, clock in
+        try await withService { service, clock in
             let slow = SlowClient(capacity: 3)
             await service.watch(timelineSession(), after: nil, client: slow.client)
             clock.advance(Self.pace)
@@ -120,38 +116,8 @@ private final class SlowClient: Sendable {
         }
     }
 
-    @Test func aFedSessionReadsNoTranscript() async throws {
-        try await withService { dir, service, _ in
-            try dir.append("t1 from-transcript\n")
-            await service.ingest(sessionId: "s-1", items: [item("a")], reset: false)
-            let client = TimelineRecorder()
-            await service.watch(timelineSession(), after: nil, client: client.client)
-            await service.tick("s-1")
-            #expect(client.batches.map(\.ids) == [["a"]])
-            #expect(await service.excerpts(of: timelineSession(), limit: 5) == ["Agent: x"])
-            #expect(await service.move(timelineSession(), to: dir.transcript.path) == false)
-            await service.tick("s-1")
-            #expect(client.batches.map(\.ids) == [["a"]])
-        }
-    }
-
-    @Test func aWatchedTranscriptStopsBeingReadOnceTheSessionIsFed() async throws {
-        try await withService { dir, service, clock in
-            try dir.append("t1 read\n")
-            let client = TimelineRecorder()
-            await service.watch(timelineSession(), after: nil, client: client.client)
-            #expect(client.batches.map(\.ids) == [["t1"]])
-            clock.advance(Self.pace)
-            await service.ingest(sessionId: "s-1", items: [item("live")], reset: false)
-            try dir.append("t2 never\n")
-            await service.tick("s-1")
-            await service.tick("s-1")
-            #expect(client.batches.map(\.ids) == [["t1"], ["live"]])
-        }
-    }
-
     @Test func seedThenIngestKeepsOrder() async throws {
-        try await withService { _, service, _ in
+        try await withService { service, _ in
             await service.ingest(sessionId: "s-1", items: [item("stale")], reset: false)
             await service.seed(sessionId: "s-1", history: [item("h1"), item("h2")])
             await service.ingest(sessionId: "s-1", items: [item("live"), item("h1", "edited")], reset: false)
@@ -162,7 +128,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func aResetIngestReplacesWhatWatchersHave() async throws {
-        try await withService { _, service, clock in
+        try await withService { service, clock in
             let client = TimelineRecorder()
             await service.seed(sessionId: "s-1", history: [item("a")])
             await service.watch(timelineSession(), after: nil, client: client.client)
@@ -174,7 +140,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func aWatcherThatCannotTakeAPushIsDropped() async throws {
-        try await withService { _, service, clock in
+        try await withService { service, clock in
             let client = TimelineRecorder()
             await service.watch(timelineSession(), after: nil, client: client.client)
             client.refuse()
@@ -185,7 +151,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func unknownAndOversizedItemsAreNotStored() async throws {
-        try await withService { _, service, _ in
+        try await withService { service, _ in
             let unknown = TimelineItem(id: "u", at: Self.at, kind: .unknown)
             let huge = item("big", String(repeating: "\"", count: 600 << 10))
             await service.ingest(sessionId: "s-1", items: [unknown, huge, item("a")], reset: false)
@@ -194,7 +160,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func aStreamedMessageAtItsCapIsStored() async throws {
-        try await withService { _, service, _ in
+        try await withService { service, _ in
             // Quotes encode as two bytes each: the worst a sanitized message can grow to.
             let capped = item("m", String(repeating: "\"", count: LiveTimeline.maxTextBytes))
             await service.ingest(sessionId: "s-1", items: [capped], reset: false)
@@ -203,7 +169,7 @@ private final class SlowClient: Sendable {
     }
 
     @Test func theStoreStaysBounded() async throws {
-        try await withService { _, service, _ in
+        try await withService { service, _ in
             let items = (0..<10_000).map { item("m\($0)") }
             await service.ingest(sessionId: "s-1", items: items, reset: false)
             let count = try #require(await service.itemCount("s-1"))

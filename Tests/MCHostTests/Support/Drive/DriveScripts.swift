@@ -44,9 +44,9 @@ enum DriveScripts {
     static let probe = OrphanReaper.Probe(
         startTime: { _ in nil }, executable: { _ in "/scripted/agent" }, pgid: { _ in nil }, killGroup: { _, _ in })
 
-    /// A timeline that reads no transcript: only what the engine feeds it.
+    /// A timeline with the standard settings: it holds what the engine feeds it.
     static func timeline() -> TimelineService {
-        TimelineService(roots: [:], locate: { _ in nil }, makeParser: { _ in FakeParser() }, log: { _ in })
+        TimelineService(log: { _ in })
     }
 
     /// The `system/init` a Claude sends when a turn starts, for conversation `session`.

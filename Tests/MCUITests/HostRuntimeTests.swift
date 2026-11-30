@@ -102,7 +102,7 @@ struct HostRuntimeTests {
         #expect(root.mode(root.paths.root) == 0o700)
         #expect(root.mode(root.paths.controlSocket) == 0o600)
         // Sessions are driven as child processes: nothing listens for hooks.
-        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.root.appendingPathComponent("hook.sock").path))
         #expect(runtime.controlSocketPath == root.paths.controlSocket.path)
 
         let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
@@ -115,7 +115,7 @@ struct HostRuntimeTests {
 
         runtime.stop()
         #expect(!FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
-        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.root.appendingPathComponent("hook.sock").path))
     }
 
     @Test func drivesTheNamedTmuxServer() async throws {
@@ -161,7 +161,7 @@ struct HostRuntimeTests {
         await runtime.sessionsStopped() // nothing to wait for before any stop
         try await runtime.start()
         #expect(FileManager.default.fileExists(atPath: root.paths.controlSocket.path))
-        #expect(!FileManager.default.fileExists(atPath: root.paths.hookSocket.path))
+        #expect(!FileManager.default.fileExists(atPath: root.paths.root.appendingPathComponent("hook.sock").path))
         #expect(!FileManager.default.fileExists(atPath: root.paths.installedRelay.path))
         runtime.stop()
         await runtime.sessionsStopped()

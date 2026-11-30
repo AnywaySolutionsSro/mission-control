@@ -20,10 +20,6 @@ enum AttentionFixtures {
         Fixtures.session("s-7f3a", project: "atelier", status: .waitingOnMe, age: 720, task: "Ship the gallery grid"),
         Fixtures.session("s-q1", project: "billing-api", status: .waitingOnMe, age: 90, task: "Which currency?"),
         Fixtures.session("s-e5d2", project: "search-svc", status: .errored, age: 180, task: "Fix flaky ranking test"),
-        SessionInfo(
-            id: "s-t9", name: "docs-site-t9", projectPath: "/Users/me/code/docs-site", status: .working,
-            lastActivity: Fixtures.ago(40), task: "Trust this folder?", needsTerminal: true
-        ),
         Fixtures.session("s-f4", project: "mission-control", status: .idle, age: 30, task: "Trim the sessions table"),
         Fixtures.session("s-d5", project: "atelier", status: .done, age: 4_000, task: nil),
         Fixtures.session("s-w6", project: "billing-api", status: .working, age: 1_500, task: "Upgrade to Rust 1.92", agent: .codex),
@@ -78,11 +74,13 @@ struct AttentionDerivationTests {
         #expect(kind(F.session("a", .working, age: 599)) == nil)
         #expect(kind(F.session("a", .working, age: 600)) == .stuck)
         #expect(kind(F.session("a", .unknown, age: 5_000)) == nil)
-        #expect(kind(F.session("a", .working, age: 5, needsTerminal: true)) == .needsTerminal)
-        #expect(kind(F.session("a", .errored, age: 5, needsTerminal: true)) == .needsTerminal)
-        #expect(kind(F.session("a", .working, age: 5, needsTerminal: false)) == nil)
+        // The terminal engine's flags, from an older host, ask nothing of the user: the
+        // session is what its status says.
+        #expect(kind(F.session("a", .working, age: 5, needsTerminal: true)) == nil)
+        #expect(kind(F.session("a", .errored, age: 5, needsTerminal: true)) == .errored)
+        #expect(kind(F.session("a", .working, age: 5).with(trustPrompt: .folder)) == nil)
         let limit = AttentionSignals(limitReached: { $0.id == "a" })
-        #expect(kind(F.session("a", .errored, age: 5, needsTerminal: true), signals: limit) == .limitReached)
+        #expect(kind(F.session("a", .errored, age: 5), signals: limit) == .limitReached)
         let login = AttentionSignals(loginRequired: { _ in true }, limitReached: { _ in true })
         #expect(kind(F.session("a", .errored, age: 5), signals: login) == .loginRequired)
     }
@@ -157,8 +155,8 @@ struct AttentionDerivationTests {
     @Test func mixedQueueIsInPriorityOrderWithApprovalsFirst() {
         let model = AttentionFixtures.model()
         let items = model.attention.items
-        #expect(items.map(\.kind) == [.approval, .question, .errored, .needsTerminal, .finished, .finished, .stuck])
-        #expect(items.map(\.sessionId) == ["s-7f3a", "s-q1", "s-e5d2", "s-t9", "s-d5", "s-f4", "s-w6"])
+        #expect(items.map(\.kind) == [.approval, .question, .errored, .finished, .finished, .stuck])
+        #expect(items.map(\.sessionId) == ["s-7f3a", "s-q1", "s-e5d2", "s-d5", "s-f4", "s-w6"])
         // A session with a pending decision is the approval, not also a question.
         #expect(items.filter { $0.sessionId == "s-7f3a" }.count == 1)
         #expect(items[0].decisionId == Fixtures.id(1))
@@ -193,12 +191,11 @@ struct AttentionDerivationTests {
         #expect(AttentionDerivation.reason(.stuck, session: session, stuckAfter: 900) == "No update for over 15 min")
         #expect(AttentionDerivation.reason(.stuck, session: session, stuckAfter: 10) == "No update for over 1 min")
         #expect(AttentionDerivation.reason(.approval, session: session, stuckAfter: 1) == "Waiting for your answer")
-        #expect(AttentionAction(.needsTerminal) == .openTerminal)
         #expect(AttentionAction(.loginRequired) == .logIn)
         #expect(AttentionAction(.stuck) == .openSession)
-        let actions: [AttentionAction] = [.decide, .openSession, .openTerminal, .logIn]
-        #expect(Set(actions.map(\.title)).count == 4)
-        #expect(Set(actions.map(\.symbol)).count == 4)
+        let actions: [AttentionAction] = [.decide, .openSession, .logIn]
+        #expect(Set(actions.map(\.title)).count == 3)
+        #expect(Set(actions.map(\.symbol)).count == 3)
     }
 
     @Test func stuckIsRaisedWhenTheQuietTimeRunsOut() throws {
@@ -225,17 +222,17 @@ struct AttentionQueueTests {
         let queue = model.attention
         #expect(queue.filter == .all)
         #expect(queue.approvalCount == 1)
-        #expect(queue.otherCount == 6)
-        #expect(queue.count(for: .all) == 7)
+        #expect(queue.otherCount == 5)
+        #expect(queue.count(for: .all) == 6)
         #expect(queue.count(for: .approvals) == 1)
-        #expect(queue.count(for: .other) == 6)
-        #expect(queue.others.count == 6)
+        #expect(queue.count(for: .other) == 5)
+        #expect(queue.others.count == 5)
         #expect(queue.showsApprovals)
         queue.filter = .approvals
         #expect(queue.others.isEmpty)
         #expect(queue.showsApprovals)
         queue.filter = .other
-        #expect(queue.others.count == 6)
+        #expect(queue.others.count == 5)
         #expect(!queue.showsApprovals)
         #expect(AttentionFilter.allCases.map(\.title) == ["All", "Approvals", "Other"])
         #expect(AttentionFilter.other.id == "other")
@@ -248,21 +245,21 @@ struct AttentionQueueTests {
         model.query = "seems stuck"
         #expect(model.attention.others.map(\.kind) == [.stuck])
         model.query = ""
-        #expect(model.attention.others.count == 6)
+        #expect(model.attention.others.count == 5)
     }
 
     @Test func theBadgeCountsApprovalsAndUnseenItems() {
         let model = AttentionFixtures.model()
-        #expect(model.attention.unseenCount == 7)
+        #expect(model.attention.unseenCount == 6)
         let finished = model.attention.items.first { $0.kind == .finished }!
         model.attention.markSeen(finished.id)
-        #expect(model.attention.unseenCount == 6)
+        #expect(model.attention.unseenCount == 5)
         #expect(model.attention.item(id: finished.id)?.isSeen == true)
         // Seen twice, or an approval, or an unknown id: nothing changes.
         model.attention.markSeen(finished.id)
         model.attention.markSeen(model.attention.items[0].id)
         model.attention.markSeen("nope")
-        #expect(model.attention.unseenCount == 6)
+        #expect(model.attention.unseenCount == 5)
     }
 
     @Test func dismissingRemovesAnItemUntilItHappensAgain() {
@@ -270,7 +267,7 @@ struct AttentionQueueTests {
         let errored = model.attention.items.first { $0.kind == .errored }!
         model.attention.dismiss(errored.id)
         #expect(model.attention.item(id: errored.id) == nil)
-        #expect(model.attention.otherCount == 5)
+        #expect(model.attention.otherCount == 4)
         // Approvals cannot be dismissed.
         model.attention.dismiss(model.attention.items[0].id)
         model.attention.dismiss("nope")
@@ -292,7 +289,7 @@ struct AttentionQueueTests {
         let second = AttentionModelTests.model(store: store)
         #expect(second.attention.item(id: finished.id)?.isSeen == true)
         #expect(second.attention.item(id: errored.id) == nil)
-        #expect(second.attention.unseenCount == 5)
+        #expect(second.attention.unseenCount == 4)
     }
 
     @Test func theSessionOnScreenNeedsNoTelling() {
@@ -383,11 +380,11 @@ struct AttentionModelTests {
 
     @Test func openingAnyOtherItemShowsItsSessionAndMarksItSeen() {
         let model = AttentionFixtures.model()
-        let terminal = model.attention.items.first { $0.kind == .needsTerminal }!
-        model.openAttention(id: terminal.id)
+        let stuck = model.attention.items.first { $0.kind == .stuck }!
+        model.openAttention(id: stuck.id)
         #expect(model.selection.area == .sessions)
-        #expect(model.selection.sessionId == "s-t9")
-        #expect(model.attention.item(id: terminal.id)?.isSeen == true)
+        #expect(model.selection.sessionId == "s-w6")
+        #expect(model.attention.item(id: stuck.id)?.isSeen == true)
     }
 
     @Test func anItemWhoseSessionLeftOrAnUnknownIdOpensNothing() {
