@@ -166,6 +166,39 @@ private func cold(_ id: String, _ status: SessionStatus, agent: AgentKind) -> Se
         #expect(await h.timelineIds("claude-1") == expected + [LiveTimeline.noticePrefix + "1"])
     }
 
+    /// The supervisor reads a cold session's conversation from disk too, Claude and Codex,
+    /// without a client having watched it: bounded per session, read once per run, nothing
+    /// started.
+    @Test func theSupervisorReadsColdSessionsThatNobodyWatched() async throws {
+        let base = try base()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let home = try ColdHome(under: base)
+        let h = try await EngineHarness(
+            restoring: [cold("claude-1", .idle, agent: .claude), cold("codex-1", .idle, agent: .codex)],
+            cause: .clean, home: home.home
+        ) { h in
+            try h.store.setConversation(ColdHome.claudeConversation, sessionId: "claude-1")
+            try h.store.setConversation(ColdHome.codexThread, sessionId: "codex-1")
+            try home.saveClaude(cwd: h.project)
+            try home.saveCodex()
+        }
+        defer { h.cleanup() }
+        let claude = try TranscriptFixtures.history("normal").compactMap(TimelineService.excerpt)
+        #expect(!claude.isEmpty)
+        let excerpts = await h.engine.timelineExcerpts(projectPath: h.projectPath)
+        #expect(excerpts.count <= 2 * HostEngine.excerptsPerSession)
+        #expect(excerpts.contains(claude.last!))
+        let codex = await h.engine.supervisorTimeline(sessionId: "codex-1")
+        #expect(!codex.isEmpty && codex.count <= HostEngine.supervisorTimelineMessages)
+        #expect(codex.allSatisfy { $0.hasPrefix("User: ") || $0.hasPrefix("Agent: ") })
+        #expect(codex.suffix(HostEngine.excerptsPerSession).allSatisfy(excerpts.contains))
+        #expect(h.recorder.specs.isEmpty)
+        // Read once per run: what is on disk now is not read again.
+        try FileManager.default.removeItem(atPath: home.home)
+        #expect(await h.engine.supervisorTimeline(sessionId: "codex-1") == codex)
+        #expect(await h.engine.supervisorTimeline(sessionId: "ghost").isEmpty)
+    }
+
     @Test func anEngineWithoutAHomeOrATimelineReadsNothing() async throws {
         let h = try EngineHarness()
         defer { h.cleanup() }

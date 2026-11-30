@@ -1215,7 +1215,7 @@ The hook that runs is the one `resolve` found: its real command, from the config
 
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
-`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`). Only timelines the service holds are read (`TimelineService.excerpts`: fed by a live driver, or loaded when a client watched the session); no transcript file is read for them.
+`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`). A session whose conversation no one loaded in this run is first seeded from what its agent left on disk (`HostEngine.supervisorExcerpts` → `seedColdHistory` → `ColdHistory`, Claude's transcript or Codex's rollout): bounded, read off the engine's actor, once per run, as a watch would. The same holds for the `session_timeline` read (`supervisorTimeline`).
 
 ## The assistant's contracts
 
