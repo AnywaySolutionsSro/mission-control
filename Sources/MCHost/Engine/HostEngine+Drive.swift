@@ -57,9 +57,8 @@ struct DriveState {
     var collecting: Set<String> = []
     /// Who waits for a restore to be settled (`reattach`).
     var settleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
-    /// Who waits for a collection to end (`collect`), each by its own id so that one whose
-    /// `collectLimit` ran out is let go alone.
-    var collectWaiters: [String: [(id: UUID, done: CheckedContinuation<Void, Never>)]] = [:]
+    /// Who waits for a collection to end (`collect`).
+    var collectWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// Sessions with an untrusted helper folder and no recorded agent that were offered to
     /// be set aside (`endUntrusted`): the next end sets them aside.
     var setAsideOffered: Set<String> = []
@@ -83,11 +82,6 @@ struct DriveState {
     var replayedIds: [String: Set<String>] = [:]
     /// How long the start-up waits for one re-attached session's restore to be settled.
     var settleLimit: Duration = .seconds(30)
-    /// How long a caller waits for a collection to end (`collected`): an attach whose events
-    /// never end does not hold the start-up, or a launch, for ever.
-    var collectLimit: Duration = .seconds(60)
-    /// How a caller waits out `collectLimit`. A real sleep in the app; tests pass a clock they move.
-    var collectWait: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
     /// How a scheduled flush of streamed text waits out `HostEngine.flushDelay`. A real sleep
@@ -116,7 +110,6 @@ extension HostEngine {
     static let stoppingCode = "host is stopping"
     static let inTerminalCode = "open in a terminal"
     static let unreachableCode = "agent unreachable"
-    static let collectingCode = "journal still being read"
     static let conversationInUseCode = "conversation in use"
     static let conversationIdCode = "conversation id"
     static let sessionEndedCode = "session ended"
@@ -177,8 +170,6 @@ extension HostEngine {
             case .clear, .unreachable, .untrusted: break
             }
         }
-        // A collection that outlived `collectLimit` still reads the journal: no agent beside it.
-        guard use == .attach || !drive.collecting.contains(session.id) else { throw .refused(Self.collectingCode) }
         try admit(session, use: use)
         // One writer: the last agent's final events are handled before another one starts.
         if let draining = drive.draining[session.id] {

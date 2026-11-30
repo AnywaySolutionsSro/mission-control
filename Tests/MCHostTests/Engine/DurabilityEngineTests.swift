@@ -156,46 +156,6 @@ struct DurabilityEngineTests {
         #expect(await rig.timelineIds(id, on: second).last == LiveTimeline.noticePrefix + "1")
     }
 
-    /// A collection whose attach never ends its events holds the start-up only until its
-    /// limit, on a clock the test moves. The collection goes on, a launch is refused until it
-    /// ends, and its end still interrupts the session.
-    @Test func aCollectionThatNeverEndsHoldsTheStartOnlyUntilItsLimit() async throws {
-        let rig = try DurableRig()
-        defer { rig.cleanup() }
-        let first = try await rig.host()
-        let id = try await rig.startSession(on: first)
-        rig.agents.prepare = { $0.replay = [.ready(DurableRig.ready), .row(1)] }
-        rig.brokers.entries = [.dead(sessionId: id, meta: FakeBrokers.meta(id), replay: nil, agentAlive: nil)]
-        let time = VirtualTime()
-        let started = Mutex(false)
-        let starting = Task {
-            let host = try await rig.host(collectWait: { await time.sleep($0, tag: "collect") })
-            started.withLock { $0 = true }
-            return host
-        }
-        #expect(await eventually { time.sleeping("collect") == 1 })
-        #expect(time.deadlines("collect") == [DurableRig.collectLimit])
-        time.advance(DurableRig.collectLimit - .seconds(1))
-        #expect(time.sleeping("collect") == 1)
-        #expect(!started.withLock { $0 })
-        time.advance(.seconds(1))
-        // Polled, not awaited: a start that kept waiting fails here instead of hanging.
-        try #require(await eventually { started.withLock { $0 } })
-        let second = try await starting.value
-        #expect(rig.lines.contains("the journal of session \(id) is not read to its end yet"))
-        #expect(rig.status(id) != .interrupted)
-        // No agent is launched beside the collection still under way.
-        let launches = rig.brokers.transports.filter { $0.use == .launch }.count
-        let refused = await second.engine.handle(.resumeSession(sessionId: id))
-        #expect(refused != [])
-        #expect(rig.brokers.transports.filter { $0.use == .launch }.count == launches)
-        // The journal ends: the collection finishes as before, and the session resumes.
-        try #require(rig.agents.last(of: id)).emit(.exited(crashed))
-        #expect(await eventually { rig.status(id) == .interrupted })
-        #expect(await second.engine.handle(.resumeSession(sessionId: id)) == [])
-        #expect(rig.brokers.transports.last?.use == .launch)
-    }
-
     @Test func aJournalThatCannotBeReadStillEndsTheSessionAndKeepsItsFolder() async throws {
         let rig = try DurableRig()
         defer { rig.cleanup() }

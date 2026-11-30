@@ -973,10 +973,13 @@ answers anything but `unreachable` (`DriveState.agentsUnreadable`).
   journal's end (the driver's events ended, or the journal holds no handshake,
   `readToItsEnd`). A read that was refused or failed to start keeps the folder and the
   journal; the session stays unreachable, and its next start collects it again.
-  A caller waits for the collection at most `DriveState.collectLimit` (60 s, `collected`):
-  one whose attach never ends its events does not hold the start-up or a launch for ever.
-  The wait is logged and the collection goes on; until it ends, `spawn` refuses a launch of
-  that session with `collectingCode` ("journal still being read").
+  The start-up, and any caller of `collect`, waits for the collection to end with no time
+  limit (`collected`), unlike the settle wait of a re-attached session. While it runs, the
+  collector's driver is registered: a caller that stopped waiting could reach it with a
+  send, Stop, End or a terminal hand-off, a stop would finish the collection
+  (`finishCollect(read: true)`) on a half-read journal and delete it, and
+  `hasBrokeredAgent` / `stopColdAgent` would say no agent runs. A time limit needs the
+  collector kept out of every user path first.
 - **`exited`** with a broker failure is not taken as proof (`lostContact`): the session is
   unreachable until a scan says otherwise. One exception: a `.gone` broker hands over its
   journal's exit, and one that is not a crash is the broker's record that the agent ended,
