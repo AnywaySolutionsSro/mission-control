@@ -51,8 +51,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
         #expect(SupervisorTools.definitionBudget(.doctor) == 12 << 10)
         for kind in SupervisorRunKind.allCases {
             let tools = SupervisorTools.registry.offered(in: fullContext(kind))
-            // A briefing is offered no tool until its task gives it some.
-            #expect(tools.isEmpty == (kind == .briefing))
+            // A briefing is offered its four read tools only, whatever its context.
+            #expect(kind != .briefing || Set(tools.map(\.name)) == SupervisorTool.briefingTools)
+            #expect(!tools.isEmpty)
             #expect(encodedBytes(tools.map(\.apiDefinition)) <= SupervisorTools.definitionBudget(kind))
             #expect(tools.allSatisfy { $0.description.utf8.count <= SupervisorTools.maxDescriptionBytes })
         }

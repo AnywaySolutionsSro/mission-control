@@ -48,6 +48,7 @@ extension SupervisorService {
     }
 
     private func sendGlobal(_ text: String, context raw: SupervisorContext?, client: ClientOutbox?) async -> [ServerMessage] {
+        userClaims &+= 1
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [.error("empty message")] }
         guard text.utf8.count <= Self.maxThreadMessageBytes else { return [.error("message too long")] }
         guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
@@ -79,7 +80,10 @@ extension SupervisorService {
         let turn = GlobalTurn(
             message: message, context: checked.context, project: checked.project, earlier: earlier,
             sessions: running, decisions: decisions, kind: checked.context?.area == .doctor ? .doctor : .chat)
-        return launchGlobal(turn, client: client)
+        let replies = launchGlobal(turn, client: client)
+        // A briefing gives way once the message runs.
+        if replies.isEmpty { await yieldBriefing() }
+        return replies
     }
 
     /// The user's message, what it was sent with, the thread before it, and the project the
@@ -111,6 +115,7 @@ extension SupervisorService {
             return [.error(HostErrorText.storeFailure)]
         }
         busy.insert(Self.globalKey)
+        userRuns.insert(Self.globalKey)
         runs[run.id] = Task { await self.executeGlobal(run, turn: turn, client: client) }
         return []
     }
@@ -128,6 +133,7 @@ extension SupervisorService {
             log("supervisor: cannot finish run \(run.id): \(error)")
         }
         busy.remove(Self.globalKey)
+        userRuns.remove(Self.globalKey)
         await broadcastBudget()
         runs[run.id] = nil
         cancelUnwatchedReviewCounts()
