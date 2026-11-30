@@ -196,6 +196,7 @@ A card never takes the keyboard by itself. In the Thread's composer or the super
 |---|---|
 | ⌥↑ | Move the keyboard to the newest card; again, to the one before |
 | ⌥↓ | The next card; past the newest, back to the composer. These work from a card too |
+| Escape | While the supervisor answers your message: stop it; the keyboard stays in the composer. It never stops a summary, ideas, a briefing or a followed goal's check. Otherwise as before (the panel closes; the Thread hands the keyboard back) |
 
 On the card the keyboard is on (its border turns blue and its buttons show their keys):
 

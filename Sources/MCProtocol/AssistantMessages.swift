@@ -15,6 +15,8 @@ extension ClientMessage {
             .assistantEdits
         case .openMemory, .closeMemory:
             .memoryView
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            .supervisorStreaming
         default:
             nil
         }

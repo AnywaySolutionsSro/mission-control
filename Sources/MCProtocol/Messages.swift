@@ -276,6 +276,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// Stops the Supervisor's turn in flight in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread` for the panel), if one runs: its text so far is dropped
+    /// and nothing else changes. A client sends it only to a host that announces
+    /// `HostFeature.supervisorStreaming`; with nothing running it does nothing.
+    case stopSupervisorTurn(thread: String)
+    /// Starts a new conversation in `thread`: the messages so far stay stored but are no
+    /// longer shown or sent with the next turn. Refused while the Supervisor answers there
+    /// (a wake gives way). Only to a host that announces `HostFeature.supervisorStreaming`.
+    case newSupervisorConversation(thread: String)
     /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
     /// the host looks the test up by its message, runs it once if the config still has that
     /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
@@ -438,6 +447,15 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectState(ProjectSupervisorState)
     case ideaUpdated(SupervisorIdea)
     case threadMessage(ThreadMessage)
+    /// More text of the reply `messageId` being drafted in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread`): `text` goes after the first `offset` Unicode scalars of
+    /// the draft. Offset 0 starts the draft again. A client whose draft is not `offset`
+    /// scalars long waits for the whole message (`threadMessage`, same id). Only to a client
+    /// that announced `ClientFeature.threadDeltas`.
+    case threadDelta(thread: String, messageId: UUID, offset: Int, text: String)
+    /// What the Supervisor does while it drafts `messageId` (`ThreadActivity`). Only to a
+    /// client that announced `ClientFeature.threadDeltas`.
+    case threadActivity(thread: String, messageId: UUID, activity: ThreadActivity)
     case projectSummary(ProjectSummary)
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.

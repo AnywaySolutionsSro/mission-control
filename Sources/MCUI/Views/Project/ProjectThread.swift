@@ -11,8 +11,12 @@ struct ProjectThreadView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
-            SectionLabel(title: "Thread")
-                .padding(.horizontal, Metrics.xs)
+            HStack {
+                SectionLabel(title: "Thread")
+                Spacer(minLength: Metrics.sm)
+                NewConversationButton(model: model, thread: page.projectPath)
+            }
+            .padding(.horizontal, Metrics.xs)
             if page.thread.isEmpty {
                 Text("Ask the supervisor anything about this project, or Discuss an idea.")
                     .font(Typography.secondary)
@@ -46,6 +50,9 @@ struct ProjectThreadView: View {
                     ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .project)
                         .padding(.trailing, Metrics.xxl)
                 }
+            }
+            if let draft = model.threadStreams.draft(for: page.projectPath) {
+                ThreadDraftRow(draft: draft)
             }
         }
     }
@@ -245,6 +252,9 @@ final class ThreadEditorCoordinator: NSObject, NSTextViewDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             model.sendThreadMessage()
             sync(focusToken: focusToken)
+        case #selector(NSResponder.cancelOperation(_:)) where model.stopSupervisorTurn(in: page.projectPath):
+            // The Supervisor was answering: Escape stopped its turn, and the keyboard stays.
+            break
         case #selector(NSResponder.cancelOperation(_:)):
             // While still editing, Escape only hands the keyboard back; the page stays.
             _ = model.perform(.cancel)

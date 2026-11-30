@@ -154,6 +154,7 @@ public enum ShortcutCatalog {
     static let assistant: [Shortcut] = [
         Shortcut("card-previous", KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option), "Previous card", .previousCard, .thread),
         Shortcut("card-next", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option), "Next card", .nextCard, .thread),
+        Shortcut("thread-stop", .escape, "Stop the Supervisor's answer, while it answers", .cancel, .thread),
         Shortcut("card-primary", .return, "The card's main action", .cardPrimary, .proposalCard),
         Shortcut("card-dismiss", plain("x"), "Dismiss the card", .dismissCard, .proposalCard),
         Shortcut("card-leave", .escape, "Back to the composer", .cancel, .proposalCard),
