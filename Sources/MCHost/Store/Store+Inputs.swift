@@ -47,6 +47,18 @@ extension Store {
         }
     }
 
+    /// At the host's start, when no send of this run can be under way: every message whose
+    /// outcome was never known (the last run died during its send, or its write timed out)
+    /// reads as `dropped`. A repeat of its id is then answered `dropped`, and the user's
+    /// "Send again" goes under a new id. Returns how many were settled.
+    @discardableResult
+    func settleUnknownInputs() throws -> Int {
+        try queue.sync {
+            try database.execute("UPDATE sent_inputs SET state = ? WHERE state IS NULL", [.text(InputState.dropped.rawValue)])
+            return try database.query("SELECT changes()") { Int($0.int(0)) }.first ?? 0
+        }
+    }
+
     /// The message a client sent as `clientId`, when it was handed to an agent. A state
     /// this build does not know reads as unknown.
     func sentInput(_ clientId: UUID) throws -> SentInput? {

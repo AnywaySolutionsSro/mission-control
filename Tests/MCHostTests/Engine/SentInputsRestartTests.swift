@@ -48,6 +48,29 @@ extension HostEngine {
         #expect(drivers.last?.calls.inputs.isEmpty ?? true)
     }
 
+    /// ZF3 review: at the next start no send can be under way, so a message the last run
+    /// never heard back on reads as dropped: its repeat is answered `dropped`, and the
+    /// user's "Send again" under a new id goes to the agent.
+    @Test func theStartSettlesWhatTheLastRunNeverHeardBack() async throws {
+        let (h, drivers) = try await composeHarness()
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let (unknown, delivered) = (UUID(), UUID())
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        try h.store.recordSentInput(unknown, sessionId: id, state: nil, at: at)
+        try h.store.recordSentInput(delivered, sessionId: id, state: .delivered, at: at)
+        try await h.engine.start()
+        #expect(try h.store.sentInput(unknown)?.state == .dropped)
+        #expect(try h.store.sentInput(delivered)?.state == .delivered)
+        #expect(try h.store.settleUnknownInputs() == 0)
+        #expect(await send(h, id, "x", clientId: unknown) == [
+            .inputState(sessionId: id, clientId: unknown, state: .dropped),
+        ])
+        let fresh = UUID()
+        #expect(await send(h, id, "x", clientId: fresh) == [.inputState(sessionId: id, clientId: fresh, state: .delivered)])
+        #expect(drivers.last?.calls.inputs.map(\.text) == ["x"])
+    }
+
     /// A dropped message stays dropped after a restart; a message the agent refused is
     /// stored dropped; one whose write timed out stays unknown.
     @Test func whatBecameOfAMessageIsKept() async throws {
@@ -86,6 +109,8 @@ extension HostEngine {
         #expect(drivers.last?.calls.inputs.map(\.text) == ["x"])
         #expect(lines.contains("reading the messages sent before failed"))
         #expect(lines.contains("recording a message sent to session"))
+        await h.engine.settleSentInputs()
+        #expect(lines.contains("settling the messages of the last run failed"))
     }
 
     @Test func theStoreKeepsTheNewestAndReadsAnUnknownStateAsUnknown() throws {

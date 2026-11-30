@@ -164,6 +164,17 @@ extension HostEngine {
         return earlier.state.map(RecentInputs.Repeat.known) ?? .uncertain
     }
 
+    /// At the start: the messages whose outcome the last run never learnt read as dropped
+    /// (`Store.settleUnknownInputs`), so the user may send them again under a new id.
+    func settleSentInputs() {
+        do {
+            let settled = try store.settleUnknownInputs()
+            if settled > 0 { log("host: \(settled) messages of the last run whose outcome is unknown read as not delivered") }
+        } catch {
+            log("host: settling the messages of the last run failed: \(error)")
+        }
+    }
+
     /// Keeps what became of a message with a client id in the store (nil: unknown). A store
     /// that cannot write it is logged; the message is not held back for that.
     private func keepSent(_ clientId: UUID, of sessionId: String, _ state: InputState?) {

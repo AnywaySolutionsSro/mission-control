@@ -1899,7 +1899,7 @@ Every refusal of a message with a `clientId` before it reached an agent (steps 1
 - before it goes to the agent, with no state (`keepSent` in `deliver`): a host that dies before it hears back cannot tell whether it landed;
 - then with what became of it: the answer's state, `dropped` when the agent refused it, and each later `AgentEvent.inputState` (`inputStateArrived`). A timed-out write stays without a state.
 
-A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
+At the start, before anything of the run is sent, every row without a state reads as `dropped` (`settleSentInputs`, `Store.settleUnknownInputs`): no send can be under way then, and the user decides. A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
 
 ### Input states, taking back and interrupting
 

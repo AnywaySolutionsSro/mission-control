@@ -49,7 +49,7 @@ Escape in the composer closes what is open; otherwise it interrupts a working ag
 - While the `@` or `/` list is open, ↑ and ↓ move in the list instead.
 - Each session keeps what you typed but didn't send, with the cursor and selection where you left them. Switching to another session and back brings it all back. On the MacBook, unsent text is also kept when you quit Octopod, for up to 32 sessions that are still listed. Hidden or direction-changing characters in it come back as visible marks.
 
-If writing to the agent took too long, the Studio says "The message may not have been sent. Check the conversation before sending it again." The message may still arrive: look before you send it again.
+If writing to the agent took too long, the Studio says "The message may not have been sent. Check the conversation before sending it again." The message may still arrive: look before you send it again. Its chip offers **Send again**, which sends it as a new message. The same happens to a message the Studio was writing when Octopod on the Studio restarted.
 
 A message whose first word is a command only the palette runs (for example `/mcp`, `/permissions`, `/add-dir`, `/login`) is not sent as text. It is marked **Not delivered**, and a message says "Use the command palette for /mcp". Open the palette with ⌘K and run it there: some of these need Touch ID from the MacBook, and typed as text they would go around that.
 

@@ -178,6 +178,15 @@ extension AppModel {
         returnToComposer(input.text, mentions: input.mentions, in: sessionId)
     }
 
+    /// The host refused a message, or could not say whether it landed (its write timed out:
+    /// `HostEngine.mayNotHaveBeenSent`). A chip still waiting for its answer reads as
+    /// dropped, so "Send again" sends it under a new id, which the host takes, instead of
+    /// repeating one the host will not send again. A chip with an answer keeps it.
+    func messageNotConfirmed(_ clientId: UUID, in sessionId: String) {
+        guard let input = sentInputs.input(clientId, in: sessionId), input.state == nil, !input.isTakingBack else { return }
+        sentInputs = sentInputs.applying(.dropped, clientId: clientId, in: sessionId)
+    }
+
     /// Puts a message that was not sent back into the composer, after what is there, with its
     /// mentions.
     func returnToComposer(_ text: String, mentions: [Mention], in sessionId: String) {
