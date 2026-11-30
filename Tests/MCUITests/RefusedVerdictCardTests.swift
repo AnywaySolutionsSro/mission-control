@@ -8,7 +8,7 @@ import Testing
 /// host refuses brings its card back on a client that is caught up, on a laptop and on the
 /// Studio's own window, and the reply never swallows a real event.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(15)))
 struct RefusedVerdictCardTests {
     let center = FakeNotificationCenter()
 

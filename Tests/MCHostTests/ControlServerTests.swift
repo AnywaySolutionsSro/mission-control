@@ -10,9 +10,11 @@ private func withServers(
     limits: ControlServer.Limits = ControlServer.Limits(),
     relay: RelayPeerCheck = .nobody,
     manyProjects: Bool = false,
+    log: LogRecorder = LogRecorder(),
     _ body: (EngineHarness) async throws -> Void
 ) async throws {
-    let harness = try EngineHarness(alsoProjects: manyProjects ? manyProjectNames : [], agents: StubPool())
+    let harness = try EngineHarness(
+        log: log.record, alsoProjects: manyProjects ? manyProjectNames : [], agents: StubPool())
     if manyProjects { try addManyProjects(harness) }
     let control = try ControlServer(
         engine: harness.engine, path: harness.paths.controlSocket.path, relay: relay, limits: limits)
@@ -303,16 +305,27 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
 
     /// Z3 M-11: a laptop that vanishes between `relayHello` and its first ping is dropped
     /// too, after the longer `silentBeforePing`.
+    ///
+    /// The deadline is the socket's own receive timeout, on real time, and it starts at
+    /// `relayHello`. So nothing is checked inside it: both lines go in one write, which the
+    /// server reads from what it already holds, so the laptop subscribes before the deadline
+    /// can pass on any load. The test then reads to the end the server makes, and the host
+    /// log shows the slot taken and given back, in that order.
     @Test func aLaptopThatNeverPingsAndGoesSilentIsDropped() async throws {
         let short = limits {
             $0.silentClient = .seconds(3_600)
             $0.silentBeforePing = .milliseconds(200)
         }
-        try await withServers(limits: short, relay: .thisProcess) { h in
+        let log = LogRecorder()
+        try await withServers(limits: short, relay: .thisProcess, log: log) { h in
             #expect(ControlServer.Limits().silentBeforePing == .seconds(120))
-            let client = try await connectLaptop(h)
-            #expect(await eventually { await h.engine.remoteClientCount == 1 })
+            let client = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
+            let relayHello = ClientMessage.relayHello(address: "100.64.0.9", keyFingerprint: nil)
+            try await client.write(LineCodec.encode(relayHello) + LineCodec.encode(ClientMessage.hello(cursor: nil)))
+            while try await readMessage(ServerMessage.self, from: client) != nil {}
             #expect(await eventually { await h.engine.remoteClientCount == 0 })
+            let slot = log.all.filter { $0.hasPrefix("host: a remote client ") }.map { $0.prefix { $0 != ";" } }
+            #expect(slot == ["host: a remote client subscribed", "host: a remote client left"])
             await client.close()
         }
     }

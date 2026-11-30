@@ -206,9 +206,14 @@ struct ComposerWindowTests {
         #expect(await eventually { !box.focused })
         #expect(await eventually { window.firstResponder !== textView })
 
-        // Focusing again from the model takes the keyboard back.
+        // Focusing again from the model takes the keyboard back. The model's change reaches the
+        // editor in SwiftUI's next update, which the window's layout applies (as in `applied`):
+        // this window is never on screen, so a loaded run loop alone may not get to it.
         box.focused = true
-        #expect(await eventually { window.firstResponder === textView })
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window.firstResponder === textView
+        })
     }
 
     @Test func aDisabledComposerTakesNoKeyboardAndSendsNothing() async throws {

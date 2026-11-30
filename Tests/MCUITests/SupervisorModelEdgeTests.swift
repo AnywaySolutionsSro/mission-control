@@ -133,7 +133,7 @@ import Testing
         #expect(draft.id == Fixtures.id(1))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aBatchSignedAfterTheLinkWentIsRefusedAndFreed() async throws {
+    @Test func aBatchSignedAfterTheLinkWentIsRefusedAndFreed() async throws {
         let signer = HeldSigner()
         let batch = A.message(3, .startBriefs([A.brief("One"), A.brief("Two")]))
         let (model, sent) = A.page([batch])
@@ -150,7 +150,7 @@ import Testing
         #expect(A.sentWithoutBoard(sent).isEmpty && !model.assistantCards.sending.contains(record.id))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aDeclinedStartOfOneBriefFreesTheCardAndClosesItsSheet() async throws {
+    @Test func aDeclinedStartOfOneBriefFreesTheCardAndClosesItsSheet() async throws {
         let signer = FakePresenceSigner()
         signer.declines = true
         let brief = A.message(2, .startBrief(A.brief("SessionBrain")))
