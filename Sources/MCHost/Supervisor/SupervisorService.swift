@@ -97,6 +97,10 @@ public actor SupervisorService {
     var threadRuns: [String: (id: UUID, key: ThreadKey)] = [:]
     var stoppedRuns: Set<UUID> = []
     var drafts: [String: ThreadDraft] = [:]
+    /// The flush each thread's draft waits for (text its pace held back), and the sleep it
+    /// waits with; tests pass a virtual one (`useDraftSleep`).
+    var draftFlushes: [String: Task<Void, Never>] = [:]
+    var draftSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.

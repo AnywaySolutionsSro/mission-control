@@ -7,12 +7,24 @@ import MCProtocol
 /// bounded: the bytes read, the number of content blocks, and each tool input's JSON.
 ///
 /// Only `data:` lines are read; their `type` says what they carry. An `error` event, a block
-/// out of range, or a stream past its bounds ends it with a `Failure`, which the client turns
-/// into `AnthropicError.badResponse`: the request may have been billed in full.
-struct MessagesStream {
+/// out of range, or a stream past its bounds ends it with a `Failure`. An `error` event of a
+/// rate limit or an overload is `rateLimited`, so it backs off like a 429 or 529; anything
+/// else is `badResponse`. What such a request is charged is the client's (`StreamCharge`).
+struct MessagesStream: Sendable {
     struct Failure: Error, Equatable {
-        let reason: String
+        let error: AnthropicError
+
+        init(reason: String) {
+            error = .badResponse(reason)
+        }
+
+        init(_ error: AnthropicError) {
+            self.error = error
+        }
     }
+
+    /// The `error` event types that mean "back off".
+    static let backOffErrors: Set<String> = ["rate_limit_error", "overloaded_error"]
 
     /// Content blocks one answer may have.
     static let maxBlocks = 64
@@ -51,12 +63,18 @@ struct MessagesStream {
             stopReason = event["delta"]?["stop_reason"]?.stringValue ?? stopReason
             merge(event["usage"])
         case "error":
+            if let type = event["error"]?["type"]?.stringValue, Self.backOffErrors.contains(type) { throw Failure(.rateLimited) }
             throw Failure(reason: "the stream ended with an error")
         default:
             // `ping`, `content_block_stop`, `message_stop` and kinds added later carry nothing to keep.
             break
         }
         return nil
+    }
+
+    /// The usage the stream has reported so far; nil before `message_start`.
+    var reported: SupervisorUsage? {
+        started ? AnthropicClient.usage(usage) : nil
     }
 
     /// The whole answer, once the stream has ended.

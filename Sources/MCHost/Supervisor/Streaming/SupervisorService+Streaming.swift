@@ -114,6 +114,8 @@ extension SupervisorService {
         case .textDelta(let text):
             draft.append(text)
             flush(&draft, force: false)
+            drafts[path] = draft
+            scheduleFlush(path)
         case .activity(let name, let state):
             flush(&draft, force: true)
             let activity = ThreadActivity.tool(
@@ -132,10 +134,38 @@ extension SupervisorService {
     func endDraft(_ path: String, run: UUID, answered: Bool) {
         guard let draft = drafts[path], draft.run == run else { return }
         drafts[path] = nil
+        draftFlushes.removeValue(forKey: path)?.cancel()
         guard !answered else { return }
         for client in streamingClients(path) {
             client.send(.threadActivity(thread: path, messageId: draft.messageId, activity: .ended))
         }
+    }
+
+    /// Sets the sleep a held-back flush waits with (tests: a virtual one).
+    func useDraftSleep(_ sleep: @escaping @Sendable (TimeInterval) async -> Void) {
+        draftSleep = sleep
+    }
+
+    /// Text the pace held back goes when the first client's pace runs out, without waiting
+    /// for the model's next event; then the next. One flush waits per thread.
+    private func scheduleFlush(_ path: String) {
+        guard draftFlushes[path] == nil, let draft = drafts[path] else { return }
+        let due = streamingClients(path).compactMap { draft.due(for: $0.id, backlog: $0.backlog) }.min()
+        guard let due else { return }
+        let (wait, run, sleep) = (max(due.timeIntervalSince(clock()), 0), draft.run, draftSleep)
+        draftFlushes[path] = Task {
+            await sleep(wait)
+            await self.flushDue(path, run: run)
+        }
+    }
+
+    /// The held-back flush of `run`'s draft in `path`.
+    func flushDue(_ path: String, run: UUID) {
+        guard var draft = drafts[path], draft.run == run else { return }
+        draftFlushes[path] = nil
+        flush(&draft, force: false)
+        drafts[path] = draft
+        scheduleFlush(path)
     }
 
     private func flush(_ draft: inout ThreadDraft, force: Bool) {

@@ -115,12 +115,11 @@ struct SupervisorAgent: Sendable {
             let response: MessagesResponse
             let sent = streams
                 ? await client.stream(body, apiKey: key) { progress?(.text($0)) }
-                : await client.send(body, apiKey: key)
-            switch sent {
+                : StreamedReply(result: await client.send(body, apiKey: key), charge: nil)
+            switch sent.result {
             case .failure(let error):
-                // No response, or one we cannot read: it may have been billed in full.
-                let unknown = error == .transport || { if case .badResponse = error { true } else { false } }()
-                await gate.settle(worst, unknown ? worst : 0, SupervisorUsage())
+                let (charged, usage) = Self.failedCharge(error, sent.charge, worst: worst, price: price)
+                await gate.settle(worst, charged, usage)
                 return .failure(.api(error))
             case .success(let answer):
                 response = answer
@@ -169,6 +168,24 @@ struct SupervisorAgent: Sendable {
         }
         let last = body(task, messages: messages, last: true, stream: stream)
         return (last, worst(last))
+    }
+
+    /// What a request that gave no answer is charged. A stream that ended part way: what it
+    /// reported (never more than reserved), or its reservation when it reported nothing.
+    /// Otherwise no response, or one that cannot be read, may have been billed in full; a
+    /// refusal was not billed.
+    static func failedCharge(_ error: AnthropicError, _ charge: StreamCharge?, worst: Double, price: ModelPrice)
+        -> (usd: Double, usage: SupervisorUsage)
+    {
+        switch charge {
+        case .usage(let usage)?:
+            return (min(price.cost(usage) * BudgetPolicy.costMargin, worst), usage)
+        case .reservation?:
+            return (worst, SupervisorUsage())
+        case nil:
+            let unknown = error == .transport || { if case .badResponse = error { true } else { false } }()
+            return (unknown ? worst : 0, SupervisorUsage())
+        }
     }
 
     /// A tool call's name for an activity line: a registered tool's own name, else "tool".

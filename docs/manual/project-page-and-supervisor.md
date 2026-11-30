@@ -143,6 +143,7 @@ The supervisor's answer shows while it is written, below your message, with a li
 - **Esc** while it answers stops it. What it had written goes away, and the keyboard stays in the composer, so you can type the next message at once. With nothing running, Esc does what it did before.
 - **New conversation** (the pencil-on-square button beside **Thread**, and in the panel's header) starts the thread afresh. Earlier messages are no longer shown or sent to the supervisor, which makes its answers quicker and cheaper; your notes, goals and plans stay. The button is off while the supervisor answers.
 - Answers the supervisor writes by itself (summaries, ideas, briefings, followed goals) do not stream.
+- An answer that stops arriving for 30 seconds, or takes more than 5 minutes, ends with an error. It costs only what was written so far. When the API is busy, the supervisor waits a minute or more before it tries again, as it does for a whole answer.
 - With an older Studio or laptop you see the whole answer at the end, and neither Esc nor **New conversation** is offered.
 
 ### Proposal cards

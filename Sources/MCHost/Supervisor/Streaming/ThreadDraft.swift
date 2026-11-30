@@ -9,13 +9,16 @@ import MCProtocol
 ///   end of one chunk and an LF at the start of the next make one newline), and kept to
 ///   `ThreadStreamWire.maxDraftBytes`. The whole reply replaces it at the end.
 /// - A client is sent what it lacks: the first delta at once, later ones at most every
-///   `DeltaPacer` interval for its backlog, unless `force` (before an activity line).
+///   `DeltaPacer` interval for its backlog, unless `force` (before an activity line). What
+///   the pace holds back is due at `due(for:backlog:)`; the service flushes it then.
 /// - `restart` empties the draft: every client's next delta starts again at offset 0.
 struct ThreadDraft: Sendable {
     let thread: String
     let messageId: UUID
     /// The run writing it: only that run's steps and end touch it.
     let run: UUID
+    /// How early a pace counts as run out: a date's rounding must not hold text back again.
+    static let slack: TimeInterval = 0.001
     private(set) var text = ""
     private(set) var scalars = 0
     private var endsWithCR = false
@@ -52,6 +55,14 @@ struct ThreadDraft: Sendable {
         scalars += kept.count
     }
 
+    /// When `client` may next be sent the text its pace held back; nil when it is owed
+    /// nothing, or was never sent anything (its first delta goes as soon as it has room).
+    func due(for client: UUID, backlog: Int) -> Date? {
+        guard let last = sent[client], scalars > last.scalars else { return nil }
+        var pacer = DeltaPacer()
+        return last.at.addingTimeInterval(pacer.interval(backlog: backlog))
+    }
+
     /// The delta `client` is due now, if any: the text after what it was sent.
     mutating func delta(for client: UUID, backlog: Int, now: Date, force: Bool) -> ServerMessage? {
         let last = sent[client]
@@ -59,7 +70,7 @@ struct ThreadDraft: Sendable {
         guard scalars > from else { return nil }
         if !force, let last {
             var pacer = DeltaPacer()
-            guard now.timeIntervalSince(last.at) >= pacer.interval(backlog: backlog) else { return nil }
+            guard now.timeIntervalSince(last.at) + Self.slack >= pacer.interval(backlog: backlog) else { return nil }
         }
         sent[client] = (scalars, now)
         let more = String(String.UnicodeScalarView(text.unicodeScalars.dropFirst(from)))

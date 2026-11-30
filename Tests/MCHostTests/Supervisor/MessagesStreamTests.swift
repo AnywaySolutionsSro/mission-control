@@ -60,6 +60,8 @@ final class FakeStreamHTTP: HTTPExchanging, HTTPStreaming, Sendable {
         case lines([String])
         case status(Int, Data)
         case fail
+        /// These lines, then the connection is lost.
+        case linesThenFail([String])
     }
 
     private let state = Mutex<(scripts: [Script], bodies: [JSONValue], posts: Int)>(([], [], 0))
@@ -90,6 +92,9 @@ final class FakeStreamHTTP: HTTPExchanging, HTTPStreaming, Sendable {
         case .status(let status, let data):
             return HTTPReply(status: status, body: data)
         case .fail:
+            throw URLError(.networkConnectionLost)
+        case .linesThenFail(let lines):
+            for line in lines { try await onLine(line) }
             throw URLError(.networkConnectionLost)
         }
     }
@@ -123,7 +128,7 @@ final class StreamStubProtocol: URLProtocol, @unchecked Sendable {
                 if let text = try stream.read(line) { texts.append(text) }
             }
         } catch let failure as MessagesStream.Failure {
-            return (texts, .failure(.badResponse(failure.reason)))
+            return (texts, .failure(failure.error))
         } catch {
             return (texts, .failure(.transport))
         }
@@ -226,16 +231,20 @@ final class StreamStubProtocol: URLProtocol, @unchecked Sendable {
         ])
         let client = AnthropicClient(http: http)
         #expect(client.canStream && !AnthropicClient(http: FakeHTTP()).canStream)
-        var texts: [String] = []
-        let answer = try await client.stream(Data("{}".utf8), apiKey: testKey) { texts.append($0) }.get()
-        #expect(texts == ["Hi ", "there"] && answer.content.first?["text"] == .string("Hi there"))
-        #expect(await client.stream(Data(), apiKey: testKey) { _ in } == .failure(.keyRejected))
-        #expect(await client.stream(Data(), apiKey: testKey) { _ in } == .failure(.transport))
-        #expect(await client.stream(Data(), apiKey: testKey) { _ in } == .failure(.badResponse("not a Messages API event")))
+        let texts = Mutex<[String]>([])
+        let answer = try await client.stream(Data("{}".utf8), apiKey: testKey) { text in texts.withLock { $0.append(text) } }.result.get()
+        #expect(texts.withLock { $0 } == ["Hi ", "there"] && answer.content.first?["text"] == .string("Hi there"))
+        // A refusal is charged as a whole one; a lost connection its reservation; a broken stream what it reported (nothing yet).
+        let refused = await client.stream(Data(), apiKey: testKey) { _ in }
+        #expect(refused.result == .failure(.keyRejected) && refused.charge == nil)
+        let lost = await client.stream(Data(), apiKey: testKey) { _ in }
+        #expect(lost.result == .failure(.transport) && lost.charge == .reservation)
+        let broken = await client.stream(Data(), apiKey: testKey) { _ in }
+        #expect(broken.result == .failure(.badResponse("not a Messages API event")) && broken.charge == .reservation)
         // An exchanger that cannot stream answers whole.
         let whole = try await AnthropicClient(http: FakeHTTP([.reply(Responses.text("all"))])).stream(Data(), apiKey: testKey) { _ in
             Issue.record("no text arrives in parts")
-        }.get()
+        }.result.get()
         #expect(whole.content.first?["text"] == .string("all"))
     }
 }

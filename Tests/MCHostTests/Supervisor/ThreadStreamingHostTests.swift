@@ -58,7 +58,8 @@ struct DraftRig {
     let older = OutboxRecorder()
     let clock = TestDate()
 
-    init(brain: GateBrain, projects: (@Sendable () async -> [ProjectInfo]?)? = nil) throws {
+    /// With `ticking`, every reading of the clock is a second later; without, it moves only when the test moves it.
+    init(brain: GateBrain, projects: (@Sendable () async -> [ProjectInfo]?)? = nil, ticking: Bool = true) throws {
         project = try TempProject()
         store = try Store(path: ":memory:")
         self.brain = brain
@@ -69,7 +70,7 @@ struct DraftRig {
             store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: projects ?? { listed },
             timeline: { _ in [] }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
             clock: {
-                clock.advance(by: 1)
+                if ticking { clock.advance(by: 1) }
                 return clock.now
             }, calendar: TestCalendar.utc, log: { _ in }, home: "", brain: brain)
     }
