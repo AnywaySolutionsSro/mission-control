@@ -17,7 +17,7 @@ It prints `check: OK` at the end.
 The tests never outlive the check. `swift test` runs each test target in a `swiftpm-testing-helper` process. A test that never ends keeps its helper alive: a `.timeLimit` only cancels the test, and a test that ignores cancellation runs on, so the run never finishes. A run stopped from outside (`timeout`, Ctrl-C) used to leave its helpers behind too, with their test windows. So `scripts/check.sh`:
 
 - runs `scripts/coverage.sh` in the background and waits for it, so a stop from outside reaches its traps at once;
-- finds this worktree's helpers by their bundle path (`swiftpm-testing-helper --test-bundle-path <worktree>/`), and ends them (`TERM`, then `KILL`) whenever it exits, passed, failed or stopped;
+- finds its own helpers by their bundle path in the coverage build (`swiftpm-testing-helper --test-bundle-path <worktree>/.build/coverage/`; a `swift test` of the same worktree in `.build` is left alone), and ends them (`TERM`, then `KILL`) whenever it exits, passed, failed or stopped;
 - treats a test run longer than `MC_TEST_DEADLINE` seconds (2 400 by default) as hung: it saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, ends the helpers, and fails;
 - fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
 

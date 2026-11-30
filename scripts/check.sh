@@ -18,7 +18,7 @@ fi
 # test windows they opened. So this run's helpers are found by their bundle path in this
 # worktree, stopped whenever the check ends, and none may outlive the tests.
 TEST_DEADLINE="${MC_TEST_DEADLINE:-2400}"
-helpers() { pgrep -f "swiftpm-testing-helper --test-bundle-path $PWD/" || true; }
+helpers() { pgrep -f "swiftpm-testing-helper --test-bundle-path $PWD/.build/coverage/" || true; }
 stop_helpers() {
     local running
     running="$(helpers)"
