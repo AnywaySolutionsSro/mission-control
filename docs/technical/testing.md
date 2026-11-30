@@ -310,3 +310,5 @@ scripts/coverage.sh                            # the coverage gate
 scripts/check.sh                               # the whole gate
 scripts/build-app.sh && scripts/e2e.sh         # bundle and end to end
 ```
+
+`--filter` is a regular expression over test ids (`MCHostTests.StoreSessionTests/upsertReplacesAndRoundTrips()`), which name the suite, never the file. Filter by the suites a file declares: `--filter StoreTests` runs `DraftStoreTests`, `AgentStoreTests` and others, and none of the suites in `StoreTests.swift` (`StoreEventTests`, `StoreSessionTests`, `StoreFileTests`, ...). A filter that passes proves nothing until its output lists the suites you meant; `swift test list | grep <pattern>` shows what it matches.

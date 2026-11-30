@@ -383,7 +383,8 @@ struct MigrationSequenceTests {
             drive: .structured)
         try store.upsert(session)
         try store.upsert(SessionInfo(id: "t", name: "n", projectPath: "/p", status: .idle, lastActivity: Date(timeIntervalSince1970: 1), task: nil))
-        #expect(try store.sessions().map(\.drive) == [.structured, nil])
+        // One stored without a drive reads as structured too: the terminal engine is gone.
+        #expect(try store.sessions().map(\.drive) == [.structured, .structured])
         try store.setDrive(.terminal, sessionId: "s")
         #expect(try store.sessions().first?.drive == .terminal)
         // A value a newer host wrote never reads as a terminal.
