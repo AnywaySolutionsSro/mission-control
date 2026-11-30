@@ -18,16 +18,82 @@ import Testing
             .map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
     }
 
+    /// A top-level declaration of a source file: its name, the attributes just above it, and
+    /// its text up to the next one.
+    struct Declaration {
+        let name: String
+        let attributes: String
+        let text: String
+    }
+
+    static func declarations(in source: String) -> [Declaration] {
+        let lines = source.components(separatedBy: "\n")
+        let starts = lines.indices.filter { lines[$0].contains(/^(?:final class|class|struct|enum|actor|extension) \w/) }
+        return starts.enumerated().map { position, start in
+            var first = start
+            while first > 0, lines[first - 1].hasPrefix("@") { first -= 1 }
+            var end = position + 1 < starts.count ? starts[position + 1] : lines.count
+            while end > start + 1, lines[end - 1].hasPrefix("@") { end -= 1 }
+            let name = lines[start].firstMatch(of: /^(?:final class|class|struct|enum|actor|extension) (\w+)/).map { String($0.output.1) } ?? ""
+            return Declaration(
+                name: name, attributes: lines[first..<start].joined(separator: "\n"),
+                text: lines[start..<end].joined(separator: "\n"))
+        }
+    }
+
+    /// What in `declaration` makes test windows without being marked `.testWindows`: the suite
+    /// is marked, or else every test that makes one is, and nothing outside its tests makes one.
+    static func unmarked(_ declaration: Declaration) -> [String] {
+        guard declaration.text.contains(made), !declaration.attributes.contains(".testWindows") else { return [] }
+        let parts = declaration.text.components(separatedBy: "@Test")
+        var found: [String] = []
+        if parts[0].contains(made) { found.append("\(declaration.name) (outside its tests)") }
+        for part in parts.dropFirst() where part.contains(made) {
+            let attribute = part.prefix { $0 != "\n" }
+            if !attribute.contains(".testWindows") {
+                let test = part.firstMatch(of: /func (\w+)/).map { String($0.output.1) } ?? "?"
+                found.append("\(declaration.name).\(test)")
+            }
+        }
+        return found
+    }
+
+    @Test func theScanReadsSuitesAndTests() {
+        let source = """
+            @MainActor
+            @Suite(.testWindows)
+            struct Marked {
+                func window() -> NSWindow { \(Self.made)) }
+            }
+
+            struct ByTest {
+                @Test(.testWindows) func one() { _ = \(Self.made)) }
+                @Test func two() { _ = \(Self.made)) }
+                @Test func three() {}
+            }
+
+            struct Helper {
+                func window() -> NSWindow { \(Self.made)) }
+                @Test(.testWindows) func four() {}
+            }
+            """
+        let found = Self.declarations(in: source)
+        #expect(found.map(\.name) == ["Marked", "ByTest", "Helper"])
+        #expect(found[0].attributes == "@MainActor\n@Suite(.testWindows)")
+        #expect(found.flatMap(Self.unmarked) == ["ByTest.two", "Helper (outside its tests)"])
+    }
+
     @Test func everyWindowATestMakesIsATestWindowClosedWithItsTest() throws {
         let files = try Self.sources()
         #expect(files.count > 100, "the target's sources were not found")
         let plain = files.filter { $0.name != "TestWindows.swift" && $0.text.contains(Self.plain) }.map(\.name)
         #expect(plain.isEmpty, "make a TestWindow, not a plain window: \(plain)")
-        let unowned = files.filter { $0.text.contains(Self.made) && !$0.text.contains(".testWindows") }.map(\.name)
-        #expect(unowned.isEmpty, "mark the suites that make test windows `.testWindows`: \(unowned)")
+        let unmarked = files.filter { $0.name != "TestWindows.swift" }
+            .flatMap { Self.declarations(in: $0.text) }.flatMap(Self.unmarked)
+        #expect(unmarked.isEmpty, "mark the suites or tests that make test windows `.testWindows`: \(unmarked)")
     }
 
-    @Test func aTestWindowStaysOffEveryScreenAndInvisible() {
+    @Test(.testWindows) func aTestWindowStaysOffEveryScreenAndInvisible() {
         let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         window.makeKeyAndOrderFront(nil)
@@ -42,7 +108,7 @@ import Testing
 
     struct Failure: Error {}
 
-    @Test func theWindowsOfATestAreClosedWhenItEndsPassedOrFailed() async throws {
+    @Test(.testWindows) func theWindowsOfATestAreClosedWhenItEndsPassedOrFailed() async throws {
         var made: [TestWindow] = []
         func make() {
             let window = TestWindow(
@@ -61,10 +127,10 @@ import Testing
             }
         }
         #expect(made.count == 2 && made.allSatisfy { !$0.isVisible })
-        // Made outside any test's scope, a window is still a test window, only not closed for it.
+        // The test's own scope (`.testWindows`) closes what it makes outside the two above.
         make()
-        #expect(TestWindows.owner == nil && made.last?.alphaValue == 0)
-        made.last?.close()
+        let owner = try #require(TestWindows.owner)
+        #expect(owner.windows.contains { $0 === made.last } && made.last?.alphaValue == 0)
     }
 
     @Test func testsWithWindowsTakeTurns() async throws {

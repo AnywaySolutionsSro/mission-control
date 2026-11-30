@@ -138,11 +138,13 @@ private final class SlowRunner: ProcessRunning, Sendable {
         defer { h.cleanup() }
         let id = try await h.start()
         // The runner answers only after an hour, so a call that comes back at all came back at
-        // its deadline. No wall-clock bound is checked: a busy machine can stretch a 200 ms
-        // deadline past any bound a test would pick (it once took over 2 s in a loaded gate).
+        // its deadline. The bound on the time is generous on purpose: a busy machine stretched
+        // the 200 ms deadline past 2 s in a loaded gate; two minutes is far below the hour.
         let slow = sources(SlowRunner(.seconds(3_600)), deadline: .milliseconds(200))
+        let began = ContinuousClock.now
         #expect(await h.engine.supervisorPorts(sessionIds: [id], using: slow) == nil)
         #expect(await h.engine.supervisorHealth(sessionIds: [id], using: slow) == nil)
+        #expect(ContinuousClock.now - began < .seconds(120))
         await h.engine.stopAgent(of: id)
     }
 

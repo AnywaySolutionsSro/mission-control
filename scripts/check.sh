@@ -16,9 +16,16 @@ fi
 # (a time limit only cancels it, and a test that ignores cancellation runs on) keeps its helper
 # alive, and a run stopped from outside (`timeout`, Ctrl-C) leaves its helpers behind, with any
 # test windows they opened. So this run's helpers are found by their bundle path in this
-# worktree, stopped whenever the check ends, and none may outlive the tests.
+# worktree's coverage build, stopped whenever the check ends, and none may outlive the tests.
+#
+# MC_CHECK_BUILD and MC_CHECK_COVERAGE replace the build and the test step, for
+# scripts/check-selftest.sh only.
 TEST_DEADLINE="${MC_TEST_DEADLINE:-2400}"
-helpers() { pgrep -f "swiftpm-testing-helper --test-bundle-path $PWD/.build/coverage/" || true; }
+BUILD_STEP="${MC_CHECK_BUILD:-swift build}"
+COVERAGE_STEP="${MC_CHECK_COVERAGE:-scripts/coverage.sh}"
+# The real path, with every character a regular expression gives a meaning escaped.
+HELPER_ROOT="$(pwd -P | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+helpers() { pgrep -f "swiftpm-testing-helper --test-bundle-path $HELPER_ROOT/\\.build/coverage/" || true; }
 stop_helpers() {
     local running
     running="$(helpers)"
@@ -30,32 +37,57 @@ stop_helpers() {
     # shellcheck disable=SC2086
     [[ -z "$running" ]] || kill -9 $running 2>/dev/null || true
 }
-trap stop_helpers EXIT
-trap 'echo "check: stopped, ending the test helpers" >&2; [[ -z "${tests:-}" ]] || kill "$tests" 2>/dev/null; exit 130' INT TERM
+tests=""
+watchdog=""
+# The test step runs in a process group of its own: ending the group ends coverage.sh,
+# `swift test` and anything else it started.
+stop_tests() {
+    [[ -z "$watchdog" ]] || kill "$watchdog" 2>/dev/null || true
+    [[ -z "$tests" ]] || kill -TERM -- "-$tests" 2>/dev/null || true
+    stop_helpers
+    [[ -z "$tests" ]] || kill -KILL -- "-$tests" 2>/dev/null || true
+}
+trap stop_tests EXIT
+trap 'echo "check: stopped, ending the tests" >&2; exit 130' INT
+trap 'echo "check: stopped, ending the tests" >&2; exit 143' TERM
 
-swift build
+$BUILD_STEP
 
 # The tests run in the background, so a stop from outside reaches the traps at once. A run
 # past TEST_DEADLINE seconds is taken as hung: where each helper is goes to .build, then the
-# helpers are ended and the coverage step fails.
-scripts/coverage.sh &
+# test step's whole group is ended (a build or a lock that hangs has no helper) and it fails.
+# The watchdog also ends when this script is gone.
+set -m
+$COVERAGE_STEP &
 tests=$!
+set +m
 (
     trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
-    sleep "$TEST_DEADLINE" &
-    sleeper=$!
-    wait "$sleeper"
+    parent=$$
+    started=$SECONDS
+    while (( SECONDS - started < TEST_DEADLINE )); do
+        kill -0 "$parent" 2>/dev/null || exit 0
+        sleep 2 &
+        sleeper=$!
+        wait "$sleeper"
+    done
+    echo "check: FAILED, the tests ran past ${TEST_DEADLINE}s" >&2
     for pid in $(helpers); do
-        echo "check: FAILED, the tests ran past ${TEST_DEADLINE}s; helper $pid's stacks are in .build/hung-helper-$pid.txt" >&2
+        echo "check: helper $pid's stacks are in .build/hung-helper-$pid.txt" >&2
         /usr/bin/sample "$pid" 5 -file ".build/hung-helper-$pid.txt" >/dev/null 2>&1 || true
     done
+    kill -TERM -- "-$tests" 2>/dev/null || true
     stop_helpers
+    kill -KILL -- "-$tests" 2>/dev/null || true
 ) &
 watchdog=$!
 status=0
 wait "$tests" || status=$?
 kill "$watchdog" 2>/dev/null || true
 wait "$watchdog" 2>/dev/null || true
+watchdog=""
+# Finished: its group id may be another process's from now on.
+tests=""
 [[ $status -eq 0 ]] || exit "$status"
 
 # Every helper ends with its run; one still here is a test process that would not exit.
@@ -72,6 +104,8 @@ fi
 python3 -I scripts/fake-agent.py --self-test
 # The reader of the test log that tells snapshot drift from a real failure.
 python3 -I scripts/snapshot-drift.py --self-test
+# This script, stopped while its tests run, leaves nothing behind (never from inside itself).
+[[ -n "${MC_CHECK_COVERAGE:-}" ]] || scripts/check-selftest.sh
 
 # terminal-parity.sh's exit status, which callers read: a stand-in app that exits at once, so
 # no host, broker or agent starts (needs tmux, jq, python3, git, uuidgen and openssl).

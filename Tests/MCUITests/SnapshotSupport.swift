@@ -113,9 +113,9 @@ func assertAppearances(
     line: UInt = #line,
     column: UInt = #column
 ) {
-    // A real window on screen (the composer's hit tests open one, and suspend while it is
-    // up) changes how AppKit aligns text in offscreen views: a text field's placeholder
-    // moves by a pixel. It is put away for the render and brought back as it was.
+    // A real window on screen changes how AppKit aligns text in offscreen views: a text
+    // field's placeholder moves by a pixel. Such a window is put away for the render and
+    // brought back as it was. Test windows are left alone (`RealWindows.putAway`).
     let restoreWindows = RealWindows.putAway()
     defer { restoreWindows() }
     let compare = SnapshotPolicy.shouldCompare()
@@ -172,11 +172,18 @@ func assertAppearances(
 }
 
 /// The app's visible windows, hidden while a snapshot renders.
+///
+/// Test windows (`TestWindow`) are not touched. They never show on a screen, and one may belong
+/// to a window test suspended between its steps: ordering it out and back would take its key
+/// status away and give it back, and SwiftUI then moves its keyboard. A snapshot cannot take the
+/// window turn instead (`WindowTurn`): it renders synchronously on the main actor, and waiting
+/// there for the turn would stop the very window test that has to finish to give it back.
 @MainActor
 enum RealWindows {
-    /// Orders every visible window out and returns what puts them back, key window last.
+    /// Orders every visible window that is not a test window out and returns what puts them
+    /// back, key window last.
     static func putAway() -> @MainActor () -> Void {
-        let visible = NSApplication.shared.windows.filter(\.isVisible)
+        let visible = NSApplication.shared.windows.filter { $0.isVisible && !($0 is TestWindow) }
         let key = visible.first(where: \.isKeyWindow)
         visible.forEach { $0.orderOut(nil) }
         return {

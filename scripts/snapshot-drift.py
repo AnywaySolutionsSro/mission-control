@@ -15,10 +15,11 @@ gate runs the tests this prints once more, alone, and passes them only if they m
 import re
 import sys
 
-ISSUE = re.compile(r"✘ Test (.+?) recorded an issue")
+ISSUE = re.compile(r"✘ Test (.+?) recorded (an|a known) issue")
 SNAPSHOT = re.compile(r'↳ Snapshot ".*" does not match reference\.')
 # A test process that died: its other tests never reported, whatever the rest says.
 CRASH = re.compile(r"Exited with (unexpected )?signal|Fatal error:|terminating due to uncaught|Test process crashed")
+RUN_START = re.compile(r"Test run started\.")
 RUN_END = re.compile(r"Test run with \d+ tests? in \d+ suites? (passed|failed)")
 # A parameterised case names its function last: "… to foo(x:)".
 CASE = re.compile(r"(?:.* to )?([A-Za-z_][A-Za-z0-9_]*\([A-Za-z0-9_:]*\))")
@@ -27,25 +28,30 @@ CASE = re.compile(r"(?:.* to )?([A-Za-z_][A-Za-z0-9_]*\([A-Za-z0-9_:]*\))")
 def classify(lines):
     """(status, test names): status is "clean", "snapshots" or "other"."""
     names, other = [], False
-    ended = failed = False
+    starts = ends = 0
+    failed = False
     for index, line in enumerate(lines):
         if CRASH.search(line):
             other = True
-        end = RUN_END.search(line)
-        if end:
-            ended = True
+        starts += len(RUN_START.findall(line))
+        for end in RUN_END.finditer(line):
+            ends += 1
             failed = failed or end.group(1) == "failed"
-        issue = ISSUE.search(line)
-        if not issue or "known issue" in line:
-            continue
+        issues = list(ISSUE.finditer(line))
         following = lines[index + 1] if index + 1 < len(lines) else ""
-        name = CASE.fullmatch(issue.group(1).strip())
-        if SNAPSHOT.search(following) and name:
-            if name.group(1) not in names:
-                names.append(name.group(1))
-        else:
-            other = True
-    if not ended or other or (failed and not names):
+        for position, issue in enumerate(issues):
+            if issue.group(2) == "a known":
+                continue
+            name = CASE.fullmatch(issue.group(1).strip())
+            # Only the last issue on a line is followed by its own details.
+            last = position == len(issues) - 1
+            if last and name and SNAPSHOT.search(following):
+                if name.group(1) not in names:
+                    names.append(name.group(1))
+            else:
+                other = True
+    # Every test process that started must have said how its run ended.
+    if ends == 0 or ends != starts or other or (failed and not names):
         return "other", []
     return ("snapshots", names) if names else ("clean", [])
 
@@ -56,6 +62,7 @@ def test_filter(names):
 
 def self_test():
     snap = [
+        "◇ Test run started.",
         "✘ Test theAddFlow() recorded an issue at A.swift:1:2: Issue recorded",
         '↳ Snapshot "settings-add-dark" does not match reference.',
         "✘ Test theAddFlow() recorded an issue at A.swift:1:2: Issue recorded",
@@ -71,14 +78,24 @@ def self_test():
         "↳ 1 == 2 → false",
     ] + snap[-1:]
     assert classify(expectation)[0] == "other"
-    known = ["✘ Test flaky() recorded a known issue at D.swift:1:1: Known issue",
+    known = ["◇ Test run started.",
+             "✘ Test flaky() recorded a known issue at D.swift:1:1: Known issue",
              "━ Test run with 3 tests in 1 suite passed after 1.0 seconds with 1 known issue."]
     assert classify(known) == ("clean", [])
     # A crash leaves no end of the run; a failed run without a recorded issue is not drift.
     assert classify(snap[:2])[0] == "other"
-    assert classify(["✘ Test run with 3 tests in 1 suite failed after 1.0 seconds with 1 issue."])[0] == "other"
+    assert classify(["◇ Test run started.", "✘ Test run with 3 tests in 1 suite failed after 1.0 seconds with 1 issue."])[0] == "other"
+    # Two test processes started and one said how it ended: the other died.
+    assert classify(["◇ Test run started."] + snap)[0] == "other"
+    # A known issue glued to a real one on the same line: the real one still counts.
+    glued = ["◇ Test run started.",
+             "✘ Test flaky() recorded a known issue at D.swift:1:1: Known✘ Test sum() recorded an issue at C.swift:5:6: Expectation failed",
+             "↳ 1 == 2 → false",
+             "✘ Test run with 2 tests in 1 suite failed after 1.0 seconds with 2 issues (including 1 known issue)."]
+    assert classify(glued)[0] == "other"
     assert classify(snap + ["error: Exited with unexpected signal code 11"])[0] == "other"
-    case = ["✘ Test case passing 1 argument x → 1 to shows(x:) recorded an issue at E.swift:1:1: Issue recorded",
+    case = ["◇ Test run started.",
+            "✘ Test case passing 1 argument x → 1 to shows(x:) recorded an issue at E.swift:1:1: Issue recorded",
             '↳ Snapshot "x-dark" does not match reference.',
             "✘ Test run with 1 test in 1 suite failed after 1.0 seconds with 1 issue."]
     assert classify(case) == ("snapshots", ["shows(x:)"]), classify(case)
