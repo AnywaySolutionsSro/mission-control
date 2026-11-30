@@ -44,7 +44,6 @@ struct HandoffRefusal: Error, Equatable {
     static let unknownSession = HandoffRefusal(reason: HostErrorText.unknownSession)
     static let store = HandoffRefusal(reason: HostErrorText.storeFailure)
     static let launch = HandoffRefusal(reason: "the session's launch record could not be read")
-    static let notDriven = HandoffRefusal(reason: "this session is not driven by Octopod")
     static let noConversation = HandoffRefusal(reason: "the session has no conversation yet; send a message first")
     static let agentMissing = HandoffRefusal(reason: "the agent is not installed")
     static let stillDriven = HandoffRefusal(reason: "the agent is still running")

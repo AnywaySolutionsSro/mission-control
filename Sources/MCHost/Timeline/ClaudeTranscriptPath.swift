@@ -6,7 +6,7 @@ import Foundation
 /// `-` (one per UTF-16 unit, as Claude Code's JavaScript does).
 public enum ClaudeTranscriptPath {
     /// Claude Code shortens longer project names and appends a hash we do not reproduce;
-    /// such sessions are found through the hook's `transcript_path` instead.
+    /// such a transcript is not found by its path.
     static let maxProjectNameLength = 200
     static let maxPathBytes = Int(PATH_MAX) - 1
 

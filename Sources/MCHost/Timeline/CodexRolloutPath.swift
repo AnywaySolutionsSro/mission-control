@@ -3,8 +3,8 @@ import Foundation
 
 /// Where Codex writes a session's rollout: `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-…jsonl`.
 /// The file name carries a timestamp and the thread id, so it is not derived from the
-/// session: the SessionStart hook reports it, and it is accepted only when it passes
-/// `validate`.
+/// session: the file of a thread is looked for by its id (`ColdHistory`), and accepted only
+/// when it passes `validate`.
 public enum CodexRolloutPath {
     static let maxPathBytes = Int(PATH_MAX) - 1
     /// Directories between the root and the file: Codex uses three (year, month, day).

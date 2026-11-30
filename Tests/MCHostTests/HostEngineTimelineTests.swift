@@ -4,18 +4,16 @@ import MCSocket
 import Testing
 @testable import MCHost
 
-/// An engine whose timeline reads `dir`'s transcript for every session.
+/// An engine whose timeline `dir` feeds for session `s-1`.
 private func withTimelineEngine(
     servers: Bool = false,
-    _ body: (EngineHarness, TranscriptDir, TimelineService) async throws -> Void
+    realClock: Bool = false,
+    _ body: (EngineHarness, TimelineFeed, TimelineService) async throws -> Void
 ) async throws {
-    let dir = try TranscriptDir()
-    let service = manualService(dir)
+    let service = manualService(realClock: realClock)
+    let dir = TimelineFeed(service)
     let harness = try EngineHarness(timeline: service)
-    defer {
-        harness.cleanup()
-        dir.cleanup()
-    }
+    defer { harness.cleanup() }
     guard servers else { return try await body(harness, dir, service) }
     let control = try ControlServer(engine: harness.engine, path: harness.paths.controlSocket.path)
     try control.start()
@@ -35,7 +33,7 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
     @Test func aWatchIsAnsweredThroughTheClient() async throws {
         try await withTimelineEngine { h, dir, service in
             try h.addSession()
-            try dir.append("a hello\n")
+            await dir.append("a hello\n")
             let client = OutboxRecorder()
             defer { client.stop() }
             #expect(await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox) == [])
@@ -67,12 +65,12 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
             _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox)
             #expect(await client.waitFor { $0.count == 1 })
             #expect(await h.engine.handle(.retire(sessionId: "s-1")) == [])
-            try dir.append("a late\n")
+            #expect(await service.itemCount("s-1") == nil)
+            await dir.append("a late\n")
             await service.tick("s-1")
             // A push that was sent would arrive well within this.
             try await Task.sleep(for: .milliseconds(50))
             #expect(client.messages.count == 1)
-            #expect(await service.itemCount("s-1") == nil)
         }
     }
 
@@ -87,26 +85,9 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
         }
     }
 
-    @Test func aMovedTranscriptIsFollowedWhenValid() async throws {
-        try await withTimelineEngine { h, dir, service in
-            try h.addSession()
-            let client = OutboxRecorder()
-            defer { client.stop() }
-            _ = await h.engine.handle(.watchTimeline(sessionId: "s-1", after: nil), client: client.outbox)
-            let next = dir.project.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl")
-            try dir.append("x fresh\n", to: next)
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: next.path))
-            await service.tick("s-1")
-            #expect(await client.waitFor { batches($0).last == ["x"] })
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: "/etc/passwd") == false)
-            #expect(await h.engine.transcriptMoved(sessionId: "nope", path: next.path) == false)
-        }
-    }
-
-    @Test func noMovesWithoutATimeline() async throws {
+    @Test func aGoneClientWithoutATimelineIsFine() async throws {
         try await withHarness { h in
             try h.addSession()
-            #expect(await h.engine.transcriptMoved(sessionId: "s-1", path: "/x/y.jsonl") == false)
             await h.engine.clientGone(UUID())
         }
     }
@@ -117,7 +98,7 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
         try await withTimelineEngine(servers: true) { h, dir, _ in
             try h.addSession()
             let long = String(repeating: "word ", count: 20_000)
-            try dir.append("a \(long)\n")
+            await dir.append("a \(long)\n")
             let connection = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
             try await send(ClientMessage.hello(cursor: nil, features: ClientFeature.announced), on: connection)
             try await send(ClientMessage.watchTimeline(sessionId: "s-1", after: nil), on: connection)
@@ -156,9 +137,10 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
     }
 
     @Test func pushesReachOnlyTheWatchingConnection() async throws {
-        try await withTimelineEngine(servers: true) { h, dir, service in
+        // A client that announced nothing is paced as slow: the push waits out its pace.
+        try await withTimelineEngine(servers: true, realClock: true) { h, dir, service in
             try h.addSession()
-            try dir.append("a first\n")
+            await dir.append("a first\n")
             let watching = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
             let other = try await UnixSocketClient.connect(path: h.paths.controlSocket.path)
             try await send(ClientMessage.watchTimeline(sessionId: "s-1", after: nil), on: watching)
@@ -168,7 +150,8 @@ private func batches(_ messages: [ServerMessage]) -> [[String]] {
                 return
             }
             #expect(items.map(\.id) == ["a"])
-            try dir.append("b second\n")
+            await dir.append("b second\n")
+            try await Task.sleep(for: .milliseconds(Int(DeltaPacer.slowest * 1_000) + 50))
             await service.tick("s-1")
             let push = try await readMessage(ServerMessage.self, from: watching)
             guard case .timeline(_, let pushed, false) = push else {

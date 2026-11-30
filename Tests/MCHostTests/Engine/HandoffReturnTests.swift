@@ -211,7 +211,7 @@ import Testing
         // The user quit the agent in the terminal: its window is gone.
         t.tmux.set { $0.windows = [] }
         let events = await t.h.subscribe()
-        #expect(try await t.engine.reconcileSessions() == [])
+        try await t.engine.reconcileSessions()
         #expect(t.drive(session.id) == .structured)
         #expect(await t.h.status(session.id) == .idle)
         #expect(await events.waitFor { $0.contains { $0.updatedSession?.drive == .structured } })
@@ -246,21 +246,6 @@ import Testing
         try await t.engine.reconcileSessions()
         #expect(t.drive(session.id) == .structured)
         #expect(log.contains("closing a stray terminal window failed"))
-    }
-
-    @Test func aTerminalReturnsEvenWhenTheOldSessionsCannotBeReconciled() async throws {
-        let t = try await HandoffHarness()
-        defer { t.h.cleanup() }
-        let session = try await t.started()
-        #expect(await t.open(session.id) == [])
-        t.tmux.set { $0.windows = [] }
-        // A session of the old engine that tmux no longer has, and a store that cannot end it.
-        try t.h.addSession(id: "old", status: .idle)
-        t.h.clock.advance(by: HostEngine.sessionStartGrace + 1)
-        try t.h.breakTable("events")
-        await #expect(throws: (any Error).self) { try await t.engine.reconcileSessions() }
-        // The terminal returned all the same.
-        #expect(t.drive(session.id) == .structured)
     }
 
     @Test func theTicksTidyIsNeverTakenForAnOpen() async throws {

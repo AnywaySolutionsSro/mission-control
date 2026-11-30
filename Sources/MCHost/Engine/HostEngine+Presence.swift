@@ -41,8 +41,6 @@ extension HostEngine {
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
             return Self.startStatement(path, mode, proof)
-        case .answerTrustPrompt(let sessionId, true, let proof):
-            return (.trust(sessionId: sessionId), proof)
         case .addProjectSource(let path, let kind, let depth, _, let proof):
             return (.addSource(path: path, kind: kind, depth: depth ?? ProjectSourceLimits.depths.lowerBound), proof)
         case .removeProjectSource(let path, let proof):

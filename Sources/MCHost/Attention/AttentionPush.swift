@@ -34,19 +34,6 @@ extension NtfyNotifier {
 
 /// The phone push for each kind: "<project> …", never anything the agent wrote.
 public enum AttentionPush {
-    /// `StopFailure`'s documented `error` values that mean the login expired or was refused.
-    static let loginErrors: Set<String> = ["authentication_failed", "oauth_org_not_allowed"]
-    /// Values that mean a usage, rate or billing limit stopped the turn.
-    static let limitErrors: Set<String> = ["rate_limit", "billing_error", "account_on_hold"]
-
-    /// The kind a `StopFailure` with this `error` value stands for.
-    public static func kind(forStopError error: String?) -> AttentionKind {
-        guard let error else { return .errored }
-        if loginErrors.contains(error) { return .loginRequired }
-        if limitErrors.contains(error) { return .limitReached }
-        return .errored
-    }
-
     /// The push for a session whose agent crashed (kind `errored`).
     public static func crashedHeadline(project: String) -> String {
         project + "'s agent crashed · resume it in the app"
@@ -68,7 +55,6 @@ public enum AttentionPush {
         case .errored: project + " stopped with an error"
         case .loginRequired: project + " needs you to log in"
         case .limitReached: project + " hit a usage limit"
-        case .needsTerminal: project + " needs its terminal"
         case .finished: project + " finished its turn"
         case .stuck: project + " seems stuck"
         }

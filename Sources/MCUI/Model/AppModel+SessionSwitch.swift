@@ -23,10 +23,10 @@ extension AppModel {
         isShowingSession ? currentProjectSessions : []
     }
 
-    /// Sessions that wait on you (a question, an approval or a trust prompt), project by
-    /// project in the sidebar's order.
+    /// Sessions that wait on you (a question or an approval), project by project in the
+    /// sidebar's order.
     public var sessionsNeedingYou: [SessionRowModel] {
-        let waiting = Set(sessions.filter { $0.status == .waitingOnMe || $0.trustPrompt != nil }.map(\.id))
+        let waiting = Set(sessions.filter { $0.status == .waitingOnMe }.map(\.id))
         return sidebarProjects.flatMap(\.sessions).filter { waiting.contains($0.id) }
     }
 

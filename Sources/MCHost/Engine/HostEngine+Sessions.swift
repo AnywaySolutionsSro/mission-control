@@ -165,7 +165,7 @@ extension HostEngine {
                 await self.leaveUnreachable(session.id, notice: self.notStoppedNotice(of: session.id))
                 throw AgentFailure.refused(Self.notStoppedCode)
             }
-            if session.drive != .structured {
+            if session.drive == .terminal {
                 // A conversation open in a terminal: its window goes with the session.
                 do {
                     try await self.tmux.kill(name: session.name)
@@ -180,18 +180,12 @@ extension HostEngine {
     }
 
     func remove(_ session: SessionInfo) async throws(StoreFailure) {
-        needsTerminal.remove(session.id)
-        dialogState.forget(session.id)
-        codexHooksSeen.remove(session.id)
         forgetDrive(of: session.id)
         forgetLifecycle(of: session.id)
-        lastSeen[session.id] = nil
         do {
             try store.removeSession(id: session.id)
             // Before clients hear of the removal: no timeline push follows it.
             await timeline?.remove(sessionId: session.id)
-            paths.removeSettings(sessionId: session.id)
-            endedSessions.remove(session.id)
             reviewStarts.remove(session.id)
             reviewOpenings.remove(session.id)
             await removeAttachments(of: session.id)

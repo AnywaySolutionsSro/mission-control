@@ -148,9 +148,10 @@ import Testing
         try t.h.store.setConversation(HandoffHarness.conversation, sessionId: "twin")
         #expect(await t.open("twin") == openError(.noConversation))
         try t.h.store.removeSession(id: "twin")
-        // A session no driver runs.
+        // A session stored without a drive reads as a driven one: with no conversation
+        // yet, it has nothing to hand over.
         try t.h.addSession(id: "old", status: .idle)
-        #expect(await t.open("old") == openError(.notDriven))
+        #expect(await t.open("old") == openError(.noConversation))
         #expect(t.agents[1].stops == 0)
         #expect(t.steps == before)
         #expect(await t.engine.liveSessionIds == [session.id])

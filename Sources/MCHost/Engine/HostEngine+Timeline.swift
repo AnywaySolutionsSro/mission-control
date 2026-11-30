@@ -40,34 +40,32 @@ extension HostEngine {
     static let excerptsPerSession = 6
 
     /// Recent conversation excerpts of the project's sessions, most recently active session
-    /// first, for the supervisor. Raw transcript text: `ProjectContextGatherer` keeps at
+    /// first, for the supervisor. The agents' raw text: `ProjectContextGatherer` keeps at
     /// most `ProjectContext.maxExcerpts`, cleans and cuts each, and the prompt fences them
     /// as untrusted data.
     public func timelineExcerpts(projectPath: String) async -> [String] {
-        guard let timeline else { return [] }
         var excerpts: [String] = []
         let sessions = storedSessions().filter { $0.projectPath == projectPath }
         for session in sessions.sorted(by: { $0.lastActivity > $1.lastActivity }) {
-            excerpts += await timeline.excerpts(of: session, limit: Self.excerptsPerSession)
+            // The gatherer keeps the first `maxExcerpts`: no older session's disk is read past them.
+            guard excerpts.count < ProjectContext.maxExcerpts else { break }
+            excerpts += await supervisorExcerpts(of: session, limit: Self.excerptsPerSession)
         }
         return excerpts
+    }
+
+    /// The session's latest `limit` messages for the supervisor. A cold session whose
+    /// conversation no one loaded in this run gets it from what its agent left on disk first
+    /// (`seedColdHistory`: `ColdHistory`, bounded, read off the engine's actor, once per run),
+    /// as a watch would. The text is the agent's own: the caller cleans, cuts and fences it.
+    func supervisorExcerpts(of session: SessionInfo, limit: Int) async -> [String] {
+        guard let timeline else { return [] }
+        await seedColdHistory(of: session)
+        return await timeline.excerpts(of: session, limit: limit)
     }
 
     /// The excerpts as the supervisor asks for them (through its own wiring); none without one.
     public func supervisorExcerpts(projectPath: String) async -> [String] {
         await supervisor?.timeline(projectPath) ?? []
-    }
-
-    /// The session's agent moved to another transcript. Accepted only for a known session
-    /// that is not fed by its driver, and a path its agent may write:
-    /// `~/.claude/projects/<project>/<uuid>.jsonl`, or for Codex an existing
-    /// `~/.codex/sessions/…/rollout-*.jsonl` regular file owned by this user.
-    @discardableResult
-    public func transcriptMoved(sessionId: String, path: String) async -> Bool {
-        guard let timeline, let session = try? session(sessionId), await timeline.move(session, to: path) else {
-            log("host: ignored a transcript path for session \(sessionId)")
-            return false
-        }
-        return true
     }
 }

@@ -13,20 +13,18 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable, Hashable {
     case loginRequired
     /// A usage limit or rate limit stopped the session.
     case limitReached
-    /// The session sits on a screen the host does not recognise.
-    case needsTerminal
     /// The turn ended and the result has not been looked at.
     case finished
     /// Working, but nothing has changed for a while.
     case stuck
 
-    /// Lower comes first: approvals and questions, then errors, login, limits and unknown
-    /// screens, then finished turns, then stuck sessions.
+    /// Lower comes first: approvals and questions, then errors, login and limits, then
+    /// finished turns, then stuck sessions.
     public var priority: Int {
         switch self {
         case .approval: 0
         case .question: 1
-        case .errored, .loginRequired, .limitReached, .needsTerminal: 2
+        case .errored, .loginRequired, .limitReached: 2
         case .finished: 3
         case .stuck: 4
         }
@@ -40,7 +38,6 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable, Hashable {
         case .errored: "Session errored"
         case .loginRequired: "Login required"
         case .limitReached: "Usage limit reached"
-        case .needsTerminal: "Needs the terminal"
         case .finished: "Turn finished"
         case .stuck: "Session seems stuck"
         }
@@ -53,7 +50,7 @@ public enum AttentionKind: String, Codable, Sendable, CaseIterable, Hashable {
     public var pushesByDefault: Bool {
         switch self {
         case .approval, .question, .errored, .loginRequired: true
-        case .limitReached, .needsTerminal, .finished, .stuck: false
+        case .limitReached, .finished, .stuck: false
         }
     }
 

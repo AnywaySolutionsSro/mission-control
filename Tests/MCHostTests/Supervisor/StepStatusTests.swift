@@ -43,11 +43,10 @@ import Testing
         }
     }
 
-    @Test func aSessionStuckOnAScreenNeedsYou() {
-        let stuck = Self.session(.working, needsTerminal: true)
-        #expect(StepStatus.derived(step: s, session: stuck, unreviewedChanges: 0, proposalOpen: false) == .needsYou)
-        let notStuck = Self.session(.working, needsTerminal: false)
-        #expect(StepStatus.derived(step: s, session: notStuck, unreviewedChanges: 0, proposalOpen: false) == .running)
+    /// The terminal engine's flag, from an older host, says nothing: the session's status does.
+    @Test func theTerminalEnginesFlagIsNotRead() {
+        let flagged = Self.session(.working, needsTerminal: true)
+        #expect(StepStatus.derived(step: s, session: flagged, unreviewedChanges: 0, proposalOpen: false) == .running)
     }
 
     @Test func anEndedSessionWithUnreviewedChangesNeedsYou() {

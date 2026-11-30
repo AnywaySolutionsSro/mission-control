@@ -11,7 +11,6 @@ enum AttentionKindText {
         case .errored: "A turn failed or the session crashed."
         case .loginRequired: "The agent has to log in again."
         case .limitReached: "A usage or rate limit stopped the session."
-        case .needsTerminal: "A session is on a screen only the terminal can answer."
         case .finished: "A turn ended and its result is ready to review."
         case .stuck: "A session has been working with no update for a while."
         }

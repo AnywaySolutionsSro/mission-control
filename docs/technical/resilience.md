@@ -38,7 +38,7 @@ The Studio runs unattended. This page covers what happens when the host, the app
 1. `tmux.relock()`: the locked tmux configuration is applied to a running server.
 2. `reattachSessions(after:)` (`Sources/MCHost/Engine/HostEngine+Reattach.swift`): the brokers are scanned and each session is re-attached, collected or left cold. See [Re-attaching at start](#re-attaching-at-start).
 3. `listLingeringTerminals()`: the TUIs a build from before structured sessions left in tmux are listed, and their conversations are held. Nothing is ended. See [session-engine-structured.md](session-engine-structured.md#lingering-sessions).
-4. `sweepWorktrees`, `removeOrphanSettings`, `sweepAttachmentsIfDue`, `pruneDecisions`.
+4. `sweepWorktrees`, `removeOldEngineFiles` (what the terminal engine left in the data folder, [session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)), `sweepAttachmentsIfDue`, `pruneDecisions`.
 
 No agent is launched here. Agents that outlived the last run are re-attached. A cold session's agent starts when the session is next used (`HostEngine.ensureRunning`), or at once with `ResilienceConfig.autoResume`.
 

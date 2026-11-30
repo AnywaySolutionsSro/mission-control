@@ -30,10 +30,6 @@ public actor HostEngine {
     public static let undecidedReason = DecisionRecord.undecidedRuleReason
     /// Snapshots carry at most this many resolved decisions, the newest first.
     public static let maxSnapshotResolved = 50
-    /// Notifications that really ask the user for something. Not `idle_prompt`: Claude Code
-    /// sends it about a minute after any turn ends, even while a background shell it will
-    /// continue from is still running, so it said "waiting on you" when nothing was asked.
-    static let attentionTypes: Set<String> = ["agent_needs_input", "elicitation_dialog"]
 
     let store: Store
     let rules: RuleEngine
@@ -43,7 +39,6 @@ public actor HostEngine {
     var phone: PhoneApprovals?
     let paths: HostPaths
     private(set) var config: HostConfig
-    let hookBinary: URL
     let clock: @Sendable () -> Date
     let eventsKept: Int
     let log: @Sendable (String) -> Void
@@ -62,29 +57,15 @@ public actor HostEngine {
     /// How many remote clients are connected. The Studio's own window does not count:
     /// it is open whether or not anyone sits at it.
     var remoteClientCount: Int { remoteSubscribers.count }
-    /// Sessions whose agent reported `SessionEnd`: reconciled away as soon as tmux has
-    /// no session for them, without waiting out `sessionStartGrace`.
-    var endedSessions: Set<String> = []
-    /// The subscription limits the status line last reported, shared by every session.
+    /// Claude's subscription limits as a session last reported them, shared by every session.
     var usage: SubscriptionUsage?
 
-    let dialogs: DialogWatcher
     /// Session worktrees and the Git panel (`HostEngine+Git`).
     let git: GitService
     /// Computes a session's changes for the review (`HostEngine+Review`).
     let review: ChangeReview
     /// Where the review's file text is read: never on this actor.
     var reviewReads = BlockingReads(label: "MCHost.review-reads")
-    let dialogTiming: DialogTiming
-    /// Sessions stuck on a screen the host does not recognise (`SessionInfo.needsTerminal`).
-    /// Kept in memory: after a restart the next stall check finds them again.
-    var needsTerminal: Set<String> = []
-    /// When each session last had a hook or input from the user.
-    var lastSeen: [String: Date] = [:]
-    /// Trust questions on screen, and which sessions' agents have run (`HostEngine+Dialogs`).
-    var dialogState = DialogState()
-    /// Codex sessions that have reported a hook (HostEngine+CodexHook.swift).
-    var codexHooksSeen: Set<String> = []
     /// Agents, sign-in, restarts and updates (Lifecycle/); nil refuses those requests.
     let lifecycle: AgentLifecycle?
     var lifecycleRuntime = LifecycleRuntime()
@@ -151,12 +132,10 @@ public actor HostEngine {
         notifier: NtfyNotifier?,
         paths: HostPaths,
         config: HostConfig,
-        hookBinary: URL,
         clock: @escaping @Sendable () -> Date,
         eventsKept: Int = HostEngine.defaultEventsKept,
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = .standard,
         timeline: TimelineService? = nil,
         supervisor: SupervisorService? = nil,
         gitTools: GitTools,
@@ -181,8 +160,6 @@ public actor HostEngine {
         self.orphanProbe = orphanProbe
         self.newSessionId = newSessionId
         self.git = git ?? GitService(hostRoot: paths.root, tools: gitTools, clock: clock, log: log)
-        self.dialogs = DialogWatcher(tmux: tmux)
-        self.dialogTiming = dialogTiming
         self.sessionPath = sessionPath
         self.timeline = timeline
         self.supervisor = supervisor
@@ -193,7 +170,6 @@ public actor HostEngine {
         self.notifier = notifier
         self.paths = paths
         self.config = config
-        self.hookBinary = hookBinary
         self.clock = clock
         self.eventsKept = eventsKept
         self.log = log
@@ -242,8 +218,9 @@ public actor HostEngine {
     /// kills the agents a crashed run left without one, and marks every other session whose
     /// turn that run cut short as interrupted (`reattachSessions`). No agent is started
     /// here; a cold session's agent starts on its first input or a resume
-    /// (`ensureRunning`). Then the housekeeping: worktrees and settings files nobody owns,
-    /// old attachments and old resolved decisions.
+    /// (`ensureRunning`). Then the housekeeping: worktrees nobody owns, what the terminal
+    /// engine of earlier builds left in the data folder (`removeOldEngineFiles`), old
+    /// attachments and old resolved decisions.
     public func start(after cause: RestartCause = .clean) async throws {
         // Nothing is resumed until the old terminals were listed once (`HostEngine+Lingering`).
         lingering.checked = false
@@ -253,7 +230,7 @@ public actor HostEngine {
         // conversation. Then the TUIs a build from before structured sessions left in tmux.
         await listLingeringTerminals()
         await sweepWorktrees()
-        removeOrphanSettings()
+        removeOldEngineFiles()
         await sweepAttachmentsIfDue()
         pruneDecisions()
     }

@@ -42,12 +42,10 @@ public struct TimelineClient: Sendable {
 }
 
 /// Serves each session's conversation, and the clients watching it. A session's items come
-/// either from its transcript (one tailer and one parser per session: the tmux engine) or,
-/// for a fed session, from the engine (`ingest`, `seed`: structured sessions). Each session
-/// has a bounded item store.
+/// from the engine: its driver's live events (`ingest`) and the history before them
+/// (`seed`). Nothing here reads a transcript. Each session has a bounded item store, kept
+/// when the last watcher leaves.
 ///
-/// A tailed session is read while at least one client watches it; its store and read offset
-/// are kept when the last watcher leaves, so watching again resumes where reading stopped.
 /// Pushes are batched and paced per watcher: apart from the answer to its watch, a watcher
 /// gets at most one push per `pushInterval` and session (with `interval` at least as
 /// long). The tick pushes what is pending every `interval`; `ingest` pushes at once only to
@@ -60,7 +58,7 @@ public struct TimelineClient: Sendable {
 /// store never floods a client's buffer (review R2 M-4).
 public actor TimelineService {
     public struct Settings: Sendable {
-        /// How often a watched transcript is read and pending items are pushed.
+        /// How often pending items are pushed to a watched session's watchers.
         public var interval: Duration = .milliseconds(100)
         /// The least time between two messages to one watcher (spec §8a: 50 ms).
         public var pushInterval: Duration = .milliseconds(50)
@@ -82,19 +80,10 @@ public actor TimelineService {
         /// Encoded items kept per session (spec §8a.2: 32 MB in the host per session's
         /// timeline); the oldest go first, as for `maxItems`.
         public var maxSessionBytes = TimelineStore.defaultMaxBytes
-        public var maxLineBytes = TranscriptTailer.defaultMaxLineBytes
-        public var readBudget = TranscriptTailer.defaultReadBudget
 
         public init() {}
     }
 
-    public typealias ParserFactory = @Sendable (SessionInfo) -> any TimelineParser
-
-    /// Each agent's transcript directory; transcripts are only read from under their
-    /// session's agent's root. An agent without a root has no timeline.
-    nonisolated let roots: [AgentKind: URL]
-    private let locate: @Sendable (SessionInfo) -> URL?
-    private let makeParser: ParserFactory
     let settings: Settings
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -102,64 +91,26 @@ public actor TimelineService {
     private var sessions: [String: SessionTimeline] = [:]
 
     /// - Parameters:
-    ///   - roots: per agent, the directory its transcripts are read from.
-    ///   - locate: a session's transcript before any hook reported one (`nil`: unknown).
-    ///   - sleep: waits between reads; throws when cancelled.
+    ///   - sleep: waits between pushes; throws when cancelled.
     ///   - now: the clock pushes are paced by.
     public init(
-        roots: [AgentKind: URL],
-        locate: @escaping @Sendable (SessionInfo) -> URL?,
-        makeParser: @escaping ParserFactory,
         settings: Settings = Settings(),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         log: @escaping @Sendable (String) -> Void
     ) {
-        self.roots = roots
-        self.locate = locate
-        self.makeParser = makeParser
         self.settings = settings
         self.sleep = sleep
         self.now = now
         self.log = log
     }
 
-    /// Claude Code sessions read `~/.claude/projects` (found by the path rule), Codex
-    /// sessions `~/.codex/sessions` (found only through a reported rollout path).
-    public static func agents(
-        home: String,
-        makeParser: @escaping ParserFactory = TimelineService.parser(for:),
-        log: @escaping @Sendable (String) -> Void
-    ) -> TimelineService {
-        TimelineService(
-            roots: [.claude: ClaudeTranscriptPath.allowedRoot(home: home), .codex: CodexRolloutPath.allowedRoot(home: home)],
-            locate: { session in
-                guard session.agent == .claude else { return nil }
-                return ClaudeTranscriptPath.resolve(cwd: session.projectPath, sessionId: session.id, home: home)
-            },
-            makeParser: makeParser,
-            log: log
-        )
-    }
-
-    /// The parser for the session's agent: Codex rollouts, else Claude Code transcripts.
-    @Sendable public static func parser(for session: SessionInfo) -> any TimelineParser {
-        session.agent == .codex ? CodexRolloutParser() : ClaudeTranscriptParser()
-    }
-
-    /// `path` when it is a transcript `agent` may have written: under its `root` and named
-    /// the way the agent names them. Else `nil`.
-    static func validate(_ path: String, agent: AgentKind, root: URL) -> URL? {
-        agent == .codex ? CodexRolloutPath.validate(path, root: root) : ClaudeTranscriptPath.validate(path, root: root)
-    }
-
     // MARK: - Watches
 
-    /// Reads what is new, answers `client` (everything with `reset` when `after` is nil or
-    /// unknown, else what changed after it) and keeps pushing until it unwatches.
+    /// Answers `client` (everything with `reset` when `after` is nil or unknown, else what
+    /// changed after it) and keeps pushing until it unwatches.
     public func watch(_ session: SessionInfo, after: String?, client: TimelineClient) {
-        let timeline = timeline(for: session)
-        ingest(timeline)
+        let timeline = timeline(for: session.id)
         let changes = after.flatMap { timeline.store.changes(after: $0) }
         var watcher = Watcher(client: client, at: now())
         guard sendFirst(changes ?? timeline.store.all, reset: changes == nil, to: &watcher, session: session.id)
@@ -182,54 +133,30 @@ public actor TimelineService {
         }
     }
 
-    /// The session is gone: tailing stops and its watchers hear nothing more.
+    /// The session is gone: its pushes stop and its watchers hear nothing more.
     public func remove(sessionId: String) {
         let timeline = sessions.removeValue(forKey: sessionId)
         timeline?.loop?.cancel()
         timeline?.pacedPush?.cancel()
     }
 
-    /// The session's agent now writes `path` (after `/clear`, a fork or a resume, or the
-    /// rollout a Codex session reported): reading restarts there, and watchers get the new
-    /// conversation with `reset`. False, and nothing changes, when the agent has no root,
-    /// `validate` refuses the path, or the session is fed (the engine's events are its
-    /// conversation, never a transcript).
-    public func move(_ session: SessionInfo, to path: String) -> Bool {
-        guard let root = roots[session.agent], let transcript = Self.validate(path, agent: session.agent, root: root)
-        else { return false }
-        let timeline = timeline(for: session)
-        guard !timeline.fed else { return false }
-        // The transcript already read (a compaction, or the one found at the first watch):
-        // reading goes on, nothing is sent again (review R2 M-3).
-        guard timeline.tailer?.path != transcript.path else { return true }
-        timeline.restart(tailer: makeTailer(transcript, root: root), parser: makeParser(session))
-        return true
-    }
-
     /// The session's latest messages (what the user asked, what the agent answered), oldest
     /// first, at most `limit`: the supervisor's view of recent work. Tool calls and plans
-    /// are left out. Transcript text is untrusted; the caller bounds, cleans and fences it.
+    /// are left out. The agent's text is untrusted; the caller bounds, cleans and fences it.
+    /// A session the service holds no timeline for has none, and none is made for it.
     public func excerpts(of session: SessionInfo, limit: Int) -> [String] {
-        let timeline = timeline(for: session)
-        ingest(timeline)
-        return timeline.store.all.compactMap { Self.excerpt($0.item) }.suffix(limit)
+        (heldItems(session.id) ?? []).compactMap(Self.excerpt).suffix(limit)
     }
 
     /// Every item the session's timeline holds, oldest first (an export reads them).
     public func items(of session: SessionInfo) -> [TimelineItem] {
-        let timeline = timeline(for: session)
-        ingest(timeline)
-        return timeline.store.all.map(\.item)
+        timeline(for: session.id).store.all.map(\.item)
     }
 
     /// Every item of a timeline the service already holds, oldest first; nil when it holds
-    /// none for `sessionId`. It never creates a timeline, so nothing is located or opened for
-    /// a session no one fed or watched. A held timeline with a tailer reads the transcript's
-    /// new lines first, as any read of it does.
+    /// none for `sessionId`. It never creates a timeline for a session no one fed or watched.
     public func heldItems(_ sessionId: String) -> [TimelineItem]? {
-        guard let timeline = sessions[sessionId] else { return nil }
-        ingest(timeline)
-        return timeline.store.all.map(\.item)
+        sessions[sessionId]?.store.all.map(\.item)
     }
 
     static func excerpt(_ item: TimelineItem) -> String? {
@@ -246,13 +173,10 @@ public actor TimelineService {
     /// forgetting every stored item when `reset`. A watcher that got nothing within
     /// `pushInterval` is sent them at once, so a first token does not wait for a tick
     /// (spec §8a); the others get them the moment their pace runs out (`schedulePacedPush`),
-    /// or on an earlier tick. Bounds apply as for a transcript: the
-    /// store keeps at most `maxItems`, an oversized or unknown item is dropped, and a watcher
-    /// that falls too far behind is reset.
-    ///
-    /// The session is fed from now on: its transcript, if one was read, is no longer read.
+    /// or on an earlier tick. The store keeps at most `maxItems`, an oversized or unknown
+    /// item is dropped, and a watcher that falls too far behind is reset.
     public func ingest(sessionId: String, items: [TimelineItem], reset: Bool) {
-        let timeline = fed(sessionId)
+        let timeline = timeline(for: sessionId)
         if reset { timeline.clear() }
         for item in items { store(item, in: timeline) }
         flush(timeline, by: .ingest)
@@ -290,33 +214,13 @@ public actor TimelineService {
         ingest(sessionId: sessionId, items: history, reset: true)
     }
 
-    /// The session's timeline, marked fed: it reads no transcript. A new one's parser never
-    /// reads a line (`move` refuses a fed session).
-    private func fed(_ sessionId: String) -> SessionTimeline {
-        let timeline = sessions[sessionId] ?? SessionTimeline(
-            id: sessionId, tailer: nil, parser: ClaudeTranscriptParser(), capacity: settings.maxItems, maxBytes: settings.maxSessionBytes)
-        sessions[sessionId] = timeline
-        timeline.fed = true
-        timeline.tailer = nil
-        return timeline
-    }
+    // MARK: - Pushing
 
-    // MARK: - Reading and pushing
-
-    private func timeline(for session: SessionInfo) -> SessionTimeline {
-        if let existing = sessions[session.id] { return existing }
-        let tailer = roots[session.agent].flatMap { root in locate(session).map { makeTailer($0, root: root) } }
-        let created = SessionTimeline(
-            id: session.id, tailer: tailer, parser: makeParser(session), capacity: settings.maxItems,
-            maxBytes: settings.maxSessionBytes)
-        sessions[session.id] = created
+    private func timeline(for sessionId: String) -> SessionTimeline {
+        if let existing = sessions[sessionId] { return existing }
+        let created = SessionTimeline(id: sessionId, capacity: settings.maxItems, maxBytes: settings.maxSessionBytes)
+        sessions[sessionId] = created
         return created
-    }
-
-    private func makeTailer(_ transcript: URL, root: URL) -> TranscriptTailer {
-        TranscriptTailer(
-            path: transcript.path, allowedRoot: root.path,
-            maxLineBytes: settings.maxLineBytes, readBudget: settings.readBudget)
     }
 
     private func startLoop(_ timeline: SessionTimeline) {
@@ -339,28 +243,10 @@ public actor TimelineService {
         }
     }
 
-    /// One read of the transcript, then one push to each watcher with something pending.
+    /// One push to each watcher with something pending.
     func tick(_ sessionId: String) {
         guard let timeline = sessions[sessionId] else { return }
-        ingest(timeline)
         flush(timeline, by: .tick)
-    }
-
-    private func ingest(_ timeline: SessionTimeline) {
-        guard var tailer = timeline.tailer else { return }
-        let outcome = tailer.poll { event in
-            switch event {
-            case .reset:
-                timeline.restart(tailer: nil, parser: timeline.freshParser)
-            case .line(let line):
-                for item in timeline.parser.consume(line: line) { store(item, in: timeline) }
-            }
-        }
-        timeline.tailer = tailer
-        if outcome == .refused, !timeline.refusalLogged {
-            log("timeline: refused to read \(tailer.path) for session \(timeline.id)")
-        }
-        timeline.refusalLogged = outcome == .refused
     }
 
     private func store(_ item: TimelineItem, in timeline: SessionTimeline) {
@@ -384,7 +270,7 @@ public actor TimelineService {
             watcher.refreshPace(fixed: settings.pushInterval)
             watcher.noteFinished(newest: timeline.store.newestId, at: now, limit: settings.maxItems)
             timeline.watchers[id] = watcher
-            guard watcher.mayPush(by: push, at: now, tickInterval: settings.interval, fed: timeline.fed) else { continue }
+            guard watcher.mayPush(by: push, at: now, tickInterval: settings.interval) else { continue }
             if watcher.needsReset {
                 watcher.clear()
                 guard sendFirst(timeline.store.all, reset: true, to: &watcher, session: timeline.id) else { continue }
@@ -449,6 +335,6 @@ public actor TimelineService {
     /// What a paced push does when it wakes, for tests that step time themselves.
     func pushDue(_ sessionId: String) { sessions[sessionId].map { flush($0, by: .ingest) } }
     func hasPacedPush(_ sessionId: String) -> Bool { sessions[sessionId]?.pacedPush != nil }
-    func isTailing(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
+    func hasPushLoop(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
     func itemCount(_ sessionId: String) -> Int? { sessions[sessionId]?.store.count }
 }

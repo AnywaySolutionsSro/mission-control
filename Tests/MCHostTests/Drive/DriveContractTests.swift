@@ -233,12 +233,6 @@ struct StructuredMessagesHostTests {
         }
     }
 
-    /// The tmux engine has no plan flag for Codex: a plan session asks as the rules do.
-    @Test func planModeAsksInTheTmuxEngine() {
-        #expect(ClaudeCommand.permissionModeValue(for: .plan) == "plan")
-        #expect(CodexCommand.approvalPolicy(for: .plan) == "on-request")
-    }
-
     /// A notice is not part of what the supervisor reads of a session.
     @Test func aNoticeIsNotAnExcerpt() {
         let notice = TimelineItem(id: "n", at: DriveContractTests.date, kind: .notice(text: "Interrupted"))

@@ -756,8 +756,7 @@ extension ServerMessage {
         let engine = HostEngine(
             store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
-            notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-            clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(),
+            notifier: nil, paths: harness.paths, config: harness.config, clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(),
             git: .none(hostRoot: harness.paths.root), review: .none,
             runtime: ScriptedRuntime.runtime(scripts: DriveScripts.idle, clock: { Date() }, drivers: drivers).0,
             agentEnvironment: { ["HOME": harness.base.appendingPathComponent("home").path] }, orphanProbe: DriveScripts.probe)

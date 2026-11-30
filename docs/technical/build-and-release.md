@@ -117,8 +117,8 @@ Octopod.app/Contents/
 ```
 
 - The bundle identifier is `app.missioncontrol.MissionControl`. It was kept across the rename, so settings, Keychain items, notification permission and the login item carry over.
-- `Resources/Octopod.entitlements` is empty. There is no App Sandbox, because the app runs tmux, ssh and agent hooks for the user. There are no hardened-runtime exceptions, and library validation stays on.
-- At start the host copies `mc-hook` and `mc-relay` into `bin/` in its folder. See [resilience.md](resilience.md).
+- `Resources/Octopod.entitlements` is empty. There is no App Sandbox, because the app runs the agents, tmux and ssh for the user. There are no hardened-runtime exceptions, and library validation stays on.
+- At start the host copies `mc-relay` into `bin/` in its folder, and removes the `bin/mc-hook` an earlier build put there. `mc-hook` still ships in the bundle with nothing to run it (task D2 removes it). See [resilience.md](resilience.md) and [session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder).
 
 ## Versions
 

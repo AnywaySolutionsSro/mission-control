@@ -23,14 +23,13 @@ It is split over many extension files. Each file owns one responsibility. This p
 | `config` | The `HostConfig` in use |
 | `usage` | Claude's subscription limits as a session last reported them (`HostEngine+Usage`) |
 | `compose` | `ComposeState`: tracked messages, catalogs, MCP servers, searches, added folders, forks |
-| `needsTerminal`, `lastSeen`, `dialogState`, `codexHooksSeen`, `endedSessions` | In-memory facts about sessions, rebuilt after a restart |
 | `backgroundTasks` | Each session's background work as its agent last reported it |
 | `presence` | `PresenceGate` |
 | `newDevices` | `NewDeviceLimiter` |
 | `pushGate` | Coalesces phone pushes that are not approvals |
 | `housekeeping`, `lifecycleRuntime` | State of those features |
 
-The engine also holds the services it delegates to. Each is its own actor or value: `timeline` (`TimelineService`), `supervisor` (`SupervisorService`), `lifecycle` (`AgentLifecycle`), `git` (`GitService`), `review` (`ChangeReview`), `artifacts` (`ArtifactService`), `attachments` (`AttachmentService`), `dialogs` (`DialogWatcher`), `notifier` (`NtfyNotifier`), `phone` (`PhoneApprovals`) and `logos` (`ProjectLogoStore`).
+The engine also holds the services it delegates to. Each is its own actor or value: `timeline` (`TimelineService`), `supervisor` (`SupervisorService`), `lifecycle` (`AgentLifecycle`), `git` (`GitService`), `review` (`ChangeReview`), `artifacts` (`ArtifactService`), `attachments` (`AttachmentService`), `notifier` (`NtfyNotifier`), `phone` (`PhoneApprovals`) and `logos` (`ProjectLogoStore`).
 
 `timeline`, `supervisor` and `lifecycle` are optional. Tests build an engine without them, and the requests they serve are then answered with an error.
 
@@ -47,21 +46,19 @@ The engine also holds the services it delegates to. Each is its own actor or val
 | `maxMessageLength` | 500 | A user's message on a decision |
 | `maxTaskLength` | 200 | `SessionInfo.task` |
 | `reconcileInterval` | 5 s | The maintenance tick |
-| `sessionStartGrace` | 30 s | A new session is not reconciled away sooner |
 | `decisionRetention` | 30 days | Resolved decisions kept |
 | `pruneInterval` | 24 h | How often decisions are pruned |
 | `worktreeSweepInterval` | 10 min | How often ended sessions' worktrees are settled |
 
 ## Entry points
 
-Four things call into the engine.
+Three things call into the engine.
 
 | Caller | Method | Purpose |
 |---|---|---|
 | `ControlServer` | `subscribe(from:remote:)` | A client's event stream, a snapshot first |
 | `ControlServer` | `handle(_:client:)` | Every other `ClientMessage`. Returns the replies for that client |
 | A session's pump (`HostEngine+Drive.swift`) | `handle(_:from:)` | One `AgentEvent` of a session's driver |
-| (none in the app; tests only) | `handleHook(_:)` | One `HookEnvelope` of what is left of the terminal engine. The reply never carries a verdict. `HostRuntime` no longer starts a `HookIntake` |
 | `HostRuntime` | `start(after:)`, `maintain()`, `reconfigure(_:notifier:)`, `setPhone(_:)` | Lifecycle of the host itself |
 
 `handle` checks presence first (`presenceRefusal`), then switches over the message. `Sources/MCHost/Engine/HostEngine+Messages.swift` holds that one `switch`. It is the index of what each message does.
@@ -75,8 +72,9 @@ Four things call into the engine.
 | `Engine/HostEngine.swift` | State, constants, `start(after:)`, `reconfigure` |
 | `Engine/HostEngine+Messages.swift` | Dispatch of every `ClientMessage`; `decide` and `announceResolution` |
 | `Engine/HostEngine+Events.swift` | `subscribe`, the snapshot, `emit`, `broadcast` |
-| `Engine/HostEngine+Cleanup.swift` | `maintain`, `reconcileSessions`, `expirePending`, pruning, orphaned settings files |
-| `Logging/HostEngine+Logging.swift` | What the host log records of hooks and subscribers |
+| `Engine/HostEngine+Cleanup.swift` | `maintain`, `reconcileSessions`, `expirePending`, pruning, the old engine's files (`removeOldEngineFiles`) |
+| `Engine/HostPaths+OldEngine.swift` | Removing what the terminal engine left in the data folder ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)) |
+| `Logging/HostEngine+Logging.swift` | What the host log records of subscribers |
 
 ### Sessions
 
@@ -116,22 +114,12 @@ A session name is checked by `SessionTitle.check`: at most 60 characters, no con
 | `Engine/HostEngine+Approvals.swift` | An agent's request to a rule's answer or a pending decision (`approvalArrived`), denials of what cannot be held or recorded, and notices in the conversation (`note`) |
 | `Engine/HostEngine+Deciding.swift` | `decide`, `answerQuestion`, delivery, expiry, `interruptTurn`; what a client that does not draw notes may approve (`notesRefusal`) |
 | `Engine/HostEngine+Notify.swift` | Phone pushes that carry no buttons (`notify`, `notifyAlways`) |
-| `Engine/HostEngine+Trust.swift` | Trust questions and `answerTrustPrompt` |
 | `Engine/HostEngine+Presence.swift` | Which messages need a presence proof |
 | `Engine/HostEngine+Phone.swift` | When the phone is asked, and `decideFromPhone` |
 | `Engine/HostEngine+Clients.swift` | Devices that connect through `mc-relay` |
 | `Engine/HostEngine+Proposals.swift` | Sessions started from supervisor proposals |
 
 See [rules-and-decisions.md](rules-and-decisions.md) and [presence-and-phone.md](presence-and-phone.md).
-
-### The tmux session engine
-
-These files are left from the engine that ran sessions as terminal UIs in tmux. Nothing starts a session through them any more. They are removed as their replacements land. See [session-engine-tmux.md](session-engine-tmux.md).
-
-| File | Responsibility |
-|---|---|
-| `Engine/HostEngine+CodexHook.swift` | `handleHook` (what is left of the hook intake: no verdicts), and the hooks only Codex sessions report |
-| `Engine/HostEngine+Dialogs.swift` | Looking at panes for dialogs no hook covers |
 
 ### Features
 
@@ -180,7 +168,7 @@ The status follows the driver's events through `SessionReducer`. See [session-en
 - An agent that crashes sets `errored`. An agent that ends by itself sets `interrupted`.
 - A session that was mid-turn when the host went away is `interrupted` at the next start.
 
-`flagged(_:)` adds the in-memory facts to a session before clients see it: `backgroundTasks` and `restriction`. `emit` applies it to every `sessionUpdated`, and the snapshot applies it to every session. A session without a `drive` also gets the tmux engine's `needsTerminal` and `trustPrompt`; no stored session is one.
+`flagged(_:)` (`HostEngine+Events.swift`) adds the in-memory facts to a session before clients see it: `backgroundTasks` and `restriction`. `emit` applies it to every `sessionUpdated`, and the snapshot applies it to every session. The host never sets `needsTerminal` or `trustPrompt`. A session stored without a `drive` reads as structured ([session-engine-tmux.md](session-engine-tmux.md#sessions-without-a-drive)).
 
 ## Starting a session
 
@@ -202,24 +190,20 @@ Errors come back as `error("could not start session")`. A reason is appended in 
 
 ## Removing a session
 
-Three paths end in `remove(_:)`:
+`retire` from a client ends in `remove(_:)`: `stopAgent` stops the session's agent and waits for its last event, the session's pending decisions expire, then it is removed. Only a session open in a terminal has a tmux window to kill. A start that fails is rolled back the same way (`rollBack`). Nothing removes a session because tmux does not list it: a driven session's driver says when its agent is gone.
 
-- `retire` from a client: `stopAgent` stops the session's agent and waits for its last event, the session's pending decisions expire, then it is removed. Only a session without a structured drive has a tmux window to kill.
-- `reconcileSessions`: only for a session without a `drive`, which tmux no longer has. A driven session is never reconciled away. The same call then reconciles terminal hand-offs (`reconcileTerminals`), which removes no session.
-
-`remove` clears the in-memory facts (`forgetDrive` among them), deletes the session's row, timeline, settings file, review start and attachments, and emits `sessionRemoved`. `GitService.sessionEnded` then settles its worktree.
+`remove` clears the in-memory facts (`forgetDrive` among them), deletes the session's row, timeline, review start and attachments, and emits `sessionRemoved`. `GitService.sessionEnded` then settles its worktree.
 
 ## The maintenance loop
 
 `maintain(every:)` runs until its task is cancelled. Every 5 s it:
 
-1. reconciles sessions without a `drive` with tmux, then terminal hand-offs (a terminal whose window is gone returns), then lists the terminal sessions from before the update again while any are listed (`refreshLingering`);
-2. checks stalled sessions without a `drive` (`checkStalledSessions`);
-3. runs the lifecycle tick (agent inventory, sign-in scan);
-4. sweeps attachments if due;
-5. runs housekeeping if due;
-6. sweeps worktrees every 10 minutes;
-7. prunes decisions once a day.
+1. lists tmux's sessions and reconciles the terminal hand-offs with them (a terminal whose window is gone returns), then lists the terminal sessions from before the update again while any are listed (`refreshLingering`);
+2. runs the lifecycle tick (agent inventory);
+3. sweeps attachments if due;
+4. runs housekeeping if due;
+5. sweeps worktrees every 10 minutes;
+6. prunes decisions once a day.
 
 Background work is not polled: the agent reports it (`AgentEvent.background`).
 
@@ -235,6 +219,6 @@ A failure is logged and retried on the next tick.
 
 ## How the engine is built
 
-`HostRuntime.makeEngine` (`Sources/MCUI/App/HostRuntime.swift`) wires the engine from what the runtime was given. The real values come from `Sources/Octopod/OctopodApp.swift` (see [testing.md](testing.md#no-live-defaults-in-the-host)). It passes: the store at `mission-control.sqlite`, `RuleEngine()` with the default policy, the tmux controller with the locked configuration, the ntfy notifier, the timeline service for both agents, the supervisor, the lifecycle, the agent runtime (in the app `AgentRuntime.live`, `Sources/MCHost/Drive/AgentRuntime+Live.swift`), the process probe (in the app `OrphanReaper.Probe.live`) and the home. An engine built without a runtime gets `AgentRuntime.unavailable`, which has no driver, so nothing built that way can start a real agent.
+`HostRuntime.makeEngine` (`Sources/MCUI/App/HostRuntime.swift`) wires the engine from what the runtime was given. The real values come from `Sources/Octopod/OctopodApp.swift` (see [testing.md](testing.md#no-live-defaults-in-the-host)). It passes: the store at `mission-control.sqlite`, `RuleEngine()` with the default policy, the tmux controller with the locked configuration, the ntfy notifier, the timeline service, the supervisor, the lifecycle, the agent runtime (in the app `AgentRuntime.live`, `Sources/MCHost/Drive/AgentRuntime+Live.swift`), the process probe (in the app `OrphanReaper.Probe.live`) and the home. An engine built without a runtime gets `AgentRuntime.unavailable`, which has no driver, so nothing built that way can start a real agent.
 
 Tests build engines with fakes through `Tests/MCHostTests/Support/EngineHarness.swift`: a scripted agent runtime, a fake tmux and an in-memory store. See [testing.md](testing.md).

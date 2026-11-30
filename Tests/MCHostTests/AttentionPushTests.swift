@@ -35,16 +35,6 @@ import Testing
         #expect(roundTrip.pushKinds == [.stuck])
     }
 
-    @Test func stopErrorsMapToLoginLimitOrError() {
-        #expect(AttentionPush.kind(forStopError: "authentication_failed") == .loginRequired)
-        #expect(AttentionPush.kind(forStopError: "oauth_org_not_allowed") == .loginRequired)
-        #expect(AttentionPush.kind(forStopError: "rate_limit") == .limitReached)
-        #expect(AttentionPush.kind(forStopError: "billing_error") == .limitReached)
-        #expect(AttentionPush.kind(forStopError: "account_on_hold") == .limitReached)
-        #expect(AttentionPush.kind(forStopError: "model_not_found") == .errored)
-        #expect(AttentionPush.kind(forStopError: nil) == .errored)
-    }
-
     @Test func headlinesNameTheProjectAndKindOnly() {
         let lines = AttentionKind.allCases.map { AttentionPush.headline($0, project: "demo") }
         #expect(lines.allSatisfy { $0.hasPrefix("demo ") })
@@ -52,6 +42,7 @@ import Testing
         #expect(AttentionPush.headline(.approval, project: "demo") == "demo needs you")
         #expect(AttentionPush.headline(.finished, project: "demo") == "demo finished its turn")
         #expect(Set(lines).count == AttentionKind.allCases.count - 1)
+        #expect(AttentionPush.headline(.limitReached, project: "demo") == "demo hit a usage limit")
     }
 
     @Test func theGateNeverHoldsBackApprovalsButCoalescesTheRest() {
@@ -86,68 +77,29 @@ import Testing
         return h
     }
 
-    @Test func stopPushesAFinishedTurnOnlyWhenTurnedOn() async throws {
+    /// The engine pushes a kind only when the user turned it on, and coalesces each
+    /// session's pushes of one kind for two minutes.
+    @Test func aKindPushesOnlyWhenTurnedOnAndOncePerWindow() async throws {
         let off = try EngineHarness()
         defer { off.cleanup() }
-        try off.addSession()
-        _ = await off.engine.handleHook(off.event(.stop))
+        let offSession = try off.addSession()
+        await off.engine.notify(.finished, session: offSession)
         try await Task.sleep(for: .milliseconds(30))
         #expect(off.poster.posted.isEmpty)
 
-        let on = try await harness(kinds: [.finished])
-        defer { on.cleanup() }
-        try on.addSession()
-        _ = await on.engine.handleHook(on.event(.stop))
-        #expect(await eventually { on.poster.posted == ["demo finished its turn"] })
-    }
-
-    @Test func stopFailurePushesLoginLimitOrErrorByItsErrorValue() async throws {
         let h = try await harness(kinds: [.errored, .loginRequired, .limitReached])
         defer { h.cleanup() }
-        try h.addSession(id: "s-1")
-        try h.addSession(id: "s-2")
-        try h.addSession(id: "s-3")
-        _ = await h.engine.handleHook(h.event(.stopFailure, session: "s-1", payload: ["error": .string("rate_limit")]))
-        _ = await h.engine.handleHook(h.event(.stopFailure, session: "s-2", payload: ["error": .string("authentication_failed")]))
-        _ = await h.engine.handleHook(h.event(.stopFailure, session: "s-3"))
+        let session = try h.addSession()
+        await h.engine.notify(.limitReached, session: session)
+        await h.engine.notify(.loginRequired, session: session)
+        await h.engine.notify(.errored, session: session)
+        await h.engine.notify(.errored, session: session)
+        await h.engine.notify(.finished, session: session)
         #expect(await eventually { h.poster.posted.count == 3 })
-        #expect(Set(h.poster.posted) == [
-            "demo hit a usage limit", "demo needs you to log in", "demo stopped with an error",
-        ])
-    }
-
-    @Test func repeatedFailuresOfOneSessionPushOnceInTwoMinutes() async throws {
-        let h = try await harness(kinds: [.errored])
-        defer { h.cleanup() }
-        try h.addSession()
-        _ = await h.engine.handleHook(h.event(.stopFailure))
-        _ = await h.engine.handleHook(h.event(.stop))
-        _ = await h.engine.handleHook(h.event(.stopFailure))
         try await Task.sleep(for: .milliseconds(30))
-        #expect(h.poster.posted == ["demo stopped with an error"])
+        #expect(Set(h.poster.posted) == ["demo hit a usage limit", "demo needs you to log in", "demo stopped with an error"])
         h.clock.advance(by: 121)
-        _ = await h.engine.handleHook(h.event(.stop))
-        _ = await h.engine.handleHook(h.event(.stopFailure))
-        #expect(await eventually { h.poster.posted.count == 2 })
-    }
-
-    @Test func aSessionThatNeedsItsTerminalPushesWhenTurnedOn() async throws {
-        let h = try await harness(kinds: [.needsTerminal])
-        defer { h.cleanup() }
-        try h.addSession()
-        await h.engine.setNeedsTerminal(true, for: "s-1")
-        #expect(await eventually { h.poster.posted == ["demo needs its terminal"] })
-        await h.engine.setNeedsTerminal(false, for: "s-1")
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(h.poster.posted.count == 1)
-    }
-
-    @Test func aStopForAnUnknownSessionPushesNothing() async throws {
-        let h = try await harness(kinds: Set(AttentionKind.allCases))
-        defer { h.cleanup() }
-        _ = await h.engine.handleHook(h.event(.stop, session: "ghost"))
-        _ = await h.engine.handleHook(h.event(.stopFailure, session: "ghost"))
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(h.poster.posted.isEmpty)
+        await h.engine.notify(.errored, session: session)
+        #expect(await eventually { h.poster.posted.count == 4 })
     }
 }

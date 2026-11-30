@@ -159,7 +159,6 @@ struct EngineHarness {
     let base: URL
     let projectPath: String
     let config: HostConfig
-    let hookBinary = URL(fileURLWithPath: "/opt/mc/bin/mc-hook")
     /// What the scripted runtime made: launch specs, transports, stops.
     let recorder: Recorder
     let timeline: TimelineService?
@@ -175,7 +174,6 @@ struct EngineHarness {
         respond: @escaping @Sendable ([String]) -> ProcessResult = { _ in ProcessResult(status: 0, stdout: Data(), stderr: Data()) },
         log: @escaping @Sendable (String) -> Void = { _ in },
         sessionPath: @escaping @Sendable () async -> String? = { nil },
-        dialogTiming: DialogTiming = EngineHarness.quietDialogs,
         timeline: TimelineService? = nil,
         codexPath: String? = nil,
         git: ((URL) -> GitService)? = nil,
@@ -242,12 +240,10 @@ struct EngineHarness {
             notifier: ntfyEnabled ? NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }) : nil,
             paths: paths,
             config: config,
-            hookBinary: hookBinary,
             clock: { clock.now },
             eventsKept: eventsKept,
             log: log,
             sessionPath: sessionPath,
-            dialogTiming: dialogTiming,
             timeline: timeline,
             // No git runs unless the test brings its own service (and opts in to real processes).
             gitTools: .none, hookProcesses: FakeHookProcesses(), git: git?(paths.root) ?? .none(hostRoot: paths.root),
@@ -293,24 +289,6 @@ struct EngineHarness {
         try await engine.start(after: cause)
     }
 
-    /// A session as the terminal engine started one: stored without a drive, announced, and
-    /// its launch watched for dialogs. For the tests of what is left of that engine; nothing
-    /// in the app makes such a session any more.
-    func startInTerminal(prompt: String? = nil, mode: PermissionMode = .rules, agent: AgentKind = .claude) async -> [ServerMessage] {
-        let id = UUID().uuidString.lowercased()
-        let session = SessionInfo(
-            id: id, name: SessionNaming.name(project: "demo", id: id), projectPath: projectPath, status: .working,
-            lastActivity: clock.now, task: prompt, agent: agent, permissionMode: mode)
-        do {
-            try store.upsert(session)
-            try await engine.emit(.sessionUpdated(session))
-        } catch {
-            return [.error("could not store the session")]
-        }
-        await engine.watchLaunch(of: session)
-        return []
-    }
-
     func sessions() async -> [SessionInfo] {
         (try? store.sessions()) ?? []
     }
@@ -344,9 +322,6 @@ struct EngineHarness {
         GitService(hostRoot: root, tools: GitFixture.tools())
     }
 
-    /// No looks at starting sessions, so tests that do not cover dialogs see no extra calls.
-    static let quietDialogs = DialogTiming(pollInterval: .milliseconds(1), launchPolls: 0, stallAfter: 10)
-
     func cleanup() {
         try? FileManager.default.removeItem(at: base)
     }
@@ -368,10 +343,6 @@ struct EngineHarness {
             status: status, lastActivity: clock.now, task: nil, agent: agent)
         try store.upsert(session)
         return session
-    }
-
-    func event(_ kind: HookKind, session: String = "s-1", payload: [String: JSONValue] = [:]) -> HookEnvelope {
-        HookEnvelope(kind: kind, sessionId: session, requestId: UUID(), payload: .object(payload))
     }
 
     /// `remote` subscribes as a laptop behind `mc-relay` does.

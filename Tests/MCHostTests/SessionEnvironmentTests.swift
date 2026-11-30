@@ -45,31 +45,6 @@ import Testing
         ])
     }
 
-    /// A restart or resume in the session's pane runs under the same scrubbing as its start.
-    @Test func aRespawnedPaneRunsWithoutTheLeakedVariablesToo() async throws {
-        let runner = FakeProcessRunner(results: [FakeProcessRunner.ok("CLAUDE_CODE_CHILD_SESSION=1\nPATH=/x\n")])
-        let tmux = TmuxController(
-            runner: runner, tmux: URL(fileURLWithPath: "/t"), server: "s",
-            appEnvironment: ["ANTHROPIC_API_KEY": "k", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"], scrubsServerEnvironment: true)
-        try await tmux.respawn(
-            name: "s1", cwd: URL(fileURLWithPath: "/p"),
-            env: ["CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "MC_SESSION_ID": "s1"], command: ["claude", "--resume", "c"])
-        let calls = runner.calls.map(\.args)
-        #expect(calls.contains(["-L", "s", "set-environment", "-g", "-u", "CLAUDE_CODE_CHILD_SESSION"]))
-        let respawn = try #require(calls.last)
-        #expect(respawn.contains("respawn-pane"))
-        // What the session is given on purpose stays; everything else that leaks is unset.
-        #expect(respawn.contains("CLAUDE_CODE_ENABLE_TODO_TOOLS=1"))
-        #expect(Array(respawn.suffix(9)) == [
-            "--", "/usr/bin/env", "-u", "ANTHROPIC_API_KEY", "-u", "CLAUDE_CODE_CHILD_SESSION", "claude", "--resume", "c",
-        ])
-
-        let plain = FakeProcessRunner()
-        try await TmuxController(runner: plain, tmux: URL(fileURLWithPath: "/t"), server: "s")
-            .respawn(name: "s1", cwd: URL(fileURLWithPath: "/p"), env: [:], command: ["claude"])
-        #expect(plain.calls.last?.args.suffix(2) == ["--", "claude"])
-    }
-
     @Test func nothingToScrubKeepsTheCommandAsIs() async throws {
         let runner = FakeProcessRunner()
         let tmux = TmuxController(runner: runner, tmux: URL(fileURLWithPath: "/t"), server: "s")

@@ -5,9 +5,8 @@ import Synchronization
 import Testing
 @testable import MCHost
 
-/// An engine harness plus running control and hook servers on its temporary root.
+/// An engine harness plus a running control server on its temporary root.
 private func withServers(
-    firstLineTimeout: Duration = HookIntake.defaultFirstLineTimeout,
     limits: ControlServer.Limits = ControlServer.Limits(),
     relay: RelayPeerCheck = .nobody,
     manyProjects: Bool = false,
@@ -17,13 +16,9 @@ private func withServers(
     if manyProjects { try addManyProjects(harness) }
     let control = try ControlServer(
         engine: harness.engine, path: harness.paths.controlSocket.path, relay: relay, limits: limits)
-    let hooks = try HookIntake(
-        engine: harness.engine, path: harness.paths.hookSocket.path, firstLineTimeout: firstLineTimeout)
     try control.start()
-    try hooks.start()
     defer {
         control.stop()
-        hooks.stop()
         harness.cleanup()
     }
     try await body(harness)
@@ -92,18 +87,12 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
     return limits
 }
 
-private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async throws -> LineConnection {
-    let connection = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
-    try await send(envelope, on: connection)
-    return connection
-}
-
 @Suite struct ControlServerTests {
     @Test func helloStartsWithASnapshotThenStreamsEvents() async throws {
         try await withServers { h in
             try h.addSession()
             let client = try await connectControl(h)
-            _ = await h.engine.handleHook(h.event(.stop))
+            _ = await h.engine.setStatus(of: "s-1", to: .idle)
             let next = try await readMessage(ServerMessage.self, from: client)
             #expect(next?.hostEvent?.updatedSession?.status == .idle)
             await client.close()
@@ -499,69 +488,6 @@ private func connectHook(_ h: EngineHarness, _ envelope: HookEnvelope) async thr
         // One decision alone travels whole.
         let one = ServerMessage.event(seq: 2, .decisionCreated(record(0, .pending)))
         #expect(try LineCodec.decode(ServerMessage.self, from: try #require(ControlServer.encode(one))) == one)
-    }
-
-    /// A permission hook of what is left of the terminal engine gets no verdict, at once:
-    /// approvals go only through the agents' protocols.
-    @Test func aPermissionHookGetsNoVerdict() async throws {
-        try await withServers { h in
-            try h.addSession()
-            let envelope = HookEnvelope(
-                kind: .permissionRequest, sessionId: "s-1", requestId: UUID(),
-                payload: ["hook_event_name": "PermissionRequest", "tool_name": "Read", "tool_input": ["file_path": "/usr/include/stdio.h"]])
-            let hook = try await connectHook(h, envelope)
-            let reply = try #require(try await readMessage(HookReply.self, from: hook))
-            #expect(reply.verdict == nil && reply.message == nil && reply.updatedInput == nil)
-            #expect(reply.requestId == envelope.requestId)
-            #expect(try await readMessage(HookReply.self, from: hook) == nil)
-            #expect(try h.store.pendingDecisions().isEmpty)
-            #expect(try h.store.recentResolved(limit: 5).isEmpty)
-        }
-    }
-
-    @Test func fireAndForgetHooksGetNoReply() async throws {
-        try await withServers { h in
-            try h.addSession()
-            let hook = try await connectHook(h, h.event(.stop))
-            #expect(try await readMessage(HookReply.self, from: hook) == nil)
-            #expect(try h.session()?.status == .idle)
-        }
-    }
-
-    @Test func garbageOnTheHookSocketIsDropped() async throws {
-        try await withServers { h in
-            let hook = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
-            try await hook.write(Data("{\"kind\":\"nope\"}\n".utf8))
-            #expect(try await readMessage(HookReply.self, from: hook) == nil)
-        }
-    }
-
-    @Test func hookSocketAllowsManyWaitingHooks() {
-        #expect(HookIntake.maxConnections == 256)
-        #expect(HookIntake.defaultFirstLineTimeout == .seconds(5))
-    }
-
-    /// M3: a hook connection must send its envelope promptly or it is closed. "Promptly" is
-    /// the intake's own first-line timeout, shown by order instead of by a stopwatch: a
-    /// silent connection made earlier, to an intake that waits an hour, is still served
-    /// after the one to the 200 ms intake was closed.
-    @Test func aSilentHookConnectionIsClosed() async throws {
-        try await withServers(firstLineTimeout: .milliseconds(200)) { h in
-            try h.addSession()
-            let patientPath = h.paths.hookSocket.deletingLastPathComponent().appendingPathComponent("patient.sock").path
-            let patient = try HookIntake(engine: h.engine, path: patientPath, firstLineTimeout: .seconds(3_600))
-            try patient.start()
-            defer { patient.stop() }
-            let waiting = try await UnixSocketClient.connect(path: patientPath)
-            let silent = try await UnixSocketClient.connect(path: h.paths.hookSocket.path)
-            // End of stream: the host closed it. (This side giving up would throw instead.)
-            #expect(try await readMessage(HookReply.self, from: silent) == nil)
-            // The patient intake's connection is older and just as silent, and still open.
-            #expect(try h.session()?.status == .working)
-            try await send(h.event(.stop), on: waiting)
-            #expect(try await readMessage(HookReply.self, from: waiting) == nil)
-            #expect(try h.session()?.status == .idle)
-        }
     }
 
     /// I2: a snapshot whose details are too large still reaches the client, shrunk.
