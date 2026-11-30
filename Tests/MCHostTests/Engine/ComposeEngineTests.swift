@@ -205,6 +205,23 @@ import Testing
         #expect(agent.calls.inputs.count == 1)
     }
 
+    /// The send's tracking can be forgotten while it is under way (`RecentInputs.maxTracked`
+    /// newer sends): its sender still gets its answer, and no other connection does.
+    @Test func aSendWhoseTrackingWasForgottenMeanwhileAnswersItsSenderAlone() async throws {
+        let agent = ComposeAgent()
+        let (h, _) = try await composeHarness([agent])
+        defer { h.cleanup() }
+        let id = try await h.start()
+        let clientId = UUID()
+        let engine = h.engine
+        let sender = ClientOutbox()
+        agent.whileSending = { await engine.forgetTrackedInputs() }
+        let delivered = ServerMessage.inputState(sessionId: id, clientId: clientId, state: .delivered)
+        #expect(await send(h, id, "once", clientId: clientId, client: sender) == [delivered])
+        #expect(await received(sender).isEmpty)
+        #expect(agent.calls.inputs.count == 1)
+    }
+
     @Test func anyOtherFailureIsDroppedWithFixedWords() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }
@@ -315,5 +332,12 @@ import Testing
         #expect(await h.engine.handle(.interrupt(sessionId: id)) == [.error(HostEngine.noTurnReason)])
         #expect(drivers.launched.count == 1)
         #expect(await h.engine.handle(.interrupt(sessionId: "nope")) == [.error("unknown session")])
+    }
+}
+
+extension HostEngine {
+    /// Forgets every message tracked for repeats, as `RecentInputs` does past `maxTracked`.
+    func forgetTrackedInputs() {
+        compose.inputs = RecentInputs()
     }
 }
