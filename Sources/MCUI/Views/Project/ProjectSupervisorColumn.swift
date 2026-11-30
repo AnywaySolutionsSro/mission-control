@@ -35,11 +35,20 @@ struct ProjectSupervisorColumn: View {
                     }
                     .scrollIndicators(.never)
                     .defaultScrollAnchor(.bottom)
+                    .coordinateSpace(.named(Self.scrollSpace))
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height, action: viewportChanged)
                     .onChange(of: page.revealToken, initial: true) { scrollToRevealed(proxy) }
                 }
                 ThreadComposer(model: model, page: page)
             }
         }
+    }
+
+    /// The column's scroll view, which the shown card measures itself against.
+    nonisolated static let scrollSpace = "ideasScroll"
+
+    func viewportChanged(_ height: CGFloat) {
+        page.ideasViewportHeight = height
     }
 
     /// The idea "Open Idea" showed, in the middle of the column (`ProjectPageStore.revealToken`).
@@ -74,7 +83,19 @@ struct ProjectSupervisorColumn: View {
             ForEach(page.ideas) { idea in
                 IdeaCard(model: model, idea: idea, isDiscussing: idea.id == page.discussingIdeaId)
                     .id(idea.id)
+                    .onGeometryChange(for: CGRect.self, of: Self.frameInColumn) { cardMoved(idea.id, to: $0) }
             }
+        }
+    }
+
+    nonisolated static func frameInColumn(_ proxy: GeometryProxy) -> CGRect {
+        proxy.frame(in: .named(scrollSpace))
+    }
+
+    /// Only the shown idea's card is followed (`ProjectPageStore.revealedCardIsInView`).
+    func cardMoved(_ id: UUID, to frame: CGRect) {
+        if id == page.revealedIdeaId {
+            page.revealedCardFrame = frame
         }
     }
 
@@ -169,7 +190,7 @@ struct IdeaCard: View {
         .flatLayer(shape, stroke: isDiscussing || isRevealed ? Palette.accent.opacity(0.45) : Palette.stroke)
         .modifier(StartKeys(
             model: model, target: target, approvedPrompt: gate.approvedText,
-            takesKeyboard: model.projectPage?.keyboardIdeaId == idea.id, keyboardChanged: keyboardChanged))
+            keyboardToken: keyboardToken, keyboardRequested: keyboardRequested, keyboardChanged: keyboardChanged))
     }
 
     private var target: StartTarget { .idea(idea.id) }
@@ -188,6 +209,15 @@ struct IdeaCard: View {
 
     func keyboardChanged(_ has: Bool) {
         model.projectPage?.ideaKeyboardChanged(idea.id, has: has)
+    }
+
+    /// The page's one-shot keyboard request, when it is for this card.
+    var keyboardToken: Int? {
+        model.projectPage?.keyboardRequest.flatMap { $0.ideaId == idea.id ? $0.token : nil }
+    }
+
+    func keyboardRequested(_ token: Int) {
+        model.projectPage?.consumeKeyboardRequest(KeyboardRequest(ideaId: idea.id, token: token))
     }
 
     @ViewBuilder private var actions: some View {

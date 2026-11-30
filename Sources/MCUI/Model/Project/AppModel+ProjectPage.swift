@@ -41,6 +41,13 @@ extension AppModel {
         page.reveal(id, now: clock())
     }
 
+    /// A text input or a list of the page holds the keyboard: an idea shown later than its
+    /// "Open Idea" leaves it there (`ProjectPageStore.settleReveal`).
+    var pageKeyboardIsTaken: Bool {
+        isTextInputFocused || textFieldHasKeyboard() || board.hasKeyboard
+            || projectFeed?.hasKeyboard == true || projectPage?.ideaWithKeyboard != nil
+    }
+
     /// Keeps the page's store and the host subscription in step with `selection.projectPath`.
     func projectSelectionChanged(from old: String?) {
         if let old {
@@ -50,6 +57,7 @@ extension AppModel {
             let name = sidebarProjects.first { $0.id == path }?.name ?? CardText.projectName(path)
             let page = ProjectPageStore(projectPath: path, name: name, budget: supervisorBudget)
             page.onRevealFailed = { [weak self] note in self?.showToast(.info, note) }
+            page.keyboardIsTaken = { [weak self] in self?.pageKeyboardIsTaken == true }
             return page
         }
         if let path = selection.projectPath {

@@ -54,19 +54,27 @@ public final class ProjectPageStore {
     /// What was started from this page while it was open.
     public private(set) var started: Set<StartTarget> = []
 
-    /// The idea the feed's "Open Idea" showed: its card stands out, its rationale whole
-    /// (`ProjectPageStore+Reveal`).
+    /// The idea the feed's "Open Idea" showed: its card stands out, its rationale whole, until
+    /// another card takes the keyboard or a discussion starts (`ProjectPageStore+Reveal`).
     public internal(set) var revealedIdeaId: UUID?
     /// Bumped each time an idea is shown: the column scrolls to its card.
     public internal(set) var revealToken = 0
-    /// The idea whose card is asked to take the keyboard, until that card lets it go.
-    public internal(set) var keyboardIdeaId: UUID?
+    /// A one-shot request for a card to take the keyboard: the card consumes it as it acts on
+    /// it, so a card drawn again later never takes the keyboard by itself.
+    public internal(set) var keyboardRequest: KeyboardRequest?
     /// The idea whose card holds the keyboard, as its view reports it.
     public internal(set) var ideaWithKeyboard: UUID?
+    /// Where the shown idea's card sits in the column's visible area, and that area's height,
+    /// as the views last measured them (`revealedCardIsInView`).
+    @ObservationIgnored var revealedCardFrame: CGRect?
+    @ObservationIgnored var ideasViewportHeight: CGFloat = 0
     /// An idea asked for before the page's ideas arrived, and when the wait for them ends.
     @ObservationIgnored var pendingReveal: (id: UUID, deadline: Date)?
     /// Told, once, why an asked-for idea could not be shown (the window's toast).
-    @ObservationIgnored var onRevealFailed: @MainActor (String) -> Void = { _ in }
+    @ObservationIgnored var onRevealFailed: (@MainActor (String) -> Void)?
+    /// Something else holds the keyboard now (a text input, a list on the page): an idea
+    /// shown later than the click then leaves it there.
+    @ObservationIgnored var keyboardIsTaken: (@MainActor () -> Bool)?
 
     init(projectPath: String, name: String, budget: SupervisorBudget?) {
         self.projectPath = projectPath
@@ -243,6 +251,7 @@ public final class ProjectPageStore {
 
     func discuss(_ id: UUID) {
         discussingIdeaId = id
+        revealedIdeaId = nil
         composerFocusToken += 1
     }
 
