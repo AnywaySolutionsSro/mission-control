@@ -139,11 +139,17 @@ cleanup() {
     exit "$status"
 }
 
-# The host's PATH: the stand-ins first, then the system folders and the folders of tmux
-# and git. No folder that could hold a real `claude` or `codex` is on it.
+# The host's PATH: the stand-ins, $work/bin (links to tmux and git only), then the system
+# folders. No folder that could hold a real `claude` or `codex` is on it.
 host_path() {
-    printf '%s:/usr/bin:/bin:/usr/sbin:/sbin:%s:%s' "$work/agents" \
-        "$(dirname "$(command -v tmux)")" "$(dirname "$(command -v git)")"
+    printf '%s:%s:/usr/bin:/bin:/usr/sbin:/sbin' "$work/agents" "$work/bin"
+}
+
+# Links to this machine's tmux and git, so the host finds them without their folders.
+make_tools() {
+    mkdir -m 700 "$work/bin"
+    ln -s "$(command -v tmux)" "$work/bin/tmux"
+    ln -s "$(command -v git)" "$work/bin/git"
 }
 
 start_host() {
@@ -569,6 +575,7 @@ main() {
     (( ${#socket} <= MAX_SOCKET_PATH )) || fail "temp path too long for a Unix socket: $socket"
 
     mkdir -m 700 "$work/root" "$work/home"
+    make_tools
     mkdir -p "$work/projects"
     make_project "$work/projects/demo"
     make_agents
