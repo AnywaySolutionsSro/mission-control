@@ -196,9 +196,10 @@ The gate runs on a machine that is often busy, and Swift Testing runs a whole ta
 - **Feel timings measure the thread, not the machine.** `StreamingTimingTests` measures cost as the calling thread's CPU time (`PerfHarness`, `CLOCK_THREAD_CPUTIME_ID`). Time spent waiting for a processor is not counted, so every run counts, the worst included. Budgets come from `FeelBudget`, multiplied by `FeelBudget.headroom` (5 in the gate, 1 with `OCTOPOD_PERF_STRICT=1`). Ratios compare 5 000 items with 400 and a reply of 1 000 paragraphs with 20.
 - **Motion and scrolling are tested in a window.** `StreamingViewTests` hosts the real views in a window that is never shown. It compares pictures: a reply that grows inside a ten-minute animation must look settled at once (a second test proves that text outside a conversation row does animate there), and the rows a reading user sees must be drawn in the same place while the reply below grows and rows arrive above. The user's scroll is a synthetic trackpad event.
 - **"Stopped early" is relative to the child.** `SystemProcessRunnerLimitsTests` starts children that would run for an hour and expects the run back within ten minutes. The escalation test's child ignores SIGTERM and never ends, so its run returning proves the SIGKILL; a lower bound proves the grace came first.
-- **"Sooner than" is tested by order.** `ControlServerTests.aSilentHookConnectionIsClosed` has a second `HookIntake` that waits an hour for the first line. The connection to it is older than the one the 200 ms intake closes, and is still served afterwards.
 - **Fake hosts answer pings.** `ScriptedChannel` answers every `ping` with its `pong`, as a host that announces pings does. Otherwise `HostConnection`'s heartbeat declares the link dead after 30 s, which a busy run can spend inside one test.
 - **Time limits are hang guards.** A `.timeLimit` also counts the time a test waits for its turn, so on `MCUITests` suites it is far above the test's own duration.
+- **A stale socket file is bound, never closed after listening.** Darwin's `posix_spawn` copies every descriptor of this process into the child, close-on-exec ones included, and closes them only when the exec is done. While another test is starting a child, a listener that was just closed therefore still has a holder, and a connect to its file succeeds. A broker probe reads that as a live broker (`.alreadyRunning`). So a test that needs "a socket file nobody listens on" binds a socket and closes it without `listen` (`leaveStaleSocketFile(at:)` in `Tests/MCHostTests/Broker/BrokerTestSupport.swift`; `UnixSocketTests.replacesAStaleSocket` does the same inline). Such a file refuses every connect at once. `StaleSocketFileTests` starts `/usr/bin/true` on four threads and checks that 200 such files in a row are all removed as stale. With a closed listener in their place, 13 to 20 of the 200 read as live.
+- **Connections wait for the listener one at a time.** Loopback resets a connect at once when the listener's backlog (`LoopbackListener.backlog`, 16) is full. A test that opens many connections opens the next only after the forwarder has taken the one before (`RelayPortForwarderTests.atMostMaxConnectionsPerForward`). Its fake launcher takes 20 ms per launch, as a starved accept thread would; a burst of 32 then fails every time.
 - **Ports are taken by binding.** Tests that need a loopback port bind one directly (`boundLoopbackListener` in `Tests/MCClientTests/RelayPortForwarderTests.swift`), so no other run can take it between a check and the bind.
 
 Test rigs hold themselves weakly in the closures they hand to the app (`[weak self]`, never `[unowned self]`): a closure called after its rig is gone must do nothing, not trap the whole test process.
@@ -233,20 +234,17 @@ To change a view on purpose, delete its reference images, run the tests to recor
 `scripts/e2e.sh` tests the built bundle. It needs `build/Octopod.app`, tmux, jq, nc and python3.
 
 - It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root, `MC_TMUX_SERVER` set to a private tmux server and `MC_INITIATIVE=off`, so the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) never run. `LaunchOptions` accepts those three variables only with `--host-only`; `MC_INITIATIVE` must be `on` or `off`.
-- A fake `claude` asks permission through the real `mc-hook`.
+- No agent runs: the config names a `claude` that does not exist. Sessions, approvals and the drivers are covered by the Swift suites with scripted agents ([session-engine-structured.md](session-engine-structured.md)).
 - The script drives the control socket with `nc -U` and JSON lines.
 
 Cases:
 
 - the installed `mc-relay` bridges the control socket and refuses a shell command;
-- a user allow;
-- a rule auto-allow, where no decision is shown;
-- a user deny with a message;
-- `mc-relay`'s forward mode: a session's throwaway HTTP server is reachable through it, and a listener outside every session and a privileged port are not.
+- `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
+- the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
+- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`).
 
-`MC_E2E_REAL=1` adds one run of the real `claude`: a harmless `git push --dry-run` in a scratch repository with no remote. The script asserts that a pending decision appears, and denies it.
-
-The script never touches the host's real folder or the user's own tmux servers. It only probes the app's own tmux server read-only.
+The script never touches the host's real folder or the user's own tmux servers.
 
 `scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server.
 

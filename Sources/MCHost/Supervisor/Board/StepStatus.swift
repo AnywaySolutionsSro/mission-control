@@ -11,7 +11,6 @@ enum StepStatus {
     /// - no session linked: `.proposed` while a brief for it is an open card, else nothing;
     /// - linked, but the host no longer lists the session: `.needsYou` (work ran; the user
     ///   says what came of it);
-    /// - the session seems stuck on a screen the host does not recognise (`needsTerminal`): `.needsYou`;
     /// - working: `.running`;
     /// - waiting on the user, idle (its turn ended and it waits for the next prompt), or
     ///   interrupted (it waits to be resumed): `.needsYou`;
@@ -21,7 +20,6 @@ enum StepStatus {
     static func derived(step: GoalStep, session: SessionInfo?, unreviewedChanges: Int, proposalOpen: Bool) -> DerivedStatus? {
         guard step.sessionId != nil else { return proposalOpen ? .proposed : nil }
         guard let session else { return .needsYou }
-        if session.needsTerminal == true { return .needsYou }
         let waiting = unreviewedChanges > 0
         switch session.status {
         case .working: return .running

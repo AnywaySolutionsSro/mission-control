@@ -91,7 +91,7 @@ struct LaptopKey {
         #expect(await h.engine.handle(.decide(id: UUID(), verdict: .allow, message: nil), client: remote(nil)) == [.error("unknown decision")])
     }
 
-    @Test func sessionsThatDoNotAskAndTrustNeedAProofFromALaptop() async throws {
+    @Test func sessionsThatDoNotAskNeedAProofFromALaptop() async throws {
         let h = try EngineHarness(agents: StubPool())
         defer { h.cleanup() }
         let laptop = LaptopKey()
@@ -104,8 +104,11 @@ struct LaptopKey {
             #expect(await h.engine.handle(resume, client: client) == [.error(PresenceGate.Refusal.missing.message)])
         }
         #expect(try h.store.sessions().isEmpty)
+        // The terminal engine's trust answer grants nothing any more: refused with a code,
+        // with or without a proof.
         let trust = ClientMessage.answerTrustPrompt(sessionId: "s-1", trust: true)
-        #expect(await h.engine.handle(trust, client: client) == [.error(PresenceGate.Refusal.missing.message)])
+        #expect(await h.engine.handle(trust, client: client) == [.error(HostEngine.structuredUnavailable)])
+        #expect(try await h.engine.presenceStatement(for: trust) == nil)
         // A proof for a bypass session in another project does not start this one.
         let elsewhere = try laptop.proof(.start(projectPath: "/elsewhere", mode: .bypass), at: h.clock.now)
         let wrong = ClientMessage.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .bypass, proof: elsewhere)

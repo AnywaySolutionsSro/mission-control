@@ -26,6 +26,7 @@ import Testing
     /// following work. Their cards are drawn (A6), so every switch is on.
     static let assistant = [
         "read_board", "propose_plan", "propose_sessions", "propose_note_retire", "session_checks", "ship_readiness", "attention",
+        "propose_grant",
     ]
 
     @Test func theBuiltCatalogueIsExactlyTheSpecs() {
@@ -40,7 +41,7 @@ import Testing
         // A tool proposes exactly when its name says so.
         #expect(proposing.map(\.name).allSatisfy { $0.hasPrefix("propose_") })
         #expect(SupervisorTools.registry.tools.filter(\.isReadOnly).allSatisfy { !$0.name.hasPrefix("propose_") })
-        #expect(proposing.count == 13)
+        #expect(proposing.count == 14)
         for tool in proposing {
             if case .object(let definition) = tool.mcpDefinition, case .object(let hints)? = definition["annotations"] {
                 #expect(hints["readOnlyHint"] == .bool(false))

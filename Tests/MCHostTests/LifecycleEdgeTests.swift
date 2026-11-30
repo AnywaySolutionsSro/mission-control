@@ -57,8 +57,6 @@ import Testing
         let probes = await lifecycle.inventory.refresh()
         #expect(probes.allSatisfy { !$0.installed })
         try await lifecycle.sleep(.zero)
-        let request = CodexLaunchRequest(codexPath: "/c", hookBinary: URL(fileURLWithPath: "/h"), projectPath: "/p", mode: .rules)
-        #expect(try lifecycle.codexLaunch(request)?.first == "/c")
         #expect(await !lifecycle.login.isActive(.claude))
         #expect(lifecycle.timing == .standard)
     }

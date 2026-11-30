@@ -99,10 +99,10 @@ See [rules-and-decisions.md](rules-and-decisions.md).
 
 | Folder | Main types |
 |---|---|
-| `Engine/` | `HostEngine`, `ControlServer`, `HookIntake`, `ClientOutbox`, `HostPaths`, `HostConfig`, `HostLock`, `PresenceGate`, `RelayPeerCheck`, `NewDeviceLimiter`, `Headline`, `HealthWatch`, `DataFolderMigration` |
+| `Engine/` | `HostEngine`, `ControlServer`, `ClientOutbox`, `HostPaths`, `HostConfig`, `HostLock`, `PresenceGate`, `RelayPeerCheck`, `NewDeviceLimiter`, `Headline`, `HealthWatch`, `DataFolderMigration` |
 | `Store/` | `Store`, `SQLiteDatabase`, `Migrations` |
-| `Sessions/` | `TmuxController`, `TmuxLockdown`, `KeystrokeQueue`, `DialogWatcher`, `DialogTable`, `ClaudeCommand`, `CodexCommand`, `WorkerSettings`, `ProjectScanner`, `ProjectSourceGuard`, `SessionNaming` |
-| `Timeline/` | `TimelineService`, `TranscriptTailer`, `TimelineStore`, `ClaudeTranscriptPath`, `CodexRolloutPath` |
+| `Sessions/` | `TmuxController`, `TmuxLockdown`, `TmuxPane`, `ProjectScanner`, `ProjectSourceGuard`, `SessionNaming` |
+| `Timeline/` | `TimelineService`, `TimelineStore`, `TranscriptTailer` (reads a conversation's file: history, artifacts, search), `ClaudeTranscriptPath`, `CodexRolloutPath` |
 | `Agents/` | `TimelineParser`, `ClaudeTranscriptParser`, `CodexRolloutParser` and their helpers |
 | `Lifecycle/` | `AgentLifecycle`, `AgentInventory`, `ModelCatalog`, `LoginCoordinator`, `ConversationIndex` |
 | `Resilience/` | `RunMarker`, `LaunchRecord`, `KeepAwake`, `RelaunchAgent`, `ReadinessProbe`, `ResilienceConfig` |
@@ -131,7 +131,7 @@ See [host-engine.md](host-engine.md) for the engine's extensions.
 - `HookTransport`, `UnixSocketHookTransport` (`HookTransport.swift`).
 - `HookOutput` (`HookOutput.swift`), `StatusLine` (`StatusLine.swift`).
 
-This target belongs to the tmux session engine. See [session-engine-tmux.md](session-engine-tmux.md).
+This target belonged to the terminal engine, which is gone: nothing runs `mc-hook` any more. Task D2 removes it ([session-engine-tmux.md](session-engine-tmux.md)).
 
 ### MCClient
 

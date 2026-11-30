@@ -15,6 +15,8 @@ public enum RelayBridge {
         address.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        // `mc-relay` replaces itself with tmux in attach mode: no socket may pass through an exec.
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
         // A host that went away must end the relay with an error, not kill it with SIGPIPE.
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))

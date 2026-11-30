@@ -28,8 +28,8 @@ Start with [architecture.md](architecture.md).
 |---|---|
 | [host-engine.md](host-engine.md) | `HostEngine`: its state, entry points, every extension and its responsibility, the maintenance loop |
 | [store.md](store.md) | The host folder, the SQLite store, tables, audit triggers, retention, migrations, configuration files |
-| [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions, the client's plan, form and scoped approval cards |
-| [session-engine-tmux.md](session-engine-tmux.md) | The current session engine: tmux, keystrokes, dialogs, the hook relay, transcript tailing, the status line. **Being replaced** |
+| [rules-and-decisions.md](rules-and-decisions.md) | The rules engine, the policy, permission modes, the decision flow, questions, trust questions (answered in a terminal only), the client's plan, form and scoped approval cards |
+| [session-engine-tmux.md](session-engine-tmux.md) | What tmux still does beside the structured engine: hand-offs, sign-in windows, terminals from before the update, the lockdown; sessions without a drive; what the old engine left in the data folder |
 | [session-engine-structured.md](session-engine-structured.md) | The replacement engine. **Being built**: driver contracts, transport, live timeline, fixtures, the approval broker, the Claude driver with its commands, catalog and history, the Codex wire layer so far, and pointers to the spec |
 | [session-broker.md](session-broker.md) | The durable per-session broker. **Being built**: the journal, the host–broker wire, paths, `meta.json`, the replay contract, the broker process, and the host's side (`BrokerTransport`, the launcher, the scanner) |
 | [client-structured-sessions.md](client-structured-sessions.md) | The client's side of structured sessions: sending into a running turn, pending chips, the session catalog, ⇧⇥ modes, the command palette and `/` completion, the `@` mention picker, notices and nested tool calls, the terminal hand-off, banners, panels, rewind and fork |
@@ -63,7 +63,7 @@ Start with [architecture.md](architecture.md).
 | Change what runs without asking | [rules-and-decisions.md](rules-and-decisions.md), then `Sources/MCCore/Policy.swift` |
 | Add a table or a column | [store.md](store.md#migrations), then `Sources/MCHost/Store/Migrations.swift` |
 | Add a supervisor tool | [supervisor.md](supervisor.md#tools), then `Sources/MCHost/Supervisor/Tools/` |
-| Change how sessions run | [session-engine-tmux.md](session-engine-tmux.md) and the structured-sessions spec |
+| Change how sessions run | [session-engine-structured.md](session-engine-structured.md) and the structured-sessions spec |
 | Change what the laptop's key may do | [architecture.md](architecture.md#mc-relay), then `Sources/MCRelayKit/` and `Sources/MCAccess/AuthorizedKeyLine.swift` |
 | Add a view | [targets.md](targets.md#mcui), then [testing.md](testing.md#snapshot-tests) |
 | Cut a release | [docs/RELEASING.md](../RELEASING.md) |

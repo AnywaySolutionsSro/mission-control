@@ -101,22 +101,42 @@ struct TranscriptDir {
     }
 }
 
-/// A service whose own loop never ticks (tests call `tick`), reading `dir`'s transcript.
+/// A service whose own loop never ticks (tests call `tick`). Unless `realClock`, its clock
+/// stands still, so an `ingest` pushes nothing by itself: what it stores goes out on the
+/// next tick.
 func manualService(
-    _ dir: TranscriptDir,
     settings: TimelineService.Settings = TimelineService.Settings(),
-    locate: URL?? = nil,
+    realClock: Bool = false,
     log: @escaping @Sendable (String) -> Void = { _ in }
 ) -> TimelineService {
-    let transcript = locate ?? dir.transcript
+    let start = ContinuousClock.now
     return TimelineService(
-        roots: [.claude: dir.root],
-        locate: { _ in transcript },
-        makeParser: { _ in FakeParser() },
-        settings: settings,
-        sleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
-        log: log
-    )
+        settings: settings, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
+        now: { realClock ? .now : start }, log: log)
+}
+
+/// Feeds a service test lines, as the engine feeds it a driver's events: each line is
+/// `<id> <text>`, read by one `FakeParser` for the feed's life (so `text#n` counts lines
+/// across appends).
+final class TimelineFeed: Sendable {
+    let service: TimelineService
+    let sessionId: String
+    private let parser = Mutex(FakeParser())
+
+    init(_ service: TimelineService, sessionId: String = "s-1") {
+        self.service = service
+        self.sessionId = sessionId
+    }
+
+    /// The items of `text`'s lines.
+    func items(_ text: String) -> [TimelineItem] {
+        parser.withLock { parser in text.split(separator: "\n").flatMap { parser.consume(line: $0) } }
+    }
+
+    /// Stores the items of `text`'s lines; with `reset`, in place of everything stored.
+    func append(_ text: String, reset: Bool = false) async {
+        await service.ingest(sessionId: sessionId, items: items(text), reset: reset)
+    }
 }
 
 func timelineSession(_ id: String = "s-1", agent: AgentKind = .claude) -> SessionInfo {
@@ -130,8 +150,8 @@ final class LogRecorder: Sendable {
     func record(_ line: String) { lines.withLock { $0.append(line) } }
 }
 
-/// The host log's event-flow lines (W4-LIVE): hooks by kind, subscribers, status changes.
+/// The host log's event-flow lines (W4-LIVE): subscribers, status changes.
 func isFlowLog(_ line: String) -> Bool {
-    line.hasPrefix("host: hook ") || line.hasPrefix("host: a local client ") || line.hasPrefix("host: a remote client ")
+    line.hasPrefix("host: a local client ") || line.hasPrefix("host: a remote client ")
         || line.contains(" → ")
 }

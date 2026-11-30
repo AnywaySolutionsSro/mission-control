@@ -20,20 +20,6 @@ private extension StreamRecorder {
 }
 
 @Suite struct LifecycleDetectionTests {
-    @Test func otherStopFailuresAreNotSignIns() async throws {
-        try await withLifecycle { h in
-            try await h.addSession()
-            let recorder = await h.subscribe()
-            for payload: JSONValue in [.object(["error": .string("rate_limit")]), .object([:])] {
-                _ = await h.engine.handleHook(HookEnvelope(kind: .stopFailure, sessionId: Fake.claudeId, requestId: UUID(), payload: payload))
-            }
-            _ = await h.engine.handleHook(HookEnvelope(
-                kind: .stopFailure, sessionId: "unknown", requestId: UUID(), payload: .object(["error": .string("authentication_failed")])))
-            try await Task.sleep(for: .milliseconds(20))
-            #expect(recorder.lifecycle(of: Fake.claudeId) == nil)
-        }
-    }
-
     @Test func pollingFlagsAndClearsSignInPerAgent() async throws {
         try await withLifecycle { h in
             try await h.addSession()

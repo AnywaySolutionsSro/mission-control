@@ -15,10 +15,6 @@ private extension ServerMessage {
     }
 }
 
-private func typed(_ name: String, _ text: String) -> [[String]] {
-    LifecycleHarness.typed(name, text)
-}
-
 @Suite struct LifecycleDisabledTests {
     @Test func withoutLifecycleEveryRequestIsRefused() async throws {
         try await withHarness { h in
@@ -26,13 +22,14 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             for message: ClientMessage in [
                 .listAgents, .listConversations(projectPath: h.projectPath), .restartSession(sessionId: "s"),
                 .setSessionModel(sessionId: "s", model: "opus", effort: nil), .beginLogin(agent: .claude),
-                .submitLoginCode(agent: .claude, code: "abcdefgh"), .cancelLogin(agent: .claude), .updateAgent(agent: .codex),
+                .cancelLogin(agent: .claude), .updateAgent(agent: .codex),
                 .resumeConversation(projectPath: h.projectPath, agent: .claude, conversationId: Fake.claudeId),
             ] {
                 #expect(await h.engine.handle(message) == [.error("agent management not available")])
             }
+            // The terminal engine's typed sign-in code is refused whatever the host manages.
+            #expect(await h.engine.handle(.submitLoginCode(agent: .claude, code: "abcdefgh")) == [.error("not available")])
             try h.addSession()
-            _ = await h.engine.handleHook(h.event(.stopFailure, payload: ["error": .string("authentication_failed")]))
             await h.engine.lifecycleTick()
             #expect(await h.engine.lifecycleGreeting().isEmpty)
             #expect(recorder.messages.allSatisfy { if case .event = $0 { true } else { false } })
@@ -164,12 +161,11 @@ private func typed(_ name: String, _ text: String) -> [[String]] {
             let session = try #require(try h.store.sessions().first)
             #expect(session.id == Fake.claudeId && session.permissionMode == .bypass && session.status == .idle)
             #expect(session.drive == .structured)
-            // The agent is started by its driver on that conversation: no tmux session, no settings file.
+            // The agent is started by its driver on that conversation: no tmux session.
             let spec = try #require(h.recorder.specs.first)
             #expect(spec.conversation == .resume(id: Fake.claudeId))
             #expect(spec.model == "haiku" && spec.mode == .bypass && spec.workingDirectory.path == h.projectPath)
             #expect(h.tmux.calls.isEmpty)
-            #expect(!FileManager.default.fileExists(atPath: h.paths.settingsDir.appendingPathComponent(session.id + ".json").path))
             #expect(try h.launch()?.conversationId == Fake.claudeId)
             #expect(await h.engine.handle(request(h, id: Fake.claudeId)) == [.error("conversation already open")])
         }

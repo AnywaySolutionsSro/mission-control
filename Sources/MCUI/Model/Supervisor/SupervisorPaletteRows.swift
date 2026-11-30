@@ -14,6 +14,8 @@ public enum SupervisorPaletteRows {
     /// What a row of the section does.
     public enum Row: String, CaseIterable, Sendable {
         case whatNeedsMe, nextStep, goals, newGoal, memory, briefing, doctor
+        /// Revokes every standing grant at once, as ⌃⌘. does; listed only while a grant is live.
+        case revokeGrants
 
         var title: String {
             switch self {
@@ -24,6 +26,7 @@ public enum SupervisorPaletteRows {
             case .memory: "Memory"
             case .briefing: "Today's briefing"
             case .doctor: "Doctor"
+            case .revokeGrants: "Revoke all grants"
             }
         }
 
@@ -36,6 +39,7 @@ public enum SupervisorPaletteRows {
             case .memory: "What the Supervisor remembers, to check and edit"
             case .briefing: "Show the briefing in the feed"
             case .doctor: "Ask about your agents' setup"
+            case .revokeGrants: "End every grant you gave the Supervisor, now"
             }
         }
 
@@ -43,7 +47,7 @@ public enum SupervisorPaletteRows {
         var needsAssistant: Bool {
             switch self {
             case .nextStep, .goals, .newGoal, .memory: true
-            case .whatNeedsMe, .briefing, .doctor: false
+            case .whatNeedsMe, .briefing, .doctor, .revokeGrants: false
             }
         }
     }
@@ -51,17 +55,19 @@ public enum SupervisorPaletteRows {
     /// The question "What needs me?" sends, as if typed.
     static let whatNeedsMePrompt = "What needs me first, and why?"
 
-    /// Every row of the section, built once.
-    static let all: [PaletteRow] = Row.allCases.map(row)
+    /// Every row of the section but "Revoke all grants", built once.
+    static let all: [PaletteRow] = Row.allCases.filter { $0 != .revokeGrants }.map(row)
+    /// "Revoke all grants", listed only while the host says a grant is live.
+    static let revokeGrantsRow = row(.revokeGrants)
     /// The rows a host without the assistant can serve.
     static let basic: [PaletteRow] = all.filter { row in
         if case .supervisor(let kind) = row.action { return !kind.needsAssistant }
         return false
     }
 
-    /// The section as this host can serve it.
-    static func rows(hostServesAssistant: Bool) -> [PaletteRow] {
-        hostServesAssistant ? all : basic
+    /// The section as this host can serve it; "Revoke all grants" only while a grant is live.
+    static func rows(hostServesAssistant: Bool, grantsLive: Bool = false) -> [PaletteRow] {
+        (hostServesAssistant ? all : basic) + (grantsLive ? [revokeGrantsRow] : [])
     }
 
     static func row(_ row: Row) -> PaletteRow {

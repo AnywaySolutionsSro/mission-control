@@ -34,8 +34,8 @@ extension HostEngine {
 
     /// The latest messages of a session the host runs, raw; none without a timeline service.
     public func supervisorTimeline(sessionId: String) async -> [String] {
-        guard let timeline, let session = try? session(sessionId) else { return [] }
-        return await timeline.excerpts(of: session, limit: Self.supervisorTimelineMessages)
+        guard let session = (try? session(sessionId)) ?? nil else { return [] }
+        return await supervisorExcerpts(of: session, limit: Self.supervisorTimelineMessages)
     }
 
     /// The worktree of a session that has one; nil for any other id.

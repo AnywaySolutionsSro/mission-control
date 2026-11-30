@@ -429,7 +429,7 @@ final class DurableRig: @unchecked Sendable {
             store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: ScriptedRunner(), tmux: URL(fileURLWithPath: config.tmuxPath), server: "mc-fake", sleep: { _ in }),
             notifier: NtfyNotifier(config: config.ntfy, http: poster, log: { _ in }), paths: paths, config: config,
-            hookBinary: URL(fileURLWithPath: "/opt/mc/bin/mc-hook"), clock: { clock.now }, log: lines.sink, timeline: timeline,
+            clock: { clock.now }, log: lines.sink, timeline: timeline,
             gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: paths.root), runtime: runtime, agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin"] }, orphanProbe: probe,
             newSessionId: { [fixedId] in fixedId ?? ids.next() })
         if let settleLimit { await engine.useSettleLimit(settleLimit) }

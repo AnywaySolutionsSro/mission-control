@@ -73,6 +73,16 @@ extension HostEngine {
         broadcast(.event(seq: lastSeq, event))
     }
 
+    /// `session` as clients see it: with its background work and its restriction, which
+    /// the engine keeps in memory beside the stored row.
+    func flagged(_ session: SessionInfo) -> SessionInfo {
+        session.with(backgroundTasks: backgroundTasks[session.id]).with(restriction: drive.restrictions[session.id])
+    }
+
+    func isKnown(_ sessionId: String) -> Bool {
+        ((try? session(sessionId)) ?? nil) != nil
+    }
+
     /// Sends `message` to every subscriber; one that has fallen too far behind is dropped.
     func broadcast(_ message: ServerMessage) {
         for (id, continuation) in subscribers {

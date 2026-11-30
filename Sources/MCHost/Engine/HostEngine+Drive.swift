@@ -39,6 +39,8 @@ struct DriveState {
     var seeded: Set<String> = []
     /// Sessions whose conversation on disk was looked for in this run (`seedColdHistory`).
     var looked: Set<String> = []
+    /// The reads of a conversation on disk under way: a second caller waits for the first.
+    var coldReads: [String: Task<Void, Never>] = [:]
     var restrictions: [String: SessionRestriction] = [:]
     /// Sessions whose broker was lost: what their agent does is not known, so nothing is
     /// started for them until the brokers were scanned.
@@ -439,8 +441,18 @@ extension HostEngine {
     /// Puts the conversation of a session that has no agent into its timeline, once per
     /// run: read from what its agent left on disk (`ColdHistory`), off this actor. Nothing
     /// is read for a session this run has driven or seeded, one without a stored
-    /// conversation, or an engine without a home.
+    /// conversation, or an engine without a home. A call while the read is under way waits
+    /// for it, so it finds what the read seeded.
     func seedColdHistory(of session: SessionInfo) async {
+        if let reading = drive.coldReads[session.id] { return await reading.value }
+        guard !drive.looked.contains(session.id) else { return }
+        let reading = Task { await self.readColdHistory(of: session) }
+        drive.coldReads[session.id] = reading
+        await reading.value
+        drive.coldReads[session.id] = nil
+    }
+
+    private func readColdHistory(of session: SessionInfo) async {
         guard let timeline, let agentHome, !drive.seeded.contains(session.id), !drive.looked.contains(session.id),
               registry.session(session.id) == nil,
               let record = try? store.launchRecord(sessionId: session.id), let conversation = record.conversationId,

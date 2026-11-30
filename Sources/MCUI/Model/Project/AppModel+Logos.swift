@@ -91,13 +91,29 @@ extension AppModel {
 
     // MARK: A proposed message to a session
 
+    /// Whether the proposed message was sent: from this page, or as the host recorded it (a
+    /// standing grant sent it, on any client).
+    func isReplySent(_ messageId: UUID) -> Bool {
+        guard let page = projectPage else { return false }
+        return page.started.contains(.message(messageId)) || page.thread.first { $0.id == messageId }?.replySent == true
+    }
+
     /// "Send" on a message the supervisor proposed for a session: sent as if typed there.
     public func sendProposedReply(messageId: UUID) {
         let target = StartTarget.message(messageId)
-        guard connection == .connected, let page = projectPage, !page.started.contains(target),
+        guard connection == .connected, let page = projectPage, !isReplySent(messageId),
               let reply = page.replyProposal(messageId), projectPath(ofSession: reply.sessionId) == page.projectPath
         else { return }
         page.markStarted(target)
-        onSend(.sendText(sessionId: reply.sessionId, text: reply.text))
+        // A host that serves grants claims the message once, against a grant and other clients.
+        guard hostFeatures.contains(.grants) else { return onSend(.sendText(sessionId: reply.sessionId, text: reply.text)) }
+        onSend(.sendProposedReply(messageId: messageId, projectPath: page.projectPath, text: reply.text))
+    }
+
+    /// The host refused a proposed message's send: its card can be used again, unless the host
+    /// marked it sent (a grant or another client sent it).
+    func proposedReplyRefused(_ subject: HostErrorSubject) {
+        guard subject.answers(RequestName.sendProposedReply), let id = subject.itemId.flatMap(UUID.init(uuidString:)) else { return }
+        projectPage?.unmarkStarted(.message(id))
     }
 }

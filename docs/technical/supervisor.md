@@ -620,7 +620,7 @@ Input rules, checked before the engine is asked:
 They read through two closures of `SupervisorAppAccess` (`Tools/SupervisorTool.swift`), `sessionState` and `sessionActivity`, and the existing `agents`. `SupervisorAppAccess.reading` wires them to `Sources/MCHost/Engine/HostEngine+SupervisorSessionReads.swift`. The engine answers from what it already holds and calls no `AgentSession` method: a read never starts, resumes, messages or changes a session.
 
 - `HostEngine.supervisorSessionState(sessionId:)` returns a `SupervisorSessionState`: the stored session as clients see it (`flagged`: background tasks and the restriction added), its MCP servers (`ComposeState.mcp`, else the catalog's), its pending decisions in the store, whether its agent's sign-in ended (`lifecycleRuntime.needsLogin`), the model ids its catalog lists (`ComposeState.catalogs`) and the effort it was launched with (`storedLaunch`). It does not probe the CLI. Nil for a session the store does not hold.
-- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. A held timeline that tails a transcript (a session a client opened) reads the transcript's new lines first, as any read of it does. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
+- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
 
 `session_state` (`SessionReadTools.describe(_: SupervisorSessionState)`), at most 4 KiB (`maxStateBytes`):
 
@@ -1282,7 +1282,7 @@ The hook that runs is the one `resolve` found: its real command, from the config
 
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
-`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`). A session whose conversation no one loaded in this run is first seeded from what its agent left on disk (`HostEngine.supervisorExcerpts` → `seedColdHistory` → `ColdHistory`, Claude's transcript or Codex's rollout): bounded, read off the engine's actor, once per run, as a watch would. The same holds for the `session_timeline` read (`supervisorTimeline`).
 
 ## The assistant's contracts
 
@@ -1351,7 +1351,6 @@ A7 adds the fourth area, the memory view and the palette's Supervisor rows.
 | no session linked, a brief for it is an open card | `proposed` |
 | no session linked, no open card | none |
 | linked, but the host no longer lists the session | `needsYou` |
-| `needsTerminal` is true | `needsYou` |
 | `working` | `running` |
 | `waitingOnMe`, `idle` (its turn ended; it waits for a prompt) or `interrupted` | `needsYou` |
 | `done` or `errored`, with unreviewed changes | `needsYou` |
@@ -1609,7 +1608,80 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
 - A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, a project path that is empty or over 4 096 bytes, a negative use count, or a life that is not above zero and at most 8 hours.
 
-**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate and the stores below exist and are tested, but nothing calls them: no message gives a grant and nothing is carried out under one. The supervisor still acts only on the user's click.
+- `SupervisorGrant.Scope.Kind`: `startSessions`, `messageOwnSessions`, `controlOwnSessions`. `SupervisorGrant.Limits.livePerKind` is 1.
+- `GrantsState`: `enabled`, `live` and `sessions` (ids of sessions started under a grant), each list cut to 512. `GrantActivity`: `kind` (`given`, `used`, `revoked`, `expired`, or `unknown` from a newer host), `at`, `grant` and `proposalId?`.
+
+Grants are the one way the Supervisor acts without a click per action. The owner decided this in the spec (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §16, item 2): only the owner creates a grant, nothing is granted by default, and no grant ever covers the approval of a session's tool use. The rest of this section is how the code keeps that.
+
+### Giving, revoking and seeing
+
+`Sources/MCHost/Supervisor/SupervisorService+Grants.swift` handles `openGrants`, `giveGrant`, `revokeGrants` and `auditEntries` ([wire-protocol.md](wire-protocol.md)).
+
+- **The switch.** `SupervisorConfig.grantsEnabled` (host config, Settings › Supervisor) is off by default and reaches the service as `SupervisorBudgetConfig.grantsEnabled`. While it is off, `giveGrant` answers `grantsOff` and nothing is offered to the gate. `reconfigure(budget:)` that turns it off revokes every live grant (`endAllGrants`).
+- **Only the user gives one.** `giveGrant(draft:proof:)` is a client message. From a laptop, `HostEngine.presenceStatement(for:)` needs `PresenceStatement.giveGrant(draft)` (the SHA-256 of the draft's JSON with sorted keys), so a proof of one scope, project, goal or duration never gives another; any refusal answers `confirm on this Mac to give a grant`. The client asks for Touch ID or the Mac's password before it sends one. The brain's `propose_grant` only drafts (`ThreadAction.giveGrant`): its record is refused by `actOnProposal` (`grantsUnavailable`), and its card only opens the user's sheet.
+- **What is checked.** The project must be listed; a goal must be an active goal of that project (`grantGoalUnknown`). A draft outside `SupervisorGrant.Limits` cannot exist.
+- **Stacking.** A project has at most one unrevoked grant of each scope kind whose life overlaps the new one's (`GrantStore.Failure.alreadyLive`, answered `grantAlreadyLive`). So a project's limits are never the sum of several grants: at most 6 sessions, 12 messages an hour, and the control of its own sessions.
+- **Revoking.** `revokeGrants(id:interruptSessions:)` revokes one grant, or every grant (nil). It never ends a session. With `interruptSessions` the host sends `interrupt` for each working session the revoked grants could message or control, as the user's request.
+- **Seeing.** `openGrants` subscribes the client (key `SupervisorService.grantsKey`) and answers `grants(GrantsState)`; every change (give, revoke, use, expiry, an end, the switch) is pushed to every subscribed client (`broadcastGrants`). `auditEntries` answers the audit with each row's grant (`grantActivity`, at most 512).
+
+### Ending by itself
+
+`sweepGrants()` runs before every offer to the gate, on `openGrants`, and on each initiative tick.
+
+- **Expiry.** `GrantStore.expire(now:)` writes one `expired` audit row, dated at the grant's `expiresAt`, for each grant that ran out unrevoked and has none yet. A grant with that row is never live again (`GrantStore.notExpiredClause`, and `recordUse`), even if the clock goes back.
+- **Switched off.** While `grantsEnabled` is off, every sweep revokes every stored live grant; switching grants on again first revokes any left (`reconfigure`). None is ever revived.
+- **Project removed.** A live grant whose project the host no longer lists is revoked. When the list cannot be read, nothing is ended there; the gate itself refuses a project it cannot find.
+- **Errored sessions.** Each sweep notes for good every session a grant started that the engine lists as `errored` (`GrantStore.noteErrored`, table `supervisor_grant_errors`). A grant with three such sessions (`erroredSessionsToEnd`) is revoked, also when some have since left the list.
+- **Goal closed.** `goalChanged` revokes the grants given for a goal that is no longer `active`; `removeGoal` revokes them too (`endGrants(ofGoal:)`).
+- **No surface check.** Spec §7.3.5 also ends grants when the brain fails its surface check. That check belongs to the subscription brain (`SessionBrain`), which the owner dropped (§16, item 1). The API brain's only tools are its registry, so nothing can fail such a check and no code path for it exists. A brain added later must add this end.
+
+Each such end is a `revoked` row in the audit, and the reason is logged. A store that cannot be read ends nothing and is logged. `grantMayAct(_:)` (`Grants/SupervisorService+GrantEnds.swift`) answers whether a grant may still act: switched on, and live by `GrantStore.live`.
+
+### Using a grant
+
+`GrantExecutor.perform` (`Sources/MCHost/Supervisor/Grants/GrantExecutor.swift`) is the one place that acts without a click. `recordProposal(of:thread:)` hands each new proposal of a project's thread to `considerGrant`, which runs it in a task of its own: the card is shown first either way. A brief is a record already; a message to a session or a session control gets a record only when a grant carries it out (`claimGranted`). The steps, all on the Supervisor's actor:
+
+1. `GrantExecutor.request(for:proposal:)`: the one request the action is, as a click would send it. `.startBrief` of a Claude Code brief in `plan` or `rules` becomes `startSession` with the brief's prompt, mode, isolation, model, effort and title and `StartOrigin(proposal:)`; `.replyToSession` becomes plain `sendText`; `.sessionControl` becomes `interrupt` or `runCommand(.compact)`. Anything else has no request and stays a card.
+2. The sweep, then the gate: `grantVerdict(for:project:)` calls `GrantGate.evaluate` with the live grants, their usage and the budget. It answers `.card` while grants are off, for the panel's thread, or for a project the host does not list. The host knows no project default model or effort and never takes a Codex folder as trusted, so only a Claude Code brief that names no model and no effort can start. `ownSessions` are the sessions started from a brief of the grant's project: for a grant with a goal, a brief of one of that goal's steps (from a card or under a grant); for a grant with no goal, a brief started under a grant. A session the user started without a brief is never one.
+3. The claim, without a suspension (`claimGranted`): a brief's start is claimed for this grant (`ProposalStore.claim`, held in `grantClaims`); a message or a control gets its record and its message's start mark (`SupervisorStore.ProposalKind.reply` or `.control`), so every client reads its card as sent. A click that claimed first wins, and the proposal stays a card here; a click after the grant's claim is refused. So the proposal is labelled by whoever won the claim.
+4. The audit row and the use, together: `GrantStore.recordUse` checks again that the grant is live and has room. A grant revoked after the gate stops here. If it throws (the row cannot be written, the grant is gone or used up), the claim is given back and the proposal stays a card.
+5. The request, through `GrantRequests` (`HostEngine.performGranted`, with the grant's id). A revoke after step 4 still stops it: the engine asks `grantMayAct` as its last step before `handle` for a message or a control; a start's claim is honoured only while the grant may act; and a start's agent is not launched once it may not, nor told its prompt (`HostEngine.grantStartMayLaunch` in `begin`, before `ensureRunning` and again before the prompt is sent; the start is rolled back, and an agent already launched is abandoned and stopped). `interruptOnStart` keeps only grants with a start in flight; `settleAct` drops a grant when its last act settles. A start whose grant is revoked with "Revoke and interrupt its sessions" in the instant its agent launches is interrupted once recorded (`interruptOnStart`).
+6. Done: `settle` marks the proposal `done, doneBy: .grant(id)` (`SupervisorService.doneBy` reads `grantActs`). A brief's proposal is settled when its session is recorded (`recordBriefStart`), with the same actor.
+
+A refused request gives the claim back, turns a message's or control's record `stale` and leaves its card usable; the use stays counted and audited.
+
+`GrantRequests` is not part of `SupervisorAppAccess`: the brain's tools never hold it. `HostRuntime` wires it to the engine (`GrantRequests.engine`).
+
+### The engine's side
+
+`HostEngine.performGranted` (`Sources/MCHost/Engine/HostEngine+Grants.swift`) takes only four requests and refuses everything else (`notGrantRequest`):
+
+- `startSession` for Claude Code, in `plan` or `rules`, with one proposal record as its origin and no proof, batch, revision, message or idea. It goes through `startSession` with every check of a local click's start: the stored brief must match (`briefStartMismatch`) and its step must be free. It carries the grant's id (`NewSession.grant`): `claimBriefStart(_:brief:projectPath:grant:)` passes it only while that grant holds the brief's claim, uses the claim once, and makes no second claim. So there is one start of a brief, never two agents on one conversation. A start the engine refuses before its launch gives the claim back (`releaseGranted`, while the record is open).
+- `sendText` with plain text (no client id, mentions or queue), to an idle session.
+- `interrupt`, of a working session.
+- `runCommand(.compact(instructions: nil))` with no proof, of an idle session. A proposed compact with instructions stays a card (`GrantExecutor.request(for:)` has no request for it).
+
+A prompt or a message whose first non-blank scalar is `/`, or that holds an `@` followed by anything but white space, is refused (`GrantText.refusal`). The check stands on its own: control and format scalars are dropped (white space kept) and the rest is compared after compatibility mapping (`GrantText.folded`), so U+FF0F, U+FF20 and U+FE6B count as `/` and `@`; the gate keeps such a proposal a card first. A message or a control is refused (`SupervisorService.grantEnded`) when `grantMayAct` says the grant may no longer act. A message a grant sent is remembered for 10 minutes (`GrantedReplies`): a raw `sendText` of exactly that text to that session from a client (an older client's card shows no host mark) is refused with "that message was already sent". "Revoke and interrupt" sends the user's own `interrupt` (`GrantRequests.interrupt`), which needs no grant.
+
+For a message or a control, `grantedSessionRefusal` checks the session again on the host, at once before `handle`: it is listed, structured, its agent runs, it is not paused, it shows no trust question, and it waits on no approval or question. Otherwise the answer is `grantSessionState`. No request here is a decision, a trust answer or a hook review.
+
+### The client
+
+`Sources/MCUI/Model/Supervisor/SupervisorGrantsStore.swift`, `AppModel+SupervisorGrants.swift`, `GrantWords.swift`; views in `Sources/MCUI/Views/Supervisor/Grants/`.
+
+- The client sends `openGrants` once per link to a host that announces `HostFeature.grants` (`syncGrantsSubscription`).
+- The grants shown are the host's: this Mac's clock never hides one (`SupervisorGrantsStore.live`, `AppModel.hasLiveGrants`); the host ends grants and says so.
+- `GrantChip` sits at the top of the window (`RootView`) on every client while any grant is live: what the Supervisor may do, the project and the time left (`GrantWords.chip`), Revoke all, and a menu to revoke one grant or revoke it and interrupt its sessions.
+- `GrantSheet` is the only place a grant is given. It opens from a goal's key button on the board ("Let the Supervisor run this…") or a proposed grant's card (`GrantProposalCard`, "Review and give…"), filled in. Give grant signs `PresenceStatement.giveGrant` with the approval key when there is one; otherwise it asks `SupervisorGrantsStore.authenticator` (Touch ID or the Mac's password) first, and nothing is sent when the person declines or no authenticator exists. A refusal keeps the sheet.
+- ⌃⌘. (`KeyIntent.revokeAllGrants`, `ShortcutCatalog.grants`) sends `revokeGrants(id: nil)` from anywhere, before any other key handling, while the host says a grant is live. The overlay lists it only while grants are on. ⌘K lists "Revoke all grants" (`SupervisorPaletteRows.Row.revokeGrants`) only while a grant is live; it asks nothing more, like ⌃⌘..
+- The words of a scope are exact (`GrantWords.scope`): a message or control grant covers "the sessions a grant started", or with a goal "the sessions started for goal “…”". The sheet always names its goal: a proposed grant for a goal this Mac's board does not show opens no sheet (`grantGoalUnknown`), and its card says so.
+- A brief card done under a grant shows **End session** while its session runs (`GrantSessionEnd`, from `GrantsState.starts`); the first press asks "End it now?", the second sends `retire`.
+- An activity row says what a use did (`GrantActivity.outcome`: started, sent, interrupted, compacted, or refused by the Studio) and offers **Show**, which opens the project's page at that card (`showGrantActivity`).
+- A proposed message's **Send to session** sends `sendProposedReply(messageId:projectPath:text:)` to a host that serves grants (`sendText` to an older one). The host claims the message (`SupervisorService.claimReply`, start mark kind `reply`), sends its stored text only when it is exactly the text the card showed, and refuses a second send, from any client or against a grant, with "that message was already sent" (code `refused`). A session of another project, or a send the engine refuses, gives the claim back (`HostEngine.runProposedReply`). The client frees its card on a refusal (`proposedReplyRefused`).
+- Cards carried out under a grant read "Done under your grant" (`AppModel.doneUnderGrant`): a brief's footer, a session control (`SessionControlCard.state`) and a proposed message (`ReplyProposalCard`, `ThreadBubbleModel.replySent`).
+- A session in `GrantsState.sessions` carries `BySupervisorChip` ("by Supervisor") on its row.
+- Settings › Supervisor › Grants: the switch (Studio only) and `ActivityList`, which asks for `auditEntries` when shown.
+- While the host has grants off there is no sheet, no goal entry and no ⌃⌘. hint.
 
 ### The gate
 
@@ -1638,14 +1710,15 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - `GrantUsage` holds each grant's use times. A use counts against the rate while it is later than one hour before `now`. A use dated after `now` counts too.
 - `BudgetView` is `active`, `limited` or `stopped`. `SupervisorBudget.State.notConfigured` reads as `stopped`.
 - When several grants cover an action, the one that expires first is used (ties by id).
-- Grants add up. Two live `startSessions` grants in one project allow both counts, and the gate takes whichever expires first. Nothing limits how many grants a project has.
+- Grants do not add up: `GrantStore.give` allows one grant of each scope kind per project at a time (see Stacking above).
 - `SupervisorGrant.isLive(at:)` is the one liveness rule; the gate and `GrantStore.recordUse` both use it.
 
 ### The grant store
 
 `GrantStore` (`Sources/MCHost/Supervisor/Grants/GrantStore.swift`) keeps `supervisor_grants` and `supervisor_grant_uses` ([store.md](store.md#supervisor)). Like the notes table, it is made on first use.
 
-- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. A reused id is a store error.
+- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. An unrevoked grant of the same scope kind in the project whose life overlaps the new one's throws `Failure.alreadyLive`, checked inside the transaction. A reused id is a store error.
+- `grants(ids:)` reads grants by id, whatever their state (the activity list). `expire(now:)` writes the `expired` rows (see Ending by itself).
 - A draft longer than 8 hours, or for no project, cannot exist: `GrantDraft`'s initializer returns nil and its decoding fails. So `give` has no such case to refuse.
 - `live(now:)` returns the grants given by `now`, not expired and never revoked, soonest to expire first, at most 512. A row that is not a valid `SupervisorGrant` (an unknown scope, a count or a life outside the limits, an empty path, a bad id) is left out.
 - `revoke(_:at:)` revokes one grant, or every grant when the id is nil, that is not revoked and not expired at `at`. A grant given for later is revoked too. Each gets a `revoked` audit row in the same transaction. It returns how many it revoked.
@@ -1661,7 +1734,7 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - A `used` entry holds the proposal's id and `payloadHash`: the lowercase hex SHA-256 of the action's JSON with sorted keys. It never holds the action or its prompt. The other kinds hold neither.
 - `append(_:)` writes one entry. A time outside 1970 to `Date.distantFuture` is a store error.
 - `latest(limit:)` returns the newest entries first, at most 512. A row with an unknown kind, a bad id, a malformed hash, or a proposal id and hash on the wrong kind is left out.
-- `GrantStore` writes `given`, `revoked` and `used` entries. Nothing writes `expired` entries yet.
+- `GrantStore` writes every kind: `given`, `revoked`, `used` and `expired`. An index on `(grant_id, kind)` serves the expiry check.
 
 ## Proposal records
 

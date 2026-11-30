@@ -25,6 +25,7 @@ struct SessionRow: View {
                         .lineLimit(1)
                     AgentBadge(agent: row.agent)
                     PermissionBadge(mode: row.permissionMode)
+                    BySupervisorChip(model: model, sessionId: row.id)
                     Spacer(minLength: Metrics.sm)
                     AgeText(model: model, since: row.lastActivity)
                         .font(Typography.numeric)

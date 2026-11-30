@@ -242,14 +242,14 @@ struct RoundTrip {
         return peer.withLock { $0 }
     }
 
-    /// Everything the other end sent until it closed.
-    private func received(_ peer: Int32) async -> Data {
+    /// Everything the other end sent until it closed, or its first `limit` bytes.
+    private func received(_ peer: Int32, upTo limit: Int = .max) async -> Data {
         let data = Mutex(Data())
         _ = await eventually {
-            var chunk = [UInt8](repeating: 0, count: 4_096)
+            var chunk = [UInt8](repeating: 0, count: min(4_096, limit - data.withLock { $0.count }))
             let count = read(peer, &chunk, chunk.count)
             if count > 0 { data.withLock { $0.append(contentsOf: chunk[..<count]) } }
-            return count == 0
+            return count == 0 || data.withLock { $0.count } >= limit
         }
         return data.withLock { $0 }
     }
@@ -269,10 +269,8 @@ struct RoundTrip {
         let path = { @Sendable (name: String) in root.url.appendingPathComponent(name).path }
         // No socket file, and one that nobody listens on any more.
         #expect(throws: BrokerConnectFailure.gone) { _ = try BrokerLink.live(path: path("missing.sock")) }
-        close(try BrokerServer.listen(path("stale.sock")).descriptor)
-        // "Eventually": a process that another test starts at this moment holds a copy of the
-        // closed listener until it has started.
-        #expect(await eventually { connectFailure(path("stale.sock")) == .gone })
+        try leaveStaleSocketFile(at: path("stale.sock"))
+        #expect(connectFailure(path("stale.sock")) == .gone)
         // A path that cannot be a broker's socket.
         #expect(throws: BrokerConnectFailure.rejected) { _ = try BrokerLink.live(path: "relative.sock") }
         #expect(throws: BrokerConnectFailure.rejected) { _ = try BrokerLink.live(path: "/" + String(repeating: "x", count: 200)) }
@@ -310,13 +308,16 @@ struct RoundTrip {
         let link = try BrokerLink.live(path: path, limits: limits)
         let peer = await accepted(listener.descriptor)
         defer { close(peer) }
+        // The ping is read before the bad line goes out: closing drops what is still queued.
         link.send(.ping)
+        let ping = Data("{\"ping\":{}}\n".utf8)
+        #expect(await received(peer, upTo: ping.count) == ping)
         let lines = Data("{\"pong\":{}}\nnot json\n{\"pong\":{}}\n".utf8)
         #expect(lines.withUnsafeBytes { write(peer, $0.baseAddress, $0.count) } == lines.count)
         #expect(await link.next() == .pong)
         #expect(await link.next() == nil)
         #expect(await link.next() == nil)
-        #expect(await received(peer) == Data("{\"ping\":{}}\n".utf8))
+        #expect(await received(peer) == Data())
 
         // A line that is longer than this connection reads.
         let second = try BrokerLink.live(path: path, limits: limits)

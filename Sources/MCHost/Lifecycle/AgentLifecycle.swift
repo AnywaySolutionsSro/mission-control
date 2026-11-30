@@ -33,14 +33,6 @@ public struct LifecycleTiming: Sendable, Equatable {
         settle: .milliseconds(300))
 }
 
-/// What `startSession` passes to the Codex launcher.
-public struct CodexLaunchRequest: Sendable, Equatable {
-    public let codexPath: String
-    public let hookBinary: URL
-    public let projectPath: String
-    public let mode: PermissionMode
-}
-
 /// The parts of the host that manage agents rather than sessions: the inventory, the
 /// sign-ins, saved conversations and updates. `HostEngine` runs without them
 /// (tests, and hosts that do not manage agents): lifecycle requests are then refused.
@@ -53,15 +45,11 @@ public struct AgentLifecycle: Sendable {
     let home: String
     let timing: LifecycleTiming
     let sleep: @Sendable (Duration) async throws -> Void
-    /// The Codex launch command line for a session, without its prompt (C2's
-    /// `CodexCommand.arguments`); nil while this host cannot start Codex sessions.
-    let codexLaunch: @Sendable (CodexLaunchRequest) throws -> [String]?
 
     init(
         inventory: AgentInventory, login: LoginCoordinator, conversations: ConversationIndex,
         updateRunner: any ProcessRunning, home: String, timing: LifecycleTiming = .standard,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        codexLaunch: @escaping @Sendable (CodexLaunchRequest) throws -> [String]?
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.inventory = inventory
         self.login = login
@@ -70,7 +58,6 @@ public struct AgentLifecycle: Sendable {
         self.home = home
         self.timing = timing
         self.sleep = sleep
-        self.codexLaunch = codexLaunch
     }
 
     /// The app's wiring: probes through `runner` (bounded per call), updates through
@@ -85,18 +72,8 @@ public struct AgentLifecycle: Sendable {
             login: LoginCoordinator(),
             conversations: ConversationIndex(home: home),
             updateRunner: updateRunner,
-            home: home,
-            codexLaunch: codexLaunch
+            home: home
         )
-    }
-
-    /// The Codex launch command line without a prompt: the one a new session starts with
-    /// (`CodexCommand.arguments`), so a restart or resume repeats its sandbox, approvals
-    /// and hooks exactly.
-    @Sendable static func codexLaunch(_ request: CodexLaunchRequest) throws -> [String]? {
-        try CodexCommand.arguments(
-            codexPath: request.codexPath, hookBinary: request.hookBinary, projectPath: request.projectPath,
-            mode: request.mode, prompt: nil)
     }
 }
 

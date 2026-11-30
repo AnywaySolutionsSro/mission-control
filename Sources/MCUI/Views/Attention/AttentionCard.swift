@@ -2,7 +2,7 @@ import MCProtocol
 import SwiftUI
 
 /// The look of each kind: icon and colour (amber waiting, red errors, green finished,
-/// accent for stuck and needs-terminal).
+/// accent for stuck).
 enum AttentionStyle {
     static func symbol(_ kind: AttentionKind) -> String {
         switch kind {
@@ -11,7 +11,6 @@ enum AttentionStyle {
         case .errored: "exclamationmark.octagon"
         case .loginRequired: "person.badge.key"
         case .limitReached: "gauge.with.dots.needle.100percent"
-        case .needsTerminal: "terminal"
         case .finished: "checkmark.circle"
         case .stuck: "hourglass"
         }
@@ -22,7 +21,7 @@ enum AttentionStyle {
         case .approval, .question: Palette.signal
         case .errored, .loginRequired, .limitReached: Palette.danger
         case .finished: Palette.success
-        case .needsTerminal, .stuck: Palette.accent
+        case .stuck: Palette.accent
         }
     }
 
@@ -31,7 +30,7 @@ enum AttentionStyle {
         case .approval, .question: Palette.signalSoft
         case .errored, .loginRequired, .limitReached: Palette.dangerSoft
         case .finished: Palette.successSoft
-        case .needsTerminal, .stuck: Palette.accentSoft
+        case .stuck: Palette.accentSoft
         }
     }
 }

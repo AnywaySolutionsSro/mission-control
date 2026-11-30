@@ -5,9 +5,9 @@ import MCProtocol
 /// already started one, recorded once it runs.
 extension HostEngine {
     /// Why a start from `origin` is refused, or nil (no origin, or no supervisor to ask).
-    func proposalRefusal(_ origin: StartOrigin?, projectPath: String) async -> String? {
+    func proposalRefusal(_ origin: StartOrigin?, projectPath: String, grant: UUID? = nil) async -> String? {
         guard let origin, let supervisor else { return nil }
-        return await supervisor.startRefusal(origin, projectPath: projectPath)
+        return await supervisor.startRefusal(origin, projectPath: projectPath, grant: grant)
     }
 
     /// The content a start of a proposal's brief carries, as the host stored it: the brief (or

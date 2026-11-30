@@ -200,13 +200,13 @@ struct SessionSwitchTests {
         let model = S.model()
         model.show(.home)
         let waiting = model.sessionsNeedingYou.map(\.id)
-        // A trust question waits on you too; working and idle sessions never do.
-        #expect(Set(waiting) == ["s-7f3a", "s-21c9", "s-e5d2"])
+        // Working and idle sessions never wait on you, nor does the trust question an older
+        // host's terminal engine reported.
+        #expect(Set(waiting) == ["s-7f3a", "s-21c9"])
         #expect(model.openNextNeedingYou())
         #expect(model.selection.sessionId == waiting[0])
         #expect(model.openNextNeedingYou())
         #expect(model.selection.sessionId == waiting[1])
-        #expect(model.openNextNeedingYou())
         #expect(model.openNextNeedingYou())
         #expect(model.selection.sessionId == waiting[0])
     }

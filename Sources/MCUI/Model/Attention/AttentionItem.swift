@@ -45,13 +45,11 @@ public enum AttentionAction: Equatable, Sendable {
     /// Approve or Deny, on the decision card as always.
     case decide
     case openSession
-    case openTerminal
     case logIn
 
     init(_ kind: AttentionKind) {
         switch kind {
         case .approval: self = .decide
-        case .needsTerminal: self = .openTerminal
         case .loginRequired: self = .logIn
         case .question, .errored, .limitReached, .finished, .stuck: self = .openSession
         }
@@ -61,7 +59,6 @@ public enum AttentionAction: Equatable, Sendable {
         switch self {
         case .decide: "Review"
         case .openSession: "Open Session"
-        case .openTerminal: "Open Terminal"
         case .logIn: "Log In…"
         }
     }
@@ -70,7 +67,6 @@ public enum AttentionAction: Equatable, Sendable {
         switch self {
         case .decide: "checkmark.shield"
         case .openSession: "arrow.up.right.square"
-        case .openTerminal: "terminal"
         case .logIn: "person.badge.key"
         }
     }

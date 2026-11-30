@@ -92,6 +92,9 @@ public enum PresenceStatement: Equatable, Sendable {
     /// proof: `listHash` hashes the ordered list of their content hashes
     /// (`startBriefs(proposalId:rows:contents:)`). Each row's start uses it once.
     case startBriefs(proposalId: UUID, rows: [Int], listHash: String)
+    /// Giving the standing grant whose draft hashes to `draftHash` (`giveGrant(_:)`): a proof
+    /// for one scope, project, goal or duration never gives another.
+    case giveGrant(draftHash: String)
 
     static let version = "mc-presence-1"
 
@@ -172,6 +175,7 @@ public enum PresenceStatement: Equatable, Sendable {
             ["brief-start", proposalId.uuidString.lowercased(), String(brief), briefHash]
         case .startBriefs(let proposalId, let rows, let listHash):
             ["briefs-start", proposalId.uuidString.lowercased(), String(rows.count), rows.map(String.init).joined(separator: ","), listHash]
+        case .giveGrant(let draftHash): ["grant-give", draftHash]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }
@@ -193,6 +197,13 @@ public enum PresenceStatement: Equatable, Sendable {
     /// other rows, or with one brief changed signs differently.
     public static func startBriefs(proposalId: UUID, rows: [Int], contents: [SessionBrief]) -> PresenceStatement {
         .startBriefs(proposalId: proposalId, rows: rows, listHash: hash(contents.map(briefHash).joined(separator: "\n")))
+    }
+
+    /// The statement for giving `draft`: the SHA-256 of its JSON with sorted keys.
+    public static func giveGrant(_ draft: GrantDraft) -> PresenceStatement {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return .giveGrant(draftHash: hash((try? encoder.encode(draft)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm))
     }
 
     /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.

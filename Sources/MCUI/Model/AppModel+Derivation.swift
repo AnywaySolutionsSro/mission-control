@@ -70,8 +70,8 @@ extension AppModel {
     }
 
     func rebuildProjects() {
-        // A question in the conversation or an agent's trust question: both wait on the user.
-        let waiting = Set(sessions.filter { $0.status == .waitingOnMe || $0.trustPrompt != nil }.map(\.projectPath))
+        // A question in the conversation waits on the user.
+        let waiting = Set(sessions.filter { $0.status == .waitingOnMe }.map(\.projectPath))
         let rowsByProject = Dictionary(grouping: allSessionRows, by: \.projectPath)
         let scanned = projects.map { (CardText.plain($0.name, maxLength: Limits.name), $0.path) }
         // Sessions whose project the host did not list (or before it lists any) still appear.

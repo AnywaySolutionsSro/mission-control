@@ -287,7 +287,9 @@ public final class HostRuntime {
             log: log,
             initiativeFolder: runsInitiative ? paths.root.appendingPathComponent(Self.initiativeFolder) : nil,
             // The doctor reads the agents' config below it; this runtime's own home, never looked up again.
-            home: home
+            home: home,
+            // What a standing grant covers is sent through the engine's own checks (`performGranted`).
+            grants: .engine({ link.engine })
         )
         self.supervisor = supervisor
         let engine = HostEngine(
@@ -300,12 +302,10 @@ public final class HostRuntime {
             notifier: makeNotifier(config),
             paths: paths,
             config: config,
-            // Nothing runs it any more; the terminal engine's leftovers still name one.
-            hookBinary: paths.installedHook,
             clock: { Date() },
             log: log,
             sessionPath: searchPath,
-            timeline: .agents(home: home, log: log),
+            timeline: TimelineService(log: log),
             supervisor: supervisor,
             gitTools: git,
             hookProcesses: hookProcesses,

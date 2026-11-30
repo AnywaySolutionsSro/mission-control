@@ -43,6 +43,9 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// one presence proof for the ticked briefs of a batch (`StartOrigin.batch`,
     /// `PresenceStatement.startBriefs`). A client sends none of them to a host without it.
     case assistantEdits
+    /// Serves standing grants (assistant spec §7): `openGrants`, `giveGrant`, `revokeGrants`
+    /// and `auditEntries`. A client sends none of them to a host without it.
+    case grants
     /// Lists every note to the memory view (`openMemory`, `closeMemory`, `memoryNotes`). A
     /// client sends neither to a host without it, and shows the global notes it has instead.
     case memoryView
@@ -55,7 +58,7 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-        .supervisorAssistant, .assistantEdits, .memoryView, .supervisorStreaming,
+        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.
