@@ -115,6 +115,10 @@ struct CodexDurableJournalTests {
         // The journal has room again: lines are no longer cut behind.
         transport.degrade.yield(nil)
         transport.degrade.yield(.diskFull)
+        // The broker's states and the lines arrive on two streams. The session takes the
+        // states in order and says `.diskFull` only after it took `nil`: once that is said,
+        // the journal has room for the session too, and the next line is not cut behind.
+        #expect(await events.wait { $0.contains(.notice(.paused(.diskFull))) })
         transport.move(to: 40)
         transport.live.feed(CodexLines.note("warning", ["message": "four"]))
         #expect(await events.wait { $0.contains(.notice(.warning("four"))) })
