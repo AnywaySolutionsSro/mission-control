@@ -57,6 +57,9 @@ struct DegradedLink {
     var intermediateBuffer = 2 * 1024 * 1024
     /// False for a client that predates acknowledgements: its pings carry plain counters.
     var clientAcknowledges = true
+    /// False for an L1-era client: it acknowledges every 8 KiB and at the heartbeat only
+    /// (no `ClientFeature.adaptiveAck`).
+    var clientAdapts = true
     /// The client's heartbeat (`Heartbeat.default`).
     var heartbeat: Duration = .seconds(2)
     var silenceLimit: Duration = .seconds(6)
@@ -104,6 +107,7 @@ struct DegradedLink {
             nextHeartbeat = now + link.heartbeat
             pinger.isEnabled = true
             pinger.acknowledges = link.clientAcknowledges
+            pinger.adapts = link.clientAdapts
         }
 
         var elapsed: Duration { now - start }

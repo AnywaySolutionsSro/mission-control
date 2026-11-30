@@ -149,7 +149,7 @@ struct StructuredWireTests {
         #expect(try json(append) == #"{"timelineAppend":{"itemId":"m","offset":5,"sessionId":"s","text":" world"}}"#)
         let newer = Data(#"{"timelineSplice":{"sessionId":"s"}}"#.utf8)
         #expect(try LineCodec.decodeKnown(ServerMessage.self, from: newer) == nil)
-        #expect(ClientFeature.current.isSuperset(of: [.timelineAppend, .lineParts]))
+        #expect(ClientFeature.current.isSuperset(of: [.timelineAppend, .lineParts, .adaptiveAck]))
         #expect(ClientFeature.named(in: ["timelineAppend", "lineParts"]) == [.timelineAppend, .lineParts])
     }
 

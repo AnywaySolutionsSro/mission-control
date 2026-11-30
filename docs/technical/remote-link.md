@@ -60,6 +60,12 @@ unacknowledged bytes on the way.
   and once the host has been quiet for `Pinger.quietAck` (100 ms) with at least
   `LinkAck.minimumAckBytes` (256) unacknowledged (`HostConnection.scheduleQuietAck`; a pong
   alone never calls for a ping).
+- **Only a client that announced `ClientFeature.adaptiveAck`** takes the step and the quiet
+  acknowledgement below (`Pinger.adapts`), and only for it does the host use the floor rules
+  (`ClientWriter.useAdaptiveAck`, `OutboundScheduler.adaptsToSlowLinks`). An L1-era client
+  acknowledges every 8 KiB and at the heartbeat; admitted by time it would get a fraction of the
+  link and could be cut off, so it keeps the window's rule
+  (`SlowLinkFlowTests.anOlderClientIsNotStarvedAtTheFloor`).
 - **The step** (`ReceiveCounter.step`) is a tenth of a second of the link (`ackHorizon`), at the
   best rate of the last 5 samples of 200 ms, between 256 bytes and `LinkAck.ackEveryBytes`
   (8 KiB). It is 8 KiB until the client has measured the link; a gap of over a second is no
@@ -80,14 +86,15 @@ unacknowledged bytes on the way.
     at both its start and its end. A quiet or bursty sample never counts, so a fast link that
     is idle is not taken for a slow one;
   - a line of a lane without a reserve (`push`, `normal`, `bulk`) starts only when it fits
-    `admissionBytes` (0.4 s of the link, at least 512 bytes, at most the window) or when less
+    `admissionBytes` (0.4 s of the link and at least two pieces, at most the window; with one
+    piece the host would wait for each acknowledgement, measure less and shrink) or when less
     than 256 bytes are on the way; the client's smaller step and quiet acknowledgement keep
     the host from waiting for the heartbeat;
   - a long line goes in pieces of `pieceBytes` (0.2 s of the link, at least 512 bytes) to a
     client that joins them (see Chunk sizes).
 
   Bound: in front of an approval there is at most `admissionBytes` plus one piece, about 0.6 s
-  of the link plus 512 bytes, against 16 KiB plus one line before. Urgent and interactive lines
+  of the link or three pieces, against 16 KiB plus one line before. Urgent and interactive lines
   keep the window's rule. The degraded link of spec §8a.1 (about 100 KB/s) is never at the
   floor.
 - **Untrusted input.** An acknowledgement that goes backwards is ignored
@@ -303,7 +310,9 @@ A chunk is one line, and a started line cannot be overtaken. So the lines that c
 are kept small. To a client that announced `ClientFeature.lineParts`, every line outside the
 event stream that is longer than the window's `pieceBytes` (32 KiB, less at the floor) goes in
 pieces (`ServerMessage.linePart`, see
-[wire-protocol.md](wire-protocol.md#long-lines-in-pieces)). The scheduler cuts a line when it
+[wire-protocol.md](wire-protocol.md#long-lines-in-pieces)). Until the link has been measured
+(the first sample the link limited) the piece size is 8 KiB (`LineParts.unmeasuredPieceBytes`),
+so a long line at the start of a slow link holds a card back for less. The scheduler cuts a line when it
 is next to go (`OutboundScheduler.cutLongLines`), so the pieces fit the link as it is then, and
 a line still waiting can still be squashed whole. A line in pieces takes one place in its lane
 (`Queued.rest`), so its pieces never take another message's room. An older client gets each

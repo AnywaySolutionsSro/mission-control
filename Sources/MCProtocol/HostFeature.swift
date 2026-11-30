@@ -99,9 +99,14 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// Joins `ServerMessage.linePart` pieces: the host may cut a long line (a diff, a logo, a
     /// large item) into pieces, so an approval never waits behind one long line.
     case lineParts
+    /// Acknowledges in steps of a tenth of a second of the link and once the host is quiet
+    /// (`ReceiveCounter.step`, `Pinger.quietAck`). Only for such a client does the host admit
+    /// lines by time on a slow link (`FlowWindow.isAtFloor`): an older client acknowledges
+    /// only every 8 KiB or every 2 s, and would be starved.
+    case adaptiveAck
 
     /// What a client built from this code announces.
-    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards, .timelineAppend, .lineParts]
+    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck]
 
     /// `current` as the `hello` carries it: raw values, sorted.
     public static var announced: [String] { current.map(\.rawValue).sorted() }

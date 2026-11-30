@@ -82,6 +82,7 @@ struct StreamRig {
         var run = linkCopy.run()
         // As `ClientWriter.useLineParts`: today's client joins pieces.
         run.scheduler.cutsLongLines = client == .current
+        run.scheduler.adaptsToSlowLinks = client == .current && link.clientAdapts
         let box = Box()
         let clock = Mutex(run.now)
         let service = TimelineService(

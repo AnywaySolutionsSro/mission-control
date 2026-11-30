@@ -82,6 +82,18 @@ struct OutboundScheduler: Sendable {
     /// The client joins pieces (`ClientFeature.lineParts`): a line of a lane other than
     /// `urgent` that is longer than the window's `pieceBytes` is cut when it is next to go.
     var cutsLongLines = false
+    /// The client acknowledges by time (`ClientFeature.adaptiveAck`): only then are lines
+    /// admitted by time and cut to the link at the floor. An older client keeps the window's
+    /// rule and 32 KiB pieces.
+    var adaptsToSlowLinks = false
+
+    /// How long a line may be before it is cut: `LineParts.unmeasuredPieceBytes` until the link
+    /// has been measured, then the window's `pieceBytes` for a client that adapts, else
+    /// `LineParts.splitAbove`.
+    var pieceLimit: Int {
+        guard let window, window.rate != nil else { return LineParts.unmeasuredPieceBytes }
+        return adaptsToSlowLinks ? window.pieceBytes : LineParts.splitAbove
+    }
 
     private var pongs: [Data] = []
     private var lanes: [[Queued]] = Lane.allCases.map { _ in [] }
@@ -223,7 +235,7 @@ struct OutboundScheduler: Sendable {
     /// still be squashed whole.
     private mutating func cutLongLines() {
         guard cutsLongLines else { return }
-        let limit = window?.pieceBytes ?? LineParts.splitAbove
+        let limit = pieceLimit
         for lane in Lane.allCases where lane != .urgent {
             guard let first = lanes[lane.rawValue].first, first.rest.isEmpty, first.line.count > limit,
                   let pieces = LineParts.split(first.line, id: UUID(), above: limit, textBytes: LineParts.textBytes(for: limit))?
@@ -261,7 +273,7 @@ struct OutboundScheduler: Sendable {
     /// piece, never behind `minimumBytes` of history.
     private func admits(_ line: Data, reserve: Int) -> Bool {
         guard let window, !finishing else { return true }
-        if window.isAtFloor, reserve == 0 {
+        if adaptsToSlowLinks, window.isAtFloor, reserve == 0 {
             return inFlight < Int64(LinkAck.minimumAckBytes) || inFlight + Int64(line.count) <= Int64(window.admissionBytes)
         }
         return inFlight < Int64(LinkAck.ackEveryBytes) || inFlight + Int64(line.count) <= Int64(window.bytes + reserve)

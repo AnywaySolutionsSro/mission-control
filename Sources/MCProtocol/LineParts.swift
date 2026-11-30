@@ -11,6 +11,9 @@ import Foundation
 public enum LineParts {
     /// Lines longer than this, newline included, are cut.
     public static let splitAbove = 32 * 1_024
+    /// The piece size before the link has been measured: small enough that a slow link's
+    /// first approvals do not wait long behind a piece.
+    public static let unmeasuredPieceBytes = 8 * 1_024
     /// The line's text per piece. JSON escapes a quote or a backslash in two bytes, so a
     /// piece's own line stays within `splitAbove` even when every byte is escaped.
     public static let textBytes = LineParts.textBytes(for: splitAbove)

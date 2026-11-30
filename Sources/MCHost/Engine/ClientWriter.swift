@@ -69,6 +69,12 @@ actor ClientWriter {
         scheduler.cutsLongLines = true
     }
 
+    /// From now on, on a slow link, lines are admitted by time and cut to the link (the
+    /// client announced `ClientFeature.adaptiveAck`, so it acknowledges in small steps).
+    func useAdaptiveAck() {
+        scheduler.adaptsToSlowLinks = true
+    }
+
     /// `message` as one line, in the form this client reads errors in.
     private func line(_ message: ServerMessage) -> Data? {
         ControlServer.encode(message.forClient(structuredErrors: structuredErrors))

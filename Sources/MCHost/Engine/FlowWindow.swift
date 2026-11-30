@@ -18,11 +18,10 @@ struct FlowWindow: Sendable, Equatable {
     static let sampleInterval: Duration = .milliseconds(200)
     static let samplesKept = 5
 
-    /// At the floor, what non-urgent lines may have on the way: this much of the link's time,
-    /// at least `minimumAdmissionBytes` (two of the client's smallest steps).
+    /// At the floor, what non-urgent lines may have on the way: this much of the link's time
+    /// (`admissionBytes`).
     static let admissionHorizon: Duration = .milliseconds(400)
     static let floorHorizon: Duration = .milliseconds(500)
-    static let minimumAdmissionBytes = 2 * LinkAck.minimumAckBytes
     /// The smallest piece a long line is cut into at the floor.
     static let minimumPieceBytes = 512
 
@@ -45,9 +44,12 @@ struct FlowWindow: Sendable, Equatable {
     }
 
     /// What non-urgent lines may have on the way at the floor: `admissionHorizon` of the link,
-    /// never more than the window.
+    /// and at least two pieces (`pieceBytes`), never more than the window. Two pieces keep a
+    /// second line going while the first is acknowledged: with one, the host would wait for
+    /// each acknowledgement, deliver less than the link carries, measure that, and shrink.
     var admissionBytes: Int {
-        min(max(Int((rate ?? 0) * (Self.admissionHorizon / .seconds(1))), Self.minimumAdmissionBytes), bytes)
+        let byTime = Int((rate ?? 0) * (Self.admissionHorizon / .seconds(1)))
+        return min(max(byTime, 2 * pieceBytes), bytes)
     }
 
     /// How long a line may be before it is cut (`LineParts`): `horizon` of the link at the

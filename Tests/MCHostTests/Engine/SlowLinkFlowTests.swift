@@ -35,10 +35,10 @@ import Testing
     @Test func atTheFloorAdmissionAndPiecesFollowTheLink() {
         let slow = window(rate: 2_000)
         #expect(slow.isAtFloor)
-        #expect(slow.admissionBytes == 800)
+        #expect(slow.admissionBytes == 2 * FlowWindow.minimumPieceBytes)
         #expect(slow.pieceBytes == FlowWindow.minimumPieceBytes)
         let slower = window(rate: 500)
-        #expect(slower.admissionBytes == FlowWindow.minimumAdmissionBytes)
+        #expect(slower.admissionBytes == 2 * FlowWindow.minimumPieceBytes)
         let medium = window(rate: 25_000)
         #expect(medium.isAtFloor)
         #expect(medium.pieceBytes == 5_000)
@@ -53,6 +53,7 @@ import Testing
     func slowScheduler(cuts: Bool) -> OutboundScheduler {
         var scheduler = OutboundScheduler()
         scheduler.cutsLongLines = cuts
+        scheduler.adaptsToSlowLinks = true
         scheduler.acknowledge(0, at: start)
         scheduler.enqueue(Data(repeating: 1, count: 2_000), in: .normal)
         _ = scheduler.next()
@@ -121,5 +122,72 @@ import Testing
         let append = ServerMessage.timelineAppend(sessionId: "s", itemId: "m", offset: 2_000, text: "b")
         scheduler.enqueue(squashing: append, line: try LineCodec.encode(append), in: .push, encode: ControlServer.encode)
         #expect(scheduler.count(in: .push) == 2)
+    }
+
+    /// 600-byte lines every 200 ms (3 KB/s) into the push lane of a 16 kbit/s link for 60 s:
+    /// how many arrived, and whether the lane ever filled (the client would be cut off).
+    func feed(clientAdapts: Bool, hostAdapts: Bool) -> (delivered: Int, filled: Bool) {
+        var link = DegradedLink(rtt: .milliseconds(150), loss: 0.01, kbps: 16)
+        link.textCompression = 1
+        link.clientAdapts = clientAdapts
+        var run = link.run()
+        run.scheduler.adaptsToSlowLinks = hostAdapts
+        var (next, filled, due) = (0, false, Duration.zero)
+        while run.elapsed < .seconds(60) {
+            if run.elapsed >= due {
+                if run.scheduler.hasRoom(in: .push) {
+                    run.scheduler.enqueue(DegradedLink.line(next, bytes: 600), in: .push)
+                    next += 1
+                } else {
+                    filled = true
+                }
+                due += .milliseconds(200)
+            }
+            run.step()
+        }
+        return (run.delivered, filled)
+    }
+
+    /// Re-review: an L1-era client (no `ClientFeature.adaptiveAck`) acknowledges every 8 KiB or
+    /// every 2 s. The host keeps the window's rule for it, so it gets the whole link (2 KB/s
+    /// is about 200 such lines a minute) and is never cut off. Admitting it by time, as for a
+    /// client that adapts, would leave it a fraction of that.
+    @Test func anOlderClientIsNotStarvedAtTheFloor() {
+        let older = feed(clientAdapts: false, hostAdapts: false)
+        #expect(older.delivered >= 190, "\(older.delivered)")
+        #expect(!older.filled)
+        let starved = feed(clientAdapts: false, hostAdapts: true)
+        #expect(starved.delivered < older.delivered / 2, "\(starved.delivered)")
+        let current = feed(clientAdapts: true, hostAdapts: true)
+        #expect(!current.filled)
+        #expect(current.delivered > starved.delivered, "\(current.delivered)")
+    }
+
+    @Test func linesAreCutAtEightKilobytesUntilTheLinkIsMeasured() throws {
+        var scheduler = OutboundScheduler()
+        scheduler.cutsLongLines = true
+        scheduler.adaptsToSlowLinks = true
+        #expect(scheduler.pieceLimit == LineParts.unmeasuredPieceBytes)
+        scheduler.acknowledge(0, at: start)
+        #expect(scheduler.pieceLimit == LineParts.unmeasuredPieceBytes)
+        let line = try LineCodec.encode(ServerMessage.error(String(repeating: "x", count: 20_000)))
+        scheduler.enqueue(line, in: .normal)
+        let first = scheduler.next()
+        #expect((first?.count ?? .max) <= LineParts.unmeasuredPieceBytes)
+        // Measured fast (lines waited, 1 MB/s): 32 KiB.
+        scheduler.acknowledge(200_000, at: start + .milliseconds(200))
+        var fast = OutboundScheduler()
+        fast.adaptsToSlowLinks = true
+        fast.acknowledge(0, at: start)
+        for index in 0..<40 { fast.enqueue(DegradedLink.line(index, bytes: 1_000), in: .normal) }
+        while fast.next() != nil {}
+        fast.acknowledge(Int64(fast.written), at: start + .milliseconds(200))
+        #expect(fast.window?.rate != nil)
+        #expect(fast.pieceLimit == LineParts.splitAbove)
+        // A client that does not adapt gets 32 KiB pieces even at the floor.
+        var older = slowScheduler(cuts: true)
+        older.adaptsToSlowLinks = false
+        #expect(older.pieceLimit == LineParts.splitAbove)
+        #expect(slowScheduler(cuts: true).pieceLimit == FlowWindow.minimumPieceBytes)
     }
 }

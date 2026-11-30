@@ -118,6 +118,10 @@ public struct Pinger: Sendable {
     /// Whether pings acknowledge received bytes: only for a host that announced
     /// `HostFeature.linkAck`. Otherwise nonces are plain counters.
     public var acknowledges = false
+    /// Whether the step follows the link and a quiet acknowledgement is owed
+    /// (`ClientFeature.adaptiveAck`). False is how a client before it acknowledged: every
+    /// `LinkAck.ackEveryBytes`, and at the heartbeat.
+    public var adapts = true
     /// The newest ping sent and not yet answered, and when it was sent.
     public private(set) var outstanding: (nonce: Int64, sentAt: ContinuousClock.Instant)?
     /// When the host was last heard: a line, or bytes of one still arriving.
@@ -145,7 +149,8 @@ public struct Pinger: Sendable {
     public mutating func heard(lineBytes: Int, at time: ContinuousClock.Instant) -> Bool {
         lastHeard = time
         linesHeard += 1
-        return counter.receive(lineBytes: lineBytes, at: time) && acknowledges
+        let due = adapts ? counter.receive(lineBytes: lineBytes, at: time) : counter.receive(lineBytes: lineBytes)
+        return due && acknowledges
     }
 
     /// Notes how many bytes the channel has read in all. Once `progressFloorBytes` more have
@@ -174,7 +179,7 @@ public struct Pinger: Sendable {
     public var step: Int { counter.step }
 
     /// At least `LinkAck.minimumAckBytes` arrived unacknowledged.
-    public var owesQuietAck: Bool { unacknowledged >= Int64(LinkAck.minimumAckBytes) }
+    public var owesQuietAck: Bool { adapts && unacknowledged >= Int64(LinkAck.minimumAckBytes) }
 
     /// Whether the host has been silent for `limit`.
     public func isSilent(for limit: Duration, at time: ContinuousClock.Instant) -> Bool {
