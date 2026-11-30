@@ -123,6 +123,27 @@ import Testing
         #expect(restored.contains("\"command\":\"npx\"") && restored.contains(Self.secret))
     }
 
+    @Test func anAddressServerIsPutBackWithItsHeadersAndNoArgumentCheck() async throws {
+        let cli = Self.editing(adds: [McpFixtures.output("", status: 1), McpFixtures.output("")], getText: McpFixtures.claudeGetWeb)
+        let h = try EngineHarness(hookProcesses: cli)
+        defer { h.cleanup() }
+        let spec = McpServerSpec(name: "web", scope: .user, transport: .http, url: "https://mcp.example.com/v2")
+        guard case .mcpChangePreview(let shown)? = await h.engine.handle(
+            .previewMcpChange(agent: .claude, projectPath: nil, change: .replace(name: "web", scope: .user, with: spec))).first,
+            case .mcpChangeResult(let result)? = await h.engine.handle(.confirmMcpChange(token: shown.token)).first
+        else { Issue.record("no result"); return }
+        #expect(result.message == "Adding web again failed (\(McpConfigService.refusedChange)). The old server was put back as the agent showed it.")
+        let restore = try #require(cli.seen.filter { $0.args.starts(with: ["mcp", "add-json"]) }.last)
+        #expect(String(decoding: restore.stdin, as: UTF8.self)
+            == #"{"headers":{"Authorization":"Bearer \#(Self.secret)"},"type":"http","url":"https://mcp.example.com/mcp"}"#)
+        #expect(!HostEngine.isSignInPage(.done) && HostEngine.isSignInPage(.openURL("https://x.example")))
+    }
+
+    @Test func aGetLineOfAnotherShapeIsSkipped() {
+        let get = McpListReader.claudeGet(Data("s:\n  Weird\n  Foo: bar\n  Scope: User config".utf8), name: "s")
+        #expect(get?.scope == .user && get?.command == nil)
+    }
+
     @Test func aReAddThatNeverRanOrARestoreThatFailsSaysToEnterTheValuesAgain() async throws {
         let (timedOut, _) = try await edit(Self.editing(adds: [nil, McpFixtures.output("", status: 1)]))
         #expect(timedOut.message == "Removed files; adding it again failed (\(McpConfigService.didNotRun)): enter its values again. Putting the old server back failed too.")

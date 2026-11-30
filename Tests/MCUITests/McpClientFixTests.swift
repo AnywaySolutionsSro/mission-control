@@ -100,8 +100,10 @@ struct McpClientFixTests {
 
     // MARK: M3, M6, I5
 
-    static func preview(_ change: McpChange, agent: AgentKind = .claude, commands: [[String]] = [["claude", "mcp", "x"]], input: String? = nil) -> McpChangePreview {
-        McpChangePreview(token: UUID(), agent: agent, projectPath: nil, change: change, directory: "/", commands: commands, input: input, expiresAt: Fixtures.now)
+    static func preview(
+        _ change: McpChange, agent: AgentKind = .claude, commands: [[String]] = [["claude", "mcp", "x"]], input: String? = nil, path: String? = nil
+    ) -> McpChangePreview {
+        McpChangePreview(token: UUID(), agent: agent, projectPath: path, change: change, directory: "/", commands: commands, input: input, expiresAt: Fixtures.now)
     }
 
     @Test func aConfirmationLeftIsDiscardedOnTheHost() {
@@ -140,7 +142,8 @@ struct McpClientFixTests {
         model.openMcpServers(projectPath: "/Users/me/code/search-svc", agent: .codex)
         let before = McpServerEntry(name: "f", scope: .user, transport: .stdio, command: "npx", envNames: ["K"], state: .connected)
         model.mcp.beginEdit(before)
-        model.mcp.apply(.mcpChangePreview(Self.preview(.replace(name: "f", scope: .user, with: env), agent: .codex)))
+        model.mcp.apply(.mcpChangePreview(Self.preview(.replace(name: "f", scope: .user, with: env), agent: .codex, path: "/Users/me/code/search-svc")))
+        guard case .confirm = model.mcp.phase else { Issue.record("no confirmation"); return }
         #expect(model.mcp.editing == before)
         #expect(renderPNG(NSHostingController(rootView: McpServersSheet(model: model)), size: McpServersSheet.size) != nil)
         // The form says it too, with the read-back flag and the token variable.
@@ -154,5 +157,21 @@ struct McpClientFixTests {
         model.mcp.update(draft)
         #expect(renderPNG(NSHostingController(rootView: McpServersSheet(model: model)), size: McpServersSheet.size) != nil)
         #expect(McpServerEntryRow.cutHelp.contains("can't write it back"))
+        let cut = McpServerEntry(name: "cut", scope: .user, transport: .stdio, command: "x", state: .connected, isCut: true)
+        #expect(renderPNG(NSHostingController(rootView: McpServerEntryRow(model: model, server: cut, isSelected: false)), size: CGSize(width: 560, height: 90)) != nil)
+    }
+
+    @Test func aPageOpeningThatEndsAfterTheSignInLeavesNothing() async {
+        let model = model()
+        model.apply(.sessionCatalog(SessionCatalog(
+            sessionId: "s-e5d2", commands: [], agents: [], models: [], modes: [], mcp: [McpServerInfo(name: "web", state: .needsAuth, toolCount: nil)])))
+        let web = McpServerEntry(name: "web", scope: .user, transport: .http, state: .needsAuth, signInSession: "s-e5d2")
+        model.signInMcpServer(web)
+        model.apply(.commandOutput(sessionId: "s-e5d2", command: .mcpLogin, output: .signInPage(url: "https://claude.ai/connect/x", callbackPort: nil)))
+        model.openMcpPage(sessionId: "s-e5d2")
+        model.panels = model.panels.with(signIn: nil, sessionId: "s-e5d2")
+        for _ in 0..<50 where opener.opened.isEmpty { try? await Task.sleep(for: .milliseconds(2)) }
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(opener.opened.count == 1 && model.panels.signIn(sessionId: "s-e5d2") == nil)
     }
 }

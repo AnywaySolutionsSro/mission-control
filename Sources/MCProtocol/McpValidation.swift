@@ -78,7 +78,7 @@ public enum McpValidation {
     /// Headers (which usually carry a token) go only over https, or to this Mac.
     private static func plainHttpProblem(_ spec: McpServerSpec) -> String? {
         guard !spec.headers.isEmpty, let url = spec.url, let parts = URLComponents(string: url), parts.scheme?.lowercased() == "http",
-              !loopbackHosts.contains((parts.host ?? "").lowercased())
+              let host = parts.host, !loopbackHosts.contains(host.lowercased())
         else { return nil }
         return "Headers go only over https, or to this Mac (localhost). Use an https address."
     }

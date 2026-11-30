@@ -151,16 +151,17 @@ final class McpConfigService: Sendable {
 
     /// Runs `body` after every change of `agent` that came before it: two changes of one
     /// agent never run their CLI steps at the same time, whatever the engine does meanwhile.
-    func serialized<Value: Sendable>(_ agent: AgentKind, _ body: @Sendable () async -> Value) async -> Value {
-        let (gate, open) = AsyncStream<Void>.makeStream()
-        let previous = tails.withLock { tails in
+    func serialized<Value: Sendable>(_ agent: AgentKind, _ body: @escaping @Sendable () async -> Value) async -> Value {
+        let mine = tails.withLock { tails in
             let previous = tails[agent]
-            tails[agent] = Task { for await _ in gate {} }
-            return previous
+            let mine = Task {
+                await previous?.value
+                return await body()
+            }
+            tails[agent] = Task { _ = await mine.value }
+            return mine
         }
-        await previous?.value
-        defer { open.finish() }
-        return await body()
+        return await mine.value
     }
 
     /// Runs `change`'s steps in order and stops at the first that fails. When an edit removed

@@ -108,7 +108,7 @@ struct SessionView: View {
     /// "Manage servers…", only with a Studio that serves it.
     var manageMcpAction: (() -> Void)? {
         guard model.mcpServersUnavailable == nil else { return nil }
-        return { manageMcp() }
+        return manageMcp
     }
 
     func manageMcp() {
