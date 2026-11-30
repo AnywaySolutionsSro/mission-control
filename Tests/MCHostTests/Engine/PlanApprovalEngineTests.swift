@@ -24,7 +24,7 @@ import Testing
         // The second plan carries permissions no card shows: it can only be denied.
         #expect(second.detailTruncated)
         #expect(await h.engine.handle(.decide(id: second.id, verdict: .allow, message: nil, switchMode: .acceptEdits))
-            == [.error(HostEngine.denyOnlyError), .event(seq: await h.engine.lastSeq, .decisionResolved(second))])
+            == [.error(HostEngine.denyOnlyError), .decisionState(second)])
         #expect(await h.engine.handle(.decide(id: first.id, verdict: .allow, message: nil, switchMode: .acceptEdits)) == [])
         // The allow, then set_permission_mode acceptEdits; the session follows.
         #expect(try h.session(id)?.permissionMode == .acceptEdits)

@@ -30,7 +30,7 @@ extension HostEngine {
         case .resumeSession(let sessionId, let proof), .wakeSession(let sessionId, let proof):
             // The session's own mode is what the resumed agent runs in: one that does more
             // without asking than `rules` needs the user, as a start in it does.
-            guard let session = try session(sessionId), PermissionMode.rules.isNarrower(than: session.permissionMode) else {
+            guard let session = try session(sessionId), session.permissionMode.runNeedsPresence else {
                 return nil
             }
             return (.resume(sessionId: sessionId, mode: session.permissionMode), proof)
@@ -109,7 +109,7 @@ extension HostEngine {
     private static func startStatement(
         _ path: String, _ mode: PermissionMode?, _ proof: PresenceProof?
     ) -> (PresenceStatement, PresenceProof?)? {
-        guard let mode, mode != .rules else { return nil }
+        guard let mode, mode.runNeedsPresence else { return nil }
         return (.start(projectPath: path, mode: mode), proof)
     }
 

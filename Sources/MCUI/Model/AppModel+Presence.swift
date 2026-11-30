@@ -67,11 +67,12 @@ extension AppModel {
         }
     }
 
-    /// Starting in a mode that asks nothing (or accepts edits itself) is proven; `.rules` is not.
+    /// Starting in a mode that asks nothing (or accepts edits itself) is proven; `.rules` and
+    /// `.plan` are not (`PermissionMode.runNeedsPresence`, the host's rule too).
     func sendStart(
         projectPath: String, mode: PermissionMode, _ make: @escaping @MainActor (PresenceProof?) -> ClientMessage
     ) {
-        guard mode != .rules else {
+        guard mode.runNeedsPresence else {
             onSend(make(nil))
             return
         }

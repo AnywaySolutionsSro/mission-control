@@ -182,7 +182,7 @@ import Testing
             try h.breakUpdates("decisions")
             // Refused, and still pending: the record goes back to the client that asked.
             #expect(await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil))
-                == [.error("store failure"), .event(seq: await h.engine.lastSeq, .decisionResolved(record))])
+                == [.error("store failure"), .decisionState(record)])
             task.cancel()
             _ = await task.value
         }

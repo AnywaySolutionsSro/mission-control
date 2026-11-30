@@ -45,7 +45,7 @@ struct LaptopKey {
             await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil, proof: proof), client: client)
         }
         // A refusal leaves the decision pending, and hands it back to the client that asked.
-        let back = ServerMessage.event(seq: await h.engine.lastSeq, .decisionResolved(record))
+        let back = ServerMessage.decisionState(record)
         // A copied SSH key or a ridden connection: no proof.
         #expect(await approve(nil) == [.error(PresenceGate.Refusal.missing.message), back])
         // Another key's proof, a proof for another request, an old one, one from the future.
@@ -69,7 +69,7 @@ struct LaptopKey {
         let (task, record) = try await pending(h)
         let proof = try LaptopKey().proof(.approve(record), at: h.clock.now)
         let replies = await h.engine.handle(.decide(id: record.id, verdict: .allow, message: nil, proof: proof), client: remote(nil))
-        #expect(replies == [.error(PresenceGate.Refusal.notEnrolled.message), .event(seq: await h.engine.lastSeq, .decisionResolved(record))])
+        #expect(replies == [.error(PresenceGate.Refusal.notEnrolled.message), .decisionState(record)])
         // Deny never needs a proof.
         #expect(await h.engine.handle(.decide(id: record.id, verdict: .deny, message: nil), client: remote(nil)).isEmpty)
         #expect(await task.value.verdict == .deny)
@@ -122,6 +122,12 @@ struct LaptopKey {
         // Rules mode, an old client's start (no mode) and declining trust need nothing.
         #expect(try await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil)) == nil)
         #expect(try await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .rules)) == nil)
+        // Z3 M-8: `plan` lets the agent do less than `rules`. A start or a resume in it needs
+        // no proof, as resuming a stored `plan` session does not (one rule on both sides).
+        #expect(try await h.engine.presenceStatement(for: .startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .plan)) == nil)
+        #expect(try await h.engine.presenceStatement(for: .resumeConversation(
+            projectPath: h.projectPath, agent: .claude, conversationId: UUID().uuidString, permissionMode: .plan)) == nil)
+        #expect(PermissionMode.allCases.filter(\.runNeedsPresence) == [.acceptEdits, .bypass])
         #expect(try await h.engine.presenceStatement(for: .answerTrustPrompt(sessionId: "s-1", trust: false)) == nil)
         #expect(try await h.engine.presenceStatement(for: .listProjects) == nil)
     }
@@ -214,7 +220,7 @@ struct LaptopKey {
         let (agent, record) = try await pendingRequest(h, request: noted)
         #expect(!record.notes.isEmpty)
         let approve = ClientMessage.decide(id: record.id, verdict: .allow, message: nil)
-        let back = ServerMessage.event(seq: await h.engine.lastSeq, .decisionResolved(record))
+        let back = ServerMessage.decisionState(record)
         let old = ClientOutbox()
         #expect(old.features.isEmpty)
         for features in [[], [ClientFeature.structuredErrors]] as [Set<ClientFeature>] {
@@ -278,7 +284,7 @@ struct LaptopKey {
         var answers: [ServerMessage?] = []
         for _ in 0..<2 { answers.append(try await readMessage(ServerMessage.self, from: connection)) }
         #expect(answers.contains(.error(PresenceGate.Refusal.missing.message)))
-        #expect(answers.contains { $0?.hostEvent?.resolvedDecision == record })
+        #expect(answers.contains { $0?.decisionState == record })
         let proof = try laptop.proof(.approve(record), at: h.clock.now)
         try await send(ClientMessage.decide(id: record.id, verdict: .allow, message: nil, proof: proof), on: connection)
         #expect(await task.value.verdict == .allow)

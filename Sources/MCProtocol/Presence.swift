@@ -243,6 +243,13 @@ extension PermissionMode {
     public func isNarrower(than other: PermissionMode) -> Bool {
         breadth < other.breadth
     }
+
+    /// True when an agent run in `self` does more without asking than in `rules`: a laptop
+    /// proves its presence to start, resume or wake one (`PresenceStatement.start`,
+    /// `.resume`). `plan` and `rules` need no proof. Host and client use this one rule.
+    public var runNeedsPresence: Bool {
+        PermissionMode.rules.isNarrower(than: self)
+    }
 }
 
 /// The public half of a laptop's presence key as it travels: the 64-byte raw P-256 point,

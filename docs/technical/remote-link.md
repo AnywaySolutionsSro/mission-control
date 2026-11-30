@@ -197,12 +197,23 @@ For each line:
 - `ping` is answered at once through `ClientWriter.answerPing`, which also takes the
   acknowledgement.
 - `hello`, `relayHello`, `watchHealth` and `unwatchHealth` are handled in the loop.
-- Every other request goes to `RequestLanes`: two serial queues, each bounded by 256
-  requests and 4 MiB of queued lines (`ControlServer.Limits`). `slow` takes the requests that
-  can take long or answer with a large chunk (git, review, artifacts, attachments, leftover
-  scans, logos, project lists and sources: `ClientMessage.isSlowRequest`). `interactive`
-  takes the rest. Each lane keeps its order, and messages that depend on each other's order
-  share a lane.
+- Every other request goes to `RequestLanes`: four serial queues, each bounded by 256
+  requests and 4 MiB of queued lines (`ControlServer.Limits`), chosen by
+  `ClientMessage.requestLane`.
+  - `slow` takes the requests that can take long or answer with a large chunk (git, review,
+    artifacts, attachments, leftover scans, logos, project lists and sources:
+    `ClientMessage.isSlowRequest`).
+  - `decisions` takes `decide` and `answerQuestion`.
+  - `watches` takes `watchTimeline` and `unwatchTimeline`.
+  - `interactive` takes the rest, among them `sendText`, `startSession`, `resumeSession` and
+    `restartSession`, which may wait for a cold agent to start.
+
+  Each lane keeps its order, and messages that depend on each other's order share a lane: a
+  session's input, its cancel and its interrupt (an interrupt never overtakes the text sent
+  before it); a watch and its unwatch. A send that starts a cold agent therefore holds only
+  `interactive`: a verdict or a watch sent after it is handled at once. A verdict and an
+  interrupt sent one after the other may be handled in either order; the first to reach the
+  decision wins, as with two clients.
 - **Coalescing.** A read of the current state replaces an older one for the same thing that
   is still queued: `gitStatus` per target, `fileDiff` per file and base, `listChanges` per
   session and base, `listArtifacts` per session (`ClientMessage.coalescingKey`). Switching
@@ -212,8 +223,9 @@ For each line:
   `error("too many requests")`. The connection stays up.
 - `prepareArtifactDownload` still runs beside the lanes (packing can take minutes).
 
-An interactive request's replies go through `ClientWriter.push`, so deciding or interrupting
-never waits for the client to take output. A slow request's replies go through `send`.
+The replies of every lane but `slow` go through `ClientWriter.push`, so deciding or
+interrupting never waits for the client to take output. A slow request's replies go through
+`send`.
 
 An invalid line ends the connection: what is queued is dropped, `error("invalid message")`
 is written and the socket closes (`ClientWriter.finish(with:)`).
@@ -463,7 +475,9 @@ host keeps 15 s / 30 s; and the first three still work while a write hangs.
 
 ## Not covered here
 
-- A message has no id yet: text written into a link that then dies is not resent, and an
-  interrupt is not queued while reconnecting.
+- An interrupt is not queued while reconnecting. A message carries an id (`sendText`'s
+  `clientId`); with a host that announces `confirmsInput`, the client re-sends a message the
+  host never confirmed, and the host delivers each id once (`RecentInputs`, see
+  [session-engine-structured.md](session-engine-structured.md)).
 - `hello(cursor:)` is always answered with a full snapshot.
 - A cold open sends the oldest items first.

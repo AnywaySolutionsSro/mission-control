@@ -392,7 +392,7 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
                 var early: [ServerMessage?] = []
                 for _ in 0..<2 { early.append(try await readMessage(ServerMessage.self, from: old)) }
                 #expect(early.contains(.error(HostEngine.notesNeedUpdate)))
-                #expect(early.contains { $0?.hostEvent?.resolvedDecision == record })
+                #expect(early.contains { $0?.decisionState == record })
                 try await send(hello, on: old)
                 _ = try await readUntil(old) { $0.hostEvent?.isSnapshot == true }
                 try await send(approve, on: old)
@@ -400,7 +400,7 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
                 var (refused, handedBack) = (false, false)
                 _ = try await readUntil(old) { message in
                     refused = refused || message == refusal || message == .error(HostEngine.notesNeedUpdate)
-                    handedBack = handedBack || message.hostEvent?.resolvedDecision == record
+                    handedBack = handedBack || message.decisionState == record
                     return refused && handedBack
                 }
                 await old.close()

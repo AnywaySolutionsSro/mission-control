@@ -533,5 +533,43 @@ final class TestInstant: Sendable {
             .ping(nonce: 1), .listAgents, .watchPorts(sessionId: "s"), .prepareArtifactDownload(sessionId: "s", artifactId: "a"),
         ]
         #expect(interactive.filter { $0.isSlowRequest }.isEmpty)
+        #expect(interactive.map(\.requestLane) == [
+            .decisions, .interactive, .interactive, .interactive, .decisions, .watches,
+            .interactive, .interactive, .interactive, .interactive,
+        ])
+        #expect(ClientMessage.unwatchTimeline(sessionId: "s").requestLane == .watches)
+        #expect(slow.allSatisfy { $0.requestLane == .slow })
+    }
+
+    /// Z3 I-3: a send that starts a cold agent holds its own lane only. A verdict and a watch
+    /// sent after it are handled while it waits; an interrupt, which must never overtake the
+    /// text sent before it, waits for it. Each lane keeps its order.
+    @Test func aColdStartHoldsNeitherDecisionsNorWatches() async {
+        let handled = Mutex<[ClientMessage]>([])
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let lanes = RequestLanes { message, isInteractive in
+            #expect(isInteractive)
+            handled.withLock { $0.append(message) }
+            // The cold start: the agent comes up only when the test says so.
+            if case .sendText = message { for await _ in started { break } }
+        }
+        let send = ClientMessage.sendText(sessionId: "cold", text: "hi")
+        let verdicts: [ClientMessage] = [
+            .decide(id: UUID(), verdict: .allow, message: nil), .answerQuestion(id: UUID(), answers: nil),
+        ]
+        let watches: [ClientMessage] = [.watchTimeline(sessionId: "other", after: nil), .unwatchTimeline(sessionId: "other")]
+        #expect(await lanes.submit(send) == .queued)
+        #expect(await eventually { handled.withLock { $0 } == [send] })
+        #expect(await lanes.submit(.interrupt(sessionId: "cold")) == .queued)
+        for message in verdicts + watches { #expect(await lanes.submit(message) == .queued) }
+        #expect(await eventually { handled.withLock { $0.count } == 5 })
+        let early = handled.withLock { $0 }
+        #expect(early.filter { $0.requestLane == .decisions } == verdicts)
+        #expect(early.filter { $0.requestLane == .watches } == watches)
+        #expect(!early.contains(.interrupt(sessionId: "cold")))
+        start.yield()
+        #expect(await eventually { handled.withLock { $0.last } == .interrupt(sessionId: "cold") })
+        start.finish()
+        await lanes.shutdown()
     }
 }

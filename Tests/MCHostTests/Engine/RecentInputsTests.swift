@@ -194,7 +194,7 @@ import Testing
         #expect(await rig.engine.handle(decide, client: old) == [])
         // The client never heard the resolution and sends the plain verdict again.
         let again = await rig.engine.handle(decide, client: new)
-        #expect(again.count == 1 && again.first?.hostEvent?.resolvedDecision?.status == .allowed)
+        #expect(again.count == 1 && again.first?.decisionState?.status == .allowed)
         #expect(rig.stub.calls.answers == [.allow(scope: .once, switchMode: nil)])
     }
 

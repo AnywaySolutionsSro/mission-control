@@ -28,10 +28,11 @@ extension HostEngine {
     /// Decides a pending decision and answers the request it holds.
     ///
     /// - The first decision wins: deciding again, or deciding one that expired, returns the
-    ///   record as it is to this client only and changes nothing.
+    ///   record as it is (`ServerMessage.decisionState`) to this client only and changes nothing.
     /// - A pending record whose request nothing holds (no live agent waits on it) expires.
     /// - A wish that does not fit is refused: the decision stays pending and held, and goes
-    ///   back to this client with the error, so its card returns at once.
+    ///   back to this client with the error as `decisionState`, which the client applies
+    ///   whatever its seq, so its card returns at once.
     /// - Otherwise the record is stored, announced, and then the answer is written.
     func decide(id: UUID, _ wish: DecisionWish) async -> [ServerMessage] {
         let found: DecisionRecord?
@@ -42,7 +43,7 @@ extension HostEngine {
             return [.error(HostErrorText.storeFailure)]
         }
         guard let record = found else { return [.error(Self.unknownDecision)] }
-        guard record.status == .pending else { return [.event(seq: lastSeq, .decisionResolved(record))] }
+        guard record.status == .pending else { return [.decisionState(record)] }
         // Taken by the decision's own id: the session and the request are the ones it was
         // held with, whatever the record says.
         guard let taken = pending.take(decision: id), let driver = registry.session(taken.sessionId) else {
@@ -51,7 +52,7 @@ extension HostEngine {
             try? settle(sessionId: record.sessionId)
             return [.error(Self.unknownDecision)]
         }
-        let stillPending: [ServerMessage] = [.event(seq: lastSeq, .decisionResolved(record))]
+        let stillPending: [ServerMessage] = [.decisionState(record)]
         switch Self.settlement(of: record, for: taken.request, wish) {
         case .refused(let why):
             pending.add(taken.request, decision: id, sessionId: taken.sessionId)
@@ -67,7 +68,7 @@ extension HostEngine {
             }
             // Something else resolved it first (another writer of the store): its record
             // stands, and this decision writes nothing.
-            guard resolved.status == status else { return [.event(seq: lastSeq, .decisionResolved(resolved))] }
+            guard resolved.status == status else { return [.decisionState(resolved)] }
             announceResolution(resolved)
             let replies = await deliver(answer, to: taken.request, of: taken.sessionId, driver: driver)
             return replies + Self.scopeNotice(asked: wish.scope, given: answer)
@@ -225,7 +226,7 @@ extension HostEngine {
     /// asked, whose card comes back at once.
     func stillPending(_ message: ClientMessage) -> [ServerMessage] {
         guard case .decide(let id, _, _, _, _, _, _) = message, let record = pendingDecision(id) else { return [] }
-        return [.event(seq: lastSeq, .decisionResolved(record))]
+        return [.decisionState(record)]
     }
 
     // MARK: - Test hooks
