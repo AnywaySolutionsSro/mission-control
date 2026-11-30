@@ -68,7 +68,11 @@ extension HostEngine {
     /// its end (`collect`) is finished; any other ended because its broker was lost, so what
     /// the agent does is not known: the session waits for a scan.
     func eventsEnded(of sessionId: String, generation: Int) async {
-        if drive.collecting.contains(sessionId) { return await finishCollect(sessionId) }
+        // Only the collection's own driver ends it: an older pump's end finishes nothing.
+        if drive.collecting.contains(sessionId) {
+            guard drive.collectors[sessionId] == generation else { return }
+            return await finishCollect(sessionId)
+        }
         // A stop for a terminal hand-off judges its own end (`stopForTerminal`).
         guard registry.generation(of: sessionId) == generation, handoffs.exitWatch[sessionId] == nil else { return }
         registry.remove(sessionId)
@@ -120,8 +124,9 @@ extension HostEngine {
         switch await recheckBroker(of: sessionId) {
         case .clear: return false
         case .collect:
-            if let session = try? session(sessionId) { await collect(session) }
-            return false
+            // Until its collection ended, the journal's driver is still there.
+            guard let session = try? session(sessionId) else { return false }
+            return await !collect(session)
         case .attach, .unreachable, .untrusted: return true
         }
     }

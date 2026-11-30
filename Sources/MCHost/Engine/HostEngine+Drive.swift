@@ -55,10 +55,16 @@ struct DriveState {
     /// Sessions whose broker's journal is being read to its end (`collect`): their events
     /// end with the agent, which is gone.
     var collecting: Set<String> = []
+    /// The generation of each collection's driver once registered: only its pump's end
+    /// finishes the collection (`eventsEnded`).
+    var collectors: [String: Int] = [:]
     /// Who waits for a restore to be settled (`reattach`).
     var settleWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
-    /// Who waits for a collection to end (`collect`).
-    var collectWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Who waits for a collection to end (`collect`), by waiter: true once it ended, false
+    /// when `collectLimit` ran out first.
+    var collectWaiters: [String: [UUID: CheckedContinuation<Bool, Never>]] = [:]
+    /// The longest anyone waits for a collection (`collected`): the start-up goes on after
+    /// it, and a user's request is refused.
     /// Sessions with an untrusted helper folder and no recorded agent that were offered to
     /// be set aside (`endUntrusted`): the next end sets them aside.
     var setAsideOffered: Set<String> = []
@@ -82,6 +88,7 @@ struct DriveState {
     var replayedIds: [String: Set<String>] = [:]
     /// How long the start-up waits for one re-attached session's restore to be settled.
     var settleLimit: Duration = .seconds(30)
+    var collectLimit: Duration = .seconds(30)
     /// What each session's agent wrote lately, read for sign-in links (`HostEngine+SignIn`).
     var recentOutput: [String: RecentOutput] = [:]
     /// How a scheduled flush of streamed text waits out `HostEngine.flushDelay`. A real sleep
@@ -117,6 +124,9 @@ extension HostEngine {
     static let alreadyRunningCode = "already running"
     static let unrecordedCode = "process not recorded"
     static let crashLoopCode = "crash loop"
+    /// The session's journal is still being read (`collect`), past `DriveState.collectLimit`.
+    static let collectingCode = "reading journal"
+    static let collectingMessage = "Octopod is still reading what this session's agent did while Octopod was away. Try again in a moment."
     static let noReadyStep = "no ready"
 
     /// The session's live agent. One that is not running is spawned first: on a new
@@ -126,6 +136,8 @@ extension HostEngine {
     /// Refused for a session that is open in a terminal, whose agent may still run
     /// unreachable, or whose conversation another live session holds; and while the host quits.
     func ensureRunning(_ session: SessionInfo, use: BrokerRuntime.Use = .launch) async throws(AgentFailure) -> any AgentSession {
+        // A collection's driver reads a journal of an agent that is gone: never a live one.
+        try await awaitCollection(of: session.id)
         if let live = registry.session(session.id) { return live }
         let launch: DriveState.Launch
         if let underway = drive.starting[session.id] {
@@ -166,7 +178,7 @@ extension HostEngine {
         if use == .launch, drive.unreachable.contains(session.id) || direct, !drive.stopping {
             switch await recheckBroker(of: session.id) {
             case .attach: return try await spawn(session, use: .attach)
-            case .collect: await collect(session)
+            case .collect: guard await collect(session) else { throw .refused(Self.collectingCode) }
             case .clear, .unreachable, .untrusted: break
             }
         }
@@ -314,6 +326,7 @@ extension HostEngine {
         }
         drive.driven.insert(id)
         drive.seeded.insert(id)
+        if drive.collecting.contains(id) { drive.collectors[id] = generation }
     }
 
     /// The conversation a launch continues: the session's stored one, else a new one with
@@ -515,6 +528,9 @@ extension HostEngine {
     /// `ending` is true only for "End session" (`stopColdAgent`).
     @discardableResult
     func stopAgent(of sessionId: String, ending: Bool = false) async -> Bool {
+        // A collection's driver is never stopped: its journal is read to its end first,
+        // then the stop goes on as for any session without a driver.
+        guard await collected(sessionId) else { return false }
         if let underway = drive.starting[sessionId] { _ = await underway.value }
         let transport = registry.transport(sessionId)
         guard let (driver, pump) = registry.remove(sessionId) else { return await stopColdAgent(of: sessionId, ending: ending) }
@@ -558,6 +574,8 @@ extension HostEngine {
         endGate(of: sessionId)
         drive.replayed[sessionId] = nil
         drive.collecting.remove(sessionId)
+        drive.collectors[sessionId] = nil
+        wakeCollectWaiters(of: sessionId)
         drive.setAsideOffered.remove(sessionId)
         drive.attachHistory[sessionId] = nil
         drive.replayedIds[sessionId] = nil

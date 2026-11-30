@@ -977,13 +977,20 @@ answers anything but `unreachable` (`DriveState.agentsUnreadable`).
   journal's end (the driver's events ended, or the journal holds no handshake,
   `readToItsEnd`). A read that was refused or failed to start keeps the folder and the
   journal; the session stays unreachable, and its next start collects it again.
-  The start-up, and any caller of `collect`, waits for the collection to end with no time
-  limit (`collected`), unlike the settle wait of a re-attached session. While it runs, the
-  collector's driver is registered: a caller that stopped waiting could reach it with a
-  send, Stop, End or a terminal hand-off, a stop would finish the collection
-  (`finishCollect(read: true)`) on a half-read journal and delete it, and
-  `hasBrokeredAgent` / `stopColdAgent` would say no agent runs. A time limit needs the
-  collector kept out of every user path first.
+  The read runs in a task of its own (`readJournal`). The start-up, and any caller of
+  `collect`, waits for it at most `DriveState.collectLimit` (30 s, `collected`): the start
+  goes on after that, so the control socket always opens, and the collection goes on.
+  Only the pump of the collection's own driver (`DriveState.collectors`, its generation)
+  finishes it (`eventsEnded`); a session removed meanwhile wakes every waiter
+  (`forgetDrive`, `wakeCollectWaiters`).
+  While it runs, the collector's driver is registered, but no user path reaches it:
+  `ensureRunning` (a send, a command, a resume), `stopAgent` (Stop, restart, a mode change,
+  End), `stopColdAgent`, `hasBrokeredAgent`, `stopForTerminal` (a terminal hand-off) and an
+  interrupt first wait for the collection, bounded the same way, then go on as for a
+  session without a driver. A wait that runs out refuses: a send is answered
+  `HostEngine.collectingMessage` (code `collectingCode`), a stop is not proven, and
+  `hasBrokeredAgent` says an agent may run. So the collector is never stopped, and the
+  journal is never deleted before every event was pumped.
 - **`exited`** with a broker failure is not taken as proof (`lostContact`): the session is
   unreachable until a scan says otherwise. One exception: a `.gone` broker hands over its
   journal's exit, and one that is not a crash is the broker's record that the agent ended,

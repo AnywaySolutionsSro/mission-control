@@ -50,6 +50,7 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 - A message shows **May not have been received**: open the session in a terminal (⌘T) to see what the agent got.
 - A **Session seems stuck** card: the session has had no update for a while. Look at the terminal, or press **Interrupt** (⌘.).
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
+- "Octopod is still reading what this session's agent did while Octopod was away. Try again in a moment.": after a restart of the Studio, Octopod reads what an agent that ended meanwhile did before the session takes a message, a restart, an end or a terminal. Usually this takes a second or two. Send again shortly.
 
 ## "This conversation is still open in the terminal session …"
 

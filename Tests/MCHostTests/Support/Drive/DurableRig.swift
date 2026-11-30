@@ -412,7 +412,8 @@ final class DurableRig: @unchecked Sendable {
     /// A host on the shared store, started after `cause` (a crash unless said otherwise).
     /// With `runtime`, that one instead of the rig's stubs and fake brokers.
     func host(
-        after cause: RestartCause = .hostCrash, brokered: Bool = true, settleLimit: Duration? = nil, runtime given: AgentRuntime? = nil
+        after cause: RestartCause = .hostCrash, brokered: Bool = true, settleLimit: Duration? = nil, runtime given: AgentRuntime? = nil,
+        collectLimit: Duration? = nil
     ) async throws -> Host {
         let timeline = DriveScripts.timeline()
         var runtime = AgentRuntime(
@@ -429,6 +430,7 @@ final class DurableRig: @unchecked Sendable {
             gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: paths.root), runtime: runtime, agentEnvironment: { ["HOME": home, "PATH": "/usr/bin:/bin"] }, orphanProbe: probe,
             newSessionId: { [fixedId] in fixedId ?? ids.next() })
         if let settleLimit { await engine.useSettleLimit(settleLimit) }
+        if let collectLimit { await engine.useCollectLimit(collectLimit) }
         latest.withLock { $0 = engine }
         try await engine.start(after: cause)
         return Host(engine: engine, timeline: timeline)

@@ -261,7 +261,7 @@ extension HostEngine {
     /// answer says so.
     func interruptSession(_ sessionId: String) async -> [ServerMessage] {
         guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
-        guard registry.session(sessionId) != nil else { return [.error(Self.noTurnReason)] }
+        guard !drive.collecting.contains(sessionId), registry.session(sessionId) != nil else { return [.error(Self.noTurnReason)] }
         return await withSession(sessionId) { session in
             try await self.interruptTurn(of: session)
         }

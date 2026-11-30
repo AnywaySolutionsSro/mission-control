@@ -191,7 +191,8 @@ extension HostEngine {
     /// arrives while the interrupt is under way finds nothing to answer. A session without a
     /// live agent has no turn to interrupt.
     func interruptTurn(of session: SessionInfo) async throws {
-        guard let driver = registry.session(session.id) else { return }
+        // A collection's driver runs no turn: it reads what an agent that is gone did.
+        guard !drive.collecting.contains(session.id), let driver = registry.session(session.id) else { return }
         expireDecisions(of: session, reason: Self.turnInterruptedReason)
         try await driver.interrupt()
     }

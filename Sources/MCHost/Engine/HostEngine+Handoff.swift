@@ -315,7 +315,9 @@ extension HostEngine {
     ///
     /// An agent whose events ended without `exited`, or whose broker was lost, may still
     /// run: the session is marked unreachable, as when contact is lost, and false returns.
-    private func stopForTerminal(_ session: SessionInfo) async -> Bool {
+    func stopForTerminal(_ session: SessionInfo) async -> Bool {
+        // A journal being read is read to its end first; its driver is never stopped.
+        guard await collected(session.id) else { return false }
         // An agent that was stopped or let go of is gone once its pump has ended.
         if let draining = drive.draining[session.id] { await draining.value }
         guard let driver = registry.session(session.id), let pump = registry.pump(session.id),
