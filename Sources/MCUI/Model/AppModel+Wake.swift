@@ -27,17 +27,18 @@ extension AppModel {
               PermissionMode.rules.isNarrower(than: session.permissionMode),
               let signer = presenceSigner, signer.hasKey
         else { return false }
+        // One wake per session: what is refused while it is asked waits behind it.
         if wakes[sessionId] != nil {
-            wakes[sessionId, default: []].append(message)
+            wakes[sessionId]?.append(message)
             return true
         }
         wakes[sessionId] = [message]
         prove(.resume(sessionId: sessionId, mode: session.permissionMode), reason: Self.wakeReason, declined: { [self] in
-            dropHeld(wakes.removeValue(forKey: sessionId) ?? [], in: sessionId)
+            if let held = wakes.removeValue(forKey: sessionId) { dropHeld(held, in: sessionId) }
         }) { [self] proof in
-            let waiting = wakes.removeValue(forKey: sessionId) ?? []
+            let waiting = wakes.removeValue(forKey: sessionId)
             onSend(.wakeSession(sessionId: sessionId, proof: proof))
-            waiting.forEach(onSend)
+            waiting?.forEach(onSend)
         }
         return true
     }

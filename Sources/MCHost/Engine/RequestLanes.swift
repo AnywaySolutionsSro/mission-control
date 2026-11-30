@@ -103,35 +103,66 @@ actor RequestLane {
     }
 }
 
-/// A connection's two lanes. Requests that can take long or answer with a large chunk
-/// (git, review, artifacts, attachments, scans) go through `slow`; everything a person is
-/// waiting on (deciding, interrupting, sending, watching) goes through `interactive` and
-/// never queues behind them. Each lane keeps its order, and messages that depend on each
-/// other's order share a lane.
+/// A connection's four lanes, each serial and in order. Requests that can take long or
+/// answer with a large chunk (git, review, artifacts, attachments, scans) go through `slow`.
+/// Deciding (`decide`, `answerQuestion`) has `decisions` and watching a conversation
+/// (`watchTimeline`, `unwatchTimeline`) has `watches`, so neither waits behind a request of
+/// `interactive` that starts a cold agent (`sendText`, `startSession`, `resumeSession`,
+/// `restartSession` and the rest). Messages that depend on each other's order share a lane:
+/// a session's input, its cancel and its interrupt; a watch and its unwatch; a verdict and a
+/// second verdict.
 ///
-/// The two differ in how they answer. A slow request's replies may wait for the client to
-/// take what is ahead of them. An interactive request's replies never wait
-/// (`ClientWriter.push`), so deciding or interrupting is never held up by output.
+/// The lanes differ in how they answer. A slow request's replies may wait for the client to
+/// take what is ahead of them. Every other lane's replies never wait (`ClientWriter.push`),
+/// so deciding or interrupting is never held up by output.
 struct RequestLanes: Sendable {
     /// Handles one request and sends its replies through the given way.
     typealias Handler = @Sendable (ClientMessage, _ isInteractive: Bool) async -> Void
 
+    /// Where a request goes (`ClientMessage.requestLane`).
+    enum Kind: Sendable, Equatable {
+        case interactive, decisions, watches, slow
+    }
+
     let interactive: RequestLane
+    let decisions: RequestLane
+    let watches: RequestLane
     let slow: RequestLane
 
     init(limits: RequestLane.Limits = RequestLane.Limits(), handle: @escaping Handler) {
         interactive = RequestLane(limits: limits) { await handle($0, true) }
+        decisions = RequestLane(limits: limits) { await handle($0, true) }
+        watches = RequestLane(limits: limits) { await handle($0, true) }
         slow = RequestLane(limits: limits) { await handle($0, false) }
     }
 
     /// Hands `message` (a line of `bytes`) to its lane.
     func submit(_ message: ClientMessage, bytes: Int = 0) async -> RequestLane.Outcome {
-        await (message.isSlowRequest ? slow : interactive).submit(message, bytes: bytes)
+        await lane(message.requestLane).submit(message, bytes: bytes)
+    }
+
+    func lane(_ kind: Kind) -> RequestLane {
+        switch kind {
+        case .interactive: interactive
+        case .decisions: decisions
+        case .watches: watches
+        case .slow: slow
+        }
     }
 
     func shutdown() async {
-        await interactive.shutdown()
-        await slow.shutdown()
+        for lane in [interactive, decisions, watches, slow] { await lane.shutdown() }
+    }
+}
+
+extension ClientMessage {
+    /// The lane this request is answered on (`RequestLanes`).
+    var requestLane: RequestLanes.Kind {
+        switch self {
+        case .decide, .answerQuestion: .decisions
+        case .watchTimeline, .unwatchTimeline: .watches
+        default: isSlowRequest ? .slow : .interactive
+        }
     }
 }
 

@@ -101,7 +101,7 @@ struct ProposalStore: Sendable {
         let changed: [Void] = try store.withDatabase { db in
             try Self.makeSchema(db)
             return try db.transaction {
-                let changed = try db.query(
+                let changed: [Void] = try db.query(
                     "UPDATE supervisor_proposals SET state = ?, done_by = ?, updated_at = ? WHERE id = ? AND state = 'open' RETURNING id",
                     [.text(state.rawValue), actor.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(id.uuidString)]
                 ) { _ in () }

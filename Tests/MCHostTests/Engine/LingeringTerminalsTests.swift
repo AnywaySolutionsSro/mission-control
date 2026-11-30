@@ -28,7 +28,6 @@ struct LingeringTerminalsTests {
             "demo-3\t$3\t5003\t0\t/tmp\tclaude\t--resume\t\(Self.id)",
             "", "short\t$1\t1", "bad name\t$4\t5004\t0\t/\tclaude", "-dash\t$5\t5005\t0\t/\tclaude", "demo-4\t$6\t1\t0\t/\tclaude",
             "demo-5\t$7\tx\t0\t/\tclaude", "demo-6\t$8\t5006\t2\t/\tclaude", "demo-7\t$9\t99999999999\t0\t/\tclaude",
-            "demo-8\t$10\t5008\t0\t/\t" + String(repeating: "a", count: TmuxPane.maxLineBytes),
             "demo-9\t10\t5009\t0\t/\tclaude", "demo-a\t$\t5010\t0\t/\tclaude", "demo-b\t$1234567890123\t5011\t0\t/\tclaude",
             "demo-c\t$1x\t5012\t0\t/\tclaude",
         ].joined(separator: "\n")
@@ -37,6 +36,25 @@ struct LingeringTerminalsTests {
             TmuxPane(session: "demo-2", sessionId: "$2", pid: 5_002, dead: true, path: "", command: "codex"),
             TmuxPane(session: "demo-3", sessionId: "$3", pid: 5_003, dead: false, path: "/tmp", command: "claude\t--resume\t\(Self.id)"),
         ])
+    }
+
+    /// Z3 M-6: an old engine's TUI whose start prompt makes its line longer than
+    /// `maxLineBytes` is still listed, with its conversation: the command is cut, never the
+    /// line skipped. A cut inside a character leaves a replacement character, not a trap.
+    @Test func anOverLongLineIsCutAndKeepsItsConversation() throws {
+        let prompt = String(repeating: "\\303\\251 \\\"quoted\\\" ", count: 2_000)
+        let line = "demo-8\t$10\t5008\t0\t/tmp/demo\t/opt/claude/bin/claude --resume \(Self.id) '\(prompt)'"
+        #expect(line.utf8.count > TmuxPane.maxLineBytes)
+        let pane = try #require(TmuxPane.parse(line).first)
+        #expect(pane.session == "demo-8" && pane.pid == 5_008 && pane.path == "/tmp/demo")
+        #expect(pane.command.hasPrefix("/opt/claude/bin/claude --resume \(Self.id) '"))
+        #expect(pane.command.utf8.count < TmuxPane.maxLineBytes)
+        let found = LingeringTerminals.find(in: [pane], excluding: [], probe: Self.probe())
+        #expect(found.map(\.conversationId) == [Self.id.lowercased()])
+        // Cut inside a two-byte character.
+        let wide = "demo-9\t$11\t5009\t0\t/\tclaude " + String(repeating: "é", count: TmuxPane.maxLineBytes)
+        let cut = try #require(TmuxPane.parse(wide).first)
+        #expect(cut.command.hasPrefix("claude é") && cut.command.utf8.count <= TmuxPane.maxLineBytes)
     }
 
     @Test func atMostSoManyPanesAreRead() {

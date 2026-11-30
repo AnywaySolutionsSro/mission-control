@@ -67,6 +67,10 @@ struct HostErrorSubjectTests {
         #expect(ClientMessage.prepareArtifactDownload(sessionId: "s", artifactId: "a-1").errorSubject.itemId == "a-1")
         #expect(ClientMessage.runCommand(sessionId: "s", command: .context).errorSubject.itemId == "context")
         #expect(ClientMessage.beginLogin(agent: .codex).errorSubject.itemId == "codex")
+        // A message names its client id; one sent without one names nothing.
+        #expect(ClientMessage.sendText(sessionId: "s", text: "hi", clientId: id).errorSubject
+            == HostErrorSubject(request: "sendText", sessionId: "s", itemId: id.uuidString))
+        #expect(ClientMessage.sendText(sessionId: "s", text: "hi").errorSubject.itemId == nil)
         #expect(ClientMessage.searchFiles(sessionId: "s", query: "q", requestId: id).errorSubject
             == HostErrorSubject(request: "searchFiles", sessionId: "s", itemId: id.uuidString))
     }

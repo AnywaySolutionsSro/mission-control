@@ -30,7 +30,7 @@ public enum LineParts {
         _ line: Data, id: UUID, above: Int = splitAbove, textBytes: Int = LineParts.textBytes
     ) -> [ServerMessage]? {
         guard line.count > above else { return nil }
-        let body = line.last == UInt8(ascii: "\n") ? line.dropLast() : line[...]
+        let body = line.last == UInt8(ascii: "\n") ? line.dropLast() : line
         guard String(validating: body, as: UTF8.self) != nil else { return nil }
         var pieces: [String] = []
         var start = body.startIndex

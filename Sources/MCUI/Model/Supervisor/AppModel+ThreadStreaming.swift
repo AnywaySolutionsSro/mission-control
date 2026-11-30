@@ -39,7 +39,7 @@ extension AppModel {
 
     /// The hint of the key that stops an answer, from `ShortcutCatalog`.
     public static var stopHint: String {
-        AssistantKeys.hint(for: .cancel, in: .thread) ?? "Esc"
+        AssistantKeys.hint(for: .cancel, in: .thread, or: "Esc")
     }
 
     /// "New conversation": the host starts the thread afresh and sends it again.

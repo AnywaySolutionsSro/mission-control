@@ -66,7 +66,7 @@ struct SupervisorPageTabs: View {
     var body: some View {
         HStack(spacing: Metrics.xs) {
             ForEach(SupervisorPageTab.allCases) { tab in
-                Button { choose(tab) } label: {
+                ChoiceButton(value: tab, choose: choose) {
                     PillLabel(title: tab.title, symbol: Self.symbol(tab), key: nil)
                 }
                 .buttonStyle(PillStyle(kind: model.supervisorPage.tab == tab ? .outline : .quiet))

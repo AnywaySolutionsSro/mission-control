@@ -33,8 +33,8 @@ extension AppModel {
     /// `.resume` for a session whose mode is wider than `rules`.)
     func controlStatement(_ proposal: SessionControlProposalModel) -> PresenceStatement? {
         switch proposal.control {
-        case .compact(let instructions): commandStatement(.compact(instructions: instructions), proposal.sessionId)
-        case .stopTask(let id): commandStatement(.stopTask(id: id), proposal.sessionId)
+        case .compact(let instructions): Self.commandStatement(.compact(instructions: instructions), proposal.sessionId)
+        case .stopTask(let id): Self.commandStatement(.stopTask(id: id), proposal.sessionId)
         case .resume:
             sessions.first { $0.id == proposal.sessionId }.flatMap { session in
                 PermissionMode.rules.isNarrower(than: session.permissionMode)
@@ -44,7 +44,8 @@ extension AppModel {
         }
     }
 
-    private func commandStatement(_ command: SessionCommand, _ sessionId: String) -> PresenceStatement? {
+    /// `.command` for a command that needs presence (as `sendCommand` signs it); nil otherwise.
+    static func commandStatement(_ command: SessionCommand, _ sessionId: String) -> PresenceStatement? {
         command.needsPresence ? .command(sessionId: sessionId, command: command) : nil
     }
 
@@ -54,7 +55,8 @@ extension AppModel {
         case .setModel(let model, let effort):
             agents.markSwitching(proposal.sessionId, ModelChange(model: model, effort: effort))
         case .stopTask(let task):
-            agentsView = agentsView.stopping(task, in: proposal.sessionId, requestId: requestId ?? UUID(), at: clock())
+            // A stop's claim always carries its request id (`claim`).
+            if let requestId { agentsView = agentsView.stopping(task, in: proposal.sessionId, requestId: requestId, at: clock()) }
         case .interrupt, .compact, .resume:
             break
         }

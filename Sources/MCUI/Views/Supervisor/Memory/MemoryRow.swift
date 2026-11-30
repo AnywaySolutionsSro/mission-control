@@ -123,7 +123,7 @@ struct NoteEditorField: View {
         .padding(.horizontal, Metrics.xs)
     }
 
-    private var text: Binding<String> {
+    var text: Binding<String> {
         Binding(get: { model.supervisorPage.memory.editor?.text ?? "" }, set: { model.updateNoteEditor($0) })
     }
 

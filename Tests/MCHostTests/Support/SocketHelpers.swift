@@ -59,6 +59,12 @@ extension ServerMessage {
         if case .event(_, let event) = self { return event }
         return nil
     }
+
+    /// The record of a `decisionState` reply (a decision handed back to the client that decided).
+    var decisionState: DecisionRecord? {
+        if case .decisionState(let record) = self { return record }
+        return nil
+    }
 }
 
 extension RelayPeerCheck {

@@ -47,11 +47,6 @@ extension HostEngine {
         drive.brokerOnly.contains(sessionId)
     }
 
-    /// How many callers wait for the session's collection.
-    func collectWaiterCount(_ sessionId: String) -> Int {
-        drive.collectWaiters[sessionId]?.count ?? 0
-    }
-
     /// A session request whose body fails as an agent does.
     func failing(_ sessionId: String, with failure: AgentFailure) async -> [ServerMessage] {
         await withSession(sessionId) { _ in throw failure }

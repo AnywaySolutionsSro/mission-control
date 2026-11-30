@@ -139,6 +139,33 @@ private final class SlowClient: Sendable {
         }
     }
 
+    /// Z3 I-2: a client cut off while message "x" streamed and tool call "w" ran comes back
+    /// after a re-seed (a host restart, a relaunch, a hand-off) with "x" as its cursor. The
+    /// seed stored every item once, so nothing in it tells what changed since: the client gets
+    /// everything again with `reset`, the finished message and the finished call included.
+    @Test func aCursorFromBeforeASeedGetsEverythingAgain() async throws {
+        try await withService { service, clock in
+            let before = TimelineRecorder()
+            await service.ingest(sessionId: "s-1", items: [item("a"), item("w", "running"), item("x", "Hal")], reset: false)
+            await service.watch(timelineSession(), after: nil, client: before.client)
+            await service.unwatch(sessionId: "s-1", clientId: before.client.id)
+            // The Studio restarts: the conversation is read again, whole.
+            let history = [item("a"), item("w", "done"), item("x", "Hallo, world.")]
+            await service.seed(sessionId: "s-1", history: history)
+            clock.advance(Self.pace)
+            let after = TimelineRecorder()
+            await service.watch(timelineSession(), after: "x", client: after.client)
+            #expect(after.messages == [.timeline(sessionId: "s-1", items: history, reset: true)])
+            // Once live items follow the seed, a cursor on one of them is answered with what
+            // changed after it, as before.
+            await service.ingest(sessionId: "s-1", items: [item("y"), item("z")], reset: false)
+            let live = TimelineRecorder()
+            await service.watch(timelineSession(), after: "y", client: live.client)
+            #expect(live.batches.map(\.ids) == [["z"]])
+            #expect(live.batches.map(\.reset) == [false])
+        }
+    }
+
     @Test func aWatcherThatCannotTakeAPushIsDropped() async throws {
         try await withService { service, clock in
             let client = TimelineRecorder()

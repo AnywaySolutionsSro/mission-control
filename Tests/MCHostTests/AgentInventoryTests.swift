@@ -90,6 +90,25 @@ import Testing
         #expect(await inventory.locate(.claude) == nil)
     }
 
+    /// Z3 M-4: the inventory shows the agent a launch runs. A configured path that is not
+    /// executable (or not absolute) reads as not installed, whatever else is on the Mac; only
+    /// an agent the config names none for is searched for.
+    @Test func aConfiguredAgentIsTheOnlyOneProbed() async {
+        let cli = CLIRunner()
+        let elsewhere = ["/opt/homebrew/bin/claude", "/opt/homebrew/bin/codex", "/custom/bin/claude"]
+        let named = inventory(
+            cli, executables: Set(elsewhere), searchPath: "/custom/bin",
+            configured: [.claude: "/nowhere/claude", .codex: "relative/codex"])
+        #expect(await named.locate(.claude) == nil)
+        #expect(await named.locate(.codex) == nil)
+        let probes = await named.refresh()
+        #expect(probes.allSatisfy { !$0.installed })
+        #expect(cli.calls.isEmpty)
+        let unnamed = inventory(cli, executables: Set(elsewhere), configured: [.claude: "/custom/bin/claude"])
+        #expect(await unnamed.locate(.claude) == "/custom/bin/claude")
+        #expect(await unnamed.locate(.codex) == "/opt/homebrew/bin/codex")
+    }
+
     @Test func signInStatesAreReadStrictly() {
         #expect(AgentInventory.signInState(status: 0) == true)
         #expect(AgentInventory.signInState(status: 1) == false)

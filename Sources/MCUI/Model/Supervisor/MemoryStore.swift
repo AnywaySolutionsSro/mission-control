@@ -87,7 +87,7 @@ public final class MemoryStore {
     /// or edited one is listed anew).
     func apply(notes list: [SupervisorNote], more: Int, now: Date) {
         var seen = Set<UUID>()
-        let old = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let old = Self.byId(notes)
         notes = list.prefix(Self.maxNotes).filter { seen.insert($0.id).inserted }.map { MemoryNoteModel($0, now: now) }
         self.more = max(more, 0) + max(list.count - Self.maxNotes, 0)
         hasLoaded = true
@@ -98,11 +98,16 @@ public final class MemoryStore {
     /// delete (and anything else), one with a new text ends its edit, one confirmed anew (a
     /// new date) ends its confirmation. What waits on an unchanged note keeps waiting.
     private func settle(changedFrom old: [UUID: MemoryNoteModel]) {
-        let now = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = Self.byId(notes)
         confirming = confirming.filter { id in now[id].map { $0.vouchedAt == old[id]?.vouchedAt } ?? false }
         saving = saving.filter { id in now[id].map { $0.text == old[id]?.text && $0.vouchedAt == old[id]?.vouchedAt } ?? false }
         deleting = deleting.filter { now[$0] != nil }
         if let selection, now[selection] == nil { self.selection = nil }
+    }
+
+    /// The notes by id. Their ids are unique: `apply` keeps the first of each.
+    private static func byId(_ notes: [MemoryNoteModel]) -> [UUID: MemoryNoteModel] {
+        notes.reduce(into: [:]) { $0[$1.id] = $1 }
     }
 
     /// The link went: nothing waiting will be answered.

@@ -51,6 +51,24 @@ private func refused(_ path: String) -> String {
         }
     }
 
+    /// A master that starts between the checks binds a new socket at the path: the file
+    /// unlinked must be the one checked, so the new one is kept.
+    @Test func aSocketReplacedWhileCheckedIsKept() throws {
+        let scratch = ScratchDirectory()
+        defer { scratch.cleanUp() }
+        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
+        let file = directory.path + "/k-" + hash
+        _ = makeSocket(file, listening: false)
+        let removed = directory.removeDeadSocket(
+            reportedBy: refused(file), expandedPath: file, controlPath: directory.appKeyControlPath, owner: getuid()
+        ) { path in
+            unlink(path)
+            _ = makeSocket(path, listening: false)
+            return ECONNREFUSED
+        }
+        #expect(!removed && exists(file))
+    }
+
     @Test func aLiveMastersSocketIsKept() throws {
         let scratch = ScratchDirectory()
         defer { scratch.cleanUp() }

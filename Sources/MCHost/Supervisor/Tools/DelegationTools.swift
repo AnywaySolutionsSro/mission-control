@@ -53,7 +53,7 @@ enum DelegationTools {
         SupervisorTool(
             name: proposeSession,
             description: "Propose one session for the user to start: a brief, or ideaId to carry out an open idea.",
-            inputSchema: SupervisorTool.schema(briefProperties.merging(["ideaId": SupervisorTool.string("An open idea's id")]) { $1 }),
+            inputSchema: SupervisorTool.schema(briefProperties.withValue(SupervisorTool.string("An open idea's id"), forKey: "ideaId")),
             kinds: [.chat], needsProject: true, handler: .propose(proposeOne(_:_:))),
         SupervisorTool(
             name: proposeSessions,
@@ -213,7 +213,7 @@ enum DelegationTools {
         let chosen = Set(steps.map(\.id))
         guard chosen.count == steps.count else { throw ToolRefusal("a step appears twice") }
         let plan = project.board.filter { $0.goal.projectPath == project.path }.flatMap(\.steps)
-        let byId = Dictionary(plan.map { ($0.id, $0) }) { first, _ in first }
+        let byId = Dictionary(firstOfEachKey: plan.map { ($0.id, $0) })
         for step in steps where reaches(step, any: chosen, byId) { throw ToolRefusal(dependent) }
     }
 

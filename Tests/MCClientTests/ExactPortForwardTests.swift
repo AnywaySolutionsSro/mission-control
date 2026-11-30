@@ -18,6 +18,12 @@ struct ExactPortForwardTests {
         #expect(PortSelector.choose(preferred: 4321, taken: [4321], exact: true, isFree: { _ in true }) == nil)
     }
 
+    /// Without a socket to test with, no port is free and nothing is said to listen.
+    @Test func aProbeThatCannotOpenASocketCallsNoPortFree() {
+        let probe = LoopbackPortProbe(makeSocket: { _ in -1 })
+        #expect(!probe.isFree(0) && !probe.accepts(0))
+    }
+
     @Test func sshLForwardsTheExactPortOrRefuses() async throws {
         let forwarder = PortForwarder(host: studio, launcher: FakeForwardLauncher(), probe: FakeProbe(taken: [54321]))
         await #expect(throws: PortForwardError.noFreePort) { try await forwarder.open(port(54321), exactLocalPort: true) }

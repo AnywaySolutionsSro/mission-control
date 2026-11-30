@@ -22,7 +22,9 @@ public struct TmuxPane: Equatable, Sendable {
     static let format = "#{session_name}\t#{session_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_path}\t#{pane_start_command}"
     /// At most this many panes are read; the rest of the listing is not looked at.
     static let maxPanes = 256
-    /// A longer line is not a pane this host started: it is skipped.
+    /// A longer line is read up to this many bytes only: its first five fields come first,
+    /// and the start of its command, which names the agent and the conversation, is kept. An
+    /// old engine's TUI whose start prompt made its line longer is still listed (Z3 M-6).
     static let maxLineBytes = 16_384
 
     /// The panes in `listing`, at most `maxPanes`, in tmux's order.
@@ -35,8 +37,9 @@ public struct TmuxPane: Equatable, Sendable {
         return panes
     }
 
-    private static func pane(_ line: String) -> TmuxPane? {
-        guard line.utf8.count <= maxLineBytes else { return nil }
+    private static func pane(_ whole: String) -> TmuxPane? {
+        // A cut inside a character leaves a replacement character at the command's end.
+        let line = whole.utf8.count <= maxLineBytes ? whole : String(decoding: whole.utf8.prefix(maxLineBytes), as: UTF8.self)
         let fields = line.split(separator: "\t", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
         guard fields.count == 6, (try? TmuxController.validate(name: fields[0])) != nil, TmuxController.isSessionId(fields[1]),
               let pid = Int32(fields[2]), pid > 1, fields[3] == "0" || fields[3] == "1"

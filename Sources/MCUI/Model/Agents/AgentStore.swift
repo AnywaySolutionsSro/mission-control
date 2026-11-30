@@ -58,7 +58,11 @@ public final class AgentStore {
 
     /// The model's label ("Opus 5.5"), or the id itself when the host does not list it.
     public func modelLabel(_ id: String?, agent: AgentKind) -> String? {
-        guard let id else { return nil }
+        id.map { label(ofModel: $0, agent: agent) }
+    }
+
+    /// `modelLabel` of an id that is there.
+    public func label(ofModel id: String, agent: AgentKind) -> String {
         let label = models(of: agent).first { $0.id == id }?.label ?? id
         return CardText.plain(label, maxLength: Limits.label)
     }

@@ -53,7 +53,7 @@ extension HostEngine {
 
     /// The mode is stored only once the agent took it (or there is no agent to tell).
     private func switchMode(of session: SessionInfo, to mode: PermissionMode) async throws(ModeFailure) {
-        guard let driver = registry.session(session.id) else { return try storeMode(mode, of: session.id, applied: false) }
+        guard let driver = liveDriver(session.id) else { return try storeMode(mode, of: session.id, applied: false) }
         do throws(AgentFailure) {
             try await driver.apply(.mode(mode))
         } catch .unsupported(let reason) where session.agent == .claude && mode == .bypass {

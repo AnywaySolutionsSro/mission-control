@@ -80,6 +80,17 @@ extension ClaudeSession {
         Self.slashName(text).map { builtinName($0) == Self.clearCommand } ?? false
     }
 
+    /// The palette-only command (`ClaudeParity.notAsText`) a message's text would run, by the
+    /// built-in's own name; nil when it may go as text. The typed name and the CLI's aliases
+    /// are compared lower-cased: whether the CLI resolves `/Compact` as `/compact` is not
+    /// known yet (live check 1.14), and a refusal too many is the safe side (Z3 M-7).
+    func paletteOnlyCommand(_ text: String) -> String? {
+        guard let typed = Self.slashName(text)?.lowercased() else { return nil }
+        let aliased = listing?.commands.first { $0.builtin && $0.aliases.contains { $0.lowercased() == typed } }?.name
+        let name = (aliased ?? typed).lowercased()
+        return ClaudeParity.notAsText.contains(name) ? name : nil
+    }
+
     /// The built-in a typed name runs: the listed built-in it is an alias of, or itself.
     func builtinName(_ typed: Substring) -> String {
         let name = String(typed)

@@ -194,6 +194,13 @@ struct ClaudeCommandsTests {
         try await session.start()
         // The refusal names the built-in, not what was typed.
         await #expect(throws: AgentFailure.refused("Use the command palette for /login")) { _ = try await session.send(H.input("/signin now")) }
+        // Z3 M-7: in any case, an alias or a name: the CLI may resolve it either way.
+        for text in ["/SignIn now", "/LOGIN", "/Mcp disable x"] {
+            let name = text.lowercased().contains("mcp") ? "mcp" : "login"
+            await #expect(throws: AgentFailure.refused("Use the command palette for /\(name)"), "\(text)") {
+                _ = try await session.send(H.input(text))
+            }
+        }
         #expect(transport.written.count == 1)
         // An alias of the user's own command, and one of an entry that is no built-in, still go.
         #expect(try await session.send(H.input("/ship it")) == .startedTurn)

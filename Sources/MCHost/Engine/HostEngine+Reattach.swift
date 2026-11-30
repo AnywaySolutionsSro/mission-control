@@ -178,35 +178,74 @@ extension HostEngine {
     // MARK: Dead brokers
 
     /// Reads the journal of a session whose broker is gone, through the same restore path
-    /// as a live one (its events are a replay), and returns when it was read to its end.
-    /// The session is then interrupted with a notice, and the folder deleted
-    /// (`finishCollect`). The caller has reaped the agent if it still ran.
+    /// as a live one (its events are a replay). The session is then interrupted with a
+    /// notice, and the folder deleted (`finishCollect`). The caller has reaped the agent if
+    /// it still ran.
     ///
     /// One collection per session: a second caller waits for the one under way instead of
     /// reading the journal beside it. A read that did not reach the journal's end (it was
     /// refused, or stopped early) keeps the folder; one that ended without a handshake did
-    /// read it all.
-    func collect(_ session: SessionInfo) async {
-        guard drive.collecting.insert(session.id).inserted else { return await collected(session.id) }
+    /// read it all. The read runs in a task of its own, and every caller waits at most
+    /// `DriveState.collectLimit` (`collected`): true when the collection ended in time.
+    @discardableResult
+    func collect(_ session: SessionInfo) async -> Bool {
+        if drive.collecting.insert(session.id).inserted {
+            Task { await self.readJournal(of: session) }
+        }
+        return await collected(session.id)
+    }
+
+    private func readJournal(of session: SessionInfo) async {
         do throws(AgentFailure) {
             _ = try await spawn(session, use: .attach)
         } catch {
             log("host: reading the journal of session \(session.id) failed (\(error.logWord))")
             await finishCollect(session.id, read: Self.readToItsEnd.contains(error))
-            return
         }
-        await collected(session.id)
     }
 
-    /// Returns once the session's collection under way has ended; at once when none is.
-    func collected(_ sessionId: String) async {
-        await withCheckedContinuation { done in
-            if drive.collecting.contains(sessionId) {
-                drive.collectWaiters[sessionId, default: []].append(done)
-            } else {
-                done.resume()
-            }
+    // Test hooks: how many callers wait for the session's collection; the longest wait.
+    func collectWaiterCount(_ sessionId: String) -> Int {
+        drive.collectWaiters[sessionId]?.count ?? 0
+    }
+
+    func useCollectLimit(_ limit: Duration) {
+        drive.collectLimit = limit
+    }
+
+    /// Waits for the session's collection under way, if any: true once it ended (or when
+    /// none runs), false when `collectLimit` ran out first.
+    func collected(_ sessionId: String) async -> Bool {
+        guard drive.collecting.contains(sessionId) else { return true }
+        let id = UUID()
+        let limit = drive.collectLimit
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            guard !Task.isCancelled else { return }
+            self.stopWaitingForCollection(sessionId, waiter: id)
         }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { done in
+            drive.collectWaiters[sessionId, default: [:]][id] = done
+        }
+    }
+
+    private func stopWaitingForCollection(_ sessionId: String, waiter: UUID) {
+        guard let done = drive.collectWaiters[sessionId]?.removeValue(forKey: waiter) else { return }
+        log("host: the journal of session \(sessionId) is still being read; the wait for it ends")
+        done.resume(returning: false)
+    }
+
+    /// Everyone who waits for the session's collection goes on: it ended.
+    func wakeCollectWaiters(of sessionId: String) {
+        for waiter in (drive.collectWaiters.removeValue(forKey: sessionId) ?? [:]).values { waiter.resume(returning: true) }
+    }
+
+    /// For a user's request on a session whose journal is being read: waits for the
+    /// collection, and refuses the request when it did not end in time. The collection's
+    /// driver is never handed out, stopped or asked anything for a user.
+    func awaitCollection(of sessionId: String) async throws(AgentFailure) {
+        guard await collected(sessionId) else { throw .refused(Self.collectingCode) }
     }
 
     /// A collection ended: the session is interrupted, with a notice, and nothing of it
@@ -215,6 +254,7 @@ extension HostEngine {
     /// its next start looks at the folder again and collects it then.
     func finishCollect(_ sessionId: String, read: Bool = true) async {
         guard drive.collecting.remove(sessionId) != nil else { return }
+        drive.collectors[sessionId] = nil
         await mergeHistory(of: sessionId)
         registry.remove(sessionId)
         if read { drive.unreachable.remove(sessionId) } else { markUnreachable(sessionId) }
@@ -232,7 +272,7 @@ extension HostEngine {
             log("host: the broker folder of session \(sessionId) could not be deleted")
         }
         if read { log("host: collected the journal of session \(sessionId); it is interrupted") }
-        for waiter in drive.collectWaiters.removeValue(forKey: sessionId) ?? [] { waiter.resume() }
+        wakeCollectWaiters(of: sessionId)
     }
 }
 

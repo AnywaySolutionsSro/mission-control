@@ -146,7 +146,7 @@ extension SupervisorService {
     /// The goal's plan as a draft that keeps every step, with `goal`'s title, made against
     /// the revision `goal` carries.
     static func retitled(_ plan: GoalWithSteps, as goal: Goal) -> PlanDraft {
-        let positions = Dictionary(plan.steps.enumerated().map { ($1.id, $0) }) { first, _ in first }
+        let positions = Dictionary(firstOfEachKey: plan.steps.enumerated().map { ($1.id, $0) })
         let steps = plan.steps.map { step in
             DraftStep(
                 stepId: step.id, title: step.title, note: step.note, workflow: step.workflow,

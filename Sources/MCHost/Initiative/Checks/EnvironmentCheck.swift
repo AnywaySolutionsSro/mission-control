@@ -179,10 +179,10 @@ struct EnvironmentInitiative: InitiativeCheck {
         var facts: [SuggestionFact] = []
         var studioServers: [McpServerInfo] = []
         var dropped = 0
-        for (project, roots) in Self.listed(projects, home: sources.home) {
+        for (project, roots, real) in Self.listed(projects, home: sources.home) {
             let report = AgentSetupCheck.run(roots: roots, agents: agents)
             let own = AgentSetupReport(lines: [], problems: report.problems.filter { !studioProblems.contains(Self.key($0)) })
-            let live = await servers(of: running[roots.project ?? ""] ?? [])
+            let live = await servers(of: running[real] ?? [])
             let named = Self.projectServerNames(roots)
             let found = EnvironmentCheck.factsCounting(own, mcp: live.filter { named.contains($0.name) }, projectPath: project.path)
             facts += found.facts
@@ -197,15 +197,16 @@ struct EnvironmentInitiative: InitiativeCheck {
         problem.code + "\n" + problem.text
     }
 
-    /// The listed projects that resolve, each folder once, at most `maxProjects`.
-    private static func listed(_ projects: [ProjectInfo], home: String) -> [(ProjectInfo, AgentConfigRoots)] {
+    /// The listed projects that resolve, each folder once, at most `maxProjects`, with their
+    /// roots and their resolved folder.
+    private static func listed(_ projects: [ProjectInfo], home: String) -> [(ProjectInfo, AgentConfigRoots, String)] {
         var seen = Set<String>()
-        var listed: [(ProjectInfo, AgentConfigRoots)] = []
+        var listed: [(ProjectInfo, AgentConfigRoots, String)] = []
         for project in projects where listed.count < EnvironmentCheck.maxProjects {
             guard let roots = AgentConfigRoots.resolved(home: home, project: project.path), let real = roots.project,
                   seen.insert(real).inserted
             else { continue }
-            listed.append((project, roots))
+            listed.append((project, roots, real))
         }
         return listed
     }
@@ -216,7 +217,7 @@ struct EnvironmentInitiative: InitiativeCheck {
         var grouped: [String: [SessionInfo]] = [:]
         for session in sessions {
             if resolved[session.projectPath] == nil { resolved[session.projectPath] = ProjectFiles.realPath(session.projectPath) }
-            guard let real = resolved[session.projectPath] ?? nil else { continue }
+            guard case let real?? = resolved[session.projectPath] else { continue }
             grouped[real, default: []].append(session)
         }
         return grouped

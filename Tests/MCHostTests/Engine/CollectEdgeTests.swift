@@ -24,7 +24,7 @@ struct CollectEdgeTests {
         #expect(rig.status(id) == .interrupted)
         // Over: another end, or a wait for it, does nothing and waits for nothing.
         await host.engine.finishCollect(id)
-        await host.engine.collected(id)
+        #expect(await host.engine.collected(id))
         #expect(rig.lines.all.filter { $0.contains("collected the journal of session \(id)") }.count == 1)
     }
 

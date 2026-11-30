@@ -45,7 +45,7 @@ extension ProposalStore {
                 let count = try db.query(
                     "SELECT count(*) FROM supervisor_brief_revisions WHERE proposal_id = ? AND brief = ?",
                     [.text(id.uuidString), .int(Int64(brief))]
-                ) { Int($0.int(0)) }.first ?? 0
+                ) { Int($0.int(0)) }.reduce(0, +)
                 guard count < BoardLimits.revisions else { return nil }
                 try db.execute(
                     "INSERT INTO supervisor_brief_revisions (proposal_id, brief, revision, content, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -74,7 +74,7 @@ extension ProposalStore {
     private static func prune(_ db: SQLiteDatabase, keeping id: UUID, at: Date) throws {
         try db.execute(
             "DELETE FROM supervisor_brief_revisions WHERE created_at < ?", [.real(at.timeIntervalSince1970 - maxRevisionAge)])
-        let all = try db.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.first ?? 0
+        let all = try db.query("SELECT count(*) FROM supervisor_brief_revisions") { Int($0.int(0)) }.reduce(0, +)
         guard all >= maxRevisions else { return }
         try db.execute(
             """

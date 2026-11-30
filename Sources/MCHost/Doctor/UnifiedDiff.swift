@@ -265,12 +265,14 @@ extension UnifiedDiff {
     /// The old start, the old count and the new count of a hunk header.
     private static func parseHeader(_ line: String) -> (Int, Int, Int)? {
         let text = line as NSString
-        guard let match = headerPattern.firstMatch(in: line, range: NSRange(location: 0, length: text.length)) else { return nil }
+        // Groups 1 and 3 are always there in a match, and every group is 1 to 7 digits.
+        guard let match = headerPattern.firstMatch(in: line, range: NSRange(location: 0, length: text.length)),
+              let oldStart = Int(text.substring(with: match.range(at: 1)))
+        else { return nil }
         func number(_ group: Int) -> Int? {
             let range = match.range(at: group)
             return range.location == NSNotFound ? nil : Int(text.substring(with: range))
         }
-        guard let oldStart = number(1), number(3) != nil else { return nil }
         return (oldStart, number(2) ?? 1, number(4) ?? 1)
     }
 }

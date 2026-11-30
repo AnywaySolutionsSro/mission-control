@@ -418,6 +418,28 @@ import Testing
         #expect(SupervisorService.ending(HookTestRunner.Result(status: 1, timedOut: false, seconds: 0.5, stdout: "", stderr: "", verdict: ""))
             == "exit 1 · 0.50 s")
     }
+
+    @Test func aStoreThatFailsStopsTheTestOrItsResultAndSaysSo() async throws {
+        try await withDoctor { h, folder in
+            let message = try await proposed(h)
+            let processes = FakeHookProcesses()
+            let db = h.store.rawDatabase
+            // The run cannot be recorded: nothing runs.
+            try db.execute("CREATE TRIGGER no_runs BEFORE INSERT ON supervisor_proposal_starts BEGIN SELECT RAISE(ABORT, 'full'); END")
+            #expect(await click(h, message.id, processes, folder) == [.error(HostErrorText.storeFailure)])
+            #expect(processes.calls.isEmpty)
+            try db.execute("DROP TRIGGER no_runs")
+            // The result cannot be posted: it ran once, and that is said.
+            try db.execute("CREATE TRIGGER no_posts BEFORE INSERT ON supervisor_messages BEGIN SELECT RAISE(ABORT, 'full'); END")
+            #expect(await click(h, message.id, processes, folder) == [.error(HostErrorText.storeFailure)])
+            #expect(processes.calls.count == 1)
+            try db.execute("DROP TRIGGER no_posts")
+            // What ran cannot be read: refused, nothing runs again.
+            try GrantRefusalTests.breakTable("supervisor_proposal_starts", in: h.store)
+            #expect(await click(h, message.id, processes, folder) == [.error(HostErrorText.storeFailure)])
+            #expect(processes.calls.count == 1)
+        }
+    }
 }
 
 /// The click through the engine: a laptop needs a fresh presence proof for it.

@@ -20,7 +20,7 @@ public enum AssistantCardKind: Equatable, Sendable {
     /// prompt, so a draw does not clean up to 8 KiB again.
     init?(
         _ action: ThreadAction, board: [GoalWithSteps], notes: [KnownNote],
-        brief: (Int, SessionBrief) -> BriefCardModel = { BriefCardModel($1) }
+        brief: (Int, SessionBrief) -> BriefCardModel
     ) {
         switch action {
         case .savePlan(let draft):

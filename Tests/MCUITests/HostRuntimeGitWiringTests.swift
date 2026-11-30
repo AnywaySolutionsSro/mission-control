@@ -31,4 +31,16 @@ struct HostRuntimeGitWiringTests {
         let gatherer = await supervisor.gatherer
         #expect(gatherer.tools.installs === git.installs && gatherer.tools == git)
     }
+
+    /// What a standing grant covers goes through the runtime's own engine, never around it.
+    @Test func theSupervisorsGrantsReachTheRuntimesEngine() async throws {
+        let root = try HostRoot()
+        defer { root.cleanUp() }
+        let runtime = HostRuntime.fake(paths: root.paths, helpers: nil, runner: NoTmuxRunner(), loginPath: stubLoginPath())
+        try await runtime.start()
+        defer { runtime.stop() }
+        let supervisor = try #require(runtime.supervisor)
+        let answer = await supervisor.grantRequests.interrupt("s-none")
+        #expect(answer != [.error(GrantRequests.noEngine)] && !answer.isEmpty)
+    }
 }

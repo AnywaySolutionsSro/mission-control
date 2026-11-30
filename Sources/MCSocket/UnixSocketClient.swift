@@ -99,12 +99,6 @@ public actor LineConnection {
         try? handle.setTimeout(SO_SNDTIMEO, duration, toleratesClosedPeer: true)
     }
 
-    /// Half-closes the socket: the peer reads end of stream after what was written, and
-    /// this side can still read until the peer closes.
-    public func finishWriting() {
-        handle.shutdownWrite()
-    }
-
     /// Shuts the socket down in both directions, waking any pending read or write.
     /// The descriptor itself is closed once no operation can still use it.
     public func close() {
@@ -221,11 +215,6 @@ final class SocketHandle: Sendable {
         if first {
             Darwin.shutdown(fd, SHUT_RDWR)
         }
-    }
-
-    /// Shuts the sending direction down; reading is unaffected.
-    func shutdownWrite() {
-        Darwin.shutdown(fd, SHUT_WR)
     }
 
     /// Up to `maxBytes` bytes; empty at end of stream.

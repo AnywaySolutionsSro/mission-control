@@ -358,4 +358,19 @@ import Testing
         #expect(times.first == t0 + 2)
         #expect(times.last == t0 + 1 + Double(GrantStore.maxRead))
     }
+
+    @Test func anExpiryWithAnImpossibleTimeOrIdWritesNoRow() throws {
+        let grant = try give(hours: 1)
+        let insert = """
+            INSERT INTO supervisor_grants (id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
+            VALUES (?, ?, ?, NULL, ?, ?, 0, NULL)
+            """
+        let start = t0.timeIntervalSince1970
+        let scope = #"{"controlOwnSessions":{}}"#
+        try store.rawDatabase.execute(insert, [.text(Self.uuid(5).uuidString), .text(scope), .text(Self.project), .real(-10), .real(-5)])
+        try store.rawDatabase.execute(insert, [.text("not-a-uuid"), .text(scope), .text(Self.project), .real(start), .real(start + 60)])
+        #expect(try grants.expire(now: t0 + 7_200) == [grant.id])
+        #expect(try audit.latest(limit: 10).filter { $0.kind == .expired }.map(\.grantId) == [grant.id])
+    }
+
 }

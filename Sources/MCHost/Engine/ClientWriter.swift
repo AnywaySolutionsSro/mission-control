@@ -10,13 +10,14 @@ import MCSocket
 ///
 /// Three ways in, by who is producing:
 /// - `push` never waits. A client that lets its lane overflow is cut off at once and
-///   reconnects from a snapshot. The event stream, timeline and supervisor pushes and the
-///   replies to interactive requests come this way, so none of them ever waits for a slow
-///   client, and none is silently missing either.
+///   reconnects from a snapshot. The event stream, timeline and supervisor pushes, port
+///   lists and the replies to every request but a slow one come this way, so none of them
+///   ever waits for a slow client, and none is silently missing either.
 /// - `send` waits while its lane is full. Only producers that may wait use it: the replies
-///   to slow requests, health samples and port lists.
+///   to slow requests.
 /// - `offer` and `answerPing` never wait and never cut off: the read loop uses them, so it
-///   always goes on reading (the client's acknowledgements arrive there).
+///   always goes on reading (the client's acknowledgements arrive there). Health samples
+///   are offered to the push lane: one that finds it full is skipped.
 actor ClientWriter {
     typealias Write = @Sendable (Data) async throws -> Void
     typealias Now = @Sendable () -> ContinuousClock.Instant
@@ -29,6 +30,9 @@ actor ClientWriter {
     private let log: @Sendable (String) -> Void
     /// Told how many lines wait in the push lane whenever that changes (`ClientOutbox`).
     private let pushBacklog: @Sendable (Int) -> Void
+    /// Closes the connection under the writer (`close()`): a write blocked on a client that
+    /// takes nothing then fails, and `run()` returns.
+    private let hangUp: @Sendable () async -> Void
     private var loggedDrift = false
     /// Whether the client announced `ClientFeature.structuredErrors` in its `hello`.
     private var structuredErrors = false
@@ -43,12 +47,14 @@ actor ClientWriter {
     init(
         write: @escaping Write, now: @escaping Now = { ContinuousClock.now },
         log: @escaping @Sendable (String) -> Void,
-        pushBacklog: @escaping @Sendable (Int) -> Void
+        pushBacklog: @escaping @Sendable (Int) -> Void,
+        hangUp: @escaping @Sendable () async -> Void = {}
     ) {
         self.write = write
         self.now = now
         self.log = log
         self.pushBacklog = pushBacklog
+        self.hangUp = hangUp
     }
 
     /// Bytes written and not yet acknowledged (all bytes written, for an older client).
@@ -185,11 +191,15 @@ actor ClientWriter {
         releaseEveryone()
     }
 
-    /// Ends the connection now. Waiting senders get false. While `finish` is writing its
-    /// last line this does nothing: `run()` ends by itself, or when the socket closes.
+    /// Ends the connection now: waiting senders get false, and the connection is closed
+    /// (`hangUp`), so a write blocked on a client that takes nothing ends too and its slot is
+    /// let go (Z3 M-10). While `finish` is writing its last line this does nothing: `run()`
+    /// ends by itself, or when the socket closes.
     func close() {
-        guard !finishing else { return }
+        guard !finishing, !closed else { return }
         end()
+        let hangUp = hangUp
+        Task { await hangUp() }
     }
 
     private func end() {

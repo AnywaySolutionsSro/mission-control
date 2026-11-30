@@ -151,4 +151,17 @@ import Testing
             #expect(try LineCodec.encode(line).count <= LineCodec.maxLineBytes)
         }
     }
+
+    /// A goal or a note too large for any line (only a peer that broke `BoardLimits` makes
+    /// one) never goes in the state line: it counts as too large, and what follows it waits.
+    @Test func whatCannotBeEncodedInALineIsNeverPacked() {
+        let huge = String(repeating: "x", count: LineCodec.maxLineBytes)
+        let small = GoalWithSteps(goal: Self.goal, steps: [])
+        let big = GoalWithSteps(
+            goal: Goal(id: UUID(), title: huge, projectPath: nil, status: .active, follows: false, createdAt: Self.at), steps: [])
+        #expect(BoardWire.messages([small, big, small]) == [.boardState([small]), .goalUpdated(big), .goalUpdated(small)])
+        let note = SupervisorNote(id: Self.id, projectPath: "", text: "Prefer short commits", createdAt: Self.at, scope: .global)
+        let bigNote = SupervisorNote(id: UUID(), projectPath: "", text: huge, createdAt: Self.at, scope: .global)
+        #expect(MemoryWire.message([note, bigNote, note]) == .memoryNotes(notes: [note], more: 2))
+    }
 }

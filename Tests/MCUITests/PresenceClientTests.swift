@@ -209,6 +209,9 @@ struct PresenceClientTests {
         #expect(await until { sent.all.contains { if case .startSession(_, _, .bypass, _, _, _, _, .some, _, _) = $0 { true } else { false } } })
         model.startSession(projectPath: "/p", prompt: nil, permissionMode: .rules)
         #expect(sent.all.contains { if case .startSession(_, _, .rules, _, _, _, _, nil, _, _) = $0 { true } else { false } })
+        // Z3 M-8: `plan` does less than `rules`; the host asks no proof for it, nor does this.
+        model.startSession(projectPath: "/p", prompt: nil, permissionMode: .plan)
+        #expect(sent.all.contains { if case .startSession(_, _, .plan, _, _, _, _, nil, _, _) = $0 { true } else { false } })
         model.newSessionPermissionMode = .acceptEdits
         model.resume(projectPath: "/p", agent: .claude, conversationId: "c", mode: .acceptEdits)
         #expect(await until { sent.all.contains { if case .resumeConversation(_, _, _, .acceptEdits, _, _, .some) = $0 { true } else { false } } })

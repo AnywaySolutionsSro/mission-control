@@ -97,6 +97,8 @@ extension HostEngine {
     /// `ending` is true only for "End session" (`retire`): only it may set an untrusted
     /// session aside (`endUntrusted`).
     func stopColdAgent(of sessionId: String, ending: Bool = false) async -> Bool {
+        // A journal being read is never deleted under its collection (Z3 M-1).
+        guard await collected(sessionId) else { return false }
         if drive.unreachable.contains(sessionId) {
             // Looked at again first, so an ending needs no Resume: a broker that is found
             // gone is collected, one that runs is stopped below.
@@ -104,8 +106,8 @@ extension HostEngine {
             case .unreachable: return false
             case .untrusted: return await endUntrusted(sessionId, ending: ending)
             case .collect:
-                if let session = try? session(sessionId) { await collect(session) }
-                return true
+                guard let session = try? session(sessionId) else { return true }
+                return await collect(session)
             case .attach, .clear: break
             }
         }

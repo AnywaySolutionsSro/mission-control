@@ -133,7 +133,7 @@ struct SessionControlCard: View {
         let current = session.map { model.menuChoices(for: SessionRowModel($0)).lifecycle }
         let from = { (value: String?) in current == nil ? "" : CardText.plain(value ?? "default", maxLength: AppModel.Limits.name) + " " }
         let agent = session?.agent ?? .unknown
-        let label = { (id: String) in model.agents.modelLabel(id, agent: agent) ?? id }
+        let label = { (id: String) in model.agents.label(ofModel: id, agent: agent) }
         let currentModel = current?.modelLabel ?? session?.model.map(label)
         let parts = [
             target.map { "model " + from(currentModel) + "→ " + label($0) },
