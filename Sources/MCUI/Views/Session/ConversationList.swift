@@ -13,9 +13,10 @@ import SwiftUI
 ///   the user's scroll by row id), and SwiftUI keeps that row where it is as rows below
 ///   grow and rows above are added. The position holds the row, not `sizeChangeAnchor`;
 ///   the list never scrolls itself while not following.
-/// - While a side panel moves (`holdsConversationWidth`, `PanelMotion`), the rows keep the
-///   width they had when it began (`HeldWidth`): the list's frame changes on each frame,
-///   its rows are not measured again until the panel settles.
+/// - While a side panel moves (`conversationWidthChange`, `PanelMotion`), the rows hold one
+///   width (`HeldWidth`): the narrower of the list's width when the move began and its end
+///   width. The list's frame changes on each frame; its rows are measured once at most
+///   during the move (on the first frame, when it narrows), so none is ever cut.
 struct ConversationList: View {
     /// The reading column fills the window (the user wants the room a wide window gives);
     /// only the session view's side margins hold it in.
@@ -66,24 +67,32 @@ struct ConversationList: View {
         var distanceFromBottom: CGFloat = 0
         /// The list's width as last laid out.
         var width: CGFloat = 0
-        /// The width a moving panel holds: the list's width when the move began.
+        /// The list's width when the panel's move began.
+        var start: CGFloat?
+        /// The width the rows hold while the panel moves.
         var held: CGFloat?
 
-        /// The rows' width: while `holding`, the width the list had when the hold began
-        /// (taken on the first call that holds); else none, and the rows fill the list.
-        func heldWidth(holding: Bool) -> CGFloat? {
-            guard holding else {
+        /// The rows' width while a panel moves and the list's width changes by `change`: the
+        /// narrower of the start width and the end width, and never wider than it was
+        /// during this move (a move reversed halfway keeps the narrower one). At rest, none:
+        /// the rows fill the list.
+        func heldWidth(change: CGFloat?) -> CGFloat? {
+            guard let change else {
+                start = nil
                 held = nil
                 return nil
             }
-            if held == nil, width > 0 {
-                held = width
+            if start == nil, width > 0 {
+                start = width
             }
+            guard let start else { return nil }
+            let target = start + min(0, change)
+            held = min(held ?? target, target)
             return held
         }
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.holdsConversationWidth) private var holdsWidth
+    @Environment(\.conversationWidthChange) private var widthChange
 
     var body: some View {
         ScrollView(.vertical) {
@@ -105,7 +114,7 @@ struct ConversationList: View {
             .padding(.horizontal, Self.gutter)
             .frame(maxWidth: Self.maxContentWidth + 2 * Self.gutter)
             .frame(maxWidth: .infinity)
-            .modifier(HoldsWidth(width: seen.heldWidth(holding: holdsWidth)))
+            .modifier(HoldsWidth(width: seen.heldWidth(change: widthChange)))
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width, action: widthChanged)
         .scrollPosition($position)

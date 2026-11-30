@@ -57,7 +57,7 @@ Switch sessions without the mouse:
 - ⌘Return: the session's oldest approval, or the next session that needs you;
 - the chevron beside the name lists the project's other sessions.
 
-The button at the left of the session's header hides or shows the sessions list. The session widens into the room the list leaves, or narrows to give it back, in one smooth motion. The **Sessions** title, search and **New session** stay. You keep your place: the message you were reading stays where it was, and a conversation that was following new messages keeps following. The text settles to the new width when the motion ends. With Reduce Motion on, the list simply appears or goes.
+The button at the left of the session's header hides or shows the sessions list. The session widens into the room the list leaves, or narrows to give it back, in one smooth motion. The **Sessions** title, search and **New session** stay. You keep your place: the message you were reading stays where it was, and a conversation that was following new messages keeps following. When the session widens, its text settles to the new width as the motion ends; when it narrows, the text fits the new width from the start, so nothing is cut off. With Reduce Motion on, the list simply appears or goes.
 
 ## Interrupt
 

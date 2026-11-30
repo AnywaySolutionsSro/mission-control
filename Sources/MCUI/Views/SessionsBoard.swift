@@ -31,7 +31,7 @@ struct SessionsBoard: View {
     @State private var panel: PanelMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A panel further out (the sidebar's slot) is moving.
-    @Environment(\.holdsConversationWidth) private var outerHold
+    @Environment(\.conversationWidthChange) private var outerChange
 
     init(model: AppModel, host: HostAddress?) {
         self.model = model
@@ -81,7 +81,9 @@ struct SessionsBoard: View {
         }
         .padding(Metrics.contentInset)
         .clipped()
-        .environment(\.holdsConversationWidth, outerHold || panel.isMoving)
+        .environment(
+            \.conversationWidthChange,
+            PanelMotion.combined(outerChange, panel.widthChange(narrowingBy: Self.listColumnWidth)))
     }
 
     /// The list at its full width always (it never wraps or squeezes), at the trailing edge

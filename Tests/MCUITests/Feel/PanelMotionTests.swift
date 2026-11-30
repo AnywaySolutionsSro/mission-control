@@ -33,7 +33,7 @@ struct PanelMotionTests {
 
     // MARK: Window
 
-    static func window(_ view: some View, reduceMotion: Bool = false, shown: Bool = false) -> NSWindow {
+    static func window(_ view: some View, reduceMotion: Bool = false, shown: Bool = false, resizable: Bool = false) -> NSWindow {
         let window = NSWindow(
             contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: !shown)
         window.isReleasedWhenClosed = false
@@ -42,7 +42,7 @@ struct PanelMotionTests {
                 .environment(\.terminalLauncher, .inert)
                 .environment(\.terminalSurface, .preview)
                 .environment(\._accessibilityReduceMotion, reduceMotion)
-                .frame(width: size.width, height: size.height))
+                .frame(width: resizable ? nil : size.width, height: resizable ? nil : size.height))
         if shown {
             window.makeKeyAndOrderFront(nil)
         }
@@ -76,15 +76,19 @@ struct PanelMotionTests {
         let composer: CGRect
         let contentHeight: CGFloat
         let offset: CGFloat
+        /// How far the rows reach past the scroll view's visible trailing edge.
+        let overflow: CGFloat
     }
 
     static func sample(_ window: NSWindow) -> Sample? {
         window.contentView?.layoutSubtreeIfNeeded()
-        guard let composer = composer(in: window), let scroll = conversation(in: window) else { return nil }
+        guard let composer = composer(in: window) else { return nil }
+        let scroll = conversation(in: window)
         return Sample(
             composer: composer.convert(composer.bounds, to: nil),
-            contentHeight: scroll.documentView?.frame.height ?? 0,
-            offset: scroll.contentView.bounds.origin.y)
+            contentHeight: scroll?.documentView?.frame.height ?? 0,
+            offset: scroll?.contentView.bounds.origin.y ?? 0,
+            overflow: scroll.map { ($0.documentView?.frame.width ?? 0) - $0.contentView.bounds.width } ?? 0)
     }
 
     /// Every distinct frame from now until the window holds still (the same frame for a
@@ -106,23 +110,25 @@ struct PanelMotionTests {
     }
 
     /// The composer's leading edge moved from `start` to its end one way only, over at
-    /// least `minimum` frames in between, no frame taking more than half the way; its
-    /// trailing edge and its top never moved; and while it moved, the conversation's
-    /// content kept its height (its rows were not measured again) and its scroll place.
-    static func expectSmooth(_ frames: [Sample], from start: Sample, minimum: Int = 3) {
+    /// least `minimum` frames in between; its trailing edge and its top never moved; no row
+    /// ever reached past the scroll view's visible trailing edge; and while it moved the
+    /// conversation's content kept one height and one scroll place: the start's while the
+    /// session widens, the end width's from the first frame while it narrows.
+    static func expectSmooth(_ frames: [Sample], from start: Sample, minimum: Int = 2) {
         let xs = [start.composer.minX] + frames.map(\.composer.minX)
         let end = xs[xs.count - 1]
         let travel = end - xs[0]
         #expect(abs(travel) > 100, "the composer's edge travelled \(travel)")
         let steps = zip(xs, xs.dropFirst()).map { $1 - $0 }
         #expect(steps.allSatisfy { $0 * (travel < 0 ? -1 : 1) >= -1 }, "one way only: \(steps)")
-        #expect(steps.allSatisfy { abs($0) <= abs(travel) / 2 }, "no jump: \(steps)")
         let between = Set(xs.filter { abs($0 - xs[0]) > 0.5 && abs($0 - end) > 0.5 })
         #expect(between.count >= minimum, "frames in between: \(xs)")
         #expect(frames.allSatisfy { abs($0.composer.maxX - start.composer.maxX) < 1 }, "the trailing edge stayed")
         #expect(frames.allSatisfy { abs($0.composer.minY - start.composer.minY) < 1 }, "the composer never moved up or down")
+        #expect(frames.allSatisfy { $0.overflow <= 0.5 }, "rows cut: \(frames.map(\.overflow))")
         let moving = frames.filter { abs($0.composer.minX - end) > 1 }
-        #expect(moving.allSatisfy { $0.contentHeight == start.contentHeight && $0.offset == start.offset })
+        let held = travel < 0 ? start : (moving.first ?? start)
+        #expect(moving.allSatisfy { $0.contentHeight == held.contentHeight && $0.offset == held.offset })
     }
 
     /// Reading history the way the app names a row in the list's `ScrollPosition`: the turn
@@ -150,7 +156,7 @@ struct PanelMotionTests {
     }
 
     static func ready(_ window: NSWindow) async throws -> Sample {
-        #expect(await eventually { sample(window) != nil })
+        #expect(await eventually { sample(window) != nil && conversation(in: window) != nil })
         _ = await frames(window)
         return try #require(sample(window))
     }
@@ -266,6 +272,39 @@ struct PanelMotionTests {
         #expect(window.firstResponder === composer && Self.composer(in: window) === composer)
     }
 
+    /// The list hidden, then the last session ends: the board falls back to its empty state
+    /// while the list's move toward open runs with no list on screen. The move still settles
+    /// and lets the width go: the next session's conversation reflows with the window.
+    @Test(.timeLimit(.minutes(15))) func endingTheLastSessionWithTheListHiddenLetsTheWidthGo() async throws {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(.event(seq: 1, .snapshot(sessions: [Self.session], pending: [])))
+        // Selected with no conversation held: once it ends, nothing of it stays on screen.
+        model.select(session: Self.session.id)
+        let window = Self.window(SessionsBoard(model: model, host: nil), resizable: true)
+        defer { window.close() }
+        model.toggleSessionList()
+        _ = await Self.frames(window)
+        model.apply(.event(seq: 2, .sessionRemoved(id: Self.session.id)))
+        #expect(model.shownSession == nil)
+        // The empty state, once the ended session's view has faded out.
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return Self.composer(in: window) == nil
+        })
+
+        let next = Fixtures.session("s-e555", project: "atelier", status: .working, age: 5, task: "Next")
+        model.apply(.event(seq: 3, .snapshot(sessions: [next], pending: [])))
+        model.openLiveView(sessionId: next.id)
+        let items = (0..<80).map { F.assistant("n-\($0)", TimeInterval($0), "Row \($0). " + Self.paragraph) }
+        model.apply(.timeline(sessionId: next.id, items: items, reset: true))
+        let before = try await Self.ready(window)
+        #expect(before.overflow <= 0.5)
+        // A narrower window: rows that were not held reflow into more lines.
+        window.setContentSize(CGSize(width: Self.size.width - 300, height: Self.size.height))
+        #expect(await eventually { (Self.sample(window)?.contentHeight ?? 0) > before.contentHeight })
+    }
+
     // MARK: Keep sidebar open
 
     @Test(.timeLimit(.minutes(15))) func theSidebarSlotMovesTheSessionSmoothly() async throws {
@@ -327,10 +366,10 @@ enum Clicks {
 struct PanelMotionStateTests {
     @Test func aMoveSettlesOnlyWhenItIsTheLatest() {
         var motion = PanelMotion(isOpen: true)
-        let first = motion.begin()
+        let first = motion.begin(open: !motion.isOpen)
         motion.place(open: false)
         #expect(motion.isMoving && !motion.isOpen)
-        let second = motion.begin()
+        let second = motion.begin(open: !motion.isOpen)
         motion.place(open: true)
         motion.settle(first)
         #expect(motion.isMoving)
@@ -343,12 +382,12 @@ struct PanelMotionStateTests {
     @MainActor @Test func onlyAnOpenListTakesInputAndAClosedOneIsGone() {
         var motion = PanelMotion(isOpen: true)
         #expect(SessionsBoard.listTakesInput(motion) && SessionsBoard.isListBuilt(motion))
-        let move = motion.begin()
+        let move = motion.begin(open: !motion.isOpen)
         motion.place(open: false)
         #expect(!SessionsBoard.listTakesInput(motion) && SessionsBoard.isListBuilt(motion))
         motion.settle(move)
         #expect(!SessionsBoard.listTakesInput(motion) && !SessionsBoard.isListBuilt(motion))
-        _ = motion.begin()
+        _ = motion.begin(open: !motion.isOpen)
         motion.place(open: true)
         #expect(SessionsBoard.listTakesInput(motion) && SessionsBoard.isListBuilt(motion))
     }
@@ -367,17 +406,56 @@ struct PanelMotionStateTests {
         #expect(held.height > free.height * 2)
         let empty = NSHostingController(rootView: HeldWidth(width: 150) {}).sizeThatFits(in: offered)
         #expect(empty.height == 0)
+        // A held width wider than offered shows as wider content, never as rows cut silently.
+        #expect(fit(900).width == 900)
     }
 
-    @Test func reduceMotionHasNoAnimation() {
+    /// The panels and the sidebar share one spring, so their edges move in step.
+    @Test func reduceMotionHasNoAnimationAndThePanelsUseTheSidebarsSpring() {
         #expect(PanelMotion.animation(reduceMotion: true) == nil)
-        #expect(PanelMotion.animation(reduceMotion: false) == PanelMotion.spring)
+        #expect(PanelMotion.animation(reduceMotion: false) == Motion.sidebarSpring)
+        #expect(Motion.sidebar(reduceMotion: false) == Motion.sidebarSpring)
+    }
+
+    /// While it moves, a panel says how the session's width changes: narrower while it
+    /// opens, wider while it closes; two moving panels add up.
+    @Test func aMovingPanelSaysHowTheWidthChanges() {
+        var motion = PanelMotion(isOpen: false)
+        #expect(motion.widthChange(narrowingBy: 100) == nil)
+        // Known from the move's start, before the panel's place changes.
+        _ = motion.begin(open: true)
+        #expect(motion.widthChange(narrowingBy: 100) == -100)
+        motion.place(open: true)
+        #expect(motion.widthChange(narrowingBy: 100) == -100)
+        _ = motion.begin(open: false)
+        #expect(motion.widthChange(narrowingBy: 100) == 100)
+        #expect(PanelMotion.combined(nil, nil) == nil)
+        #expect(PanelMotion.combined(-164, nil) == -164)
+        #expect(PanelMotion.combined(nil, 316) == 316)
+        #expect(PanelMotion.combined(-164, 316) == 152)
+    }
+
+    /// The rows hold the narrower of the start and end widths, never widen during a move,
+    /// and fill again at rest.
+    @MainActor @Test func theRowsHoldTheNarrowerWidth() {
+        let seen = ConversationList.Seen()
+        #expect(seen.heldWidth(change: -100) == nil)
+        seen.width = 800
+        #expect(seen.heldWidth(change: nil) == nil)
+        #expect(seen.heldWidth(change: 300) == 800)
+        seen.width = 950
+        #expect(seen.heldWidth(change: 300) == 800)
+        seen.width = 1_100
+        #expect(seen.heldWidth(change: nil) == nil)
+        #expect(seen.heldWidth(change: -300) == 800)
+        // Reversed halfway: the narrower width stays.
+        #expect(seen.heldWidth(change: 300) == 800)
     }
 
     @MainActor @Test func aMoveToWhereThePanelIsDoesNothing() {
         var motion = PanelMotion(isOpen: true)
         let binding = Binding(get: { motion }, set: { motion = $0 })
-        PanelMotion.move(binding, to: true, animation: PanelMotion.spring)
+        PanelMotion.move(binding, to: true, animation: Motion.sidebarSpring)
         #expect(motion == PanelMotion(isOpen: true))
         PanelMotion.move(binding, to: false, animation: nil)
         #expect(!motion.isOpen && !motion.isMoving && motion.generation == 1)

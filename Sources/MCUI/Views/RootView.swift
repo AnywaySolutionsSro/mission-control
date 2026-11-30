@@ -28,6 +28,9 @@ public struct RootView: View {
         _slot = State(initialValue: PanelMotion(isOpen: sidebar.reservesFullWidth))
     }
 
+    /// How much the content narrows when the slot widens.
+    static let slotTravel = Metrics.sidebarWidth - Metrics.sidebarRailWidth
+
     /// The slot's width as drawn.
     static func slotWidth(isFull: Bool) -> CGFloat {
         (isFull ? Metrics.sidebarWidth : Metrics.sidebarRailWidth) + 2 * Metrics.windowInset
@@ -64,7 +67,7 @@ public struct RootView: View {
                         QueuedActionsView(model: model)
                     }
                 }
-                .environment(\.holdsConversationWidth, slot.isMoving)
+                .environment(\.conversationWidthChange, slot.widthChange(narrowingBy: Self.slotTravel))
         }
         .overlay(alignment: .leading) {
             Sidebar(model: model, hostLabel: hostLabel, layout: sidebar, settings: settings)
