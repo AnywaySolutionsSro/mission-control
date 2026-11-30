@@ -29,7 +29,7 @@ struct McpEntryPointTests {
         #expect(view.manageMcpAction != nil)
         view.manageMcp()
         #expect(model.mcp.sheet == McpSheet(agent: .codex, projectPath: "/Users/me/code/billing-api"))
-        view.reopenMcpPage()
+        view.openMcpPage()
         #expect(sent.all.allSatisfy { if case .listMcpServers = $0 { true } else { false } })
         model.apply(.reconnecting(attempt: 1))
         #expect(view.manageMcpAction == nil)

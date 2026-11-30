@@ -94,7 +94,7 @@ public enum PanelContent: Equatable, Sendable {
                 rows: rows.prefix(Limits.rows).map { $0.prefix(Limits.columns).map { CardText.plain($0, maxLength: Limits.cell) } })
         case .mcp(let servers): .servers(PanelServer.rows(servers))
         case .unknown: .unsupported
-        case .rewindPreview, .openURL, .forked: nil
+        case .rewindPreview, .openURL, .forked, .signInPage: nil
         }
     }
 }

@@ -38,6 +38,8 @@ public final class McpServersModel {
     public var selected: String?
     /// What the last change came to, or the host's refusal, for the sheet.
     public private(set) var notice: McpNotice?
+    /// The server the open edit started from: the confirmation shows it beside the change.
+    public private(set) var editing: McpServerEntry?
 
     @ObservationIgnored var send: (ClientMessage) -> Void = { _ in }
     /// Sends the confirmation with a proof of `statement` (from a laptop, after Touch ID);
@@ -107,13 +109,23 @@ public final class McpServersModel {
     public func beginAdd() {
         guard let sheet, case .list = phase else { return }
         notice = nil
+        editing = nil
         phase = .form(McpServerDraft(agent: sheet.agent, projectScoped: sheet.projectPath != nil))
     }
 
+    /// Only a server Octopod can write back as it is (`McpServerEntry.canEdit`).
     public func beginEdit(_ server: McpServerEntry) {
-        guard let sheet, case .list = phase, server.isEditable else { return }
+        guard let sheet, case .list = phase, server.canEdit else { return }
         notice = nil
-        phase = .form(McpServerDraft(agent: sheet.agent, editing: server))
+        editing = server
+        phase = .form(McpServerDraft(agent: sheet.agent, editing: server, projectScoped: sheet.projectPath != nil))
+    }
+
+    /// "They are right" on arguments read back from text.
+    public func confirmArgs() {
+        guard case .form(var draft) = phase else { return }
+        draft.confirmArgs()
+        phase = .form(draft)
     }
 
     /// The form's fields as the user changes them.
@@ -122,10 +134,15 @@ public final class McpServersModel {
         phase = .form(draft)
     }
 
+    /// Back, or close. A confirmation that is left is discarded on the host too, with the
+    /// secrets its preview holds.
     public func cancel() {
         switch phase {
         case .list: close()
-        case .form, .confirm: phase = .list
+        case .form: phase = .list
+        case .confirm(let preview):
+            send(.discardMcpChange(token: preview.token))
+            phase = .list
         case .running: return
         }
     }
@@ -140,6 +157,7 @@ public final class McpServersModel {
     public func remove(_ server: McpServerEntry) {
         guard let sheet, case .list = phase, server.isEditable else { return }
         notice = nil
+        editing = nil
         send(.previewMcpChange(agent: sheet.agent, projectPath: sheet.projectPath, change: .remove(name: server.name, scope: server.scope)))
     }
 

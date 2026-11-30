@@ -136,7 +136,7 @@ struct McpViewActionTests {
         model.apply(.commandOutput(sessionId: "s-e5d2", command: .mcpLogin, output: .openURL("https://auth.example.com/x")))
         let row = McpServerEntryRow(model: model, server: Self.web, isSelected: false)
         #expect(render(row, CGSize(width: 560, height: 160)))
-        row.reopen()
+        row.openPage()
         #expect(model.mcpSignIn(for: Self.web)?.opening == .opening)
     }
 
@@ -171,7 +171,7 @@ struct McpViewActionTests {
         let model = model()
         model.mcp.refresh()
         model.mcp.submit()
-        model.openMcpPage("https://auth.example.com/x", sessionId: "s-e5d2")
+        model.openMcpPage(sessionId: "s-e5d2")
         #expect(sent.all.isEmpty && model.panels.signIn(sessionId: "s-e5d2") == nil)
     }
 }

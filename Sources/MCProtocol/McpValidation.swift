@@ -52,9 +52,11 @@ public enum McpValidation {
 
     /// The first problem with `spec` for `agent`, in the user's words; nil when it may be
     /// handed to the CLI. `keeping` allows a setting without a value (an edit that keeps it).
-    public static func problem(with spec: McpServerSpec, agent: AgentKind, keeping: Bool = false) -> String? {
+    /// `userOnly`: no project is named, so only the user's own scope can be written.
+    public static func problem(with spec: McpServerSpec, agent: AgentKind, keeping: Bool = false, userOnly: Bool = false) -> String? {
         guard isServerName(spec.name, agent: agent) else { return nameProblem(agent) }
-        guard scopes(for: agent).contains(spec.scope) else { return "Choose where the server is kept." }
+        guard scopes(for: agent).contains(spec.scope), !userOnly || spec.scope == .user else { return "Choose where the server is kept." }
+        if let problem = bearerProblem(spec, agent: agent) { return problem }
         guard transports(for: agent).contains(spec.transport) else { return "This agent can't add a server of that kind." }
         switch spec.transport {
         case .stdio:
@@ -62,9 +64,26 @@ public enum McpValidation {
         // `unknown` is never among `transports(for:)`: it was refused above.
         case .http, .sse, .unknown:
             if agent == .codex, !spec.headers.isEmpty { return "Codex takes no headers from Octopod. Remove them." }
-            return remoteProblem(spec) ?? settingsProblem(spec.headers, isHeader: true, keeping: keeping)
+            return remoteProblem(spec) ?? settingsProblem(spec.headers, isHeader: true, keeping: keeping) ?? plainHttpProblem(spec)
         }
     }
+
+    /// A bearer-token variable is a name, for Codex's address servers only.
+    private static func bearerProblem(_ spec: McpServerSpec, agent: AgentKind) -> String? {
+        guard let name = spec.bearerTokenEnvVar else { return nil }
+        guard agent == .codex, spec.transport == .http else { return "Only a Codex address server reads its token from a variable." }
+        return isEnvName(name) ? nil : "The token's variable name is letters, numbers and _, not starting with a number."
+    }
+
+    /// Headers (which usually carry a token) go only over https, or to this Mac.
+    private static func plainHttpProblem(_ spec: McpServerSpec) -> String? {
+        guard !spec.headers.isEmpty, let url = spec.url, let parts = URLComponents(string: url), parts.scheme?.lowercased() == "http",
+              !loopbackHosts.contains((parts.host ?? "").lowercased())
+        else { return nil }
+        return "Headers go only over https, or to this Mac (localhost). Use an https address."
+    }
+
+    static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1", "[::1]"]
 
     public static func nameProblem(_ agent: AgentKind) -> String {
         agent == .codex

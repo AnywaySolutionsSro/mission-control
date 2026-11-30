@@ -44,6 +44,8 @@ final class McpConfigService: Sendable {
     let clock: @Sendable () -> Date
     let log: @Sendable (String) -> Void
     private let pending = Mutex<[UUID: PendingMcpChange]>([:])
+    /// Per agent, the last change's turn (`serialized`).
+    private let tails = Mutex<[AgentKind: Task<Void, Never>]>([:])
 
     init(runner: any HookProcessRunning, clock: @escaping @Sendable () -> Date, log: @escaping @Sendable (String) -> Void) {
         self.runner = runner
@@ -134,24 +136,75 @@ final class McpConfigService: Sendable {
         return taken
     }
 
+    /// Forgets the preview held under `token` (the user cancelled it), and its secrets.
+    func discard(_ token: UUID) {
+        _ = pending.withLock { $0.removeValue(forKey: token) }
+    }
+
+    /// Forgets every preview past its time (the engine's maintenance calls it).
+    func purgeExpired() {
+        let now = clock()
+        pending.withLock { held in held = held.filter { $0.value.preview.expiresAt > now } }
+    }
+
     // MARK: Running
 
-    /// Runs `change`'s steps in order and stops at the first that fails. What the CLI said
-    /// comes back with every secret value masked, cleaned and cut.
-    func apply(_ change: McpChange, cli: McpCli) async -> (succeeded: Bool, message: String) {
+    /// Runs `body` after every change of `agent` that came before it: two changes of one
+    /// agent never run their CLI steps at the same time, whatever the engine does meanwhile.
+    func serialized<Value: Sendable>(_ agent: AgentKind, _ body: @Sendable () async -> Value) async -> Value {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let previous = tails.withLock { tails in
+            let previous = tails[agent]
+            tails[agent] = Task { for await _ in gate {} }
+            return previous
+        }
+        await previous?.value
+        defer { open.finish() }
+        return await body()
+    }
+
+    /// Runs `change`'s steps in order and stops at the first that fails. When an edit removed
+    /// the server and adding it again failed, the server is put back from `original` (what
+    /// the CLI showed before the change) and the outcome said. What the CLI said comes back
+    /// with every secret value masked, cleaned and cut.
+    func apply(_ change: McpChange, original: McpServerDetails?, cli: McpCli) async -> (succeeded: Bool, message: String) {
         let steps = McpCommandBuilder.steps(change, agent: cli.agent)
-        let secrets = Self.secrets(of: change)
+        let secrets = Self.secrets(of: change) + (original?.secrets ?? [])
         for (index, step) in steps.enumerated() {
-            let invocation = McpCommandBuilder.invocation(step, agent: cli.agent)
-            let output = await run(cli, invocation.args, input: invocation.input, timeout: Self.changeTimeout, step: Self.word(step))
-            guard let output else { return (false, Self.didNotRun) }
-            guard output.status == 0 else {
-                let said = Self.said(output, masking: secrets)
-                let done = index > 0 ? Self.partly(steps[0]) : ""
-                return (false, done + (said.isEmpty ? "The agent's CLI refused the change." : said))
-            }
+            guard let failure = await failure(of: McpCommandBuilder.invocation(step, agent: cli.agent), cli, step: step, secrets: secrets)
+            else { continue }
+            guard index > 0 else { return (false, failure) }
+            return (false, await afterPartial(steps[0], failure: failure, original: original, cli: cli, secrets: secrets))
         }
         return (true, Self.doneText(change))
+    }
+
+    /// Nil when the step ran and the CLI said yes; otherwise what went wrong, masked.
+    private func failure(of invocation: McpInvocation, _ cli: McpCli, step: McpCommandBuilder.Step, secrets: [String]) async -> String? {
+        let output = await run(cli, invocation.args, input: invocation.input, timeout: Self.changeTimeout, step: Self.word(step))
+        guard let output else { return Self.didNotRun }
+        guard output.status != 0 else { return nil }
+        let said = Self.said(output, masking: secrets)
+        return said.isEmpty ? Self.refusedChange : said
+    }
+
+    /// The first step ran, a later one failed: say what is done, and put a removed server back.
+    private func afterPartial(
+        _ first: McpCommandBuilder.Step, failure: String, original: McpServerDetails?, cli: McpCli, secrets: [String]
+    ) async -> String {
+        switch first {
+        case .add(let spec):
+            return "Added " + spec.name + ", but removing the old server failed: " + failure
+        case .remove(let name, _):
+            let lost = "Removed " + name + "; adding it again failed (" + failure + "): enter its values again."
+            guard let spec = original?.restoreSpec else { return lost }
+            let restore = McpCommandBuilder.invocation(.add(spec), agent: cli.agent)
+            guard await self.failure(of: restore, cli, step: .add(spec), secrets: secrets) == nil else {
+                return lost + " Putting the old server back failed too."
+            }
+            let check = original?.argsFromText == true ? " Check its arguments: they were read back from text." : ""
+            return "Adding " + name + " again failed (" + failure + "). The old server was put back as the agent showed it." + check
+        }
     }
 
     /// Runs the CLI once; nil when it could not start or did not end in time.
@@ -161,72 +214,6 @@ final class McpConfigService: Sendable {
         let output = await runner.run(call, timeout: timeout, maxOutputBytes: McpListReader.maxOutputBytes)
         log("host: mcp \(cli.agent.rawValue) \(step) ended \(output.status.map(String.init) ?? (output.timedOut ? "timed out" : "unstarted"))")
         return output.status == nil ? nil : output
-    }
-
-    // MARK: Words
-
-    static func word(_ step: McpCommandBuilder.Step) -> String {
-        if case .add = step { "add" } else { "remove" }
-    }
-
-    /// What is already done when a later step fails.
-    static func partly(_ first: McpCommandBuilder.Step) -> String {
-        switch first {
-        case .remove(let name, _): "Removed " + name + ", but adding it again failed: "
-        case .add(let spec): "Added " + spec.name + ", but removing the old server failed: "
-        }
-    }
-
-    static func doneText(_ change: McpChange) -> String {
-        switch change {
-        case .add(let spec): "Added " + spec.name + ". New sessions use it; restart a running session to use it there."
-        case .replace(_, _, let spec): "Saved " + spec.name + ". New sessions use it; restart a running session to use it there."
-        case .remove(let name, _): "Removed " + name + ". Running sessions keep it until they restart."
-        }
-    }
-
-    /// Every value `change` carries.
-    static func secrets(of change: McpChange) -> [String] {
-        let spec: McpServerSpec? = switch change {
-        case .add(let spec), .replace(_, _, let spec): spec
-        case .remove: nil
-        }
-        return ((spec?.env ?? []) + (spec?.headers ?? [])).compactMap(\.value).filter { !$0.isEmpty }
-    }
-
-    /// The CLI's words (stderr, else stdout), every secret masked before anything is cut,
-    /// on one line.
-    static func said(_ output: HookProcessOutput, masking secrets: [String]) -> String {
-        let raw = String(decoding: output.stderr.isEmpty ? output.stdout : output.stderr, as: UTF8.self)
-        let masked = secrets.reduce(raw) { $0.replacingOccurrences(of: $1, with: McpCommandText.mask) }
-        return TextSanitizer.plain(masked, maxLength: McpListReader.maxIssue)
-    }
-
-    /// `change` with every value an edit kept (`McpSetting.value` nil) taken from `current`,
-    /// the server as its CLI shows it now. Fails, naming the setting, when one is not there.
-    static func filled(_ change: McpChange, from current: McpServerDetails?) -> Result<McpChange, McpKeptValueMissing> {
-        guard case .replace(let name, let scope, let spec) = change else { return .success(change) }
-        func fill(_ settings: [McpSetting], header: Bool) throws(McpKeptValueMissing) -> [McpSetting] {
-            try settings.map { setting throws(McpKeptValueMissing) in
-                if setting.value != nil { return setting }
-                guard let value = current?.value(of: setting.name, header: header) else { throw McpKeptValueMissing(name: setting.name) }
-                return McpSetting(name: setting.name, value: value)
-            }
-        }
-        do throws(McpKeptValueMissing) {
-            let full = McpServerSpec(
-                name: spec.name, scope: spec.scope, transport: spec.transport, command: spec.command, args: spec.args,
-                env: try fill(spec.env, header: false), url: spec.url, headers: try fill(spec.headers, header: true))
-            return .success(.replace(name: name, scope: scope, with: full))
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    /// True when `change` keeps a value it does not carry.
-    static func keepsValues(_ change: McpChange) -> Bool {
-        guard case .replace(_, _, let spec) = change else { return false }
-        return (spec.env + spec.headers).contains { $0.value == nil }
     }
 }
 

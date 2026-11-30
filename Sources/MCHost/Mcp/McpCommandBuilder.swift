@@ -75,8 +75,9 @@ enum McpCommandBuilder {
     }
 
     /// `{"type":"stdio","command":…,"args":[…],"env":{…}}` or `{"type":"http","url":…,
-    /// "headers":{…}}`, keys sorted. A setting without a value is left out; the caller fills
-    /// every value before it runs a step.
+    /// "headers":{…}}`, keys sorted. Masked, every setting is shown as `•••`, kept ones (no
+    /// value yet) included, so what is shown names exactly what runs. Unmasked, a setting
+    /// without a value is left out: the caller fills every value before it runs a step.
     static func claudeJSON(_ spec: McpServerSpec, masked: Bool) -> String {
         var object: [String: JSONValue] = ["type": .string(spec.transport.rawValue)]
         switch spec.transport {
@@ -92,9 +93,14 @@ enum McpCommandBuilder {
     }
 
     private static func settings(_ settings: [McpSetting], masked: Bool) -> JSONValue {
-        .object(Dictionary(uniqueKeysWithValues: settings.compactMap { setting in
-            setting.value.map { (setting.name, JSONValue.string(masked ? McpCommandText.mask : $0)) }
-        }))
+        .object(Dictionary(pairs(settings, masked: masked).map { ($0.name, JSONValue.string($0.value)) }) { first, _ in first })
+    }
+
+    /// The settings as they are written: every one masked, or the ones with a value as they
+    /// are. Validation already refused a name given twice; the first wins all the same.
+    static func pairs(_ settings: [McpSetting], masked: Bool) -> [(name: String, value: String)] {
+        guard !masked else { return settings.map { ($0.name, McpCommandText.mask) } }
+        return settings.compactMap { setting in setting.value.map { (setting.name, $0) } }
     }
 
     // MARK: Codex
@@ -103,13 +109,13 @@ enum McpCommandBuilder {
         let head = ["mcp", "add", spec.name]
         switch spec.transport {
         case .stdio:
-            let env = spec.env.compactMap { setting in setting.value.map { (setting.name, $0) } }
             let tail = ["--", spec.command ?? ""] + spec.args
-            let args = head + env.flatMap { ["--env", $0.0 + "=" + $0.1] } + tail
-            let shown = ["codex"] + head + env.flatMap { ["--env", $0.0 + "=" + McpCommandText.mask] } + tail
+            let args = head + pairs(spec.env, masked: false).flatMap { ["--env", $0.name + "=" + $0.value] } + tail
+            let shown = ["codex"] + head + pairs(spec.env, masked: true).flatMap { ["--env", $0.name + "=" + $0.value] } + tail
             return McpInvocation(args: args, input: nil, shown: shown, shownInput: nil)
         case .http, .sse, .unknown:
-            let args = head + ["--url", spec.url ?? ""]
+            // The bearer token stays in the user's environment: only its variable's name is passed.
+            let args = head + ["--url", spec.url ?? ""] + (spec.bearerTokenEnvVar.map { ["--bearer-token-env-var", $0] } ?? [])
             return McpInvocation(args: args, input: nil, shown: ["codex"] + args, shownInput: nil)
         }
     }

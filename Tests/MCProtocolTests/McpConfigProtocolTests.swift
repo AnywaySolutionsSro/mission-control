@@ -202,3 +202,48 @@ private extension Data {
         return Data(text.replacingOccurrences(of: #"{"name":"API_TOKEN"}"#, with: #"{"name":"API_TOKEN","value":"secret-value"}"#).utf8)
     }
 }
+
+/// MCP1 fix round 1: the new rules and messages.
+@Suite struct McpReviewFixProtocolTests {
+    typealias V = McpValidation
+
+    @Test func aBearerTokenVariableIsANameForCodexAddressesOnly() {
+        let web = { (name: String) in McpServerSpec(name: "web", scope: .user, transport: .http, url: "https://x.example", bearerTokenEnvVar: name) }
+        #expect(V.problem(with: web("WEB_TOKEN"), agent: .codex) == nil)
+        #expect(V.problem(with: web("1BAD"), agent: .codex)?.hasPrefix("The token's variable name") == true)
+        #expect(V.problem(with: web("WEB_TOKEN"), agent: .claude) == "Only a Codex address server reads its token from a variable.")
+        let program = McpServerSpec(name: "p", scope: .user, transport: .stdio, command: "x", bearerTokenEnvVar: "T")
+        #expect(V.problem(with: program, agent: .codex) == "Only a Codex address server reads its token from a variable.")
+        #expect(web("T").masked.bearerTokenEnvVar == "T")
+    }
+
+    @Test func headersGoOnlyOverHttpsOrToThisMac() {
+        let auth = [McpSetting(name: "Authorization", value: "Bearer x")]
+        let at = { (url: String) in McpServerSpec(name: "w", scope: .user, transport: .http, url: url, headers: auth) }
+        #expect(V.problem(with: at("http://mcp.example.com/mcp"), agent: .claude)?.hasPrefix("Headers go only over https") == true)
+        for url in ["https://mcp.example.com/mcp", "http://localhost:9/mcp", "http://127.0.0.1:9/mcp", "http://[::1]:9/mcp", "HTTP://LOCALHOST:9"] {
+            #expect(V.problem(with: at(url), agent: .claude) == nil, "\(url)")
+        }
+        #expect(V.problem(with: McpServerSpec(name: "w", scope: .user, transport: .http, url: "http://mcp.example.com"), agent: .claude) == nil)
+    }
+
+    @Test func withoutAProjectOnlyTheUsersOwnScope() {
+        let local = McpServerSpec(name: "s", scope: .local, transport: .stdio, command: "x")
+        #expect(V.problem(with: local, agent: .claude, userOnly: true) == "Choose where the server is kept.")
+        #expect(V.problem(with: local, agent: .claude) == nil)
+    }
+
+    @Test func theNewMessagesRoundTrip() throws {
+        let token = UUID(uuidString: "00000000-0000-0000-0000-0000000000D1")!
+        let discard = ClientMessage.discardMcpChange(token: token)
+        #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(discard)) == discard)
+        #expect(discard.requiredFeature == .mcpServers && discard.errorSubject.itemId == token.uuidString)
+        for output in [CommandOutput.signInPage(url: "https://x.example", callbackPort: 43117), .signInPage(url: "https://x.example", callbackPort: nil)] {
+            #expect(try JSONDecoder().decode(CommandOutput.self, from: JSONEncoder().encode(output)) == output)
+        }
+        let entry = McpServerEntry(name: "s", scope: .user, transport: .stdio, state: .connected, argsFromText: true, isCut: true, bearerTokenEnvVar: "T")
+        #expect(entry.isEditable && !entry.canEdit)
+        let live = entry.with(state: .failed, toolCount: nil, signInSession: nil)
+        #expect(live.argsFromText && live.isCut && live.bearerTokenEnvVar == "T")
+    }
+}

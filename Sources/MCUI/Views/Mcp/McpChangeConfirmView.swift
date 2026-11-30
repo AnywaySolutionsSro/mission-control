@@ -7,8 +7,13 @@ struct McpChangeConfirmView: View {
     let mcp: McpServersModel
     let preview: McpChangePreview
     let isRunning: Bool
+    /// The server an edit started from, for the before and after.
+    var before: McpServerEntry?
 
     static let expiryNote = "This confirmation works once, within five minutes of the preview."
+    static let notShownNote = "Part of these commands can't be shown in full, so Octopod won't run them. Shorten what you entered."
+    /// The most a line is shown with; a longer one is not run.
+    static let maxShown = 8_000
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
@@ -23,18 +28,24 @@ struct McpChangeConfirmView: View {
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.head)
+            if let before, case .replace(_, _, let spec) = preview.change {
+                SectionLabel(title: "Before")
+                Text(verbatim: McpServerEntryRow.target(before)).font(Typography.monoSmall).foregroundStyle(Palette.textSecondary)
+                SectionLabel(title: "After")
+                Text(verbatim: Self.target(spec)).font(Typography.monoSmall).foregroundStyle(Palette.textPrimary)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: Metrics.sm) {
-                    ForEach(Array(Self.lines(preview).enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(Self.shown(preview).lines.enumerated()), id: \.offset) { _, line in
                         Text(verbatim: line)
                             .font(Typography.mono)
                             .foregroundStyle(Palette.textPrimary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let input = preview.input {
+                    if let input = Self.shown(preview).input {
                         SectionLabel(title: "Given on its input")
-                        Text(verbatim: CardText.plain(input, maxLength: 4_000))
+                        Text(verbatim: input)
                             .font(Typography.monoSmall)
                             .foregroundStyle(Palette.textPrimary)
                             .textSelection(.enabled)
@@ -45,6 +56,12 @@ struct McpChangeConfirmView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
+            if Self.passesValuesOnCommandLine(preview) {
+                SettingsNote(symbol: "exclamationmark.triangle", text: McpServerFormView.codexEnvNote)
+            }
+            if !Self.shown(preview).complete {
+                SettingsNote(symbol: "exclamationmark.triangle", text: Self.notShownNote)
+            }
             SettingsNote(symbol: "clock", text: Self.expiryNote)
             HStack(spacing: Metrics.sm) {
                 if isRunning {
@@ -61,15 +78,34 @@ struct McpChangeConfirmView: View {
                 }
                 .buttonStyle(PillStyle(kind: Self.isRemoval(preview.change) ? .deny : .primary))
                 .keyboardShortcut(AssistantKeys.keyboardShortcut(for: .confirm, in: .mcpServers))
-                .disabled(isRunning)
+                .disabled(isRunning || !Self.shown(preview).complete)
                 .fixedSize()
             }
         }
     }
 
-    /// Each command as one line, cleaned for display.
-    static func lines(_ preview: McpChangePreview) -> [String] {
-        preview.displayLines.prefix(4).map { CardText.plain($0, maxLength: 4_000) }
+    /// The commands and the input as shown, and whether that is all of them exactly: a line
+    /// that cleaning or the cap would change makes it incomplete, and then nothing runs.
+    static func shown(_ preview: McpChangePreview) -> (lines: [String], input: String?, complete: Bool) {
+        let raw = preview.displayLines + (preview.input.map { [$0] } ?? [])
+        let cleaned = raw.map { TextSanitizer.plain($0, maxLength: maxShown) }
+        let lines = Array(cleaned.prefix(preview.displayLines.count))
+        return (lines, preview.input == nil ? nil : cleaned.last, cleaned == raw)
+    }
+
+    /// Codex takes a program server's variables as arguments.
+    static func passesValuesOnCommandLine(_ preview: McpChangePreview) -> Bool {
+        guard preview.agent == .codex else { return false }
+        switch preview.change {
+        case .add(let spec), .replace(_, _, let spec): return spec.transport == .stdio && !spec.env.isEmpty
+        case .remove: return false
+        }
+    }
+
+    /// What a server runs or reaches, as the list shows it.
+    static func target(_ spec: McpServerSpec) -> String {
+        McpServerEntryRow.target(McpServerEntry(
+            name: spec.name, scope: spec.scope, transport: spec.transport, command: spec.command, args: spec.args, url: spec.url, state: .unknown))
     }
 
     static func isRemoval(_ change: McpChange) -> Bool {

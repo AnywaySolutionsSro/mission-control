@@ -101,9 +101,10 @@ import Testing
         let servers = R.claudeList(Self.data("x: run --flag - ! b - ✓ Connected\r\ny: z - ✘ Failed\r"))
         #expect(servers.map(\.name) == ["x", "y"] && servers.map(\.state) == [.connected, .failed])
         #expect(R.lines(Self.data("a\r\nb")) == ["a", "b"])
-        // Indented lines under a section Octopod does not read are skipped.
+        // Indented lines under a section Octopod does not read are skipped, and so is a field
+        // after the first section (M2).
         let get = R.claudeGet(Self.data("s:\n  Scope: User config\n  Extra:\n    anything=here\n  Type: stdio"), name: "s")
-        #expect(get?.env.isEmpty == true && get?.scope == .user && get?.transport == .stdio)
+        #expect(get?.env.isEmpty == true && get?.scope == .user && get?.transport == .unknown)
         // A Codex server's variables, sorted by name.
         let codex = #"[{"name":"s","transport":{"type":"stdio","command":"x","env":{"ZED":"1","ALPHA":"2"}}}]"#
         #expect(R.codexList(Self.data(codex))?.first?.env.map(\.name) == ["ALPHA", "ZED"])

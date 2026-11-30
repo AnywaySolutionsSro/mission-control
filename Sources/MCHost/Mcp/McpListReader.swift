@@ -14,11 +14,28 @@ struct McpServerDetails: Sendable {
     var url: String?
     var env: [(name: String, value: String)] = []
     var headers: [(name: String, value: String)] = []
+    /// The arguments came from text that joins them with spaces (`claude mcp get`).
+    var argsFromText = false
+    /// The program, an argument or the address was cut or cleaned: not the server as it is.
+    var isCut = false
+    var bearerTokenEnvVar: String?
 
+    /// What a client gets: names only, and the issue with every value of the server masked.
     var entry: McpServerEntry {
         McpServerEntry(
             name: name, scope: scope, transport: transport, command: command, args: args, url: url, envNames: env.map(\.name),
-            headerNames: headers.map(\.name), state: state, issue: issue)
+            headerNames: headers.map(\.name), state: state, issue: issue.map { McpMask.apply($0, hiding: secrets) },
+            argsFromText: argsFromText, isCut: isCut, bearerTokenEnvVar: bearerTokenEnvVar)
+    }
+
+    /// Every value of its variables and headers.
+    var secrets: [String] { (env + headers).map(\.value) }
+
+    /// `text` as shown, noting when showing it changed it.
+    mutating func keep(_ text: String, max: Int) -> String {
+        let shown = McpListReader.shown(text, max: max)
+        if shown != text { isCut = true }
+        return shown
     }
 
     /// The value of variable (or, `header`, header) `name`, as configured.
@@ -90,21 +107,32 @@ enum McpListReader {
     }
 
     /// `claude mcp get <name>`: the server's scope, state, kind, program or address, and its
-    /// variables and headers with their values. Nil when the output is not about `name`.
+    /// variables and headers with their values. Nil when the output is not about `name`, or
+    /// says a field, a section or a setting twice: such output is not read at all. The fields
+    /// come first; one after the first section (`OAuth`, `Timeout`) is not read.
     static func claudeGet(_ output: Data, name: String) -> McpServerDetails? {
         let all = lines(output)
         guard all.first == name + ":" else { return nil }
         var server = McpServerDetails(name: name)
+        var seen: Set<String> = []
         var section: String?
+        var inSections = false
         for line in all.dropFirst() {
-            if line.hasPrefix("    "), let section {
-                claudeSetting(String(line.dropFirst(4)), section: section, into: &server)
+            if line.hasPrefix("    ") {
+                if let section, !claudeSetting(String(line.dropFirst(4)), section: section, into: &server) { return nil }
                 continue
             }
-            guard line.hasPrefix("  ") else { section = nil; continue }
-            let field = line.dropFirst(2)
-            section = field.hasSuffix(":") ? String(field.dropLast()) : nil
-            claudeField(String(field), into: &server)
+            section = nil
+            guard line.hasPrefix("  ") else { continue }
+            let field = String(line.dropFirst(2))
+            let key = field.hasSuffix(":") ? String(field.dropLast()) : field.components(separatedBy: ": ")[0]
+            guard seen.insert(key).inserted else { return nil }
+            if field.hasSuffix(":") {
+                section = key
+                inSections = true
+            } else if !inSections {
+                claudeField(field, into: &server)
+            }
         }
         return server
     }
@@ -118,30 +146,39 @@ enum McpListReader {
         case "Status": server.state = claudeState(value).0
         case "Issue": server.issue = shown(value, max: maxIssue)
         case "Type": server.transport = McpTransport(rawValue: value) ?? .unknown
-        case "Command": server.command = shown(value, max: maxShown)
-        case "Args": server.args = value.split(separator: " ").prefix(McpValidation.maxArgs).map { shown(String($0), max: maxShown) }
-        case "URL": server.url = shown(value, max: McpValidation.maxURLBytes)
+        case "Command": server.command = server.keep(value, max: maxShown)
+        case "Args":
+            // Joined with spaces by the CLI: an argument with a space reads as two.
+            let words = value.isEmpty ? [] : value.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            if words.count > McpValidation.maxArgs { server.isCut = true }
+            server.args = words.prefix(McpValidation.maxArgs).map { server.keep($0, max: maxShown) }
+            server.argsFromText = true
+        case "URL": server.url = server.keep(value, max: McpValidation.maxURLBytes)
         default: break
         }
     }
 
     /// `    NAME=value` under `Environment:`, `    Name: value` under `Headers:`. A name the
-    /// CLI could not take back is skipped.
-    private static func claudeSetting(_ text: String, section: String, into server: inout McpServerDetails) {
+    /// CLI could not take back is skipped; one said twice makes the output unreadable (false).
+    private static func claudeSetting(_ text: String, section: String, into server: inout McpServerDetails) -> Bool {
+        let pair: (name: String, value: String)
         switch section {
         case "Environment":
-            guard let equals = text.firstIndex(of: "="), server.env.count < McpValidation.maxSettings else { return }
-            let name = String(text[..<equals])
-            guard McpValidation.isEnvName(name) else { return }
-            server.env.append((name, String(text[text.index(after: equals)...])))
+            guard let equals = text.firstIndex(of: "=") else { return true }
+            pair = (String(text[..<equals]), String(text[text.index(after: equals)...]))
+            guard McpValidation.isEnvName(pair.name) else { return true }
+            guard !server.env.contains(where: { $0.name == pair.name }) else { return false }
+            if server.env.count < McpValidation.maxSettings { server.env.append(pair) }
         case "Headers":
-            guard let colon = text.range(of: ": "), server.headers.count < McpValidation.maxSettings else { return }
-            let name = String(text[..<colon.lowerBound])
-            guard McpValidation.isHeaderName(name) else { return }
-            server.headers.append((name, String(text[colon.upperBound...])))
+            guard let colon = text.range(of: ": ") else { return true }
+            pair = (String(text[..<colon.lowerBound]), String(text[colon.upperBound...]))
+            guard McpValidation.isHeaderName(pair.name) else { return true }
+            guard !server.headers.contains(where: { $0.name.lowercased() == pair.name.lowercased() }) else { return false }
+            if server.headers.count < McpValidation.maxSettings { server.headers.append(pair) }
         default:
-            return
+            return true
         }
+        return true
     }
 
     /// The scope's words in `claude mcp get` ("Local config (private to you in this project)").
@@ -189,15 +226,17 @@ enum McpListReader {
         switch transport["type"]?.stringValue {
         case "stdio":
             server.transport = .stdio
-            server.command = transport["command"]?.stringValue.map { shown($0, max: maxShown) }
+            server.command = transport["command"]?.stringValue.map { server.keep($0, max: maxShown) }
             if case .array(let args)? = transport["args"] {
-                server.args = args.prefix(McpValidation.maxArgs).compactMap { $0.stringValue.map { shown($0, max: maxShown) } }
+                if args.count > McpValidation.maxArgs { server.isCut = true }
+                server.args = args.prefix(McpValidation.maxArgs).compactMap { $0.stringValue.map { server.keep($0, max: maxShown) } }
             }
             server.env = pairs(transport["env"]).filter { McpValidation.isEnvName($0.name) }
         case "streamable_http":
             server.transport = .http
-            server.url = transport["url"]?.stringValue.map { shown($0, max: McpValidation.maxURLBytes) }
+            server.url = transport["url"]?.stringValue.map { server.keep($0, max: McpValidation.maxURLBytes) }
             server.headers = pairs(transport["http_headers"]).filter { McpValidation.isHeaderName($0.name) }
+            server.bearerTokenEnvVar = transport["bearer_token_env_var"]?.stringValue.flatMap { McpValidation.isEnvName($0) ? $0 : nil }
         default:
             server.transport = .unknown
         }
@@ -234,5 +273,23 @@ enum McpListReader {
     static func shown(_ text: String, max: Int) -> String {
         // The output is already capped; the prefix keeps a long line's cleaning short.
         TextSanitizer.plain(String(text.prefix(max * 2)), maxLength: max)
+    }
+}
+
+/// Masks a server's secret values in text the user is shown or the host logs.
+enum McpMask {
+    /// Values of one or two characters are left: masking them would mask ordinary text.
+    static let minimumLength = 3
+
+    /// `text` with every value in `secrets`, and its JSON-escaped form, as `•••`. The longest
+    /// value goes first, so a value that holds a shorter one is masked whole.
+    static func apply(_ text: String, hiding secrets: [String]) -> String {
+        let forms = Set(secrets.filter { $0.count >= minimumLength }.flatMap { [$0, escaped($0)] })
+        return forms.sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: McpCommandText.mask) }
+    }
+
+    /// `value` as it reads inside a JSON string.
+    static func escaped(_ value: String) -> String {
+        String(ClaudeJSONWriter.text(.string(value)).dropFirst().dropLast())
     }
 }

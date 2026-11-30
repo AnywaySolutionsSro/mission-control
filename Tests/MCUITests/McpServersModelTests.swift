@@ -165,7 +165,9 @@ struct McpServersModelTests {
 struct McpServerDraftTests {
     @Test func aProgramsFormBecomesItsSpec() {
         var draft = McpServerDraft(agent: .claude, projectScoped: false)
-        #expect(draft.scope == .user && draft.scopes == [.local, .project, .user] && draft.offersHeaders)
+        // The user's own sheet offers only their own scope (M1); a project's offers all three.
+        #expect(draft.scope == .user && draft.scopes == [.user] && draft.offersHeaders)
+        #expect(McpServerDraft(agent: .claude, projectScoped: true).scopes == [.local, .project, .user])
         draft.name = " files "
         draft.command = " npx "
         draft.args = "-y\nexample server\n\n"

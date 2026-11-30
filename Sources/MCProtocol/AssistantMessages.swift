@@ -21,7 +21,7 @@ extension ClientMessage {
             .supervisorStreaming
         case .supervisorHelping:
             .supervisorHelping
-        case .listMcpServers, .previewMcpChange, .confirmMcpChange:
+        case .listMcpServers, .previewMcpChange, .confirmMcpChange, .discardMcpChange:
             .mcpServers
         default:
             nil

@@ -110,6 +110,9 @@ public struct McpSignIn: Equatable, Sendable {
     /// The page opened in this Mac's browser (its callback forwarded first on a laptop), or
     /// why it could not be; nil before it is tried.
     public var opening: LoginOpening?
+    /// The one port of the Studio this Mac may forward for the page's callback: the port
+    /// Claude said it waits on, or the loopback port of Codex's page. Nil: none.
+    public var forwardPort: Int?
 
     static let maxURLBytes = 2_048
     private static let hostScalars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".unicodeScalars)
@@ -126,11 +129,30 @@ public struct McpSignIn: Equatable, Sendable {
         return .page(host: host, url: raw)
     }
 
-    func with(page: Page) -> McpSignIn {
-        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening)
+    /// Claude's page (`CommandOutput.signInPage`): readable only when its loopback
+    /// `redirect_uri` names exactly the port Claude waits on, or, with no such port, names no
+    /// loopback port at all. Anything else (a page that would send the browser to another
+    /// port of the Studio, another session's perhaps) is `.unreadable` and forwards nothing.
+    static func claudePage(_ raw: String, callbackPort: Int?) -> (page: Page, forward: Int?) {
+        guard SignInLinks.callback(of: raw)?.port == callbackPort else { return (.unreadable, nil) }
+        let page = page(from: raw)
+        guard case .page = page else { return (page, nil) }
+        return (page, callbackPort)
+    }
+
+    /// Codex's page (`CommandOutput.openURL`): its loopback `redirect_uri` port is the one
+    /// forwarded.
+    static func codexPage(_ raw: String) -> (page: Page, forward: Int?) {
+        let page = page(from: raw)
+        guard case .page = page else { return (page, nil) }
+        return (page, SignInLinks.callback(of: raw)?.port)
+    }
+
+    func with(page: Page, forward: Int? = nil) -> McpSignIn {
+        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening, forwardPort: forward)
     }
 
     func with(opening: LoginOpening) -> McpSignIn {
-        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening)
+        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening, forwardPort: forwardPort)
     }
 }

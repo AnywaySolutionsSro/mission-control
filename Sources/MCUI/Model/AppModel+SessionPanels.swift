@@ -99,12 +99,9 @@ extension AppModel {
             }
             return true
         case .openURL(let url):
-            guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting
-            else { return false }
-            let page = McpSignIn.page(from: url)
-            panels = panels.with(signIn: pending.with(page: page), sessionId: sessionId)
-            if case .page = page { openMcpPage(url, sessionId: sessionId) }
-            return true
+            return takeSignInPage(McpSignIn.codexPage(url), sessionId: sessionId, command: command)
+        case .signInPage(let url, let callbackPort):
+            return takeSignInPage(McpSignIn.claudePage(url, callbackPort: callbackPort), sessionId: sessionId, command: command)
         case .forked:
             guard command == .fork else { return false }
             showToast(.info, Self.forkedMessage)
@@ -121,6 +118,14 @@ extension AppModel {
         case .text, .table, .mcp, .unknown:
             return applyPanelOutput(sessionId: sessionId, command: command, output: output)
         }
+    }
+
+    /// The page of the sign-in this client asked for, kept once. It is shown, never opened
+    /// by itself: the user opens it (`openMcpPage`).
+    private func takeSignInPage(_ found: (page: McpSignIn.Page, forward: Int?), sessionId: String, command: SessionCommand.Name) -> Bool {
+        guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting else { return false }
+        panels = panels.with(signIn: pending.with(page: found.page, forward: found.forward), sessionId: sessionId)
+        return true
     }
 
     private func applyPanelOutput(sessionId: String, command: SessionCommand.Name, output: CommandOutput) -> Bool {

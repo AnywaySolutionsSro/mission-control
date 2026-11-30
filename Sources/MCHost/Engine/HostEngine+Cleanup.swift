@@ -47,6 +47,8 @@ extension HostEngine {
                 log("host: reconciling sessions with tmux failed: \(error)")
             }
             lifecycleTick()
+            // Previews hold the user's secrets: none outlives its five minutes.
+            mcpConfig.purgeExpired()
             await sweepAttachmentsIfDue()
             await housekeepIfDue()
             if clock().timeIntervalSince(lastSweep) >= Self.worktreeSweepInterval {

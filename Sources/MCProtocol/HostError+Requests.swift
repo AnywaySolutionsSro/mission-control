@@ -64,7 +64,7 @@ extension ClientMessage {
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
              .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _),
              .sendProposedReply(let id, _, _),
-             .reviseBrief(let id, _, _), .confirmMcpChange(let id, _):
+             .reviseBrief(let id, _, _), .confirmMcpChange(let id, _), .discardMcpChange(let id):
             id.uuidString
         case .orderGoals(let ids):
             ids.first?.uuidString

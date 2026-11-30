@@ -93,18 +93,13 @@ extension AppModel {
         sendCommand(.mcpLogin(server: server), sessionId: sessionId)
     }
 
-    /// "Open again" for a page that came.
-    public func reopenMcpPage(sessionId: String) {
-        guard let signIn = panels.signIn(sessionId: sessionId), case .page(_, let url) = signIn.page else { return }
-        openMcpPage(url, sessionId: sessionId)
-    }
-
-    /// Opens the page that came for `sessionId`'s sign-in in this Mac's browser, its callback
-    /// forwarded first on a laptop, and notes how that went.
-    func openMcpPage(_ url: String, sessionId: String) {
-        guard let link = URL(string: url), let asked = panels.signIn(sessionId: sessionId) else { return }
+    /// "Open in browser" for the page that came: on a laptop its one callback port
+    /// (`McpSignIn.forwardPort`) is forwarded first. Notes how that went.
+    public func openMcpPage(sessionId: String) {
+        guard let asked = panels.signIn(sessionId: sessionId), case .page(_, let url) = asked.page, let link = URL(string: url)
+        else { return }
         panels = panels.with(signIn: asked.with(opening: .opening), sessionId: sessionId)
-        let opens = Task { await signIn.openMcpPage(link, sessionId: sessionId) }
+        let opens = Task { await signIn.openMcpPage(link, sessionId: sessionId, port: asked.forwardPort) }
         Task {
             let opened = await opens.value
             // The sign-in may have ended or started again meanwhile.

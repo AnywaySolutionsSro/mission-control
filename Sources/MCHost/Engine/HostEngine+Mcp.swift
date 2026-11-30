@@ -24,16 +24,22 @@ extension HostEngine {
     static let mcpAgentUnsupported = "This agent has no MCP servers Octopod can manage."
     static let mcpAgentMissing = "The agent's CLI was not found on the Studio."
     static let mcpFolderUnavailable = "The host's folder for MCP commands could not be made."
+    static let mcpUnreadableServer = "The server could not be read just now. Read the list again, then try again."
+    static let mcpCutServer = "Octopod can't write this server back as it is: part of it was too long or unusual to read. Change it in a terminal."
+    /// How long a list is answered from what was read last, unless a change forces a new one.
+    static let mcpListFresh: TimeInterval = 30
 
     // MARK: Requests
 
-    func listMcpServers(_ agent: AgentKind, _ projectPath: String?) async -> [ServerMessage] {
+    /// The servers, read at most once per `mcpListFresh` for one agent and project: a second
+    /// ask while one read runs waits for it. `force` (after a change) always reads again.
+    func listMcpServers(_ agent: AgentKind, _ projectPath: String?, force: Bool = false) async -> [ServerMessage] {
         let cli: McpCli
         switch await mcpCli(agent, projectPath) {
         case .failure(let refusal): return [refusal.reply]
         case .success(let resolved): cli = resolved
         }
-        switch await mcpConfig.list(cli) {
+        switch await cachedList(cli, key: agent.rawValue + "|" + (projectPath ?? ""), force: force) {
         case .failure:
             return [.mcpServers(McpServerList(agent: agent, projectPath: projectPath, servers: [], failure: McpConfigService.unreadableList))]
         case .success(let servers):
@@ -42,66 +48,103 @@ extension HostEngine {
         }
     }
 
+    private func cachedList(_ cli: McpCli, key: String, force: Bool) async -> Result<[McpServerDetails], McpListFailure> {
+        if !force, let kept = mcpLists.read[key], clock().timeIntervalSince(kept.at) < Self.mcpListFresh { return .success(kept.servers) }
+        if !force, let running = mcpLists.running[key] { return await running.value }
+        let service = mcpConfig
+        let reading = Task { await service.list(cli) }
+        mcpLists.running[key] = reading
+        let result = await reading.value
+        if mcpLists.running[key] == reading { mcpLists.running[key] = nil }
+        if case .success(let servers) = result { mcpLists.read[key] = (clock(), servers) }
+        return result
+    }
+
     func previewMcpChange(_ agent: AgentKind, _ projectPath: String?, _ change: McpChange) async -> [ServerMessage] {
-        if let problem = Self.mcpProblem(change, agent: agent) { return [.error(problem)] }
+        if let problem = Self.mcpProblem(change, agent: agent, userOnly: projectPath == nil) { return [.error(problem)] }
         switch await mcpCli(agent, projectPath) {
         case .failure(let refusal): return [refusal.reply]
         case .success(let cli): return [.mcpChangePreview(mcpConfig.preview(change, cli: cli, projectPath: projectPath))]
         }
     }
 
-    /// The presence check already ran. Everything the preview was decided on is checked
-    /// again here, at the point of action: the project, the agent's CLI and the change.
+    /// The presence check already ran. The token is taken at once; the change then waits for
+    /// every earlier change of its agent (`McpConfigService.serialized`), and everything it
+    /// was decided on is checked again at the point of action: the project, the agent's CLI,
+    /// the change, and for an edit the server as its CLI shows it now.
     func confirmMcpChange(_ token: UUID) async -> [ServerMessage] {
         guard let held = mcpConfig.redeem(token) else { return [.error(McpConfigService.expired)] }
+        return await mcpConfig.serialized(held.preview.agent) { await self.runConfirmed(held) }
+    }
+
+    private func runConfirmed(_ held: PendingMcpChange) async -> [ServerMessage] {
         let (agent, projectPath) = (held.preview.agent, held.preview.projectPath)
-        if let problem = Self.mcpProblem(held.change, agent: agent) { return [.error(problem)] }
+        if let problem = Self.mcpProblem(held.change, agent: agent, userOnly: projectPath == nil) { return [.error(problem)] }
         let cli: McpCli
         switch await mcpCli(agent, projectPath) {
         case .failure(let refusal): return [refusal.reply]
         case .success(let resolved): cli = resolved
         }
+        let original = await currentServer(held.change, cli: cli)
         let change: McpChange
-        switch await keptValuesFilled(held.change, cli: cli) {
-        case .failure(let missing):
+        switch Self.editable(held.change, original: original) {
+        case .failure(let refusal):
             return [.mcpChangeResult(McpChangeResult(
-                agent: agent, projectPath: projectPath, serverName: held.change.serverName, succeeded: false, message: missing.message))]
+                agent: agent, projectPath: projectPath, serverName: held.change.serverName, succeeded: false, message: refusal.message))]
         case .success(let filled):
             change = filled
         }
-        let outcome = await mcpConfig.apply(change, cli: cli)
+        let outcome = await mcpConfig.apply(change, original: original, cli: cli)
         let result = McpChangeResult(
             agent: agent, projectPath: projectPath, serverName: change.serverName, succeeded: outcome.succeeded, message: outcome.message)
-        return [.mcpChangeResult(result)] + (await listMcpServers(agent, projectPath))
+        return [.mcpChangeResult(result)] + (await listMcpServers(agent, projectPath, force: true))
+    }
+
+    /// Forgets a preview the user cancelled. Nothing is answered.
+    func discardMcpChange(_ token: UUID) -> [ServerMessage] {
+        mcpConfig.discard(token)
+        return []
     }
 
     /// The first problem with `change` for `agent`: an agent Octopod cannot manage, a name or
     /// scope the CLI would not take, or settings that fail `McpValidation`. An edit may keep
     /// values it does not carry.
-    static func mcpProblem(_ change: McpChange, agent: AgentKind) -> String? {
+    /// `userOnly`: no project is named, so only the user's own scope may be written.
+    static func mcpProblem(_ change: McpChange, agent: AgentKind, userOnly: Bool) -> String? {
         guard agent != .unknown else { return mcpAgentUnsupported }
         switch change {
         case .add(let spec):
-            return McpValidation.problem(with: spec, agent: agent)
+            return McpValidation.problem(with: spec, agent: agent, userOnly: userOnly)
         case .remove(let name, let scope):
-            return existingProblem(name, scope, agent)
+            return existingProblem(name, scope, agent, userOnly: userOnly)
         case .replace(let name, let scope, let spec):
-            return existingProblem(name, scope, agent) ?? McpValidation.problem(with: spec, agent: agent, keeping: true)
+            return existingProblem(name, scope, agent, userOnly: userOnly)
+                ?? McpValidation.problem(with: spec, agent: agent, keeping: true, userOnly: userOnly)
         }
     }
 
-    private static func existingProblem(_ name: String, _ scope: McpScope, _ agent: AgentKind) -> String? {
+    private static func existingProblem(_ name: String, _ scope: McpScope, _ agent: AgentKind, userOnly: Bool) -> String? {
         guard McpValidation.isServerName(name, agent: agent) else { return McpValidation.nameProblem(agent) }
-        return McpValidation.scopes(for: agent).contains(scope) ? nil : "Octopod can't change a server kept there."
+        guard McpValidation.scopes(for: agent).contains(scope), !userOnly || scope == .user else {
+            return "Octopod can't change a server kept there."
+        }
+        return nil
     }
 
-    /// An edit that keeps values: they are read from the server as its CLI shows it now, in
-    /// the scope the edit names.
-    private func keptValuesFilled(_ change: McpChange, cli: McpCli) async -> Result<McpChange, McpKeptValueMissing> {
-        guard McpConfigService.keepsValues(change), case .replace(let name, let scope, _) = change else { return .success(change) }
-        let current = await mcpConfig.details(name, cli)
-        let sameScope = cli.agent == .codex || current?.scope == scope
-        return McpConfigService.filled(change, from: sameScope ? current : nil)
+    /// For an edit, the server as its CLI shows it now, in the scope the edit names; nil for
+    /// anything else, or when it cannot be read there.
+    private func currentServer(_ change: McpChange, cli: McpCli) async -> McpServerDetails? {
+        guard case .replace(let name, let scope, _) = change, let current = await mcpConfig.details(name, cli) else { return nil }
+        return cli.agent == .codex || current.scope == scope ? current : nil
+    }
+
+    /// The change ready to run, with an edit's kept values filled from `original`; or why it
+    /// may not run: an edit of a server that cannot be read now, or that was cut when read.
+    static func editable(_ change: McpChange, original: McpServerDetails?) -> Result<McpChange, McpChangeRefused> {
+        guard case .replace = change else { return .success(change) }
+        guard let original else { return .failure(McpChangeRefused(message: mcpUnreadableServer)) }
+        guard !original.isCut else { return .failure(McpChangeRefused(message: mcpCutServer)) }
+        return McpConfigService.filled(change, from: original).mapError { McpChangeRefused(message: $0.message) }
     }
 
     // MARK: Where the CLI runs
@@ -162,15 +205,36 @@ extension HostEngine {
     /// sign-in, the session is gone, or the looks run out. Each answer reaches every client in
     /// the session's catalog (`mcpArrived`).
     func watchMcpSignIn(_ server: String, in sessionId: String) {
+        // One watch per server and session: a second Sign in does not start another.
+        let key = sessionId + "|" + server
+        guard mcpWatches.insert(key).inserted else { return }
         let watch = mcpSignInWatch
         Task { [weak self] in
-            for _ in 0..<watch.looks {
-                try? await Task.sleep(for: watch.interval)
-                guard let self, let driver = await self.liveDriver(sessionId),
-                      case .mcp(let servers)? = try? await driver.perform(.mcpList)
-                else { return }
-                if servers.first(where: { $0.name == server })?.state != .needsAuth { return }
-            }
+            await self?.followSignIn(server, in: sessionId, watch: watch)
+            await self?.endMcpWatch(key)
         }
     }
+
+    private func followSignIn(_ server: String, in sessionId: String, watch: McpSignInWatch) async {
+        for _ in 0..<watch.looks {
+            try? await Task.sleep(for: watch.interval)
+            guard let driver = liveDriver(sessionId), case .mcp(let servers)? = try? await driver.perform(.mcpList) else { return }
+            if servers.first(where: { $0.name == server })?.state != .needsAuth { return }
+        }
+    }
+
+    private func endMcpWatch(_ key: String) {
+        mcpWatches.remove(key)
+    }
+}
+
+/// What the engine keeps of MCP lists (`HostEngine.listMcpServers`), by "agent|project".
+struct McpListCache {
+    var read: [String: (at: Date, servers: [McpServerDetails])] = [:]
+    var running: [String: Task<Result<[McpServerDetails], McpListFailure>, Never>] = [:]
+}
+
+/// Why a confirmed change did not run, in the user's words.
+struct McpChangeRefused: Error, Equatable {
+    let message: String
 }

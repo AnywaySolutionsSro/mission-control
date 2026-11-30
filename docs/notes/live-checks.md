@@ -134,7 +134,10 @@ walk added. The sign-in items need a real OAuth MCP server you own a test accoun
 | 5.7 | The same from the MacBook | The port forward and the page | The callback port is forwarded as one of the session's ports and the sign-in completes. Record if the relay refuses it |
 | 5.8 | A Codex session, the same server | `mcpServer/oauth/login` and the page | As 5.6 |
 | 5.9 | No session running: is there a way to sign in? | `claude mcp login <name>` and `codex mcp login <name> --no-browser` in a terminal, with `BROWSER` set to a script that prints | Record what each prints (the URL, a prompt for the callback URL) and whether it waits on a localhost port. Octopod signs in only through a running session today |
-| 5.10 | `claude mcp <subcommand> --help` | What it prints | Record: in 2.1.332 the subcommand's `--help` was read as a prompt and started a model turn. Octopod never passes `--help` |
+| 5.10 | Nothing to run: **never** run `claude mcp <subcommand> --help` | — | In 2.1.332 a subcommand's `--help` was read as a prompt and started a model turn. Octopod never passes `--help`; agents must not either |
+| 5.11 | In a Claude session of the scratch repo, look at `mcp_status`'s answer in the journal, and at whether `claude mcp get` has a JSON or other lossless form (its help from the docs, not by running `--help`) | Whether a server's arguments come back as a list anywhere | Record it. Octopod reads Claude's arguments from `get`'s text today and makes the user check them on an edit |
+| 5.12 | Edit a stdio server whose argument holds a space (`--msg "a b"`), confirm the flagged arguments as shown | `claude mcp get` after | The confirmation shows before and after; a wrong split is visible there before Run |
+| 5.13 | Sign in from the MacBook with a page whose `callbackPort` (journal) differs from its `redirect_uri` port, if such a server exists | The panel | The page is refused ("can't show"), nothing is forwarded |
 
 ## Not live checks
 

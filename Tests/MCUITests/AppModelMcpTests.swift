@@ -75,15 +75,19 @@ struct AppModelMcpTests {
         #expect(model.mcpSignIn(for: Self.web)?.page == .waiting)
         #expect(model.mcpSignIn(for: McpServerEntry(name: "other", scope: .user, transport: .http, state: .needsAuth, signInSession: Self.claude)) == nil)
         let page = "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Fcallback"
-        model.apply(.commandOutput(sessionId: Self.claude, command: .mcpLogin, output: .openURL(page)))
+        model.apply(.commandOutput(sessionId: Self.claude, command: .mcpLogin, output: .signInPage(url: page, callbackPort: 43117)))
+        // Shown, never opened by itself (I4).
+        #expect(opener.opened.isEmpty && model.mcpSignIn(for: Self.web)?.opening == nil)
+        #expect(model.mcpSignIn(for: Self.web)?.forwardPort == 43117)
+        model.openMcpPage(sessionId: Self.claude)
         await settled(model, Self.claude)
         // On the Studio (no forwarder) it just opens.
         #expect(opener.opened == [URL(string: page)!])
         #expect(model.mcpSignIn(for: Self.web)?.opening == .opened(forwardedPort: nil))
-        model.reopenMcpPage(sessionId: Self.claude)
+        model.openMcpPage(sessionId: Self.claude)
         await settled(model, Self.claude)
         #expect(opener.opened.count == 2)
-        model.reopenMcpPage(sessionId: Self.codex)
+        model.openMcpPage(sessionId: Self.codex)
         // Once the catalog says it is in, its state follows.
         model.apply(.sessionCatalog(Self.catalog(Self.claude, mcp: [McpServerInfo(name: "web", state: .connected, toolCount: 3)])))
         #expect(model.mcpState(of: Self.web) == .connected)
@@ -121,7 +125,7 @@ struct AppModelMcpTests {
         model.apply(.commandOutput(sessionId: Self.codex, command: .mcpLogin, output: .openURL("http://auth.example.com")))
         try? await Task.sleep(for: .milliseconds(20))
         #expect(opener.opened.isEmpty && model.mcpSignIn(sessionId: Self.codex)?.page == .unreadable)
-        model.reopenMcpPage(sessionId: Self.codex)
+        model.openMcpPage(sessionId: Self.codex)
         #expect(opener.opened.isEmpty)
     }
 

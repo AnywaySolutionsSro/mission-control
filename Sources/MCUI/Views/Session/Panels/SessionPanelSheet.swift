@@ -24,9 +24,9 @@ struct SessionPanelSheet: View {
     let now: Date
     let onSignIn: (String) -> Void
     let onClose: () -> Void
-    /// The MCP panel's "Manage servers…" and "Open again"; nil hides them.
+    /// The MCP panel's "Manage servers…" and "Open in browser"; nil hides them.
     var onManageMcp: (() -> Void)?
-    var onReopenMcp: (() -> Void)?
+    var onOpenMcp: (() -> Void)?
 
     /// The line under the title: updating, why the last update failed, or how old the
     /// content is while offline; nil when there is nothing to say.
@@ -82,7 +82,7 @@ struct SessionPanelSheet: View {
         case .servers(let servers):
             McpPanel(
                 servers: servers, signInTitle: signInTitle, signIn: signIn, onSignIn: onSignIn, onManage: onManageMcp,
-                onReopen: onReopenMcp)
+                onOpen: onOpenMcp)
         case .text(let text):
             ScrollView {
                 Text(verbatim: text.isEmpty ? Self.empty : text)

@@ -50,14 +50,25 @@ long list takes a moment.
 - **Name**: letters, numbers, `-` and `_` (Codex also takes `:`, `@`, `/` and `.`), up to 64,
   not starting with `-`.
 - **Kept**: where the server is kept (see above). Codex keeps every server in your own
-  settings.
+  settings. Your own servers (from Settings) can only be kept as **Yours**.
 - **Kind**: **Program**, **HTTP address** or **SSE address** (Claude only).
 - A program: the **Program**, its **Arguments** one per line, and **Environment** variables.
 - An address: the **Address** (http or https, without a user name or password) and, for
-  Claude, **Headers** such as `Authorization`. Codex signs in to an address with **Sign in**
-  instead.
+  Claude, **Headers** such as `Authorization`. Headers go only to an https address or to
+  this Mac (`localhost`). Codex takes no headers: it signs in with **Sign in**, or reads a
+  token from a **Token variable** of your environment; only the variable's name is written.
 - Values are typed into hidden fields. When you edit a server, a variable or header you
   leave empty keeps its current value ("Unchanged").
+- Programs, arguments and addresses are not treated as secrets: put tokens in a variable or
+  a header.
+- For Codex, a program server's variables go to Codex on its command line: "Codex receives
+  these values on its command line, which other local users can read while it runs."
+- When you edit a Claude program server, its arguments are flagged "Read back from text:
+  check spaces and quoting." Claude prints them joined by spaces, so an argument with a
+  space in it shows as two. Fix them, or press **They are right**; until then **Show the
+  command** stays off.
+- A server whose program, arguments or address were too long or unusual to read back has
+  no **Edit**: Octopod can't write it back as it is. You can still remove it.
 - The form says what is wrong before you can go on, for example "Use a name of letters,
   numbers, - and _ (up to 64), not starting with -."
 
@@ -72,19 +83,24 @@ long list takes a moment.
 ![The confirmation of a change](../../Tests/MCUITests/__Snapshots__/McpSheetSnapshotTests/theConfirmationShowsTheExactCommandsMasked.mcp-sheet-confirm-light.png)
 
 You see the exact commands, in order, the folder they run in on the Studio, and for Claude
-what is given on the command's input. Every secret value is shown as `•••`; the Studio
-passes it as you typed it.
+what is given on the command's input. Every variable and header is named, with its value
+shown as `•••`, the ones an edit keeps included; the Studio passes them as you typed them,
+or as they were. An edit also shows the server **Before** and **After**. If any part of the
+commands can't be shown in full, the confirmation says so and **Run** stays off.
 
 - **Run** (⌘↩) runs it. From the laptop it asks for Touch ID first, for exactly these
   commands. If you cancel Touch ID, nothing runs and the confirmation stays.
-- **Cancel** (Escape) goes back.
+- **Cancel** (Escape) goes back, and the Studio forgets the preview.
 - A confirmation works once, within five minutes. After that: "That preview has expired.
   Preview the change again."
 
 Afterwards the sheet says what happened, for example "Added files. New sessions use it;
 restart a running session to use it there.", or what the agent's command said when it
-refused. An edit that removes the server and adds it again says so if the second step
-fails: "Removed web, but adding it again failed: …".
+refused. An edit that keeps the name and place removes the server and adds it again. If
+adding it fails, Octopod puts the old server back and says so: "Adding web again failed
+(…). The old server was put back as the agent showed it." If that fails too: "Removed web;
+adding it again failed (…): enter its values again." Before an edit runs, the Studio reads
+the server again; if it can't, nothing changes and the sheet says so.
 
 ## New and running sessions
 
@@ -98,14 +114,18 @@ A server with **Needs sign-in** has **Sign in** (s). It works through a running 
 that agent in the project (for your own servers, in any project), because the session's
 agent waits for the sign-in's answer:
 
-- the page opens in the browser of the Mac you are on;
-- on the laptop, Octopod first forwards the page's return port to the Studio, as one of the
-  session's ports;
-- finish signing in in the browser; the state turns **Connected** by itself.
+- the page's address shows under the server, with its site on a line of its own;
+- **Open in browser** opens it in the browser of the Mac you are on. Nothing opens before
+  you click;
+- on the laptop, Octopod first forwards the one port of the Studio the agent waits on. A
+  page that would send your browser to any other port is not shown: "The agent sent a
+  sign-in page Octopod can't show.";
+- finish signing in in the browser; the state turns **Connected** by itself. **Open again**
+  opens the page again.
 
 If no session can sign in, **Sign in** is greyed out: "Start a Claude session in this
 project to sign in." (or Codex). The session's own **MCP servers** panel has the same
-**Sign in**, and shows the page's address with **Open again**.
+**Sign in**, and shows the page with **Open in browser**.
 
 With a Studio whose Octopod is older, a Claude session's **Sign in in terminal** opens the
 session in a terminal instead.

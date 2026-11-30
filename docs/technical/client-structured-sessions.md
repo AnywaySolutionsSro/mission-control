@@ -1124,10 +1124,12 @@ At most four rows, then "and N more".
   `needsAuth`, by its exact name. Codex, and Claude with a host that announces
   `HostFeature.mcpServers`, record `McpSignIn(server:page: .waiting)` and send
   `runCommand(.mcpLogin(server:))` (`startMcpSignIn`); with an older host Claude's button is
-  "Sign in in terminal" and opens the session there (`mcpSignInTitle`). A page that is kept
-  opens in this Mac's browser at once, its `redirect_uri` port forwarded first on a laptop
-  (`AppModel.openMcpPage`, `SignInModel.openMcpPage`); `McpSignIn.opening` says how that went
-  and **Open again** retries. The panel also follows the session's catalog
+  "Sign in in terminal" and opens the session there (`mcpSignInTitle`). Claude's page comes
+  as `signInPage(url:callbackPort:)` and is kept only when its `redirect_uri` names that
+  port (`McpSignIn.claudePage`); Codex's as `openURL` (`codexPage`). A kept page is shown
+  with its host and opens only on **Open in browser**, its one `forwardPort` forwarded first
+  on a laptop (`AppModel.openMcpPage`, `SignInModel.openMcpPage`); `McpSignIn.opening` says
+  how that went and **Open again** retries. The panel also follows the session's catalog
   (`followCatalogServers`), and **Manage servers…** opens the project's MCP servers sheet
   ([mcp-servers.md](mcp-servers.md#client)). An `openURL` answer is taken only for `mcpLogin`, only
   while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable

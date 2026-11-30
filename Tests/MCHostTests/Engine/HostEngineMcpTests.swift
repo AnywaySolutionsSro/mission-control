@@ -157,8 +157,13 @@ extension HostEngine {
         #expect(await h.engine.handle(.previewMcpChange(agent: .claude, projectPath: nil, change: .remove(name: "a b", scope: .user)))
             == [.error(McpValidation.nameProblem(.claude))])
         let keep = McpServerSpec(name: "files", scope: .local, transport: .stdio, command: "npx", env: [McpSetting(name: "API_TOKEN", value: nil)])
-        #expect(await h.engine.handle(.previewMcpChange(agent: .claude, projectPath: nil, change: .add(keep)))
+        #expect(await h.engine.handle(.previewMcpChange(agent: .claude, projectPath: h.projectPath, change: .add(keep)))
             == [.error("Enter a value for API_TOKEN.")])
+        // Without a project, only the user's own scope (M1).
+        #expect(await h.engine.handle(.previewMcpChange(agent: .claude, projectPath: nil, change: .add(keep)))
+            == [.error("Choose where the server is kept.")])
+        #expect(await h.engine.handle(.previewMcpChange(agent: .claude, projectPath: nil, change: .remove(name: "files", scope: .local)))
+            == [.error("Octopod can't change a server kept there.")])
         #expect(await h.engine.handle(.previewMcpChange(agent: .unknown, projectPath: nil, change: .add(Self.stdio)))
             == [.error(HostEngine.mcpAgentUnsupported)])
         #expect(cli.seen.isEmpty)
@@ -201,30 +206,24 @@ extension HostEngine {
         #expect(cli.argLists.prefix(3) == [["mcp", "get", "web"], ["mcp", "remove", "-s", "user", "web"], ["mcp", "add-json", "-s", "user", "web", "-"]])
         let add = try #require(cli.seen.first { $0.args.starts(with: ["mcp", "add-json"]) })
         #expect(String(decoding: add.stdin, as: UTF8.self).contains("Bearer " + Self.secret))
-        // A kept value the server does not have (or not in that scope) is not invented.
+        // A server not in the scope the edit names cannot be read: nothing runs.
         let wrong = McpServerSpec(
             name: "web", scope: .local, transport: .http, url: "https://mcp.example.com/v2", headers: [McpSetting(name: "Authorization", value: nil)])
         let other = try preview(await h.engine.handle(
-            .previewMcpChange(agent: .claude, projectPath: nil, change: .replace(name: "web", scope: .local, with: wrong))))
-        let before = cli.seen.count
+            .previewMcpChange(agent: .claude, projectPath: h.projectPath, change: .replace(name: "web", scope: .local, with: wrong))))
+        var before = cli.seen.count
         #expect(await h.engine.handle(.confirmMcpChange(token: other.token)) == [.mcpChangeResult(McpChangeResult(
-            agent: .claude, projectPath: nil, serverName: "web", succeeded: false, message: McpKeptValueMissing(name: "Authorization").message))])
+            agent: .claude, projectPath: h.projectPath, serverName: "web", succeeded: false, message: HostEngine.mcpUnreadableServer))])
         #expect(cli.seen.count == before + 1)
-    }
-
-    @Test func aFailedSecondStepSaysWhatIsAlreadyDone() async throws {
-        let cli = FakeMcpCli { call in
-            call.args.starts(with: ["mcp", "remove"]) ? McpFixtures.output("Removed.") : McpFixtures.output("", status: 1, stderr: "Refused")
-        }
-        let h = try harness(cli)
-        defer { h.cleanup() }
-        let shown = try preview(await h.engine.handle(
-            .previewMcpChange(agent: .claude, projectPath: nil, change: .replace(name: "files", scope: .user, with: Self.stdio.with(scope: .user)))))
-        guard case .mcpChangeResult(let result)? = await h.engine.handle(.confirmMcpChange(token: shown.token)).first else { return }
-        #expect(result.message == "Removed files, but adding it again failed: Refused")
-        #expect(McpConfigService.partly(.add(Self.stdio)) == "Added files, but removing the old server failed: ")
-        #expect(McpConfigService.doneText(.remove(name: "x", scope: .user)).hasPrefix("Removed x."))
-        #expect(McpConfigService.doneText(.replace(name: "x", scope: .user, with: Self.stdio)).hasPrefix("Saved files."))
+        // A kept value the server does not have is not invented.
+        let missing = McpServerSpec(
+            name: "web", scope: .user, transport: .http, url: "https://mcp.example.com/v2", headers: [McpSetting(name: "X-Missing", value: nil)])
+        let third = try preview(await h.engine.handle(
+            .previewMcpChange(agent: .claude, projectPath: nil, change: .replace(name: "web", scope: .user, with: missing))))
+        before = cli.seen.count
+        #expect(await h.engine.handle(.confirmMcpChange(token: third.token)) == [.mcpChangeResult(McpChangeResult(
+            agent: .claude, projectPath: nil, serverName: "web", succeeded: false, message: McpKeptValueMissing(name: "X-Missing").message))])
+        #expect(cli.seen.count == before + 1)
     }
 
     // MARK: Presence

@@ -43,9 +43,9 @@ struct McpServersSheet: View {
             case .form(let draft):
                 McpServerFormView(mcp: mcp, draft: draft)
             case .confirm(let preview):
-                McpChangeConfirmView(mcp: mcp, preview: preview, isRunning: false)
+                McpChangeConfirmView(mcp: mcp, preview: preview, isRunning: false, before: mcp.editing)
             case .running(let preview):
-                McpChangeConfirmView(mcp: mcp, preview: preview, isRunning: true)
+                McpChangeConfirmView(mcp: mcp, preview: preview, isRunning: true, before: mcp.editing)
             }
         }
         .padding(Metrics.xl)
@@ -201,7 +201,7 @@ struct McpServerEntryRow: View {
                 Text(verbatim: issue).font(Typography.small).foregroundStyle(Palette.warning).lineLimit(2)
             }
             if let signIn = model.mcpSignIn(for: server) {
-                McpSignInView(signIn: signIn, onReopen: reopen)
+                McpSignInView(signIn: signIn, onOpen: openPage)
             }
         }
         .padding(Metrics.sm)
@@ -221,6 +221,8 @@ struct McpServerEntryRow: View {
         if server.isEditable {
             Button(action: edit) { PillLabel(title: "Edit", symbol: nil, key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
+                .disabled(!server.canEdit)
+                .help(server.canEdit ? "Change the server's settings" : Self.cutHelp)
                 .fixedSize()
             Button(action: remove) { PillLabel(title: "Remove", symbol: nil, key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
@@ -228,9 +230,9 @@ struct McpServerEntryRow: View {
         }
     }
 
-    /// "Open again" for this server's page.
-    func reopen() {
-        server.signInSession.map(model.reopenMcpPage)
+    /// "Open in browser" for this server's page.
+    func openPage() {
+        server.signInSession.map(model.openMcpPage)
     }
 
     func select() {
@@ -248,6 +250,8 @@ struct McpServerEntryRow: View {
     func remove() {
         model.mcp.remove(server)
     }
+
+    static let cutHelp = "Part of this server was too long or unusual to read back, so Octopod can't write it back as it is."
 
     /// Why Sign in is off, or what it does.
     static func signInHelp(_ server: McpServerEntry, agent: AgentKind?) -> String {

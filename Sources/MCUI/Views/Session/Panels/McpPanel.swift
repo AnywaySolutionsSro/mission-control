@@ -16,7 +16,7 @@ struct McpPanel: View {
     /// Opens the project's MCP servers sheet; nil hides the button.
     var onManage: (() -> Void)?
     /// Opens the page again.
-    var onReopen: (() -> Void)?
+    var onOpen: (() -> Void)?
 
     static let empty = "This session has no MCP servers."
     static let waiting = "Waiting for the sign-in page…"
@@ -29,9 +29,15 @@ struct McpPanel: View {
     }
 
     /// How opening the page went, in the user's words; nil before it was tried.
+    /// "Open in browser" until it opened once, then "Open again".
+    static func openTitle(_ opening: LoginOpening?) -> String {
+        if case .opened = opening { return "Open again" }
+        return "Open in browser"
+    }
+
     static func openingText(_ opening: LoginOpening?) -> String? {
         switch opening {
-        case nil, .idle: nil
+        case nil, .idle: "It opens in the browser of this Mac when you click Open in browser."
         case .opening: "Opening it in your browser…"
         case .opened: "Opened in your browser. Finish signing in there; the list updates by itself."
         case .failed(let reason): reason
@@ -70,7 +76,7 @@ struct McpPanel: View {
                 }
             }
             if let signIn {
-                McpSignInView(signIn: signIn, onReopen: onReopen)
+                McpSignInView(signIn: signIn, onOpen: onOpen)
             }
             if let onManage {
                 HStack(spacing: Metrics.sm) {
@@ -86,10 +92,11 @@ struct McpPanel: View {
 }
 
 /// The page the agent opened for a sign-in: its host on a line of its own, then the
-/// address, how opening it in the browser went, and Open again.
+/// address, how opening it in the browser went, and Open in browser. Nothing opens until
+/// the user clicks it.
 struct McpSignInView: View {
     let signIn: McpSignIn
-    var onReopen: (() -> Void)?
+    var onOpen: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -120,8 +127,8 @@ struct McpSignInView: View {
                         Text(verbatim: text).font(Typography.small).foregroundStyle(Self.openingColor(signIn.opening))
                     }
                     Spacer(minLength: Metrics.sm)
-                    if let onReopen, signIn.opening != .opening {
-                        Button(action: onReopen) { PillLabel(title: "Open again", symbol: "safari", key: nil) }
+                    if let onOpen, signIn.opening != .opening {
+                        Button(action: onOpen) { PillLabel(title: McpPanel.openTitle(signIn.opening), symbol: "safari", key: nil) }
                             .buttonStyle(PillStyle(kind: .quiet))
                             .fixedSize()
                     }

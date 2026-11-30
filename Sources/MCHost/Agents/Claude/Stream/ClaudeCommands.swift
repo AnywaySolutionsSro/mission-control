@@ -179,7 +179,7 @@ extension ClaudeSession {
     /// localhost port of the Studio and connects the server itself once it arrives.
     private func signIn(_ server: String) async throws(AgentFailure) -> CommandOutput {
         switch try readable(ClaudeReplies.signIn(try await control(.mcpAuthenticate(server)))) {
-        case .page(let url): return .openURL(url)
+        case .page(let url, let port): return .signInPage(url: url, callbackPort: port)
         case .signedIn: return .mcp(try await listServers())
         }
     }

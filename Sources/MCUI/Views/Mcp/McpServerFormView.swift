@@ -13,6 +13,9 @@ struct McpServerFormView: View {
     static let keptPlaceholder = "Unchanged"
     static let valuePlaceholder = "Value"
     static let argsPlaceholder = "One argument per line"
+    static let notSecretNote = "Programs, arguments and addresses are shown and stored as they are, not as secrets: put tokens in a variable or a header."
+    static let readBackNote = "Read back from text: check spaces and quoting."
+    static let codexEnvNote = "Codex receives these values on its command line, which other local users can read while it runs."
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
@@ -48,16 +51,27 @@ struct McpServerFormView: View {
                     }
                 }
         }
+        if draft.argsNeedCheck {
+            McpArgsCheck(mcp: mcp)
+        }
         settings("Environment", \.env, namePlaceholder: "API_TOKEN")
+        if draft.agent == .codex, !draft.env.isEmpty {
+            SettingsNote(symbol: "exclamationmark.triangle", text: Self.codexEnvNote)
+        }
+        SettingsNote(symbol: "info.circle", text: Self.notSecretNote)
     }
 
     @ViewBuilder private var addressFields: some View {
         row("Address") { SetupField(placeholder: "https://example.com/mcp", text: bind(\.url), mono: true) }
         if draft.offersHeaders {
             settings("Headers", \.headers, namePlaceholder: "Authorization")
-        } else {
-            SettingsNote(symbol: "info.circle", text: "Codex signs in to a server at an address with Sign in; it takes no headers from Octopod.")
+        } else if draft.offersBearerToken {
+            row("Token variable") { SetupField(placeholder: "MY_SERVER_TOKEN (optional)", text: bind(\.bearerTokenEnvVar), mono: true) }
+            SettingsNote(
+                symbol: "info.circle",
+                text: "Codex reads the token from this variable of your environment; only its name is written. Or sign in with Sign in.")
         }
+        SettingsNote(symbol: "info.circle", text: Self.notSecretNote)
     }
 
     private var footer: some View {
@@ -227,5 +241,25 @@ struct McpSettingRow: View {
             next[keyPath: field] = value
             form.replace(path, next)
         })
+    }
+}
+
+/// The arguments were read back from the CLI's text: they are flagged until the user changes
+/// them or says they are right, and Show the command stays off until then.
+struct McpArgsCheck: View {
+    let mcp: McpServersModel
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            SettingsNote(symbol: "exclamationmark.triangle", text: McpServerFormView.readBackNote)
+            Spacer(minLength: Metrics.sm)
+            Button(action: confirm) { PillLabel(title: "They are right", symbol: "checkmark", key: nil) }
+                .buttonStyle(PillStyle(kind: .outline))
+                .fixedSize()
+        }
+    }
+
+    func confirm() {
+        mcp.confirmArgs()
     }
 }

@@ -101,7 +101,7 @@ struct SessionView: View {
                 panel: open.panel, state: model.panels.state(open.panel, sessionId: session.id), agent: session.agent,
                 signIn: model.mcpSignIn(sessionId: session.id), signInTitle: model.mcpSignInTitle(for: session.agent),
                 isOffline: model.connection != .connected, now: model.now, onSignIn: signInMcp, onClose: model.closePanel,
-                onManageMcp: manageMcpAction, onReopenMcp: reopenMcpPage)
+                onManageMcp: manageMcpAction, onOpenMcp: openMcpPage)
         }
     }
 
@@ -115,8 +115,8 @@ struct SessionView: View {
         model.openMcpServers(forSession: session.id)
     }
 
-    func reopenMcpPage() {
-        model.reopenMcpPage(sessionId: session.id)
+    func openMcpPage() {
+        model.openMcpPage(sessionId: session.id)
     }
 
     func signInMcp(_ server: String) {

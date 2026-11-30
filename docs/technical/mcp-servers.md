@@ -23,25 +23,35 @@ It never writes `~/.claude.json`, `.mcp.json` or `~/.codex/config.toml` itself.
 | `ClientMessage.listMcpServers(agent:projectPath:)` | `ServerMessage.mcpServers(McpServerList)` | `projectPath` nil is the user's own servers |
 | `previewMcpChange(agent:projectPath:change:)` | `mcpChangePreview(McpChangePreview)` | Nothing runs |
 | `confirmMcpChange(token:proof:)` | `mcpChangeResult(McpChangeResult)`, then `mcpServers` | Runs the preview's commands once |
+| `discardMcpChange(token:)` | nothing | The user left the confirmation: the host forgets the preview and its secrets |
 
 - A client sends them only to a host that announces `HostFeature.mcpServers`
   (`ClientMessage.requiredFeature`).
 - `McpChange` is `add(McpServerSpec)`, `replace(name:scope:with:)` or `remove(name:scope:)`.
 - `McpServerSpec` has a name, a scope (`local`, `project`, `user`), a transport (`stdio`,
   `http`, `sse`), a program with arguments (an array, never a shell line), environment
-  variables, an address and headers.
+  variables, an address and headers, and for Codex's address servers `bearerTokenEnvVar`,
+  the name of the variable Codex reads its token from.
 - `McpSetting.value` nil is an edit that keeps the server's current value.
 - `McpServerEntry` carries only the names of variables and headers, never their values.
   `signInSession` names a live session that lists the server: where Sign in runs.
+  `argsFromText` says its arguments were read back from text that joins them with spaces
+  (`claude mcp get`); `isCut` says the program, an argument or the address was cut or
+  cleaned when read. `canEdit` is false for a cut server.
 - `McpChangePreview` masks every value. Its initializer and its decoder both mask
   `change`, so a preview never carries a secret back.
-- `McpValidation.problem(with:agent:keeping:)` is the one set of rules. The client checks
+- `McpValidation.problem(with:agent:keeping:userOnly:)` is the one set of rules. The client checks
   it to show the problem in the form; the host checks it again. Names are 1–64 bytes of the
   CLI's own characters (Claude: letters, digits, `-`, `_`; Codex also `:@/.`), never
   starting with `-`. Programs and arguments have no control or format characters.
   Addresses are `http` or `https`, printable ASCII, no user or password, at most 2 048
   bytes. Values are at most 8 192 bytes without line breaks. Codex takes no headers, no SSE
-  and no scope but `user`.
+  and no scope but `user`. Headers go only to an `https` address or to this Mac's loopback
+  (`localhost`, `127.0.0.1`, `::1`). A bearer variable is an environment variable's name,
+  for a Codex `http` server only. `userOnly` (no project named) allows only the `user`
+  scope, for a new server and for the one an edit or removal names.
+- `CommandOutput.signInPage(url:callbackPort:)` is Claude's sign-in page and the port of the
+  Studio its CLI waits on (see [Signing in](#signing-in)).
 
 ## Host
 
@@ -65,6 +75,10 @@ after which the whole process group is killed, and 256 KiB of output.
 
 ### Listing
 
+`HostEngine.listMcpServers(_:_:force:)` answers from the last read of that agent and
+project for 30 s (`mcpListFresh`); an ask while a read runs waits for it, and the list sent
+after a change always reads again (`McpListCache`).
+
 `McpConfigService.list(_:)`:
 
 - **Claude.** `claude mcp list` gives each server's name, kind and state. Then
@@ -84,7 +98,13 @@ after which the whole process group is killed, and 256 KiB of output.
 
 - it is cut to 256 KiB before it is read; at most 128 servers and 64 settings each;
 - a line or member of another shape is skipped;
-- shown text goes through `TextSanitizer` and is cut;
+- shown text goes through `TextSanitizer` and is cut; a program, argument or address that
+  this changed marks the server `isCut`, and so do more than 64 arguments;
+- `claude mcp get` is read strictly: its fields come first, and one after the first section
+  (`OAuth`, `Timeout`) is not read; a field, a section or a setting said twice makes the
+  whole output unreadable;
+- an issue is shown with every value of the server's variables and headers masked
+  (`McpMask`);
 - a name the CLI would not take back (a claude.ai connector, `claude.ai Example`) is
   cleaned for display and gets scope `unknown`: nothing ever runs with it;
 - status marks: `✓` connected, `! Needs authentication` needs sign-in, `⏸` pending, `⊘`
@@ -106,23 +126,44 @@ edit that keeps them. `entry` drops them.
 
 - Claude gets the JSON on stdin so that no value is in the process list, and so its
   variadic `-e` and `-H` options cannot take the name as a value.
-- Codex has no input form: its values are arguments. They are visible to processes of the
-  same user while `codex mcp add` runs.
-- `McpInvocation.shown` and `shownInput` are the same with every value as `•••`.
+- Codex has no input form: a program server's values are arguments, visible to other
+  processes of the same user while `codex mcp add` runs. The form and the confirmation say
+  so. An address server's token stays in the user's environment: Octopod passes only the
+  variable's name (`--bearer-token-env-var NAME`). Octopod does not write Codex's config
+  through its app-server.
+- `McpInvocation.shown` and `shownInput` are the same with every setting as `•••`, kept
+  ones (no value yet) included, so what is shown names every setting that runs and the
+  presence proof binds them.
 
 ### Previews and confirmation
 
 - `previewMcpChange` checks the change (`HostEngine.mcpProblem`), resolves the CLI and
   holds the change under a new token for 5 minutes (`McpConfigService.preview`). At most
   16 are held; the oldest gives way.
-- `confirmMcpChange` takes the token once (`redeem`), then checks the change, the project
-  and the CLI again. An edit that keeps a value reads it with `get` at that moment, from
-  the scope the edit names (`keptValuesFilled`); a value that is not there fails the change
-  ("The current value of X could not be read. Enter it again.").
-- `McpConfigService.apply` runs the steps in order and stops at the first that fails. What
-  the CLI said comes back with every value masked first, then cleaned and cut to 300
-  characters. A later step that fails says what the earlier one did ("Removed web, but
-  adding it again failed: …").
+- `discardMcpChange` forgets a preview the user left; the engine's maintenance purges
+  expired ones (`purgeExpired`).
+- `confirmMcpChange` takes the token once (`redeem`). The change then waits for every
+  earlier change of its agent (`McpConfigService.serialized`): two changes never run their
+  steps at once, although the engine handles other requests meanwhile.
+- It checks the change, the project and the CLI again. An edit reads the server with `get`
+  at that moment, in the scope the edit names (`currentServer`), and does not run when:
+  - the server cannot be read there ("The server could not be read just now…");
+  - it was cut when read (`isCut`, "Octopod can't write this server back as it is…");
+  - a kept value is missing, or looks masked or cut (`•`, `…`, `*****`): "The current value
+    of X could not be read. Enter it again."
+- `McpConfigService.apply` runs the steps in order and stops at the first that fails,
+  including a step that never started or timed out. When an edit removed the server and
+  adding it again failed, it puts the server back from what `get` showed
+  (`McpServerDetails.restoreSpec`) and says which happened:
+  - "Adding web again failed (…). The old server was put back as the agent showed it."
+    (plus "Check its arguments" when they were read back from text);
+  - "Removed web; adding it again failed (…): enter its values again." (plus "Putting the
+    old server back failed too." when that was tried).
+  An add that worked before a failed removal says "Added X, but removing the old server
+  failed: …".
+- What the CLI said is masked first (`McpMask`: every value and its JSON-escaped form,
+  longest first; values of one or two characters are left), then cleaned and cut to 300
+  characters.
 - The log names the agent, the step and the exit status, never an argument, input or output.
 
 ### Presence
@@ -137,16 +178,21 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
 - **Claude.** `SessionCommand.mcpLogin` sends `mcp_authenticate {serverName}`
   (`ClaudeOutbound.mcpAuthenticate`). `ClaudeReplies.signIn` reads the answer:
   `requiresUserAction: false` is "already signed in" and answers with the servers as they
-  are (`mcp_status`); otherwise `authUrl` is handed on as `CommandOutput.openURL` only when
-  it is a plain `https` address. The CLI listens for the callback on a localhost port of the
-  Studio and connects the server itself when it comes. The headless CLI also has
+  are (`mcp_status`). Otherwise `authUrl` is handed on as
+  `CommandOutput.signInPage(url:callbackPort:)` only when it is a plain `https` address and,
+  when the CLI expects a callback, its loopback `redirect_uri` names exactly the
+  `callbackPort` the CLI waits on. A page that would send the browser to another port of the
+  Studio (another session's, say), or a loopback return while no callback is expected, is
+  refused. The CLI listens on that port and connects the server itself when the callback
+  comes. The headless CLI also has
   `mcp_oauth_callback_url` and `mcp_clear_auth`; Octopod sends neither.
 - **Codex.** `mcpServer/oauth/login` (see [codex-app-server.md](codex-app-server.md)).
 - Either way the session must be running; `mcpLogin` needs presence from a laptop
   (`ClaudeParity.needsPresence`, `CodexParity.needsPresence`).
 - After a page went out, `HostEngine.watchMcpSignIn` asks the session for its servers
   every 3 s for up to 10 minutes, until the server no longer needs a sign-in. Each answer
-  reaches every client in the session's catalog (`mcpArrived`).
+  reaches every client in the session's catalog (`mcpArrived`). One watch runs per session
+  and server (`mcpWatches`).
 
 ## Client
 
@@ -158,15 +204,27 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
   a preview; `confirm()` sends the token through `AppModel.sendProven` (Touch ID from a
   laptop; a declined prompt goes back to the confirmation).
 - `McpServerDraft` is the form. An edit starts with the server's variables and headers by
-  name, each `keeps` until the user types a value.
+  name, each `keeps` until the user types a value. Arguments read back from text
+  (`argsFromText`) are flagged (`argsNeedCheck`): Show the command stays off until the user
+  changes them or presses **They are right** (`confirmArgs`). A cut server has no Edit. The
+  user's own sheet offers only the `user` scope. A Codex address server has a token
+  variable field.
+- The confirmation shows each command and the input in full, or, when cleaning or the
+  8 000-character cap would change any of it, says so and keeps Run off
+  (`McpChangeConfirmView.shown`). An edit shows the server before and after. A Codex program
+  server with variables says they travel on the command line. Cancel there sends
+  `discardMcpChange`.
 - `AppModel.openMcpServers(projectPath:agent:)` opens it from the project page's header,
   Settings › Agents (each agent's **MCP servers…**, the user's own) and the session's MCP
   panel (**Manage servers…**). `mcpServersUnavailable` says why it can't: offline, or a
   Studio without `HostFeature.mcpServers`.
 - `AppModel.signInMcpServer` sends `mcpLogin` to the entry's `signInSession`. The page that
-  comes opens in this Mac's browser (`openMcpPage`, `SignInModel.openMcpPage`): on a laptop
-  the callback port of its `redirect_uri` is forwarded first, as one of the session's
-  ports. `McpSignIn.opening` says how it went; **Open again** retries.
+  comes is shown with its host and opens only when the user clicks **Open in browser**
+  (`openMcpPage`, `SignInModel.openMcpPage`). `McpSignIn.forwardPort` is the one port a
+  laptop forwards first, as one of the session's ports: Claude's `callbackPort`, after
+  `McpSignIn.claudePage` checked that the page's `redirect_uri` names it (else the page is
+  unreadable), or the loopback port of Codex's page (`codexPage`). `McpSignIn.opening` says
+  how it went; **Open again** retries.
 - A session's MCP panel and the sheet follow the session's catalog, so a finished sign-in
   shows without a refresh (`followCatalogServers`, `mcpState(of:)`).
 - With a Studio without `HostFeature.mcpServers`, a Claude session's **Sign in** still opens
@@ -179,9 +237,11 @@ hold signs as nothing a proof can match. See [presence-and-phone.md](presence-an
 
 `McpConfigProtocolTests`, `McpValidationTests`, `McpCommandBuilderTests`,
 `McpListReaderTests` (outputs shaped like the CLIs', in `Tests/MCHostTests/Mcp/McpFixtures.swift`),
-`HostEngineMcpTests` (a fake CLI, `FakeMcpCli`), `ClaudeMcpSignInTests`,
-`McpServersModelTests`, `McpServerDraftTests`, `AppModelMcpTests`, `McpEntryPointTests`,
-`McpSheetSnapshotTests`. No test runs a real `claude` or `codex`; the client's opener
+`HostEngineMcpTests` (a fake CLI, `FakeMcpCli`), `HostEngineMcpEdgeTests`, `McpReviewFixTests`,
+`ClaudeMcpSignInTests`, `McpServersModelTests`, `McpServerDraftTests`, `AppModelMcpTests`,
+`McpEntryPointTests`, `McpViewActionTests`, `McpPageOpeningTests`, `McpClientFixTests`,
+`McpSheetSnapshotTests`. `LiveDefaultsTests` makes every test that builds a `PortsModel` or
+`SignInModel` name its opener. No test runs a real `claude` or `codex`; the client's opener
 records instead of opening a browser.
 
 ## Not confirmed live

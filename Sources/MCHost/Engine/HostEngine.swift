@@ -124,6 +124,10 @@ public actor HostEngine {
     /// How often, and how many times, a session is asked for its servers after it handed out
     /// an MCP sign-in page (`watchMcpSignIn`). Tests shorten it.
     var mcpSignInWatch = McpSignInWatch.standard
+    /// The sign-ins being followed, as "session|server" (`watchMcpSignIn`).
+    var mcpWatches: Set<String> = []
+    /// Each agent and project's last list and the read under way (`listMcpServers`).
+    var mcpLists = McpListCache()
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 

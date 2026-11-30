@@ -228,7 +228,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Is it helping? (`supervisorHelping`) | `supervisorHelping` |
 | Agents | `listAgents`, `beginLogin`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
-| MCP servers (`mcpServers`) | `listMcpServers`, `previewMcpChange`, `confirmMcpChange` (answered with `mcpServers`, `mcpChangePreview`, `mcpChangeResult`; see [mcp-servers.md](mcp-servers.md#protocol)) |
+| MCP servers (`mcpServers`) | `listMcpServers`, `previewMcpChange`, `confirmMcpChange`, `discardMcpChange` (answered with `mcpServers`, `mcpChangePreview`, `mcpChangeResult`, or nothing for a discard; see [mcp-servers.md](mcp-servers.md#protocol)). `CommandOutput.signInPage(url:callbackPort:)` answers Claude's `mcpLogin`; an older client reads it as `unknown` |
 | Review | `listChanges`, `fileDiff`, `readFile` |
 | Health | `watchHealth`, `unwatchHealth` |
 | Ports | `watchPorts`, `unwatchPorts`, `authorizeForward` |

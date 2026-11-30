@@ -63,10 +63,13 @@ public struct McpServerSpec: Codable, Sendable, Hashable {
     /// The endpoint of an `http` or `sse` server.
     public let url: String?
     public let headers: [McpSetting]
+    /// Codex only, `http`: the name of the environment variable Codex reads its bearer token
+    /// from. A name, never the token.
+    public let bearerTokenEnvVar: String?
 
     public init(
         name: String, scope: McpScope, transport: McpTransport, command: String? = nil, args: [String] = [], env: [McpSetting] = [],
-        url: String? = nil, headers: [McpSetting] = []
+        url: String? = nil, headers: [McpSetting] = [], bearerTokenEnvVar: String? = nil
     ) {
         self.name = name
         self.scope = scope
@@ -76,6 +79,7 @@ public struct McpServerSpec: Codable, Sendable, Hashable {
         self.env = env
         self.url = url
         self.headers = headers
+        self.bearerTokenEnvVar = bearerTokenEnvVar
     }
 }
 
@@ -109,7 +113,8 @@ extension McpServerSpec {
     public var masked: McpServerSpec {
         McpServerSpec(
             name: name, scope: scope, transport: transport, command: command, args: args,
-            env: env.map { McpSetting(name: $0.name, value: nil) }, url: url, headers: headers.map { McpSetting(name: $0.name, value: nil) })
+            env: env.map { McpSetting(name: $0.name, value: nil) }, url: url, headers: headers.map { McpSetting(name: $0.name, value: nil) },
+            bearerTokenEnvVar: bearerTokenEnvVar)
     }
 }
 
@@ -131,16 +136,29 @@ public struct McpServerEntry: Codable, Sendable, Hashable, Identifiable {
     /// A live session of this agent that lists the server: where Sign in runs
     /// (`SessionCommand.mcpLogin`). Nil when no session can sign in to it now.
     public let signInSession: String?
+    /// The arguments were read back from the CLI's text (`claude mcp get` joins them with
+    /// spaces): one that held a space or a quote reads as several. An edit must have them
+    /// checked by the user.
+    public let argsFromText: Bool
+    /// The program, an argument or the address was cut or cleaned for display: Octopod
+    /// cannot write the server back as it is, so it does not edit it.
+    public let isCut: Bool
+    /// Codex's bearer-token variable name, when it has one.
+    public let bearerTokenEnvVar: String?
 
     public var id: String { scope.rawValue + "/" + name }
 
-    /// Octopod can remove or edit it: it is in a place the CLI writes.
+    /// Octopod can remove it: it is in a place the CLI writes.
     public var isEditable: Bool { scope != .unknown }
+
+    /// Octopod can edit it: it can be removed, and nothing of it was cut.
+    public var canEdit: Bool { isEditable && !isCut }
 
     public init(
         name: String, scope: McpScope, transport: McpTransport, command: String? = nil, args: [String] = [], url: String? = nil,
         envNames: [String] = [], headerNames: [String] = [], state: McpServerInfo.State, issue: String? = nil,
-        toolCount: Int? = nil, signInSession: String? = nil
+        toolCount: Int? = nil, signInSession: String? = nil, argsFromText: Bool = false, isCut: Bool = false,
+        bearerTokenEnvVar: String? = nil
     ) {
         self.name = name
         self.scope = scope
@@ -154,13 +172,17 @@ public struct McpServerEntry: Codable, Sendable, Hashable, Identifiable {
         self.issue = issue
         self.toolCount = toolCount
         self.signInSession = signInSession
+        self.argsFromText = argsFromText
+        self.isCut = isCut
+        self.bearerTokenEnvVar = bearerTokenEnvVar
     }
 
     /// The same server, with a live session's state and tools and where it can sign in.
     public func with(state: McpServerInfo.State, toolCount: Int?, signInSession: String?) -> McpServerEntry {
         McpServerEntry(
             name: name, scope: scope, transport: transport, command: command, args: args, url: url, envNames: envNames,
-            headerNames: headerNames, state: state, issue: issue, toolCount: toolCount, signInSession: signInSession)
+            headerNames: headerNames, state: state, issue: issue, toolCount: toolCount, signInSession: signInSession,
+            argsFromText: argsFromText, isCut: isCut, bearerTokenEnvVar: bearerTokenEnvVar)
     }
 }
 

@@ -408,6 +408,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// `mcpServers`. From a laptop it needs a proof for exactly that preview
     /// (`PresenceStatement.mcpChange`).
     case confirmMcpChange(token: UUID, proof: PresenceProof? = nil)
+    /// The user cancelled the preview `token`: the host forgets it (and the secrets it holds).
+    case discardMcpChange(token: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {

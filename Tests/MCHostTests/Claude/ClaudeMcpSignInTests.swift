@@ -24,7 +24,7 @@ import Testing
     @Test func aServerThatNeedsASignInGetsItsPage() async throws {
         let body = #"{"authUrl":"\#(Self.page)","requiresUserAction":true,"callbackExpected":true,"redirectScheme":"localhost","callbackPort":43117}"#
         let (session, transport) = try await Self.session(answering: body)
-        #expect(try await session.perform(.mcpLogin(server: "example-server")) == .openURL(Self.page))
+        #expect(try await session.perform(.mcpLogin(server: "example-server")) == .signInPage(url: Self.page, callbackPort: 43117))
         #expect(C.request(transport.written.last) == ["subtype": "mcp_authenticate", "serverName": "example-server"])
         #expect(transport.unmetExpectations.isEmpty)
     }
@@ -51,8 +51,31 @@ import Testing
         #expect(transport.written.count == 1)
     }
 
+    /// The CLI waits on `callbackPort`: the page must send the browser back to exactly that
+    /// port. A page whose `redirect_uri` names another port (another session's, say) is
+    /// refused, and so is one with a loopback return while the CLI expects none.
+    @Test func thePagesReturnMustBeThePortTheCLIWaitsOn() {
+        func answer(_ url: String, expected: Bool, port: JSONValue?) -> JSONValue {
+            var reply: [String: JSONValue] = ["authUrl": .string(url), "requiresUserAction": true, "callbackExpected": .bool(expected)]
+            if let port { reply["callbackPort"] = port }
+            return .object(reply)
+        }
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: true, port: 43117)) == .page(Self.page, callbackPort: 43117))
+        let otherSession = "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fcallback"
+        #expect(ClaudeReplies.signIn(answer(otherSession, expected: true, port: 43117)) == nil)
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: true, port: nil)) == nil)
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: true, port: 0)) == nil)
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: true, port: 70_000)) == nil)
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: true, port: "43117")) == nil)
+        #expect(ClaudeReplies.signIn(answer("https://auth.example.com/authorize", expected: true, port: 43117)) == nil)
+        // A claude.ai connector: no callback here, so no loopback return either.
+        let connector = "https://claude.ai/connect/example"
+        #expect(ClaudeReplies.signIn(answer(connector, expected: false, port: nil)) == .page(connector, callbackPort: nil))
+        #expect(ClaudeReplies.signIn(answer(Self.page, expected: false, port: 43117)) == nil)
+    }
+
     @Test func theAnswerIsReadStrictly() {
-        #expect(ClaudeReplies.signIn(["authUrl": .string(Self.page), "requiresUserAction": true]) == .page(Self.page))
+        #expect(ClaudeReplies.signIn(["authUrl": .string("https://claude.ai/x"), "requiresUserAction": true]) == .page("https://claude.ai/x", callbackPort: nil))
         #expect(ClaudeReplies.signIn(["requiresUserAction": false]) == .signedIn)
         let refused: [JSONValue] = [
             [:], ["authUrl": .string(Self.page)], ["authUrl": .string(Self.page), "requiresUserAction": "yes"],
