@@ -40,24 +40,29 @@ public struct ProjectScanner: Sendable {
 
     private let entries: [(source: ProjectSource, url: URL)]
     private let excluded: [String]
+    /// Real paths never suggested themselves, though looked inside (PRJ1).
+    private let unsuggested: Set<String>
     private let attributes: @Sendable (URL) throws -> URLResourceValues
     private let mountFlags: @Sendable (String) -> UInt32?
     private let budget: Int
 
-    /// `excluded` are folders nothing inside of which is ever suggested.
-    public init(sources: [(source: ProjectSource, url: URL)], excluded: [String] = []) {
-        self.init(sources: sources, excluded: excluded, attributes: Self.readAttributes)
+    /// `excluded` are folders nothing inside of which is ever suggested; `unsuggested` are
+    /// folders never suggested themselves, though what is inside them may be.
+    public init(sources: [(source: ProjectSource, url: URL)], excluded: [String] = [], unsuggested: [String] = []) {
+        self.init(sources: sources, excluded: excluded, unsuggested: unsuggested, attributes: Self.readAttributes)
     }
 
     init(
         sources: [(source: ProjectSource, url: URL)],
         excluded: [String] = [],
+        unsuggested: [String] = [],
         attributes: @escaping @Sendable (URL) throws -> URLResourceValues,
         mountFlags: @escaping @Sendable (String) -> UInt32? = PathGuard.mountFlags,
         budget: Int = maxScanned
     ) {
         self.entries = sources
         self.excluded = excluded.map(Self.resolved)
+        self.unsuggested = Set(unsuggested.map(Self.resolved))
         self.attributes = attributes
         self.mountFlags = mountFlags
         self.budget = budget
@@ -127,15 +132,16 @@ public struct ProjectScanner: Sendable {
         for child in children {
             guard state.spend() else { break }
             guard let marker = suggestible(child) else { continue }
+            let offered = !unsuggested.contains(Self.resolved(child.path))
             guard marker == .unmarked else {
-                found.append(candidate(child, marker: marker))
+                if offered { found.append(candidate(child, marker: marker)) }
                 continue
             }
             var repositories: [Candidate] = []
             let listed = levels == 1 || collectRepositories(in: child, levels: levels - 1, into: &repositories, state: &state)
             if !repositories.isEmpty {
                 found += repositories
-            } else if listed && !state.exhausted {
+            } else if offered && listed && !state.exhausted {
                 found.append(candidate(child, marker: marker))
             }
         }

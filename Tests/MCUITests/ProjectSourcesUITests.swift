@@ -13,7 +13,8 @@ struct ProjectSourcesUITests {
     static let statuses = [
         ProjectSourceStatus(source: ProjectSource(path: "~/code"), projectCount: 2, suggestions: [
             ProjectInfo(name: "octopus-site", path: "/Users/me/code/octopus-site"),
-            ProjectInfo(name: "tide-tables", path: "/Users/me/code/tide-tables"),
+            // A plain folder (PRJ1): its row says "no git".
+            ProjectInfo(name: "tide-tables", path: "/Users/me/code/tide-tables", hasGit: false),
         ]),
         ProjectSourceStatus(source: ProjectSource(path: "~/clients", depth: 2), projectCount: 6, sharedCount: 1),
         ProjectSourceStatus(source: ProjectSource(path: "~/cad/followme", kind: .project), projectCount: 1),

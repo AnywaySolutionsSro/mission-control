@@ -37,9 +37,13 @@ extension HostEngine {
     }
 
     /// Never suggested: the sessions' worktrees, and the folders no project may be in
-    /// (`~/Library`, which a home source would otherwise offer as a plain folder).
+    /// (`~/Library`, which a home source would otherwise offer as a plain folder); the
+    /// standard home folders (`~/Documents`, …) are not suggested themselves.
     func scanner(_ sources: [(source: ProjectSource, url: URL)]) -> ProjectScanner {
-        ProjectScanner(sources: sources, excluded: [sessionWorktreesRoot] + sourceGuard.refusedTrees)
+        let checks = sourceGuard
+        return ProjectScanner(
+            sources: sources, excluded: [sessionWorktreesRoot] + checks.refusedTrees,
+            unsuggested: checks.unsuggestedFolders)
     }
 
     func handleSources(_ message: ClientMessage) async -> [ServerMessage] {

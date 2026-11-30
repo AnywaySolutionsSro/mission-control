@@ -192,10 +192,16 @@ struct ProjectSuggestionRow: View {
                 .foregroundStyle(Palette.textTertiary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: CardText.plain(project.name, maxLength: AppModel.Limits.name))
-                    .font(Typography.body.weight(.medium))
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
+                HStack(spacing: Metrics.sm) {
+                    Text(verbatim: CardText.plain(project.name, maxLength: AppModel.Limits.name))
+                        .font(Typography.body.weight(.medium))
+                        .foregroundStyle(Palette.textPrimary)
+                        .lineLimit(1)
+                    // A plain folder (PRJ1): known before it is added.
+                    if !project.isGitRepository {
+                        NoGitTag()
+                    }
+                }
                 Text(verbatim: CardText.plain(project.path, maxLength: AppModel.Limits.path))
                     .font(Typography.monoSmall)
                     .foregroundStyle(Palette.textSecondary)

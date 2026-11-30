@@ -109,16 +109,33 @@ import Testing
         #expect(HostEngine.previewed(ProjectScanner(sources: []).report(), kind: .folder) == (0, []))
     }
 
-    /// PRJ1: a plain folder is suggested, but never one no project may be in (`~/Library`).
-    @Test func aHomeSourceNeverSuggestsItsLibrary() async throws {
+    /// PRJ1: a plain folder is suggested, but never one no project may be in (`~/Library`),
+    /// nor a standard home folder itself (`~/Documents`, …): what is inside that may be, and
+    /// it can still be added by path.
+    @Test func aHomeSourceNeverSuggestsItsLibraryNorItsStandardFolders() async throws {
         let (h, tree) = try await rig()
         defer { h.cleanup(); tree.cleanup() }
         try tree.folder("Library/Caches")
         try tree.folder("Applications")
-        try tree.folder("Documents/letters")
-        let replies = await h.engine.handle(.previewProjectSource(path: "~", kind: .folder, depth: 1))
-        #expect(replies == [.projectSourcePreview(ProjectSourcePreview(
-            path: "~", kind: .folder, depth: 1, projectCount: 1, sampleNames: ["Documents"], needsConfirmation: true))])
+        for name in ProjectSourceGuard.standardHomeFolders {
+            try tree.folder(name + "/inside")
+        }
+        try tree.folder("Music", git: true)
+        try tree.folder("Documents/letters", git: true)
+        try tree.folder("notes/2026")
+        for depth in ProjectSourceLimits.depths {
+            let replies = await h.engine.handle(.previewProjectSource(path: "~", kind: .folder, depth: depth))
+            let names = depth == 1 ? ["notes"] : ["letters", "notes"]
+            #expect(replies == [.projectSourcePreview(ProjectSourcePreview(
+                path: "~", kind: .folder, depth: depth, projectCount: names.count, sampleNames: names,
+                needsConfirmation: true))], "depth \(depth)")
+        }
+        _ = await h.engine.handle(.addProjectSource(path: "~", kind: .folder, depth: 1, confirmHome: true))
+        let added = await h.engine.handle(.addProjectSource(path: "~/Documents", kind: .project))
+        #expect(added.last == .projects([
+            ProjectInfo(name: "Documents", path: tree.path + "/Documents", hasGit: false),
+            ProjectInfo(name: "demo", path: h.projectPath),
+        ]))
     }
 
     /// The entry gates read the explicit entries only: no folder is walked for them.

@@ -161,6 +161,14 @@ struct ProjectSourceGuard: Sendable {
     /// The folders no source or project may be in: the system's and the home's own.
     var refusedTrees: [String] { Self.systemTrees + Self.homeTrees.map { home + "/" + $0 } }
 
+    /// macOS's standard home folders (PRJ1): never suggested themselves, so a home source
+    /// doesn't offer Desktop or Documents as projects. Unlike `refusedTrees`, what is inside
+    /// them may be suggested, and they can still be added by path.
+    static let standardHomeFolders = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"]
+
+    /// `standardHomeFolders` in this home.
+    var unsuggestedFolders: [String] { Self.standardHomeFolders.map { home + "/" + $0 } }
+
     /// Why `path` (expanded) is no place for a source, by name alone.
     func placeRefusal(_ path: String) -> Refusal? {
         if path == "/" { return .wholeDisk }

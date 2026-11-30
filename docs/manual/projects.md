@@ -26,7 +26,7 @@ A folder directly in a source is suggested when:
 - it is a git repository; or
 - it isn't one, and holds no git repository within the source's levels. For example `~/cad/followme`, a folder of drawings, is suggested from the source `~/cad`. With **1 level**, such a folder is suggested even when repositories sit deeper inside it.
 
-With **2 levels**, a folder that holds repositories is looked inside, and only its repositories are suggested. A suggestion without git becomes a project without git when you add it (see [Projects without git](#projects-without-git)).
+With **2 levels**, a folder that holds repositories is looked inside, and only its repositories are suggested. A suggestion that isn't a git repository shows a "no git" tag beside its name (its tooltip says "Not a git repository: the Git panel, Review changes and separate worktrees need one."). It becomes a project without git when you add it (see [Projects without git](#projects-without-git)).
 
 ### What is never suggested
 
@@ -36,6 +36,7 @@ With **2 levels**, a folder that holds repositories is looked inside, and only i
 - A hidden folder, and build or tool folders: `node_modules`, `.build`, `build`, `dist`, `target`, `DerivedData`, `Pods`, `__pycache__`, `.next`, `venv` and `.venv`. Nothing inside them is suggested either.
 - A folder that holds git repositories within the source's levels: its repositories are suggested instead.
 - Folders inside `~/Library` and `~/Applications`.
+- The standard folders of your home folder: Desktop, Documents, Downloads, Movies, Music, Pictures and Public. With **2 levels**, the repositories inside them are still suggested. You can add one of them by its path.
 - A project you already added.
 
 ### What can't be added as a project
