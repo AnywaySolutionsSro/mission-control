@@ -260,6 +260,23 @@ struct OpenIdeaTests {
         #expect(model.toast == nil)
     }
 
+    @Test func theShownCardIsInViewOnlyInsideTheColumn() throws {
+        let model = makeModel()
+        model.openProject(F.path)
+        let page = try #require(model.projectPage)
+        #expect(!page.revealedCardIsInView, "nothing measured")
+        page.revealedCardFrame = CGRect(x: 0, y: 100, width: 300, height: 120)
+        #expect(!page.revealedCardIsInView, "no viewport measured")
+        page.ideasViewportHeight = 500
+        #expect(page.revealedCardIsInView)
+        page.revealedCardFrame = CGRect(x: 0, y: 0, width: 300, height: 900)
+        #expect(page.revealedCardIsInView, "a card taller than the column fills it from its top")
+        page.revealedCardFrame = CGRect(x: 0, y: 450, width: 300, height: 120)
+        #expect(!page.revealedCardIsInView, "cut at the bottom")
+        page.revealedCardFrame = CGRect(x: 0, y: -40, width: 300, height: 120)
+        #expect(!page.revealedCardIsInView, "cut at the top")
+    }
+
     @Test func theCardShowsWhatTheFeedOpened() throws {
         let model = makeModel()
         model.openProject(F.path)
