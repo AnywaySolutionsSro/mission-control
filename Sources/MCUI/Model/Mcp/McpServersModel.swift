@@ -97,7 +97,8 @@ public final class McpServersModel {
     public func move(by step: Int) {
         let servers = list?.servers ?? []
         guard !servers.isEmpty else { return }
-        let index = servers.firstIndex { $0.id == selectedServer?.id } ?? 0
+        // No row chosen yet, or one the list no longer has: from the first.
+        let index = servers.firstIndex { $0.id == selected } ?? 0
         selected = servers[min(max(index + step, 0), servers.count - 1)].id
     }
 

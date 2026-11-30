@@ -59,11 +59,10 @@ public enum McpValidation {
         switch spec.transport {
         case .stdio:
             return stdioProblem(spec) ?? settingsProblem(spec.env, isHeader: false, keeping: keeping)
-        case .http, .sse:
+        // `unknown` is never among `transports(for:)`: it was refused above.
+        case .http, .sse, .unknown:
             if agent == .codex, !spec.headers.isEmpty { return "Codex takes no headers from Octopod. Remove them." }
             return remoteProblem(spec) ?? settingsProblem(spec.headers, isHeader: true, keeping: keeping)
-        case .unknown:
-            return "This agent can't add a server of that kind."
         }
     }
 

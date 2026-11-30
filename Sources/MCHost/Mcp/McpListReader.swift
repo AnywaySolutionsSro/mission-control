@@ -3,7 +3,7 @@ import MCProtocol
 
 /// One server as an agent's CLI described it, values included. It stays on the host: what a
 /// client gets is `entry`, which has the names of the variables and headers only.
-struct McpServerDetails: Sendable, Equatable {
+struct McpServerDetails: Sendable {
     var name: String
     var scope: McpScope = .unknown
     var transport: McpTransport = .unknown
@@ -24,11 +24,6 @@ struct McpServerDetails: Sendable, Equatable {
     /// The value of variable (or, `header`, header) `name`, as configured.
     func value(of name: String, header: Bool) -> String? {
         (header ? headers : env).first { header ? $0.name.lowercased() == name.lowercased() : $0.name == name }?.value
-    }
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.entry == rhs.entry && lhs.env.map { $0.name + "=" + $0.value } == rhs.env.map { $0.name + "=" + $0.value }
-            && lhs.headers.map { $0.name + ":" + $0.value } == rhs.headers.map { $0.name + ":" + $0.value }
     }
 }
 
@@ -219,12 +214,13 @@ enum McpListReader {
 
     // MARK: Text
 
-    /// The output's lines, cut to `maxOutputBytes` first. A line ending in `\r` loses it.
+    /// The output's lines, cut to `maxOutputBytes` first. `\n`, `\r\n` and `\r` all end a
+    /// line (`\r\n` is one `Character` in Swift, so splitting on `\n` alone would miss it).
     static func lines(_ output: Data) -> [String] {
         String(decoding: output.prefix(maxOutputBytes), as: UTF8.self)
-            .split(separator: "\n", omittingEmptySubsequences: false)
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .prefix(maxServers * 64)
-            .map { $0.hasSuffix("\r") ? String($0.dropLast()) : String($0) }
+            .map(String.init)
     }
 
     /// A name as listed: kept exactly when the CLI of `agent` would take it back (`editable`),

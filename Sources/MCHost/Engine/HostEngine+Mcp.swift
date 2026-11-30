@@ -25,15 +25,6 @@ extension HostEngine {
     static let mcpAgentMissing = "The agent's CLI was not found on the Studio."
     static let mcpFolderUnavailable = "The host's folder for MCP commands could not be made."
 
-    func handleMcp(_ message: ClientMessage) async -> [ServerMessage] {
-        switch message {
-        case .listMcpServers(let agent, let projectPath): await listMcpServers(agent, projectPath)
-        case .previewMcpChange(let agent, let projectPath, let change): await previewMcpChange(agent, projectPath, change)
-        case .confirmMcpChange(let token, _): await confirmMcpChange(token)
-        default: []
-        }
-    }
-
     // MARK: Requests
 
     func listMcpServers(_ agent: AgentKind, _ projectPath: String?) async -> [ServerMessage] {

@@ -97,6 +97,18 @@ import Testing
         #expect(R.codexGet(Self.data(get), name: "other") == nil && R.codexGet(Self.data("[]"), name: "files") == nil)
     }
 
+    @Test func theLastStatusMarkOfALineWinsAndCarriageReturnsGo() {
+        let servers = R.claudeList(Self.data("x: run --flag - ! b - ✓ Connected\r\ny: z - ✘ Failed\r"))
+        #expect(servers.map(\.name) == ["x", "y"] && servers.map(\.state) == [.connected, .failed])
+        #expect(R.lines(Self.data("a\r\nb")) == ["a", "b"])
+        // Indented lines under a section Octopod does not read are skipped.
+        let get = R.claudeGet(Self.data("s:\n  Scope: User config\n  Extra:\n    anything=here\n  Type: stdio"), name: "s")
+        #expect(get?.env.isEmpty == true && get?.scope == .user && get?.transport == .stdio)
+        // A Codex server's variables, sorted by name.
+        let codex = #"[{"name":"s","transport":{"type":"stdio","command":"x","env":{"ZED":"1","ALPHA":"2"}}}]"#
+        #expect(R.codexList(Self.data(codex))?.first?.env.map(\.name) == ["ALPHA", "ZED"])
+    }
+
     @Test func outputIsCutBeforeItIsReadAndListsAreCapped() {
         let lines = (0..<300).map { "s\($0): x - ✓ Connected" }.joined(separator: "\n")
         #expect(R.claudeList(Self.data(lines)).count == R.maxServers)

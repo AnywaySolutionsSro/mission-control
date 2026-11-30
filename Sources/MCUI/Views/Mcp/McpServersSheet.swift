@@ -6,9 +6,11 @@ struct McpSheets: ViewModifier {
     let model: AppModel
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: isShown) {
-            McpServersSheet(model: model)
-        }
+        content.sheet(isPresented: isShown, content: sheet)
+    }
+
+    func sheet() -> McpServersSheet {
+        McpServersSheet(model: model)
     }
 
     var isShown: Binding<Bool> {
@@ -67,10 +69,7 @@ struct McpSheetHeader: View {
                 }
                 Spacer(minLength: Metrics.sm)
                 ForEach([AgentKind.claude, .codex], id: \.self) { agent in
-                    OptionChip(
-                        title: AgentBadge.style(for: agent).label, symbol: nil, isSelected: mcp.sheet?.agent == agent,
-                        action: { mcp.show(agent: agent) })
-                        .disabled(!mcp.phase.isList)
+                    McpAgentChip(mcp: mcp, agent: agent)
                 }
             }
             Text(verbatim: Self.subtitle(mcp.sheet))
@@ -84,6 +83,21 @@ struct McpSheetHeader: View {
     static func subtitle(_ sheet: McpSheet?) -> String {
         guard let path = sheet?.projectPath else { return McpServersSheet.userSubtitle }
         return "This project’s servers and your own: " + CardText.plain(path, maxLength: AppModel.Limits.summary)
+    }
+}
+
+/// One agent's switch in the header; off while a form or confirmation is open.
+struct McpAgentChip: View {
+    let mcp: McpServersModel
+    let agent: AgentKind
+
+    var body: some View {
+        OptionChip(title: AgentBadge.style(for: agent).label, symbol: nil, isSelected: mcp.sheet?.agent == agent, action: choose)
+            .disabled(!mcp.phase.isList)
+    }
+
+    func choose() {
+        mcp.show(agent: agent)
     }
 }
 
@@ -186,34 +200,61 @@ struct McpServerEntryRow: View {
             if let issue = server.issue {
                 Text(verbatim: issue).font(Typography.small).foregroundStyle(Palette.warning).lineLimit(2)
             }
-            if let signIn = model.mcpSignIn(for: server), let sessionId = server.signInSession {
-                McpSignInView(signIn: signIn, onReopen: { model.reopenMcpPage(sessionId: sessionId) })
+            if let signIn = model.mcpSignIn(for: server) {
+                McpSignInView(signIn: signIn, onReopen: reopen)
             }
         }
         .padding(Metrics.sm)
         .background(isSelected ? Palette.well : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { model.mcp.selected = server.id }
+        .onTapGesture(perform: select)
     }
 
     @ViewBuilder private func actions(_ state: McpServerInfo.State) -> some View {
         if state == .needsAuth {
-            Button(action: { model.signInMcpServer(server) }) { PillLabel(title: "Sign in", symbol: nil, key: nil) }
+            Button(action: signIn) { PillLabel(title: "Sign in", symbol: nil, key: nil) }
                 .buttonStyle(PillStyle(kind: .primary))
                 .disabled(server.signInSession == nil)
-                .help(server.signInSession == nil ? Self.noSession(model.mcp.sheet?.agent) : "Open the server’s sign-in page")
+                .help(Self.signInHelp(server, agent: model.mcp.sheet?.agent))
                 .fixedSize()
         }
         if server.isEditable {
-            Button(action: { model.mcp.beginEdit(server) }) { PillLabel(title: "Edit", symbol: nil, key: nil) }
+            Button(action: edit) { PillLabel(title: "Edit", symbol: nil, key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
                 .fixedSize()
-            Button(action: { model.mcp.remove(server) }) { PillLabel(title: "Remove", symbol: nil, key: nil) }
+            Button(action: remove) { PillLabel(title: "Remove", symbol: nil, key: nil) }
                 .buttonStyle(PillStyle(kind: .quiet))
                 .fixedSize()
         }
     }
 
+    /// "Open again" for this server's page.
+    func reopen() {
+        server.signInSession.map(model.reopenMcpPage)
+    }
+
+    func select() {
+        model.mcp.selected = server.id
+    }
+
+    func signIn() {
+        model.signInMcpServer(server)
+    }
+
+    func edit() {
+        model.mcp.beginEdit(server)
+    }
+
+    func remove() {
+        model.mcp.remove(server)
+    }
+
+    /// Why Sign in is off, or what it does.
+    static func signInHelp(_ server: McpServerEntry, agent: AgentKind?) -> String {
+        server.signInSession == nil ? noSession(agent) : "Open the server’s sign-in page"
+    }
+
+    /// The sheet's agent; Claude when the sheet is closing.
     static func noSession(_ agent: AgentKind?) -> String {
         "Start a " + AgentBadge.style(for: agent ?? .claude).label + " session in this project to sign in."
     }

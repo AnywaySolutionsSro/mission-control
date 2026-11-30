@@ -88,10 +88,7 @@ enum McpCommandBuilder {
             object["url"] = .string(spec.url ?? "")
             if !spec.headers.isEmpty { object["headers"] = settings(spec.headers, masked: masked) }
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // A `JSONValue` of strings, arrays and objects always encodes.
-        return (try? encoder.encode(JSONValue.object(object))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return ClaudeJSONWriter.text(.object(object))
     }
 
     private static func settings(_ settings: [McpSetting], masked: Bool) -> JSONValue {

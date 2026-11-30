@@ -19,8 +19,8 @@ struct McpServerFormView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Metrics.md) {
                     row("Name") { SetupField(placeholder: "my-server", text: bind(\.name), mono: true) }
-                    row("Kept") { choices(draft.scopes, selected: draft.scope, label: McpServerEntryRow.scopeText) { set(\.scope, $0) } }
-                    row("Kind") { choices(draft.transports, selected: draft.transport, label: Self.kindText) { set(\.transport, $0) } }
+                    row("Kept") { choices(draft.scopes, selected: draft.scope, label: McpServerEntryRow.scopeText, pick: pickScope) }
+                    row("Kind") { choices(draft.transports, selected: draft.transport, label: Self.kindText, pick: pickTransport) }
                     if draft.transport == .stdio {
                         programFields
                     } else {
@@ -96,7 +96,7 @@ struct McpServerFormView: View {
     ) -> some View {
         HStack(spacing: Metrics.xxs) {
             ForEach(values, id: \.self) { value in
-                OptionChip(title: label(value), symbol: nil, isSelected: value == selected, action: { pick(value) })
+                McpChoiceChip(title: label(value), isSelected: value == selected, value: value, pick: pick)
             }
         }
     }
@@ -105,13 +105,9 @@ struct McpServerFormView: View {
         row(title) {
             VStack(alignment: .leading, spacing: Metrics.xs) {
                 ForEach(draft[keyPath: path]) { setting in
-                    McpSettingRow(
-                        setting: setting, namePlaceholder: namePlaceholder,
-                        onChange: { changed in replace(path, changed) }, onRemove: { remove(path, setting.id) })
+                    McpSettingRow(form: self, path: path, setting: setting, namePlaceholder: namePlaceholder)
                 }
-                Button(action: { add(path) }) { PillLabel(title: "Add", symbol: "plus", key: nil) }
-                    .buttonStyle(PillStyle(kind: .quiet))
-                    .fixedSize()
+                McpAddSettingButton(form: self, path: path)
             }
         }
     }
@@ -127,7 +123,15 @@ struct McpServerFormView: View {
 
     // MARK: Edits
 
-    private func bind(_ path: WritableKeyPath<McpServerDraft, String>) -> Binding<String> {
+    func pickScope(_ scope: McpScope) {
+        set(\.scope, scope)
+    }
+
+    func pickTransport(_ transport: McpTransport) {
+        set(\.transport, transport)
+    }
+
+    func bind(_ path: WritableKeyPath<McpServerDraft, String>) -> Binding<String> {
         let (mcp, draft) = (mcp, draft)
         return Binding(get: { draft[keyPath: path] }, set: { value in
             var next = draft
@@ -136,32 +140,64 @@ struct McpServerFormView: View {
         })
     }
 
-    private func set<Value>(_ path: WritableKeyPath<McpServerDraft, Value>, _ value: Value) {
+    func set<Value>(_ path: WritableKeyPath<McpServerDraft, Value>, _ value: Value) {
         var next = draft
         next[keyPath: path] = value
         mcp.update(next)
     }
 
-    private func add(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>) {
+    func add(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>) {
         set(path, draft[keyPath: path] + [McpDraftSetting()])
     }
 
-    private func replace(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>, _ changed: McpDraftSetting) {
+    func replace(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>, _ changed: McpDraftSetting) {
         set(path, draft[keyPath: path].map { $0.id == changed.id ? changed : $0 })
     }
 
-    private func remove(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>, _ id: UUID) {
+    func remove(_ path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>, _ id: UUID) {
         set(path, draft[keyPath: path].filter { $0.id != id })
+    }
+}
+
+/// One choice of the form (a scope or a kind).
+struct McpChoiceChip<Value>: View {
+    let title: String
+    let isSelected: Bool
+    let value: Value
+    let pick: (Value) -> Void
+
+    var body: some View {
+        OptionChip(title: title, symbol: nil, isSelected: isSelected, action: choose)
+    }
+
+    func choose() {
+        pick(value)
+    }
+}
+
+/// "Add" under the variables or headers: a blank row.
+struct McpAddSettingButton: View {
+    let form: McpServerFormView
+    let path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>
+
+    var body: some View {
+        Button(action: add) { PillLabel(title: "Add", symbol: "plus", key: nil) }
+            .buttonStyle(PillStyle(kind: .quiet))
+            .fixedSize()
+    }
+
+    func add() {
+        form.add(path)
     }
 }
 
 /// One variable or header: its name, and its value in a secure field ("Unchanged" when an
 /// edit keeps it).
 struct McpSettingRow: View {
+    let form: McpServerFormView
+    let path: WritableKeyPath<McpServerDraft, [McpDraftSetting]>
     let setting: McpDraftSetting
     let namePlaceholder: String
-    let onChange: (McpDraftSetting) -> Void
-    let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: Metrics.xs) {
@@ -173,19 +209,23 @@ struct McpSettingRow: View {
                 .padding(.horizontal, Metrics.md)
                 .frame(height: Metrics.controlHeight + 4)
                 .background(Palette.well, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
-            Button(action: onRemove) { Image(systemName: "minus.circle") }
+            Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.textSecondary)
                 .help("Remove")
         }
     }
 
-    private func field(_ path: WritableKeyPath<McpDraftSetting, String>) -> Binding<String> {
-        let (setting, onChange) = (setting, onChange)
-        return Binding(get: { setting[keyPath: path] }, set: { value in
+    func remove() {
+        form.remove(path, setting.id)
+    }
+
+    func field(_ field: WritableKeyPath<McpDraftSetting, String>) -> Binding<String> {
+        let (setting, form, path) = (setting, form, path)
+        return Binding(get: { setting[keyPath: field] }, set: { value in
             var next = setting
-            next[keyPath: path] = value
-            onChange(next)
+            next[keyPath: field] = value
+            form.replace(path, next)
         })
     }
 }

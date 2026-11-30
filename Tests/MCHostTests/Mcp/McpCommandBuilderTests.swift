@@ -71,3 +71,16 @@ import Testing
         #expect(B.getArgs("web", agent: .codex) == ["mcp", "get", "web", "--json"])
     }
 }
+
+/// MCP1: what a spec without its program or address would build. The host never builds one
+/// (`McpValidation` refuses it first), but the builder writes an empty field, never a crash.
+@Suite struct McpCommandBuilderEdgeTests {
+    @Test func aMissingProgramOrAddressIsWrittenEmpty() {
+        let program = McpServerSpec(name: "p", scope: .user, transport: .stdio)
+        let address = McpServerSpec(name: "a", scope: .user, transport: .http)
+        #expect(McpCommandBuilder.claudeJSON(program, masked: false) == #"{"args":[],"command":"","type":"stdio"}"#)
+        #expect(McpCommandBuilder.claudeJSON(address, masked: false) == #"{"type":"http","url":""}"#)
+        #expect(McpCommandBuilder.codexAdd(program).args == ["mcp", "add", "p", "--", ""])
+        #expect(McpCommandBuilder.codexAdd(address).args == ["mcp", "add", "a", "--url", ""])
+    }
+}
