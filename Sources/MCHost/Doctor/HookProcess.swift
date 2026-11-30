@@ -46,7 +46,7 @@ public struct SpawnedHookProcess: HookProcessRunning {
     private static func collect(_ child: Spawn.Child, timeout: Duration, limit: Int) -> HookProcessOutput {
         let group = GroupKiller(pid: child.pid)
         let deadline = DispatchWorkItem { group.kill(timedOut: true) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds(timeout), execute: deadline)
+        hookDeadlines.asyncAfter(deadline: .now() + seconds(timeout), execute: deadline)
         let readers = DispatchGroup()
         let boxes = [KeptBytes(limit: limit), KeptBytes(limit: limit)]
         let stop = Mutex(false)
@@ -75,6 +75,11 @@ public struct SpawnedHookProcess: HookProcessRunning {
         return Double(whole) + Double(fraction) / 1e18
     }
 }
+
+/// Where a hook's time limit fires. A queue of its own is served by a thread of its own when
+/// Dispatch's shared pool is busy, so a held pool never lets a hook run past its limit. Its
+/// work is a signal, never a wait.
+private let hookDeadlines = DispatchQueue(label: "octopod.hook-process.deadlines")
 
 /// Kills one hook's process group, at most until its leader has exited and been marked so:
 /// no signal can reach a later group that reused the id.

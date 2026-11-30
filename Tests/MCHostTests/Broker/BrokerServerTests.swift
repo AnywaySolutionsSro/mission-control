@@ -20,7 +20,7 @@ final class BrokerClient: Sendable {
 
     /// The next message; nil when the connection has ended or the line does not decode.
     func next() async -> BrokerToHost? {
-        guard let line = await channel.readLine() else { return nil }
+        guard let line = await boundedLine(channel) else { return nil }
         return try? BrokerLine.decode(BrokerToHost.self, from: line, maxBytes: .max)
     }
 
@@ -36,7 +36,7 @@ final class BrokerClient: Sendable {
     }
 
     var endsWithoutAReply: Bool {
-        get async { await channel.readLine() == nil }
+        get async { await boundedLine(channel) == nil }
     }
 }
 
@@ -106,12 +106,15 @@ private struct RawHost {
     func write(_ bytes: [UInt8]) -> Bool { Darwin.write(descriptor, bytes, bytes.count) == bytes.count }
 
     /// The broker closed the connection without a byte, read off the cooperative pool.
+    /// Bounded: giving up shuts this end down, which ends the read.
     var endsWithoutAReply: Bool {
         get async {
-            await withCheckedContinuation { done in
-                Thread.detachNewThread { [descriptor] in
-                    var byte: UInt8 = 0
-                    done.resume(returning: Darwin.read(descriptor, &byte, 1) <= 0)
+            await bounded(wake: { [descriptor] in _ = shutdown(descriptor, SHUT_RDWR) }) {
+                await withCheckedContinuation { done in
+                    Thread.detachNewThread { [descriptor] in
+                        var byte: UInt8 = 0
+                        done.resume(returning: Darwin.read(descriptor, &byte, 1) <= 0)
+                    }
                 }
             }
         }
@@ -398,8 +401,13 @@ private struct RawHost {
         _ = Darwin.write(descriptor, bytes, bytes.count)
     }
 
-    /// Reads the other end until it closes, off the cooperative pool.
+    /// Reads the other end until it closes, off the cooperative pool. Bounded: giving up
+    /// shuts that end down.
     private func drain(_ descriptor: Int32) async -> Int {
+        await bounded(wake: { _ = shutdown(descriptor, SHUT_RDWR) }) { await readToTheEnd(descriptor) }
+    }
+
+    private func readToTheEnd(_ descriptor: Int32) async -> Int {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread {
                 var total = 0
@@ -414,19 +422,19 @@ private struct RawHost {
         let (channel, other) = try pair(.init(maxLineBytes: 8))
         defer { close(other) }
         write("a\nbb\n\n" + String(repeating: "x", count: 9) + "\nc\n", to: other)
-        #expect(await channel.readLine() == Data("a".utf8))
-        #expect(await channel.readLine() == Data("bb".utf8))
-        #expect(await channel.readLine() == Data())
-        #expect(await channel.readLine() == nil)
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == Data("a".utf8))
+        #expect(await boundedLine(channel) == Data("bb".utf8))
+        #expect(await boundedLine(channel) == Data())
+        #expect(await boundedLine(channel) == nil)
+        #expect(await boundedLine(channel) == nil)
     }
 
     @Test func theEndOfTheStreamEndsReadingAndAnUnfinishedLineIsNotALine() async throws {
         let (channel, other) = try pair()
         write("whole\nhalf", to: other)
         close(other)
-        #expect(await channel.readLine() == Data("whole".utf8))
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == Data("whole".utf8))
+        #expect(await boundedLine(channel) == nil)
     }
 
     @Test func aSlowReaderIsCongestionAndReadingEndsIt() async throws {
@@ -458,7 +466,7 @@ private struct RawHost {
         // The third megabyte would pass the cap: the reader is too far behind to keep.
         channel.send(Data(repeating: 120, count: 1 << 20))
         #expect(!channel.isCongested)
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == nil)
     }
 
     @Test func aMessageHasADeadlineNotAnIdleTime() async throws {
@@ -498,7 +506,7 @@ private struct RawHost {
         now.withLock { $0 += .seconds(6) }
         #expect(fire() == 0)
         #expect(!channel.isCongested)
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == nil)
         // A check that comes after the connection closed does nothing.
         channel.send(Data("late\n".utf8))
         #expect(scheduled.withLock { $0.isEmpty })
@@ -520,9 +528,10 @@ private struct RawHost {
         channel.send(Data(repeating: 120, count: 4 << 20))
         channel.send(Data("never written\n".utf8))
         #expect(channel.isCongested)
-        await channel.drained()
+        // Only the deadline ends the wait: bounded, so a deadline that never fires fails here.
+        await bounded(wake: { channel.close() }) { await channel.drained() }
         #expect(!channel.isCongested)
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == nil)
     }
 
     @Test func aWriteToAPeerThatLeftClosesTheConnection() async throws {
@@ -530,14 +539,14 @@ private struct RawHost {
         close(other)
         channel.send(Data("anyone?\n".utf8))
         await channel.finish()
-        #expect(await channel.readLine() == nil)
+        #expect(await boundedLine(channel) == nil)
     }
 
     @Test func closingWakesAPendingReadAndAWaitingSender() async throws {
         let (channel, other) = try pair(.init(highWater: 16))
         defer { close(other) }
         channel.send(Data(repeating: 120, count: 4 << 20))
-        async let line = channel.readLine()
+        async let line = boundedLine(channel)
         async let waited: Void = channel.drained()
         try await Task.sleep(for: .milliseconds(50))
         channel.close()
