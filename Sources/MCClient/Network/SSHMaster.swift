@@ -30,27 +30,48 @@ public struct SSHMaster: Sendable {
     }
 
     /// Asks both masters to close every channel and exit, at the same time. Does nothing
-    /// without multiplexing; failures (no master running) are ignored. A master's socket
-    /// that ssh found nobody listening on is removed (`SSHControlDirectory.removeDeadSocket`);
-    /// no other socket in the directory is touched.
+    /// without multiplexing; failures (no master running) are ignored. Alongside, `ssh -G`
+    /// names each master's socket; a socket that ssh found nobody listening on, at exactly
+    /// that path, is removed (`SSHControlDirectory.removeDeadSocket`). No other socket in the
+    /// directory is touched.
     public func exit() async {
-        var masters: [String: [String]] = [:]
+        var masters: [String: SSHOptions] = [:]
         for options in [options, options.forControlChannel] {
-            if let path = options.controlPath, let arguments = options.control(.exit, host: host) {
-                masters[path] = arguments
+            if let path = options.controlPath {
+                masters[path] = options
             }
         }
         guard !masters.isEmpty else { return }
-        let (launcher, timeout) = (launcher, timeout)
-        let reports = await withTaskGroup(of: (String, String?).self) { group in
-            for (path, arguments) in masters {
-                group.addTask { (path, await Self.run(arguments: arguments, launcher: launcher, timeout: timeout)) }
+        let (host, launcher, timeout) = (host, launcher, timeout)
+        let reports = await withTaskGroup(of: Report.self) { group in
+            for (path, options) in masters {
+                group.addTask { await Self.report(path: path, options: options, host: host, launcher: launcher, timeout: timeout) }
             }
             return await group.reduce(into: []) { $0.append($1) }
         }
-        for (path, stderr) in reports {
-            options.controlDirectory?.removeDeadSocket(reportedBy: stderr, controlPath: path)
+        for report in reports {
+            options.controlDirectory?.removeDeadSocket(
+                reportedBy: report.stderr, expandedPath: report.expandedPath, controlPath: report.controlPath)
         }
+    }
+
+    /// What one master's `ssh -O exit` said, and where `ssh -G` says its socket is.
+    struct Report: Sendable {
+        let controlPath: String
+        let stderr: String?
+        let expandedPath: String?
+    }
+
+    /// Runs `ssh -O exit` and `ssh -G` for one master at the same time.
+    static func report(
+        path: String, options: SSHOptions, host: HostAddress, launcher: any ProcessLauncher, timeout: Duration
+    ) async -> Report {
+        // Both are non-nil: `options` has a ControlPath.
+        let exit = options.control(.exit, host: host) ?? []
+        let query = SSHControlPathQuery.arguments(options: options, host: host) ?? []
+        async let stderr = run(arguments: exit, launcher: launcher, timeout: timeout)
+        async let expanded = SSHControlPathQuery.run(arguments: query, launcher: launcher, timeout: timeout)
+        return Report(controlPath: path, stderr: await stderr, expandedPath: await expanded)
     }
 
     /// `exit()` for quitting, where nothing asynchronous runs afterwards: blocks the

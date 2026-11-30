@@ -274,10 +274,17 @@ final class MasterLauncher: ProcessLauncher, Sendable {
     private let fails: Bool
     /// What the pretend ssh writes to stderr for each argv.
     private let stderr: @Sendable ([String]) -> String
+    /// What the pretend `ssh -G` prints; nil keeps its stdout open until it is terminated.
+    private let configuration: @Sendable ([String]) -> String?
 
-    init(fails: Bool = false, stderr: @escaping @Sendable ([String]) -> String = { _ in "" }) {
+    init(
+        fails: Bool = false,
+        stderr: @escaping @Sendable ([String]) -> String = { _ in "" },
+        configuration: @escaping @Sendable ([String]) -> String? = { _ in nil }
+    ) {
         self.fails = fails
         self.stderr = stderr
+        self.configuration = configuration
     }
 
     struct Launch: Equatable {
@@ -285,6 +292,8 @@ final class MasterLauncher: ProcessLauncher, Sendable {
     }
 
     var launches: [Launch] { state.withLock { $0.launches.map(Launch.init) } }
+    /// The `ssh -O …` launches, without the `ssh -G` queries beside them.
+    var controlLaunches: [Launch] { launches.filter { $0.arguments.first == "-O" } }
     var terminations: Int { state.withLock { $0.terminations } }
 
     func launch(executable: URL, arguments: [String]) throws -> LaunchedProcess {
@@ -297,8 +306,14 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         }
         let message = Array(stderr(arguments).utf8)
         _ = message.withUnsafeBytes { write(errors[1], $0.baseAddress, $0.count) }
+        var lingering = [input[0], output[1], errors[1]]
+        if arguments.first == "-G", let printed = configuration(arguments) {
+            _ = Array(printed.utf8).withUnsafeBytes { write(output[1], $0.baseAddress, $0.count) }
+            _ = close(output[1])
+            lingering = [input[0], errors[1]]
+        }
         // The far ends close once, when the process is terminated.
-        let farEnds = Mutex<[Int32]>([input[0], output[1], errors[1]])
+        let farEnds = Mutex<[Int32]>(lingering)
         return LaunchedProcess(readFD: output[0], writeFD: input[1], errorFD: errors[0], terminate: { [self] in
             state.withLock { $0.terminations += 1 }
             farEnds.withLock { ends in
@@ -327,17 +342,23 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         #expect(master.host == host)
         #expect(master.options == options)
         await master.exit()
-        // Both of the key's masters: the control channel's and the shared one.
-        #expect(Set(launcher.launches.map(\.arguments)) == [
+        // Both of the key's masters: the control channel's and the shared one, each with an
+        // `ssh -G` beside it that names its socket.
+        #expect(Set(launcher.controlLaunches.map(\.arguments)) == [
             options.control(.exit, host: host)!, options.forControlChannel.control(.exit, host: host)!,
         ])
-        #expect(launcher.launches.count == 2)
-        #expect(launcher.terminations == 2)
+        #expect(Set(launcher.launches.filter { $0.arguments.first == "-G" }.map(\.arguments)) == [
+            ["-G"] + options.arguments(host: host, remoteCommand: nil),
+            ["-G"] + options.forControlChannel.arguments(host: host, remoteCommand: nil),
+        ])
+        #expect(launcher.launches.count == 4)
+        #expect(launcher.terminations == 4)
         // Asked from the control channel's own options, both commands are the same one: the
         // control master is asked once.
         let again = MasterLauncher()
         await SSHMaster(host: host, options: options.forControlChannel, launcher: again, timeout: .milliseconds(50)).exit()
-        #expect(again.launches.map(\.arguments) == [options.forControlChannel.control(.exit, host: host)!])
+        #expect(again.controlLaunches.map(\.arguments) == [options.forControlChannel.control(.exit, host: host)!])
+        #expect(again.launches.count == 2)
     }
 
     @Test func aLaunchFailureIsIgnored() async throws {
@@ -346,7 +367,7 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         let options = SSHOptions(controlDirectory: try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"]))
         let launcher = MasterLauncher(fails: true)
         await SSHMaster(host: host, options: options, launcher: launcher).exit()
-        #expect(launcher.launches.count == 2)
+        #expect(launcher.launches.count == 4)
     }
 
     @Test func exitBlockingWaitsAtMostTheTimeout() throws {
@@ -357,7 +378,7 @@ final class MasterLauncher: ProcessLauncher, Sendable {
         let start = ContinuousClock.now
         SSHMaster(host: host, options: options, launcher: launcher, timeout: .milliseconds(50)).exitBlocking()
         #expect(ContinuousClock.now - start < .seconds(2))
-        #expect(launcher.launches.count == 2)
+        #expect(launcher.controlLaunches.count == 2)
         #expect(SSHMaster.defaultTimeout == .seconds(3))
     }
 }

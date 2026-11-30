@@ -106,16 +106,21 @@ public struct SSHControlDirectory: Sendable, Equatable {
     /// Removes the socket of the master behind `controlPath` (one of this directory's
     /// `controlPath(appKey:controlChannel:)` values) when ssh's `stderr` from `ssh -O …` on
     /// it says the connect was refused, and only if all of these hold now:
-    /// - the path ssh names is that master's own: this directory, the master's prefix, then
-    ///   exactly 40 lowercase hex characters (never ssh's temporary name, another key's or
-    ///   channel's master, or a file elsewhere);
+    /// - the path ssh names is exactly `expandedPath`, that master's `ControlPath` as
+    ///   `ssh -G` expands it (`SSHControlPathQuery`), and has that master's shape: this
+    ///   directory, the master's prefix, then exactly 40 lowercase hex characters (never
+    ///   ssh's temporary name, another key's, channel's or host's master, or a file elsewhere);
     /// - it is a socket owned by `owner` (`lstat`, so never through a symlink);
-    /// - a connect to it is refused (`ECONNREFUSED`): no master answers;
+    /// - a connect to it is refused (`ECONNREFUSED`): no master answers. A live master whose
+    ///   mux backlog is full refuses the same way (Darwin), so its socket is removed too; that
+    ///   master then keeps running until `ControlPersist` ends;
     /// - it is still the same file (device and inode) when it is unlinked.
     /// Anything else, a live master included, is left alone. Returns whether it removed one.
     @discardableResult
-    public func removeDeadSocket(reportedBy stderr: String?, controlPath: String, owner: uid_t = getuid()) -> Bool {
-        guard let reported = stderr.flatMap(Self.refusedSocket),
+    public func removeDeadSocket(
+        reportedBy stderr: String?, expandedPath: String?, controlPath: String, owner: uid_t = getuid()
+    ) -> Bool {
+        guard let reported = stderr.flatMap(Self.refusedSocket), reported == expandedPath,
               isOwnSocket(reported, controlPath: controlPath) else { return false }
         var before = stat()
         guard lstat(reported, &before) == 0, before.st_mode & S_IFMT == S_IFSOCK, before.st_uid == owner,
@@ -145,9 +150,9 @@ public struct SSHControlDirectory: Sendable, Equatable {
     }
 
     /// `errno` from connecting to the socket at `file`, or 0 when something accepted.
-    static func connectError(_ file: String) -> Int32 {
-        // Should `socket` fail, `connect` on -1 fails with `EBADF`, which never removes.
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    static func connectError(_ file: String, makeSocket: () -> Int32 = { socket(AF_UNIX, SOCK_STREAM, 0) }) -> Int32 {
+        let fd = makeSocket()
+        guard fd >= 0 else { return errno }
         defer { close(fd) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var address = sockaddr_un()
