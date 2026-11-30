@@ -474,7 +474,10 @@ in it is Octopod's own.
   presence. `ClientMessage.runCommand` carries the proof, and the engine is to check it with
   this function before it calls `perform`. Nothing calls it yet.
 - `notAsText` is the set of names `send` refuses as a message's first word, typed as the
-  name itself or as an alias the CLI lists for that built-in (`builtinName`): `presenceText`
+  name itself or as an alias the CLI lists for that built-in, compared without regard to case
+  (`paletteOnlyCommand`: `/Mcp` and `/LOGIN` are refused as `/mcp` and `/login`; whether the
+  CLI itself resolves another case is live check 1.14, and a refusal too many is the safe
+  side). The refusal names the built-in in lower case: `presenceText`
   (`rewind`, `add-dir`, `reload-plugins`, `reload-skills`, `mcp`, `permissions`), every
   `terminalOnly` name and every `hidden` name. Typed as text they would go round the
   presence check or reach a command Octopod does not offer. `/compact`, `/clear` and the

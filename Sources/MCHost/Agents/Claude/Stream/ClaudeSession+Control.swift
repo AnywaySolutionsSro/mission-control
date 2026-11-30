@@ -19,15 +19,14 @@ extension ClaudeSession {
     ///
     /// A message whose first word is a slash command that needs presence, a terminal, or is
     /// not offered (`ClaudeParity.notAsText`), or an alias the CLI lists for one, is refused: typed as text it would go round
-    /// the checks its palette row has.
+    /// the checks its palette row has. Names are compared without regard to case
+    /// (`paletteOnlyCommand`), so `/Compact` is refused as `/compact` is.
     public func send(_ input: AgentInput) async throws(AgentFailure) -> SendReceipt {
         try requireRunning()
         guard !input.queueForNextTurn else { throw .unsupported("queue for the next turn") }
         guard !input.text.isEmpty, input.text.utf8.count <= Self.maxInputBytes else { throw .refused("message size") }
         // The name refused is the built-in's own, also when an alias of it was typed.
-        if let name = Self.slashName(input.text).map(builtinName), ClaudeParity.notAsText.contains(name) {
-            throw .refused("Use the command palette for /\(name)")
-        }
+        if let name = paletteOnlyCommand(input.text) { throw .refused("Use the command palette for /\(name)") }
         // Messages go out in the order they were sent: each waits for the one before it,
         // whose images may still be being read. Every step of a send is bounded in real time.
         let earlier = sendTail
