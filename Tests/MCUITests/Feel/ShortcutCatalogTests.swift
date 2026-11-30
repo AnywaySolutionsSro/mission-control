@@ -24,7 +24,7 @@ struct ShortcutCatalogTests {
             shortcut.intent == .pagePrevious || shortcut.intent == .pageNext ? .transient(.shortcuts) : .transient(.rewind)
         // The Supervisor's keys are routed by `AssistantKeys`, the feed's by `SuggestionKey`
         // (both checked below), not by focus.
-        case .thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor, .suggestions: .sidebar
+        case .thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor, .suggestions, .mcpServers: .sidebar
         }
     }
 
@@ -53,7 +53,7 @@ struct ShortcutCatalogTests {
     }
 
     @Test func everyHintNamesARoutableKey() {
-        let assistant: Set<Shortcut.Scope> = [.thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor]
+        let assistant: Set<Shortcut.Scope> = [.thread, .proposalCard, .board, .briefSheet, .palette, .memory, .noteEditor, .mcpServers]
         for shortcut in ShortcutCatalog.all where assistant.contains(shortcut.scope) {
             #expect(AssistantKeys.intent(for: shortcut.keys, in: shortcut.scope) == shortcut.intent, "\(shortcut.id)")
         }

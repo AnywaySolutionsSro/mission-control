@@ -219,6 +219,10 @@ enum WireCase {
 public enum CommandOutput: Sendable, Hashable {
     case done, text(String), table(title: String, rows: [[String]]), mcp([McpServerInfo])
     case rewindPreview(files: [String], added: Int, removed: Int), openURL(String), forked(conversationId: String)
+    /// An MCP server's sign-in page (`mcpLogin`), and the localhost port of the Studio its
+    /// agent waits on for the callback (nil: the page needs no callback here). The client
+    /// forwards only that port, and only when the page's `redirect_uri` names it.
+    case signInPage(url: String, callbackPort: Int?)
     /// An output from a newer host; the client only says the command ran.
     case unknown
 }
@@ -227,11 +231,11 @@ public enum CommandOutput: Sendable, Hashable {
 /// newer host's output decodes as `.unknown` instead of ending the connection.
 extension CommandOutput: Codable {
     private enum Case: String, CodingKey {
-        case done, text, table, mcp, rewindPreview, openURL, forked, unknown
+        case done, text, table, mcp, rewindPreview, openURL, forked, signInPage, unknown
     }
 
     private enum Fields: String, CodingKey {
-        case title, rows, files, added, removed, conversationId
+        case title, rows, files, added, removed, conversationId, url, callbackPort
         case value = "_0"
     }
 
@@ -256,6 +260,9 @@ extension CommandOutput: Codable {
                 removed: try fields.decode(Int.self, forKey: .removed))
         case .openURL: self = .openURL(try fields.decode(String.self, forKey: .value))
         case .forked: self = .forked(conversationId: try fields.decode(String.self, forKey: .conversationId))
+        case .signInPage:
+            self = .signInPage(
+                url: try fields.decode(String.self, forKey: .url), callbackPort: try fields.decodeIfPresent(Int.self, forKey: .callbackPort))
         case .unknown: self = .unknown
         }
     }
@@ -286,6 +293,10 @@ extension CommandOutput: Codable {
         case .forked(let conversationId):
             var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .forked)
             try fields.encode(conversationId, forKey: .conversationId)
+        case .signInPage(let url, let callbackPort):
+            var fields = container.nestedContainer(keyedBy: Fields.self, forKey: .signInPage)
+            try fields.encode(url, forKey: .url)
+            try fields.encodeIfPresent(callbackPort, forKey: .callbackPort)
         case .unknown:
             _ = container.nestedContainer(keyedBy: Fields.self, forKey: .unknown)
         }

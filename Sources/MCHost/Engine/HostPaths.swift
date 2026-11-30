@@ -44,6 +44,9 @@ public struct HostPaths: Sendable, Equatable {
     /// The empty folder the usage probes run in (`HostEngine+UsageProbe`): no project's
     /// settings or MCP servers are found there, and whatever an agent writes for it lands here.
     public var usageProbeDir: URL { root.appendingPathComponent("usage-probe") }
+    /// The empty folder the agents' CLIs run in for the user's own MCP servers, so that no
+    /// project's servers are listed with them (`HostEngine+Mcp`). Created 0700.
+    public var mcpDir: URL { root.appendingPathComponent("mcp") }
 
     /// `~/Library/Application Support/Octopod`. Never moves anything: the app's entry point
     /// moves the pre-rename `MissionControl` folder first (`DataFolderMigration`).

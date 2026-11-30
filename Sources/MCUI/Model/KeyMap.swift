@@ -191,6 +191,9 @@ public enum KeyIntent: Hashable, Sendable {
     /// The suggestions feed, while its list has the keyboard: Return acts on the row (its
     /// button), `d` or ⌫ dismisses, `s` and `S` snooze (`SuggestionKey`).
     case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
+    /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
+    /// list again, `a` shows the other agent's.
+    case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -216,6 +219,7 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
+        .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

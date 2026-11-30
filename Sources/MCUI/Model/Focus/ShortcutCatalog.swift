@@ -25,6 +25,8 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
         /// The suggestions feed's list: its keys are its view's own (`SuggestionKey`), listed
         /// here for the overlay and the hints.
         case suggestions
+        /// The MCP servers sheet: its keys are its view's own, read from these rows.
+        case mcpServers
     }
 
     public init(
@@ -55,6 +57,23 @@ public enum ShortcutCatalog {
     private static let tabKey = KeyEquivalent.tab.character
 
     public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant + grants + suggestions
+        + mcp
+
+    /// The MCP servers sheet (a project's page, Settings › Agents, a session's MCP panel).
+    static let mcp: [Shortcut] = [
+        Shortcut("mcp-next", plain("j"), "Next server", .moveNext, .mcpServers),
+        Shortcut("mcp-next-arrow", .down, "Next server", .moveNext, .mcpServers),
+        Shortcut("mcp-previous", plain("k"), "Previous server", .movePrevious, .mcpServers),
+        Shortcut("mcp-previous-arrow", .up, "Previous server", .movePrevious, .mcpServers),
+        Shortcut("mcp-add", plain("n"), "Add a server", .addMcpServer, .mcpServers),
+        Shortcut("mcp-edit", plain("e"), "Edit the server", .editMcpServer, .mcpServers),
+        Shortcut("mcp-remove", .delete, "Remove the server (shows the command first)", .removeMcpServer, .mcpServers),
+        Shortcut("mcp-sign-in", plain("s"), "Sign the server in", .signInMcpServer, .mcpServers),
+        Shortcut("mcp-refresh", plain("r"), "Read the list again", .refreshMcpServers, .mcpServers),
+        Shortcut("mcp-agent", plain("a"), "The other agent's servers", .switchMcpAgent, .mcpServers),
+        Shortcut("mcp-save", KeyInput(key: returnKey, modifiers: .command), "Show the command, then run it", .confirm, .mcpServers),
+        Shortcut("mcp-close", .escape, "Back, or close", .cancel, .mcpServers),
+    ]
 
     /// Revoking every standing grant (assistant spec §8.4): one chord, from anywhere. Listed in
     /// the overlay only while the host has grants switched on (`active(for:session:grants:)`).
@@ -357,8 +376,9 @@ public enum AssistantKeys {
     /// What `input` asks for in `scope`; nil when it is not one of that scope's keys.
     public static func intent(for input: KeyInput, in scope: Shortcut.Scope) -> KeyIntent? {
         let key = input.canonical
-        // The sheet's Start is ⌘↩; everywhere else ⌘ and ⌃ stay the window's.
-        guard scope == .briefSheet || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
+        // The brief sheet's Start and the MCP sheet's Show the command / Run are ⌘↩;
+        // everywhere else ⌘ and ⌃ stay the window's.
+        guard scope == .briefSheet || scope == .mcpServers || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
         return ShortcutCatalog.intent(for: key, in: [scope])
     }
 

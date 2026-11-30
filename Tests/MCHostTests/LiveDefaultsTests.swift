@@ -77,6 +77,13 @@ import Testing
         ],
         // The broker's real system is named by its program's `main` alone, never by default.
         "BrokerSystem = .live": [],
+        // The real browser: the app, and default arguments from before this rule (each test
+        // that builds `PortsModel` or `SignInModel` passes its own, see below). Do not add to them.
+        "NSWorkspace.shared": [
+            compositionRoot, "Sources/MCUI/Model/Git/GitPanelModel.swift", "Sources/MCUI/Model/SignIn/SignInModel.swift",
+            "Sources/MCUI/Views/Artifacts/ArtifactsModel.swift", "Sources/MCUI/Views/Ports/PortsModel.swift",
+            "Sources/MCUI/Views/Session/CommandOutputView.swift",
+        ],
     ]
 
     /// Names of live factories no test may use: the app's environment and its pieces that
@@ -154,6 +161,13 @@ import Testing
             }
             for call in Self.calls(of: "locate", in: file.code, anyReceiver: true) where call.contains("lookup:") {
                 #expect(call.contains("isExecutable:"), "\(file.path) locates git on the real disk: \(call.prefix(120))")
+            }
+            // A sign-in or a port opens the real browser unless the test names its opener.
+            // `PortsModelTests` checks the default once, opening nothing.
+            for name in ["PortsModel", "SignInModel"] where !file.path.hasSuffix("/PortsModelTests.swift") {
+                for call in Self.calls(of: name, in: file.code) {
+                    #expect(call.contains("opener:"), "\(file.path) builds a \(name) that opens the real browser: \(call.prefix(120))")
+                }
             }
             #expect(!file.code.contains("HostRuntime.standard("), "\(file.path) calls the app's own host factory")
             #expect(!file.code.contains("HostRuntime.headless("), "\(file.path) calls the app's own host factory")

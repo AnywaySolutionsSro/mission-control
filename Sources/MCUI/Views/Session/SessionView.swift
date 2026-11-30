@@ -99,9 +99,24 @@ struct SessionView: View {
         if let open = model.panels.open, open.sessionId == session.id {
             SessionPanelSheet(
                 panel: open.panel, state: model.panels.state(open.panel, sessionId: session.id), agent: session.agent,
-                signIn: model.mcpSignIn(sessionId: session.id), isOffline: model.connection != .connected, now: model.now,
-                onSignIn: signInMcp, onClose: model.closePanel)
+                signIn: model.mcpSignIn(sessionId: session.id), signInTitle: model.mcpSignInTitle(for: session.agent),
+                isOffline: model.connection != .connected, now: model.now, onSignIn: signInMcp, onClose: model.closePanel,
+                onManageMcp: manageMcpAction, onOpenMcp: openMcpPage)
         }
+    }
+
+    /// "Manage servers…", only with a Studio that serves it.
+    var manageMcpAction: (() -> Void)? {
+        guard model.mcpServersUnavailable == nil else { return nil }
+        return manageMcp
+    }
+
+    func manageMcp() {
+        model.openMcpServers(forSession: session.id)
+    }
+
+    func openMcpPage() {
+        model.openMcpPage(sessionId: session.id)
     }
 
     func signInMcp(_ server: String) {

@@ -400,6 +400,20 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// second send is refused ("that message was already sent"). Needs `HostFeature.grants`; to
     /// an older host the client sends `sendText` as before.
     case sendProposedReply(messageId: UUID, projectPath: String, text: String)
+
+    // MCP servers (`HostFeature.mcpServers`). A client sends none of them to a host without it.
+    /// The servers `agent` has for project `projectPath` (all its scopes merged), or the
+    /// user's own when nil: answered with `mcpServers`.
+    case listMcpServers(agent: AgentKind, projectPath: String?)
+    /// What `change` would run, with every secret masked: answered with `mcpChangePreview`
+    /// and its single-use token. Nothing runs yet.
+    case previewMcpChange(agent: AgentKind, projectPath: String?, change: McpChange)
+    /// Runs the previewed change `token` names: answered with `mcpChangeResult`, then a fresh
+    /// `mcpServers`. From a laptop it needs a proof for exactly that preview
+    /// (`PresenceStatement.mcpChange`).
+    case confirmMcpChange(token: UUID, proof: PresenceProof? = nil)
+    /// The user cancelled the preview `token`: the host forgets it (and the secrets it holds).
+    case discardMcpChange(token: UUID)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -566,6 +580,12 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case auditEntries([GrantActivity])
     /// The answer to `ClientMessage.supervisorHelping`: the last seven days' counts.
     case supervisorHelping(HelpingReport)
+    /// An agent's MCP servers for a project, or the user's own (`HostFeature.mcpServers`).
+    case mcpServers(McpServerList)
+    /// What a change would run (`previewMcpChange`).
+    case mcpChangePreview(McpChangePreview)
+    /// What a confirmed change came to (`confirmMcpChange`).
+    case mcpChangeResult(McpChangeResult)
 }
 
 /// One "Don't suggest this again": a subject of `kind`, or (nil) the whole kind.

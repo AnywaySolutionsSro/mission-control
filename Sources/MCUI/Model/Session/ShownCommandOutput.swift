@@ -53,7 +53,8 @@ public struct ShownCommandOutput: Equatable, Identifiable, Sendable {
         case .table(let title, let rows): table(title: title, rows: rows)
         case .mcp(let servers): .mcp(servers.prefix(Limits.servers).map(mcpRow))
         // Rewind previews are the rewind surface's; here one only says it ran.
-        case .rewindPreview: .done("The command ran.")
+        // So is a sign-in page: only the sign-in that asked for it shows it.
+        case .rewindPreview, .signInPage: .done("The command ran.")
         case .openURL(let link): self.link(link)
         }
     }

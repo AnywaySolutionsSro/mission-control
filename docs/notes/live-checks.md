@@ -126,6 +126,29 @@ In the installed app, on the Studio and then on the MacBook where an item says s
 | 4.1 | `OCTOPOD_LIVE=1 OCTOPOD_GOLDENS_KEY=… scripts/supervisor-goldens.sh`, once (A17) | The rubric scores the script reports, and the results file it writes | The rubric thresholds the script reports are met. Commit the results file. This run is also A11's hand-run live smoke of the Supervisor streaming API |
 | 4.2 | In the app, ask the Supervisor panel a question | The reply | Text streams in, and Stop ends it |
 
+## 5. MCP servers (MCP1)
+
+Use the scratch repo and a throwaway server: a stdio one that does nothing (`/usr/bin/true`),
+or an HTTP test server you run yourself. A user-scope server is a global write: list the
+servers with `claude mcp list` and `codex mcp list` before and after, and remove what the
+walk added. The sign-in items need a real OAuth MCP server you own a test account for.
+
+| # | Do | Look at | Pass, or what to record |
+|---|---|---|---|
+| 5.1 | Project page of the scratch repo, **MCP servers**, Claude | The list against `claude mcp list` and `claude mcp get <name>` in a terminal there | Same servers, scopes and states. Record how long the list takes with three servers (each `get` starts the server to check it) |
+| 5.2 | Add a stdio server with one variable, **Show the command**, **Run** | The confirmation, then `claude mcp get` | The command is `claude mcp add-json -s local <name> -` with the value shown as `•••`; the server exists with the value. Record whether `add-json` from Octopod's environment is refused as "inside a Claude Code session" (it must not be: Octopod drops `CLAUDECODE`) |
+| 5.3 | Edit that server, change only the program, leave the value empty | `claude mcp get` | The value is kept |
+| 5.4 | Remove it | `claude mcp list` | Gone |
+| 5.5 | The same three for Codex | `codex mcp list --json` | `codex mcp add` replaces a server of the same name, as the edit expects |
+| 5.6 | A Claude session with an OAuth server that needs sign-in: **Sign in** in the sheet, on the Studio | The browser page, then the list | `mcp_authenticate` answers `authUrl`, `requiresUserAction`, `callbackExpected`, `callbackPort` (record the answer from the journal); after signing in the state turns **Connected** without a refresh |
+| 5.7 | The same from the MacBook | The port forward and the page | The callback port is forwarded as one of the session's ports and the sign-in completes. Record if the relay refuses it |
+| 5.8 | A Codex session, the same server | `mcpServer/oauth/login` and the page | As 5.6 |
+| 5.9 | No session running: is there a way to sign in? | `claude mcp login <name>` and `codex mcp login <name> --no-browser` in a terminal, with `BROWSER` set to a script that prints | Record what each prints (the URL, a prompt for the callback URL) and whether it waits on a localhost port. Octopod signs in only through a running session today |
+| 5.10 | Nothing to run: **never** run `claude mcp <subcommand> --help` | — | In 2.1.332 a subcommand's `--help` was read as a prompt and started a model turn. Octopod never passes `--help`; agents must not either |
+| 5.11 | In a Claude session of the scratch repo, look at `mcp_status`'s answer in the journal, and at whether `claude mcp get` has a JSON or other lossless form (its help from the docs, not by running `--help`) | Whether a server's arguments come back as a list anywhere | Record it. Octopod reads Claude's arguments from `get`'s text today and makes the user check them on an edit |
+| 5.12 | Edit a stdio server whose argument holds a space (`--msg "a b"`), confirm the flagged arguments as shown | `claude mcp get` after | The confirmation shows before and after; a wrong split is visible there before Run |
+| 5.13 | Sign in from the MacBook with a page whose `callbackPort` (journal) differs from its `redirect_uri` port, if such a server exists | The panel | The page is refused ("can't show"), nothing is forwarded |
+
 ## Not live checks
 
 - Widen the F3 personal-data scan to `*.jsonl` and `*.json` when F3 merges (a code task).

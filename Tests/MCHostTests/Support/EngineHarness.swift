@@ -187,7 +187,8 @@ struct EngineHarness {
         home agentHome: String? = nil,
         agents: StubPool? = nil,
         rules: RuleEngine = RuleEngine(home: HostEngine.noHome),
-        tmuxSocket: TmuxSocketProbe = .assumeLive
+        tmuxSocket: TmuxSocketProbe = .assumeLive,
+        hookProcesses: (any HookProcessRunning)? = nil
     ) throws {
         self.agents = agents ?? StubPool()
         // Resolved (/private/var/…) because the scanner reports resolved paths.
@@ -246,7 +247,7 @@ struct EngineHarness {
             sessionPath: sessionPath,
             timeline: timeline,
             // No git runs unless the test brings its own service (and opts in to real processes).
-            gitTools: .none, hookProcesses: FakeHookProcesses(), git: git?(paths.root) ?? .none(hostRoot: paths.root),
+            gitTools: .none, hookProcesses: hookProcesses ?? FakeHookProcesses(), git: git?(paths.root) ?? .none(hostRoot: paths.root),
             review: review,
             home: agentHome,
             runtime: given ?? runtime,

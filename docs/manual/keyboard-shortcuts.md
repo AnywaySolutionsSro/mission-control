@@ -130,6 +130,22 @@ On a command's answer card: Escape closes it, ⌘⇧C copies a link, ⌘⇧O ope
 | ⌃X, then ⌃K | Ask to stop every subagent and background task (within 1.5 seconds); the question says what will stop |
 | Escape, or a click outside | Take back the "Stop all?" question; otherwise close the view, the keyboard goes back where it was |
 
+## MCP servers
+
+In the MCP servers sheet (see [MCP servers](mcp-servers.md)):
+
+| Keys | Does |
+|---|---|
+| ↓ ↑ or `j` `k` | Move through the servers |
+| `n` | Add a server |
+| `e` | Edit the server |
+| ⌫ | Remove the server (shows the command first) |
+| `s` | Sign the server in |
+| `r` | Read the list again |
+| `a` | The other agent's servers |
+| ⌘↩ | In the form: show the command. In the confirmation: run it |
+| Escape | Back, or close |
+
 ## New session panel
 
 | Keys | Does |

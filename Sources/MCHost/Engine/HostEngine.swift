@@ -122,6 +122,15 @@ public actor HostEngine {
     /// Runs the doctor's hook tests (`HostEngine+Messages.hookTestRunner`). No default: the
     /// composition root passes the real one, tests a fake.
     let hookProcesses: any HookProcessRunning
+    /// MCP server management through the agents' CLIs, on `hookProcesses` (`HostEngine+Mcp`).
+    let mcpConfig: McpConfigService
+    /// How often, and how many times, a session is asked for its servers after it handed out
+    /// an MCP sign-in page (`watchMcpSignIn`). Tests shorten it.
+    var mcpSignInWatch = McpSignInWatch.standard
+    /// The sign-ins being followed, as "session|server" (`watchMcpSignIn`).
+    var mcpWatches: Set<String> = []
+    /// Each agent and project's last list and the read under way (`listMcpServers`).
+    var mcpLists = McpListCache()
     /// Project logos (`HostEngine+Logos`).
     lazy var logos = ProjectLogoStore(directory: paths.logosDir)
 
@@ -154,6 +163,7 @@ public actor HostEngine {
     ) {
         self.lifecycle = lifecycle
         self.hookProcesses = hookProcesses
+        self.mcpConfig = McpConfigService(runner: hookProcesses, clock: clock, log: log)
         self.review = review ?? ChangeReview(tools: gitTools)
         self.agentHome = home
         self.projectHome = home ?? Self.noHome

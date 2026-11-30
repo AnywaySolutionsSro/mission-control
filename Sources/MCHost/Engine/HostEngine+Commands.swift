@@ -45,6 +45,8 @@ extension HostEngine {
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         do throws(CommandFailure) {
             let output = try await perform(command, for: session)
+            // A sign-in page handed out: the session's servers are followed until it is done.
+            if case .mcpLogin(let server) = command, Self.isSignInPage(output) { watchMcpSignIn(server, in: session.id) }
             return [.commandOutput(sessionId: session.id, command: command.name, output: output, requestId: requestId)]
         } catch {
             switch error {
@@ -95,6 +97,14 @@ extension HostEngine {
             return try await fork(session, at: itemId)
         default:
             return try await agent { () async throws(AgentFailure) in try await ensureRunning(session).perform(command) }
+        }
+    }
+
+    /// Claude's page with its callback port, or Codex's page.
+    static func isSignInPage(_ output: CommandOutput) -> Bool {
+        switch output {
+        case .signInPage, .openURL: true
+        default: false
         }
     }
 

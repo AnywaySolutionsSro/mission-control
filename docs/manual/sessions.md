@@ -82,7 +82,7 @@ Above the conversation, banners say what you should know before you type. A bann
 
 ## Open in terminal
 
-**Open in terminal** (⌘T, or **…** › **Open in terminal**) hands the conversation to the agent's own terminal app, resumed where it is. Use it for anything only the agent's terminal can do: Codex's folder trust question, a Claude MCP sign-in, or a screen Octopod doesn't offer.
+**Open in terminal** (⌘T, or **…** › **Open in terminal**) hands the conversation to the agent's own terminal app, resumed where it is. Use it for anything only the agent's terminal can do: Codex's folder trust question, or a screen Octopod doesn't offer. MCP servers are added and signed in to without it (see [MCP servers](mcp-servers.md)).
 
 - An idle session opens at once.
 - While the agent works, a bar asks **Interrupt and open in a terminal?** first: "The agent is working. Opening the terminal stops its current step; the conversation is kept." Press **Interrupt and open** (or ⌘T again, after a moment: a second press straight away, or a held key, does nothing), or **Cancel** (Escape). The question closes after 5 seconds, or when you switch session.

@@ -23,6 +23,8 @@ extension ClientMessage {
             .agentUsage
         case .supervisorHelping:
             .supervisorHelping
+        case .listMcpServers, .previewMcpChange, .confirmMcpChange, .discardMcpChange:
+            .mcpServers
         default:
             nil
         }
