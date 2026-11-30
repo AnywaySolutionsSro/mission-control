@@ -261,7 +261,8 @@ import Testing
     @Test func theSwitchIsOnAndTheBriefToolReplacesV1() {
         #expect(DelegationTools.isOffered)
         #expect(SupervisorToolGroup.delegation.name == "delegation")
-        #expect(SupervisorToolGroup.delegation.tools.map(\.name) == [DelegationTools.proposeSession, DelegationTools.proposeSessions])
+        #expect(SupervisorToolGroup.delegation.tools.map(\.name)
+            == [DelegationTools.proposeSession, DelegationTools.proposeSessions, DelegationTools.proposeGrant])
         #expect(DelegationTools.group(enabled: false).tools.isEmpty && DelegationTools.group(enabled: false).guidance.isEmpty)
         #expect(SupervisorTools.registry.tool(named: DelegationTools.proposeSessions) != nil)
         // One `propose_session`: the delegation tool's; v1's is left out of the proposals group.
@@ -271,7 +272,7 @@ import Testing
     }
 
     @Test func theToolsAreChatOnlyAndNeedAProjectThread() {
-        let names = [DelegationTools.proposeSession, DelegationTools.proposeSessions]
+        let names = [DelegationTools.proposeSession, DelegationTools.proposeSessions, DelegationTools.proposeGrant]
         let group = DelegationTools.group(enabled: true)
         #expect(group.name == "delegation" && group.tools.map(\.name) == names && !group.guidance.isEmpty)
         #expect(group.tools.allSatisfy { !$0.isReadOnly && $0.needsProject && $0.kinds == [.chat] })

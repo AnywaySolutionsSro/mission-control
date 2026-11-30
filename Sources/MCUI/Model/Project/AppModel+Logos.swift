@@ -91,10 +91,17 @@ extension AppModel {
 
     // MARK: A proposed message to a session
 
+    /// Whether the proposed message was sent: from this page, or as the host recorded it (a
+    /// standing grant sent it, on any client).
+    func isReplySent(_ messageId: UUID) -> Bool {
+        guard let page = projectPage else { return false }
+        return page.started.contains(.message(messageId)) || page.thread.first { $0.id == messageId }?.replySent == true
+    }
+
     /// "Send" on a message the supervisor proposed for a session: sent as if typed there.
     public func sendProposedReply(messageId: UUID) {
         let target = StartTarget.message(messageId)
-        guard connection == .connected, let page = projectPage, !page.started.contains(target),
+        guard connection == .connected, let page = projectPage, !isReplySent(messageId),
               let reply = page.replyProposal(messageId), projectPath(ofSession: reply.sessionId) == page.projectPath
         else { return }
         page.markStarted(target)

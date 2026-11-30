@@ -81,7 +81,7 @@ struct AssistantCardFooter: View {
         case .inert:
             InertCardLine()
         case .past(let state):
-            let (text, tone, icon) = Self.past(state, done: doneText)
+            let (text, tone, icon) = Self.past(state, done: model.doneUnderGrant(record) ? Self.grantDoneText : doneText)
             Chip(text: text, tone: tone, symbol: icon)
         case .waiting:
             Label(Self.waitingText, systemImage: "wifi.slash")
@@ -109,6 +109,7 @@ struct AssistantCardFooter: View {
     }
 
     static let waitingText = "Waiting for the Studio"
+    static let grantDoneText = "Done under your grant"
 
     static func past(_ state: SupervisorProposal.State, done: String) -> (String, ChipTone, String?) {
         switch state {

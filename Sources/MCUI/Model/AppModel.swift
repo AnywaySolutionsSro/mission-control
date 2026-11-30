@@ -123,6 +123,8 @@ public final class AppModel {
     public let board = GoalBoardStore()
     /// The assistant's proposal records and the state of their cards (A6).
     public let assistantCards = AssistantCardStore()
+    /// The standing grants (A16): the chip, the sheet and the activity.
+    public let grants = SupervisorGrantsStore()
     /// A goal's title being typed on the board.
     public internal(set) var boardEditor: GoalEditor?
     public internal(set) var toast: Toast? {
@@ -519,6 +521,8 @@ public final class AppModel {
             _ = board.apply(message)
         case .proposalUpdated(let proposal):
             assistantCards.apply(proposal)
+        case .grants, .auditEntries:
+            _ = grants.apply(message)
         case .globalNotes(let notes):
             assistantCards.apply(globalNotes: notes)
         case .changes, .fileDiff, .fileChunk:
@@ -661,6 +665,7 @@ public final class AppModel {
                 resubscribeSupervisorPanel()
                 resubscribeSuggestions()
                 syncBoardSubscription()
+                syncGrantsSubscription()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
@@ -671,6 +676,7 @@ public final class AppModel {
             housekeepingLinkLost()
             boardLinkLost()
             assistantCards.linkLost()
+            grants.linkLost()
             linkReset()
         }
     }

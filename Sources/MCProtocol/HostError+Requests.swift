@@ -117,4 +117,5 @@ public enum RequestName {
     public static let editNote = "editNote"
     public static let orderGoals = "orderGoals"
     public static let reviseBrief = "reviseBrief"
+    public static let giveGrant = "giveGrant"
 }

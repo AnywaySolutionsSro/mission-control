@@ -51,6 +51,7 @@ extension AppModel {
         }
         proposalRefused(subject, message: error.message)
         boardEditRefused(subject)
+        if subject.answers(RequestName.giveGrant) { grantRefused() }
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
         }
@@ -88,6 +89,7 @@ extension AppModel {
         supervisorPanel.noteHookTestsFailed()
         housekeepingRequestFailed()
         lingering.deciding = false
+        grantRefused()
         projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.

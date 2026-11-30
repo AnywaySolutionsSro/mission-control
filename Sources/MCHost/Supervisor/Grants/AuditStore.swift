@@ -85,6 +85,7 @@ struct AuditStore: Sendable {
             at REAL NOT NULL
         ) STRICT
         """,
+        "CREATE INDEX IF NOT EXISTS supervisor_audit_grant ON supervisor_audit (grant_id, kind)",
         """
         CREATE TRIGGER IF NOT EXISTS supervisor_audit_no_replace BEFORE INSERT ON supervisor_audit
         WHEN EXISTS (SELECT 1 FROM supervisor_audit WHERE seq = NEW.seq)

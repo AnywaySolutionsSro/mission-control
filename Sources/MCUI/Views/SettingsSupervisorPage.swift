@@ -27,6 +27,7 @@ struct SupervisorSettingsPage: View {
                     SupervisorSpendCard(budget: budget)
                     SupervisorKeyCard(key: key)
                     SupervisorLimitsCard(limits: draft.supervisor)
+                    SupervisorGrantsCard(model: model, enabled: draft.supervisor.grantsEnabled)
                 }
                 .onAppear(perform: key.load)
             } else {
@@ -37,6 +38,9 @@ struct SupervisorSettingsPage: View {
                     )
                 }
                 SupervisorSpendCard(budget: budget)
+                if let model, model.hostFeatures.contains(.grants) {
+                    SupervisorGrantsCard(model: model)
+                }
             }
             if let model, let notices {
                 SuggestionSettingsCard(model: model, notices: notices)

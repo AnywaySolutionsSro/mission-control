@@ -10,6 +10,10 @@ import MCProtocol
 /// This `propose_session` replaces v1's tool of that name (`ProposalTools.tools(delegation:)`)
 /// and still takes an open idea's id. A wake is offered `propose_session` alone, and only for
 /// the next step of a goal the user follows (`wakeRefusal`); a briefing is offered neither.
+///
+/// `propose_grant` only drafts a standing grant (`ThreadAction.giveGrant`): its card opens the
+/// user's grant sheet filled in. Nothing is granted until the user gives it there; the
+/// Supervisor has no other path to a grant.
 enum DelegationTools {
     /// Whether the chat registry offers these tools. Turning it off brings v1's
     /// `propose_session` back.
@@ -23,6 +27,9 @@ enum DelegationTools {
     static let dependent = "these steps depend on each other"
     static let mixed = "give either an ideaId or a brief, not both"
     static let sharedCheckout = "at most one session of a batch may change the project's checkout"
+    static let proposeGrant = "propose_grant"
+    static let grantRefusal = "refused: scope is startSessions, messageOwnSessions or controlOwnSessions; count 1–6 sessions "
+        + "or 1–12 messages an hour; hours 1–8; goalId an active goal of this project"
     static let wakeNextStep = "refused: a wake proposes only the next step of a goal the user follows, as a brief with its stepId"
 
     /// The workflows that only read: their default mode is `plan`.
@@ -57,6 +64,14 @@ enum DelegationTools {
                 "items": SupervisorTool.schema(briefProperties, required: ["prompt", "stepId"]),
             ])], required: ["briefs"]),
             kinds: [.chat], needsProject: true, handler: .propose(proposeBatch(_:_:))),
+        SupervisorTool(
+            name: proposeGrant,
+            description: "Draft a standing grant for the user to give, or not.",
+            inputSchema: SupervisorTool.schema([
+                "scope": enumeration(SupervisorGrant.Scope.Kind.allCases.map(\.rawValue)), "count": .object(["type": .string("integer")]),
+                "hours": .object(["type": .string("integer")]), "goalId": SupervisorTool.string,
+            ], required: ["scope"]),
+            kinds: [.chat], needsProject: true, handler: .propose(draftGrant(_:_:))),
     ]
 
     /// The brief's fields. The guidance says what the plain ones hold (a title, a model or effort
@@ -130,6 +145,42 @@ enum DelegationTools {
             }
             return .startBriefs(resolved.map(\.brief))
         }
+    }
+
+    /// A grant's draft for the user's sheet: a session grant starts `plan` sessions in worktrees
+    /// only (the user may widen it to `rules` there), up to `count` (default 1); a message grant
+    /// allows `count` an hour (default 4); `hours` defaults to 2. A goal must be an active goal
+    /// of this project.
+    @Sendable static func draftGrant(_ input: JSONValue, _ context: ToolContext) async -> Result<ThreadAction, ToolRefusal> {
+        let kind = input["scope"]?.stringValue.flatMap(SupervisorGrant.Scope.Kind.init(rawValue:))
+        guard let kind, let count = whole(input["count"], or: kind == .messageOwnSessions ? 4 : 1),
+              let hours = whole(input["hours"], or: SupervisorGrant.Limits.defaultDurationSeconds / 3_600), (1...8).contains(hours)
+        else { return .failure(ToolRefusal(grantRefusal)) }
+        let scope: SupervisorGrant.Scope = switch kind {
+        case .startSessions: .startSessions(max: count, modes: [.plan], worktreeOnly: true)
+        case .messageOwnSessions: .messageOwnSessions(maxPerHour: count)
+        case .controlOwnSessions: .controlOwnSessions
+        }
+        var goal: UUID?
+        if let raw = input["goalId"]?.stringValue {
+            let board = await project(context).board
+            let found = UUID(uuidString: raw).flatMap { id in board.first { $0.goal.id == id } }
+            guard let found, found.goal.projectPath == context.projectPath, found.goal.status == .active else {
+                return .failure(ToolRefusal(grantRefusal))
+            }
+            goal = found.goal.id
+        }
+        guard let draft = GrantDraft(
+            scope: scope, projectPath: context.projectPath, goalId: goal, durationSeconds: hours * 3_600)
+        else { return .failure(ToolRefusal(grantRefusal)) }
+        return .success(.giveGrant(draft))
+    }
+
+    /// A whole number below a million, or `fallback` when absent; nil for anything else.
+    static func whole(_ value: JSONValue?, or fallback: Int) -> Int? {
+        guard let value else { return fallback }
+        guard case .number(let number) = value, number.isFinite, abs(number) < 1e6 else { return nil }
+        return Int(exactly: number)
     }
 
     // MARK: Parts

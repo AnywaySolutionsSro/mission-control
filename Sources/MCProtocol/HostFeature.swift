@@ -43,12 +43,15 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// one presence proof for the ticked briefs of a batch (`StartOrigin.batch`,
     /// `PresenceStatement.startBriefs`). A client sends none of them to a host without it.
     case assistantEdits
+    /// Serves standing grants (assistant spec §7): `openGrants`, `giveGrant`, `revokeGrants`
+    /// and `auditEntries`. A client sends none of them to a host without it.
+    case grants
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-        .supervisorAssistant, .assistantEdits,
+        .supervisorAssistant, .assistantEdits, .grants,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

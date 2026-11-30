@@ -98,11 +98,11 @@ struct SupervisorSettingsTests {
         host.draft?.supervisor.hardStopUSD = 250
         let page = SupervisorSettingsPage(host: host, key: key, budget: Budgets.active)
             .padding(Metrics.xxl)
-            .frame(width: 600, height: 1_240, alignment: .top)
+            .frame(width: 600, height: 1_400, alignment: .top)
             .background { Backdrop(isWaiting: false) }
             .environment(\.locale, fixedLocale)
             .environment(\.timeZone, fixedZone)
-        assertAppearances(of: page, size: CGSize(width: 600, height: 1_240), named: "settings-supervisor-page")
+        assertAppearances(of: page, size: CGSize(width: 600, height: 1_400), named: "settings-supervisor-page")
         await shell.shutdown()
     }
 

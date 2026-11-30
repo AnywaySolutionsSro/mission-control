@@ -79,6 +79,8 @@ struct GrantStore: Sendable {
         case usedUp
         /// The grant it would make ends after `validTimes` or is outside `SupervisorGrant.Limits`.
         case outsideLimits
+        /// The project already has a live grant of the same scope kind (`Limits.livePerKind`).
+        case alreadyLive
     }
 
     /// The most grants, or use times, one read returns.
@@ -111,7 +113,9 @@ struct GrantStore: Sendable {
     /// Stores the grant the user gave and its `given` audit row, together. Its life starts at
     /// `at` cut to the whole second, so it lasts exactly `draft.durationSeconds`. A start
     /// outside `validTimes` is `Failure.timeOutOfRange`; an end outside it, or a grant
-    /// `SupervisorGrant` refuses, is `Failure.outsideLimits`. A reused id is a store error.
+    /// `SupervisorGrant` refuses, is `Failure.outsideLimits`. An unrevoked grant of the same scope
+    /// kind in the project whose life overlaps this one's is `Failure.alreadyLive`
+    /// (`SupervisorGrant.Limits.livePerKind`). A reused id is a store error.
     func give(_ draft: GrantDraft, id: UUID, at: Date) throws -> SupervisorGrant {
         guard Self.validTimes.contains(at.timeIntervalSince1970) else { throw Failure.timeOutOfRange }
         let start = Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down))
@@ -123,6 +127,15 @@ struct GrantStore: Sendable {
         try store.withDatabase { db in
             try Self.makeSchema(db)
             try db.transaction {
+                // Checked inside the transaction: two gives at once cannot both pass. Any unrevoked
+                // grant of the project whose life overlaps this one's counts.
+                let live = try Self.grants(
+                    db, where: "project_path = ?3 AND revoked_at IS NULL AND expires_at > ?4 AND created_at < ?5 LIMIT ?6",
+                    [.text(grant.projectPath), .real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970),
+                     .int(Int64(Self.maxRead))])
+                guard live.count(where: { $0.scope.kind == grant.scope.kind }) < SupervisorGrant.Limits.livePerKind else {
+                    throw Failure.alreadyLive
+                }
                 try db.execute(
                     """
                     INSERT INTO supervisor_grants (id, scope, project_path, goal_id, created_at, expires_at, uses, revoked_at)
@@ -196,6 +209,43 @@ struct GrantStore: Sendable {
         }
         let known = uses.reversed().compactMap { id, time in id.map { ($0, [time]) } }
         return GrantUsage(useTimes: Dictionary(known, uniquingKeysWith: +))
+    }
+
+    /// The grants with these ids (at most `maxRead` are looked up), in no order. A row that is
+    /// not a valid grant is left out.
+    func grants(ids: [UUID]) throws -> [SupervisorGrant] {
+        let wanted = Array(Set(ids).prefix(Self.maxRead))
+        guard !wanted.isEmpty else { return [] }
+        return try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try Self.grants(db, where: "id IN (\(BoardStore.placeholders(wanted.count)))", wanted.map { .text($0.uuidString) })
+        }
+    }
+
+    /// Writes an `expired` audit row, dated at its expiry, for each grant that expired by `now`
+    /// without being revoked and has none yet (at most `maxRead` at a time). Returns their ids.
+    func expire(now: Date) throws -> [UUID] {
+        let seconds = now.timeIntervalSince1970
+        guard Self.validTimes.contains(seconds) else { throw Failure.timeOutOfRange }
+        return try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.transaction {
+                let ended = try db.query(
+                    """
+                    SELECT id, expires_at FROM supervisor_grants AS g
+                    WHERE revoked_at IS NULL AND expires_at <= ?1
+                      AND NOT EXISTS (SELECT 1 FROM supervisor_audit WHERE kind = 'expired' AND grant_id = g.id)
+                    ORDER BY expires_at LIMIT ?2
+                    """,
+                    [.real(seconds), .int(Int64(Self.maxRead))]
+                ) { row in (UUID(uuidString: try row.text(0)), row.real(1)) }
+                let valid = ended.compactMap { id, at in id.flatMap { Self.validTimes.contains(at) ? ($0, at) : nil } }
+                for (id, at) in valid {
+                    try AuditStore.insert(.expired(grantId: id, at: Date(timeIntervalSince1970: at)), into: db)
+                }
+                return valid.map(\.0)
+            }
+        }
     }
 
     private static func hasRoom(_ grant: SupervisorGrant, at: Date, _ db: SQLiteDatabase) throws -> Bool {

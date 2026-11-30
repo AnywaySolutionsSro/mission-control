@@ -54,7 +54,8 @@ struct SessionControlCard: View {
 
     /// "Sent" once this card was clicked here or the host recorded it sent; else the session's availability for the control.
     static func state(_ proposal: SessionControlProposalModel, messageId: UUID, in model: AppModel) -> ControlAvailability {
-        model.isControlSent(proposal, messageId: messageId) ? .done(sent) : model.controlAvailability(proposal)
+        guard model.isControlSent(proposal, messageId: messageId) else { return model.controlAvailability(proposal) }
+        return .done(model.doneUnderGrant(model.proposalRecord(messageId: messageId)) ? AssistantCardFooter.grantDoneText : sent)
     }
 
     static let sent = "Sent"

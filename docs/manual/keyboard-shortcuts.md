@@ -18,6 +18,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
 | ⇧⌘J | Turn the supervisor's Doctor mode on or off |
+| ⌃⌘. | Revoke every grant you gave the supervisor (only while grants are on; works even while a text field or a sheet has the keyboard) |
 | ⌃Tab / ⌃⇧Tab (or ⌘] / ⌘[) | Next / previous session, in the sidebar's order |
 | ⌥⌘1 … ⌥⌘9 | The first to ninth session in the sidebar's order |
 | ⌘Return | Go to what needs you: the open session's oldest approval, or the next session that waits |

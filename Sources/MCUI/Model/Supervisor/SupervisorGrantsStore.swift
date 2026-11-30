@@ -1,0 +1,149 @@
+import Foundation
+import MCProtocol
+import Observation
+
+/// The standing grants as this client knows them (assistant spec §7.3): whether the host has
+/// them switched on, the live grants the chip shows, the sessions a grant started, the
+/// activity list, and the grant sheet the user is filling in.
+@MainActor
+@Observable
+public final class SupervisorGrantsStore {
+    public internal(set) var state = GrantsState.off
+    /// The audit as last asked for (Settings › Supervisor › Activity), newest first.
+    public internal(set) var activity: [GrantActivity] = []
+    /// The sheet the user fills in; nil while none is open.
+    public internal(set) var sheet: GrantSheetDraft?
+    /// A grant was sent and the host has not answered yet.
+    public internal(set) var giving = false
+    /// `openGrants` was sent on this link.
+    var isOpenOnHost = false
+    /// Touch ID or the Mac's password, asked before a grant is given where no approval key
+    /// signs it. Nil: no grant can be given from this client.
+    @ObservationIgnored public var authenticator: (any DeviceAuthenticating)?
+
+    public init() {}
+
+    /// Takes the host's grants and activity; false for any other message.
+    func apply(_ message: ServerMessage) -> Bool {
+        switch message {
+        case .grants(let state):
+            let before = Set(self.state.live.map(\.id))
+            self.state = state
+            if !state.enabled { close() }
+            // The grant this client is giving arrived: the host took it.
+            if giving, let asked = sheet?.draft, state.live.contains(where: { !before.contains($0.id) && Self.matches($0, asked) }) {
+                close()
+            }
+            return true
+        case .auditEntries(let rows):
+            activity = rows
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func matches(_ grant: SupervisorGrant, _ draft: GrantDraft) -> Bool {
+        grant.scope == draft.scope && grant.projectPath == draft.projectPath && grant.goalId == draft.goalId
+    }
+
+    /// The link went down: the host forgets this client's subscription.
+    func linkLost() {
+        isOpenOnHost = false
+        giving = false
+    }
+
+    /// The grants live at `now`, the soonest to end first.
+    public func live(at now: Date) -> [SupervisorGrant] {
+        state.live.filter { $0.revokedAt == nil && $0.createdAt <= now && now < $0.expiresAt }.sorted { $0.expiresAt < $1.expiresAt }
+    }
+
+    /// Whether a grant started this session ("by Supervisor").
+    public func startedByGrant(_ sessionId: String) -> Bool {
+        state.sessions.contains(sessionId)
+    }
+
+    func open(_ draft: GrantSheetDraft) {
+        sheet = draft
+    }
+
+    func close() {
+        sheet = nil
+        giving = false
+    }
+
+    func update(_ draft: GrantSheetDraft) {
+        guard sheet != nil, !giving else { return }
+        sheet = draft
+    }
+
+    func beginGiving() -> Bool {
+        guard !giving else { return false }
+        giving = true
+        return true
+    }
+
+    func refused() {
+        giving = false
+    }
+}
+
+/// What the grant sheet holds while the user fills it in. Only the user's choices: the host
+/// gives the grant its id and times.
+public struct GrantSheetDraft: Equatable, Sendable {
+    public var kind: SupervisorGrant.Scope.Kind
+    public let projectPath: String
+    public let goalId: UUID?
+    /// The goal's title, shown on the sheet.
+    public let goalTitle: String?
+    /// Sessions (1–6) or messages an hour (1–12).
+    public var count: Int
+    public var allowsRules: Bool
+    public var worktreeOnly: Bool
+    /// 1 to 8.
+    public var hours: Int
+
+    public init(kind: SupervisorGrant.Scope.Kind = .startSessions, projectPath: String, goalId: UUID? = nil, goalTitle: String? = nil) {
+        self.kind = kind
+        self.projectPath = projectPath
+        self.goalId = goalId
+        self.goalTitle = goalTitle
+        count = kind == .messageOwnSessions ? 4 : 1
+        allowsRules = false
+        worktreeOnly = true
+        hours = SupervisorGrant.Limits.defaultDurationSeconds / 3_600
+    }
+
+    /// The sheet filled in from a grant the Supervisor proposed: the user still reviews and gives it.
+    public init(proposed draft: GrantDraft, goalTitle: String?) {
+        self.init(kind: draft.scope.kind, projectPath: draft.projectPath, goalId: draft.goalId, goalTitle: goalTitle)
+        hours = min(max((draft.durationSeconds + 3_599) / 3_600, 1), 8)
+        switch draft.scope {
+        case .startSessions(let max, let modes, let worktreeOnly):
+            (count, allowsRules, self.worktreeOnly) = (max, modes.contains(.rules), worktreeOnly)
+        case .messageOwnSessions(let maxPerHour):
+            count = maxPerHour
+        case .controlOwnSessions:
+            break
+        }
+    }
+
+    /// The counts the sheet offers for its kind.
+    public var counts: ClosedRange<Int> {
+        kind == .messageOwnSessions ? SupervisorGrant.Limits.messagesPerHour : SupervisorGrant.Limits.sessions
+    }
+
+    public var scope: SupervisorGrant.Scope {
+        switch kind {
+        case .startSessions: .startSessions(max: count, modes: allowsRules ? [.plan, .rules] : [.plan], worktreeOnly: worktreeOnly)
+        case .messageOwnSessions: .messageOwnSessions(maxPerHour: count)
+        case .controlOwnSessions: .controlOwnSessions
+        }
+    }
+
+    /// The grant the host is sent; nil when a value is outside its limits.
+    public var draft: GrantDraft? {
+        guard (1...8).contains(hours) else { return nil }
+        return GrantDraft(scope: scope, projectPath: projectPath, goalId: goalId, durationSeconds: hours * 3_600)
+    }
+}

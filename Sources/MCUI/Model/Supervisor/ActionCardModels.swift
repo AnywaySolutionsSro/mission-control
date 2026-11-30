@@ -143,6 +143,8 @@ public struct ActionProposals: Equatable, Sendable {
     public let decisionReview: DecisionReviewProposalModel?
     public let hookTest: HookTestProposalModel?
     public let configChange: ConfigChangeProposalModel?
+    /// A grant the Supervisor drafted: its card opens the user's grant sheet filled in.
+    public let grant: GrantDraft?
 
     /// `started`: the host recorded that the message's proposal was acted on.
     init(_ action: ThreadAction?, projectPath: String, started: Bool = false) {
@@ -152,6 +154,7 @@ public struct ActionProposals: Equatable, Sendable {
         decisionReview = action.flatMap(DecisionReviewProposalModel.init)
         hookTest = action.flatMap { HookTestProposalModel($0, ran: started) }
         configChange = action.flatMap(ConfigChangeProposalModel.init)
+        if case .giveGrant(let draft)? = action, draft.projectPath == projectPath { grant = draft } else { grant = nil }
     }
 }
 

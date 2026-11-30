@@ -169,3 +169,87 @@ public struct GrantDraft: Codable, Sendable, Hashable {
         self = draft
     }
 }
+
+extension SupervisorGrant.Scope {
+    /// The kind of a scope, without its limits. A project has at most one live grant of each
+    /// kind (`SupervisorGrant.Limits.livePerKind`), so grants never stack beyond one grant's limits.
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case startSessions, messageOwnSessions, controlOwnSessions
+    }
+
+    public var kind: Kind {
+        switch self {
+        case .startSessions: .startSessions
+        case .messageOwnSessions: .messageOwnSessions
+        case .controlOwnSessions: .controlOwnSessions
+        }
+    }
+}
+
+extension SupervisorGrant.Limits {
+    /// Live grants of one scope kind in one project: one. A second is refused until the first
+    /// ends, so a project's limits are never the sum of several grants.
+    public static let livePerKind = 1
+}
+
+/// One row of the grants' activity (Settings › Supervisor › Activity): a grant given, used,
+/// revoked or ended. The host builds it from its append-only audit; a used row names the
+/// proposal it carried out, never its content.
+public struct GrantActivity: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        case given, used, revoked, expired
+        /// A kind from a newer host; shown neutrally.
+        case unknown
+
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    public let kind: Kind
+    public let at: Date
+    /// The grant's terms as they were given.
+    public let grant: SupervisorGrant
+    /// The proposal a `used` row carried out; nil for every other kind.
+    public let proposalId: UUID?
+
+    public init(kind: Kind, at: Date, grant: SupervisorGrant, proposalId: UUID?) {
+        self.kind = kind
+        self.at = at
+        self.grant = grant
+        self.proposalId = proposalId
+    }
+}
+
+/// What every client shows of the grants: whether they are switched on, the live grants (the
+/// chip), and the sessions a grant started (their "by Supervisor" chip).
+public struct GrantsState: Codable, Sendable, Hashable {
+    /// The most grants or sessions one state lists.
+    public static let maxListed = 512
+
+    public let enabled: Bool
+    public let live: [SupervisorGrant]
+    /// Ids of sessions started under a grant, newest first.
+    public let sessions: [String]
+
+    /// The lists are cut to `maxListed`.
+    public init(enabled: Bool, live: [SupervisorGrant], sessions: [String]) {
+        self.enabled = enabled
+        self.live = Array(live.prefix(Self.maxListed))
+        self.sessions = Array(sessions.prefix(Self.maxListed))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, live, sessions
+    }
+
+    /// Lists over `maxListed` are cut, as the initializer cuts them.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            enabled: try container.decode(Bool.self, forKey: .enabled), live: try container.decode([SupervisorGrant].self, forKey: .live),
+            sessions: try container.decode([String].self, forKey: .sessions))
+    }
+
+    public static let off = GrantsState(enabled: false, live: [], sessions: [])
+}

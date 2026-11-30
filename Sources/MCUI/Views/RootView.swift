@@ -38,6 +38,8 @@ public struct RootView: View {
                 .overlay(alignment: .top) { ReconnectChipView(chip: model.reconnectChip) }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
+                        // While any standing grant is live, on every client (assistant spec §7.3).
+                        GrantChip(model: model)
                         ConnectionBanner(
                             state: model.connection, hostLabel: hostLabel, offlineSince: model.offlineSince,
                             isShown: model.showsConnectionBanner)
@@ -64,6 +66,7 @@ public struct RootView: View {
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
         .overlay { signIn }
+        .overlay { GrantSheetHost(model: model) }
         // The shortcut overlay (`?`, ⌘/), over everything.
         .overlay { ShortcutOverlayHost(model: model) }
         .reconcilesFocus(model)

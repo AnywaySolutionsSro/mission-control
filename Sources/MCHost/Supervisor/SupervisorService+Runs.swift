@@ -378,6 +378,9 @@ extension SupervisorService {
             return "the run reached its own spending cap"
         case .noAnswer(let reason):
             return reason
+        case .unsafeSurface(let reason):
+            endAllGrants(because: "the brain failed its surface check")
+            return "the brain's tools are not closed: " + reason
         case .api(let failure):
             return await note(failure)
         }

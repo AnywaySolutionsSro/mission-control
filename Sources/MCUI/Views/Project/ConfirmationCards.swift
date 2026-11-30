@@ -52,8 +52,9 @@ struct ReplyProposalCard: View {
                     .lineLimit(1)
             }
             ExpandableText(gate: gate, help: "What is sent to the session, as if you typed it there", expand: expand)
-            if model.projectPage?.started.contains(.message(messageId)) == true {
-                Chip(text: "Sent", tone: .success, symbol: "checkmark")
+            if model.isReplySent(messageId) {
+                let byGrant = model.doneUnderGrant(model.proposalRecord(messageId: messageId))
+                Chip(text: byGrant ? AssistantCardFooter.grantDoneText : "Sent", tone: .success, symbol: "checkmark")
             } else {
                 Button(action: send) {
                     PillLabel(title: "Send to session", symbol: "paperplane.fill", key: nil)

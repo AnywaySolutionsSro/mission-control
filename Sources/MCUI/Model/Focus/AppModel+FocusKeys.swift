@@ -202,7 +202,8 @@ extension AppModel {
     /// What the overlay lists: every shortcut that works where focus was when it opened.
     public var activeShortcuts: [Shortcut] {
         ShortcutCatalog.active(
-            for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil)
+            for: focus.underlying, session: isShowingSession ? selectedSession.flatMap { liveSession($0.id) } : nil,
+            grants: grantsAvailable)
             + ShortcutCatalog.assistant(
                 thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen),
                 board: hostServesAssistant && projectPage != nil)
