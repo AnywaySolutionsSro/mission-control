@@ -206,6 +206,10 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// connection closes.
     case watchHealth
     case unwatchHealth
+    /// Reads `agent`'s usage windows now, on the user's click: the host starts the agent
+    /// briefly (for Claude this runs the user's SessionStart hooks) and answers with
+    /// `agentUsage`, or an error. At most once a minute per agent. Needs `HostFeature.agentUsage`.
+    case refreshUsage(agent: AgentKind)
     /// Ports: reports the session's listening ports to this client (`ports`) now and
     /// whenever they change, until `unwatchPorts` or the connection ends.
     case watchPorts(sessionId: String)
@@ -470,6 +474,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case fileChunk(FileChunk)
     /// A sample of the Studio's health, for a client that watches it.
     case health(StudioHealth)
+    /// Each agent's subscription windows (`AgentUsage`), the full set each time: on subscribe
+    /// and when one changes. Only to a client that announced `ClientFeature.agentUsage`, from a
+    /// host that announces `HostFeature.agentUsage`.
+    case agentUsage([AgentUsage])
     /// Ports: every port a watched session listens on (empty once it has none or ended).
     case ports(sessionId: String, ports: [SessionPort])
     // Artifacts (see Artifacts.swift).

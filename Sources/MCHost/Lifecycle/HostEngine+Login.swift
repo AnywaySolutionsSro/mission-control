@@ -148,7 +148,7 @@ extension HostEngine {
 
     /// The sessions' environment (API keys scrubbed, the login shell's `PATH`), without
     /// what `CodexLaunch` keeps out of Codex, and with no browser to open.
-    private func codexLoginEnvironment() async -> [String: String] {
+    func codexLoginEnvironment() async -> [String: String] {
         var environment = AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath())
             .filter { !CodexLaunch.forbiddenEnvironment.contains($0.key) }
         environment["BROWSER"] = "/usr/bin/true"
@@ -220,6 +220,8 @@ extension HostEngine {
             return
         }
         log("host: \(agent.rawValue) is signed in again")
+        // The sign-in may be another account's: its old windows are not this one's.
+        forgetUsage(of: agent)
         await lifecycle.inventory.setLoggedIn(agent, true)
         clearSignIn(of: agent)
         broadcast(.loginCompleted(agent: agent))

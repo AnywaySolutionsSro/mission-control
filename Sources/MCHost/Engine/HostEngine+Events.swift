@@ -7,8 +7,12 @@ extension HostEngine {
     /// A snapshot first, then live events. Every subscription starts from a snapshot, so
     /// `cursor` is not needed to catch up: nothing pending is lost and nothing resolved repeats.
     /// `remote` marks a client that reached the host through `mc-relay` (a laptop over ssh),
-    /// as opposed to the Studio's own window.
-    public func subscribe(from cursor: Int64?, remote: Bool = false) async -> AsyncStream<ServerMessage> {
+    /// as opposed to the Studio's own window. `features`: what the client's `hello` announced;
+    /// one that announced `ClientFeature.agentUsage` hears every agent's windows
+    /// (`ServerMessage.agentUsage`) at once and on every change.
+    public func subscribe(
+        from cursor: Int64?, remote: Bool = false, features: Set<ClientFeature> = []
+    ) async -> AsyncStream<ServerMessage> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: ServerMessage.self, bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
         do {
@@ -24,6 +28,10 @@ extension HostEngine {
             let id = UUID()
             subscribers[id] = continuation
             if remote { remoteSubscribers.insert(id) }
+            if features.contains(.agentUsage) {
+                usageState.readers.insert(id)
+                continuation.yield(.agentUsage(agentUsageReport()))
+            }
             logClient(connected: true, remote: remote)
             continuation.onTermination = { _ in
                 Task { await self.unsubscribe(id) }
@@ -59,6 +67,7 @@ extension HostEngine {
 
     private func unsubscribe(_ id: UUID) {
         subscribers[id] = nil
+        usageState.readers.remove(id)
         logClient(connected: false, remote: remoteSubscribers.remove(id) != nil)
     }
 
@@ -85,10 +94,17 @@ extension HostEngine {
 
     /// Sends `message` to every subscriber; one that has fallen too far behind is dropped.
     func broadcast(_ message: ServerMessage) {
-        for (id, continuation) in subscribers {
+        broadcast(message, only: nil)
+    }
+
+    /// Sends `message` to the subscribers of `only` (every one when nil); one that has fallen
+    /// too far behind is dropped.
+    func broadcast(_ message: ServerMessage, only: Set<UUID>?) {
+        for (id, continuation) in subscribers where only?.contains(id) ?? true {
             if case .enqueued = continuation.yield(message) { continue }
             subscribers[id] = nil
             remoteSubscribers.remove(id)
+            usageState.readers.remove(id)
             continuation.finish()
         }
     }

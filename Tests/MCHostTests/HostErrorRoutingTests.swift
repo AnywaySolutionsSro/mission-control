@@ -166,6 +166,10 @@ import Testing
         try await send(ClientMessage.hello(cursor: nil, features: features), on: connection)
         let first = try await readMessage(ServerMessage.self, from: connection)
         #expect(first?.hostEvent?.isSnapshot == true)
+        // A client that reads every agent's usage hears it right after the snapshot (USG1).
+        if ClientFeature.named(in: features).contains(.agentUsage) {
+            #expect(try await readMessage(ServerMessage.self, from: connection) == .agentUsage([]))
+        }
         return connection
     }
 }

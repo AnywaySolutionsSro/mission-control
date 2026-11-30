@@ -166,6 +166,7 @@ extension HostEngine {
         let probes = await lifecycle.inventory.refresh()
         for probe in probes {
             let previous = before.first { $0.agent == probe.agent }?.loggedIn
+            if let previous, probe.loggedIn != previous { forgetUsage(of: probe.agent) }
             if probe.loggedIn == false {
                 flagSignIn(of: probe.agent)
             } else if probe.loggedIn == true, previous == false {

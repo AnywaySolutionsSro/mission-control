@@ -19,6 +19,8 @@ extension ClientMessage {
             .memoryView
         case .stopSupervisorTurn, .newSupervisorConversation:
             .supervisorStreaming
+        case .refreshUsage:
+            .agentUsage
         case .supervisorHelping:
             .supervisorHelping
         default:

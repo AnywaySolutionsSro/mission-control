@@ -184,7 +184,7 @@ public final class ControlServer: Sendable {
                 if ClientFeature.named(in: features).contains(.adaptiveAck) {
                     await writer.useAdaptiveAck()
                 }
-                let stream = await engine.subscribe(from: cursor, remote: isRemote)
+                let stream = await engine.subscribe(from: cursor, remote: isRemote, features: ClientFeature.named(in: features))
                 let writer = writer
                 subscription = Task { await ControlServer.forward(stream, to: writer) }
             default:

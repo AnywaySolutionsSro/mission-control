@@ -17,6 +17,8 @@ The sidebar on the left lists the areas, then your projects, then the connection
 
 Below the areas, **Projects** lists your projects with a count of live sessions. Click one to open its [project page](project-page-and-supervisor.md).
 
+Above **Keep sidebar open**, the sidebar shows a usage meter for each installed agent: **Claude weekly** and **Codex weekly**. A reading Octopod has not had yet reads **not known yet**, and an old one shows its age. Click it to open the Dashboard (see [Usage](health-and-housekeeping.md#usage)).
+
 The sidebar collapses to a narrow rail. Hover it to peek at it, or keep it open with **Keep sidebar open** at its bottom, **View › Keep Sidebar Open**, or ⌃⌘S. When you turn **Keep sidebar open** off with the pointer on the sidebar, it stays open beside the content until you move the pointer away; then it folds and the content widens with it. An open conversation keeps your place while it moves.
 
 The theme switch in the sidebar picks **System**, **Dark** or **Light**.

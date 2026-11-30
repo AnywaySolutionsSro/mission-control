@@ -59,13 +59,18 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Marks a message a standing grant sent to a session with its author
     /// (`TimelineItem.author`), so a client draws it as the Supervisor's, not the user's.
     case messageAuthors
+    /// Keeps each agent's subscription windows (Claude's and Codex's) and sends them as
+    /// `ServerMessage.agentUsage` to a client that announced `ClientFeature.agentUsage`; reads
+    /// Codex's itself while none of its sessions runs. With an older host a client shows
+    /// Claude's from `HostEvent.usage` and Codex's from the health sample.
+    case agentUsage
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
-        .messageAuthors,
+        .messageAuthors, .agentUsage,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.
@@ -133,10 +138,13 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// Reads `ServerMessage.threadDelta` and `threadActivity`: the Supervisor's answer shows as
     /// it is written. An older client gets only the whole `threadMessage` at the end.
     case threadDeltas
+    /// Reads `ServerMessage.agentUsage`. An older client is not sent it, and keeps reading
+    /// Claude's limits from `HostEvent.usage`.
+    case agentUsage
 
     /// What a client built from this code announces.
     public static let current: Set<ClientFeature> = [
-        .structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas,
+        .structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas, .agentUsage,
     ]
 
     /// `current` as the `hello` carries it: raw values, sorted.

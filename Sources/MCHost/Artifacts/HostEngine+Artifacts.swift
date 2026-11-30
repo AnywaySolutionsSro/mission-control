@@ -87,9 +87,12 @@ extension HostEngine {
 }
 
 extension ClientMessage {
-    /// Answered without holding up the connection's next request (packing a bundle).
+    /// Answered without holding up the connection's next request: packing a bundle, or a
+    /// usage check that starts an agent.
     var answersInBackground: Bool {
-        if case .prepareArtifactDownload = self { return true }
-        return false
+        switch self {
+        case .prepareArtifactDownload, .refreshUsage: true
+        default: false
+        }
     }
 }

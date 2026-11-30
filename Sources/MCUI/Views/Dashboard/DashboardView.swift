@@ -17,7 +17,10 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: Metrics.lg) {
                     HStack(alignment: .top, spacing: Metrics.lg) {
                         DashboardCard(title: "Usage", note: nil) {
-                            MeterList(meters: dashboard.usage)
+                            VStack(alignment: .leading, spacing: Metrics.md) {
+                                MeterList(meters: dashboard.usage)
+                                UsageRefreshButton(model: model)
+                            }
                         }
                         DashboardCard(title: "Studio health", note: dashboard.healthIsStale ? "stale" : nil) {
                             MeterList(meters: dashboard.health)
@@ -195,6 +198,25 @@ extension UsageLevel {
         case .normal: Palette.textSecondary
         case .warning: Palette.warning
         case .critical: Palette.danger
+        }
+    }
+}
+
+/// Reads the agents' usage now (`AppModel.refreshUsage`), from a host that serves it. Its help
+/// says that it starts Claude, which runs the user's hooks. Disabled for a minute after a click.
+struct UsageRefreshButton: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.offersUsageRefresh {
+            Button(action: model.refreshUsage) {
+                Label("Refresh", systemImage: "arrow.clockwise")
+                    .font(Typography.small)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.textSecondary)
+            .disabled(model.usageRefreshWaits)
+            .help(AppModel.usageRefreshHelp)
         }
     }
 }

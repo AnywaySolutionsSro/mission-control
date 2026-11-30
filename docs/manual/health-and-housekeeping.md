@@ -8,9 +8,28 @@ The Dashboard (⌘5) shows how the Studio and your subscriptions are doing.
 
 ### Usage
 
-Meters for **Claude weekly**, **Claude 5-hour** (when reported), **Fable weekly**, **Codex** (weekly and 5-hour, or "not available"), and the **Supervisor**'s spend against its cap. Each caption says when it resets ("resets in 2d 4h"), or "seen 5m ago", "stale" or "not reported". A meter turns amber at 70 % and red at 90 %. The Claude and Codex meters come from what a running session of that agent last reported: until one has run since the Studio started, they read "not reported" or "not available".
+The card has one meter for each limit an agent reports, then the **Supervisor API budget**.
 
-The sidebar has a small usage meter too. Hover it for the numbers.
+- **Claude**: **Claude 5-hour**, **Claude weekly** (all models), and one weekly meter per model that Claude limits on its own, named after the model (for example **Fable weekly**). A meter shows only when Claude reports that limit.
+- **Codex**: **Codex 5-hour** and **Codex weekly**, as your plan has them.
+- **Supervisor API budget**: what the Supervisor spent this month on its own API key, against the cap you set in Settings. It is not a subscription limit.
+
+Each caption says when the limit resets ("resets in 4d 20h") and how old the reading is ("as of 3m ago"). A reading older than 15 minutes is dimmed and its caption turns amber. A meter turns amber at 70 % and red at 90 %.
+
+Some captions start with more:
+
+- **using extra usage**: Claude's limit is used up and your account goes on with extra usage. It shows on the **Claude weekly** meter.
+- **Reset early, now 3 %**: the limit's share dropped by 20 points or more before its reset time. Providers sometimes reset a limit early as a one-off. Octopod notices the drop and shows it for 12 hours. It cannot claim such a reset for you, and it shows no offers or credits.
+
+Where the numbers come from:
+
+- A running session of the agent reports them as it works.
+- **Codex:** while none of its sessions runs and the app is connected, the Studio checks Codex itself every 5 minutes. The check starts Codex briefly with your Codex hooks turned off and asks only for its limits. No conversation starts and nothing is sent to a model.
+- **Claude:** the Studio never starts Claude by itself, because starting Claude runs your SessionStart hooks, plugins and MCP servers. Between sessions its numbers age, and the caption says how old they are. Click **Refresh** at the bottom of the card, or choose **Refresh Usage** from the sidebar meters' context menu, to check now. That starts Claude briefly in an empty folder of Octopod's, which runs your SessionStart hooks, plugins and user MCP servers (not a project's); no conversation starts and nothing is sent to a model. **Refresh** checks Codex too, and works once a minute.
+
+An installed agent that has reported nothing yet reads **not known yet**, never 0 %. So does a limit whose reset time has passed since it was read ("not known yet · reset 3m ago"), and an agent you signed out of or signed in to again: the old numbers may be another account's. Octopod cannot tell when you switch accounts in a terminal while staying signed in; click **Refresh** after doing that. An agent that is not installed has no meter.
+
+The sidebar shows **Claude weekly** and **Codex weekly**, the same readings as the card. A stale reading shows its age under the bar. When the sidebar is collapsed, the rail shows the two numbers. Click the meters to open the Dashboard, or hover them for the details.
 
 ### Studio health
 
