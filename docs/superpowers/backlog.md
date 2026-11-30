@@ -74,3 +74,19 @@ Added 2026-11-30, from FLK23 (`.superpowers/sdd/2026-11-29-structured-sessions/t
   - Option: cap parallel tests (`--experimental-maximum-parallelization-width`) so a test's clock starts when it really runs. The gate gets slower.
 - **Other load-sensitive tests:** the housekeeping, leftover and Supervisor git suites, the `< 4 s` wall-clock check in `DurabilityEngineTests`, and `CheckProcessRunnerTests.aCheckIgnoringTermIsKilledAfterTheGrace`, whose 1 s timeout fires before `sh` writes its pid file. Each should wait on a condition, not the clock.
 - **The host test helper hang** seen once (FLK22) is still unexplained; the gate now names a stalled test (`scripts/open-tests.py`). Fix it when the next stall names its test.
+
+## Bug: "Trust this folder in Codex" can't work for a folder that isn't a git repository
+
+Added 2026-11-30. Reported by the owner after install 13b9c6c0; not fixed yet.
+
+- **Seen:** for `~/cad/followme` (no `.git`), **Trust** in New session ran, and the sheet then said "Codex did not record that it trusts this folder." The host log has, twice at 16:23 UTC: "Codex was asked, on the user's click, to trust a project folder: not recorded, 0 other entries changed".
+- **Cause, confirmed by the owner:** running `codex` in that folder in a terminal never asks the trust question either. Codex keys trust to a git repository and doesn't record trust for a plain folder when a thread starts there. The CDX1 probe (`CodexTrustProbe`) relies on that recording. The research it was based on (`docs/research/2026-11-29-structured-sessions/probes.md`, row (b)) only used a git repository.
+- **Workarounds today:**
+  - run `git init` in the folder, then use **Trust this folder in Codex…**;
+  - or add `[projects."<folder>"] trust_level = "trusted"` to `~/.codex/config.toml` by hand. Octopod's `CodexTrust.recordsTrust` accepts that entry.
+- **Proposed fix:**
+  - When the folder isn't in a git repository, don't run the probe. Say why: "Codex records trust only for git repositories."
+  - Offer **Initialise git here**, using the project's git tools.
+  - Or offer to add the trust entry through the Doctor's config-change card. That card is already allowed by `CLAUDE.md`: it shows the exact change, keeps a backup and runs only on the owner's click, with Touch ID from a laptop.
+  - Update the confirmation text and both doc sets. Add a live check for a plain folder.
+  - Tests: a plain folder offers the right choices and never runs the probe.
