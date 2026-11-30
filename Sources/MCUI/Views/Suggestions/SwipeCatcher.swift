@@ -30,8 +30,9 @@ extension SwipeEvent {
 /// A scroll goes to the view under the pointer and then to the feed's scroll view, never to
 /// a view behind the row, so it watches the window's scroll events (AppKit's local monitor)
 /// while it is in a window. A gesture is the row's only when it began over the row's visible
-/// part with nothing laid over it (`showsRow(at:)`), and an event is swallowed only when `receive` takes it (the row's sideways swipe); every other
-/// event passes on untouched, so the feed scrolls as usual. Clicks pass through it.
+/// part with nothing laid over it (`showsRow(at:)`), and an event is swallowed only when
+/// `receive` takes it (the row's sideways swipe); every other event passes on untouched, so
+/// the feed scrolls as usual. Clicks pass through it.
 final class SwipeCatcherView: NSView {
     typealias AddMonitor = @MainActor (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
 
