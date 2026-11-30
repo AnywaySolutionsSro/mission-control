@@ -13,7 +13,8 @@ struct ProjectSourcesUITests {
     static let statuses = [
         ProjectSourceStatus(source: ProjectSource(path: "~/code"), projectCount: 2, suggestions: [
             ProjectInfo(name: "octopus-site", path: "/Users/me/code/octopus-site"),
-            ProjectInfo(name: "tide-tables", path: "/Users/me/code/tide-tables"),
+            // A plain folder (PRJ1): its row says "no git".
+            ProjectInfo(name: "tide-tables", path: "/Users/me/code/tide-tables", hasGit: false),
         ]),
         ProjectSourceStatus(source: ProjectSource(path: "~/clients", depth: 2), projectCount: 6, sharedCount: 1),
         ProjectSourceStatus(source: ProjectSource(path: "~/cad/followme", kind: .project), projectCount: 1),
@@ -123,7 +124,7 @@ struct ProjectSourcesUITests {
         #expect(Panel.previewLine(nil, path: "").text == "Type a folder on the Studio.")
         #expect(Panel.previewLine(nil, path: "~/a").text == "Checking on the Studio…")
         #expect(Panel.previewLine(ProjectSourcePreview(path: "/", kind: nil, depth: 1, refusal: "No."), path: "/").text == "No.")
-        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text.hasPrefix("No repositories"))
+        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text == "No projects there yet: nothing to suggest.")
         let few = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 2, sampleNames: ["x", "y"])
         #expect(Panel.previewLine(few, path: "~/a").text == "This would suggest 2 projects: x, y")
         let many = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 9, sampleNames: ["x"])
@@ -212,6 +213,9 @@ struct ProjectSourcesUITests {
         ProjectSourceChip(title: "", isOn: false, sources: sources, choice: .kind(.project)).select()
         ProjectSourceChip(title: "", isOn: false, sources: sources, choice: .depth(2)).select()
         #expect(sources.draftKind == .project && sources.draftDepth == 2)
+        // PRJ1: the levels stay under Detect, whatever it detects, so the answer can change.
+        #expect(ProjectSourceKindPicker.showsDepths(nil) && ProjectSourceKindPicker.showsDepths(.folder))
+        #expect(!ProjectSourceKindPicker.showsDepths(.project))
         _ = sources.apply(.directoryListing(DirectoryListing(path: "~", names: ["code"])))
         ProjectSourceSuggestion(sources: sources, name: "code").choose()
         #expect(sources.draftPath == "~/code/")
