@@ -22,6 +22,8 @@ The tests never outlive the check. `swift test` runs each test target in a `swif
 - treats a test step longer than `MC_TEST_DEADLINE` seconds (2 400 by default) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. The watchdog also ends when the script is gone;
 - fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
 
+Such a hang was seen once in a loaded gate (FLK22). About three minutes in, the `MCHostTests` helper stopped making progress: its main thread waited in its run loop, every pooled thread was idle, it had no child process, and no time-limit issue was ever reported. The run's output stopped in the middle of a line. The cause is not known. The deadline is what ends such a run and keeps its stacks.
+
 `scripts/check-selftest.sh` checks this, and `check.sh` runs it. It starts `check.sh` with a stand-in for the build and the test step (`MC_CHECK_BUILD`, `MC_CHECK_COVERAGE`), which starts a child and a grandchild and waits. It stops the check with `TERM` and then with `INT`, and checks the exit status and that no process of the test step and no watchdog is left.
 
 The script also sets `SNAPSHOT_ARTIFACTS` to a fresh temporary folder when it is not set. A failed snapshot's actual image goes there. Each run gets its own folder, so runs in parallel worktrees never overwrite each other's images.
