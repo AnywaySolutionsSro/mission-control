@@ -127,7 +127,7 @@ See [host-engine.md](host-engine.md) for the engine's extensions.
 | Area | Main types |
 |---|---|
 | Link | `HostConnection`, `ByteChannel`, `LocalSocketChannel`, `SSHChannel`, `SSHCommand`, `SSHIdentity`, `Backoff`, `LineBuffer` |
-| `Network/` | `Heartbeat`, `ReconnectTriggers`, `SSHOptions`, `SSHMaster`, `SSHControlDirectory` |
+| `Network/` | `Heartbeat`, `ReconnectTriggers`, `SSHOptions`, `SSHMaster`, `SSHControlDirectory`, `SSHControlPathQuery` |
 | `Offline/` | `OfflineCache`, `OfflineCacheStore`, `CachedState`, `TimelineRecorder` |
 | `Artifacts/` | `ArtifactDownloader`, `DittoExtractor` |
 | `Attachments/` | `AttachmentUploader` |

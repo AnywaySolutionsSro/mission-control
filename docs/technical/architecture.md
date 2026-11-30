@@ -87,7 +87,7 @@ ssh -T <options> -- <host> "nc -U '<socket>'"
 
 `SSHOptions` (`Sources/MCClient/Network/SSHOptions.swift`) holds the options every connection uses: `BatchMode=yes`, a 10 s connect timeout, `ServerAliveInterval` 3 with a count of 3 for the control channel (15 and 2 for terminals and forwards), and connection multiplexing (`ControlMaster`) with 60 s of `ControlPersist`. A multiplexed channel opens on an authenticated TCP connection without a new handshake. Each key has two masters: one for the control channel, with `Compression=yes`, and a shared one for live terminals. An `ssh -L` port forward (`PortForwardCommand`) sets `ControlMaster=no` and uses a connection of its own.
 
-`SSHControlDirectory` holds the multiplexing sockets in a private (0700) directory. `SSHMaster.exit()` closes both masters of a key when the link died, so the next ssh opens a fresh connection.
+`SSHControlDirectory` holds the multiplexing sockets in a private (0700) directory. `SSHMaster.exit()` closes both masters of a key when the link died, so the next ssh opens a fresh connection. It removes only the socket of one of those masters that ssh found nobody listening on (see [remote-link.md](remote-link.md#ssh-options)).
 
 ### Staying connected
 
