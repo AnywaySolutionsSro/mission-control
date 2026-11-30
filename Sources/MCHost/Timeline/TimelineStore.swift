@@ -36,6 +36,9 @@ struct TimelineStore {
     private var head = 0
     private var counter = 0
     private var planId: String?
+    /// The last `seq` a seed stored (`markSeeded`): items up to it came from a transcript
+    /// read, not from the live stream a client may have watched.
+    private(set) var seededThrough = 0
 
     init(capacity: Int, maxBytes: Int = TimelineStore.defaultMaxBytes) {
         self.capacity = capacity
@@ -100,10 +103,21 @@ struct TimelineStore {
         order[head...].map { entries[$0]! }
     }
 
+    /// Everything stored so far came from a seed (a store just cleared and refilled from
+    /// the transcript, `TimelineService.ingest(reset:)`).
+    mutating func markSeeded() {
+        seededThrough = counter
+    }
+
     /// The items stored or replaced after `id` was first stored, in position order; `nil`
-    /// when `id` is not stored (never was, or was dropped).
+    /// when `id` is not stored (never was, or was dropped), or when a seed stored it.
+    ///
+    /// A seed stores each item once, so its entries say nothing about what changed since a
+    /// client took its cursor: the client may hold that item, or one before it, cut off
+    /// mid-stream from before the seed (a host restart, a relaunch, a hand-off). Such a
+    /// cursor gets everything again with `reset` (Z3 I-2).
     func changes(after id: String) -> [Entry]? {
-        guard let anchor = entries[id] else { return nil }
+        guard let anchor = entries[id], anchor.seq > seededThrough else { return nil }
         return all.filter { $0.rev > anchor.seq }
     }
 }

@@ -1552,6 +1552,16 @@ push API.
   first.
 - `seed(sessionId:history:)` replaces the store with the conversation so far. Watchers get it
   with `reset`, and live items ingested later follow it in order.
+- **Watching with a cursor.** `watch(_:after:client:)` answers with the items stored or
+  replaced after the cursor item was first stored (`TimelineStore.changes(after:)`), or with
+  everything and `reset` when the cursor is nil or not stored. A cursor that a seed (a reset
+  ingest) stored also gets everything with `reset` (`TimelineStore.seededThrough`,
+  `markSeeded`): a seed stores each item once, so it cannot tell what changed since the
+  client took its cursor, and a client cut off before the seed (a host restart, a relaunch,
+  a hand-off) may hold that item, or one before it, half streamed. A cursor on an item
+  stored live after the seed is answered with what changed after it, as before. The cost: a
+  client that reconnects to a session with nothing live since its seed gets the session's
+  items again (`TimelineServicePushTests.aCursorFromBeforeASeedGetsEverythingAgain`).
 - **Fed sessions.** Either call marks the session fed. Its tailer is dropped, a later watch
   reads no transcript, and `move` refuses it. The transcript tail loop stays for the tmux
   engine until that engine is removed.
