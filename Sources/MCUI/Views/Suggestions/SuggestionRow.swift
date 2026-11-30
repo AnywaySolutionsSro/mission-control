@@ -38,8 +38,8 @@ struct SuggestionRow: View {
         content
             .offset(x: tracker.offset)
             .background(alignment: .leading) {
-                if tracker.offset > 0, swipeOffers.open {
-                    SwipeHint(action: .open, title: row.actionTitle ?? "", width: tracker.offset, isArmed: tracker.armed == .open)
+                if tracker.offset > 0, swipeOffers.open, let title = row.actionTitle {
+                    SwipeHint(action: .open, title: title, width: tracker.offset, isArmed: tracker.armed == .open)
                 }
             }
             .background(alignment: .trailing) {
