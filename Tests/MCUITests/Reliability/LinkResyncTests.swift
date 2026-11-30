@@ -42,7 +42,8 @@ import Testing
         host.drop()
         F.long(count: 16).suffix(4).forEach(host.agentWrites)
         host.restore()
-        #expect(host.sent.all.last == .watchTimeline(sessionId: session, after: lastSeen))
+        // The new link also opens the grants again (once per link); the timeline asks for the rest.
+        #expect(host.sent.all.last { $0 != .openGrants } == .watchTimeline(sessionId: session, after: lastSeen))
         #expect(host.model.selectedTimeline?.rows.map(\.id) == F.long(count: 16).map(\.id).reduce(into: [String]()) { ids, id in
             // Consecutive tool calls share one strip, named by its first call.
             if id.hasPrefix("t-"), ids.last?.hasPrefix("t-") == true { return }
