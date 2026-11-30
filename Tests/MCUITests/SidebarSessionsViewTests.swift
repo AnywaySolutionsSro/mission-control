@@ -210,7 +210,7 @@ struct SidebarSessionsViewTests {
         )
     }
 
-    /// Hidden by its button, the list leaves the session the whole area.
+    /// Hidden by its button, the list leaves the session its room.
     @Test func aHiddenListLeavesTheSessionTheArea() {
         let model = S.model()
         model.openLiveView(sessionId: "s-a111")
@@ -219,6 +219,19 @@ struct SidebarSessionsViewTests {
             .environment(\.terminalLauncher, .inert)
             .environment(\.terminalSurface, .preview)
         #expect(renderPNG(NSHostingController(rootView: board), size: CGSize(width: 1180, height: 760)) != nil)
+    }
+
+    /// FEEL1: the list hidden, at rest (the closed end of its motion): the session takes the
+    /// list's room under the header, and nothing of the list shows.
+    @Test func sessionsListHiddenAtRest() {
+        let model = S.model()
+        model.openLiveView(sessionId: "s-a111")
+        model.toggleSessionList()
+        assertAppearances(
+            of: SessionsBoard(model: model, host: nil).background(Palette.canvas),
+            size: CGSize(width: 1180, height: 760),
+            named: "sessions-list-hidden"
+        )
     }
 
     /// A current project without sessions lists nothing beneath it.

@@ -2,7 +2,7 @@
 
 A **project** is a folder on the Studio that sessions run in. Only the projects you add are projects: the sidebar, New session, the project page, Git and the supervisor know no others.
 
-A **project source** is a folder that holds projects, such as `~/code`. The Studio looks inside your sources and **suggests** the git repositories it finds there. A suggestion becomes a project only when you add it.
+A **project source** is a folder that holds projects, such as `~/code`. The Studio looks inside your sources and **suggests** the git repositories it finds there, and the other folders that hold no git repository. A suggestion becomes a project only when you add it.
 
 You manage all three in **Settings › Projects**, on the Studio or on the laptop. Every change is saved on the Studio at once.
 
@@ -19,12 +19,25 @@ Beside the sidebar's **+**, a quiet "3 suggestions" shows while your sources sug
 
 From the laptop, each add asks for Touch ID (see [Touch ID confirmations](connecting-the-laptop.md#touch-id-confirmations)).
 
+### What is suggested
+
+A folder directly in a source is suggested when:
+
+- it is a git repository; or
+- it isn't one, and holds no git repository within the source's levels. For example `~/cad/followme`, a folder of drawings, is suggested from the source `~/cad`. With **1 level**, such a folder is suggested even when repositories sit deeper inside it.
+
+With **2 levels**, a folder that holds repositories is looked inside, and only its repositories are suggested. A suggestion that isn't a git repository shows a "no git" tag beside its name (its tooltip says "Not a git repository: the Git panel, Review changes and separate worktrees need one."). It becomes a project without git when you add it (see [Projects without git](#projects-without-git)).
+
 ### What is never suggested
 
 - A **git worktree** of another project: a folder whose `.git` is a file pointing into another repository's `worktrees` folder.
-- A folder that mostly holds such worktrees, for example a folder of checkouts like `octopod-wt`, and anything inside it.
+- A folder that mostly holds such worktrees, for example a folder of checkouts like `octopod-wt`, and anything inside it. Build and tool folders beside the worktrees don't count.
+- A folder whose `.git` isn't git's own: a link, or a file git didn't write. Nothing inside it is suggested either.
 - Octopod's own session worktrees.
-- A folder without a git repository: nothing marks it as a project. You can still add it by its path.
+- A hidden folder, and build or tool folders: `node_modules`, `.build`, `build`, `dist`, `target`, `DerivedData`, `Pods`, `__pycache__`, `.next`, `venv` and `.venv`. Nothing inside them is suggested either.
+- A folder that holds git repositories within the source's levels: its repositories are suggested instead.
+- Folders inside `~/Library` and `~/Applications`.
+- The standard folders of your home folder: Desktop, Documents, Downloads, Movies, Music, Pictures and Public. With **2 levels**, the repositories inside them are still suggested. You can add one of them by its path.
 - A project you already added.
 
 ### What can't be added as a project
@@ -55,9 +68,10 @@ Each source's row shows what it suggests, for example "Folder · 2 levels · 12 
 
 1. Press **Add Source or Project…**.
 2. Type the folder in **Path on the Studio** (for example `~/code`), or press **Choose…**. While you type, the field suggests folders that exist there.
-3. Pick the kind: **Detect**, **Folder of projects** or **Project**. For a folder of projects, pick **1 level** or **2 levels**. With 2 levels, a folder that isn't a repository is looked inside for more.
-   - **Detect** treats a git repository, or a folder without subfolders, as a project, and anything else as a folder of projects.
-4. Read the preview line, for example "This would suggest 5 projects: api, web, …", or "No repositories there yet: nothing to suggest."
+3. Pick the kind: **Detect**, **Folder of projects** or **Project**. For a folder of projects, pick **1 level** or **2 levels**. With 2 levels, a folder that isn't a repository is looked inside for repositories.
+   - **Detect** treats a folder as a project when it is a git repository, or when it holds no git repository within 2 levels, whichever levels you picked. For example `~/cad/followme`, holding `drawings` and `exports`, is a project. A folder with a repository within 2 levels, such as `~/code/<org>` holding `<team>/<repo>`, is a folder of projects, and so is your home folder. So is a folder whose `.git` isn't git's own. Repositories inside hidden, build or tool folders (such as `node_modules`) don't count.
+   - The level chips stay visible under **Detect**. If Detect gets it wrong, pick **Folder of projects** or **Project** instead. For example, a folder of plain projects with no repositories, such as `~/cad`, is detected as one project: pick **Folder of projects** for it.
+4. Read the preview line, for example "This would suggest 5 projects: api, web, …", or "No projects there yet: nothing to suggest."
 5. Press **Add Source**.
 
 To add your home folder itself, turn on **Use my whole home folder**. The Studio refuses your home folder without that switch.
@@ -82,7 +96,7 @@ The first time the Studio starts with this version, it keeps as projects the fol
 
 ## Projects without git
 
-A project doesn't need to be a git repository. Add it by its path and pick **Project** as its kind: **Detect** only treats a folder without git as a project when it has no subfolders. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
+A project doesn't need to be a git repository. Add it from its suggestion, or by its path with **Project** as its kind: **Detect** treats a folder without git as a project when it holds no git repository within 2 levels. Without git, the project page says "Not a git repository: the Git panel, Review changes and separate worktrees need one." New session then offers no separate worktree.
 
 ## Where projects appear
 

@@ -32,7 +32,7 @@ struct ProjectSourceAddPanel: View {
             if sources.currentPreview?.needsConfirmation == true {
                 SettingsRow(
                     title: "Use my whole home folder",
-                    detail: "Every repository directly in your home folder is suggested."
+                    detail: "The repositories and other folders directly in your home folder are suggested, except its standard folders such as Documents."
                 ) {
                     SettingsSwitch(isOn: $sources.confirmsHome)
                 }
@@ -94,7 +94,7 @@ struct ProjectSourceAddPanel: View {
             return ("checkmark.circle.fill", "This would add the project \(preview.sampleNames.first ?? path).", Palette.success)
         }
         guard preview.projectCount > 0 else {
-            return ("exclamationmark.triangle.fill", "No repositories there yet: nothing to suggest.", Palette.warning)
+            return ("exclamationmark.triangle.fill", "No projects there yet: nothing to suggest.", Palette.warning)
         }
         let names = preview.sampleNames.joined(separator: ", ")
         let more = preview.projectCount > preview.sampleNames.count ? ", …" : ""
@@ -185,7 +185,7 @@ struct ProjectSourcePathField: View {
     }
 }
 
-/// Detect, a folder of repositories (one or two levels deep) or one project.
+/// Detect, a folder of projects (one or two levels deep) or one project.
 struct ProjectSourceKindPicker: View {
     @Bindable var sources: ProjectSourcesModel
 
@@ -193,13 +193,19 @@ struct ProjectSourceKindPicker: View {
         (nil, "Detect"), (.folder, "Folder of projects"), (.project, "Project"),
     ]
 
+    /// The levels show unless Project is picked: under Detect too, whatever it detects, so
+    /// a folder taken for one project can still be made a folder of projects (PRJ1).
+    static func showsDepths(_ draftKind: ProjectSourceKind?) -> Bool {
+        draftKind != .project
+    }
+
     var body: some View {
         HStack(spacing: Metrics.sm) {
             ForEach(Self.kinds, id: \.1) { kind, title in
                 ProjectSourceChip(title: title, isOn: sources.draftKind == kind, sources: sources, choice: .kind(kind))
             }
             Spacer(minLength: Metrics.md)
-            if sources.draftKind != .project && sources.currentPreview?.kind != .project {
+            if Self.showsDepths(sources.draftKind) {
                 ForEach(Array(ProjectSourceLimits.depths), id: \.self) { depth in
                     ProjectSourceChip(
                         title: depth == 1 ? "1 level" : "\(depth) levels", isOn: sources.draftDepth == depth,

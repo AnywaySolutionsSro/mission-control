@@ -49,7 +49,7 @@ struct ProjectSourcesCard: View {
 
     private var footer: some View {
         HStack {
-            Text("The Studio suggests the git repositories inside each source; you choose which become projects. Saved on the Studio as soon as you add or remove one.")
+            Text("The Studio suggests the git repositories and other folders inside each source; you choose which become projects. Saved on the Studio as soon as you add or remove one.")
                 .font(Typography.small)
                 .foregroundStyle(Palette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

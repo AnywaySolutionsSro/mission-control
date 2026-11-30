@@ -28,6 +28,10 @@ public struct SidebarPreferences: @unchecked Sendable {
 /// Hover changes settle after a short delay (enter, then exit), so a pointer crossing
 /// the rail on its way somewhere else does not make it flicker. While hover-expanded the
 /// sidebar overlays the content; only pinning gives it its full width in the layout.
+///
+/// Unpinning while the pointer is on the sidebar keeps that width until the sidebar
+/// collapses (`holdsSlot`): the content then moves once, with the sidebar, and never
+/// slides under it while it is still open (FEEL1).
 @MainActor
 @Observable
 public final class SidebarLayout {
@@ -48,6 +52,9 @@ public final class SidebarLayout {
 
     public private(set) var isPinned: Bool
     public private(set) var isHoverExpanded = false
+    /// Unpinned while the pointer was on it: the sidebar keeps its full width in the layout
+    /// until it collapses.
+    public private(set) var holdsSlot = false
     /// The pointer is on the sidebar, or on a project's sessions popover beside it.
     public var isPointerInside: Bool { isPointerOnSidebar || isPointerOnPeek }
     @ObservationIgnored private var isPointerOnSidebar = false
@@ -79,13 +86,17 @@ public final class SidebarLayout {
     public var isExpanded: Bool { isPinned || isHoverExpanded }
 
     /// Expanded over the content rather than beside it.
-    public var isOverlaying: Bool { isHoverExpanded && !isPinned }
+    public var isOverlaying: Bool { isHoverExpanded && !reservesFullWidth }
 
     /// The sidebar's drawn width.
     public var width: CGFloat { isExpanded ? Metrics.sidebarWidth : Metrics.sidebarRailWidth }
 
-    /// The width the sidebar takes in the layout: hover never pushes the content.
-    public var reservedWidth: CGFloat { isPinned ? Metrics.sidebarWidth : Metrics.sidebarRailWidth }
+    /// The full width is the sidebar's in the layout: pinned, or unpinned and not yet
+    /// collapsed (`holdsSlot`). Hover alone never pushes the content.
+    public var reservesFullWidth: Bool { isPinned || holdsSlot }
+
+    /// The width the sidebar takes in the layout.
+    public var reservedWidth: CGFloat { reservesFullWidth ? Metrics.sidebarWidth : Metrics.sidebarRailWidth }
 
     /// The pointer entered or left the sidebar. Settles after the matching delay, unless
     /// the pointer changes its mind first.
@@ -121,6 +132,7 @@ public final class SidebarLayout {
 
     private func settle(_ inside: Bool) {
         isHoverExpanded = inside
+        holdsSlot = holdsSlot && inside
         pendingHover = nil
     }
 
@@ -129,10 +141,11 @@ public final class SidebarLayout {
     }
 
     /// Pins or unpins and saves the choice. Unpinning keeps the sidebar open only while
-    /// the pointer is on it.
+    /// the pointer is on it, and keeps its width in the layout until then (`holdsSlot`).
     public func setPinned(_ pinned: Bool) {
         pendingHover?.cancel()
         pendingHover = nil
+        holdsSlot = !pinned && isPointerInside && (isPinned || holdsSlot)
         isPinned = pinned
         isHoverExpanded = isPointerInside
         persist(pinned)
