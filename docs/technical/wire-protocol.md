@@ -218,7 +218,7 @@ All cases of `ClientMessage`, grouped by area. Each area's page describes the be
 | Suggestions | `openSuggestions`, `closeSuggestions`, `dismissSuggestion`, `snoozeSuggestion`, `muteSuggestions`, `runSuggestedUpdate`, `openSoftwareUpdate` |
 | Supervisor assistant (`supervisorAssistant`) | `openBoard`, `closeBoard`, `saveGoal`, `setStep`, `removeGoal`, `followGoal`, `actOnProposal`, `dismissProposalRecord`, `editNote`, `confirmNote` |
 | Assistant edits (`assistantEdits`) | `orderGoals`, `reviseBrief`; and a client sends `StartOrigin.batch` (one proof for a batch) only to such a host |
-| Standing grants (`grants`) | `openGrants`, `giveGrant`, `revokeGrants`, `auditEntries` |
+| Standing grants (`grants`) | `openGrants`, `giveGrant`, `revokeGrants`, `auditEntries`, `sendProposedReply` |
 | Agents | `listAgents`, `beginLogin`, `submitLoginCode`, `cancelLogin`, `openSignInTerminal`, `updateAgent` (an optional `facts`: from a suggestion card, the item's facts, which must still hold; see [Updating an agent](agents-and-lifecycle.md#updating-an-agent)) |
 | Git | `gitStatus`, `previewGitAction`, `confirmGitAction` |
 | Review | `listChanges`, `fileDiff`, `readFile` |
@@ -356,6 +356,7 @@ Sent only to a host that announces `HostFeature.grants`. See [supervisor.md](sup
 | `giveGrant(draft:proof:)` | The user gives a grant (`GrantDraft`). From a laptop it needs `PresenceStatement.giveGrant(draft)`; any refusal is "confirm on this Mac to give a grant". Refused while grants are off ("grants are off; turn them on in Settings › Supervisor"), for an unlisted project, for a goal that is not an active goal of the project, and while the project has a live grant of that kind ("this project already has a live grant of that kind; revoke it first"). Nothing on success |
 | `revokeGrants(id:interruptSessions:)` | Revokes grant `id`, or every grant when nil. `interruptSessions` (default false) also interrupts the working sessions they covered. Nothing on success |
 | `auditEntries` | `auditEntries([GrantActivity])`: the audit, newest first, at most 512 rows |
+| `sendProposedReply(messageId:projectPath:text:)` | **Send to session** on a proposed message. The host claims the message once (against other clicks and a grant) and sends its stored text, only when it is exactly `text`, through `sendText`'s own checks. Errors: "that message was already sent" (code `refused`), "that message differs from the one proposed; send it from its card", "unknown proposed message", "that session is not in this project". Nothing else on success but `sendText`'s own answers |
 
 | Server message | When |
 |---|---|
