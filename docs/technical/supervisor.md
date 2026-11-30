@@ -87,7 +87,7 @@ An ideas run must answer through the `submit_ideas` tool. `IdeaSchema.validate(_
 
 ## Budget
 
-The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, `scheduledIdeas` (default `true`; absent in an older file reads as `true`) and `briefings` (`BriefingConfig`: `enabled` default `false`, `dailyHour` default 8, `weeklyDay` default 2, Monday; absent fields take the defaults; an hour outside 0–23 or a weekday outside 1–7 is a `problem` Settings shows). `SupervisorBudgetConfig.init(_:)` carries all of them to the service; saving Settings calls `SupervisorService.reconfigure`. The same type holds `brain` ([The brain](#the-brain)).
+The budget is the user's, set in Settings and stored as `SupervisorConfig` in `config.json`: `enabled`, `monthlyCapUSD`, `warnUSD`, `hardStopUSD`, `billingDay`, `scheduledIdeas` (default `true`; absent in an older file reads as `true`) and `briefings` (`BriefingConfig`: `enabled` default `true`, `dailyHour` default 8, `weeklyDay` default 2, Monday; absent fields take the defaults; an hour outside 0–23 or a weekday outside 1–7 is a `problem` Settings shows). `SupervisorBudgetConfig.init(_:)` carries all of them to the service; saving Settings calls `SupervisorService.reconfigure`. The same type holds `brain` ([The brain](#the-brain)).
 
 - The cap is at most `SupervisorBudgetConfig.creditUSD` (200).
 - Without the user's own figures, the warning is 80% of the cap and the hard stop is 95% (`warnFraction`, `hardStopFraction`).
@@ -1489,7 +1489,7 @@ Store failures are logged and start nothing: the board (`the event inbox cannot 
 
 **When.** `initiativeTick()` calls `briefingTick()` after `followTick()`, every tick (5 minutes in the app). `BriefingSchedule.due(now:lastDaily:lastWeekly:config:calendar:clientActive:)` is pure:
 
-- nothing while `BriefingConfig.enabled` is false (the default), while its times have a `problem`, or while no client is subscribed to anything (`subscriberCount` is 0);
+- nothing while `BriefingConfig.enabled` is false (it is true by default, owner decision §16.4), while its times have a `problem`, or while no client is subscribed to anything (`subscriberCount` is 0);
 - nothing before `dailyHour` (in the service's calendar);
 - nothing once a briefing of either kind started today, or is dated after today began (the clock went back);
 - else `.weekly` on `weeklyDay` (the calendar's weekday, 1 Sunday to 7 Saturday) and `.daily` on every other day. The weekly one replaces that day's daily one.

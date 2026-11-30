@@ -489,7 +489,7 @@ A goal on the board has a **Follow** switch. While a goal is followed and active
 
 ### Briefings
 
-Once a day the supervisor can sum up the work you follow in a few plain sentences: what finished, what waits on you, what is stuck and what is next for each goal you follow. It is off until you turn on **Write a daily briefing** in **Settings › Supervisor › Briefings**, on the Studio.
+Once a day the supervisor can sum up the work you follow in a few plain sentences: what finished, what waits on you, what is stuck and what is next for each goal you follow. It is on by default; turn off **Write a daily briefing** in **Settings › Supervisor › Briefings**, on the Studio, to stop it.
 
 - **When.** The first time Octopod is open (a Mac connected to the Studio) after the hour in **From**, 08:00 by default. On the day in **Weekly on**, Monday by default, the briefing covers the week instead, and there is no daily one that day. A day Octopod is not open has no briefing, and the next one does not make up for it.
 - **What you see.** One row in Home's **Suggestions**: **Briefing**, "Today's briefing" or "This week's briefing", with the sentences as its detail. The newest briefing replaces the last one. The row has no button. Nothing takes focus, no panel opens and no sound plays. Nothing is added to any Thread, and it proposes nothing.

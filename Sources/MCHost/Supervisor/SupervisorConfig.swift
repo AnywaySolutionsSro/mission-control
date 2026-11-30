@@ -27,7 +27,7 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
     /// Which brain answers. Only stored so far: every run is answered by the API key
     /// (`APIBrain`) whatever it says.
     public var brain: BrainChoice
-    /// The daily and weekly briefings (assistant spec §8.5): off until the user turns them on.
+    /// The daily and weekly briefings (assistant spec §8.5, owner decision §16.4): on by default; the user can turn them off.
     public var briefings: BriefingConfig
 
     public init(
@@ -97,9 +97,9 @@ public struct SupervisorConfig: Codable, Sendable, Equatable {
 
 /// When the Supervisor writes its briefings (assistant spec §8.5, owner decision §16.4): one a
 /// day, the first time a client is connected after `dailyHour`, and on `weeklyDay` the weekly
-/// one instead. Off by default, so nothing is spent until the user turns them on.
+/// one instead. On by default (owner decision §16.4); the user can turn them off in Settings.
 public struct BriefingConfig: Codable, Sendable, Equatable {
-    public static let standard = BriefingConfig(enabled: false, dailyHour: 8, weeklyDay: 2)
+    public static let standard = BriefingConfig(enabled: true, dailyHour: 8, weeklyDay: 2)
     public static let hours = 0...23
     /// The calendar's weekdays: 1 is Sunday, 2 Monday, 7 Saturday.
     public static let weekdays = 1...7

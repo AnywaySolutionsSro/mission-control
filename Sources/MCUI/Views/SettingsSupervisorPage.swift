@@ -123,7 +123,7 @@ struct SupervisorSwitchCard: View {
     }
 }
 
-/// The daily and weekly briefings: off until the user turns them on, the hour from which the
+/// The daily and weekly briefings: on by default, the hour from which the
 /// day's runs, and the weekday of the weekly one.
 struct SupervisorBriefingsCard: View {
     @Binding var briefings: BriefingConfig

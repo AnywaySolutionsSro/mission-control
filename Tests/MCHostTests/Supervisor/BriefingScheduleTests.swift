@@ -37,8 +37,8 @@ import Testing
     }
 
     @Test func switchedOffOrWithUnusableTimesNothingIsDue() {
-        #expect(Self.due(Self.at(14, 9), config: .standard) == nil)
-        #expect(!BriefingConfig.standard.enabled && BriefingConfig.standard.dailyHour == 8 && BriefingConfig.standard.weeklyDay == 2)
+        #expect(Self.due(Self.at(14, 9), config: BriefingConfig(enabled: false, dailyHour: 8, weeklyDay: 2)) == nil)
+        #expect(BriefingConfig.standard == Self.on)
         for config in [
             BriefingConfig(enabled: true, dailyHour: 24, weeklyDay: 2), BriefingConfig(enabled: true, dailyHour: -1, weeklyDay: 2),
             BriefingConfig(enabled: true, dailyHour: 8, weeklyDay: 0), BriefingConfig(enabled: true, dailyHour: 8, weeklyDay: 8),

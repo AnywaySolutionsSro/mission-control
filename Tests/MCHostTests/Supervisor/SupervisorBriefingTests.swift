@@ -141,7 +141,7 @@ extension SupervisorService {
         #expect(await rig.service.reserve(0.01, for: run) == nil)
         try rig.spend(170)
         #expect(await rig.service.reserve(0.01, for: run)?.hasPrefix("warning threshold passed") == true)
-        await rig.service.reconfigure(budget: SupervisorBudgetConfig(billingDay: 1))
+        await rig.service.reconfigure(budget: SupervisorBudgetConfig(billingDay: 1, briefings: BriefingConfig(enabled: false, dailyHour: 8, weeklyDay: 2)))
         #expect(await rig.service.reserve(0.01, for: run) == "briefings were switched off")
         // Past the warning no briefing starts the next day.
         let limited = try await BriefingRig(clock: rig.clock)
@@ -200,7 +200,7 @@ extension SupervisorService {
     }
 
     @Test func switchedOffNothingRuns() async throws {
-        let off = try await BriefingRig(briefings: .standard)
+        let off = try await BriefingRig(briefings: BriefingConfig(enabled: false, dailyHour: 8, weeklyDay: 2))
         defer { off.cleanup() }
         #expect(await off.tick() == nil)
         // On, but with no client connected, or with the supervisor itself off: nothing either.

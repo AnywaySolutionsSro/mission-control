@@ -37,7 +37,7 @@ import Testing
     }
 
     @Test func briefingsAreOffUntilTurnedOnAndTheirTimesAreChecked() throws {
-        #expect(SupervisorConfig.standard.briefings == .standard && !BriefingConfig.standard.enabled)
+        #expect(SupervisorConfig.standard.briefings == .standard && BriefingConfig.standard.enabled)
         let partial = #"{"enabled":true,"briefings":{"enabled":true,"dailyHour":7}}"#
         let config = try JSONDecoder().decode(SupervisorConfig.self, from: Data(partial.utf8))
         #expect(config.briefings == BriefingConfig(enabled: true, dailyHour: 7, weeklyDay: 2))
