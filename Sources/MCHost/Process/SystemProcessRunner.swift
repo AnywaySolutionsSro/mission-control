@@ -25,22 +25,31 @@ public struct SystemProcessRunner: ProcessRunning {
     private let timeout: Duration
     private let killGrace: Duration
     private let outputLimit: Int
+    /// The environment each process gets; nil: this process's own.
+    private let environment: [String: String]?
     /// Makes a run's three pipes (stdin, stdout, stderr). Tests pass their own, to see
     /// that a finished run keeps none of them.
     private let makePipe: @Sendable () -> Pipe
 
+    /// `environment`: what each process gets instead of this process's own environment (the
+    /// app gives the agents' probes and updates `AgentEnvironment.scrubbed`).
     public init(
         timeout: Duration = SystemProcessRunner.defaultTimeout,
         killGrace: Duration = SystemProcessRunner.defaultKillGrace,
-        outputLimit: Int = SystemProcessRunner.defaultOutputLimit
+        outputLimit: Int = SystemProcessRunner.defaultOutputLimit,
+        environment: [String: String]? = nil
     ) {
-        self.init(timeout: timeout, killGrace: killGrace, outputLimit: outputLimit, makePipe: Pipe.init)
+        self.init(timeout: timeout, killGrace: killGrace, outputLimit: outputLimit, environment: environment, makePipe: Pipe.init)
     }
 
-    init(timeout: Duration, killGrace: Duration, outputLimit: Int, makePipe: @escaping @Sendable () -> Pipe) {
+    init(
+        timeout: Duration, killGrace: Duration, outputLimit: Int, environment: [String: String]? = nil,
+        makePipe: @escaping @Sendable () -> Pipe
+    ) {
         self.timeout = timeout
         self.killGrace = killGrace
         self.outputLimit = outputLimit
+        self.environment = environment
         self.makePipe = makePipe
     }
 
@@ -53,7 +62,7 @@ public struct SystemProcessRunner: ProcessRunning {
         let supervisor = Supervisor(killGrace: killGrace)
         let timeout = timeout
         let outputLimit = outputLimit
-        let makePipe = makePipe
+        let (environment, makePipe) = (environment, makePipe)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // A thread of its own for the blocking wait, ending with the run: on
@@ -62,7 +71,7 @@ public struct SystemProcessRunner: ProcessRunning {
                 Thread.detachNewThread {
                     continuation.resume(with: Result {
                         try Self.runBlocking(
-                            executable, args, stdin: stdin, supervisor: supervisor,
+                            executable, args, stdin: stdin, environment: environment, supervisor: supervisor,
                             timeout: timeout, outputLimit: outputLimit, makePipe: makePipe
                         )
                     })
@@ -74,12 +83,13 @@ public struct SystemProcessRunner: ProcessRunning {
     }
 
     private static func runBlocking(
-        _ executable: URL, _ args: [String], stdin: Data?, supervisor: Supervisor,
+        _ executable: URL, _ args: [String], stdin: Data?, environment: [String: String]?, supervisor: Supervisor,
         timeout: Duration, outputLimit: Int, makePipe: () -> Pipe
     ) throws -> ProcessResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
+        if let environment { process.environment = environment }
         let outPipe = makePipe()
         let errPipe = makePipe()
         let inPipe = makePipe()

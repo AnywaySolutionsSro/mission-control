@@ -12,6 +12,15 @@ import Testing
     #expect(result.stderr.isEmpty)
 }
 
+/// Z3 M-5: a runner given an environment runs its processes in that one only.
+@Test(.realProcesses) func aGivenEnvironmentReplacesTheOwnOne() async throws {
+    let scrubbed = AgentEnvironment.scrubbed(["PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "sk-placeholder", "LANG": "C"], path: nil)
+    let result = try await SystemProcessRunner(environment: scrubbed).run(URL(fileURLWithPath: "/usr/bin/env"), [], stdin: nil)
+    let lines = Set(String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").map(String.init))
+    #expect(lines.contains("LANG=C") && lines.contains("PATH=/usr/bin:/bin"))
+    #expect(!lines.contains { $0.hasPrefix("ANTHROPIC") || $0.hasPrefix("HOME=") })
+}
+
 @Test(.realProcesses) func runFeedsStdin() async throws {
     let result = try await SystemProcessRunner().run(URL(fileURLWithPath: "/bin/cat"), [], stdin: Data("hello".utf8))
     #expect(String(decoding: result.stdout, as: UTF8.self) == "hello")
