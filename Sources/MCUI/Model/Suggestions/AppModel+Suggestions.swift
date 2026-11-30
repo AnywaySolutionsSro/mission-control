@@ -28,10 +28,12 @@ extension AppModel {
         projectFeed?.applyProgress(id: id, state: state, logTail: logTail)
     }
 
-    /// The clock's tick: updates sent and never answered are let go.
+    /// The clock's tick: updates sent and never answered are let go, and an idea "Open Idea"
+    /// waits for stops waiting when its page's ideas did not come in time.
     func suggestionsTick() {
         suggestions.expireStarts()
         projectFeed?.expireStarts()
+        projectPage?.expireReveal(now: clock())
     }
 
     /// The open project page's feed, while it is about that page's project.
@@ -202,9 +204,9 @@ extension AppModel {
                 openSupervisorPanel()
             }
             supervisorPanel.isFocused = true
-        case .idea:
+        case .idea(let id):
             if let path = row.projectPath {
-                openProject(path)
+                openIdea(id, projectPath: path)
             }
         case .cleanup:
             show(.home)

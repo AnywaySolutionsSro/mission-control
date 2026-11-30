@@ -27,7 +27,7 @@ The button on the right does one thing:
 | **Open Software Update** (macOS) | Opens Software Update on the Studio. Nothing is installed. |
 | **Review Clean-up** (disk, clean-up) | Goes to Home's **Housekeeping** card. Nothing is removed until you confirm there. |
 | **Open Doctor** (a setup problem) | Opens the supervisor panel in Doctor mode with a first message about the problem. You send it. |
-| **Open Idea** | Opens the idea's project page. |
+| **Open Idea** | Opens the idea's project page with that idea in view: its card is outlined, its rationale shows in full, and the keyboard is on it, so `s` opens the start picker (once its prompt is shown in full, see [Ideas](project-page-and-supervisor.md#ideas)). If the page is still loading its ideas, the idea shows as soon as they arrive; if you have moved to another field or list meanwhile, the keyboard stays there. If the idea is gone (dismissed, for example), "That idea is no longer on the project page." says so. If the supervisor isn't set up, "The supervisor isn’t set up, so its ideas can’t be shown." If the ideas don't arrive within 20 seconds, "The project’s ideas did not load, so the idea could not be shown." |
 
 A warning such as "Codex 0.180 is not supported by this Octopod" has no button.
 
