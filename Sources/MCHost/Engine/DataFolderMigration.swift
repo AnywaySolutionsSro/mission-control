@@ -5,10 +5,9 @@ import Foundation
 ///
 /// Runs once at launch, before anything opens the folder. The folder is renamed in place
 /// (never copied, so the SQLite database moves with its WAL and SHM files), and the old
-/// path becomes a link to the new folder: sessions that kept running across the update
-/// have settings naming `…/MissionControl/hook.sock` and `…/bin/mc-hook`, and the Studio's
-/// `authorized_keys` line names `…/MissionControl/bin/mc-relay` and `control.sock`, so
-/// those paths must keep leading to the same files. The link is relative (`Octopod`), so it
+/// path becomes a link to the new folder: the Studio's `authorized_keys` line names
+/// `…/MissionControl/bin/mc-relay` and `control.sock`, so those paths must keep leading to
+/// the same files. The link is relative (`Octopod`), so it
 /// still holds if the home folder moves.
 ///
 /// Where the volume can, the move is one atomic swap (`renamex_np` with `RENAME_SWAP`): a

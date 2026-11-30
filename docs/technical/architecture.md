@@ -3,7 +3,7 @@
 Octopod is a native macOS app. It runs AI coding agents on one Mac, the Studio, and lets the user answer their permission requests from the app, on the Studio itself or from a laptop.
 
 - One Swift package, `Package.swift`, Swift 6 language mode, macOS 26.
-- One app, `Octopod`, and three helper executables: `mc-hook`, `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); the host's side exists, and nothing in the app starts a broker yet).
+- One app, `Octopod`, and two helper executables: `mc-relay` and `octopod-agentd` (the session broker, see [session-broker.md](session-broker.md); the host's side exists, and nothing in the app starts a broker yet).
 - No server and no TCP listener. Everything goes through Unix sockets in one private folder, and through ssh.
 
 [targets.md](targets.md) lists every target. The user's view is in the manual: [../manual/README.md](../manual/README.md).
@@ -150,11 +150,9 @@ The relay never starts a shell. It always opens its own socket path, not the one
 
 The `relayHello` line tells the host the client's address (from `SSH_CONNECTION`), the key's fingerprint and the presence key. The host honours it only from its own copy of `mc-relay`. See [presence-and-phone.md](presence-and-phone.md).
 
-## mc-hook
+## Where the helpers come from
 
-`mc-hook` relayed the hooks of the terminal engine, which is gone. It still ships in the bundle, and nothing runs it; task D2 removes it. The host removes the copy an earlier build put in its folder (`bin/mc-hook`) and the old `hook.sock` at start ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
-
-`mc-relay` ships inside the app bundle next to the main executable. At start the host copies it to `bin/` in its folder (`HostPaths.installRelay`). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
+`mc-relay` and `octopod-agentd` ship inside the app bundle next to the main executable (`HostRuntime.helperFolder`, `Sources/MCUI/App/HostRuntime.swift`). At start the host copies `mc-relay` to `bin/` in its folder (`HostPaths.installRelay`), and installs `octopod-agentd` for its build ([session-broker.md](session-broker.md)). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
 
 ## A permission request, end to end
 

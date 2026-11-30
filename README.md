@@ -10,9 +10,11 @@
 > *AI Mission Control.app* in `/Applications`; you can rename it to *Octopod.app*. Older
 > plans and specs under `docs/` keep the old name.
 
-Octopod runs Claude Code sessions in tmux on a Mac Studio and lets you answer
-their permission prompts from a native macOS app, on the Studio itself or from a laptop
-over ssh. Safe, routine requests (reading files inside the project, editing inside the
+Octopod runs Claude Code and Codex sessions on a Mac Studio and lets you answer
+their permission requests from a native macOS app, on the Studio itself or from a laptop
+over ssh. Each session's agent is driven through its own structured protocol: Claude Code
+through `claude -p` with stream-json, Codex through `codex app-server`. Nothing is typed
+into a terminal and no screen is read. Safe, routine requests (reading files inside the project, editing inside the
 project, running tests) are allowed by deterministic rules. Everything else waits for you,
 with the reason the rules asked. Risky commands such as `git push`, `rm -rf` and `sudo`
 always need an explicit decision from you.
@@ -23,8 +25,8 @@ a Developer ID, notarised by Apple, and update themselves.
 ## Requirements
 
 - macOS 26 on Apple silicon.
-- On the Studio: [Claude Code](https://code.claude.com) (`claude`) and tmux
-  (`brew install tmux`). Octopod looks for `claude` in `~/.local/bin`,
+- On the Studio: [Claude Code](https://code.claude.com) (`claude`), Codex (`codex`) if you
+  use it, and tmux (`brew install tmux`) for *Open in terminal* and the sign-in windows. Octopod looks for `claude` in `~/.local/bin`,
   `/opt/homebrew/bin` and `/usr/local/bin`, and for tmux in Homebrew's prefixes and `/usr/bin`.
 - On the laptop: only ssh access to the Studio with keys. The Studio user's login shell
   must be POSIX-compatible (zsh, the macOS default, or bash; not fish), because the laptop
@@ -75,8 +77,9 @@ Only one instance can host from the same folder at a time. A second copy started
 same Mac reports that Octopod is already hosting, and changes nothing.
 
 The host keeps its state in `~/Library/Application Support/Octopod/`. The folder is
-mode 0700 and holds `config.json`, the SQLite database, per-session hook settings, and the
-two sockets (`control.sock` and `hook.sock`, both 0600). On first run, `config.json` is
+mode 0700 and holds `config.json`, the SQLite database, `bin/` (its copies of `mc-relay`
+and of the session broker, `octopod-agentd-<build>`), and the control socket (`control.sock`, 0600).
+Octopod installs no hooks of its own into the agents. On first run, `config.json` is
 created with:
 
 - `projectRoots`: `["~/code"]`. The git repositories directly inside these folders are the
@@ -110,8 +113,9 @@ is the only way in.
    `/Users/<you-on-the-studio>/Library/Application Support/Octopod/control.sock`.
    The path is filled in from the user name you type.
 
-The laptop runs `ssh -T -o BatchMode=yes … -- you@studio "nc -U '<socket>'"`. The live
-terminal view attaches to the session's tmux pane over the same kind of ssh connection.
+The laptop runs `ssh -T -o BatchMode=yes … -- you@studio "nc -U '<socket>'"`. A session
+opened in a terminal (*Open in terminal*) attaches to its tmux window over the same kind of
+ssh connection.
 
 ### Lock down the laptop's access (do this before using it away from home)
 
@@ -241,7 +245,7 @@ security-critical software (spec §11a):
   Options that follow symlinks while recursing ask, and `grep` takes only a closed set of
   options. `git diff`, `git show` and `git log` are allowed only at the repository root,
   with revisions or paths inside the project (never `--no-index`, absolute paths or `..`).
-- **Untrusted input everywhere.** Hook payloads, socket lines and config are decoded with
+- **Untrusted input everywhere.** Agent protocol lines, socket lines and config are decoded with
   strict `Codable` and capped at 1 MiB per line. Commands, paths and diffs are shown as plain
   text with every hidden or control character made visible, never as Markdown or HTML.
 - **Nothing is approved unseen.** A command or edit that the card cannot show in full (cut,
@@ -252,10 +256,10 @@ security-critical software (spec §11a):
   Over ssh, the laptop sends exactly two fixed remote command strings, run by the Studio
   user's login shell: `nc -U '<socket>'` for the control connection, and
   `PATH=<Homebrew folders>:$PATH tmux -L <server> attach -t '=<session>'` for the live
-  terminal, with the session name validated and quoted. Text sent to sessions is passed
-  literally.
-- **Fail safe.** Any error, timeout or ambiguity in the decision path means no decision. Claude
-  then shows its normal prompt in the terminal. Nothing is ever allowed on error.
+  terminal, with the session name validated and quoted. Messages reach a session's agent
+  through its protocol, never as keystrokes.
+- **Fail safe.** Any error, timeout or ambiguity in the decision path means no allow: the
+  request stays unanswered, is denied, or expires. Nothing is ever allowed on error.
 - **Privacy.** ntfy gets headlines only (with "Approve from phone" on, also the short commands
   it may approve). All data stays on the Studio.
 - **Audit.** Every decision (by rule, by you, or by you from the phone) is recorded with who,
@@ -280,19 +284,17 @@ security-critical software (spec §11a):
     that swaps a symlink between that check and the tool's own access can redirect it.
   - *Git `commondir`:* read-only git commands are allowed at a real repository's root, but a
     repository's `commondir` file can point git at another directory's config.
-- **First run in a new project.** Claude Code asks whether you trust the folder before
-  anything else (default answer: *No, exit*). Trusting lets the folder's own hooks and MCP
-  servers run outside Octopod's approvals, so the host never answers for you: the
-  question appears as a *Trust this folder?* card in Needs you, and *Trust Folder* (or the
-  session's live terminal) answers it. Codex's trust and hook-review questions also appear
-  as cards and are answered in the terminal only.
+- **First run in a new project.** An agent asks whether you trust a folder it has not seen.
+  Trusting lets the folder's own hooks and MCP servers run outside Octopod's approvals, so
+  Octopod never answers for you: you answer in a terminal (*Open in terminal*). Until you
+  trust it, a Codex session there reads only and asks before every change.
 - Anyone with your ssh key or a shell as your user on the Studio can approve requests. The
   app's own key narrows this to "can drive Octopod from your networks", which is
   still a lot: whoever holds it can start sessions and approve their requests, so revoke a
   lost laptop's line at once. The app lock is a barrier in the app, not encryption: it stops
   someone at your unlocked laptop, not someone who can read your files.
 - **The live terminal is a tmux client.** With `pty` on the app key's line, whoever holds
-  the key can attach to a session and type into its pane, which includes whatever the agent
+  the key can attach to a session opened in a terminal and type into it, which includes whatever the agent
   lets a keyboard do (Claude Code's `!` shell mode, for one). The app's tmux server runs
   with no prefix key and no key bindings (it does not load your `~/.tmux.conf`), so tmux
   itself offers an attached client nothing else: no command prompt, no new window. A server
@@ -311,17 +313,15 @@ scripts/check.sh        # the merge gate: build, 100% coverage, no debug output 
 MC_SKIP_CHECK=1 scripts/build-app.sh   # fast local bundle without the gate (loud warning)
 scripts/build-app.sh    # the gate, then build/Octopod.app
 scripts/e2e.sh          # end-to-end test of the built bundle
-MC_E2E_REAL=1 scripts/e2e.sh           # also one run of the real claude
 ```
 
 `scripts/e2e.sh` starts the bundle's binary headless (`Octopod --host-only`) with a
 temporary `MC_HOST_ROOT` and a private tmux server (`MC_TMUX_SERVER`, honoured only with
-`--host-only`). A fake `claude` asks permission through the real `mc-hook`, and the script
-drives the control socket with `nc -U` JSON lines: `hello` → snapshot, `startSession`,
-`decisionCreated`, then `decide`. It covers a user allow, a rule auto-allow (no decision
-shown) and a user deny with a message. With `MC_E2E_REAL=1` it also asks the real `claude` to
-run `git push --dry-run` in a scratch repository with no remote, accepts that folder's trust
-dialog, checks that a pending decision appears, and denies it. That run uses a little of your
-Claude usage and adds the temporary folder to Claude Code's trusted folders. The e2e script
-needs `tmux`, `jq` and `nc`. It never touches your real host folder or your own tmux
+`--host-only`). No agent runs: sessions and approvals are covered by the Swift tests with
+scripted agents. The script drives the control socket with `nc -U` JSON lines and checks
+that the installed `mc-relay` bridges the control socket and refuses a shell command, a
+forward of a port no session owns and a forward of port 22, that the control socket answers (`hello` → snapshot, the
+configured project, an unknown session refused), that no file of the old terminal engine
+is in the host folder, and that the bundle holds only `Octopod`, `mc-relay` and
+`octopod-agentd`. The e2e script needs `tmux`, `jq`, `nc` and `python3`. It never touches your real host folder or your own tmux
 servers, and it removes everything it creates.

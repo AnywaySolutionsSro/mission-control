@@ -53,7 +53,6 @@ All tests use Swift Testing (`import Testing`). There is one test target per lib
 | `MCSocketTests` | The Unix socket server and client |
 | `MCCoreTests` | The rules engine: `RuleEngineTests.swift`, `EvasionTests.swift`, `ShellSplitterTests.swift`, `ReadScopeTests.swift`, `ArtifactScopeTests.swift`, `SensitiveNamesTests.swift` |
 | `MCHostTests` | The engine, store, migrations, tmux control, parsers, git, review, supervisor, artifacts, attachments, ports, health, housekeeping, phone approvals, resilience |
-| `MCHookKitTests` | `HookRunner`, the Codex hook path |
 | `MCClientTests` | `HostConnection`, ssh command lines, heartbeat, reconnect triggers, the offline cache, forwards, downloads, uploads |
 | `MCAccessTests` | The app key, `authorized_keys` lines, the presence key |
 | `MCRelayKitTests` | `mc-relay`'s classification, bridge and forward |
@@ -242,11 +241,12 @@ Cases:
 - the installed `mc-relay` bridges the control socket and refuses a shell command;
 - `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
 - the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
-- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`).
+- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`);
+- the bundle's `Contents/MacOS` holds exactly `Octopod`, `mc-relay` and `octopod-agentd`.
 
 The script never touches the host's real folder or the user's own tmux servers.
 
-`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server.
+`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
 
 ## What CI runs
 

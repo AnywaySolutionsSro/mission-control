@@ -14,7 +14,7 @@ struct HostRuntimeGitWiringTests {
         // A git of its own, known to nothing else: nothing runs to learn it.
         let git = GitTools(git: URL(fileURLWithPath: "/opt/wired/bin/git"), gh: nil, installs: GitInstalls(known: []))
         let runtime = HostRuntime.fake(
-            paths: root.paths, hookBinary: nil, runner: NoTmuxRunner(), git: git, loginPath: stubLoginPath())
+            paths: root.paths, helpers: nil, runner: NoTmuxRunner(), git: git, loginPath: stubLoginPath())
         try await runtime.start()
         defer { runtime.stop() }
         let engine = try #require(runtime.runningEngine)

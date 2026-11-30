@@ -7,7 +7,8 @@
 # Cases: the installed mc-relay (bridges the control socket, refuses a shell command, and
 # its forward mode refuses a listener outside every session and a privileged port), the
 # control socket (a snapshot after hello, the configured projects, an unknown session
-# refused), and a start that leaves none of the terminal engine's files in the host folder.
+# refused), a start that leaves none of the terminal engine's files in the host folder, and
+# a bundle whose Contents/MacOS holds only the app and its two helpers.
 #
 # Needs build/Octopod.app (scripts/build-app.sh), tmux, jq, nc and python3.
 # Never touches ~/Library/Application Support/Octopod (or MissionControl) or your own tmux servers.
@@ -229,6 +230,15 @@ case_no_old_engine_files() {
     log "PASS no terminal-engine files in the host folder"
 }
 
+# The bundle ships the app, mc-relay and octopod-agentd, and nothing else.
+case_bundle_programs() {
+    local programs
+    programs="$(find "$(dirname "$APP_BIN")" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')"
+    [[ "$programs" == "Octopod mc-relay octopod-agentd " ]] \
+        || fail "the bundle's Contents/MacOS holds: $programs"
+    log "PASS the bundle holds only the app and its helpers"
+}
+
 # --- main --------------------------------------------------------------------------
 
 # A warning only: the bundle may be older than the sources it is meant to test.
@@ -270,6 +280,7 @@ main() {
     connect
     case_control
     case_no_old_engine_files
+    case_bundle_programs
     log "PASS"
 }
 

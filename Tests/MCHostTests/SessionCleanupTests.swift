@@ -188,16 +188,16 @@ private func name(_ id: String) -> String { SessionNaming.name(project: "demo", 
         for id in ["s-1", "0f8e2c1a-0000-4000-8000-000000000001"] {
             try Data("{}".utf8).write(to: settings.appendingPathComponent(id + ".json"))
         }
-        try makeSocket(root.appendingPathComponent("hook.sock").path)
+        try makeSocket(root.appendingPathComponent(HostPaths.oldHookSocketName).path)
         try fm.createDirectory(at: h.paths.binDir, withIntermediateDirectories: false)
-        try Data("#!/bin/sh\n".utf8).write(to: h.paths.binDir.appendingPathComponent("mc-hook"))
+        try Data("#!/bin/sh\n".utf8).write(to: h.paths.binDir.appendingPathComponent(HostPaths.oldHookName))
         try Data("relay".utf8).write(to: h.paths.installedRelay)
 
         try await h.engine.start()
 
         #expect(!fm.fileExists(atPath: settings.path))
-        #expect(!fm.fileExists(atPath: root.appendingPathComponent("hook.sock").path))
-        #expect(!fm.fileExists(atPath: h.paths.binDir.appendingPathComponent("mc-hook").path))
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent(HostPaths.oldHookSocketName).path))
+        #expect(!fm.fileExists(atPath: h.paths.binDir.appendingPathComponent(HostPaths.oldHookName).path))
         // Nothing else of the folder goes.
         #expect(fm.fileExists(atPath: h.paths.installedRelay.path))
         #expect(log.all.contains("host: removed 5 files the terminal engine left in the data folder"))
@@ -242,16 +242,16 @@ private func name(_ id: String) -> String { SessionNaming.name(project: "demo", 
         try Data("{}".utf8).write(to: elsewhere.appendingPathComponent("s-1.json"))
         symlink(elsewhere.path, root.appendingPathComponent("settings").path)
         // A regular file where the socket was, and a link where the hook copy was.
-        try Data("mine".utf8).write(to: root.appendingPathComponent("hook.sock"))
+        try Data("mine".utf8).write(to: root.appendingPathComponent(HostPaths.oldHookSocketName))
         try fm.createDirectory(at: h.paths.binDir, withIntermediateDirectories: false)
         let hook = h.base.appendingPathComponent("hook-target")
         try Data("hook".utf8).write(to: hook)
-        symlink(hook.path, h.paths.binDir.appendingPathComponent("mc-hook").path)
+        symlink(hook.path, h.paths.binDir.appendingPathComponent(HostPaths.oldHookName).path)
 
         #expect(h.paths.removeOldEngineFiles().isEmpty)
 
         #expect(fm.fileExists(atPath: elsewhere.appendingPathComponent("s-1.json").path))
-        #expect(fm.fileExists(atPath: root.appendingPathComponent("hook.sock").path))
+        #expect(fm.fileExists(atPath: root.appendingPathComponent(HostPaths.oldHookSocketName).path))
         #expect(try Data(contentsOf: hook) == Data("hook".utf8))
         // Another user's file is not this user's to remove.
         let etc = open("/private/etc", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
@@ -265,7 +265,7 @@ private func name(_ id: String) -> String { SessionNaming.name(project: "demo", 
         #expect(HostPaths.names(in: file).isEmpty)
     }
 
-    /// A `bin` folder that is a link to a folder elsewhere is not followed: the `mc-hook`
+    /// A `bin` folder that is a link to a folder elsewhere is not followed: the old hook copy
     /// there stays.
     @Test func aLinkedBinFolderIsNotFollowed() throws {
         let h = try EngineHarness()
@@ -273,7 +273,7 @@ private func name(_ id: String) -> String { SessionNaming.name(project: "demo", 
         let fm = FileManager.default
         let elsewhere = h.base.appendingPathComponent("elsewhere-bin")
         try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false)
-        let hook = elsewhere.appendingPathComponent("mc-hook")
+        let hook = elsewhere.appendingPathComponent(HostPaths.oldHookName)
         try Data("hook".utf8).write(to: hook)
         #expect(!fm.fileExists(atPath: h.paths.binDir.path))
         symlink(elsewhere.path, h.paths.binDir.path)

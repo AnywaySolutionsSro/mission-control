@@ -30,7 +30,6 @@ import Testing
     @Test func otherChangesKeepTheBackgroundTasks() {
         let session = Self.withTasks
         #expect(session.with(status: .working, lastActivity: Fixtures.date).backgroundTasks == [Self.watch, Self.review])
-        #expect(session.with(needsTerminal: true).backgroundTasks?.count == 2)
         #expect(session.with(model: "Opus", contextUsedPercent: 1, costUSD: 2).backgroundTasks?.count == 2)
         #expect(session.with(backgroundTasks: nil).backgroundTasks == nil)
         #expect(session.with(backgroundTasks: nil).status == .idle)

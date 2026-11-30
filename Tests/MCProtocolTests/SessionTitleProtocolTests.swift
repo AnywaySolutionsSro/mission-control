@@ -39,10 +39,8 @@ import Testing
     @Test func otherChangesKeepTheTitle() {
         let session = Self.named
         #expect(session.with(status: .working, lastActivity: Fixtures.date).title == "Login bug")
-        #expect(session.with(needsTerminal: true).title == "Login bug")
         #expect(session.with(model: "Opus", contextUsedPercent: 1, costUSD: 2).title == "Login bug")
         #expect(session.with(backgroundTasks: nil).title == "Login bug")
-        #expect(session.with(trustPrompt: .folder).title == "Login bug")
         #expect(session.with(title: nil).title == nil)
         #expect(session.displayName == "Login bug")
     }
