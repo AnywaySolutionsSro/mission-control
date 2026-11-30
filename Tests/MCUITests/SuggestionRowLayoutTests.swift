@@ -71,4 +71,26 @@ struct SuggestionRowLayoutTests {
         #expect(renderPNG(NSHostingController(rootView: empty), size: CGSize(width: 200, height: 40)) != nil)
         #expect(renderPNG(NSHostingController(rootView: lastBaseline), size: CGSize(width: 200, height: 40)) != nil)
     }
+
+    /// A click in the composer's text tells its owner before the text view handles it.
+    @Test(.timeLimit(.minutes(1))) func aClickInTheComposerTextIsReported() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let text = ComposerTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        window.contentView?.addSubview(text)
+        var clicks = 0
+        text.onClick = { clicks += 1 }
+        let event = { (type: NSEvent.EventType) in
+            NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 20, y: 20), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        // Not selectable, the text view does not track the mouse (which would wait for a
+        // release no test sends); the report comes first either way.
+        text.isEditable = false
+        text.isSelectable = false
+        text.mouseDown(with: try #require(event(.leftMouseDown)))
+        #expect(clicks == 1)
+    }
 }
