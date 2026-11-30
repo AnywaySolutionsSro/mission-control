@@ -40,7 +40,7 @@ Each session has a mode, picked in New session (and in the start picker of a sup
 | **Plan** | "The agent plans first and asks before it changes anything." Sessions show a **plan** badge. |
 | **Allow everything** | "Nothing comes to your inbox for this session." Shown in red, with "No approvals: the agent can run any command, push, delete." Sessions show a **bypass** badge. |
 
-Starting a session in **Accept edits**, **Plan** or **Allow everything** from the laptop asks for Touch ID. So does switching a running session to **Allow everything**.
+Starting a session in **Accept edits** or **Allow everything** from the laptop asks for Touch ID. **Plan** and **Rules engine** don't. Switching a running session to a mode that lets the agent do more without asking asks for Touch ID too.
 
 ## The approval card
 
@@ -102,6 +102,7 @@ In the conversation, a session's pending approvals stack oldest first. The front
 Nothing is ever allowed because of an error.
 
 - If your answer can't reach the agent, a toast says "the answer did not reach the agent" and, when the agent still waits, the request comes back as a new card.
+- If the Studio refuses your answer (for example a Touch ID confirmation that is too old, or form values that don't fit), a toast says why and the card comes back at once, on the laptop and on the Studio, so you can answer again or deny.
 - If a request changed after its card was drawn (a link on the path of an edit now leads somewhere else), approving it denies it instead. Decided for you shows it with "The request changed after it was shown, so it was denied."
 - When you interrupt a turn, or the turn or the agent ends, its open requests are cancelled. A card you answer after that changes nothing.
 - If Octopod could not record a request, or a rule's answer did not reach the agent, the conversation shows a notice. A request that could not be recorded is denied.

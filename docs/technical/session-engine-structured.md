@@ -474,7 +474,10 @@ in it is Octopod's own.
   presence. `ClientMessage.runCommand` carries the proof, and the engine is to check it with
   this function before it calls `perform`. Nothing calls it yet.
 - `notAsText` is the set of names `send` refuses as a message's first word, typed as the
-  name itself or as an alias the CLI lists for that built-in (`builtinName`): `presenceText`
+  name itself or as an alias the CLI lists for that built-in, compared without regard to case
+  (`paletteOnlyCommand`: `/Mcp` and `/LOGIN` are refused as `/mcp` and `/login`; whether the
+  CLI itself resolves another case is live check 1.14, and a refusal too many is the safe
+  side). The refusal names the built-in in lower case: `presenceText`
   (`rewind`, `add-dir`, `reload-plugins`, `reload-skills`, `mcp`, `permissions`), every
   `terminalOnly` name and every `hidden` name. Typed as text they would go round the
   presence check or reach a command Octopod does not offer. `/compact`, `/clear` and the
@@ -1552,6 +1555,16 @@ push API.
   first.
 - `seed(sessionId:history:)` replaces the store with the conversation so far. Watchers get it
   with `reset`, and live items ingested later follow it in order.
+- **Watching with a cursor.** `watch(_:after:client:)` answers with the items stored or
+  replaced after the cursor item was first stored (`TimelineStore.changes(after:)`), or with
+  everything and `reset` when the cursor is nil or not stored. A cursor that a seed (a reset
+  ingest) stored also gets everything with `reset` (`TimelineStore.seededThrough`,
+  `markSeeded`): a seed stores each item once, so it cannot tell what changed since the
+  client took its cursor, and a client cut off before the seed (a host restart, a relaunch,
+  a hand-off) may hold that item, or one before it, half streamed. A cursor on an item
+  stored live after the seed is answered with what changed after it, as before. The cost: a
+  client that reconnects to a session with nothing live since its seed gets the session's
+  items again (`TimelineServicePushTests.aCursorFromBeforeASeedGetsEverythingAgain`).
 - **Fed sessions.** Either call marks the session fed. Its tailer is dropped, a later watch
   reads no transcript, and `move` refuses it. The transcript tail loop stays for the tmux
   engine until that engine is removed.
@@ -1801,7 +1814,7 @@ Two kinds of agent can run on the Studio without the engine driving them. `HostE
 
 **Terminal sessions from before the update.** A build from before structured sessions ran each session's TUI in a window of the app's tmux server. Migration 18 reset the sessions table, so the store no longer knows those windows, and their TUIs may still run.
 
-- `listLingeringTerminals` runs at `start(after:)`, right after `reattachSessions`. It asks tmux for every pane (`TmuxController.panes`: `list-panes -a -F` with `TmuxPane.format`, which carries `#{session_id}`) and reads them with `TmuxPane.parse`: at most 256 panes; a line longer than 16 KiB, a session name `TmuxController.validate` refuses, a session id that is not `$` and 1 to 12 digits, a pid that is not above 1, or another shape is skipped.
+- `listLingeringTerminals` runs at `start(after:)`, right after `reattachSessions`. It asks tmux for every pane (`TmuxController.panes`: `list-panes -a -F` with `TmuxPane.format`, which carries `#{session_id}`) and reads them with `TmuxPane.parse`: at most 256 panes. A line longer than `TmuxPane.maxLineBytes` (16 KiB) is read up to that many bytes: the five fields before the command come first, and the command's start, which names the agent and its `--resume` or `--session-id`, is kept, so a TUI of the old engine whose start prompt made its line longer is still listed with its conversation. A session name `TmuxController.validate` refuses, a session id that is not `$` and 1 to 12 digits, a pid that is not above 1, or another shape is skipped.
 - `LingeringTerminals.find` keeps, per tmux session, the first live pane that runs `claude` or `codex` (`reading`) and whose pid the kernel gives a start time. A pane runs an agent when its start command's program has that file name (after `/usr/bin/env`, its `-u NAME` and `NAME=value`); failing that, when any word of the command does (a path with a space, odd arguments); failing that, when the kernel names that program for the pane's process (`OrphanReaper.Probe.executable`). Only the first way reads a conversation and a folder.
 - Left out: dead panes, names longer than 64 bytes, the windows of sessions stored with `drive: terminal` (I4's hand-offs) and the sign-in windows `login-claude` and `login-codex`. A window that shares a driven session's name is listed, and the hand-off tick (`reconcileTerminals`) does not close it.
 - The conversation is read from the command line: Claude's first `--resume`, `-r` or `--session-id` (also with `=`) whose value is a UUID, before `--`; Codex's `resume <id>` or `resume -- <id>` as its first words. The folder is Codex's `--cd`, `-C` or `--cd=` (absolute), else the pane's folder (absolute), standardized with symlinks resolved; else unknown.
@@ -1880,6 +1893,13 @@ A failed send:
 Every refusal of a message with a `clientId` before it reached an agent (steps 1–3 and 5) is answered `inputState(.dropped)` first, then the error, so the client's chip never waits for a word that will not come. The session id is echoed back only when it is 1–128 bytes; otherwise the error goes alone. A refused message is not tracked: the same id may be sent again. A message without a `clientId` (an older client) gets no `inputState`.
 
 `RecentInputs` holds each connection weakly, so a connection that went is released. It keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
+
+**Across a restart of the host** (Z3 M-2). `RecentInputs` is memory only, so each message with a `clientId` is also kept in the store's `sent_inputs` (`Store+Inputs.swift`, at most 4 096, the newest):
+
+- before it goes to the agent, with no state (`keepSent` in `deliver`): a host that dies before it hears back cannot tell whether it landed;
+- then with what became of it: the answer's state, `dropped` when the agent refused it, and each later `AgentEvent.inputState` (`inputStateArrived`). A timed-out write stays without a state.
+
+At the start, before anything of the run is sent, every row without a state reads as `dropped` (`settleSentInputs`, `Store.settleUnknownInputs`): no send can be under way then, and the user decides. A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
 
 ### Input states, taking back and interrupting
 

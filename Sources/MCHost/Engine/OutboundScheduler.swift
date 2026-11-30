@@ -18,9 +18,10 @@ struct OutboundScheduler: Sendable {
         case urgent
         /// Replies to what a person is waiting on: deciding, interrupting, sending, watching.
         case interactive
-        /// What the host pushes later than a reply: timeline and supervisor updates.
+        /// What the host pushes later than a reply: timeline and supervisor updates, health
+        /// samples and port lists.
         case push
-        /// Replies to slow requests, health samples, port lists.
+        /// Replies to slow requests.
         case normal
         /// Large chunks: artifacts, file pages, diffs.
         case bulk

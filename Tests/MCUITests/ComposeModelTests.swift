@@ -128,6 +128,28 @@ struct ComposeModelTests {
         #expect(sent.all.count == count)
     }
 
+    /// ZF3 review: the host could not say whether the message landed (its write timed out).
+    /// The chip reads dropped, so "Send again" goes under a new id, which the host takes;
+    /// the same id would only be answered "may not have been sent" again. A chip that has
+    /// an answer, or another request's failure, changes nothing.
+    @Test func aMessageTheHostCannotConfirmIsSentAgainUnderANewId() throws {
+        let model = makeModel()
+        let id = try send("deploy it", on: model)
+        let answered = try send("and tell me", on: model)
+        model.apply(.inputState(sessionId: Self.working, clientId: answered, state: .queued))
+        for clientId in [id, answered] {
+            model.apply(.failure(HostError(
+                .failed, message: "The message may not have been sent. Check the conversation before sending it again.",
+                subject: HostErrorSubject(request: RequestName.sendText, sessionId: Self.working, itemId: clientId.uuidString))))
+        }
+        model.apply(.failure(HostError(.failed, message: "x", subject: HostErrorSubject(request: RequestName.sendText, sessionId: Self.working))))
+        #expect(model.pendingChips(for: Self.working).map(\.phase) == [.dropped, .queued])
+        model.sendAgain(id, sessionId: Self.working)
+        let again = try #require(sent.all.last?.sentClientId)
+        #expect(again != id)
+        #expect(sent.all.last?.withoutClientId == .sendText(sessionId: Self.working, text: "deploy it"))
+    }
+
     /// Ruling: no answer for 2 s says "Sending…"; for 30 s, "Not confirmed". A host that
     /// has confirmed a message on this link gets "Send again" under the same `clientId`
     /// (it takes a repeated id once).

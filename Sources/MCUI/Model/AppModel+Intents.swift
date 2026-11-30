@@ -41,7 +41,8 @@ extension AppModel {
     }
 
     /// Sends the verdict and removes the card at once (it is resolving: `isResolving(_:)`).
-    /// `decisionResolved` reconciles, and one that still says pending brings the card back.
+    /// `decisionResolved` reconciles, and a `decisionState` that still says pending (a refused
+    /// verdict) brings the card back.
     /// While the link is coming back a plain verdict is queued instead (`AppModel+Offline`);
     /// refused after a failed connection, and at most one verdict is ever sent per decision.
     /// Approve is refused for a request the user cannot see in full (see `canApprove(id:)`).

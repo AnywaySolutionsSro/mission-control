@@ -3,8 +3,10 @@ import Foundation
 
 /// What the terminal engine of earlier builds left in the data folder: each session's hook
 /// settings (`settings/<id>.json`), the hook socket (`hook.sock`) and the copy of `mc-hook`
-/// those settings ran (`bin/mc-hook`). Nothing uses them any more. They are removed at the
-/// host's start: only this user's own files of the expected kind go, never through a
+/// those settings ran (`bin/mc-hook`). Octopod no longer uses them; a terminal session of the
+/// old engine that still runs may name the removed hook in its settings, and then gets no
+/// answer from it (what its agent does then is the agent's own behaviour). They are removed
+/// at the host's start: only this user's own files of the expected kind go, never through a
 /// symlink, and nothing outside the data folder is touched.
 extension HostPaths {
     static let oldSettingsName = "settings"

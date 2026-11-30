@@ -40,7 +40,7 @@ while some chip has no answer yet.
 | `queued` | `inputState(.queued)` | **Take back** |
 | `takingBack` | `cancelInput` sent, no answer yet | "Taking back…" |
 | `delivered` | `inputState(.delivered)` | nothing; the chip goes when the timeline shows the item or the turn ends |
-| `dropped` | `inputState(.dropped)` | **Send again**, under a new `clientId` |
+| `dropped` | `inputState(.dropped)`, or a failure answering its `sendText` while the chip had no answer yet (the host's "may not have been sent": `AppModel.messageNotConfirmed`) | **Send again**, under a new `clientId` |
 
 - **Take back** (`cancelSent`) needs a live link and a `queued` message. It sends
   `cancelInput`, and the chip stays until the host answers:

@@ -4,12 +4,13 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 
 ## The gate: scripts/check.sh
 
-`scripts/check.sh` runs four steps and stops at the first failure.
+`scripts/check.sh` runs five steps and stops at the first failure.
 
 1. `swift build`.
 2. `scripts/coverage.sh`: the whole test suite with coverage.
 3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays every `.agentscript` fixture against itself, plus each way a process ends.
-4. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
+4. `scripts/terminal-parity-selftest.sh`: `terminal-parity.sh`'s exit status on a failed and a clean run, with a stand-in app that exits at once, so no host, broker or agent starts. It needs `tmux`, `jq`, `python3`, `git`, `uuidgen` and `openssl` (`ph_require`).
+5. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
 It prints `check: OK` at the end.
 
@@ -311,7 +312,7 @@ Cases:
 
 Each session's broker pid is recorded when the session starts. On exit the script stops the host, then the recorded brokers that still are this run's (`SIGTERM`, then `SIGKILL` after 3 s). Any broker or fake agent of the run that was never recorded is matched by the run folder's name (the host may spell the folder without its `/private` prefix) and killed. Then it kills the private tmux server and removes the run's folder. The script never touches the host's real folder, the real home or the user's own tmux servers, and no real agent runs.
 
-`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
+`scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. Its `PATH` is the system folders only, and its config names a `claudePath` and a `codexPath` inside the check's folder that do not exist, so the agent inventory finds no agent and asks none anything, however long the check runs. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
 
 ## Live smoke test: scripts/live-smoke.sh
 
@@ -362,7 +363,7 @@ Both scripts share `scripts/parity-lib.sh`:
 
 - a temporary root (`MC_HOST_ROOT`), `HOME` and `CFFIXED_USER_HOME`, and a private tmux server `mc-<name>-<pid>`;
 - `MC_INITIATIVE=off`; `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` unset;
-- `PATH` holds the stand-ins (`<run>/bin`), links to tmux and git (`<run>/tools`) and the system's folders, as in `scripts/e2e.sh`: no Homebrew folder and no `~/.local/bin`. The config names the stand-ins, the tmux link and one explicit project. The host's agent inventory also searches its well-known folders (`AgentInventory.wellKnownDirectories`: `~/.local/bin`, which is under the temporary home, `/opt/homebrew/bin` and `/usr/local/bin`), so `ph_init` refuses to run when any of those, or a system folder on the host's `PATH`, holds a `claude` or `codex`;
+- `PATH` holds the stand-ins (`<run>/bin`), links to tmux and git (`<run>/tools`) and the system's folders, as in `scripts/e2e.sh`: no Homebrew folder and no `~/.local/bin`. The config names the stand-ins, the tmux link and one explicit project. For an agent the config names none for, the host's agent inventory also searches its well-known folders (`AgentInventory.wellKnownDirectories`: `~/.local/bin`, which is under the temporary home, `/opt/homebrew/bin` and `/usr/local/bin`), so `ph_init` refuses to run when any of those, or a system folder on the host's `PATH`, holds a `claude` or `codex`;
 - the host is started with a last argument naming the run's folder (`mc-run:<folder>`, which `LaunchOptions` ignores), so a host whose script was killed can still be found. `ph_init` refuses to start while a host of an earlier `mc-parity.*` or `mc-soak.*` run is alive;
 - the stand-ins follow `scripts/e2e.sh`'s: started structured (`--input-format`, `app-server`) they replay the case's agentscript with `fake-agent.py`; the inventory's probes (`--version`, `claude auth status --json`, `codex login status`, `codex debug models`) are answered and noted; any other call is noted in `other.log` and fails the case. Every line a stand-in reads is noted in `agent-in.log`, by a `tee` that feeds the script through a FIFO in the background, so the stand-in ends as soon as its script does (an agent that crashes is gone for the host at once, as a real one is; in a pipeline the stand-in waited for `tee`, which waited for the host's next line). A stand-in started with `--resume` can replay a second script (`ph_fake_agent <agent> <script> <resumed>`): the crash case's resumed agent plays only the handshake. Each session run's exit status is recorded when it ends; 2, 3 or 4 (a malformed script, a line the script did not expect, input closed while a line was still expected) in either run fails the case;
 - the host is started with `exec`, so its pid is the host's own and `SIGTERM` or `SIGKILL` reaches it;

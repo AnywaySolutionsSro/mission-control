@@ -59,10 +59,11 @@ ph_init() {
     PH_SERVER="mc-$PH_NAME-$$"
     mkdir -m 700 "$PH_ROOT" "$PH_WORK/home" "$PH_WORK/bin" "$PH_WORK/tools"
     mkdir -p "$PH_WORK/projects"
-    # The host finds an agent at its configured path, else in its well-known folders
-    # (`AgentInventory.wellKnownDirectories`: ~/.local/bin, /opt/homebrew/bin,
-    # /usr/local/bin) or on PATH. Its ~ is the temporary home, which holds no agent; the
-    # absolute well-known folders and the system folders on its PATH must not either.
+    # The host finds an agent at its configured path only; for one the config names none,
+    # it searches its well-known folders (`AgentInventory.wellKnownDirectories`:
+    # ~/.local/bin, /opt/homebrew/bin, /usr/local/bin) and PATH. Its ~ is the temporary
+    # home, which holds no agent; the absolute well-known folders and the system folders on
+    # its PATH must not either.
     local dir
     for dir in "$PH_WORK/home/.local/bin" /opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do
         [[ -e "$dir/claude" || -e "$dir/codex" ]] && ph_fail "$dir holds a real claude or codex, which the host would find"

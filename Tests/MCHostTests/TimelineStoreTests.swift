@@ -79,6 +79,19 @@ private extension TimelineStore {
         #expect(store.changes(after: "zz") == nil)
     }
 
+    /// Z3 I-2: an item a seed stored is no anchor; one stored after the seed is.
+    @Test func aSeededAnchorIsUnknown() {
+        var store = TimelineStore(capacity: 10)
+        for id in ["a", "b"] { store.apply(TimelineItem(id: id, at: Date(timeIntervalSince1970: 0), kind: .notice(text: id)), bytes: 1) }
+        #expect(store.changes(after: "a")?.map(\.item.id) == ["b"])
+        store.markSeeded()
+        #expect(store.seededThrough == 2)
+        #expect(store.changes(after: "a") == nil && store.changes(after: "b") == nil)
+        store.apply(TimelineItem(id: "c", at: Date(timeIntervalSince1970: 0), kind: .notice(text: "c")), bytes: 1)
+        store.apply(TimelineItem(id: "b", at: Date(timeIntervalSince1970: 0), kind: .notice(text: "b2")), bytes: 1)
+        #expect(store.changes(after: "c")?.map(\.item.id) == ["b"])
+    }
+
     @Test func aDroppedAnchorIsUnknown() {
         var store = TimelineStore(capacity: 2)
         store.add(message("a"), message("b"), message("c"))

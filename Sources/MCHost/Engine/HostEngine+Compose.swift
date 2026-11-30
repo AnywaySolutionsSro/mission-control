@@ -9,7 +9,8 @@ import MCProtocol
 /// - Every message with a `clientId` is answered with its `inputState`: one refused before it
 ///   reached an agent is answered `dropped`, then with the error that says why. A write that
 ///   timed out is the one exception (below).
-/// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`). The repeating
+/// - A repeated `clientId` is acknowledged and not sent again (`RecentInputs`, and after a
+///   restart of the host the store's `sent_inputs`, `Store+Inputs`). The repeating
 ///   connection is bound to the message too: a send still under way answers it as well (a
 ///   repeat with no connection waits for that answer, or until its caller is cancelled), and
 ///   so does the agent's later word.
@@ -56,6 +57,10 @@ extension HostEngine {
             // Without a connection to answer later, the repeat waits for the first send's answer.
             guard repeated == .underWay, client == nil else { return answer(repeated, to: message, clientId: clientId) }
             return await awaitFirstAnswer(clientId)
+        }
+        // One this run never saw may have been handed to the agent before the host restarted.
+        if let clientId = message.clientId, let earlier = storedRepeat(clientId, sessionId: message.sessionId) {
+            return answer(earlier, to: message, clientId: clientId)
         }
         let found: SessionInfo?
         do {
@@ -144,15 +149,56 @@ extension HostEngine {
         released.continuation.resume(returning: [])
     }
 
-    /// Hands the message to the session's agent, started first when it has none.
+    /// What a repeat of a `clientId` this run does not track gets from the store: nil when the
+    /// store holds no such message (or cannot be read: the message is then sent).
+    private func storedRepeat(_ clientId: UUID, sessionId: String) -> RecentInputs.Repeat? {
+        let earlier: Store.SentInput?
+        do {
+            earlier = try store.sentInput(clientId)
+        } catch {
+            log("host: reading the messages sent before failed: \(error)")
+            return nil
+        }
+        guard let earlier else { return nil }
+        guard earlier.sessionId == sessionId else { return .otherSession }
+        return earlier.state.map(RecentInputs.Repeat.known) ?? .uncertain
+    }
+
+    /// At the start: the messages whose outcome the last run never learnt read as dropped
+    /// (`Store.settleUnknownInputs`), so the user may send them again under a new id.
+    func settleSentInputs() {
+        do {
+            let settled = try store.settleUnknownInputs()
+            if settled > 0 { log("host: \(settled) messages of the last run whose outcome is unknown read as not delivered") }
+        } catch {
+            log("host: settling the messages of the last run failed: \(error)")
+        }
+    }
+
+    /// Keeps what became of a message with a client id in the store (nil: unknown). A store
+    /// that cannot write it is logged; the message is not held back for that.
+    private func keepSent(_ clientId: UUID, of sessionId: String, _ state: InputState?) {
+        do {
+            try store.recordSentInput(clientId, sessionId: sessionId, state: state, at: clock())
+        } catch {
+            log("host: recording a message sent to session \(sessionId) failed: \(error)")
+        }
+    }
+
+    /// Hands the message to the session's agent, started first when it has none. A message
+    /// with a client id is in the store before it goes, with no state: a host that dies
+    /// before the answer says "may not have been sent" to a repeat, never sends it twice.
     private func deliver(_ input: AgentInput, to session: SessionInfo, answering: Bool) async -> [ServerMessage] {
         let receipt: SendReceipt
         defer { compose.inputs.sendEnded(input.clientId) }
+        if answering { keepSent(input.clientId, of: session.id, nil) }
         do throws(AgentFailure) {
             let driver = try await ensureRunning(session)
             receipt = try await driver.send(input)
         } catch {
-            return sendFailed(input.clientId, of: session.id, error, answering: answering)
+            let replies = sendFailed(input.clientId, of: session.id, error, answering: answering)
+            if answering, compose.inputs[input.clientId]?.state == .dropped { keepSent(input.clientId, of: session.id, .dropped) }
+            return replies
         }
         // The agent took a message: its conversation exists from here on.
         keepConversation(of: session.id)
@@ -161,6 +207,7 @@ extension HostEngine {
         compose.inputs.note(input.clientId, reported)
         guard answering else { return [] }
         let state = compose.inputs.state(of: input.clientId, or: reported)
+        keepSent(input.clientId, of: session.id, state)
         return [.inputState(sessionId: session.id, clientId: input.clientId, state: state)]
     }
 
@@ -250,7 +297,9 @@ extension HostEngine {
     func inputStateArrived(_ clientId: UUID, _ state: InputState, of sessionId: String) {
         guard let sent = compose.inputs[clientId], sent.sessionId == sessionId else { return }
         compose.inputs.note(clientId, state)
-        let answer = ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: compose.inputs.state(of: clientId, or: state))
+        let known = compose.inputs.state(of: clientId, or: state)
+        keepSent(clientId, of: sessionId, known)
+        let answer = ServerMessage.inputState(sessionId: sessionId, clientId: clientId, state: known)
         sent.clients.forEach { $0.send(answer) }
     }
 
@@ -261,7 +310,7 @@ extension HostEngine {
     /// answer says so.
     func interruptSession(_ sessionId: String) async -> [ServerMessage] {
         guard isKnown(sessionId) else { return [.error(HostErrorText.unknownSession)] }
-        guard registry.session(sessionId) != nil else { return [.error(Self.noTurnReason)] }
+        guard liveDriver(sessionId) != nil else { return [.error(Self.noTurnReason)] }
         return await withSession(sessionId) { session in
             try await self.interruptTurn(of: session)
         }
