@@ -16,6 +16,7 @@ struct SessionView: View {
     let session: SessionRowModel
     let host: HostAddress?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.renderProbe) private var probe
 
     /// The conversation's reading column, as in the mockup.
     static let columnWidth = ConversationList.maxContentWidth
@@ -31,6 +32,7 @@ struct SessionView: View {
     static let spacing: CGFloat = Metrics.lg
 
     var body: some View {
+        let _ = probe?.note(.sessionView)
         VStack(spacing: Self.spacing) {
             SessionHeader(model: model, session: session, isEnded: isEnded, isLocal: host == nil)
                 .column()
@@ -167,14 +169,17 @@ struct SessionView: View {
             // arrives and leaves with its own motion, once.
             if !isEnded {
                 VStack(spacing: 0) {
-                    SessionBanners(
-                        banners: banners, agent: session.agent, now: model.now,
-                        actions: SessionBannerActions(
-                            openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
-                            resume: resumeCrashed),
-                        trailingGap: Self.spacing)
-                        .column()
-                        .region(.banners)
+                    // The clock ticks every second: only the banners read it.
+                    ObservationScope {
+                        SessionBanners(
+                            banners: banners, agent: session.agent, now: model.now,
+                            actions: SessionBannerActions(
+                                openInTerminal: openInTerminal, signIn: signIn, openMcp: openMcp,
+                                resume: resumeCrashed),
+                            trailingGap: Self.spacing)
+                    }
+                    .column()
+                    .region(.banners)
                     NowCard(
                         now: store?.now ?? NowModel(plan: nil),
                         session: session,
@@ -224,9 +229,13 @@ struct SessionView: View {
                     .accessibilityLabel(Text(verbatim: Self.commandOutputLabel))
                     .region(.approval)
             }
-            if !isEnded, model.runningAgents(in: session.id) > 0 {
-                AgentsStrip(count: model.runningAgents(in: session.id), onOpen: openAgents)
-                    .column()
+            // The count reads the conversation's rows, which change with every streamed piece:
+            // only the strip reads it, so the session view is not drawn again for them.
+            ObservationScope {
+                if !isEnded, model.runningAgents(in: session.id) > 0 {
+                    AgentsStrip(count: model.runningAgents(in: session.id), onOpen: openAgents)
+                        .column()
+                }
             }
             // Typed while the Studio was out of reach (R26): they go, in order, once it is back.
             if !isEnded, !model.held(for: session.id).isEmpty {
@@ -450,8 +459,10 @@ struct ConversationBody: View {
     @Bindable var model: AppModel
     let session: SessionRowModel
     let store: TimelineStore?
+    @Environment(\.renderProbe) private var probe
 
     var body: some View {
+        let _ = probe?.note(.conversationBody)
         switch ConversationPhase.of(store, hasQueued: !model.pendingInputs(for: session.id).isEmpty) {
         case .rows:
             if let store {

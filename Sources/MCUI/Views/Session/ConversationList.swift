@@ -98,8 +98,10 @@ struct ConversationList: View {
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.conversationWidthChange) private var widthChange
+    @Environment(\.renderProbe) private var probe
 
     var body: some View {
+        let _ = probe?.note(.conversationList)
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
                 if hasEarlier {
@@ -344,7 +346,10 @@ struct TimelineRowView: View, Equatable {
         lhs.face == rhs.face
     }
 
+    @Environment(\.renderProbe) private var probe
+
     var body: some View {
+        let _ = probe?.note(.timelineRow)
         switch row {
         case .user(let id, let at, let text):
             if let userRowActions {

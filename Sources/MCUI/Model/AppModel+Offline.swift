@@ -353,7 +353,12 @@ extension AppModel {
         )
     }
 
+    /// A round trip the connection tile would show as it shows now (`LinkQuality`: whole
+    /// milliseconds, the same bars) changes nothing: a heartbeat every two seconds never
+    /// invalidates what reads it for nothing (FEEL2).
     public func apply(latency: Duration?) {
-        self.latency = connection == .connected ? latency : nil
+        let shown = connection == .connected ? latency : nil
+        guard shown.map(LinkQuality.init) != self.latency.map(LinkQuality.init) else { return }
+        self.latency = shown
     }
 }

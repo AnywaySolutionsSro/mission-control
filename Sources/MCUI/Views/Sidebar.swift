@@ -16,8 +16,10 @@ struct Sidebar: View {
     /// Which project's sessions popover is open.
     @State private var peek = SidebarPeek()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.renderProbe) private var probe
 
     var body: some View {
+        let _ = probe?.note(.sidebar)
         let expanded = layout.isExpanded
         let shape = RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
@@ -47,7 +49,10 @@ struct Sidebar: View {
             }
             SidebarPinButton(layout: layout)
                 .padding(.bottom, Metrics.sm)
-            SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded, latency: model.latency)
+            // The round trip changes with every heartbeat: only the tile reads it.
+            ObservationScope {
+                SidebarConnection(state: model.connection, hostLabel: hostLabel, isExpanded: expanded, latency: model.latency)
+            }
         }
         .padding(Metrics.md)
         .frame(width: Metrics.sidebarWidth, alignment: .leading)
