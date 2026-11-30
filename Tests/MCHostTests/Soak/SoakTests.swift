@@ -53,6 +53,37 @@ struct SoakTests {
         #expect(r.lastTurnApplyMedian <= r.firstTurnApplyMedian * 2)
     }
 
+    /// About three minutes in a debug build (each reply is 200 KB of JSON): `OCTOPOD_SOAK=1`.
+    @Test(.enabled(if: SoakTests.full)) func aTurnThatNeverEndsReachesEveryCapAndKeepsWhatMustBeKept() async throws {
+        let r = try await CapSoak.run()
+        let limits = JournalLimits()
+        // The ring was filled and trimmed: it never held more than its cap, and what it
+        // dropped shows as gaps inside the streamed deltas only.
+        #expect(r.maxEphemeralBytes <= limits.ephemeralBytes)
+        #expect(!r.replayGaps.isEmpty)
+        #expect(
+            r.replayGaps.allSatisfy { r.deltaSeqs.contains($0.lowerBound) && r.deltaSeqs.contains($0.upperBound) },
+            "gaps \(r.replayGaps), deltas \(r.deltaSeqs)")
+        // The essential records reached their cap: the journal refused the agent's next line
+        // rather than drop one, and held no more than the cap.
+        #expect(r.refusals.contains("full"))
+        #expect(r.maxEssentialBytes <= limits.essentialBytes)
+        #expect(r.maxEssentialBytes > limits.essentialBytes - 2 * CapSoak.replyBytes)
+        // Everything it took is in the replay, the handshake first; and the host can still
+        // write to the agent at the cap.
+        #expect(r.replayHasHandshake)
+        #expect(Set(r.accepted).isSubset(of: r.replayIds))
+        #expect(r.hostWriteAtCap)
+        // The host timeline reached its 32 MiB and dropped its oldest items only: it holds
+        // the newest replies, in order, up to the last one taken.
+        let cap = TimelineStore.defaultMaxBytes
+        #expect(r.maxTimelineBytes <= cap)
+        #expect(r.maxTimelineBytes > cap - 2 * CapSoak.replyBytes)
+        let held = r.timelineIds.filter { $0.hasPrefix("msg_cap_") }
+        #expect(held.count < r.accepted.count)
+        #expect(held == Array(r.accepted.suffix(held.count)))
+    }
+
     @Test func twentySessionsAtOnceDoNotStarveEachOther() async {
         let r = await ManySessions.run(sessions: 20, items: 6, deltas: 40)
         #expect(r.firstLineDelays.count == 20)

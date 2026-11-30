@@ -21,8 +21,15 @@ final class ClientSoak {
         var typed: [String] = []
         var agentRead: [String] = []
         var rowsHeld = 0
+        /// Wall-clock cost of an update, fresh and aged: reported, not asserted (a busy
+        /// machine moves it; the work counts below are the check).
         var firstTurnApplyMedian: Duration = .zero
         var lastTurnApplyMedian: Duration = .zero
+        /// Rows the client built anew for its updates, summed over the probe turns: on a
+        /// fresh client and on the aged one at its row cap.
+        var freshWork = 0
+        var agedWork = 0
+        var maxPublishedRows = 0
     }
 
     struct Shape {
@@ -45,6 +52,12 @@ final class ClientSoak {
     /// Wall-clock time spent applying the agent's updates (the host's message to the
     /// model, as `AppModel.apply` takes it), not the soak's own bookkeeping.
     private var applying: Duration = .zero
+    /// Rows built anew after each update (`TimelineStore.lastBuiltRowIds`: what the update
+    /// made the client render again): its work per apply, which does not depend on how busy
+    /// the machine is.
+    private var work = 0
+    /// The most rows the client published at once (`visibleRows`, its window).
+    private var maxPublished = 0
 
     init(shape: Shape) {
         self.shape = shape
@@ -95,6 +108,10 @@ final class ClientSoak {
             let began = ContinuousClock.now
             host.agentWrites(TimelineFixtures.assistant(id, Double(turn), text))
             applying += ContinuousClock.now - began
+            if let store = host.model.selectedTimeline {
+                work += store.lastBuiltRowIds.count
+                maxPublished = max(maxPublished, store.visibleRows.count)
+            }
             host.advance(0.05)
         }
         host.advance(0.12)
@@ -114,10 +131,14 @@ final class ClientSoak {
         let fresh = ClientSoak(shape: shape)
         var aged: [Duration] = []
         var young: [Duration] = []
+        work = 0
         for _ in 0..<Self.probeTurns {
             aged.append(timedTurn())
             young.append(fresh.timedTurn())
         }
+        report.agedWork = work
+        report.freshWork = fresh.work
+        report.maxPublishedRows = maxPublished
         report.firstTurnApplyMedian = young.sorted()[young.count / 2]
         report.lastTurnApplyMedian = aged.sorted()[aged.count / 2]
     }
@@ -177,6 +198,11 @@ struct ClientSoakTests {
         #expect(r.agentRead == r.typed)
         #expect(r.heldSendsAtEnd == 0)
         #expect(r.maxClientBytes <= FeelBudget.clientBytesPerSession)
-        #expect(r.lastTurnApplyMedian <= r.firstTurnApplyMedian * 2)
+        // No slowdown with age: an update at the row cap does at most twice the work it does
+        // on a fresh client.
+        #expect(r.freshWork > 0)
+        #expect(r.agedWork <= r.freshWork * 2)
+        // What it publishes stays the window, however long the conversation.
+        #expect(r.maxPublishedRows <= TimelineStore.Limits.window + 1)
     }
 }

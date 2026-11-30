@@ -45,6 +45,9 @@ final class SoakBroker: Sendable {
         journal.withLock { ($0.essentialBytes, $0.ephemeralBytes) }
     }
 
+    /// The number of the journal's last record.
+    var lastSeq: Int64 { journal.withLock { $0.lastSeq } }
+
     /// Every record the journal holds now, as an attaching host gets them.
     func replay() -> TransportReplay? {
         journal.withLock { journal in

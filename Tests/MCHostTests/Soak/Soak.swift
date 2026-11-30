@@ -148,7 +148,7 @@ final class Soak {
 
     /// How a turn begins (Claude 2.1.332): the message is queued and started, `init`, and
     /// the message echoed back.
-    private static func opening(_ id: UUID, _ prompt: String) -> [String] {
+    static func opening(_ id: UUID, _ prompt: String) -> [String] {
         let uuid = id.uuidString.lowercased()
         return [
             #"{"type":"command_lifecycle","command_uuid":"\#(uuid)","state":"queued","session_id":"\#(LoadLines.session)"}"#,

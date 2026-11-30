@@ -53,22 +53,27 @@ ph_init() {
     [[ "$(basename "$PH_WORK")" == mc-"$PH_NAME".* ]] || ph_fail "unexpected temp directory $PH_WORK"
     PH_ROOT="$PH_WORK/root"
     PH_SERVER="mc-$PH_NAME-$$"
-    mkdir -m 700 "$PH_ROOT" "$PH_WORK/home" "$PH_WORK/bin"
+    mkdir -m 700 "$PH_ROOT" "$PH_WORK/home" "$PH_WORK/bin" "$PH_WORK/tools"
     mkdir -p "$PH_WORK/projects"
     local dir
-    for dir in /opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do
+    for dir in /usr/bin /bin /usr/sbin /sbin; do
         [[ -e "$dir/claude" || -e "$dir/codex" ]] && ph_fail "$dir holds a real claude or codex, which the host would find"
     done
+    # Links to this machine's tmux and git, so the host finds them without their folders.
+    ln -s "$(command -v tmux)" "$PH_WORK/tools/tmux"
+    ln -s "$(command -v git)" "$PH_WORK/tools/git"
     local socket="$PH_ROOT/control.sock"
     (( ${#socket} <= PH_MAX_SOCKET_PATH )) || ph_fail "temp path too long for a Unix socket: $socket"
 }
 
-# Runs "$@" in the isolated environment. PATH holds the fakes and the system's folders
-# only: the host's agent inventory searches PATH (and the login shell's, which keeps it), so
-# an inherited PATH would lead it to the user's real `claude` and `codex`.
+# Runs "$@" in the isolated environment. PATH holds the stand-ins ($PH_WORK/bin), links to
+# tmux and git ($PH_WORK/tools) and the system's folders: no folder that could hold a real
+# `claude` or `codex` (no Homebrew folder, no ~/.local/bin), as in scripts/e2e.sh.
+# It `exec`s, so call it in the background (`ph_isolated … &`): `$!` is then the program
+# itself, not a subshell, and a signal to `$!` reaches it.
 ph_isolated() {
-    env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
-        PATH="$PH_WORK/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    exec env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
+        PATH="$PH_WORK/bin:$PH_WORK/tools:/usr/bin:/bin:/usr/sbin:/sbin" \
         HOME="$PH_WORK/home" CFFIXED_USER_HOME="$PH_WORK/home" \
         BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
         EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
@@ -88,7 +93,7 @@ ph_project() {
 # The host's config: the project $1 as its one explicit project, the fake agents by path,
 # the real tmux, notifications off.
 ph_write_config() {
-    jq -n --arg claude "$PH_WORK/bin/claude" --arg codex "$PH_WORK/bin/codex" --arg tmux "$(command -v tmux)" \
+    jq -n --arg claude "$PH_WORK/bin/claude" --arg codex "$PH_WORK/bin/codex" --arg tmux "$PH_WORK/tools/tmux" \
         --arg project "$1" '{
         projectRoots: [$project], projectSourceDetails: [{path: $project, kind: "project", depth: 1}],
         explicitProjects: true,
@@ -98,25 +103,53 @@ ph_write_config() {
     chmod 600 "$PH_ROOT/config.json"
 }
 
-# Makes `$PH_WORK/bin/<claude|codex>` replay the agentscript $2 with scripts/fake-agent.py
-# when a session runs it (its working directory is a project of the run). Anything else
-# the host runs (the inventory's version, sign-in and model probes) gets a version or
-# nothing. Each session run's exit status is appended to $PH_WORK/agent-exits: 2 (a
-# malformed script), 3 (the host wrote a line the script did not expect) and 4 (input
-# closed early) mean the case did not play as written.
+# Makes `$PH_WORK/bin/<claude|codex>` a stand-in that is never a real agent:
+# - started structured (`--input-format` for Claude, `app-server` for Codex), it replays the
+#   agentscript $2 with scripts/fake-agent.py and appends its exit status to
+#   $PH_WORK/agent-exits: 2 (a malformed script), 3 (the host wrote a line the script did not
+#   expect) and 4 (input closed early) mean the case did not play as written;
+# - the inventory's probes (`--version`, `claude auth status --json`, `codex login status`,
+#   `codex debug models`) are answered and noted in $PH_WORK/probes.log;
+# - anything else is noted in $PH_WORK/other.log and fails, and the case fails with it.
 ph_fake_agent() {
-    local name=$1 script=$2 version
-    [[ "$name" == claude ]] && version="2.1.332 (Claude Code)" || version="codex-cli 0.172.0"
-    cat > "$PH_WORK/bin/$name" <<EOF
+    local name=$1 script=$2 version structured arms
+    if [[ "$name" == claude ]]; then
+        version="2.1.332 (Claude Code)"
+        structured="--input-format"
+        arms='    " auth status --json ") note probes "$*"; echo '"'"'{"loggedIn":true}'"'"'; exit 0 ;;'
+    else
+        version="codex-cli 0.172.0"
+        structured="app-server"
+        arms='    " login status ") note probes "$*"; echo "Logged in using ChatGPT"; exit 0 ;;
+    " debug models ") note probes "$*"; exit 1 ;;'
+    fi
+    {
+        cat <<STANDIN
 #!/bin/sh
-case " \$* " in *" --version "*) echo '$version'; exit 0 ;; esac
-case "\$PWD/" in '$PH_WORK/projects/'*) ;; *) exit 0 ;; esac
+# parity stand-in for $name: never a real agent.
+note() { printf '%s %s\n' "$name" "\$2" >> "$PH_WORK/\$1.log"; }
+for arg in "\$@"; do
+    if [ "\$arg" = "--version" ]; then note probes "\$*"; echo '$version'; exit 0; fi
+done
+case " \$* " in
+    *" $structured "*) ;;
+STANDIN
+        printf '%s\n' "$arms"
+        cat <<STANDIN
+    *) note other "\$*"; exit 1 ;;
+esac
 /usr/bin/python3 -I '$PWD/scripts/fake-agent.py' --script '$script' "\$@" 2>>'$PH_WORK/agent.err'
 status=\$?
 echo "$name \$status" >> '$PH_WORK/agent-exits'
 exit \$status
-EOF
+STANDIN
+    } > "$PH_WORK/bin/$name"
     chmod 700 "$PH_WORK/bin/$name"
+}
+
+# Fails when a stand-in was started in a way no case expects.
+ph_check_no_other_calls() {
+    [[ ! -s "$PH_WORK/other.log" ]] || ph_fail "a stand-in was run unexpectedly: $(sort -u "$PH_WORK/other.log" | tr '\n' ';')"
 }
 
 # --- the host ----------------------------------------------------------------------
@@ -215,7 +248,8 @@ ph_count() {
 
 # The conversation as the client holds it, from every timeline message received so far:
 # rows by id in the order they first came, a reset starting over, appends applied. Times
-# and durations are left out, and the ids of the user's messages (made fresh by each run) are numbered,
+# and durations are left out, and the ids of the user's messages and of notices (made from
+# each run's own session and message ids) are numbered,
 # so two runs of one script compare byte for byte.
 ph_timeline_dump() {
     local session=$1
@@ -230,8 +264,10 @@ ph_timeline_dump() {
                     .rows[$m.timelineAppend.itemId].kind.text += $m.timelineAppend.text
                 end)
             | [.order[] as $id | .rows[$id] | del(.at) | del(.kind.toolCall.durationMs?)]
-            | [foreach .[] as $r (0; if $r.kind.kind == "userMessage" then . + 1 else . end;
-                if $r.kind.kind == "userMessage" then $r + {id: "user-\(.)"} else $r end)]'
+            | [foreach .[] as $r ({};
+                if $r.kind.kind == "userMessage" or $r.kind.kind == "notice" then .[$r.kind.kind] += 1 else . end;
+                if $r.kind.kind == "userMessage" or $r.kind.kind == "notice"
+                then $r + {id: "\($r.kind.kind)-\(.[$r.kind.kind])"} else $r end)]'
 }
 
 # Every process this run started: the relay, the host, then whatever still names the run's

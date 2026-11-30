@@ -66,12 +66,21 @@ PY
     printf '%s\n' "$copy"
 }
 
-# Waits until no line has come from the relay for QUIET_SECONDS (at most $1 seconds).
+# The session's status as the host last reported it.
+status_of() {
+    jq -rR --arg s "$1" 'fromjson? | .event._1.sessionUpdated._0 // empty | select(.id == $s) | .status' "$PH_WORK/out" \
+        | tail -n 1
+}
+
+# Waits until the session is no longer working and no line has come from the relay for
+# QUIET_SECONDS (at most $1 seconds): a slowed agent pauses between lines while it works.
 settle() {
     local limit=${1:-60} size last=-1 still=0
     for _ in $(seq $((limit * 10))); do
         size="$(wc -c < "$PH_WORK/out" | tr -d ' ')"
-        if [[ "$size" == "$last" ]]; then
+        if [[ -n "$SESSION" && "$(status_of "$SESSION")" == working ]]; then
+            still=0
+        elif [[ "$size" == "$last" ]]; then
             still=$((still + 1))
             (( still >= QUIET_SECONDS * 10 )) && return 0
         else
@@ -132,6 +141,7 @@ run_once() {
     ph_connect
     "$body" "$mode" "$agent"
     settle 120
+    ph_check_no_other_calls
     ph_timeline_dump "$SESSION" > "$dump"
     count_messages > "$dump.counts"
     ph_disconnect
