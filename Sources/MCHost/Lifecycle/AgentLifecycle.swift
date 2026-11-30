@@ -62,9 +62,10 @@ public struct AgentLifecycle: Sendable {
 
     /// The app's wiring: probes through `runner` (bounded per call), updates through
     /// `updateRunner`. Claude's sign-in window is the engine's (`openSignInTerminal(_:)`).
-    /// The config's executables (`claudePath`, and `codexPath` when it names one) are probed
-    /// before any well-known folder or the login shell's `PATH`, so the inventory asks the
-    /// agents the sessions run.
+    /// The config's executables (`claudePath`, and `codexPath` when it names one) are the
+    /// only ones probed for their agent; well-known folders and the login shell's `PATH` are
+    /// searched only for an agent the config names none for, as a launch does. So the
+    /// inventory asks the agents the sessions run.
     public static func standard(
         runner: any ProcessRunning, updateRunner: any ProcessRunning, claudePath: String, codexPath: String? = nil,
         home: String, searchPath: @escaping @Sendable () async -> String?

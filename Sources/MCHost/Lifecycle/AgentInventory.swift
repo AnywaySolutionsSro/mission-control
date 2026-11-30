@@ -142,12 +142,16 @@ public actor AgentInventory {
 
     // MARK: Locating
 
+    /// The agent sessions launch: the configured executable when the config names one (an
+    /// absolute path that is executable, else none: not installed), and only otherwise the
+    /// first one found in the well-known folders and the login shell's `PATH`. So the
+    /// inventory never reports an agent other than the one a launch runs.
     func locate(_ agent: AgentKind) async -> String? {
+        if let path = configured[agent] { return path.hasPrefix("/") && environment.isExecutable(path) ? path : nil }
         let name = agent.rawValue
         let pathDirectories = (await environment.searchPath() ?? "").split(separator: ":").map(String.init)
         let directories = Self.wellKnownDirectories.map(expand) + pathDirectories.prefix(Self.maxSearchDirectories)
-        let candidates = (configured[agent].map { [$0] } ?? []) + directories.map { $0 + "/" + name }
-        return candidates.first { $0.hasPrefix("/") && environment.isExecutable($0) }
+        return directories.map { $0 + "/" + name }.first { $0.hasPrefix("/") && environment.isExecutable($0) }
     }
 
     private func expand(_ path: String) -> String {

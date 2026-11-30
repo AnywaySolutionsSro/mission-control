@@ -169,7 +169,7 @@ main() {
         esac
         shift
     done
-    ph_require tmux jq python3 git uuidgen
+    ph_require tmux jq python3 git uuidgen openssl
     [[ -x "$PH_APP" ]] || ph_fail "$PH_APP not found: run swift build, or pass --app"
     if (( SWIFT )); then
         ph_log "1/2 the Swift soaks at full shape"

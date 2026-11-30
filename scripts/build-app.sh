@@ -210,28 +210,33 @@ codesign --verify --strict --deep "$staged_app"
 # (brew, npm, pnpm, pip, softwareupdate) from running, and BROWSER, GH_BROWSER, GIT_EDITOR,
 # EDITOR, VISUAL and PAGER are /usr/bin/true, so nothing it starts can open a window, and
 # CLAUDE_CONFIG_DIR, CODEX_HOME, ZDOTDIR and XDG_CONFIG_HOME are unset, so no agent or shell
-# config is read from outside the temporary home. The temporary root, the host and the
-# private tmux server are cleaned up by the EXIT trap whatever happens.
+# config is read from outside the temporary home. PATH is fixed to the system folders, and
+# the config names `claudePath` and `codexPath` that do not exist, so no agent is ever found
+# or asked anything (the inventory probes only a configured agent, AgentInventory.locate),
+# however long the check runs. The temporary root, the host and the private tmux server are
+# cleaned up by the EXIT trap whatever happens.
 launch_check() {
     local base="${TMPDIR:-/tmp}" status=0
     local server="mc-build-$$"
     check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")" || return 1
     mkdir -m 700 "$check_dir/root" "$check_dir/projects" "$check_dir/home" || return 1
-    # The check starts no session, so it needs no `claude` (a build machine may not have
-    # one): the host gets its own config with a placeholder, and the real tmux.
+    # The check starts no session, so it needs no agent (a build machine may not have one):
+    # the host gets its own config naming agents inside the check's folder that do not
+    # exist, and the real tmux.
     local tmux_bin
     tmux_bin="$(command -v tmux)" || { echo "build-app: tmux is required for the launch check" >&2; return 1; }
     check_tmux="$tmux_bin"
     check_server="$server"
-    jq -n --arg tmux "$tmux_bin" --arg projects "$check_dir/projects" '{
+    jq -n --arg tmux "$tmux_bin" --arg projects "$check_dir/projects" --arg none "$check_dir/no-agents" '{
         projectRoots: [$projects],
         ntfy: {server: "https://ntfy.sh", topic: "mc-build-unused-topic", enabled: false},
-        claudePath: "/usr/bin/false",
+        claudePath: ($none + "/claude"),
+        codexPath: ($none + "/codex"),
         tmuxPath: $tmux
     }' > "$check_dir/root/config.json"
     chmod 600 "$check_dir/root/config.json"
     env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
-        HOME="$check_dir/home" CFFIXED_USER_HOME="$check_dir/home" \
+        PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$check_dir/home" CFFIXED_USER_HOME="$check_dir/home" \
         BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
         EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
         MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" MC_INITIATIVE=off \

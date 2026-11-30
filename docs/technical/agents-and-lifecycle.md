@@ -14,14 +14,14 @@ Restart, model, effort and update act on a session through its driver (`AgentSes
 
 `AgentKind` is `claude` or `codex`. Claude Code is required. Codex is optional: `HostConfig.codexPath` is filled in once a `codex` executable exists.
 
-Both run on the user's own login. The host sets no API key for a session, and it removes variables that look like credentials from a session's environment (`TmuxController.isLeakedVariable`).
+Both run on the user's own login. The host sets no API key for a session, and it removes variables that look like credentials from a session's environment (`AgentEnvironment.scrubbed`, `Sources/MCHost/Drive/Transport/AgentEnvironment.swift`). `TmuxController.isLeakedVariable` does the same for terminal windows only.
 
 ## Inventory
 
 `AgentInventory` (`Sources/MCHost/Lifecycle/AgentInventory.swift`) finds the CLIs and asks them, read-only, for their version, sign-in state and, for Codex, models.
 
-- It probes the executables the config names first: `claudePath`, and `codexPath` when it names one (`AgentLifecycle.standard(claudePath:codexPath:…)`, from `HostRuntime`). So it asks the agents the sessions run. Only when a configured path is not an executable does it look further.
-- After those it looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on the login shell's `PATH`.
+- An agent the config names (`claudePath`, and `codexPath` when it names one; `AgentLifecycle.standard(claudePath:codexPath:…)`, from `HostRuntime`) is probed at that path only (`AgentInventory.locate`). A configured path that is not absolute or not executable reads as not installed: the inventory never shows another copy than the one a session launches.
+- Only for an agent the config names none for (Codex without `codexPath`) does it look in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on the login shell's `PATH`. A Codex launch without `codexPath` uses what this search found (`HostEngine.launchSpec`).
 - Every call goes through `ProcessRunning`, which bounds its time and output. Every answer is checked before use.
 - The result is cached until the next refresh.
 
