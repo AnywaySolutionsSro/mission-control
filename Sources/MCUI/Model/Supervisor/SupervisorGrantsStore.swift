@@ -27,6 +27,8 @@ public final class SupervisorGrantsStore {
     }
     /// Where the pending revokes are kept across launches; nil keeps them in memory only.
     @ObservationIgnored var memory: PendingRevokeMemory?
+    /// Which Studio this client talks to (`AppModel.useHostIdentity`); nil until it is known.
+    public internal(set) var hostIdentity: String?
     /// The host's `grants` answer arrived on this link: what the chip shows is current.
     public internal(set) var isCurrent = false
     /// Touch ID or the Mac's password, asked before a grant is given where no approval key
@@ -118,23 +120,37 @@ public final class SupervisorGrantsStore {
     /// The most revokes kept for the link's return.
     nonisolated static let maxPendingRevokes = 64
 
-    /// Keeps `revoke` to send when the link returns, once.
+    /// Keeps `revoke` to send when the link returns, once per grant and choice.
     func queue(_ revoke: PendingRevoke) {
-        guard !pendingRevokes.contains(revoke) else { return }
+        guard !pendingRevokes.contains(where: { $0.id == revoke.id && $0.interruptSessions == revoke.interruptSessions }) else { return }
         pendingRevokes = Array((pendingRevokes + [revoke]).suffix(Self.maxPendingRevokes))
     }
 
-    /// The revokes waiting to be sent, taken.
-    func takePendingRevokes() -> [PendingRevoke] {
-        defer { pendingRevokes = [] }
-        return pendingRevokes
+    /// Keeps only the pending revokes `isKept` says to keep, asked oldest first.
+    func keepPendingRevokes(_ isKept: (PendingRevoke) -> Bool) {
+        pendingRevokes = pendingRevokes.filter(isKept)
     }
 }
 
-/// A revoke asked for while the link was down: of one grant (`id`), or of every grant.
+/// A revoke of one grant asked for while the link was down, with when it was asked and the
+/// Studio it was asked of. "Revoke all" keeps one per grant shown at the press.
 public struct PendingRevoke: Codable, Equatable, Sendable {
-    public let id: UUID?
+    /// A grant lives at most 8 hours (`SupervisorGrant.Limits`): an older revoke has nothing left to end.
+    public static let maxAge: TimeInterval = 8 * 3_600
+
+    public let id: UUID
     public let interruptSessions: Bool
+    public let at: Date
+    /// The Studio it is for (`SupervisorGrantsStore.hostIdentity`).
+    public let host: String
+
+    /// Whether it may still be sent to `host` at `now`: the same, known Studio, within `maxAge`
+    /// (a time ahead of `now` counts as too old: the clock moved).
+    func isFor(host current: String?, at now: Date) -> Bool {
+        guard let current, current == host else { return false }
+        let age = now.timeIntervalSince(at)
+        return age >= 0 && age <= Self.maxAge
+    }
 }
 
 /// The pending revokes across launches, in the app's defaults. What does not read is none.

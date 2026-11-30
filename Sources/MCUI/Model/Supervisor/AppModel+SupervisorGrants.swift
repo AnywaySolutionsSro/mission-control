@@ -63,11 +63,27 @@ extension AppModel {
     }
 
     /// Sends the revokes kept while the link was down, oldest first, once the host serves grants.
+    /// One kept for another Studio, or older than `PendingRevoke.maxAge`, is dropped unsent; one
+    /// whose send fails stays for the next time.
     func flushPendingRevokes() {
+        flushPendingRevokes { [weak self] in self?.sendAssistant($0) ?? false }
+    }
+
+    /// `flushPendingRevokes` through `send`, which says whether the request went.
+    func flushPendingRevokes(through send: (ClientMessage) -> Bool) {
         guard hostServesGrants else { return }
-        for revoke in grants.takePendingRevokes() {
-            sendAssistant(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions))
+        let now = clock()
+        let host = grants.hostIdentity
+        grants.keepPendingRevokes { revoke in
+            guard revoke.isFor(host: host, at: now) else { return false }
+            return !send(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions))
         }
+    }
+
+    /// Which Studio this client talks to (its SSH target, or this Mac's own), so a revoke kept
+    /// for one is never sent to another.
+    public func useHostIdentity(_ identity: String) {
+        grants.hostIdentity = identity
     }
 
     // MARK: The sheet
@@ -133,10 +149,13 @@ extension AppModel {
     static let revokePending = "Not connected: the grants are not revoked yet. The revoke goes to the Studio the moment the link returns."
 
     /// ⌃⌘.: every grant ends at once. False (the key is not taken) while this client shows no
-    /// grant. With the link down it is kept and sent when the link returns, and said so.
+    /// grant. With the link down it is kept, as the ids of the grants shown at the press (so a
+    /// grant given later is never touched), sent when the link returns, and said so.
     public func revokeAllGrants() -> Bool {
         guard hasLiveGrants else { return false }
-        revoke(PendingRevoke(id: nil, interruptSessions: false))
+        if hostServesGrants, sendAssistant(.revokeGrants(id: nil)) { return true }
+        for grant in liveGrants { grants.queue(pending(grant.id, interruptSessions: false)) }
+        showToast(.error, Self.revokePending)
         return true
     }
 
@@ -144,14 +163,15 @@ extension AppModel {
     /// With the link down it is kept and sent when the link returns, and said so.
     public func revokeGrant(_ id: UUID, interruptSessions: Bool = false) {
         guard hostFeatures.contains(.grants) else { return }
-        revoke(PendingRevoke(id: id, interruptSessions: interruptSessions))
+        if hostServesGrants, sendAssistant(.revokeGrants(id: id, interruptSessions: interruptSessions)) { return }
+        // Kept for the link's return and said so: a revoke never does nothing silently.
+        grants.queue(pending(id, interruptSessions: interruptSessions))
+        showToast(.error, Self.revokePending)
     }
 
-    /// Sends `revoke` now, or keeps it for the link's return and says so: a revoke never does nothing silently.
-    private func revoke(_ revoke: PendingRevoke) {
-        if hostServesGrants, sendAssistant(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions)) { return }
-        grants.queue(revoke)
-        showToast(.error, Self.revokePending)
+    /// A revoke of grant `id` kept now, for this Studio.
+    private func pending(_ id: UUID, interruptSessions: Bool) -> PendingRevoke {
+        PendingRevoke(id: id, interruptSessions: interruptSessions, at: clock(), host: grants.hostIdentity ?? "")
     }
 
     /// Asks for the activity list (Settings › Supervisor › Activity).

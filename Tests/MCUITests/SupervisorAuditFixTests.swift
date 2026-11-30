@@ -12,38 +12,53 @@ import Testing
 
     // MARK: I4: a revoke while offline
 
-    @Test func aRevokeWhileTheLinkIsDownIsKeptSaidAndSentWhenItReturns() {
-        let (model, sent) = GrantUITests.model(live: [GrantUITests.grant()])
+    static let host = "ssh:studio.example"
+
+    static func grant(_ n: Int, scope: SupervisorGrant.Scope = .controlOwnSessions) -> SupervisorGrant {
+        GrantUITests.grant(scope, id: n)
+    }
+
+    /// A connected client of a grants host, its identity known, with these grants live.
+    static func model(_ live: [SupervisorGrant]) -> (AppModel, SentMessages) {
+        let (model, sent) = GrantUITests.model(live: live)
+        model.useHostIdentity(host)
         sent.clear()
+        return (model, sent)
+    }
+
+    @Test func aRevokeWhileTheLinkIsDownIsKeptSaidAndSentWhenItReturns() {
+        let first = Self.grant(1)
+        let (model, sent) = Self.model([first])
         #expect(!model.grantsAreStale)
         model.apply(.reconnecting(attempt: 1))
         // The chip says what it shows may be out of date.
         #expect(model.grantsAreStale && model.hasLiveGrants)
         #expect(GrantChip.note(stale: true, pending: false) == GrantChip.staleNote)
-        // ⌃⌘. is taken, nothing is sent, and the user is told.
+        // ⌃⌘. is taken, nothing is sent, and the user is told; it keeps the grants shown now.
         #expect(model.handle(GrantUITests.revokeAll))
         #expect(model.revokeAllGrants())
-        model.revokeGrant(GrantUITests.grant().id, interruptSessions: true)
+        model.revokeGrant(first.id, interruptSessions: true)
         #expect(sent.all.isEmpty)
-        #expect(model.grants.pendingRevokes == [
-            PendingRevoke(id: nil, interruptSessions: false), PendingRevoke(id: GrantUITests.grant().id, interruptSessions: true),
-        ])
+        #expect(model.grants.pendingRevokes.map(\.id) == [first.id, first.id])
+        #expect(model.grants.pendingRevokes.map(\.interruptSessions) == [false, true])
+        #expect(model.grants.pendingRevokes.allSatisfy { $0.host == Self.host && $0.at == Fixtures.now })
         #expect(model.toast?.message == AppModel.revokePending)
         #expect(GrantChip.note(stale: true, pending: true) == GrantChip.pendingNote)
-        // The link returns: the revokes go first, then the grants are opened again.
+        // The link returns: the revokes go first, each for its grant, then the grants are opened again.
         model.apply(.connected)
         #expect(sent.all == [
-            .revokeGrants(id: nil), .revokeGrants(id: GrantUITests.grant().id, interruptSessions: true), .openGrants,
+            .revokeGrants(id: first.id), .revokeGrants(id: first.id, interruptSessions: true), .openGrants,
         ])
         // Back, but stale until the host sends the grants again on the new link.
         #expect(model.grants.pendingRevokes.isEmpty && model.grantsAreStale)
-        model.apply(.grants(GrantsState(enabled: true, live: [GrantUITests.grant()], sessions: [])))
+        model.apply(.grants(GrantsState(enabled: true, live: [first], sessions: [])))
         #expect(!model.grantsAreStale)
         #expect(GrantChip.note(stale: false, pending: false) == nil)
-        // A grant revoked while connected goes at once.
+        // Connected, both go at once: Revoke all as every grant, one grant by its id.
         sent.clear()
-        model.revokeGrant(GrantUITests.grant().id)
-        #expect(sent.all == [.revokeGrants(id: GrantUITests.grant().id)])
+        #expect(model.revokeAllGrants())
+        model.revokeGrant(first.id)
+        #expect(sent.all == [.revokeGrants(id: nil), .revokeGrants(id: first.id)])
         // An older host never gets one, and nothing is kept for it.
         let older = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         older.apply(.connected)
@@ -52,44 +67,112 @@ import Testing
         #expect(!older.revokeAllGrants() && older.grants.pendingRevokes.isEmpty)
     }
 
+    /// Round 2: Revoke all pressed offline never ends a grant given after the press.
+    @Test func aRevokeAllPressedOfflineNeverTouchesALaterGrant() {
+        let shown = Self.grant(1)
+        let (model, sent) = Self.model([shown])
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.revokeAllGrants())
+        model.apply(.connected)
+        let later = Self.grant(2, scope: .messageOwnSessions(maxPerHour: 4))
+        model.apply(.grants(GrantsState(enabled: true, live: [shown, later], sessions: [])))
+        #expect(sent.all.contains(.revokeGrants(id: shown.id)))
+        #expect(!sent.all.contains(.revokeGrants(id: nil)) && !sent.all.contains(.revokeGrants(id: later.id)))
+    }
+
+    /// A revoke kept for one Studio is dropped, unsent, by another; so is one past its age, or
+    /// one whose time is ahead of the clock.
+    @Test func aRevokeForAnotherStudioOrTooOldIsDropped() {
+        let grant = Self.grant(1)
+        let (model, sent) = Self.model([grant])
+        model.apply(.reconnecting(attempt: 1))
+        model.revokeGrant(grant.id)
+        model.useHostIdentity("ssh:another.example")
+        model.apply(.connected)
+        #expect(!sent.all.contains { if case .revokeGrants = $0 { true } else { false } })
+        #expect(model.grants.pendingRevokes.isEmpty)
+        let now = Fixtures.now
+        let kept = PendingRevoke(id: grant.id, interruptSessions: false, at: now, host: Self.host)
+        #expect(kept.isFor(host: Self.host, at: now.addingTimeInterval(PendingRevoke.maxAge)))
+        #expect(!kept.isFor(host: Self.host, at: now.addingTimeInterval(PendingRevoke.maxAge + 1)))
+        #expect(!kept.isFor(host: Self.host, at: now.addingTimeInterval(-1)))
+        #expect(!kept.isFor(host: nil, at: now))
+    }
+
+    /// A revoke whose send fails stays kept for the next time; one that went is cleared.
+    @Test func aFailedSendKeepsTheRevoke() {
+        let (first, second) = (Self.grant(1), Self.grant(2, scope: .messageOwnSessions(maxPerHour: 4)))
+        let (model, _) = Self.model([first, second])
+        model.apply(.reconnecting(attempt: 1))
+        model.revokeGrant(first.id)
+        model.revokeGrant(second.id)
+        // Offline, nothing is tried.
+        var tried: [ClientMessage] = []
+        model.flushPendingRevokes { tried.append($0); return true }
+        #expect(tried.isEmpty && model.grants.pendingRevokes.count == 2)
+        // Back, with a host that serves grants (set directly, so nothing flushes on its own):
+        // the first send fails and stays; the second goes and is cleared.
+        model.apply(hostFeatures: [.supervisorAssistant])
+        model.apply(.connected)
+        model.hostFeatures.insert(.grants)
+        model.flushPendingRevokes { message in
+            tried.append(message)
+            return message != .revokeGrants(id: first.id)
+        }
+        #expect(tried == [.revokeGrants(id: first.id), .revokeGrants(id: second.id)])
+        #expect(model.grants.pendingRevokes.map(\.id) == [first.id])
+    }
+
+    /// Each role names its Studio: a laptop by its SSH target, the Studio as itself.
+    @Test func eachRoleNamesItsStudio() throws {
+        let config = try #require(ClientConfig(host: "someone@studio.example", socketPath: "/tmp/x.sock"))
+        #expect(AppShell.hostIdentity(role: .client, client: config) == "ssh:someone@studio.example")
+        #expect(AppShell.hostIdentity(role: .client, client: nil) == "ssh:")
+        #expect(AppShell.hostIdentity(role: .host, client: config) == "this-mac")
+    }
+
+    @Test func pendingRevokesAreKeptOnceAndBounded() {
+        let store = SupervisorGrantsStore()
+        let revoke = PendingRevoke(id: UUID(), interruptSessions: false, at: Fixtures.now, host: Self.host)
+        store.queue(revoke)
+        store.queue(PendingRevoke(id: revoke.id, interruptSessions: false, at: Fixtures.now.addingTimeInterval(1), host: Self.host))
+        #expect(store.pendingRevokes == [revoke])
+        for _ in 0..<(SupervisorGrantsStore.maxPendingRevokes + 3) {
+            store.queue(PendingRevoke(id: UUID(), interruptSessions: false, at: Fixtures.now, host: Self.host))
+        }
+        #expect(store.pendingRevokes.count == SupervisorGrantsStore.maxPendingRevokes)
+        store.keepPendingRevokes { _ in false }
+        #expect(store.pendingRevokes.isEmpty)
+    }
+
     /// A revoke kept while offline survives a quit: the next launch sends it once the link is up.
     @Test func aPendingRevokeSurvivesAQuit() {
         let name = "zf2-revokes-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        let (model, sent) = GrantUITests.model(live: [GrantUITests.grant()])
+        let grant = Self.grant(1)
+        let (model, _) = Self.model([grant])
         model.useRevokeMemory(PendingRevokeMemory(defaults: defaults))
         model.apply(.reconnecting(attempt: 1))
         #expect(model.revokeAllGrants())
-        sent.clear()
         // The next launch, offline at first: it keeps the revoke and sends it when connected.
         let next = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         let nextSent = SentMessages()
         next.onSend = { nextSent.record($0) }
+        next.useHostIdentity(Self.host)
         next.useRevokeMemory(PendingRevokeMemory(defaults: defaults))
-        #expect(next.grants.pendingRevokes == [PendingRevoke(id: nil, interruptSessions: false)] && nextSent.all.isEmpty)
+        #expect(next.grants.pendingRevokes.map(\.id) == [grant.id] && nextSent.all.isEmpty)
         next.apply(.connected)
         next.apply(hostFeatures: [.supervisorAssistant, .grants])
-        #expect(nextSent.all.first == .revokeGrants(id: nil))
+        #expect(nextSent.all.first == .revokeGrants(id: grant.id))
         #expect(next.grants.pendingRevokes.isEmpty && PendingRevokeMemory(defaults: defaults).load().isEmpty)
         // A value that does not read is none.
         defaults.set(Data("nope".utf8), forKey: PendingRevokeMemory.key)
         #expect(PendingRevokeMemory(defaults: defaults).load().isEmpty)
     }
 
-    @Test func pendingRevokesAreKeptOnceAndBounded() {
-        let store = SupervisorGrantsStore()
-        let revoke = PendingRevoke(id: nil, interruptSessions: false)
-        store.queue(revoke)
-        store.queue(revoke)
-        #expect(store.pendingRevokes == [revoke])
-        for _ in 0..<(SupervisorGrantsStore.maxPendingRevokes + 3) { store.queue(PendingRevoke(id: UUID(), interruptSessions: false)) }
-        #expect(store.pendingRevokes.count == SupervisorGrantsStore.maxPendingRevokes)
-        #expect(store.takePendingRevokes().count == SupervisorGrantsStore.maxPendingRevokes && store.pendingRevokes.isEmpty)
-    }
-
     @Test func theChipDrawsItsNoteWhileOffline() {
-        let (model, _) = GrantUITests.model(live: [GrantUITests.grant()])
+        let (model, _) = Self.model([Self.grant(1)])
         model.apply(.reconnecting(attempt: 1))
         _ = model.revokeAllGrants()
         let host = NSHostingView(rootView: GrantChip(model: model).frame(width: 900))
