@@ -1,26 +1,41 @@
 #!/usr/bin/env bash
-# End-to-end test of the built bundle: the headless host (--host-only) with a temporary
-# root and a private tmux server, and the control socket driven with `nc -U` JSON lines.
-# No agent runs: sessions are driven through the agents' structured protocols, which the
-# Swift suites cover with scripted agents.
+# End-to-end test of the built app: the headless host (--host-only) with a temporary root,
+# a temporary home and a private tmux server, the control socket driven with `nc -U` JSON
+# lines, and scripts/fake-agent.py standing in for `claude` and `codex`.
 #
 # Cases: the installed mc-relay (bridges the control socket, refuses a shell command, and
 # its forward mode refuses a listener outside every session and a privileged port), the
 # control socket (a snapshot after hello, the configured projects, an unknown session
-# refused), a start that leaves none of the terminal engine's files in the host folder, and
-# a bundle whose Contents/MacOS holds only the app and its two helpers.
+# refused), a start that leaves none of the terminal engine's files in the host folder, a
+# bundle whose Contents/MacOS holds only the app and its two helpers, and sessions over the
+# fake agents: a Claude tool use a rule allows, the conversation opened in a terminal on the
+# private tmux server and returned, and a Codex turn whose first command the user allows and
+# whose second the user denies with a message, with the host restarted in between while the
+# turn waits and the session's broker re-attached.
 #
-# Needs build/Octopod.app (scripts/build-app.sh), tmux, jq, nc and python3.
-# Never touches ~/Library/Application Support/Octopod (or MissionControl) or your own tmux servers.
-# MC_INITIATIVE=off keeps the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) from running.
+# Needs build/Octopod.app (scripts/build-app.sh), tmux, jq, nc, git, curl and python3.
+# MC_E2E_APP_DIR=<folder> runs against another folder that holds Octopod, mc-relay and
+# octopod-agentd (the debug products: MC_E2E_APP_DIR="$(swift build --show-bin-path)"); the
+# bundle case is skipped then.
+#
+# Never touches ~/Library/Application Support/Octopod (or MissionControl), the real home,
+# ~/.claude, ~/.codex or your own tmux servers, and never runs a real agent. The host gets a
+# temporary HOME and CFFIXED_USER_HOME, MC_INITIATIVE=off (no brew, npm, pnpm, pip or
+# softwareupdate checks), BROWSER, GH_BROWSER, GIT_EDITOR, EDITOR, VISUAL and PAGER set to
+# /usr/bin/true, and no CLAUDE_CONFIG_DIR, CODEX_HOME, ZDOTDIR or XDG_CONFIG_HOME. Every
+# octopod-agentd started on this run's root is killed on exit.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly APP_BIN="build/Octopod.app/Contents/MacOS/Octopod"
+readonly BUNDLE_DIR="build/Octopod.app/Contents/MacOS"
+readonly APP_DIR="${MC_E2E_APP_DIR:-$BUNDLE_DIR}"
+readonly APP_BIN="$APP_DIR/Octopod"
 readonly WAIT_SECONDS="${MC_E2E_WAIT:-20}"
 readonly MAX_SOCKET_PATH=103
 readonly SERVER="mc-e2e-$$"
+readonly FIXTURES="Tests/MCHostTests/Fixtures/agentscript"
+readonly CLIENT_FEATURES='["notesCards","structuredErrors"]'
 work=""
 host_pid=""
 nc_pid=""
@@ -32,7 +47,9 @@ fail() {
     printf 'e2e: FAIL: %s\n' "$*" >&2
     if [[ -n "$work" ]]; then
         [[ -f "$work/host.err" ]] && { echo "--- host stderr" >&2; tail -n 20 "$work/host.err" >&2; }
-        [[ -f "$work/out" ]] && { echo "--- last control lines" >&2; tail -n 10 "$work/out" >&2; }
+        [[ -f "$work/out" ]] && { echo "--- last control lines" >&2; tail -n 10 "$work/out" | cut -c 1-600 >&2; }
+        [[ -s "$work/agents.err" ]] && { echo "--- fake agents' stderr" >&2; tail -n 10 "$work/agents.err" >&2; }
+        [[ -s "$work/other.log" ]] && { echo "--- other agent calls" >&2; tail -n 10 "$work/other.log" >&2; }
     fi
     exit 1
 }
@@ -56,7 +73,7 @@ stop_host() {
     disconnect
     if [[ -n "$host_pid" ]]; then
         kill -TERM "$host_pid" 2>/dev/null || true
-        for _ in $(seq 50); do
+        for _ in $(seq 100); do
             kill -0 "$host_pid" 2>/dev/null || break
             sleep 0.1
         done
@@ -66,9 +83,31 @@ stop_host() {
     fi
 }
 
+# The command line of every broker this run started names this run's root. The host may
+# spell it without the /private prefix, so only the folder's own name is matched.
+brokers_pattern() {
+    printf 'octopod-agentd.* --data-root [^ ]*/%s/root ' "$(basename "$work")"
+}
+
+# Every broker this run started, and every fake agent of this run's folder: nothing else
+# is matched.
+kill_agents() {
+    [[ -n "$work" ]] || return 0
+    local pattern
+    pattern="$(brokers_pattern)"
+    pkill -TERM -f "$pattern" 2>/dev/null || true
+    for _ in $(seq 30); do
+        pgrep -f "$pattern" > /dev/null 2>&1 || break
+        sleep 0.1
+    done
+    pkill -KILL -f "$pattern" 2>/dev/null || true
+    pkill -KILL -f "fake-agent.py --script [^ ]*/$(basename "$work")/" 2>/dev/null || true
+}
+
 cleanup() {
     local status=$?
     stop_host
+    kill_agents
     if [[ -n "$outside_pid" ]]; then
         kill "$outside_pid" 2>/dev/null || true
         wait "$outside_pid" 2>/dev/null || true
@@ -87,7 +126,12 @@ cleanup() {
 
 start_host() {
     : > "$work/host.err"
-    MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$SERVER" MC_INITIATIVE=off "$APP_BIN" --host-only 2>>"$work/host.err" &
+    env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
+        HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
+        BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
+        EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
+        MC_HOST_ROOT="$work/root" MC_TMUX_SERVER="$SERVER" MC_INITIATIVE=off \
+        "$APP_BIN" --host-only 2>>"$work/host.err" &
     host_pid=$!
     for _ in $(seq 100); do
         [[ -S "$work/root/control.sock" ]] && return 0
@@ -106,7 +150,7 @@ connect() {
     nc -U "$work/root/control.sock" < "$work/in" >> "$work/out" &
     nc_pid=$!
     exec 3> "$work/in"
-    send '{"hello":{}}'
+    send "{\"hello\":{\"protocolVersion\":3,\"features\":$CLIENT_FEATURES}}"
     await '.event._1.snapshot' > /dev/null || fail "no snapshot after hello"
 }
 
@@ -120,7 +164,7 @@ await() {
     local filter=$1 seconds=${2:-$WAIT_SECONDS} found
     local tries=$((seconds * 10))
     for _ in $(seq "$tries"); do
-        found="$(jq -cR "fromjson? | select($filter)" "$work/out" | head -n 1)"
+        found="$(jq -cR "fromjson? | select($filter)" "$work/out" 2>/dev/null | head -n 1)"
         if [[ -n "$found" ]]; then
             printf '%s\n' "$found"
             return 0
@@ -132,12 +176,17 @@ await() {
 
 # --- fixtures ----------------------------------------------------------------------
 
+# The demo folder is the one project, added explicitly as the user adds one.
 write_config() {
-    local claude=$1 projects=$2
-    jq -n --arg claude "$claude" --arg tmux "$(command -v tmux)" --arg projects "$projects" '{
-        projectRoots: [$projects],
+    local project=$1
+    jq -n --arg claude "$work/agents/claude" --arg codex "$work/agents/codex" \
+        --arg tmux "$(command -v tmux)" --arg project "$project" '{
+        projectRoots: [$project],
+        projectSourceDetails: [{path: $project, kind: "project", depth: 1}],
+        explicitProjects: true,
         ntfy: {server: "https://ntfy.sh", topic: "mc-e2e-unused-topic", enabled: false},
         claudePath: $claude,
+        codexPath: $codex,
         tmuxPath: $tmux
     }' > "$work/root/config.json"
     chmod 600 "$work/root/config.json"
@@ -149,7 +198,68 @@ make_project() {
     printf 'e2e fixture\n' > "$1/README.md"
 }
 
-# --- cases -------------------------------------------------------------------------
+# The configured `claude` and `codex`. With the structured flag ($2) each replays the
+# script named in $work/<agent>.next with scripts/fake-agent.py, isolated. As the hand-off's
+# TUI (its arguments match $3) it notes them in $work/tui.log and waits to be ended.
+# `--version` prints $4; anything else (a sign-in check, say) is noted in $work/other.log
+# and fails.
+make_agent() {
+    local name=$1 structured=$2 tui=$3 version=$4
+    local python fake
+    python="$(command -v python3)"
+    fake="$(pwd -P)/scripts/fake-agent.py"
+    cat > "$work/agents/$name" <<EOF
+#!/bin/sh
+# e2e stand-in for $name: never a real agent.
+for arg in "\$@"; do
+    if [ "\$arg" = "--version" ]; then echo "$version"; exit 0; fi
+done
+case " \$* " in
+    *" $structured "*) ;;
+    $tui) printf '%s %s\n' "$name" "\$*" >> "$work/tui.log"; exec /bin/sleep 600 ;;
+    *) printf '%s %s\n' "$name" "\$*" >> "$work/other.log"; exit 1 ;;
+esac
+script="\$(cat "$work/$name.next")"
+exec "$python" -I "$fake" --script "\$script" "\$@" 2>> "$work/agents.err"
+EOF
+    chmod 700 "$work/agents/$name"
+}
+
+# A Codex session's whole conversation: the recorded start with a `config/read` that
+# trusts no folder (the session runs read-only, as in a folder Codex does not trust), the
+# reads after it, and the turn of `codex/approval-decline`. The host is restarted while the
+# first command approval waits: the new host re-attaches the broker and reads the thread's
+# history (`thread/turns/list`) before the user answers, so that read is answered there,
+# with no earlier turn.
+codex_script() {
+    local config_read="$work/scripts/codex-config-read.part" history="$work/scripts/codex-history.part"
+    cat > "$config_read" <<'EOF'
+{"expect":{"method":"config/read","params":{"cwd":"${CWD}","includeLayers":true}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"config":{"model":"gpt-6.2-astra"},"origins":{},"layers":[]}}}
+EOF
+    cat > "$history" <<'EOF'
+{"expect":{"method":"thread/turns/list","params":{"threadId":"${SESSION}"}},"capture":{"id":"id"}}
+{"send":{"id":"${id}","result":{"data":[],"nextCursor":null,"backwardsCursor":null}}}
+EOF
+    awk -v part="$config_read" '/"expect":\{"method":"thread\/start"/ { while ((getline line < part) > 0) print line } { print }' \
+        "$FIXTURES/codex/handshake.agentscript"
+    cat "$FIXTURES/codex/handshake-reads.agentscript"
+    awk -v part="$history" '{ print } /"send":\{"id":0,"method":"item\/commandExecution\/requestApproval"/ { while ((getline line < part) > 0) print line }' \
+        "$FIXTURES/codex/approval-decline.agentscript"
+}
+
+make_agents() {
+    mkdir -m 700 "$work/agents" "$work/scripts"
+    : > "$work/agents.err"
+    make_agent claude "--input-format" '*" --resume "*' "2.1.332 (Claude Code)"
+    make_agent codex "app-server" '" resume "*' "codex-cli 0.172.0"
+    cp "$FIXTURES/claude/permission-allow.agentscript" "$work/scripts/claude-rule.agentscript"
+    codex_script > "$work/scripts/codex-approvals.agentscript"
+    python3 -I scripts/fake-agent.py --self-test "$work/scripts/claude-rule.agentscript" \
+        "$work/scripts/codex-approvals.agentscript" > /dev/null || fail "the fake agents' scripts do not replay"
+}
+
+# --- relay and control cases --------------------------------------------------------
 
 # The forced command behind the app's SSH key, run as sshd would run it: it bridges the
 # control socket and nothing else.
@@ -164,12 +274,12 @@ case_relay() {
     SSH_ORIGINAL_COMMAND='id; cat /etc/passwd' "$relay" --socket "$socket" < /dev/null > "$work/relay.out" 2>&1 || status=$?
     [[ $status -eq 77 ]] || fail "mc-relay answered a shell command with status $status, not 77"
     grep -q 'this key only opens Octopod' "$work/relay.out" || fail "mc-relay did not say why it refused"
-    log "mc-relay bridges the control socket and refuses a shell command"
+    log "PASS mc-relay bridges the control socket and refuses a shell command"
 }
 
 # A free loopback port above 1023.
 free_port() {
-    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+    python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
 
 # Waits until something answers HTTP on 127.0.0.1:$1.
@@ -193,7 +303,7 @@ relay_forward() {
 case_forward() {
     local outside status
     outside="$(free_port)"
-    python3 -m http.server --bind 127.0.0.1 --directory "$work/projects/demo" "$outside" > /dev/null 2>&1 &
+    python3 -I -m http.server --bind 127.0.0.1 --directory "$work/projects/demo" "$outside" > /dev/null 2>&1 &
     outside_pid=$!
     await_http "$outside" || fail "the outside HTTP server never answered on $outside"
     status=0
@@ -213,7 +323,7 @@ case_forward() {
 # The control socket answers: the configured project, and an unknown session refused.
 case_control() {
     send '{"listProjects":{}}'
-    await ".projects._0 | map(.path) | index(\"$work/projects/demo\") != null" > /dev/null \
+    await ".projects._0 // empty | map(.path) | index(\"$work/projects/demo\") != null" > /dev/null \
         || fail "the configured project was not listed"
     send '{"retire":{"sessionId":"e2e-nobody"}}'
     await '.error._0 == "unknown session" or .failure._0.message == "unknown session"' > /dev/null \
@@ -233,20 +343,130 @@ case_no_old_engine_files() {
 # The bundle ships the app, mc-relay and octopod-agentd, and nothing else.
 case_bundle_programs() {
     local programs
-    programs="$(find "$(dirname "$APP_BIN")" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')"
+    programs="$(find "$APP_DIR" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')"
     [[ "$programs" == "Octopod mc-relay octopod-agentd " ]] \
         || fail "the bundle's Contents/MacOS holds: $programs"
     log "PASS the bundle holds only the app and its helpers"
 }
 
+# --- session cases -----------------------------------------------------------------
+
+# A jq filter for the sessionUpdated events of session $1.
+session_filter() {
+    printf '(.event._1.sessionUpdated._0 // empty | select(.id == "%s"))' "$1"
+}
+
+# Starts a session of agent $1 in the demo project, replaying script $2, and prints its id.
+start_session() {
+    local agent=$1 script=$2 line
+    printf '%s\n' "$script" > "$work/$agent.next"
+    send "$(jq -cn --arg path "$work/projects/demo" --arg agent "$agent" \
+        '{startSession: {projectPath: $path, prompt: "run the check", permissionMode: "rules", agent: $agent}}')"
+    line="$(await ".event._1.sessionUpdated._0 | select(.projectPath == \"$work/projects/demo\" and .agent == \"$agent\")")" \
+        || fail "no $agent session was started"
+    jq -r '.event._1.sessionUpdated._0.id' <<<"$line"
+}
+
+await_status() {
+    local id=$1 status=$2
+    await "$(session_filter "$id") | select(.status == \"$status\")" > /dev/null \
+        || fail "session $id never became $status"
+}
+
+# Prints the id of a pending decision of session $1 that is not in $2 (a space-separated
+# list), from a snapshot or a decisionCreated event.
+await_pending() {
+    local id=$1 seen=$2 pick line
+    pick="[(.event._1.snapshot.pending // [])[], (.event._1.decisionCreated._0 // empty)]
+        | map(select(.sessionId == \"$id\" and .status == \"pending\"
+            and ((.id | tostring) as \$d | \"$seen\" | split(\" \") | any(. == \$d) | not)))"
+    line="$(await "$pick | select(length > 0)")" || fail "no new pending decision for session $id"
+    jq -r "$pick | .[0].id" <<<"$line"
+}
+
+await_resolved() {
+    local decision=$1 status=$2
+    await ".event._1.decisionResolved._0 | select(.id == \"$decision\" and .status == \"$status\")"
+}
+
+# The broker of session $1: the pid of the octopod-agentd that runs it on this run's root.
+broker_of() {
+    pgrep -f "octopod-agentd --session $1 $(brokers_pattern | sed 's/^octopod-agentd\.\* //')" | head -n 1 || true
+}
+
+# Claude asks to run `echo hi`; the rules allow it, and the turn ends.
+case_rule_allow() {
+    local id line
+    id="$(start_session claude "$work/scripts/claude-rule.agentscript")"
+    line="$(await ".event._1.decisionResolved._0 | select(.sessionId == \"$id\")")" \
+        || fail "the rule's decision was never announced"
+    jq -e '.event._1.decisionResolved._0 | .status == "allowed" and .decidedBy.rule != null' <<<"$line" > /dev/null \
+        || fail "echo hi was not allowed by a rule: $line"
+    await_status "$id" idle
+    printf '%s\n' "$id" > "$work/claude.session"
+    log "PASS a Claude tool use the rules allow"
+}
+
+# The Claude session's conversation opens in its TUI on the private tmux server, and
+# comes back.
+case_terminal() {
+    local id name
+    id="$(cat "$work/claude.session")"
+    send "$(jq -cn --arg id "$id" '{openInTerminal: {sessionId: $id, interrupt: false}}')"
+    await "$(session_filter "$id") | select(.drive == \"terminal\")" > /dev/null \
+        || fail "the session did not open in a terminal"
+    name="$(jq -cR "fromjson? | $(session_filter "$id") | .name" "$work/out" | tail -n 1 | jq -r .)"
+    tmux -L "$SERVER" has-session -t "=$name" 2>/dev/null || fail "no window $name on $SERVER"
+    grep -q -- "^claude .*--resume " "$work/tui.log" || fail "the terminal did not resume the conversation"
+    : > "$work/out"
+    send "$(jq -cn --arg id "$id" '{returnFromTerminal: {sessionId: $id}}')"
+    await "$(session_filter "$id") | select(.drive == \"structured\")" > /dev/null \
+        || fail "the session did not come back from the terminal"
+    if tmux -L "$SERVER" has-session -t "=$name" 2>/dev/null; then
+        fail "the window $name is still open"
+    fi
+    log "PASS open in terminal and return"
+}
+
+# Codex asks twice. The host is restarted while the first request waits; the broker keeps
+# the agent, the new host re-attaches it and shows the request again. The user allows the
+# first and denies the second with a message, and the turn ends.
+case_codex_restart_and_decide() {
+    local id first second broker line
+    id="$(start_session codex "$work/scripts/codex-approvals.agentscript")"
+    first="$(await_pending "$id" "")"
+    broker="$(broker_of "$id")"
+    [[ -n "$broker" ]] || fail "session $id has no broker"
+
+    stop_host
+    kill -0 "$broker" 2>/dev/null || fail "the broker ended with the host"
+    start_host
+    connect
+    [[ "$(broker_of "$id")" == "$broker" ]] || fail "the restarted host did not keep broker $broker"
+    # The restored session keeps its request, and the decision the user is shown with it.
+    [[ "$(await_pending "$id" "")" == "$first" ]] || fail "the restarted host did not keep decision $first"
+    log "PASS the host restarted mid-turn and re-attached broker $broker"
+
+    send "$(jq -cn --arg d "$first" '{decide: {id: $d, verdict: "allow"}}')"
+    await_resolved "$first" allowed > /dev/null || fail "the user's allow was not recorded"
+    second="$(await_pending "$id" "$first")"
+    send "$(jq -cn --arg d "$second" '{decide: {id: $d, verdict: "deny", message: "Not today."}}')"
+    line="$(await_resolved "$second" denied)" || fail "the user's deny was not recorded"
+    jq -e '.event._1.decisionResolved._0.decidedBy.user != null' <<<"$line" > /dev/null \
+        || fail "the deny is not the user's: $line"
+    grep -q 'Not today\.' <<<"$line" || fail "the deny lost its message: $line"
+    await_status "$id" idle
+    log "PASS a Codex command the user allows, and one the user denies with a message"
+}
+
 # --- main --------------------------------------------------------------------------
 
-# A warning only: the bundle may be older than the sources it is meant to test.
+# A warning only: the app may be older than the sources it is meant to test.
 warn_if_stale() {
     local newer
     newer="$(find Sources -type f -newer "$APP_BIN" -print -quit)"
     if [[ -n "$newer" ]]; then
-        echo "e2e: WARNING: $APP_BIN is older than $newer; run scripts/build-app.sh" >&2
+        echo "e2e: WARNING: $APP_BIN is older than $newer; build it again" >&2
     fi
 }
 
@@ -258,6 +478,7 @@ main() {
     require python3
     require curl
     [[ -x "$APP_BIN" ]] || fail "$APP_BIN not found; run scripts/build-app.sh first"
+    [[ -x "$APP_DIR/octopod-agentd" && -x "$APP_DIR/mc-relay" ]] || fail "$APP_DIR lacks mc-relay or octopod-agentd"
     warn_if_stale
 
     local base="${TMPDIR:-/tmp}"
@@ -268,11 +489,11 @@ main() {
     local socket="$work/root/control.sock"
     (( ${#socket} <= MAX_SOCKET_PATH )) || fail "temp path too long for a Unix socket: $socket"
 
-    mkdir -m 700 "$work/root"
+    mkdir -m 700 "$work/root" "$work/home"
     mkdir -p "$work/projects"
     make_project "$work/projects/demo"
-    # A path that does not exist: no agent may ever run in this test.
-    write_config "$work/no-agent/claude" "$work/projects"
+    make_agents
+    write_config "$work/projects/demo"
 
     start_host
     case_relay
@@ -280,7 +501,17 @@ main() {
     connect
     case_control
     case_no_old_engine_files
-    case_bundle_programs
+    if [[ "$APP_DIR" == "$BUNDLE_DIR" ]]; then
+        case_bundle_programs
+    else
+        log "SKIP the bundle's contents: $APP_DIR is not the bundle"
+    fi
+    case_rule_allow
+    case_terminal
+    case_codex_restart_and_decide
+    if [[ -s "$work/other.log" ]]; then
+        log "note: the host also ran the stand-ins as: $(sort -u "$work/other.log" | tr '\n' ';')"
+    fi
     log "PASS"
 }
 

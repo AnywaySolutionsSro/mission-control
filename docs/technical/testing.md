@@ -230,11 +230,16 @@ To change a view on purpose, delete its reference images, run the tests to recor
 
 ## End to end: scripts/e2e.sh
 
-`scripts/e2e.sh` tests the built bundle. It needs `build/Octopod.app`, tmux, jq, nc and python3.
+`scripts/e2e.sh` tests the built app. It needs `build/Octopod.app`, tmux, jq, nc, git, curl and python3. `MC_E2E_APP_DIR=<folder>` points it at another folder that holds `Octopod`, `mc-relay` and `octopod-agentd`, such as the debug products (`MC_E2E_APP_DIR="$(swift build --show-bin-path)"`); the bundle case is skipped then.
 
-- It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root, `MC_TMUX_SERVER` set to a private tmux server and `MC_INITIATIVE=off`, so the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) never run. `LaunchOptions` accepts those three variables only with `--host-only`; `MC_INITIATIVE` must be `on` or `off`.
-- No agent runs: the config names a `claude` that does not exist. Sessions, approvals and the drivers are covered by the Swift suites with scripted agents ([session-engine-structured.md](session-engine-structured.md)).
-- The script drives the control socket with `nc -U` and JSON lines.
+- It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root, `MC_TMUX_SERVER` set to a private tmux server (`mc-e2e-<pid>`) and `MC_INITIATIVE=off`, so the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) never run. `LaunchOptions` accepts those three variables only with `--host-only`; `MC_INITIATIVE` must be `on` or `off`.
+- The host gets the launch check's isolation too: a temporary home (`HOME` and `CFFIXED_USER_HOME`), `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, and no `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` or `XDG_CONFIG_HOME`.
+- The config names the temporary `demo` repository as the one explicit project, and two stand-ins as `claudePath` and `codexPath`. Each stand-in is a small shell script in the run's folder:
+  - started structured (`--input-format` for Claude, `app-server` for Codex), it runs `python3 -I scripts/fake-agent.py` on the script named in `<run folder>/<agent>.next`, which the test writes before each start;
+  - started as the hand-off's TUI (`--resume` for Claude, `resume` for Codex), it notes its arguments and sleeps until the window is closed;
+  - `--version` prints a supported version; any other call is noted and fails, and the run lists such calls at the end.
+- The fake agents' scripts come from `Tests/MCHostTests/Fixtures/agentscript/`: `claude/permission-allow` as it is, and for Codex `codex/handshake` with a `config/read` that trusts no folder inserted before `thread/start`, then `codex/handshake-reads`, then `codex/approval-decline` with an answered `thread/turns/list` after its first approval (the read the restarted host makes when it re-attaches). Both are checked with `fake-agent.py --self-test` before the host starts.
+- The script drives the control socket with `nc -U` and JSON lines. Its `hello` announces `notesCards` and `structuredErrors`.
 
 Cases:
 
@@ -242,11 +247,24 @@ Cases:
 - `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
 - the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
 - after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`);
-- the bundle's `Contents/MacOS` holds exactly `Octopod`, `mc-relay` and `octopod-agentd`.
+- the bundle's `Contents/MacOS` holds exactly `Octopod`, `mc-relay` and `octopod-agentd`;
+- a Claude session asks to run `echo hi`: the rules allow it (`decisionResolved`, `allowed`, `decidedBy.rule`) and the session ends its turn `idle`;
+- that session opens in a terminal (`openInTerminal`): `drive` becomes `terminal`, the private server has its window, and the TUI was started with `--resume`; `returnFromTerminal` makes it `structured` again and the window is gone;
+- a Codex session asks to run `touch a.txt`, which becomes a pending decision. The host is stopped (`SIGTERM`) and started again while it waits: the session's `octopod-agentd` keeps running with the same pid, and the new host's snapshot holds the same pending decision. The user allows it, then denies the second request (`rm b.txt`) with the message "Not today."; the deny is the user's and carries the message, and the session ends its turn `idle`.
 
-The script never touches the host's real folder or the user's own tmux servers.
+On exit the script stops the host, then every `octopod-agentd` whose `--data-root` is in the run's folder (`SIGTERM`, then `SIGKILL` after 3 s) and every fake agent of the run, kills the private tmux server and removes the run's folder. The host may spell that folder without its `/private` prefix, so brokers are matched by the folder's name. The script never touches the host's real folder, the real home or the user's own tmux servers, and no real agent runs.
 
 `scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
+
+## Live smoke test: scripts/live-smoke.sh
+
+`OCTOPOD_LIVE=1 scripts/live-smoke.sh` runs one Claude turn on Haiku (`claude -p --output-format stream-json`) and one Codex turn with `codex exec --sandbox read-only --json`, each in a new temporary git folder, on the owner's subscriptions. It checks that Claude's `system/init` reports `apiKeySource` `none` and its `result` is a success, that Codex reports a completed turn, and that the md5 of `~/.codex/config.toml` and `~/.claude/settings.json` is the same before and after. It hashes those files only; it never reads, prints or copies them.
+
+- Without `OCTOPOD_LIVE=1` it refuses and exits 2. `scripts/check.sh` never runs it.
+- The agents run with every API-key variable removed (`ANTHROPIC_*` it names, `OPENAI_API_KEY`, `CODEX_API_KEY`), without `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, and with `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`. Each turn is cut off after `OCTOPOD_LIVE_TIMEOUT` seconds (180).
+- The agents' lines stay in `$OCTOPOD_LIVE_OUT` (a new temporary folder by default) for the checks in `docs/notes/live-checks.md`. They can hold account details.
+
+The live checks the owner walks at install time are in `docs/notes/live-checks.md`; what to do before Octopod drives a new CLI version is in `docs/notes/agent-upgrade-checklist.md`.
 
 ## What CI runs
 
@@ -267,4 +285,6 @@ swift test --filter MCCoreTests                # one target
 scripts/coverage.sh                            # the coverage gate
 scripts/check.sh                               # the whole gate
 scripts/build-app.sh && scripts/e2e.sh         # bundle and end to end
+MC_E2E_APP_DIR="$(swift build --show-bin-path)" scripts/e2e.sh   # end to end on the debug products
+OCTOPOD_LIVE=1 scripts/live-smoke.sh           # real agents, by hand only
 ```
