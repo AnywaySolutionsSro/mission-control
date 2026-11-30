@@ -46,7 +46,7 @@ extension AppModel {
 
     /// Shows `edit` at once and sends it; nothing when the host cannot take it now.
     func editBoard(_ edit: BoardEdit) {
-        guard connection == .connected, hostServesAssistant, board.begin(edit) else { return }
+        guard connection == .connected, edit.message.isServed(by: hostFeatures), board.begin(edit) else { return }
         if !sendAssistant(edit.message) { board.rollBack(itemId: edit.itemId.uuidString) }
     }
 
@@ -68,9 +68,23 @@ extension AppModel {
         editBoard(.removeGoal(id))
     }
 
+    /// ⌥↑ / ⌥↓: the goal moves one place among the shown goals; the new order is sent whole.
+    public func moveGoal(_ id: UUID, by step: Int) {
+        var ids = board.shownGoalIds
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + step), ids.count <= BoardLimits.orderedGoals
+        else { return }
+        ids.swapAt(index, index + step)
+        editBoard(.orderGoals(ids))
+    }
+
+    /// The chevron of a goal: its steps fold away, or come back.
+    public func toggleCollapsed(_ id: UUID) {
+        board.setCollapsed(id, !board.collapsed.contains(id))
+    }
+
     /// The host refused a board edit: the board shows its state again.
     func boardEditRefused(_ subject: HostErrorSubject) {
-        guard subject.answers(RequestName.saveGoal, "setStep", "removeGoal", "followGoal") else { return }
+        guard subject.answers(RequestName.saveGoal, "setStep", "removeGoal", "followGoal", RequestName.orderGoals) else { return }
         board.rollBack(itemId: subject.itemId)
     }
 
@@ -130,6 +144,9 @@ extension AppModel {
         case .markDone: markSelectedDone()
         case .toggleFollow: board.selectedGoal.map { toggleFollow($0.goal) }
         case .removeGoal: board.selectedGoal.map { removeGoal($0.id) }
+        case .moveGoalUp, .moveGoalDown:
+            if let goal = board.selectedGoal, board.selection == goal.id { moveGoal(goal.id, by: intent == .moveGoalUp ? -1 : 1) }
+        case .collapseGoal, .expandGoal: board.selectedGoal.map { board.setCollapsed($0.id, intent == .collapseGoal) }
         default: leaveBoard()
         }
         return true

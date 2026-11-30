@@ -37,7 +37,7 @@ extension HostEngine {
         case .startSession(let path, _, let mode, _, _, _, _, let proof, let origin, _):
             // A proposal's brief starts an agent the supervisor described: a laptop proves it
             // for that brief's stored content, whatever its mode.
-            if let id = origin?.proposalId { return (try briefStatement(id, index: origin?.briefIndex ?? 0), proof) }
+            if let origin, origin.proposalId != nil { return (try briefStatement(origin), proof) }
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
             return Self.startStatement(path, mode, proof)
@@ -89,13 +89,34 @@ extension HostEngine {
         return .configChange(messageId: messageId, undo: undo, newHashes: files.map(\.newSHA256))
     }
 
-    /// Bound to the brief the host stored with the proposal record; one it does not hold
-    /// signs as an empty hash, which no proof matches (and the claim then refuses).
-    private func briefStatement(_ id: UUID, index: Int) throws -> PresenceStatement {
-        guard let brief = try supervisor?.storedBrief(id, index: index) else {
-            return .startBrief(proposalId: id, brief: index, briefHash: "")
+    /// Bound to the brief the host stored with the proposal record (or the revision the start
+    /// names); one it does not hold signs as an empty hash, which no proof matches (and the
+    /// claim then refuses). A start of a batch (`origin.batch`) is bound to the ordered list of
+    /// the ticked briefs' content: its row must be in the list, the list 1 to
+    /// `BoardLimits.batch` distinct rows of stored briefs, and no revision named.
+    private func briefStatement(_ origin: StartOrigin) throws -> PresenceStatement {
+        let (id, index) = (origin.proposalId ?? UUID(), origin.briefIndex ?? 0)
+        guard let rows = origin.batch else {
+            guard let brief = try supervisor?.storedBrief(id, index: index, revision: origin.revision) else {
+                return .startBrief(proposalId: id, brief: index, briefHash: "")
+            }
+            return .startBrief(proposalId: id, brief: index, content: brief)
         }
-        return .startBrief(proposalId: id, brief: index, content: brief)
+        let unmatchable = PresenceStatement.startBriefs(proposalId: id, rows: rows, listHash: "")
+        guard origin.revision == nil, (1...BoardLimits.batch).contains(rows.count), Set(rows).count == rows.count,
+              rows.contains(index) else { return unmatchable }
+        var contents: [SessionBrief] = []
+        for row in rows {
+            guard let brief = try supervisor?.storedBrief(id, index: row) else { return unmatchable }
+            contents.append(brief)
+        }
+        return .startBriefs(proposalId: id, rows: rows, contents: contents)
+    }
+
+    /// What one proof may be used for once: a batch's proof once per row it starts.
+    static func proofUse(_ message: ClientMessage) -> String? {
+        guard case .startSession(_, _, _, _, _, _, _, _, let origin?, _) = message, origin.batch != nil else { return nil }
+        return "brief \(origin.briefIndex ?? 0)"
     }
 
     private static func startStatement(
@@ -118,7 +139,8 @@ extension HostEngine {
             return .error(HostErrorText.storeFailure)
         }
         guard let (statement, proof) = found else { return nil }
-        guard let refusal = presence.check(proof, for: statement, from: connection, now: clock()) else { return nil }
+        guard let refusal = presence.check(proof, for: statement, from: connection, now: clock(), use: Self.proofUse(message))
+        else { return nil }
         log("host: refused a request that needs presence from a remote client: \(refusal)")
         if case .setSessionMode(let sessionId, _, _) = message {
             return .error(Self.modeRefusal(refusal.message, sessionId: sessionId))

@@ -167,6 +167,8 @@ These work after you click a goal or a step on a project page's **Goals** board 
 | `x` | Mark the step (or the goal) done; again, back to do |
 | `f` | Follow the goal, or stop following it |
 | ⌫ | Remove the goal |
+| ⌥↑ / ⌥↓ | Move the selected goal up / down |
+| ← / → | Fold / unfold the selected goal's steps |
 | Escape | Leave the board |
 
 ## Supervisor cards
@@ -187,6 +189,15 @@ On the card the keyboard is on (its border turns blue and its buttons show their
 | Escape | Back to the composer |
 
 So accepting the newest proposal takes two keys (⌥↑, Return), and dismissing it two (⌥↑, `x`).
+
+On the start sheet of a proposed session (**Edit before starting…**):
+
+| Keys | Does |
+|---|---|
+| ⌘Return | Start the session as shown |
+| Escape | Close without starting |
+
+The shortcut overlay (⌘/) lists the board's and the cards' keys while a project page or the supervisor panel is open.
 
 ## Start picker (ideas and proposals)
 

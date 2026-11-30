@@ -513,7 +513,7 @@ public final class AppModel {
             // it. One this client did not ask for opens nothing.
             guard let brief, let origin else { return applyDraft(projectPath: path, prompt: prompt) }
             _ = startProposedBrief(projectPath: path, brief: brief, origin: origin)
-        case .boardState, .goalUpdated, .goalRemoved:
+        case .boardState, .goalUpdated, .goalRemoved, .goalsOrdered:
             _ = board.apply(message)
         case .proposalUpdated(let proposal):
             assistantCards.apply(proposal)

@@ -37,6 +37,28 @@ public final class AssistantCardStore {
     public internal(set) var sending: Set<UUID> = []
     /// The brief rows this client asked to start, per record: their drafts start at once.
     @ObservationIgnored var briefStarts: [UUID: Set<Int>] = [:]
+    /// A batch's one proof, per record, until its last row started.
+    @ObservationIgnored var batchProofs: [UUID: BatchProof] = [:]
+    /// The revised brief this client sent (`reviseBrief`), per record, until its draft arrives.
+    @ObservationIgnored var revisions: [UUID: SessionBrief] = [:]
+    /// The start sheet, while the user edits a brief.
+    public internal(set) var briefSheet: BriefSheetDraft?
+    /// Brief card models by message and row: the cleaned prompt is made once per brief.
+    @ObservationIgnored private var briefModels: [PayloadKey: BriefCardModel] = [:]
+    /// Brief card models kept: every row of every kept record.
+    static let maxBriefModels = maxRecords * BoardLimits.batch
+
+    /// The card model of `brief`, row `row` of message `messageId`: the one made before when
+    /// it is of this same brief, else a new one, kept.
+    func briefModel(messageId: UUID, row: Int, _ brief: SessionBrief) -> BriefCardModel {
+        let key = PayloadKey(id: messageId, row: row)
+        if let known = briefModels[key], known.brief == brief { return known }
+        if briefModels.count >= Self.maxBriefModels { briefModels = [:] }
+        let made = BriefCardModel(brief)
+        briefModels[key] = made
+        return made
+    }
+
     /// The global notes, as the host last sent them (`globalNotes`).
     public private(set) var globalNotes: [SupervisorNote] = []
 
@@ -57,8 +79,8 @@ public final class AssistantCardStore {
         }
         records[proposal.messageId] = proposal
         if proposal.state != .open {
-            sending.remove(proposal.id)
-            briefStarts[proposal.id] = nil
+            refused(proposal.id)
+            if briefSheet?.proposalId == proposal.id { briefSheet = nil }
         }
     }
 
@@ -75,12 +97,17 @@ public final class AssistantCardStore {
     func refused(_ id: UUID) {
         sending.remove(id)
         briefStarts[id] = nil
+        batchProofs[id] = nil
+        revisions[id] = nil
     }
 
     /// The link went down: nothing sent is waiting any more, and no card holds the keyboard.
     func linkLost() {
         sending = []
         briefStarts = [:]
+        batchProofs = [:]
+        revisions = [:]
+        briefSheet = nil
         focused = nil
         focusedSurface = nil
     }
@@ -88,8 +115,7 @@ public final class AssistantCardStore {
     private func forget(_ id: UUID) {
         opened = opened.filter { $0.id != id }
         unticked[id] = nil
-        sending.remove(id)
-        briefStarts[id] = nil
+        refused(id)
         if focused == id {
             focused = nil
             focusedSurface = nil

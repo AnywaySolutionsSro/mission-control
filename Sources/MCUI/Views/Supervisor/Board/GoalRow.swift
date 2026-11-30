@@ -19,6 +19,15 @@ struct GoalRow: View {
 
     private var row: some View {
         HStack(spacing: Metrics.sm) {
+            Button(action: fold) {
+                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Palette.textTertiary)
+                    .frame(width: 12)
+            }
+            .buttonStyle(.plain)
+            .help(Self.foldHelp(folded: isFolded))
+            .accessibilityLabel(isFolded ? "Unfold the goal's steps" : "Fold the goal's steps")
             Image(systemName: plan.goal.status == .done ? "checkmark.circle.fill" : "target")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(plan.goal.status == .done ? Palette.success : Palette.accent)
@@ -68,7 +77,22 @@ struct GoalRow: View {
             : "Follow this goal: the Supervisor looks again when a step's session finishes" + key
     }
 
+    private var isFolded: Bool {
+        model.board.collapsed.contains(plan.id)
+    }
+
+    /// The fold's help, with its key from the catalog.
+    static func foldHelp(folded: Bool) -> String {
+        let intent: KeyIntent = folded ? .expandGoal : .collapseGoal
+        let key = AssistantKeys.hint(for: intent, in: .board).map { " (\($0))" } ?? ""
+        return (folded ? "Show the goal's steps" : "Hide the goal's steps") + key
+    }
+
     func follow() {
         model.toggleFollow(plan.goal)
+    }
+
+    func fold() {
+        model.toggleCollapsed(plan.id)
     }
 }

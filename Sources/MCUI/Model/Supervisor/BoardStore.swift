@@ -9,6 +9,8 @@ enum BoardEdit: Equatable, Sendable {
     case setStep(id: UUID, status: ManualStatus)
     case removeGoal(UUID)
     case followGoal(id: UUID, on: Bool)
+    /// The user's order of one project's goals.
+    case orderGoals([UUID])
 
     /// The goal or step the request names: what a refusal's `HostErrorSubject.itemId` holds.
     var itemId: UUID {
@@ -17,6 +19,7 @@ enum BoardEdit: Equatable, Sendable {
         case .setStep(let id, _): id
         case .removeGoal(let id): id
         case .followGoal(let id, _): id
+        case .orderGoals(let ids): ids.first ?? UUID()
         }
     }
 
@@ -27,6 +30,7 @@ enum BoardEdit: Equatable, Sendable {
         case .setStep(let id, let status): .setStep(id: id, status: status)
         case .removeGoal(let id): .removeGoal(id: id)
         case .followGoal(let id, let on): .followGoal(id: id, on: on)
+        case .orderGoals(let ids): .orderGoals(ids: ids)
         }
     }
 
@@ -45,7 +49,22 @@ enum BoardEdit: Equatable, Sendable {
             return goals.filter { $0.id != id }
         case .followGoal(let id, let on):
             return goals.map { $0.id == id ? GoalWithSteps(goal: $0.goal.with(follows: on), steps: $0.steps) : $0 }
+        case .orderGoals(let ids):
+            return Self.reordered(goals, ids)
         }
+    }
+
+    /// `goals` with those `ids` names put in that order, in the places they held; the others
+    /// stay where they are.
+    static func reordered(_ goals: [GoalWithSteps], _ ids: [UUID]) -> [GoalWithSteps] {
+        let byId = Dictionary(goals.map { ($0.id, $0) }) { first, _ in first }
+        let moving = ids.compactMap { byId[$0] }
+        let places = goals.indices.filter { index in moving.contains { $0.id == goals[index].id } }
+        var result = goals
+        for (place, goal) in zip(places, moving) {
+            result[place] = goal
+        }
+        return result
     }
 
     /// The host's board already shows this edit.
@@ -60,6 +79,9 @@ enum BoardEdit: Equatable, Sendable {
             return !goals.contains { $0.id == id }
         case .followGoal(let id, let on):
             return goals.contains { $0.id == id && $0.goal.follows == on }
+        case .orderGoals(let ids):
+            let shown = Set(ids)
+            return goals.map(\.id).filter(shown.contains) == ids.filter { id in goals.contains { $0.id == id } }
         }
     }
 }
@@ -87,6 +109,8 @@ public final class GoalBoardStore {
     public internal(set) var hasKeyboard = false
     /// The project whose goals a view shows; nil for every goal.
     public internal(set) var projectPath: String?
+    /// Goals whose steps the user folded away (`←`); kept while the board is open.
+    public internal(set) var collapsed: Set<UUID> = []
     /// A view wants the board.
     @ObservationIgnored var isSubscribed = false
     /// `openBoard` was sent on this link, and `closeBoard` not since.
@@ -120,6 +144,8 @@ public final class GoalBoardStore {
             }
         case .goalRemoved(let id):
             confirmed.removeAll { $0.id == id }
+        case .goalsOrdered(let ids):
+            confirmed = BoardEdit.reordered(confirmed, Array(ids.prefix(BoardLimits.orderedGoals)))
         default:
             return false
         }
@@ -158,13 +184,30 @@ public final class GoalBoardStore {
         hasLoaded = false
         selection = nil
         hasKeyboard = false
+        collapsed = []
+    }
+
+    /// Folds or unfolds a goal's steps; a selected step of a folded goal hands the selection
+    /// to its goal.
+    func setCollapsed(_ id: UUID, _ folded: Bool) {
+        if folded {
+            if let selection, selectedGoal?.id == id, selection != id { self.selection = id }
+            collapsed.insert(id)
+        } else {
+            collapsed.remove(id)
+        }
+    }
+
+    /// The ids of the shown goals, in order: what a move reorders.
+    var shownGoalIds: [UUID] {
+        shownGoals.map(\.id)
     }
 
     // MARK: Selection
 
     /// The board's rows in the order the keys walk them: each goal, then its steps.
     var rowIds: [UUID] {
-        shownGoals.flatMap { [$0.id] + $0.steps.sorted { $0.order < $1.order }.map(\.id) }
+        shownGoals.flatMap { [$0.id] + (collapsed.contains($0.id) ? [] : $0.steps.sorted { $0.order < $1.order }.map(\.id)) }
     }
 
     func select(_ id: UUID?) {

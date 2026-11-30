@@ -32,6 +32,12 @@ extension SupervisorService {
                 staleOpenPlans(goal: id, revision: nil)
                 return nil
             }
+        case .orderGoals(let ids):
+            return await changeBoard { board in
+                try board.order(goals: ids)
+                broadcast(.goalsOrdered(ids), to: Self.boardKey)
+                return nil
+            }
         case .followGoal(let id, let on):
             return await changeBoard { board in
                 try board.setGoal(id, status: nil, follows: on)

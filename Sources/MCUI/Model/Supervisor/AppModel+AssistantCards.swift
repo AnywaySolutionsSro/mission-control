@@ -38,7 +38,12 @@ extension AppModel {
     /// The card of message `messageId`'s `action`, when it is one of the assistant's. A note
     /// is the assistant's only with a record (an older host's note keeps its own card).
     public func assistantCard(messageId: UUID, action: ThreadAction?) -> AssistantCardKind? {
-        guard let kind = action.flatMap({ AssistantCardKind($0, board: board.goals, notes: knownNotes) }) else { return nil }
+        let cards = assistantCards
+        guard let kind = action.flatMap({ action in
+            AssistantCardKind(action, board: board.goals, notes: knownNotes) { row, brief in
+                cards.briefModel(messageId: messageId, row: row, brief)
+            }
+        }) else { return nil }
         if case .note = kind, assistantCards.records[messageId] == nil { return nil }
         return kind
     }
@@ -102,6 +107,7 @@ extension AppModel {
             let rows = assistantCards.ticked(id, count: briefs.count)
             selection = rows.count == briefs.count ? nil : rows
             assistantCards.briefStarts[id] = Set(rows)
+            if hostServesAssistantEdits { return actOnBatch(id, rows: rows, briefs: rows.map { briefs[$0].brief }, selection: selection) }
         case .plan, .retire, .note:
             break
         }
@@ -127,31 +133,9 @@ extension AppModel {
 
     /// The host refused an act or a dismissal: the card can be used again.
     func proposalRefused(_ subject: HostErrorSubject) {
-        guard subject.answers(RequestName.actOnProposal, "dismissProposalRecord"),
+        guard subject.answers(RequestName.actOnProposal, "dismissProposalRecord", RequestName.reviseBrief),
               let id = subject.itemId.flatMap(UUID.init(uuidString:)) else { return }
         assistantCards.refused(id)
-    }
-
-    // MARK: Briefs
-
-    /// A draft the host answered an act on a brief with: started at once, as the card showed
-    /// it, with a proof of presence for exactly that brief. True when it was this client's.
-    func startProposedBrief(projectPath: String, brief: SessionBrief, origin: StartOrigin) -> Bool {
-        let index = origin.briefIndex ?? 0
-        guard let id = origin.proposalId, var rows = assistantCards.briefStarts[id], rows.contains(index),
-              let record = assistantCards.record(id: id), Self.briefs(of: record.action)?.dropFirst(index).first == brief
-        else { return false }
-        rows.remove(index)
-        assistantCards.briefStarts[id] = rows.isEmpty ? nil : rows
-        if rows.isEmpty { assistantCards.sending.remove(id) }
-        let statement = PresenceStatement.startBrief(proposalId: id, brief: index, content: brief)
-        sendProven(statement, reason: Self.startReason) { proof in
-            .startSession(
-                projectPath: projectPath, prompt: brief.prompt, permissionMode: brief.mode, agent: brief.agent, model: brief.model,
-                effort: brief.effort, isolation: brief.isolation == .worktree ? .worktree : nil, proof: proof, origin: origin,
-                title: brief.title)
-        }
-        return true
     }
 
     static func briefs(of action: ThreadAction) -> [SessionBrief]? {

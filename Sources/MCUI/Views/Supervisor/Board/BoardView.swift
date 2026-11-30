@@ -28,7 +28,7 @@ struct BoardView: View {
             VStack(alignment: .leading, spacing: Metrics.xxs) {
                 ForEach(board.shownGoals) { plan in
                     GoalRow(model: model, plan: plan, isSelected: isSelected(plan.id), onTap: take)
-                    ForEach(Array(plan.steps.sorted { $0.order < $1.order }.enumerated()), id: \.element.id) { index, step in
+                    ForEach(Array(Self.shownSteps(plan, in: board).enumerated()), id: \.element.id) { index, step in
                         StepRow(
                             model: model, step: step, number: index + 1, isNext: BoardProgress.next(in: plan.steps)?.id == step.id,
                             isSelected: isSelected(step.id), onTap: take)
@@ -85,6 +85,11 @@ struct BoardView: View {
     func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
         guard model.boardEditor == nil else { return .ignored }
         return model.boardKey(KeyInput(event)) ? .handled : .ignored
+    }
+
+    /// A goal's steps in order; none while it is folded.
+    static func shownSteps(_ plan: GoalWithSteps, in board: GoalBoardStore) -> [GoalStep] {
+        board.collapsed.contains(plan.id) ? [] : plan.steps.sorted { $0.order < $1.order }
     }
 
     static let loadingText = "Loading goals…"

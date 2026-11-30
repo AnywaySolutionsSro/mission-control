@@ -11,11 +11,11 @@ extension HostEngine {
     }
 
     /// Why a start of a proposal's brief is refused before it is claimed: it does not carry the
-    /// brief as the host stored it (`SupervisorService.startMatches`). Nil for any other start,
+    /// brief (or the revision it names) as the host stored it (`SupervisorService.startMatches`). Nil for any other start,
     /// and for a brief the store does not hold or cannot read, which the claim then refuses.
     func briefStartMismatch(_ request: NewSession) -> String? {
         guard let origin = request.origin, let id = origin.proposalId, let supervisor,
-              let brief = try? supervisor.storedBrief(id, index: origin.briefIndex ?? 0) else { return nil }
+              let brief = try? supervisor.storedBrief(id, index: origin.briefIndex ?? 0, revision: origin.revision) else { return nil }
         let matches = SupervisorService.startMatches(
             brief, prompt: request.prompt, mode: request.mode, isolation: request.isolation, agent: request.agent,
             model: request.model, effort: request.effort)

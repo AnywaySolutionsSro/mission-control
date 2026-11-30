@@ -55,10 +55,11 @@ enum AssistantFixtures {
     /// The project page of a host that serves the assistant, with these messages in its thread
     /// and their records, and the board open with `board`.
     static func page(_ messages: [ThreadMessage], states: [SupervisorProposal.State]? = nil, board: [GoalWithSteps] = [plan],
-                     signer: FakePresenceSigner? = nil) -> (AppModel, SentMessages) {
+                     signer: FakePresenceSigner? = nil, features: Set<HostFeature> = [.supervisorAssistant, .assistantEdits])
+        -> (AppModel, SentMessages) {
         let model = Models.projectPage(state: ProjectFixtures.state(thread: messages))
         model.presenceSigner = signer
-        model.apply(hostFeatures: [.supervisorAssistant])
+        model.apply(hostFeatures: features)
         let sent = SentMessages()
         model.onSend = { sent.record($0) }
         model.openBoard(projectPath: path)

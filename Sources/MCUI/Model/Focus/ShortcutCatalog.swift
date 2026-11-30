@@ -18,7 +18,7 @@ public struct Shortcut: Equatable, Identifiable, Sendable {
         case anywhere, session, composer, list, approvalCard, transient
         /// A Supervisor thread's composer, a proposal card with the keyboard, and the goals
         /// board: their keys are routed by `AssistantKeys`, not by `KeyRouter`.
-        case thread, proposalCard, board
+        case thread, proposalCard, board, briefSheet
     }
 
     public init(
@@ -163,8 +163,28 @@ public enum ShortcutCatalog {
         Shortcut("board-done", plain("x"), "Done, or to do again", .markDone, .board),
         Shortcut("board-follow", plain("f"), "Follow the goal, or stop", .toggleFollow, .board),
         Shortcut("board-remove", .delete, "Remove the goal", .removeGoal, .board),
+        Shortcut("board-move-up", KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option), "Move the goal up", .moveGoalUp, .board),
+        Shortcut(
+            "board-move-down", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option), "Move the goal down", .moveGoalDown,
+            .board),
+        Shortcut("board-collapse", KeyInput(key: KeyEquivalent.leftArrow.character, modifiers: []), "Fold the goal's steps", .collapseGoal, .board),
+        Shortcut("board-expand", .right, "Unfold the goal's steps", .expandGoal, .board),
         Shortcut("board-leave", .escape, "Leave the board", .cancel, .board),
+        Shortcut("brief-start", KeyInput(key: returnKey, modifiers: .command), "Start the session as shown", .startBrief, .briefSheet),
+        Shortcut("brief-close", .escape, "Close without starting", .cancel, .briefSheet),
     ]
+
+    /// The Supervisor's rows the shortcut overlay lists: the threads' and cards' while a thread
+    /// is on screen, the board's while a project page shows it.
+    static func assistant(thread: Bool, board: Bool) -> [Shortcut] {
+        assistant.filter { shortcut in
+            switch shortcut.scope {
+            case .thread, .proposalCard: thread
+            case .board: board
+            default: false
+            }
+        }
+    }
 
     /// The first key of the Agents view's ⌃X ⌃K.
     static let stopAllPrefix = KeyInput(key: "x", modifiers: .control)
@@ -290,7 +310,8 @@ public enum AssistantKeys {
     /// What `input` asks for in `scope`; nil when it is not one of that scope's keys.
     public static func intent(for input: KeyInput, in scope: Shortcut.Scope) -> KeyIntent? {
         let key = input.canonical
-        guard key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
+        // The sheet's Start is ⌘↩; everywhere else ⌘ and ⌃ stay the window's.
+        guard scope == .briefSheet || key.modifiers.isDisjoint(with: [.command, .control]) else { return nil }
         return ShortcutCatalog.intent(for: key, in: [scope])
     }
 

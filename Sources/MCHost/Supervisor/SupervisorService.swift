@@ -208,8 +208,10 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
-        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal:
+        case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .orderGoals:
             return await handleBoard(message, client: client)
+        case .reviseBrief(let id, let index, let revised):
+            return await reviseBrief(id, brief: index, revised)
         case .actOnProposal(let id, let selection, let proof):
             return await actOnProposal(id, selection: selection, proof: proof, client: client)
         case .dismissProposalRecord(let id):

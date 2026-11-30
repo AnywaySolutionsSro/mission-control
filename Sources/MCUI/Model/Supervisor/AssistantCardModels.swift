@@ -16,15 +16,20 @@ public enum AssistantCardKind: Equatable, Sendable {
 
     /// The card for `action`; nil for an action these cards do not draw. `board` gives a plan
     /// its goal's current steps; `notes` the saved notes a retirement names.
-    init?(_ action: ThreadAction, board: [GoalWithSteps], notes: [KnownNote]) {
+    /// `brief` makes (or finds) the card model of a brief at its row: a cache keeps the cleaned
+    /// prompt, so a draw does not clean up to 8 KiB again.
+    init?(
+        _ action: ThreadAction, board: [GoalWithSteps], notes: [KnownNote],
+        brief: (Int, SessionBrief) -> BriefCardModel = { BriefCardModel($1) }
+    ) {
         switch action {
         case .savePlan(let draft):
             self = .plan(GoalPlanCardModel(draft, current: board.first { $0.id == draft.goalId }))
-        case .startBrief(let brief):
-            self = .brief(BriefCardModel(brief))
+        case .startBrief(let one):
+            self = .brief(brief(0, one))
         case .startBriefs(let briefs):
             guard !briefs.isEmpty, briefs.count <= BoardLimits.batch else { return nil }
-            self = .batch(briefs.map(BriefCardModel.init))
+            self = .batch(briefs.enumerated().map { brief($0.offset, $0.element) })
         case .retireNote(let id, let reason, let replacement):
             self = .retire(RetireNoteCardModel(noteId: id, reason: reason, replacement: replacement, notes: notes))
         case .saveNote(let path, _, _, _, _):

@@ -311,6 +311,16 @@ struct SupervisorCardSnapshotTests {
         assertAppearances(of: view, size: CGSize(width: 580, height: 940), named: "retire-note-cards")
     }
 
+    @Test func theStartSheetShowsTheBriefToEdit() {
+        let brief = A.brief("SessionBrain", prompt: "Build `SessionBrain` with closed hands.", step: A.plan.steps[3].id)
+        let message = A.message(32, .startBrief(brief))
+        let (model, _) = A.page([message])
+        var draft = BriefSheetDraft(proposalId: A.record(message).id, brief: brief)
+        draft.prompt += "\nAdd a test for the launch line."
+        let view = BriefSheet(model: model, draft: draft)
+        assertAppearances(of: view, size: CGSize(width: 560, height: 470), named: "brief-sheet")
+    }
+
     @Test func aCardWaitsForTheStudio() {
         let view = cards([A.message(31, .savePlan(SupervisorCardTests.longPlan(steps: 2)))]) { model in
             model.apply(.reconnecting(attempt: 1))
@@ -326,11 +336,14 @@ struct SupervisorCardSnapshotTests {
             A.step(8, goal: Fixtures.id(902), title: "A failed try", workflow: .debug, session: "s-8", derived: .failed),
         ])
         model.apply(.goalUpdated(second))
+        let folded = GoalWithSteps(goal: A.goal("Tidy the docs", id: Fixtures.id(904)), steps: [A.step(9, goal: Fixtures.id(904))])
+        model.apply(.goalUpdated(folded))
+        model.toggleCollapsed(folded.id)
         model.takeBoard(row: A.plan.steps[3].id)
         let view = Canvas(alignment: .top) {
             BoardView(model: model, projectPath: A.path).frame(width: 460)
         }
-        assertAppearances(of: view, size: CGSize(width: 520, height: 420), named: "goals-board")
+        assertAppearances(of: view, size: CGSize(width: 520, height: 460), named: "goals-board")
         let empty = Models.projectPage()
         empty.apply(hostFeatures: [.supervisorAssistant])
         empty.openBoard(projectPath: A.path)

@@ -101,6 +101,7 @@ public struct KeyInput: Hashable, Sendable {
         KeyEquivalent.upArrow.character: "↑",
         KeyEquivalent.downArrow.character: "↓",
         KeyEquivalent.rightArrow.character: "→",
+        KeyEquivalent.leftArrow.character: "←",
         KeyEquivalent.end.character: "End",
         KeyEquivalent.pageUp.character: "⇞",
         KeyEquivalent.pageDown.character: "⇟",
@@ -176,6 +177,10 @@ public enum KeyIntent: Hashable, Sendable {
     /// The goals board: Return opens the selected step's brief (or asks for one), `n` a new
     /// goal, `e` edits the goal's title, `x` marks done, `f` follows, ⌫ removes the goal.
     case boardOpen, newGoal, editGoal, markDone, toggleFollow, removeGoal
+    /// ⌥↑ / ⌥↓ on the board: the selected goal moves up or down; ← / → fold or unfold it.
+    case moveGoalUp, moveGoalDown, collapseGoal, expandGoal
+    /// Return and Escape on the brief's start sheet: start it (revised if edited), or close.
+    case startBrief
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -198,7 +203,7 @@ public enum KeyIntent: Hashable, Sendable {
         .historyPrevious, .historyNext, .acceptCompletion, .approvalAllow, .approvalDeny,
         .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
         .stopAllAgents, .previousCard, .nextCard, .cardPrimary, .dismissCard, .boardOpen, .newGoal, .editGoal, .markDone,
-        .toggleFollow, .removeGoal,
+        .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

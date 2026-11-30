@@ -22,7 +22,34 @@ struct BriefCard: View {
             AssistantCardFooter(
                 model: model, record: record, surface: surface, title: "Start session", symbol: "play.fill",
                 enabled: record.map { model.canAct(.brief(brief), id: $0.id) } ?? false, doneText: "Started")
+            if Self.offersEdit(record, in: model) {
+                Button(action: edit) {
+                    Label("Edit before starting…", systemImage: "pencil")
+                        .font(Typography.small.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.accent)
+                .disabled(!(record.map { model.canAct(.brief(brief), id: $0.id) } ?? false))
+                .help("Change the title, prompt, mode or place, then start that")
+            }
         }
+        .sheet(item: sheet) { draft in BriefSheet(model: model, draft: draft) }
+    }
+
+    /// The sheet of this card's record, while it is open.
+    private var sheet: Binding<BriefSheetDraft?> {
+        Binding(
+            get: { model.assistantCards.briefSheet.flatMap { $0.proposalId == record?.id ? $0 : nil } },
+            set: { if $0 == nil { model.closeBriefSheet() } })
+    }
+
+    /// "Edit…" while the card can act, with a host that stores edited briefs.
+    static func offersEdit(_ record: SupervisorProposal?, in model: AppModel) -> Bool {
+        model.hostServesAssistantEdits && model.availability(of: record) == .ready
+    }
+
+    func edit() {
+        record.map { model.openBriefSheet($0.id) }
     }
 
     func expand() {
