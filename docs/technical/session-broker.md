@@ -981,7 +981,9 @@ answers anything but `unreachable` (`DriveState.agentsUnreadable`).
   `collect`, waits for it at most `DriveState.collectLimit` (30 s, `collected`): the start
   goes on after that, so the control socket always opens, and the collection goes on.
   Only the pump of the collection's own driver (`DriveState.collectors`, its generation)
-  finishes it (`eventsEnded`); a session removed meanwhile wakes every waiter
+  finishes it (`eventsEnded`). One whose events end because the host quits (its driver let
+  go of) did not read the journal to its end: `finishCollect(read: false)` keeps the folder
+  for the next start; a session removed meanwhile wakes every waiter
   (`forgetDrive`, `wakeCollectWaiters`).
   While it runs, the collector's driver is registered, but no user path reaches it:
   `ensureRunning` (a send, a command, a resume), `stopAgent` (Stop, restart, a mode change,

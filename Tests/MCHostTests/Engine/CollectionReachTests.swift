@@ -80,4 +80,14 @@ struct CollectionReachTests {
         #expect(try rig.store.sessions().first { $0.id == id }?.permissionMode == .rules)
         #expect(try #require(rig.agents.last(of: id)).stops == 0)
     }
+
+    /// ZF3 review: a quit lets go of a collection's driver, which ends its events before
+    /// the journal was read to its end: the folder is kept for the next start.
+    @Test func aCollectionEndedByTheQuitKeepsItsFolder() async throws {
+        let (rig, host, id) = try await hungCollection()
+        defer { rig.cleanup() }
+        await host.engine.shutdownSessions(within: .seconds(5))
+        #expect(await eventually { rig.lines.contains("the journal of session \(id) was not read") })
+        #expect(rig.brokers.removed.isEmpty)
+    }
 }
