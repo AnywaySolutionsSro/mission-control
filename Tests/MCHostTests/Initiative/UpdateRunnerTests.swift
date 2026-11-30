@@ -337,6 +337,15 @@ final class LogCollector: Sendable {
         #expect(await recording.run(CheckRunner(""), tools: InitiativeFixtures.none) == .notInstalled)
         #expect(recording.result == .notInstalled)
     }
+
+    @Test func nothingIsTakenIntoTheLogOnceItFinished() {
+        let sent = Mutex<[String]>([])
+        let log = LiveLog(command: "$ brew upgrade ripgrep", interval: .zero) { tail in sent.withLock { $0.append(tail) } }
+        log.finish(note: "done")
+        log.append(Data("late line\n".utf8), from: .stdout)
+        #expect(log.tail == "$ brew upgrade ripgrep\ndone")
+        #expect(sent.withLock { $0 }.isEmpty)
+    }
 }
 
 /// A streaming runner: the re-check gets the fixture, the update hands `chunks` over one by

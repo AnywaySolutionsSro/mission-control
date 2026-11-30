@@ -52,7 +52,7 @@ struct UpdateRunner: Sendable {
     /// The live log goes out at most this often (`LiveLog`).
     var logInterval: Duration = .milliseconds(250)
     /// Shared by every copy: one update at a time.
-    let gate = UpdateGate()
+    var gate = UpdateGate()
 
     /// The update runner of the app's checks: the same folder, environment and process groups
     /// as `runner`, with the update's limits. Any other runner (tests) is used as it is.

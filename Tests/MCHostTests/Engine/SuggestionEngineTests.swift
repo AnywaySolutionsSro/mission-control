@@ -357,4 +357,57 @@ import Testing
         }
         #expect(runner.calls.isEmpty)
     }
+
+    @Test func anUpdateRefusesWhatItCannotReadAndSaysWhatItCannotStore() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        try await stockFeed(h)
+        let failing = UpdateScriptRunner(check: .output(status: 1, stdout: Data()))
+        let rechecking = service(h, runner: failing)
+        let id = "brewFormula:ripgrep", facts = "14.1.0->14.1.1"
+        // A re-check that fails runs nothing and leaves the list as it was.
+        #expect(await rechecking.handle(.runSuggestedUpdate(id: id, facts: facts), client: nil)
+            == [.updateProgress(id: id, state: .running, logTail: "")])
+        await rechecking.waitForUpdate()
+        #expect(!failing.calls.contains { $0.args.first == "upgrade" })
+        #expect(await rechecking.suggestions(projectPath: nil).items.map(\.id) == Self.all)
+        // A list that cannot be stored after the update is logged.
+        let db = h.store.rawDatabase
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            try db.execute("CREATE TRIGGER keep_\(event) BEFORE \(event) ON supervisor_suggestions BEGIN SELECT RAISE(ABORT, 'locked'); END")
+        }
+        let working = service(h, runner: UpdateScriptRunner(fixture: "brew-outdated"))
+        #expect(await working.handle(.runSuggestedUpdate(id: id, facts: facts), client: nil)
+            == [.updateProgress(id: id, state: .running, logTail: "")])
+        await working.waitForUpdate()
+        #expect(h.logs.withLock { $0 }.contains { $0.hasPrefix("supervisor: cannot refresh the suggestions after an update") })
+        for event in ["INSERT", "UPDATE", "DELETE"] { try db.execute("DROP TRIGGER keep_\(event)") }
+        // A row whose kind and action this host cannot read is no update.
+        try db.execute("UPDATE supervisor_suggestions SET kind = 'weird', action = 'nope' WHERE id = ?", [.text(id)])
+        #expect(await working.handle(.runSuggestedUpdate(id: id, facts: facts), client: nil)
+            == [.updateProgress(id: id, state: .refused(UpdateRunner.refusal(for: .unknown)), logTail: "")])
+        // A store that cannot be read refuses.
+        try GrantRefusalTests.breakTable("supervisor_suggestions", in: h.store)
+        #expect(await working.handle(.runSuggestedUpdate(id: id, facts: facts), client: nil) == [.error(HostErrorText.storeFailure)])
+    }
+
+    @Test func closingTheFeedNeedsNoClientAndAnIdeaThatCannotBeDismissedSaysSo() async throws {
+        let h = try ServiceHarness()
+        defer { h.cleanup() }
+        let idea = SupervisorInitiativeTests.idea("Add tests", project: h.path)
+        try SupervisorInitiativeTests().insert([idea], into: h)
+        let service = service(h)
+        let watcher = OutboxRecorder()
+        defer { watcher.stop() }
+        _ = await service.handle(.openSuggestions, client: watcher.outbox)
+        // A close with no client leaves every client that opened the feed.
+        #expect(await service.handle(.closeSuggestions, client: nil) == [])
+        #expect(await service.subscribers[SupervisorService.suggestionsKey]?.count == 1)
+        let id = "idea:\(idea.id.uuidString)"
+        try h.store.rawDatabase.execute(
+            "CREATE TRIGGER keep_ideas BEFORE UPDATE ON supervisor_ideas BEGIN SELECT RAISE(ABORT, 'locked'); END")
+        #expect(await service.handle(.dismissSuggestion(id: id), client: nil) == [.error(HostErrorText.storeFailure)])
+        #expect(try SupervisorStore(store: h.store).idea(id: idea.id)?.status == .new)
+    }
+
 }

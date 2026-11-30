@@ -39,7 +39,7 @@ struct ThreadDraft: Sendable {
 
     /// Adds model text, cleaned; what would pass the bound is dropped.
     mutating func append(_ raw: String) {
-        var chunk = raw.unicodeScalars[...]
+        var chunk = Substring(raw).unicodeScalars
         if endsWithCR, chunk.first == "\n" { chunk = chunk.dropFirst() }
         guard let last = chunk.last else { return }
         endsWithCR = last == "\r"
