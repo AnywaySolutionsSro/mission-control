@@ -106,8 +106,9 @@ struct OpenIdeaWindowTests {
         model.openProject(F.path)
         base.click(T.row, in: model)
         #expect(await settled { model.projectPage?.hasLoaded == false && window.firstResponder === root })
-        model.apply(.projectState(F.state()))
+        model.apply(.projectState(F.state(thread: Self.longThread)))
         #expect(await cardHasKeyboard(model, in: window, root: root))
+        #expect(await settled { ideaIsInView(model) }, "scrolled into view")
     }
 
     /// The composer of the page, holding the keyboard.

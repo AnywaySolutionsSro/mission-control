@@ -56,7 +56,13 @@ public final class ProjectPageStore {
 
     /// The idea the feed's "Open Idea" showed: its card stands out, its rationale whole, until
     /// another card takes the keyboard or a discussion starts (`ProjectPageStore+Reveal`).
-    public internal(set) var revealedIdeaId: UUID?
+    public internal(set) var revealedIdeaId: UUID? {
+        didSet {
+            if revealedIdeaId != oldValue {
+                revealedCardFrame = nil
+            }
+        }
+    }
     /// Bumped each time an idea is shown: the column scrolls to its card.
     public internal(set) var revealToken = 0
     /// A one-shot request for a card to take the keyboard: the card consumes it as it acts on
