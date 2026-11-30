@@ -276,12 +276,12 @@ struct SessionControlCardTests {
         signer.declines = true
         model.controlledProposals.insert(id)
         model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(!model.controlledProposals.contains(id))
         #expect(sent.all.isEmpty)
         signer.declines = false
         model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
-        await model.confirmationsSettled()
+        await confirmed(model)
         guard case .recordProposalControl(id, ThreadMessage.globalThread, let proof?, nil)? = sent.all.last else {
             Issue.record("expected a signed claim, got \(sent.all)")
             return

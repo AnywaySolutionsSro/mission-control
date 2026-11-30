@@ -75,16 +75,17 @@ struct ComposerHitTests {
         let scroll = try #require(textView.enclosingScrollView)
         let line = textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
         let empty = scroll.frame.height
-        /// The editor's height once it shows `lines` typed lines: waited for until it is the
-        /// height those lines need (one line per line, ten at most), never for a time. The text
-        /// is cleared first, and the editor waited for back at one line, so the height read is
-        /// always one this text's update made.
+        /// The editor's height once it shows `lines` typed lines. The text is cleared first and
+        /// the editor waited for back at one line; then, for more than one line, the wait is for
+        /// the update the typing makes (the height leaves one line), and the height is read once
+        /// after it. The value is asserted by the caller, so an overshoot past the cap is seen.
         func height(afterTyping lines: Int) async throws -> CGFloat {
             textView.insertText("", replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
             #expect(await eventually { abs(scroll.frame.height - empty) < 2 }, "cleared: \(scroll.frame.height)")
             textView.insertText(Array(repeating: "x", count: lines).joined(separator: "\n"), replacementRange: textView.selectedRange())
-            let shown = CGFloat(min(lines, 10) - 1) * line
-            #expect(await eventually { abs(scroll.frame.height - empty - shown) < 2 }, "\(lines) lines: \(scroll.frame.height)")
+            if lines > 1 {
+                #expect(await eventually { scroll.frame.height > empty + 2 }, "\(lines) lines never grew the editor")
+            }
             return scroll.frame.height
         }
         let one = try await height(afterTyping: 1)

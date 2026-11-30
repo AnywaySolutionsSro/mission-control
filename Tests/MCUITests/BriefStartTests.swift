@@ -19,7 +19,7 @@ struct BriefStartTests {
         model.toggleBatchRow(1, of: id)
         model.actOnCard(id)
         model.actOnCard(id)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.startBriefs(proposalId: id, rows: [0, 2], contents: [briefs[0], briefs[2]])])
         #expect(A.sentWithoutBoard(sent) == [.actOnProposal(id: id, selection: [0, 2])])
         for row in [2, 0] {
@@ -43,7 +43,7 @@ struct BriefStartTests {
         let (model, sent) = A.page([message], signer: signer)
         let id = A.record(message).id
         model.actOnCard(id)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(A.sentWithoutBoard(sent).isEmpty && model.availability(of: A.record(message)) == .ready)
         // A host without the edits: the act goes at once, each start is proven on its own.
         let (older, olderSent) = A.page([message], signer: FakePresenceSigner(), features: [.supervisorAssistant])
@@ -80,7 +80,7 @@ struct BriefStartTests {
         let next = StartOrigin(proposal: id, brief: 0, revision: 1)
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: brief, origin: next))
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: revised, origin: next))
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.startBrief(proposalId: id, brief: 0, content: revised)])
         guard case .startSession(_, let prompt?, .rules?, _, _, _, _, _, next?, _)? = A.sentWithoutBoard(sent).last else {
             Issue.record("expected the revision's start")
@@ -254,12 +254,12 @@ struct BriefSheetReviewTests {
         let (model, sent) = A.page([message], signer: signer)
         let id = A.record(message).id
         model.actOnCard(id)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(sent.all.contains(.actOnProposal(id: id)))
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: briefs[0], origin: StartOrigin(proposal: id, brief: 0)))
         model.assistantCards.briefStarts[id] = [0]
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: briefs[0], origin: StartOrigin(proposal: id, brief: 0)))
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed.count == 2)
         #expect(signer.signed.last == .startBrief(proposalId: id, brief: 0, content: briefs[0]))
     }

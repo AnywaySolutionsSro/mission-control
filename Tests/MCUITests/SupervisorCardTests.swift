@@ -114,7 +114,7 @@ struct SupervisorCardTests {
         model.apply(.newSessionDraft(projectPath: A.path, prompt: brief.prompt, brief: brief, origin: origin))
         // Until the proof is made (`sending` holds until then).
         #expect(model.availability(of: record) == .sending)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.startBrief(proposalId: record.id, brief: 0, content: brief)])
         guard case .startSession(_, _, _, _, _, _, _, let proof?, _, _)? = A.sentWithoutBoard(sent).last else {
             Issue.record("expected the brief's start, signed")

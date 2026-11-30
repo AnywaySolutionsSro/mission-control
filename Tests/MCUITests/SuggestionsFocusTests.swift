@@ -90,12 +90,13 @@ struct SuggestionsFocusTests {
         // Each wait ends as soon as what it waits for holds, and turns the run loop while it
         // waits (`settled`): under a busy main actor every resume queues, so a fixed count of
         // sleeps outlasted the time limit, and the window's updates waited for the run loop.
-        #expect(await Self.settled { window.firstResponder != nil })
-        // One long sleep each, not a run of short ones: the window's and the list's focus
-        // settle in, and a busy main actor queues one resume, not dozens.
-        try await Task.sleep(for: .milliseconds(500))
+        // The root takes the keyboard from the window first (`RootView.focusKeyboard`).
+        #expect(await Self.settled { window.firstResponder.map { $0 !== window } ?? false })
+        let root = window.firstResponder
+        // Then the list takes it from the root: its view, not only the store, has it.
         model.showSuggestion(S.rg.id)
-        #expect(await Self.settled { model.suggestions.hasKeyboard })
+        #expect(await Self.settled { model.suggestions.hasKeyboard && window.firstResponder !== root })
+        // Nothing takes it back: a check that something does not happen, so one short wait.
         try await Task.sleep(for: .milliseconds(800))
         #expect(model.suggestions.hasKeyboard, "the list holds the keyboard it was given")
         #expect(!model.rootTakesKeyboard || window.firstResponder != nil)
@@ -208,7 +209,7 @@ struct SuggestionsFocusTests {
         let laptop = makeModel(signer: declining)
         laptop.apply(.suggestions(items: [S.macOS], more: 0, mutes: []))
         laptop.handleSuggestionKey(.act, in: laptop.suggestions)
-        await laptop.confirmationsSettled()
+        await confirmed(laptop)
         #expect(laptop.suggestions.softwareUpdateSentAt == nil, "a declined Touch ID prompt sent nothing")
         #expect(sent.all.count == 3)
     }

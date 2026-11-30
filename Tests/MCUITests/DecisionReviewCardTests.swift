@@ -323,7 +323,7 @@ struct DecisionReviewCardTests {
         #expect(sent.all.isEmpty)
         #expect(authenticator.reasons.last == "approve this request")
         authenticator.release()
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(sent.all == [.decide(id: F.escalated.id, verdict: .allow, message: nil)])
     }
 
@@ -333,7 +333,7 @@ struct DecisionReviewCardTests {
         model.presenceSigner = signer
         card(model, F.escalated).approve()
         #expect(sent.all.isEmpty)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.approve(F.escalated)])
         guard case .decide(let id, .allow, nil, let proof?, nil, nil, nil) = sent.all.first else {
             Issue.record("not a signed allow: \(sent.all)")

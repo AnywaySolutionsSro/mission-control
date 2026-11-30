@@ -319,7 +319,7 @@ struct SuggestionsStoreTests {
         #expect(sent.all.isEmpty, "a cask is never updated by Octopod")
         model.actOnSuggestion(S.macOS.id, in: model.suggestions)
         #expect(model.suggestions.copied == nil)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.openSoftwareUpdate])
         guard case .openSoftwareUpdate(let proof)? = sent.all.last else {
             Issue.record("expected openSoftwareUpdate")
@@ -334,7 +334,7 @@ struct SuggestionsStoreTests {
         model.apply(.suggestions(items: [S.rg], more: 0, mutes: []))
         model.handleSuggestionKey(.act, in: model.suggestions)
         model.handleSuggestionKey(.act, in: model.suggestions)
-        await model.confirmationsSettled()
+        await confirmed(model)
         #expect(signer.signed == [.runUpdate(suggestionId: S.rg.id, facts: "14.1.0->14.1.1")])
         guard case .runSuggestedUpdate(let id, let facts, let proof)? = sent.all.last else {
             Issue.record("expected runSuggestedUpdate")
@@ -349,7 +349,7 @@ struct SuggestionsStoreTests {
         other.apply(.suggestions(items: [S.npm], more: 0, mutes: []))
         other.handleSuggestionKey(.act, in: other.suggestions)
         other.handleSuggestionKey(.act, in: other.suggestions)
-        await other.confirmationsSettled()
+        await confirmed(other)
         #expect(other.suggestions.runs[S.npm.id] == nil, "the row is as it was")
         #expect(sent.all.count == before)
         other.suggestions.cancelStart(S.npm.id)
