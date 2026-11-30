@@ -168,6 +168,35 @@ import Testing
         #expect(rows.filter { $0.id == id.uuidString.lowercased() }.count == 1)
     }
 
+    @Test func aMessageSentAgainKeepsItsMentions() throws {
+        let host = FlakyHost()
+        let file = Mention(kind: .file, name: "README.md", path: "README.md")
+        let id = UUID()
+        host.loseNextAnswer()
+        host.model.deliver("see @README.md", to: session, clientId: id, mentions: [file])
+        host.pump()
+        host.restore()
+        let again = host.sent.all.filter { if case .sendText(_, _, id?, _, _) = $0 { true } else { false } }
+        #expect(again.count == 2)
+        #expect(again.last == .sendText(sessionId: session, text: "see @README.md", clientId: id, mentions: [file]))
+    }
+
+    /// A reader back at the bottom no longer needs the window kept wide after a reset.
+    @Test func aReaderBackAtTheNewestRowLetsTheKeptWindowGo() throws {
+        let host = FlakyHost()
+        let items = F.long(count: 600)
+        items.forEach(host.agentWrites)
+        #expect(host.model.selectedTimeline?.visibleRows.count == TimelineStore.Limits.window)
+        host.model.conversationScrolled(distanceFromBottom: 4_000, byUser: true, in: session)
+        // The host restarted with only the start of the conversation: the window waits for the rest.
+        host.drop()
+        host.restore(resetTo: Array(items.prefix(100)))
+        #expect(host.model.link.windowFloors[session] != nil)
+        host.model.conversationScrolled(distanceFromBottom: 0, byUser: true, in: session)
+        host.agentWrites(F.user("u-new", 99_999, "and now"))
+        #expect(host.model.link.windowFloors[session] == nil)
+    }
+
     @Test func aStudioThatDoesNotConfirmIsNeverSentARepeat() throws {
         let host = FlakyHost()
         host.model.apply(hostFeatures: [.ping])

@@ -202,24 +202,26 @@ public enum PresenceStatement: Equatable, Sendable {
 
     /// The statement for giving `draft`: the SHA-256 of its JSON with sorted keys.
     public static func giveGrant(_ draft: GrantDraft) -> PresenceStatement {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return .giveGrant(draftHash: hash((try? encoder.encode(draft)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm))
+        .giveGrant(draftHash: hash(sortedJSON(draft, or: unreadableForm)))
     }
 
     /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.
     public static func briefHash(_ content: SessionBrief) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let json = (try? encoder.encode(content)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm
-        return hash(json)
+        hash(sortedJSON(content, or: unreadableForm))
     }
 
     /// The command as JSON with sorted keys: the same bytes on both sides for the same command.
     static func canonical(_ command: SessionCommand) -> String {
+        sortedJSON(command, or: command.name.rawValue)
+    }
+
+    /// `value` as JSON with sorted keys and unescaped slashes, or `fallback` when it cannot be
+    /// encoded (a non-finite number, say).
+    static func sortedJSON(_ value: some Encodable, or fallback: String) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(command)).map { String(decoding: $0, as: UTF8.self) } ?? command.name.rawValue
+        guard let data = try? encoder.encode(value) else { return fallback }
+        return String(decoding: data, as: UTF8.self)
     }
 
     public static func hash(_ text: String) -> String {

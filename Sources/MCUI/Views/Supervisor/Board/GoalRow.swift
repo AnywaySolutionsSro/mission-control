@@ -66,12 +66,17 @@ struct GoalRow: View {
         .padding(.vertical, Metrics.xs + 2)
         .background(isSelected ? Palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { onTap(plan.id) }
+        .onTapGesture(perform: tap)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     static let grantHelp = "Let the Supervisor run this…"
+
+    /// A click: the row takes the keyboard (`BoardView.take`).
+    func tap() {
+        onTap(plan.id)
+    }
 
     func grant() {
         model.openGrantSheet(for: plan.goal)
@@ -87,7 +92,7 @@ struct GoalRow: View {
     }
 
     static func followHelp(_ goal: Goal) -> String {
-        let key = AssistantKeys.hint(for: .toggleFollow, in: .board).map { " (\($0))" } ?? ""
+        let key = ShortcutCatalog.helpSuffix(AssistantKeys.hint(for: .toggleFollow, in: .board))
         return goal.follows
             ? "The Supervisor follows this goal: it looks again when a step's session finishes" + key
             : "Follow this goal: the Supervisor looks again when a step's session finishes" + key
@@ -100,7 +105,7 @@ struct GoalRow: View {
     /// The fold's help, with its key from the catalog.
     static func foldHelp(folded: Bool) -> String {
         let intent: KeyIntent = folded ? .expandGoal : .collapseGoal
-        let key = AssistantKeys.hint(for: intent, in: .board).map { " (\($0))" } ?? ""
+        let key = ShortcutCatalog.helpSuffix(AssistantKeys.hint(for: intent, in: .board))
         return (folded ? "Show the goal's steps" : "Hide the goal's steps") + key
     }
 

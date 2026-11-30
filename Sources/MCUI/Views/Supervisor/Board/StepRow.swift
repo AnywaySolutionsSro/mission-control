@@ -41,9 +41,14 @@ struct StepRow: View {
         .padding(.vertical, Metrics.xxs + 1)
         .background(isSelected ? Palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { onTap(step.id) }
+        .onTapGesture(perform: tap)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// A click: the row takes the keyboard (`BoardView.take`).
+    func tap() {
+        onTap(step.id)
     }
 
     /// What the row says about the step: the user's mark first, then what its session derived,

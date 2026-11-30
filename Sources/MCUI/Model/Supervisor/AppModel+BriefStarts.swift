@@ -70,8 +70,8 @@ extension AppModel {
     func actOnBatch(_ id: UUID, rows: [Int], briefs: [SessionBrief], selection: [Int]?) {
         assistantCards.sending.insert(id)
         let statement = PresenceStatement.startBriefs(proposalId: id, rows: rows, contents: briefs)
-        prove(statement, reason: Self.startReason, declined: { [weak self] in self?.assistantCards.refused(id) }) { [weak self] proof in
-            guard let self else { return }
+        // `prove` holds the model until the prompt ends.
+        prove(statement, reason: Self.startReason, declined: { [weak self] in self?.assistantCards.refused(id) }) { [self] proof in
             assistantCards.batchProofs[id] = BatchProof(rows: rows, proof: proof)
             if !sendAssistant(.actOnProposal(id: id, selection: selection)) { assistantCards.refused(id) }
         }

@@ -326,6 +326,11 @@ public enum ShortcutCatalog {
     public static func hint(for intent: KeyIntent) -> String? {
         all.first { $0.intent == intent }?.hint
     }
+
+    /// " (⌃⌘.)": a help text's key, in brackets after it; "" when no key asks for it.
+    public static func helpSuffix(_ hint: String?) -> String {
+        hint.map { " (\($0))" } ?? ""
+    }
 }
 
 /// The keys of the Supervisor's thread, its proposal cards and the goals board, read from
@@ -350,5 +355,10 @@ public enum AssistantKeys {
     /// The hint of `intent`'s first key in `scope` ("↩", "X", "⌥↑").
     public static func hint(for intent: KeyIntent, in scope: Shortcut.Scope) -> String? {
         ShortcutCatalog.all.first { $0.scope == scope && $0.intent == intent }?.hint
+    }
+
+    /// `hint(for:in:)`, or `fallback` when no key in `scope` asks for `intent`.
+    public static func hint(for intent: KeyIntent, in scope: Shortcut.Scope, or fallback: String) -> String {
+        hint(for: intent, in: scope) ?? fallback
     }
 }

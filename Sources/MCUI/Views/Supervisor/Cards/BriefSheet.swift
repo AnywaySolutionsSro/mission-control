@@ -75,7 +75,7 @@ struct BriefSheet: View {
 
     static let checkingText = "The Studio is checking your version…"
 
-    private func field<Value>(_ path: WritableKeyPath<BriefSheetDraft, Value>) -> Binding<Value> {
+    func field<Value>(_ path: WritableKeyPath<BriefSheetDraft, Value>) -> Binding<Value> {
         Binding(get: { model.assistantCards.briefSheet?[keyPath: path] ?? draft[keyPath: path] }, set: { value in
             var next = model.assistantCards.briefSheet ?? draft
             next[keyPath: path] = value

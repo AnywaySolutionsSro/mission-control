@@ -269,6 +269,17 @@ struct CommandPaletteViewTests {
         await shell.shutdown()
     }
 
+    @Test func theMenuCommandOpensTheAgentsView() async throws {
+        let rig = try ShellRig()
+        rig.store.save(role: .both, clientConfig: nil)
+        let model = SwitchFixtures.model()
+        let shell = AppShell(environment: rig.environment(), model: model)
+        model.openLiveView(sessionId: "s-a111")
+        CommandActions(shell: shell).openAgents()
+        #expect(model.agentsView.open?.sessionId == "s-a111")
+        await shell.shutdown()
+    }
+
     // MARK: Output
 
     final class Opener: URLOpening, @unchecked Sendable {

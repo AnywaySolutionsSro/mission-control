@@ -111,11 +111,10 @@ extension AppModel {
         case .plan, .retire, .note:
             break
         }
-        guard sendAssistant(.actOnProposal(id: id, selection: selection)) else {
-            assistantCards.briefStarts[id] = nil
-            return
+        // Ready means a link up to a host that serves the assistant: the act is sent.
+        if sendAssistant(.actOnProposal(id: id, selection: selection)) {
+            assistantCards.sending.insert(id)
         }
-        assistantCards.sending.insert(id)
     }
 
     /// `x` on a card, or its Dismiss: the record can never be carried out after that.

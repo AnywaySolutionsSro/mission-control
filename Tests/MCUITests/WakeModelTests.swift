@@ -52,6 +52,17 @@ import Testing
         #expect(model.toast?.message != "Not done: confirm it with Touch ID on the laptop.")
     }
 
+    @Test func aRefusedMessageGoesAgainWithItsMentions() async {
+        let (model, sent, _) = model()
+        let file = Mention(kind: .file, name: "README.md", path: "README.md")
+        let input = UUID()
+        model.deliver("see @README.md", to: Self.id, clientId: input, mentions: [file])
+        let before = sent.all.count
+        model.apply(required(RequestName.sendText, itemId: input.uuidString))
+        #expect(await eventually { sent.all.count == before + 2 })
+        #expect(sent.all.last == .sendText(sessionId: Self.id, text: "see @README.md", clientId: input, mentions: [file]))
+    }
+
     @Test func aDeclinedWakeSendsNothingAndOffersTheMessagesAgain() async {
         let (model, sent, signer) = model()
         let input = UUID(), command = UUID()

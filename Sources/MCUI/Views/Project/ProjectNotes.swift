@@ -72,7 +72,7 @@ struct ProjectNoteRow: View {
 struct NoteField: View {
     let model: AppModel
     let page: ProjectPageStore
-    @State private var text = ""
+    @State var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {

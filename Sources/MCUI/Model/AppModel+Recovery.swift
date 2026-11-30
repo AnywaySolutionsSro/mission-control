@@ -20,13 +20,10 @@ extension AppModel {
 
     /// Resumes every interrupted session.
     public func resumeAllInterrupted() {
-        let rows = interruptedSessions
-        guard !rows.isEmpty else { return }
-        for row in rows {
-            guard let session = sessions.first(where: { $0.id == row.id }) else { continue }
-            sendResume(session)
-        }
-        showToast(.info, rows.count == 1 ? "Resuming 1 session" : "Resuming \(rows.count) sessions")
+        let interrupted = sessions.filter { $0.status == .interrupted }
+        guard !interrupted.isEmpty else { return }
+        interrupted.forEach(sendResume)
+        showToast(.info, interrupted.count == 1 ? "Resuming 1 session" : "Resuming \(interrupted.count) sessions")
     }
 
     /// A session whose mode does more without asking than `rules` is resumed with a proof
