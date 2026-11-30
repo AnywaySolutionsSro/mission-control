@@ -57,6 +57,7 @@ extension AppModel {
         if let agent = Self.step(newSessionAgents, from: newSessionAgent, by: offset) {
             selectAgent(agent)
         }
+        ensureFolderTrust()
     }
 
     /// Another agent has other models: the Options go back to its defaults.
@@ -131,7 +132,7 @@ extension AppModel {
         guard !path.isEmpty else { return }
         let text = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         awaitingStart = (path, clock())
-        sendStart(projectPath: path, mode: permissionMode) { proof in
+        sendStart(projectPath: path, mode: permissionMode, declined: startDeclined) { proof in
             .startSession(
                 projectPath: path, prompt: text.isEmpty ? nil : text, permissionMode: permissionMode,
                 // Claude and the same checkout are what a host that knows neither field does.
@@ -155,9 +156,10 @@ extension AppModel {
     }
 
     public func setNewSessionMode(_ mode: NewSessionMode) {
-        guard mode != newSessionMode else { return }
+        guard mode != newSessionMode, !newSessionStarting else { return }
         newSessionMode = mode
         newSessionError = nil
+        newSessionStartFailure = nil
         newSessionConversationId = nil
         goToNewSessionStep(.project)
     }
@@ -187,6 +189,7 @@ extension AppModel {
     func moveConversationHighlight(by offset: Int) {
         let ids = newSessionConversations.map(\.id)
         newSessionConversationId = Self.step(ids, from: newSessionConversation?.id, by: offset)
+        ensureFolderTrust()
     }
 
     /// A click on a conversation resumes it.

@@ -61,6 +61,9 @@ extension AppModel {
         proposalRefused(subject, message: error.message)
         boardEditRefused(subject)
         if subject.answers(RequestName.giveGrant) { grantRefused() }
+        // A start or a trust check New session waits for: the panel says it; no toast as well.
+        if subject.answers(RequestName.startSession, RequestName.resumeConversation), startFailed(error) { return }
+        if folderTrustFailed(subject, error.message) { return }
         if let request = subject.request, Self.mcpRequests.contains(request) {
             // The sheet says it; no toast as well.
             return mcp.failed(request, CardText.plain(error.message, maxLength: Limits.toast))

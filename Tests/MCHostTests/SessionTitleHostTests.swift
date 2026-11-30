@@ -10,7 +10,7 @@ import Testing
         try await withHarness { h in
             let recorder = await h.subscribe()
             let replies = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, title: "  Login   bug "))
-            #expect(replies.isEmpty)
+            #expect(replies.isStarted)
             let session = try #require(try h.store.sessions().first)
             #expect(session.title == "Login bug")
             // The tmux name is the host's own, never derived from the user's text.

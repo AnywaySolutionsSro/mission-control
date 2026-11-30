@@ -14,8 +14,9 @@ extension HostEngine {
     /// item from the Trash for good, running a suggested update and opening Software Update
     /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
     /// undoing a doctor's config change, giving a standing grant, carrying out a proposed
-    /// plan, note or note retirement (bound to the stored action), and running a previewed MCP
-    /// server change (bound to its commands). A doctor's
+    /// plan, note or note retirement (bound to the stored action), running a previewed MCP
+    /// server change (bound to its commands), and asking Codex to trust a folder (bound to the
+    /// agent and the folder). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -79,6 +80,10 @@ extension HostEngine {
         case .giveGrant(let draft, let proof):
             // A standing grant lets the Supervisor act without a click: only the user, present.
             return (.giveGrant(draft), proof)
+        case .trustFolder(let agent, let path, let proof):
+            // Codex then runs Allow everything there without asking: a laptop proves it for
+            // exactly this agent and folder.
+            return (.trustFolder(agent: agent, path: path), proof)
         case .confirmMcpChange(let token, let proof):
             // An MCP server runs programs and reaches addresses as the user: a laptop proves it
             // for exactly the commands the preview showed. A token the host does not hold

@@ -104,6 +104,10 @@ public enum PresenceStatement: Equatable, Sendable {
     /// `commandHash` (`mcpChange(_:)`): a proof for one preview never runs another, nor the
     /// same token with other commands.
     case mcpChange(token: UUID, commandHash: String)
+    /// **Trust this folder in Codex** (`ClientMessage.trustFolder`): `agent` records that it
+    /// trusts `path` in its own config, where it widens what every later session there may
+    /// do. A proof for one folder or agent never fits another.
+    case trustFolder(agent: AgentKind, path: String)
 
     static let version = "mc-presence-1"
 
@@ -187,6 +191,7 @@ public enum PresenceStatement: Equatable, Sendable {
         case .giveGrant(let draftHash): ["grant-give", draftHash]
         case .actOnProposal(let proposalId, let actionHash): ["proposal-act", proposalId.uuidString.lowercased(), actionHash]
         case .mcpChange(let token, let commandHash): ["mcp-change", token.uuidString.lowercased(), commandHash]
+        case .trustFolder(let agent, let path): ["folder-trust", agent.rawValue, Self.hash(path)]
         }
         return Data(([Self.version] + fields + [seconds]).joined(separator: "|").utf8)
     }

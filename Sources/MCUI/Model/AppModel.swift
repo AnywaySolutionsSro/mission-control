@@ -290,6 +290,13 @@ public final class AppModel {
     public internal(set) var newSessionEffort: String?
     /// The highlighted saved conversation while resuming.
     public internal(set) var newSessionConversationId: String?
+    /// The panel sent its start (or resume) and waits for the host's answer
+    /// (`HostFeature.startOutcomes`): it stays open, with what was typed, until then.
+    public internal(set) var newSessionStarting = false
+    /// Why the host did not start the session (or resume the conversation), in its words.
+    public internal(set) var newSessionStartFailure: String?
+    /// What the panel knows of Codex's trust of each folder it asked about (`AppModel+FolderTrust`).
+    public internal(set) var folderTrust: [String: FolderTrustEntry] = [:]
     public internal(set) var editingFields: Set<TextInput> = []
     /// Cards whose full detail the user opened (only those may need it to be approved).
     public internal(set) var openedDetails: Set<UUID> = []
@@ -612,18 +619,11 @@ public final class AppModel {
             applyLingeringCheck(failed: failed)
         case .configChangeState(let messageId, let state):
             supervisorPanel.configChanges[messageId] = state
+        case .folderTrust(let trust):
+            applyFolderTrust(trust)
+        case .sessionStarted(let sessionId, let projectPath):
+            applySessionStarted(sessionId, projectPath: projectPath)
         }
-    }
-
-    /// Opens a new session the user just started here (the host picks its id, so it is
-    /// matched by project within `startOpenWindow`).
-    func openIfJustStarted(_ session: SessionInfo) {
-        guard let awaiting = awaitingStart, awaiting.projectPath == session.projectPath else { return }
-        awaitingStart = nil
-        guard clock().timeIntervalSince(awaiting.since) <= Self.startOpenWindow else { return }
-        selection.area = .sessions
-        selection.sessionId = session.id
-        selection.projectPath = nil
     }
 
     public func apply(_ event: HostEvent) {
@@ -696,6 +696,7 @@ public final class AppModel {
             linkRestored()
             flushQueueIfLive()
             if !wasConnected {
+                ensureFolderTrust()
                 logos.linkRestored()
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
@@ -716,6 +717,7 @@ public final class AppModel {
             assistantCards.linkLost()
             grants.linkLost()
             supervisorPanelLinkLost()
+            newSessionLinkLost()
             linkReset()
         }
     }

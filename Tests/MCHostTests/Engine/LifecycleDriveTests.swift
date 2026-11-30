@@ -7,7 +7,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct LifecycleDriveTests {
     private func start(_ h: LifecycleHarness, agent: AgentKind = .claude, prompt: String? = nil) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt, agent: agent)).isEmpty)
+        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt, agent: agent)).isStarted)
         return try #require(try h.store.sessions().first { !before.contains($0.id) }?.id)
     }
 

@@ -15,7 +15,7 @@ extension ServerMessage {
         case .error(let text):
             .failure(HostError(HostErrorCode(hostText: text), message: text, subject: request.errorSubject))
         case .failure(let error) where error.subject == nil:
-            .failure(HostError(error.code, message: error.message, subject: request.errorSubject))
+            .failure(error.with(subject: request.errorSubject))
         default:
             self
         }

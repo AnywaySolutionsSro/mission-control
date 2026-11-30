@@ -123,6 +123,11 @@ enum Fake {
 /// app-server) with `environment` added to the agents' environment, plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
 struct LifecycleHarness {
+    /// A new folder for a harness: its project is `projects/demo` under it.
+    static func newBase() -> URL {
+        URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
+    }
+
     let engine: HostEngine
     let store: Store
     let tmux: FakeTmux
@@ -146,9 +151,10 @@ struct LifecycleHarness {
         claudeInstalled: Bool = true,
         runtime given: AgentRuntime? = nil,
         environment extra: [String: String] = [:],
-        drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil
+        drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil,
+        base givenBase: URL? = nil
     ) throws {
-        base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
+        base = givenBase ?? Self.newBase()
         let projects = base.appendingPathComponent("projects")
         let demo = projects.appendingPathComponent("demo")
         try FileManager.default.createDirectory(at: demo.appendingPathComponent(".git"), withIntermediateDirectories: true)

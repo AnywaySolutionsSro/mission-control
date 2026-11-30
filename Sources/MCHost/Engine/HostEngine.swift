@@ -94,6 +94,8 @@ public actor HostEngine {
     /// Who reads every agent's windows, what they heard, early resets and the usage probes
     /// (`HostEngine+Usage`, `HostEngine+UsageProbe`).
     var usageState = UsageState()
+    /// The folder-trust probes, one at a time (`HostEngine+FolderTrust`).
+    var trustQueue = TrustProbeQueue()
     /// What the engine keeps per driven session besides its driver (`HostEngine+Drive`).
     var drive = DriveState()
     /// What the composer, the commands and the catalogs keep (`HostEngine+Compose`).

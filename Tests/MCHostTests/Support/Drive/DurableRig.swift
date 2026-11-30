@@ -477,7 +477,7 @@ final class DurableRig: @unchecked Sendable {
     func startSession(on host: Host) async throws -> String {
         let before = Set(((try? store.sessions()) ?? []).map(\.id))
         let reply = await host.engine.handle(.startSession(projectPath: project, prompt: nil, permissionMode: .rules, agent: .claude))
-        #expect(reply == [])
+        #expect(reply.isStarted)
         return try #require(((try? store.sessions()) ?? []).first { !before.contains($0.id) }?.id)
     }
 

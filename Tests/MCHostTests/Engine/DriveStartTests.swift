@@ -57,7 +57,7 @@ import Testing
         defer { h.cleanup() }
         let events = await h.subscribe()
         let reply = await h.engine.handle(.startSession(projectPath: h.project, prompt: "hi there", permissionMode: .rules, agent: .claude))
-        #expect(reply == [.error("could not start session")])
+        #expect(reply.isStartFailure())
         #expect(await h.sessions().isEmpty)
         #expect(h.recorder.stops >= 1)
         #expect(await h.engine.liveSessionIds.isEmpty)
@@ -73,15 +73,15 @@ import Testing
         let h = try await stubHarness([billed, old, mute])
         defer { h.cleanup() }
         let start = ClientMessage.startSession(projectPath: h.project, prompt: "hi there", permissionMode: .rules, agent: .claude)
-        #expect(await h.engine.handle(start) == [.error("could not start session: This session would bill an API key, so it was stopped.")])
-        #expect(await h.engine.handle(start) == [
-            .error("could not start session: This version of the agent is not supported. Octopod supports 2.1.332 or newer.")
+        #expect(await h.engine.handle(start).map(\.errorText) == ["could not start session: This session would bill an API key, so it was stopped."])
+        #expect(await h.engine.handle(start).map(\.errorText) == [
+            "could not start session: This version of the agent is not supported. Octopod supports 2.1.332 or newer."
         ])
         // The agent started, then did not take the prompt: it is stopped with the session.
-        #expect(await h.engine.handle(start) == [.error("could not start session")])
+        #expect(await h.engine.handle(start).isStartFailure())
         #expect(mute.calls.stops == 1)
         // A fourth start finds no driver at all.
-        #expect(await h.engine.handle(start) == [.error("could not start session")])
+        #expect(await h.engine.handle(start).isStartFailure())
         #expect(await h.sessions().isEmpty)
     }
 
@@ -91,7 +91,7 @@ import Testing
         defer { h.cleanup() }
         try h.breakTable("events")
         let reply = await h.engine.handle(.startSession(projectPath: h.project, prompt: nil, permissionMode: .rules, agent: .claude))
-        #expect(reply == [.error("could not start session")])
+        #expect(reply.isStartFailure())
         #expect(await h.sessions().isEmpty)
         #expect(stub.calls.starts == 0)
     }
@@ -280,13 +280,13 @@ import Testing
         let a = try await h.start()
         let start = ClientMessage.startSession(projectPath: h.project, prompt: nil, permissionMode: .rules, agent: .claude)
         // Held by a live session, whatever the case of the id; and an id that is none.
-        #expect(await h.engine.handle(start) == [.error("could not start session")])
-        #expect(await h.engine.handle(start) == [.error("could not start session")])
+        #expect(await h.engine.handle(start).isStartFailure())
+        #expect(await h.engine.handle(start).isStartFailure())
         #expect(second.calls.stops == 1)
         #expect(third.calls.stops == 1)
         // With a prompt: the agent is stopped before it is handed anything.
         let prompted = ClientMessage.startSession(projectPath: h.project, prompt: "do the thing", permissionMode: .rules, agent: .claude)
-        #expect(await h.engine.handle(prompted) == [.error("could not start session")])
+        #expect(await h.engine.handle(prompted).isStartFailure())
         #expect(fourth.calls.sends.isEmpty)
         #expect(fourth.calls.stops == 1)
         #expect(await h.sessions().map(\.id) == [a])

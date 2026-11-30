@@ -13,24 +13,34 @@ public struct HostError: Codable, Sendable, Hashable {
     public let subject: HostErrorSubject?
     /// The human text, for display only. Never parsed.
     public let message: String
+    /// Why a start or a resume failed (`HostFeature.startOutcomes`); nil for any other error,
+    /// and from an older host.
+    public let reason: StartFailureReason?
 
-    public init(_ code: HostErrorCode, message: String, subject: HostErrorSubject? = nil) {
+    public init(_ code: HostErrorCode, message: String, subject: HostErrorSubject? = nil, reason: StartFailureReason? = nil) {
         self.code = code
         self.subject = subject
         self.message = SupervisorContext.fit(message, bytes: Self.maxMessageBytes)
+        self.reason = reason
+    }
+
+    /// The same error about `subject`.
+    public func with(subject: HostErrorSubject?) -> HostError {
+        HostError(code, message: message, subject: subject, reason: reason)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case code, subject, message
+        case code, subject, message, reason
     }
 
-    /// Tolerant: a subject of the wrong shape is no subject, so the error still shows.
+    /// Tolerant: a subject or a reason of the wrong shape is none, so the error still shows.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             try container.decode(HostErrorCode.self, forKey: .code),
             message: try container.decode(String.self, forKey: .message),
-            subject: try? container.decodeIfPresent(HostErrorSubject.self, forKey: .subject))
+            subject: try? container.decodeIfPresent(HostErrorSubject.self, forKey: .subject),
+            reason: (try? container.decodeIfPresent(StartFailureReason.self, forKey: .reason)) ?? nil)
     }
 }
 

@@ -19,6 +19,8 @@ import MCProtocol
 extension CodexSession {
     /// What a session in a folder Codex does not trust is told when it asks for more.
     static let untrustedFolder = "Codex does not trust this folder"
+    /// `account/read` named no account: Codex is signed out.
+    static let notSignedIn = "not signed in"
     /// A thread loaded with another sandbox than this session asks for (`threadLoaded`).
     static let unexpectedSandbox = "unexpected sandbox"
     /// `AgentNotice.warning` code: the spec said "trusted" and Codex did not confirm it.
@@ -111,7 +113,7 @@ extension CodexSession {
     func requireSubscription(_ reply: JSONValue) throws(AgentFailure) {
         guard let account = WireField.value(reply, "account") else {
             publish([.notice(.authRequired)])
-            throw .handshakeFailed("not signed in")
+            throw .handshakeFailed(Self.notSignedIn)
         }
         guard WireField.string(account, "type") == Self.subscriptionAccount else { throw .apiKeyInUse }
     }

@@ -86,7 +86,7 @@ import Testing
         let reply = await engine.startSession(HostEngine.NewSession(
             projectPath: harness.projectPath, prompt: "Add the missing test", mode: .plan, agent: .claude, model: nil, effort: nil,
             isolation: .sameCheckout, origin: nil, title: nil, grant: grant))
-        guard case .error(let text)? = reply.first, reply.count == 1 else {
+        guard let text = reply.first?.errorText, reply.count == 1 else {
             Issue.record("the start was not refused: \(reply)")
             return
         }

@@ -217,8 +217,7 @@ extension HostEngine {
     }
 
     static func refusalText(_ message: ServerMessage) -> String {
-        if case .error(let text) = message { return text }
-        return resumeFailed
+        message.refusalText ?? resumeFailed
     }
 
     // MARK: Files

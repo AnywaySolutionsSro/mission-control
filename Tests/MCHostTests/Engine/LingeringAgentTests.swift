@@ -15,7 +15,7 @@ struct LingeringAgentTests {
         let first = try await rig.host()
         let before = Set(try rig.store.sessions().map(\.id))
         let reply = await first.engine.handle(.startSession(projectPath: rig.project, prompt: nil, permissionMode: .rules, agent: agent))
-        #expect(reply == [])
+        #expect(reply.isStarted)
         let id = try #require(try rig.store.sessions().first { !before.contains($0.id) }?.id)
         rig.agents.prepare = { $0.startFailure = failure }
         rig.brokers.entries = [.live(sessionId: id, meta: FakeBrokers.meta(id))]

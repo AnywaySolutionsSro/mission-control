@@ -376,7 +376,7 @@ import Testing
         defer { harness.cleanup() }
         let (engine, _) = try Self.grantEngine(harness)
         let started = await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Say hello please", permissionMode: .rules))
-        #expect(started == [])
+        #expect(started.isStarted)
         let session = try #require(try harness.store.sessions().first)
         let ledger = SupervisorStore(store: harness.store)
         func proposal(_ session: String) throws -> ThreadMessage {

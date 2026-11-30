@@ -10,7 +10,7 @@ import Testing
 
     private func start(_ h: LifecycleHarness) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
-        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .claude)).isEmpty)
+        #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, agent: .claude)).isStarted)
         return try #require(try h.store.sessions().first { !before.contains($0.id) }?.id)
     }
 

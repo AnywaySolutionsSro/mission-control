@@ -16,6 +16,8 @@ extension AppModel {
         // Always fresh: a source added since the last list adds projects (W4-ROOTS).
         onSend(.listProjects)
         newSessionMode = .start
+        // Read afresh each time: the user may have trusted a folder in Codex meanwhile.
+        folderTrust = [:]
         resetNewSessionSteps()
         resetNewSessionChoices()
         preselectProject()
@@ -38,10 +40,16 @@ extension AppModel {
 
     /// Starts the session from any step (or resumes the highlighted conversation). Refused
     /// (with the reason under the prompt) when the host would refuse the prompt; an empty
-    /// prompt starts the session without one.
+    /// prompt starts the session without one. **Allow everything** in a folder Codex does not
+    /// trust (or not yet known to) is never sent: the panel goes to its permissions instead.
     public func submitNewSession() {
+        guard !newSessionStarting else { return }
         guard let path = newSessionProjectPath else {
             goToNewSessionStep(.project)
+            return
+        }
+        if newSessionBypassBlock != nil {
+            goToNewSessionStep(.permissions)
             return
         }
         if newSessionMode == .resume {
@@ -67,8 +75,7 @@ extension AppModel {
             projectPath: path, prompt: newSessionPrompt, permissionMode: newSessionPermissionMode,
             agent: newSessionAgent, model: choice.model, effort: choice.effort,
             isolation: isGitProject(path) ? git.newSessionIsolation : .sameCheckout, title: title)
-        newSessionPrompt = ""
-        endComposing()
+        startSent()
     }
 
     private func submitResume(projectPath: String) {
@@ -80,7 +87,7 @@ extension AppModel {
         resume(
             projectPath: projectPath, agent: conversation.agent, conversationId: conversation.id,
             mode: newSessionPermissionMode)
-        endComposing()
+        startSent()
     }
 
     private func rememberProject(_ path: String) {
@@ -88,8 +95,10 @@ extension AppModel {
         sessionDefaults?.save(lastProjectPath: path)
     }
 
-    private func endComposing() {
+    func endComposing() {
         isComposingSession = false
+        newSessionStarting = false
+        newSessionStartFailure = nil
         editingFields.remove(.newSessionPrompt)
         editingFields.remove(.newSessionName)
         newSessionName = ""
@@ -157,6 +166,7 @@ extension AppModel {
         if step == .conversation {
             loadConversations()
         }
+        ensureFolderTrust()
     }
 
     /// Choosing a project (a click, or Return on the highlighted one) moves to the next step.
@@ -183,6 +193,7 @@ extension AppModel {
         if let mode = Self.step(PermissionModeStyle.startModes, from: newSessionPermissionMode, by: offset) {
             newSessionPermissionMode = mode
         }
+        ensureFolderTrust()
     }
 
     /// Type-to-select: letters typed within `typeaheadWindow` of each other spell a name

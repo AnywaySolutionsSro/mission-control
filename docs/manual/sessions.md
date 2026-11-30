@@ -30,6 +30,21 @@ Octopod remembers the last project and the permission mode. The agent, model, ef
 
 From the laptop, starting in **Accept edits**, **Plan** or **Allow everything** asks for Touch ID.
 
+After **Start session** the panel stays open, showing **Starting…**, until the Studio answers. When the session starts, the panel closes and the session opens. When it can't start, the panel stays as it was, with the name, the first prompt and your choices, and says why above the buttons, for example "Codex doesn't trust ~/work/demo, so it refuses Allow everything there." Change what you need and start again. If the connection drops while it waits, it says "The link to the Studio dropped before it answered. Look in Sessions before you start again."
+
+### Codex and folders it doesn't trust
+
+Codex runs **Allow everything** only in a folder it trusts. With Codex and a project picked, the panel asks the Studio whether Codex trusts that folder. While **Allow everything** is picked in a folder Codex doesn't trust, the Permissions step says **Codex doesn't trust this folder yet** and **Start session** is off. You can:
+
+- **Use Rules engine instead**: picks **Rules engine**. **Rules engine**, **Accept edits** and **Plan** start in any folder; in a folder Codex doesn't trust, Codex reads only and asks before every change.
+- **Trust this folder in Codex…**: the panel shows exactly what changes, for example "Codex will record that it trusts ~/work/demo.", with the folder's full path under it, and that every later Codex session in that folder may then run without asking. Press **Trust** (from the laptop, Touch ID for that folder) or **Cancel**. The Studio asks Codex itself to record it; Octopod doesn't edit Codex's settings. Codex starts no conversation for this. **Allow everything** becomes available once the Studio reads the trust back. If Codex didn't record it, the note says "Codex did not record that it trusts this folder."
+
+If the trust can't be checked (for example "Codex is not installed or not signed in on the Studio."), **Allow everything** stays off; press **Check again**. With **Separate worktree** on, the note says **A new worktree is a folder Codex doesn't trust yet**: turn **Separate worktree** off under **Options**, or use the Rules engine.
+
+![Codex doesn't trust this folder yet](../../Tests/MCUITests/__Snapshots__/FolderTrustSnapshotTests/untrustedFolder.trust-untrusted-light.png)
+
+Claude asks no such question: nothing is checked for it. A Studio with an older Octopod checks nothing either, and the panel closes as soon as you start.
+
 ## Name a session
 
 A session starts with a generated name (its tmux name). To give it your own:
@@ -75,7 +90,7 @@ Above the conversation, banners say what you should know before you type. A bann
 | **This session was interrupted** | Its agent stopped when the Studio restarted. Your next message resumes it. | none |
 | **Usage limit reached** | The subscription's limit stopped the turn. Says when it resets. Nothing retries by itself; your next message after the reset works. | none |
 | **NAME stopped unexpectedly** | The agent crashed, and has not run since. The conversation is kept. A turn that only failed shows no such banner, and while the agent needs you to sign in, that banner comes instead. | **Resume** |
-| **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
+| **Codex doesn't trust this folder yet** | Codex reads only and asks before every change. To trust the folder, use **Trust this folder in Codex…** in New session (see [Codex and folders it doesn't trust](#codex-and-folders-it-doesnt-trust)), or open the session in a terminal and answer Codex's own question. | **Open in terminal** (⌘T) |
 | **MCP server SERVER needs you to sign in** | An MCP server needs a sign-in; its tools are off until then. | **MCP servers** |
 
 ![Banners above the conversation](../../Tests/MCUITests/__Snapshots__/HandoffSnapshotTests/bannersAboveTheConversation.session-banners-light.png)
@@ -158,6 +173,8 @@ Every session's conversation is saved by the agent, so you can carry on later in
 
 - **From an ended session:** the composer is replaced by "Session ended. Its conversation stays here to read. Resume it to carry on where it stopped." Press **Resume**.
 - **Any saved conversation:** choose **Session › Resume a Conversation…**, or **Resume** at the top of the New session panel. Pick the project, then the permission mode, then the conversation (its first prompt, agent and age), and press **Resume**.
+
+Resuming from the panel works like starting: with a Codex conversation highlighted, **Allow everything** in a folder Codex doesn't trust shows the same note and offers **Trust this folder in Codex…** and **Use Rules engine instead** (see [Codex and folders it doesn't trust](#codex-and-folders-it-doesnt-trust)). The panel stays open until the Studio answers; when the conversation can't be resumed, it says why and keeps the conversation chosen.
 
 Resuming an ended session with **Resume** keeps that session's own permission mode. From the laptop, resuming an interrupted session that runs in **Accept edits** or **Allow everything** asks for Touch ID ("resume a session that does not ask first"). Resuming from the panel uses the mode shown in its **Permissions** step, which starts at the mode you last picked. From the laptop, resuming in **Accept edits** or **Allow everything** asks for Touch ID.
 

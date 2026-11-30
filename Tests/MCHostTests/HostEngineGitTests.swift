@@ -41,7 +41,7 @@ import Testing
         func startIsolated(prompt: String? = "fix the bug") async throws -> SessionInfo {
             let replies = await h.engine.handle(.startSession(
                 projectPath: repo, prompt: prompt, permissionMode: .rules, isolation: .worktree))
-            #expect(replies.isEmpty)
+            #expect(replies.isStarted)
             return try #require(try h.store.sessions().first { $0.projectPath == repo })
         }
     }
@@ -121,7 +121,7 @@ import Testing
 
     @Test func aSessionWithoutIsolationRunsInTheProject() async throws {
         try await withRig { r in
-            #expect(await r.h.engine.handle(.startSession(projectPath: r.repo, prompt: nil, permissionMode: .rules)).isEmpty)
+            #expect(await r.h.engine.handle(.startSession(projectPath: r.repo, prompt: nil, permissionMode: .rules)).isStarted)
             let session = try #require(try r.h.store.sessions().first)
             #expect(await r.h.engine.git.worktreePath(of: session.id) == nil)
             #expect(await r.h.engine.checkoutRoot(of: session).path == r.repo)
@@ -134,7 +134,7 @@ import Testing
             // `demo` is not a real repository: it has no commit to branch from.
             let replies = await r.h.engine.handle(.startSession(
                 projectPath: r.h.projectPath, prompt: nil, permissionMode: .rules, isolation: .worktree))
-            #expect(replies == [.error("could not start session: the project has no commit to branch from")])
+            #expect(replies.map(\.errorText) == ["could not start session: the project has no commit to branch from"])
             let sessions = try r.h.store.sessions()
             #expect(sessions.isEmpty)
             #expect(r.h.recorder.specs.isEmpty)
@@ -146,7 +146,7 @@ import Testing
         try await withRig(scripts: ["claude": dying]) { r in
             let replies = await r.h.engine.handle(.startSession(
                 projectPath: r.repo, prompt: nil, permissionMode: .rules, isolation: .worktree))
-            #expect(replies == [.error("could not start session")])
+            #expect(replies.isStartFailure())
             #expect(await r.h.engine.git.registry.all.isEmpty)
             let worktrees = try r.git(["worktree", "list", "--porcelain"])
             #expect(worktrees.components(separatedBy: "worktree ").count == 2)
