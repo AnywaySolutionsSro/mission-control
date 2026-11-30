@@ -90,26 +90,27 @@ extension EnvironmentValues {
     @Entry var conversationWidthChange: CGFloat?
 }
 
-/// Lays its content out at `width` when one is given, at the top leading corner, and takes
-/// the width it is offered, or the held width when that is wider: a conversation whose text
-/// width is held fills its scroll view without being measured again, and a held width that
-/// would not fit shows as content wider than the scroll view, never as rows silently cut.
-/// With no width it is a plain container.
+/// Lays its content out at `width` when one is given, at the top leading corner, but never
+/// wider than the width offered (a window made narrower during a move wins), and takes the
+/// width offered: a conversation whose text width is held fills its scroll view without
+/// being measured again, and no row is ever cut by it. With no width it is a plain
+/// container.
 struct HeldWidth: Layout {
     let width: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let size = subviews.first?.sizeThatFits(inner(proposal)) ?? .zero
-        let offered = proposal.width.map { max($0, width ?? 0) }
-        return CGSize(width: offered ?? size.width, height: size.height)
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: inner(proposal))
     }
 
+    /// The held width, no wider than offered; the offered width when none is held.
     func inner(_ proposal: ProposedViewSize) -> ProposedViewSize {
-        ProposedViewSize(width: width ?? proposal.width, height: proposal.height)
+        let offered = proposal.width ?? .infinity
+        return ProposedViewSize(width: min(width ?? offered, offered), height: proposal.height)
     }
 }
 

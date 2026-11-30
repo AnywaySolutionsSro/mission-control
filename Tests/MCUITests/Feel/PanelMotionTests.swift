@@ -406,8 +406,9 @@ struct PanelMotionStateTests {
         #expect(held.height > free.height * 2)
         let empty = NSHostingController(rootView: HeldWidth(width: 150) {}).sizeThatFits(in: offered)
         #expect(empty.height == 0)
-        // A held width wider than offered shows as wider content, never as rows cut silently.
-        #expect(fit(900).width == 900)
+        // A held width wider than offered (a window narrowed during a move) is clamped to
+        // the width offered: the rows are laid out as if none were held, never cut.
+        #expect(fit(900) == free)
     }
 
     /// The panels and the sidebar share one spring, so their edges move in step.
@@ -450,6 +451,19 @@ struct PanelMotionStateTests {
         #expect(seen.heldWidth(change: -300) == 800)
         // Reversed halfway: the narrower width stays.
         #expect(seen.heldWidth(change: 300) == 800)
+    }
+
+    /// A widening move reversed halfway goes back to where it began: the rows keep the
+    /// start width, never the start less the reversal's travel.
+    @MainActor @Test func aWideningMoveReversedKeepsTheStartWidth() {
+        let seen = ConversationList.Seen()
+        seen.width = 800
+        #expect(seen.heldWidth(change: 300) == 800)
+        seen.width = 950
+        #expect(seen.heldWidth(change: -150) == 800)
+        #expect(seen.heldWidth(change: nil) == nil)
+        // A fresh narrowing move after it holds its own end width.
+        #expect(seen.heldWidth(change: -300) == 650)
     }
 
     @MainActor @Test func aMoveToWhereThePanelIsDoesNothing() {

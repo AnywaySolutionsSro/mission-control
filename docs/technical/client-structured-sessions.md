@@ -981,8 +981,10 @@ its target moves, so a second change redirects the first instead of restarting i
     its rows and takes the new width once, when the move settles; one that narrows takes
     its end width on the first frame, so no row is ever cut by the scroll view. Either way
     the rows are measured at most once during the move, and the list's row-named
-    `ScrollPosition` keeps the reading row. `HeldWidth` reports a held width wider than
-    offered as wider content, so a cut row would show in the scroll view's geometry.
+    `ScrollPosition` keeps the reading row. A change against the hold's first direction is
+    a reversal back to the start, so its end width is the start width. `HeldWidth` never
+    lays the rows out wider than the width offered: a window made narrower during a move
+    reflows them rather than cut them.
   - `SessionsBoard` keeps one tree whether the list shows or not, so the `SessionView`
     (`.id(session.id)`) is never built again and keeps its `ConversationList` state and its
     `TailFollower`. (Before, the hidden list was another branch, and a fresh

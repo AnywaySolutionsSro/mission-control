@@ -69,13 +69,16 @@ struct ConversationList: View {
         var width: CGFloat = 0
         /// The list's width when the panel's move began.
         var start: CGFloat?
+        /// Whether the move that began the hold narrowed the list.
+        var startsNarrowing = false
         /// The width the rows hold while the panel moves.
         var held: CGFloat?
 
         /// The rows' width while a panel moves and the list's width changes by `change`: the
         /// narrower of the start width and the end width, and never wider than it was
-        /// during this move (a move reversed halfway keeps the narrower one). At rest, none:
-        /// the rows fill the list.
+        /// during this hold. A change against the first one's direction is a reversal back
+        /// to where the hold began, so its end width is the start width. At rest, none: the
+        /// rows fill the list. (`HeldWidth` also never lays them out wider than offered.)
         func heldWidth(change: CGFloat?) -> CGFloat? {
             guard let change else {
                 start = nil
@@ -84,9 +87,11 @@ struct ConversationList: View {
             }
             if start == nil, width > 0 {
                 start = width
+                startsNarrowing = change < 0
             }
             guard let start else { return nil }
-            let target = start + min(0, change)
+            let reversed = (change < 0) != startsNarrowing
+            let target = reversed ? start : start + min(0, change)
             held = min(held ?? target, target)
             return held
         }
