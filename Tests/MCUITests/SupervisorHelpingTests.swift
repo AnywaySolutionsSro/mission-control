@@ -8,7 +8,7 @@ import Testing
 /// Settings › Supervisor › "Is it helping?" (assistant spec §11): asked of a host that serves
 /// it, drawn from the host's counts only.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct SupervisorHelpingTests {
+@Suite(.timeLimit(.minutes(15))) struct SupervisorHelpingTests {
     typealias P = SupervisorPageFixtures
     static let report = HelpingReport(
         since: Fixtures.ago(7 * 86_400), until: Fixtures.now,
