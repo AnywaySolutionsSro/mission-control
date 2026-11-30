@@ -70,6 +70,14 @@ import Testing
             #expect(message.errorSubject.itemId != nil)
         }
         #expect(ClientMessage.orderGoals(ids: []).errorSubject.itemId == nil)
+        // The memory view's list needs `memoryView`: an assistant host without it is not asked.
+        for message in [ClientMessage.openMemory, .closeMemory] {
+            #expect(message.requiredFeature == .memoryView)
+            #expect(!message.isServed(by: [.supervisorAssistant, .assistantEdits]) && message.isServed(by: [.memoryView]))
+            #expect(try LineCodec.decode(ClientMessage.self, from: LineCodec.encode(message)) == message)
+        }
+        let notes = ServerMessage.memoryNotes(notes: [SupervisorNote(id: Self.id, projectPath: "", text: "Tabs", createdAt: Self.at)], more: 2)
+        #expect(try LineCodec.decode(ServerMessage.self, from: LineCodec.encode(notes)) == notes)
         // A brief's content hashes the same however it is built, and a batch's list depends on order.
         let other = SessionBrief(
             title: "u", prompt: "p", workflow: .free, agent: nil, model: nil, effort: nil, mode: .rules, isolation: .sameCheckout,

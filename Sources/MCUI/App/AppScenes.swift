@@ -102,8 +102,13 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("2")
             Button("Decided for You", action: actions.showDecided)
                 .keyboardShortcut("3")
-            Button("Dashboard", action: actions.showDashboard)
+            Button("Supervisor", action: actions.showSupervisor)
                 .keyboardShortcut("4")
+            Button("Dashboard", action: actions.showDashboard)
+                .keyboardShortcut("5")
+            Divider()
+            Button("Command Palette…", action: actions.openPalette)
+                .keyboardShortcut("k")
         }
         CommandMenu("Session") {
             Button("Open in Terminal or Return", action: actions.toggleTerminal)
@@ -116,8 +121,6 @@ public struct AppCommands: Commands {
                 .keyboardShortcut(".")
             Button("Rename Session…", action: actions.renameSession)
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("Command Palette…", action: actions.openPalette)
-                .keyboardShortcut("k")
             Button("Agents…", action: actions.openAgents)
                 .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
@@ -189,6 +192,7 @@ struct CommandActions {
     func showInbox() { perform(.showArea(.inbox)) }
     func showSessions() { perform(.showArea(.sessions)) }
     func showDecided() { perform(.showArea(.decided)) }
+    func showSupervisor() { perform(.showArea(.supervisor)) }
     /// ⌘T from the menu. A held key repeats a menu's key equivalent; only the first press
     /// opens or returns.
     func toggleTerminal() { toggleTerminal(after: NSApplication.shared.currentEvent) }

@@ -221,7 +221,7 @@ import Testing
             state: .active, monthlyCapUSD: 200, spentUSD: 0, periodStart: start, periodEnd: start, reason: nil)
         #expect(SupervisorSpendCard.today(older) == nil)
         #expect(SupervisorBrainCard.source.contains("own API key") && SupervisorBrainCard.source.contains("never uses your Claude"))
-        #expect(SupervisorBrainCard.models.contains("Haiku") && SupervisorBrainCard.streaming.contains("\(AppModel.stopHint) stops the answer"))
+        #expect(SupervisorBrainCard.models.contains("Haiku") && SupervisorBrainCard.streaming.contains("To stop the answer to your message, press \(AppModel.stopHint)."))
     }
 }
 

@@ -125,6 +125,8 @@ public final class AppModel {
     public let board = GoalBoardStore()
     /// The assistant's proposal records and the state of their cards (A6).
     public let assistantCards = AssistantCardStore()
+    /// The Supervisor page (⌘4): its tab, the memory view, a "next step" waiting for the board.
+    public let supervisorPage = SupervisorPageStore()
     /// A goal's title being typed on the board.
     public internal(set) var boardEditor: GoalEditor?
     public internal(set) var toast: Toast? {
@@ -530,6 +532,9 @@ public final class AppModel {
             _ = startProposedBrief(projectPath: path, brief: brief, origin: origin)
         case .boardState, .goalUpdated, .goalRemoved, .goalsOrdered:
             _ = board.apply(message)
+            boardArrivedForPage()
+        case .memoryNotes(let notes, let more):
+            supervisorPage.memory.apply(notes: notes, more: more, now: clock())
         case .proposalUpdated(let proposal):
             assistantCards.apply(proposal)
         case .globalNotes(let notes):
@@ -674,6 +679,7 @@ public final class AppModel {
                 resubscribeSupervisorPanel()
                 resubscribeSuggestions()
                 syncBoardSubscription()
+                syncMemorySubscription()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
@@ -683,6 +689,7 @@ public final class AppModel {
             handoffLinkLost()
             housekeepingLinkLost()
             boardLinkLost()
+            memoryLinkLost()
             assistantCards.linkLost()
             linkReset()
         }

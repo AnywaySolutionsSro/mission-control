@@ -16,7 +16,7 @@ struct SupervisorBrainCard: View {
     static let source = "The supervisor answers from its own API key, within the monthly cap below. It never uses your Claude or Codex subscription."
     static let models = "Summaries and scheduled ideas use Haiku; chat, the doctor, ideas you ask for and briefings use Sonnet."
     static var streaming: String {
-        "Answers show as they are written. \(AppModel.stopHint) stops the answer to your message; New conversation starts a thread afresh."
+        "Answers show as they are written. To stop the answer to your message, press \(AppModel.stopHint). New conversation starts a thread afresh."
     }
 }
 

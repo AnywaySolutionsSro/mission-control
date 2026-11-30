@@ -270,8 +270,8 @@ struct ViewActionTests {
     }
 
     @Test func areaTitlesAndSymbols() {
-        #expect(AppArea.allCases.map(\.title) == ["Home", "Inbox", "Sessions", "Decided for you", "Dashboard"])
-        #expect(Set(AppArea.allCases.map(\.symbol)).count == 5)
+        #expect(AppArea.allCases.map(\.title) == ["Home", "Inbox", "Sessions", "Decided for you", "Supervisor", "Dashboard"])
+        #expect(Set(AppArea.allCases.map(\.symbol)).count == 6)
         #expect(AppArea.home.id == 0)
         #expect(AppArea.sessions.id == 2)
     }

@@ -66,18 +66,14 @@ struct SupervisorPanelComposer: View {
     }
 
     /// Escape while the Supervisor answers stops its turn and nothing else (the keyboard
-    /// stays). Otherwise it closes the panel (docked: leaves it); the editor then hands the
-    /// keyboard back itself.
+    /// stays). Otherwise it closes the panel (docked: leaves it), and the keyboard goes back
+    /// to where a question asked from the palette took it from; else the editor hands it back.
     func command(_ command: EditorCommand) -> Bool {
         if command == .cancel, model.stopSupervisorTurn(in: ThreadMessage.globalThread) {
             return true
         }
         if command == .cancel {
-            if isDocked {
-                model.leaveDockedSupervisor()
-            } else {
-                model.closeSupervisorPanel()
-            }
+            model.cancelSupervisorComposer(isDocked: isDocked)
         }
         return false
     }

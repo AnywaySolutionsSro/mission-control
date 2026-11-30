@@ -41,13 +41,16 @@ extension SupervisorService {
     }
 
     /// Sends a scope's notes to the clients that show them: the panel's for the global notes,
-    /// else the project page's state.
-    func pushNotes(of scope: String) {
+    /// else the project page's state; and every note to the memory view's. Every writer of a
+    /// note ends here. False when a project's state cannot be read.
+    @discardableResult
+    func pushNotes(of scope: String) -> Bool {
+        schedulePushMemory()
         if scope == SupervisorNotesStore.globalScope {
             broadcast(.globalNotes(memoryNotes(projectPath: scope)), to: Self.globalKey)
-        } else {
-            pushState(scope)
+            return true
         }
+        return pushState(scope)
     }
 
     /// The global notes for a client opening the panel; nothing when there are none.

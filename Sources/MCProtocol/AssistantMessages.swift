@@ -13,6 +13,8 @@ extension ClientMessage {
             .supervisorAssistant
         case .orderGoals, .reviseBrief:
             .assistantEdits
+        case .openMemory, .closeMemory:
+            .memoryView
         case .stopSupervisorTurn, .newSupervisorConversation:
             .supervisorStreaming
         default:
@@ -50,5 +52,27 @@ public enum BoardWire {
             index += 1
         }
         return [.boardState(fitting)] + goals[index...].map(ServerMessage.goalUpdated)
+    }
+}
+
+/// How the memory view's notes travel: one `memoryNotes` line of at most `maxBytes`. The
+/// leading notes that fit are sent; `more` counts the rest, so the view can say so.
+public enum MemoryWire {
+    /// UTF-8 bytes of a `memoryNotes` line, newline included.
+    public static let maxBytes = 512 << 10
+    /// Room for `{"memoryNotes":{"notes":[`, `],"more":…}}` and the newline.
+    static let envelopeBytes = 64
+
+    public static func message(_ notes: [SupervisorNote]) -> ServerMessage {
+        var budget = maxBytes - envelopeBytes
+        var fitting: [SupervisorNote] = []
+        for note in notes {
+            // One comma between notes; a note that cannot be encoded counts as too large.
+            let size = ((try? LineCodec.encode(note).count) ?? LineCodec.maxLineBytes) + 1
+            guard size <= budget else { break }
+            budget -= size
+            fitting.append(note)
+        }
+        return .memoryNotes(notes: fitting, more: notes.count - fitting.count)
     }
 }
