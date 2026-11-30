@@ -188,6 +188,9 @@ public enum KeyIntent: Hashable, Sendable {
     /// The memory view: Return confirms a note marked "check" (else edits it), `e` edits,
     /// ⌫ deletes.
     case openNote, editNote, deleteNote
+    /// The suggestions feed, while its list has the keyboard: Return acts on the row (its
+    /// button), `d` or ⌫ dismisses, `s` and `S` snooze (`SuggestionKey`).
+    case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -212,6 +215,7 @@ public enum KeyIntent: Hashable, Sendable {
         .stopAllAgents, .previousCard, .nextCard, .cardPrimary, .dismissCard, .boardOpen, .newGoal, .editGoal, .markDone,
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
         .askSupervisor, .openNote, .editNote, .deleteNote,
+        .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

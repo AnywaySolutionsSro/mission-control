@@ -8,9 +8,9 @@ func folderSources(_ roots: [URL]) -> [(source: ProjectSource, url: URL)] {
     roots.map { (ProjectSource(path: $0.path), $0) }
 }
 
-/// P1: folder sources only suggest, and only folders with the project marker.
+/// P1: folder sources only suggest: repositories, and (PRJ1) plain folders with none inside.
 @Suite struct ProjectScannerTests {
-    @Test func suggestsMarkedFoldersSortedAndSkipsTheRest() throws {
+    @Test func suggestsFoldersSortedAndSkipsTheRest() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         try tree.folder("zeta", git: true)
@@ -22,11 +22,15 @@ func folderSources(_ roots: [URL]) -> [(source: ProjectSource, url: URL)] {
         try tree.worktree("wt")
         let report = ProjectScanner(sources: folderSources([tree.root])).report()
         #expect(report.projects.isEmpty)
+        // One level deep: `nested` holds its repository too deep, so it is a project itself.
         #expect(report.suggestions == [
-            ProjectInfo(name: "alpha", path: tree.path + "/alpha"), ProjectInfo(name: "zeta", path: tree.path + "/zeta"),
+            ProjectInfo(name: "alpha", path: tree.path + "/alpha"),
+            ProjectInfo(name: "nested", path: tree.path + "/nested", hasGit: false),
+            ProjectInfo(name: "no-git", path: tree.path + "/no-git", hasGit: false),
+            ProjectInfo(name: "zeta", path: tree.path + "/zeta"),
         ])
         #expect(report.statuses == [ProjectSourceStatus(
-            source: ProjectSource(path: tree.path), projectCount: 2, suggestions: report.suggestions)])
+            source: ProjectSource(path: tree.path), projectCount: 4, suggestions: report.suggestions)])
     }
 
     @Test func doesNotFollowLinksInsideASource() throws {

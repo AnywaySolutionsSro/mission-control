@@ -102,15 +102,30 @@ struct ProjectSourceGuard: Sendable {
         if let same = existing.first(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) {
             return .failure(same.kind == .project ? .alreadyProject : .duplicate)
         }
-        // Detected: a repository, or a folder with no folders inside, is one project.
-        let isOneProject = FileManager.default.fileExists(atPath: checked.expanded + "/.git")
-            || childFolders(of: checked.expanded).isEmpty
-        let kind = kind ?? (isOneProject && !checked.isHome ? .project : .folder)
+        let kind = kind ?? detectedKind(checked)
         if let refusal = kind == .project ? projectRefusal(checked, existing: existing) : folderRefusal(existing) {
             return .failure(refusal)
         }
         let source = ProjectSource(path: checked.stored, kind: kind, depth: kind == .project ? 1 : depth)
         return .success((source, checked.isHome))
+    }
+
+    /// Detect (PRJ1): a repository is one project, and so is a folder without git that holds
+    /// no repository within 2 levels (`ProjectSourceLimits.depths.upperBound`, whatever depth
+    /// is chosen, so `~/code/<org>` is a folder of projects), probed as a folder source's plain
+    /// folder is. A linked worktree is taken for a project, so the add says why it can't be.
+    /// Anything else is a folder of projects: the home folder, a folder whose `.git` is no
+    /// marker (fails closed, as in the scanner), or one that can't be looked through.
+    private func detectedKind(_ checked: Checked) -> ProjectSourceKind {
+        guard !checked.isHome else { return .folder }
+        switch ProjectMarker.of(checked.expanded) {
+        case .repository, .linkedWorktree: return .project
+        case .unmarked where ProjectMarker.hasDotGit(checked.expanded): return .folder
+        case .unmarked: break
+        }
+        let probe = ProjectScanner(sources: [], excluded: refusedTrees)
+        let levels = ProjectSourceLimits.depths.upperBound
+        return probe.holdsRepository(URL(fileURLWithPath: checked.expanded), levels: levels) == false ? .project : .folder
     }
 
     private func folderRefusal(_ existing: [ProjectSource]) -> Refusal? {
@@ -157,10 +172,21 @@ struct ProjectSourceGuard: Sendable {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    /// The folders no source or project may be in: the system's and the home's own.
+    var refusedTrees: [String] { Self.systemTrees + Self.homeTrees.map { home + "/" + $0 } }
+
+    /// macOS's standard home folders (PRJ1): never suggested themselves, so a home source
+    /// doesn't offer Desktop or Documents as projects. Unlike `refusedTrees`, what is inside
+    /// them may be suggested, and they can still be added by path.
+    static let standardHomeFolders = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"]
+
+    /// `standardHomeFolders` in this home.
+    var unsuggestedFolders: [String] { Self.standardHomeFolders.map { home + "/" + $0 } }
+
     /// Why `path` (expanded) is no place for a source, by name alone.
     func placeRefusal(_ path: String) -> Refusal? {
         if path == "/" { return .wholeDisk }
-        let trees = Self.systemTrees + Self.homeTrees.map { home + "/" + $0 }
+        let trees = refusedTrees
         if Self.systemFolders.contains(path) || trees.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
             return .system
         }

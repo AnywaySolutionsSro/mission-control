@@ -276,7 +276,7 @@ The **Supervisor** area (⌘4, or **Go › Supervisor**) is the supervisor's own
 - **Goals** shows the goals of every project with their plans, as on a project page (see [Goals and plans](#goals-and-plans)), and also the goals of no project. Return on a step of a project's goal opens that project's page and asks there for the step's brief, or moves to its open **Proposed session** card. Return on a step of a goal of no project asks in the supervisor's thread on this page.
 - **Memory** lists what the supervisor remembers: see [Memory](#memory).
 - **The thread** in the middle is the supervisor panel's, docked: the same messages, cards and Doctor switch. Its **Looking at** chip reads **Supervisor · N open goals** on Goals and **Memory · N notes** on Memory; a message sent from it carries the open goals, or the notes the Memory tab lists. ⌘J moves the keyboard into it and out again; Escape leaves it.
-- **Suggestions** is the same feed as on Home.
+- **Suggestions** is the same feed as on Home, with the same keys and two-finger swipes (see [Swiping a row](suggestions.md#swiping-a-row)).
 - On a wide window (a Studio's) the page has three columns. On a narrower one (a laptop's) the suggestions sit under the goals.
 - With a Studio that has no goals board, the page says so and shows only the thread and the suggestions.
 
