@@ -82,13 +82,26 @@ final class ComposerTextView: NSTextView {
         return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
     }
 
-    /// A click in the text, before the text view handles it (the Supervisor page puts away
-    /// what is shown over its thread). Never called for focus given in code.
-    var onClick: (() -> Void)?
+    /// A click in the text (the Supervisor page puts away what is shown over its thread).
+    /// A click recogniser that never delays the text view's own handling reports it; focus
+    /// given in code never does.
+    var onClick: (() -> Void)? {
+        didSet { installClickRecognizer() }
+    }
 
-    override func mouseDown(with event: NSEvent) {
+    /// The recogniser `onClick` installed, once.
+    private(set) var clickRecognizer: NSClickGestureRecognizer?
+
+    private func installClickRecognizer() {
+        guard onClick != nil, clickRecognizer == nil else { return }
+        let recognizer = NSClickGestureRecognizer(target: self, action: #selector(clicked(_:)))
+        recognizer.delaysPrimaryMouseButtonEvents = false
+        addGestureRecognizer(recognizer)
+        clickRecognizer = recognizer
+    }
+
+    @objc func clicked(_ recognizer: NSClickGestureRecognizer) {
         onClick?()
-        super.mouseDown(with: event)
     }
 
     override func becomeFirstResponder() -> Bool {
