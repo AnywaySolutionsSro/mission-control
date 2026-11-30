@@ -6,6 +6,7 @@ import Testing
 @testable import MCUI
 
 /// The per-frame gate (spec §8a.2: "the client applies at most one update per frame").
+@Suite(.testWindows)
 struct FrameCoalescerTests {
     typealias F = TimelineFixtures
 
@@ -133,6 +134,7 @@ struct FrameCoalescerTests {
 
 /// The model behind the gate: what the store sees, and that nothing is lost or reordered.
 @MainActor
+@Suite(.testWindows)
 struct TimelineFlowTests {
     typealias F = TimelineFixtures
     typealias L = LongConversation
@@ -318,7 +320,7 @@ struct TimelineFlowTests {
     @Test func aRootViewThatAppearsTurnsTheGateOn() {
         let model = L.model(items: 10)
         let host = NSHostingView(rootView: RootView(model: model, terminalHost: nil))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 700), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 1_000, height: 700), styleMask: [.borderless], backing: .buffered, defer: true)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         #expect(model.timelineFlow.isCoalescing)

@@ -35,6 +35,7 @@ struct ComposerHarness: View {
 /// The composer hosted in a real window: keys go through AppKit's key bindings to the
 /// editor, and from there to the suggestion list, the draft and Send.
 @MainActor
+@Suite(.testWindows)
 struct ComposerWindowTests {
     /// Regression: a click into the composer took the keyboard, and the next SwiftUI update
     /// (before the click's focus report reached the model) took it straight back.
@@ -54,7 +55,7 @@ struct ComposerWindowTests {
     }
 
     func makeWindow() -> NSWindow {
-        NSWindow(
+        TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered,
             defer: true)
     }
@@ -241,6 +242,7 @@ struct ComposerWindowTests {
 
 /// The composer's actions, called directly.
 @MainActor
+@Suite(.testWindows)
 struct ComposerActionTests {
     func composer(_ box: ComposerBox, canSend: Bool = true, isSending: Bool = false, disabledReason: String? = nil) -> Composer {
         Composer(

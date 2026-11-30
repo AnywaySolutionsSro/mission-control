@@ -7,12 +7,25 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 `scripts/check.sh` runs five steps and stops at the first failure.
 
 1. `swift build`.
-2. `scripts/coverage.sh`: the whole test suite with coverage.
+2. `scripts/coverage.sh`: the whole test suite with coverage. When the only failures are snapshot mismatches, it runs those tests once more, alone (see [Snapshot drift under load](#snapshot-drift-under-load)).
 3. `python3 -I scripts/fake-agent.py --self-test`: the fake agent replays every `.agentscript` fixture against itself, plus each way a process ends.
 4. `scripts/terminal-parity-selftest.sh`: `terminal-parity.sh`'s exit status on a failed and a clean run, with a stand-in app that exits at once, so no host, broker or agent starts. It needs `tmux`, `jq`, `python3`, `git`, `uuidgen` and `openssl` (`ph_require`).
 5. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
-It prints `check: OK` at the end.
+It also runs `python3 -I scripts/snapshot-drift.py --self-test`. Before `check: OK` at the end, it repeats each drift warning from step 2.
+
+The tests never outlive the check. `swift test` runs each test target in a `swiftpm-testing-helper` process. A test that never ends keeps its helper alive: a `.timeLimit` only cancels the test, and a test that ignores cancellation runs on, so the run never finishes. A run stopped from outside (`timeout`, Ctrl-C) used to leave its helpers behind too, with their test windows. So `scripts/check.sh`:
+
+- runs `scripts/coverage.sh` in the background, in a process group of its own, and waits for it, so a stop from outside reaches its traps at once;
+- on every exit, passed, failed or stopped, ends that whole group, its watchdog, and its own helpers (`TERM`, then `KILL`). It finds the helpers by their bundle path in the coverage build (`swiftpm-testing-helper --test-bundle-path <worktree>/.build/coverage/`, with the real path of the worktree and its special characters escaped). A `swift test` of the same worktree in `.build` is left alone;
+- exits 143 on `TERM` and 130 on `INT`;
+- treats a check still running `MC_TEST_DEADLINE` seconds after it started (2 400 by default; the build counts) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. `check-slot.sh`, which stops a check after 1 500 s, passes 1 380, so the stacks are saved first;
+- when the script itself is killed (`KILL`, no trap runs), the watchdog sees it gone within two seconds, ends the test step's group and the helpers, and exits;
+- fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
+
+Such a hang was seen once in a loaded gate (FLK22). About three minutes in, the `MCHostTests` helper stopped making progress: its main thread waited in its run loop, every pooled thread was idle, it had no child process, and no time-limit issue was ever reported. The run's output stopped in the middle of a line. The cause is not known. The deadline is what ends such a run and keeps its stacks.
+
+`scripts/check-selftest.sh` checks this, and `check.sh` runs it. It starts `check.sh` with a stand-in for the build and the test step (`MC_CHECK_BUILD`, `MC_CHECK_COVERAGE`), which starts a child and a grandchild and waits. It stops the check with `TERM`, `INT` and `KILL`, and checks the exit status (143, 130, 137) and that no process of the test step and no watchdog is left.
 
 The script also sets `SNAPSHOT_ARTIFACTS` to a fresh temporary folder when it is not set. A failed snapshot's actual image goes there. Each run gets its own folder, so runs in parallel worktrees never overwrite each other's images.
 
@@ -168,6 +181,9 @@ Harnesses build a whole engine around them:
 
 The gate runs on a machine that is often busy, and Swift Testing runs a whole target's tests at once in one process. A test that passes alone can then wait minutes for its turn. So no test may fail because time passed. These are the patterns in use:
 
+- **A real process moves on what the test saw, not on a time.** A script waits for the test where order matters. `SubprocessTransportTests` reads a write's first byte in the agent (`head -c 1`) and prints a line, so the test knows the write is under way; the agent then waits (`SubprocessTransportTests.untilGo`) until the test creates a `go` file in the script's folder (`ScriptSandbox.go()`), and only then exits. So `aWriteThatFindsThePipeClosedByAnExitReportsTheExit` always takes the path where a write finds the pipe closed and waits for the exit, and `aWriteStuckOnADescendantThatKeepsTheInputEndsWithTheAgent` always the path where a blocked write ends with the exit (`SubprocessTransport.writeNow`). They used to sleep two and three seconds in the agent: when the machine kept the write from starting that long, the write found the process gone, the test still passed, and the 100% coverage gate failed on a region nothing else reaches. `aWriteStuckOnAnAgentThatDoesNotReadEndsWhenItIsStopped` waits for the same first byte instead of 200 ms.
+- **A closed descriptor is checked by what it refers to.** The kernel gives the lowest free number to the next `open`, and in a parallel run another test may take a number at once. `SafeRemoverTests.whatCannotBeRemovedStopsTheWalkWithItsError` records the device and inode of the folder the walk opened, and checks that its descriptor no longer refers to that folder, not that the number is free.
+
 - **Waits are bounded by polls, not by a deadline.** `eventually` (`Tests/MCHostTests/Support/EngineHarness.swift`, and its copies in `MCClientTests` and `MCSocketTests`) polls a condition up to 6 000 times, 10 ms apart. A condition that holds returns at once. A busy machine stretches every poll, so the wait grows with the load.
 - **Main-actor waits give the actor away.** In `MCUITests`, `eventually`, `until` and `waitUntil` (`Tests/MCUITests/AppCoordinatorTests.swift`, `ArtifactsUITests.swift`) are the same poll loop on the main actor. Every `@MainActor` test and every snapshot render share that one actor, and the renders of a full run can hold it for minutes. A wall-clock deadline can pass during a single suspension, before the awaited work had a turn; a poll count cannot.
 - **A Touch ID prompt is waited for by the model's own task.** Every presence prompt and approval prompt runs in a task the model keeps (`AppModel.confirming`, see [presence-and-phone.md](presence-and-phone.md#on-the-laptop)). A test that signs or approves awaits `confirmed(model)` (`Tests/MCUITests/PresenceClientTests.swift`), which awaits `model.confirmationsSettled()`: it returns when the prompt, its send or its refusal is done, however long the main actor is held (`BriefStartTests`, `SupervisorCardTests`, `ConfigChangeCardTests`, `SuggestionsStoreTests`, `SessionControlCardTests`, `DecisionReviewCardTests`). It has a bound of its own: after `confirmationPolls` (3 000) polls of 10 ms, at least 30 s, it records "a confirmation never ended", so a fake prompt that never answers fails there (`PresenceClientTests.aPromptThatIsNeverAnsweredFailsTheWait`). A step inside a prompt (the authenticator showing, before the test releases it) is a condition, waited for with `eventually`.
@@ -195,6 +211,7 @@ The gate runs on a machine that is often busy, and Swift Testing runs a whole ta
   - Inside one hold, the test runs all its checks at once: a `SystemProcessRunner` run of `/bin/echo`; a `SystemProcessRunner` child that ignores SIGTERM under a 1 s deadline and 0.5 s grace; a hook killed at its 1 s limit (`SpawnedHookProcess`); a check's 1 s time limit and its 0.5 s SIGKILL grace (`CheckProcessRunner`); a `HiddenChangeScan` with a 1 s deadline; a broker deadline (`BrokerChannel.schedule`); and a stuck `BlockingReads` job with a 100 ms deadline. The children would otherwise sleep 300 s or loop forever.
   - Each check must end before any parked block gives up (60 s). The test lets the blocks go itself, so no timing is asserted; when one did wait for the pool, the failure lists how long each check took.
   - The hold lasts about 2 s, once per run. Meanwhile every other suite's work on `DispatchQueue.global()` waits; a test beside it that waits on the global queue only takes longer.
+- **A deadline is proved by a wait that cannot end first.** `SupervisorStudioReadsEngineTests.oneCallWaitsNoLongerThanItsDeadline` gives the reads a runner that answers after an hour and a 200 ms deadline: a call that comes back at all came back at its deadline. The only bound on the time is two minutes, far below the hour. It used to check that both calls took under 2 s, and a loaded gate took longer.
 - **A deadline that is the subject is passed by the test.** `BrokerServerTests.aConnectionThatSaysNothingIsDropped` hands the server a timer of its own (`HelloDeadlines`, through `BrokerServer.Options.channel.schedule`) and a one-hour `helloTimeout`. It waits by polls until the connection's deadline is set, then lets it pass with `pass()`. The slow hello is written with plain blocking writes (`RawHost`), all but its last byte, before the deadline passes; the last byte follows the drop. An attached host's deadline is passed too, and a `ping` still gets its `pong`. No deadline in the test runs on real time, so when it passes does not depend on the load. The test once raced a 50 ms deadline against a hello sent a byte every 10 ms, and lost while the pool was held.
 - **A deadline on real time is never inside a check.** The laptop's silence before its first ping (`ControlServer.Limits.silentBeforePing`, Z3 M-11) is the socket's own receive timeout, so a test cannot move it. `ControlServerTests.aLaptopThatNeverPingsAndGoesSilentIsDropped` sets it to 200 ms and checks nothing while it runs: `relayHello` and `hello` go in one write, which the server reads from what it already holds, so the laptop subscribes before the deadline can pass. The test reads until the server ends the connection, then reads the host log (`LogRecorder`): the slot was taken ("a remote client subscribed") and given back ("a remote client left"), in that order. It once polled for one remote client inside the 200 ms and missed it under load.
 - **A reader that outlives its child ends with the run.** `aGrandchildHoldingThePipesKeepsNoReaderThread` (`Tests/MCHostTests/SystemProcessRunnerTests.swift`) leaves a `/bin/sleep 60` holding stdout and stderr. The run returns after its 2 s wait with what was printed, and the runner's pipes must then all be released, by polls: a reader thread holds its pipe until it ends. The test kills the grandchild after.
@@ -225,6 +242,31 @@ Test rigs hold themselves weakly in the closures they hand to the app (`[weak se
 - Some suites are `.serialized`.
 - A failed comparison writes the actual image to `$SNAPSHOT_ARTIFACTS`.
 
+### Snapshot drift under load
+
+Observed, not explained: in a whole-target run on a loaded machine, SwiftUI now and then lays out a plain `TextField` at the line height of another font in the same view. The field's text then sits 1 or 2 pixels higher or lower than in the reference.
+
+- **Seen.** A 13 pt field (16 high) was laid out 15 or 13 high. A mono 11.5 pt field (13 high) was laid out 16 high.
+- **Probes (FLK22, not kept).** They dumped the view tree and logged every AppKit sizing call:
+  - only that field and its container differ;
+  - `intrinsicContentSize`, `fittingSize` and the cell's `cellSize(forBounds:)` all return the right height in the bad render;
+  - the same view built again in a new hosting controller is right.
+- **Rate.** About one whole `MCUITests` run in three fails this way with three runs side by side and eight busy loops. A run alone passes. Every failed image since FLK21 was this shift and nothing else: the ntfy Server field, "Other…", "~/c", "Add a note…", the reply field, the sessions search field.
+- **Ruled out:**
+  - it is not cured by invalidating the field's size, resizing the hosting view, keeping every font or every rendered view alive, or `--no-parallel`;
+  - it is not reproduced by 1 500 renders in isolation, a display scale of 1, 2 or 3, focused fields, or Core Text on eight background threads.
+- **A related crash.** `NSAttributedString.size()` on background threads, while the main thread lays out text fields, crashes the process in Core Text. The text stack shares state across threads.
+
+So the gate checks such a failure again. `scripts/coverage.sh`:
+
+1. Keeps the test log in `.build/coverage/tests.log`.
+2. Classifies the log with `scripts/snapshot-drift.py`. Every recorded issue must be a "does not match reference" snapshot issue (a known issue is skipped), the log must hold as many ends of a test run as starts (each test process said how its run ended), and no test process may have crashed. Anything else fails the gate as before.
+3. Runs the failed snapshot tests once more, by name (`--filter`), in a fresh `swift test` with `--no-parallel` and no other test. The reference images and the tolerance are the same in both runs.
+4. Fails the gate if any of them does not match there either: a real visual change fails both runs.
+5. Otherwise warns, for each one, `snapshot <test> drifted under load, matched in a fresh process`, and writes the names to `.build/snapshot-drift.txt`. `scripts/check.sh` repeats the warnings before `check: OK`.
+
+Coverage comes from the whole run. The second run's profile does not replace it.
+
 Text and blur rasterise differently between macOS releases and between machines. So references are compared only on the macOS version they were recorded on (`SnapshotPolicy`).
 
 - `Tests/MCUITests/__Snapshots__/RECORDED_ON` holds that version as "major.minor".
@@ -235,6 +277,20 @@ Text and blur rasterise differently between macOS releases and between machines.
 To change a view on purpose, delete its reference images, run the tests to record new ones, and review the images in the diff.
 
 `Tests/MCUITests/Fixtures.swift` and the other `*Fixtures.swift` files build the models the views render.
+
+## Test windows
+
+Tests that need a real window (focus, the keyboard, hit tests, scrolling, motion) never show it on the owner's screen.
+
+- `TestWindow` (`Tests/MCUITests/TestWindows.swift`) is the only window a test makes. It is fully transparent (its `alphaValue` stays 0), lets every mouse event through, has no shadow and no ordering animation, stays out of the window cycle, and sits at `TestWindow.offscreen`, a corner no screen reaches. Any frame it is given keeps only its size; after it orders in, it is put back in that corner, since AppKit moves a window that orders in off every screen back onto one. It still orders in, becomes key and main inside the test process and keeps its first responder, so focus tests work. The test process is never activated.
+- A suite that makes test windows is marked `.testWindows` (`TestWindowsTrait`), or, in a suite with other tests, each test that makes one is. Every `TestWindow` made while such a test runs belongs to that test (`TestWindows.owner`, a task-local), and is ordered out and closed when the test ends, passed, failed or thrown.
+- Tests with windows take turns (`WindowTurn`): the trait lets one such test run at a time, in the order they ask, and the next one starts after the last one's windows are closed. Every test window becomes key, so two tests side by side took the key window from each other. SwiftUI then moved the keyboard in the window that got it back, and `OpenIdeaWindowTests` (`firstResponder === root`) failed two of six loaded gates. Other tests still run alongside.
+- `TestWindowRuleTests` reads the target's sources:
+  - a plain `NSWindow(` anywhere but `TestWindows.swift` fails;
+  - each top-level declaration that makes a `TestWindow` must be marked `.testWindows` itself, or else every test in it that makes one must be marked and nothing outside its tests may make one.
+
+  It also checks a test window's frame, transparency, closing and turns.
+- `RealWindows.putAway()` (`SnapshotSupport.swift`) orders other visible windows out while a snapshot renders, but leaves test windows alone. A test window never shows on a screen. One may belong to a window test suspended between its steps, and ordering it out and back would move its keyboard. A snapshot cannot take the window turn instead: it renders synchronously on the main actor, and waiting there would stop the window test that has to finish to give the turn back.
 
 ## View actions in tests
 

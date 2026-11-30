@@ -7,6 +7,7 @@ import Testing
 /// The editor's side of mentions: it reports the caret, puts the caret after an accepted
 /// mention (ending an input method's composition first), and tints mention chips.
 @MainActor
+@Suite(.testWindows)
 struct MentionEditorTests {
     final class Reports {
         var text = ""
@@ -76,7 +77,7 @@ struct MentionEditorTests {
     @Test func undoGivesBackTheTypedWord() throws {
         let reports = Reports()
         let coordinator = coordinator("see @pla now", reports: reports)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [], backing: .buffered, defer: true)
         window.contentView = coordinator.textView
         let undo = try #require(coordinator.textView.undoManager)
         undo.groupsByEvent = false

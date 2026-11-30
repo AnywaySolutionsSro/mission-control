@@ -8,6 +8,7 @@ import Testing
 /// key (End, ⌘↓) or a send, from far up the conversation, takes the list back to the newest
 /// row.
 @MainActor
+@Suite(.testWindows)
 struct TailFollowWindowTests {
     @MainActor @Observable final class Stage {
         var rows: [TimelineRow]
@@ -49,7 +50,7 @@ struct TailFollowWindowTests {
 
     @Test func followingAgainFromFarUpScrollsToTheNewestRow() throws {
         let stage = Stage(rows: Self.rows(80))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 720, height: 520), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.isReleasedWhenClosed = false

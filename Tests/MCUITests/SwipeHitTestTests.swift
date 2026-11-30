@@ -8,7 +8,7 @@ import Testing
 /// `ScrollView` between a header and a composer, with a toast laid over the top. A swipe may
 /// start on a row as drawn, never on the part the composer hides or under the toast.
 @MainActor
-@Suite(.timeLimit(.minutes(15)))
+@Suite(.testWindows, .timeLimit(.minutes(15)))
 struct SwipeHitTestTests {
     typealias S = SuggestionFixtures
     static let size = CGSize(width: 460, height: 400)
@@ -49,7 +49,7 @@ struct SwipeHitTestTests {
     @Test func aSwipeStartsOnlyOnARowAsDrawn() async throws {
         let model = Models.typical()
         model.apply(.suggestions(items: S.all + S.all.map(Self.copy), more: 0, mutes: []))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [], backing: .buffered, defer: false)
+        let window = TestWindow(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let host = NSHostingView(rootView: Feed(model: model))

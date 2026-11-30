@@ -215,15 +215,18 @@ struct RemoverFixture {
         // Deeper than the walk goes.
         fails(ENAMETOOLONG, SafeRemover.Walk(maxDepth: 0))
         #expect(f.read(f.build + "/sub/b.o") == "b")
-        // A folder that cannot be read: its descriptor is closed again.
-        let seen = Mutex<[Int32]>([])
+        // A folder that cannot be read: its descriptor is closed again. Tests run in parallel and
+        // the kernel hands out the lowest free number, so another test may already hold that
+        // number again: what counts is that it no longer refers to this folder.
+        let seen = Mutex<[(descriptor: Int32, folder: SafeRemover.Identity?)]>([])
         fails(ENOMEM, SafeRemover.Walk(list: { descriptor in
-            seen.withLock { $0.append(descriptor) }
+            seen.withLock { $0.append((descriptor, Self.identity(ofOpen: descriptor))) }
             errno = ENOMEM
             return nil
         }))
-        #expect(seen.withLock { $0.count } == 1)
-        #expect(fcntl(try #require(seen.withLock { $0.first }), F_GETFD) == -1)
+        let listed = try #require(seen.withLock { $0.count == 1 ? $0.first : nil })
+        #expect(listed.folder == id)
+        #expect(Self.identity(ofOpen: listed.descriptor) != id)
         // A folder locked against every change (the immutable flag) cannot be opened up...
         chmod(f.build + "/sub/inner", 0o000)
         chflags(f.build + "/sub/inner", UInt32(UF_IMMUTABLE))
@@ -246,5 +249,12 @@ struct RemoverFixture {
         // A parent that cannot be read is an error of its own, not "changed".
         chmod(f.root, 0o300)
         fails(EACCES)
+    }
+
+    /// The device and inode an open descriptor refers to; nil when it is not open.
+    static func identity(ofOpen descriptor: Int32) -> SafeRemover.Identity? {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return nil }
+        return SafeRemover.Identity(device: info.st_dev, inode: info.st_ino)
     }
 }
