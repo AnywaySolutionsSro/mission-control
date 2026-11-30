@@ -46,3 +46,15 @@ Added 2026-11-30. Reported by the owner; not investigated or fixed yet.
   - Show the steering message in the conversation where the agent saw it.
   - When the turn ends and the agent hasn't addressed it, offer **Ask again** or send it as the next turn automatically.
   - Let a question sent while the agent works wait for the next turn by default, so steering is a deliberate choice.
+
+## Bug: MCP Sign in stays greyed out for a server added after the sessions started
+
+Added 2026-11-30. Reported by the owner; not fixed yet.
+
+- **Seen:** the owner added `atelier-admin-prod` (Claude, **This project, you**) while a Claude session in the project was running. In the **MCP servers** sheet the row shows **Needs sign-in** with **Sign in** greyed out, and the tooltip says "Start a Claude session in this project to sign in.", although a Claude session is running there.
+- **Why:** `HostEngine.withLiveState` (`Sources/MCHost/Engine/HostEngine+Mcp.swift`) offers a session for sign-in only when the server is in that session's own MCP list (`compose.mcp`). That list comes from the session's catalog when it starts (`HostEngine+Catalog.swift`). A session started before the server was added never lists it.
+- **Fix ideas:**
+  - Say what is going on: "The running Claude sessions started before this server was added. Start a new session to sign in." Name the sessions when they exist.
+  - Ask a running session for its MCP list again after a change in the sheet (Claude's `mcp_status`), or offer **Reload servers** in a running session, if Claude Code can pick up a new server without a restart. Otherwise offer **Restart session** (end and resume the conversation).
+  - Test: a server added while a session runs, then the sheet's button and text.
+- **Related:** a server that refuses Claude Code's `localhost` sign-in callback (such as the production admin, which allows it only in `local` and `testing`) fails after the browser step. The sheet could say so when the sign-in ends in an error, and point to the claude.ai connector.
