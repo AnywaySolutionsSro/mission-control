@@ -381,7 +381,8 @@ final class BrokerServer: Sendable {
     /// Binds the socket and starts to accept, once. The folder must already be private to
     /// this user. A socket that another broker listens on is left alone (`.alreadyRunning`).
     func start() throws(BrokerSocketError) {
-        let claim = try Self.claim(path)
+        // Held until the socket listens (see `SocketPathLock`).
+        let claim = try SocketPathLock.claim(socket: path)
         try Self.removeStale(path)
         let listener = try Self.listen(path)
         withExtendedLifetime(claim) {}
@@ -408,35 +409,6 @@ final class BrokerServer: Sendable {
     }
 
     // MARK: Listening
-
-    /// The lock on `.<socket name>.lock` beside the socket, held from the stale check until
-    /// the socket listens.
-    ///
-    /// Two sessions whose ids share their first 12 hex digits share a socket path but not a
-    /// folder, so their `broker.lock`s do not keep them apart. Without this lock, one broker
-    /// could probe the other's socket between its `bind` and its `listen`, read "nobody
-    /// listens" and remove it. A lock that another broker holds is `.alreadyRunning`; anything
-    /// but a regular file of this user at the lock's path is `.occupied`. The file is a
-    /// dot-file, which `BrokerScanner` and housekeeping pass over, and it stays: removing it
-    /// would let a third broker lock a new file while the second still holds the old one.
-    static func claim(_ path: String) throws(BrokerSocketError) -> HostLock {
-        // A path that is no socket's is refused before anything is made next to it.
-        _ = try BrokerSocket.withAddress(path) { _, _ in 0 }
-        let lockPath = lockPath(for: path)
-        let descriptor = try BrokerSocket.check(open(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600), "open")
-        close(descriptor)
-        do {
-            return try HostLock.acquire(at: URL(fileURLWithPath: lockPath))
-        } catch {
-            throw error == .alreadyRunning ? .alreadyRunning : .occupied
-        }
-    }
-
-    /// `<folder>/.<socket name>.lock`.
-    static func lockPath(for path: String) -> String {
-        let url = URL(fileURLWithPath: path)
-        return url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".lock").path
-    }
 
     /// Removes a socket file that nobody listens on. Anything else at the path stays.
     static func removeStale(_ path: String) throws(BrokerSocketError) {

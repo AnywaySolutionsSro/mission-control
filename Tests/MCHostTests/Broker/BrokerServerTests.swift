@@ -367,15 +367,16 @@ private struct RawHost {
         let path = try b.paths.socket(first).path
         #expect(try b.paths.socket(second).path == path)
         // The first broker is between its bind and its listen: it holds the path's lock.
-        var held: HostLock? = try HostLock.acquire(at: URL(fileURLWithPath: BrokerServer.lockPath(for: path)))
-        let bound = try BrokerSocket.stream()
-        try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(bound, $0, $1) }, "bind")
-        let rival = BrokerServer(path: path, broker: b.broker)
-        #expect(throws: BrokerSocketError.alreadyRunning) { try rival.start() }
-        #expect(FileManager.default.fileExists(atPath: path))
-        close(bound)
-        #expect(held != nil)
-        held = nil
+        do {
+            let held = try HostLock.acquire(at: URL(fileURLWithPath: SocketPathLock.path(forSocket: path)))
+            let bound = try BrokerSocket.stream()
+            try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(bound, $0, $1) }, "bind")
+            let rival = BrokerServer(path: path, broker: b.broker)
+            #expect(throws: BrokerSocketError.alreadyRunning) { try rival.start() }
+            #expect(FileManager.default.fileExists(atPath: path))
+            close(bound)
+            withExtendedLifetime(held) {}
+        }
         // Once the lock is let go, the path is claimed as usual.
         unlink(path)
         let server = BrokerServer(path: path, broker: b.broker)
@@ -388,7 +389,7 @@ private struct RawHost {
     @Test func aSocketPathWhoseLockIsNoFileOfOursIsLeftAlone() async throws {
         let b = try BrokerFixture()
         let path = try b.paths.socket(BrokerFixture.sessionId).path
-        let lock = BrokerServer.lockPath(for: path)
+        let lock = SocketPathLock.path(forSocket: path)
         #expect(lock.hasSuffix("/." + URL(fileURLWithPath: path).lastPathComponent + ".lock"))
         #expect(mkfifo(lock, 0o600) == 0)
         #expect(throws: BrokerSocketError.occupied) { try BrokerServer(path: path, broker: b.broker).start() }

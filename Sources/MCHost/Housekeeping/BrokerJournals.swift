@@ -40,8 +40,14 @@ extension OwnedCaches {
     /// folder it belongs to is listed, or on its own when no folder and no stored session
     /// belongs to it and nobody listens on it. At most `BrokerScanner.maxFolders` names are looked at, and
     /// `maxEntries` of each listed.
+    /// Lock files of socket paths that nothing uses are removed on the way
+    /// (`SocketPathLock.removeUnused`): at most `BrokerScanner.maxFolders` of them a look.
     static func brokerJournals(_ facts: JournalFacts) -> [Entry] {
-        guard let names = names(in: facts.root) else { return [] }
+        guard let listed = listing(facts.root) else { return [] }
+        for socket in SocketPathLock.socketNames(locked: listed).prefix(BrokerScanner.maxFolders) {
+            SocketPathLock.removeUnused(socket: facts.root + "/" + socket)
+        }
+        let names = judged(listed)
         let folders = names.filter(BrokerPaths.isSessionId)
         let journals = folders.lazy.compactMap { journal(named: $0, facts) }.prefix(maxEntries)
         let sockets = names.filter { isSocketName($0) }.lazy.compactMap { socket(named: $0, folders: folders, facts) }.prefix(maxEntries)
@@ -58,17 +64,22 @@ extension OwnedCaches {
         let name = (path as NSString).lastPathComponent
         guard SafeRemover.isPlain(path), path == facts.root + "/" + name else { return nil }
         if BrokerPaths.isSessionId(name) { return SystemJournalFiles.isPrivateDirectory(facts.root) ? journal(named: name, facts) : nil }
-        guard isSocketName(name), let names = names(in: facts.root) else { return nil }
-        return socket(named: name, folders: names.filter(BrokerPaths.isSessionId), facts)
+        guard isSocketName(name), let listed = listing(facts.root) else { return nil }
+        return socket(named: name, folders: judged(listed).filter(BrokerPaths.isSessionId), facts)
     }
 
-    /// The names in the brokers' folder, sorted, at most `BrokerScanner.maxFolders`; nil
-    /// unless it is a private directory of this user, not a link.
-    private static func names(in root: String) -> [String]? {
-        guard SystemJournalFiles.isPrivateDirectory(root), let names = try? FileManager.default.contentsOfDirectory(atPath: root) else {
-            return nil
-        }
-        return Array(names.sorted().prefix(BrokerScanner.maxFolders))
+    /// Every name in the brokers' folder; nil unless it is a private directory of this
+    /// user, not a link.
+    private static func listing(_ root: String) -> [String]? {
+        guard SystemJournalFiles.isPrivateDirectory(root) else { return nil }
+        return try? FileManager.default.contentsOfDirectory(atPath: root)
+    }
+
+    /// The names that are judged: no dot-file (socket locks among them), sorted, at most
+    /// `BrokerScanner.maxFolders`. Dot-files sort first, so they are dropped before the cut:
+    /// otherwise many of them would crowd out every journal and socket.
+    static func judged(_ listed: [String]) -> [String] {
+        Array(listed.filter { !$0.hasPrefix(".") }.sorted().prefix(BrokerScanner.maxFolders))
     }
 
     /// The folder `name` when every check holds:
