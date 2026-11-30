@@ -24,7 +24,8 @@ import Testing
             #expect(throws: BrokerSocketError.alreadyRunning) { try SocketPathLock.claim(socket: socket, attempts: 2) }
             withExtendedLifetime(held) {}
         }
-        #expect(throws: Never.self) { try SocketPathLock.claim(socket: socket, attempts: 1) }
+        // (A few tries: a child being spawned elsewhere may hold a copy of the lock for a moment.)
+        #expect(throws: Never.self) { try SocketPathLock.claim(socket: socket, attempts: 20) }
         #expect(SocketPathLock.path(forSocket: socket) == f.root + "/." + OwnedCaches.socketName(of: F.id(1)) + ".lock")
     }
 
