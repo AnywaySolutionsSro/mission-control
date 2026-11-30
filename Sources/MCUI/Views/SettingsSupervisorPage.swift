@@ -23,6 +23,7 @@ struct SupervisorSettingsPage: View {
             if let host, let key {
                 HostSettingsGate(host: host) { draft in
                     SupervisorSwitchCard(enabled: draft.supervisor.enabled, scheduledIdeas: draft.supervisor.scheduledIdeas)
+                    SupervisorBriefingsCard(briefings: draft.supervisor.briefings)
                     SupervisorSpendCard(budget: budget)
                     SupervisorKeyCard(key: key)
                     SupervisorLimitsCard(limits: draft.supervisor)
@@ -118,6 +119,63 @@ struct SupervisorSwitchCard: View {
             ) {
                 SettingsSwitch(isOn: $scheduledIdeas)
             }
+        }
+    }
+}
+
+/// The daily and weekly briefings: the switch (on by default), the hour from which the day's
+/// briefing may start, and the weekday of the weekly one.
+struct SupervisorBriefingsCard: View {
+    @Binding var briefings: BriefingConfig
+
+    /// The calendar's weekdays by number (1 is Sunday), as the stepper shows them.
+    static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    var body: some View {
+        SettingsCard(title: "Briefings") {
+            SettingsRow(
+                title: "Write a daily briefing",
+                detail: "One quiet item on Home, the first time Octopod is open after the hour below: what finished, what waits on you, what is stuck and what is next. Up to $0.50 a day, within the $1.50 a day shared with scheduled ideas. Never past the warning."
+            ) {
+                SettingsSwitch(isOn: $briefings.enabled)
+            }
+            SettingsRow(title: "From", detail: "The hour of the day the briefing may start.") {
+                StepperValue(text: Self.hour(briefings.dailyHour)) {
+                    Stepper("", value: $briefings.dailyHour, in: BriefingConfig.hours)
+                }
+            }
+            SettingsRow(title: "Weekly on", detail: "That day's briefing covers the whole week instead.") {
+                StepperValue(text: Self.weekday(briefings.weeklyDay)) {
+                    Stepper("", value: $briefings.weeklyDay, in: BriefingConfig.weekdays)
+                }
+            }
+        }
+    }
+
+    /// "08:00".
+    static func hour(_ hour: Int) -> String {
+        String(format: "%02d:00", hour)
+    }
+
+    /// The weekday's name; "Day n" for a number no weekday has.
+    static func weekday(_ day: Int) -> String {
+        BriefingConfig.weekdays.contains(day) ? weekdays[day - 1] : "Day \(day)"
+    }
+}
+
+/// A value and its stepper, as the billing day shows them.
+struct StepperValue<Control: View>: View {
+    let text: String
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: Metrics.md) {
+            Text(verbatim: text)
+                .font(Typography.numeric)
+                .foregroundStyle(Palette.textPrimary)
+                .frame(width: 96, alignment: .trailing)
+            control
+                .labelsHidden()
         }
     }
 }

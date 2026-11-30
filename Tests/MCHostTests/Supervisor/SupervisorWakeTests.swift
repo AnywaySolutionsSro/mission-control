@@ -24,14 +24,16 @@ struct WakeRig {
         await rig.service.waitForRuns()
     }
 
-    init(brain: any SupervisorBrain & Recording, app: SupervisorAppAccess = SupervisorAppAccess()) throws {
+    init(
+        brain: any SupervisorBrain & Recording, app: SupervisorAppAccess = SupervisorAppAccess(), keys: any APIKeyProvider = FakeKeys()
+    ) throws {
         project = try TempProject()
         store = try Store(path: ":memory:")
         clock = TestDate()
         self.brain = brain
         let (clock, logs, listed) = (clock, logs, [project.info])
         service = SupervisorService(
-            store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
+            store: store, keys: keys, budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
             timeline: { _ in [] }, app: app, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { clock.now },
             calendar: TestCalendar.utc, log: { line in logs.withLock { $0.append(line) } }, home: "", brain: brain)
     }

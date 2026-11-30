@@ -61,8 +61,12 @@ extension SupervisorService {
 
     /// Starts at most one wake per project for the followed goals with news that `WakePolicy`
     /// admits, within the day's cap. A goal whose feed item the user dismissed for the same
-    /// step states, snoozed or muted is not woken (`putAway`), and its news is dropped. A project the Supervisor is busy with waits for a later tick.
+    /// step states, snoozed or muted is not woken (`putAway`), and its news is dropped. A
+    /// project the Supervisor is busy with waits for a later tick, and so does every wake when
+    /// the user typed a message while this decided (`userClaims`).
     private func wake(_ candidates: [WakeGoal], plans: [GoalWithSteps], now: Date) async {
+        // A message the user types while this decides wins: nothing launches after it.
+        let claim = userClaims
         let waiting = candidates.filter { followWatch.wanted[$0.id] != nil }
         guard !waiting.isEmpty else { return }
         let budget = BudgetView(await budget().state)
@@ -83,7 +87,7 @@ extension SupervisorService {
             let fresh = group.filter { !putAway($0, now: now) }
             for goal in group where !fresh.contains(goal) { followWatch.wanted[goal.id] = nil }
             guard !fresh.isEmpty, today < WakePolicy.maxPerDay, let project = await project(path),
-                  await refusal(path: path, origin: .event) == nil
+                  await refusal(path: path, origin: .event) == nil, userClaims == claim
             else { continue }
             // From the refusal to the launch nothing suspends.
             guard launch(.wake(fresh), project: project, origin: .event, client: nil).isEmpty else { continue }

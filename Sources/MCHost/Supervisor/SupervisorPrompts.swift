@@ -64,8 +64,10 @@ enum SupervisorPrompts {
         case .doctor:
             "Reply to the user's latest question about their agents' setup, in concise Markdown."
         case .briefing:
-            "Write a short Markdown briefing of the work you are shown: what finished, what waits on the user, " +
-                "what is stuck and what is next. At most 300 words."
+            "No one asked anything in this turn: the host started it on a schedule. Write the briefing in at most five "
+                + "plain sentences and \(briefingCharacters) characters, with no Markdown, lists or headings: what finished, "
+                + "what waits on the user, what is stuck and what is next for each goal the user follows. Use the host's "
+                + "facts and your tools; never say anything happened that they do not show."
         }
     }
 
