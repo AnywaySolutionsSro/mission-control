@@ -47,7 +47,42 @@ done
 # Stale profiles from an earlier run must never be merged into this one.
 find "$(dirname "$CODECOV_JSON")" -maxdepth 1 \( -name '*.profraw' -o -name 'default.profdata' \) -delete 2>/dev/null || true
 
-swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}"
+# Snapshot drift (docs/technical/testing.md, "Snapshot drift under load"): under load a
+# whole-target run now and then lays out an AppKit text field at another font's line height.
+# When the only failures are snapshot mismatches, those tests run once more, alone, in a fresh
+# process with nothing in parallel. A test passes only if it matches there; each one that does
+# is named in a warning (and in .build/snapshot-drift.txt for check.sh). A real change fails
+# both runs. The reference images and the tolerance are the same in both.
+TEST_LOG="$SCRATCH_PATH/tests.log"
+DRIFT_FILE=".build/snapshot-drift.txt"
+rm -f "$DRIFT_FILE"
+tests_status=0
+swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}" 2>&1 | tee "$TEST_LOG" || tests_status=$?
+if [[ $tests_status -ne 0 ]]; then
+    drift_status=0
+    DRIFTED="$(python3 -I scripts/snapshot-drift.py "$TEST_LOG")" || drift_status=$?
+    if [[ $drift_status -ne 3 ]]; then
+        echo "coverage: FAILED, the tests failed" >&2
+        exit 1
+    fi
+    echo "coverage: only snapshots failed; running them again alone: $DRIFTED" >&2
+    # The coverage of the whole run is kept outside the codecov folder, which the second run
+    # empties, and put back after it.
+    if [[ ! -f "$PROFDATA" ]]; then
+        xcrun llvm-profdata merge -sparse "$(dirname "$CODECOV_JSON")"/*.profraw -o "$PROFDATA"
+    fi
+    cp "$PROFDATA" "$SCRATCH_PATH/whole.profdata"
+    if ! swift test --enable-code-coverage --no-parallel "${COVERAGE_FLAGS[@]}" --filter "$DRIFTED"; then
+        echo "coverage: FAILED, snapshots that do not match in a fresh process either: $DRIFTED" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$PROFDATA")"
+    mv "$SCRATCH_PATH/whole.profdata" "$PROFDATA"
+    sed -e 's/\\//g' <<<"$DRIFTED" | tr '|' '\n' > "$DRIFT_FILE"
+    while read -r name; do
+        echo "coverage: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
+    done < "$DRIFT_FILE"
+fi
 
 if [[ ! -f "$PROFDATA" ]]; then
     echo "coverage: profile data not found at $PROFDATA" >&2

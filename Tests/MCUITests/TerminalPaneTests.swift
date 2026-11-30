@@ -15,6 +15,7 @@ final class LaunchRecorder {
 }
 
 @MainActor
+@Suite(.testWindows)
 struct TerminalPaneTests {
     static let system = TerminalSystem.fake(variables: ["PATH": "/usr/bin"], executables: ["/opt/homebrew/bin/tmux"])
 
@@ -77,7 +78,7 @@ struct TerminalPaneTests {
     }
 
     @Test func theTerminalTakesTheKeyboardWhenShownAndWhenClicked() async throws {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
         let other = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
         let terminal = FocusingTerminalView(frame: CGRect(x: 0, y: 40, width: 300, height: 200))
         window.contentView?.addSubview(other)

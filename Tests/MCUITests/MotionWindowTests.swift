@@ -8,6 +8,7 @@ import Testing
 /// keyboard as it is inserted, before its spring has drawn a frame, and keys typed then are
 /// kept; a session fading out after a switch never takes the keyboard.
 @MainActor
+@Suite(.testWindows)
 struct MotionWindowTests {
     @MainActor @Observable final class Shown {
         var palette = false
@@ -36,7 +37,7 @@ struct MotionWindowTests {
     }
 
     func window(_ content: some View) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 720, height: 520), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.contentView = NSHostingView(rootView: content)
@@ -47,7 +48,7 @@ struct MotionWindowTests {
     /// A window on screen, as the composer's hit tests use: AppKit delivers clicks and
     /// SwiftUI runs appearance there. Closed by `defer` in the test.
     func shownWindow(_ content: some View) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 760), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

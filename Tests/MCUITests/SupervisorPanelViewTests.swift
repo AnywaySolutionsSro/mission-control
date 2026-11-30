@@ -45,6 +45,7 @@ enum SupervisorPanelFixtures {
 
 /// The panel's buttons and helpers, called directly.
 @MainActor
+@Suite(.testWindows)
 struct SupervisorPanelActionTests {
     let sent = SentMessages()
 
@@ -122,7 +123,7 @@ struct SupervisorPanelActionTests {
 
 /// The panel over the window, dark and light.
 @MainActor
-@Suite(.snapshots(record: .missing))
+@Suite(.testWindows, .snapshots(record: .missing))
 struct SupervisorPanelSnapshotTests {
     static func window(_ model: AppModel) -> some View {
         RootView(model: model, terminalHost: HostAddress("studio.local"))
@@ -169,6 +170,7 @@ struct SupervisorPanelSnapshotTests {
 /// The real window: the panel's editor takes the keyboard when asked (⌘J or a click), the
 /// window's root steps aside, and Escape closes the panel and gives the keyboard back.
 @MainActor
+@Suite(.testWindows)
 struct SupervisorPanelHitTests {
     func find<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
         guard let view else { return nil }
@@ -179,7 +181,7 @@ struct SupervisorPanelHitTests {
         let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: Fixtures.decisions)))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

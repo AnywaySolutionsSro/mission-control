@@ -10,7 +10,7 @@ import Testing
 /// composer never moves vertically, the session view is never built again, and its
 /// conversation keeps its text width, its scroll place and its follow state while it moves.
 @MainActor
-@Suite(.serialized)
+@Suite(.testWindows, .serialized)
 struct PanelMotionTests {
     typealias F = TimelineFixtures
     static let session = Fixtures.session("s-c333", project: "atelier", status: .working, age: 10, task: "Long read")
@@ -34,7 +34,7 @@ struct PanelMotionTests {
     // MARK: Window
 
     static func window(_ view: some View, reduceMotion: Bool = false, shown: Bool = false, resizable: Bool = false) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: !shown)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
@@ -363,6 +363,7 @@ enum Clicks {
 }
 
 /// The panel's own bookkeeping (`PanelMotion`).
+@Suite(.testWindows)
 struct PanelMotionStateTests {
     @Test func aMoveSettlesOnlyWhenItIsTheLatest() {
         var motion = PanelMotion(isOpen: true)

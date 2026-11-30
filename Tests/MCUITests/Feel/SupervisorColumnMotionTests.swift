@@ -9,7 +9,7 @@ import Testing
 /// their text width (one content height) and rewrap once when it settles. Under Reduce Motion
 /// the column simply goes; a resize past the threshold is not animated.
 @MainActor
-@Suite(.serialized)
+@Suite(.testWindows, .serialized)
 struct SupervisorColumnMotionTests {
     /// Wide enough for the goals column, narrow enough that the thread's messages are under
     /// their 760 pt cap until the column goes (so they rewrap).
@@ -26,7 +26,7 @@ struct SupervisorColumnMotionTests {
     }
 
     static func window(_ model: AppModel, reduceMotion: Bool = false) -> NSWindow {
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
             rootView: SupervisorPage(model: model)
@@ -139,7 +139,7 @@ struct SupervisorColumnMotionTests {
 
     @Test(.timeLimit(.minutes(15))) func theOverlaysStopAboveTheComposer() async throws {
         let model = Self.model()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = NSHostingView(
@@ -173,7 +173,7 @@ struct SupervisorColumnMotionTests {
         for (row, width) in [(SupervisorPaletteRows.Row.goals, 1_100.0), (.memory, 1_100), (.briefing, 900)] {
             let model = Self.model()
             model.apply(.suggestions(items: [SuggestionFixtures.rg, SupervisorPageFixtures.briefing], more: 0, mutes: []))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: CGRect(x: 0, y: 0, width: width, height: 820), styleMask: [.titled], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
             defer { window.close() }

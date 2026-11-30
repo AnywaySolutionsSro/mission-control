@@ -8,6 +8,7 @@ import Testing
 /// LAY1: a suggestion row's button sits on the title's line in a wide row and on its own line
 /// under the text in a narrow one; the title is never cut; the detail shows four lines.
 @MainActor
+@Suite(.testWindows)
 struct SuggestionRowLayoutTests {
     typealias S = SuggestionFixtures
 
@@ -80,7 +81,7 @@ struct SuggestionRowLayoutTests {
         let (model, _) = SupervisorPageFixtures.page()
         model.supervisorPageResized(to: 900)
         #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = NSHostingView(rootView: SupervisorPage(model: model).frame(width: 900, height: 820))

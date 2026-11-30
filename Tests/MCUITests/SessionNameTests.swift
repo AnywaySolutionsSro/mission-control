@@ -7,6 +7,7 @@ import Testing
 /// W4-NAME in the client: how a named session reads everywhere, renaming it from its header
 /// (click, "…" menu, ⌘⇧R, context menus), and naming it as it starts.
 @MainActor
+@Suite(.testWindows)
 struct SessionNameModelTests {
     typealias S = SwitchFixtures
     let sent = SentMessages()
@@ -183,6 +184,7 @@ struct SessionNameModelTests {
 /// The views that name a session: the header's field and name, the "…" menu, the context
 /// menus, and the AppKit field under them.
 @MainActor
+@Suite(.testWindows)
 struct SessionNameViewTests {
     typealias S = SwitchFixtures
 
@@ -254,7 +256,7 @@ struct SessionNameViewTests {
         let model = S.model()
         model.onSend = { sent.record($0) }
         model.openLiveView(sessionId: "s-a111")
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 980, height: 120), styleMask: [.titled], backing: .buffered,
             defer: true)
         let header = SessionHeader(model: model, session: try row(model, "s-a111"), isEnded: false)
@@ -316,7 +318,7 @@ struct SessionNameViewTests {
         // Outside a window there is nothing to move.
         coordinator.sync(text: "a", placeholder: "p", isActive: true)
         #expect(coordinator.field.stringValue == "a" && coordinator.field.placeholderString == "p")
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered,
             defer: true)
         window.contentView?.addSubview(coordinator.field)
@@ -336,6 +338,7 @@ struct SessionNameViewTests {
 /// Naming a session as it starts: New session's optional Name step, and the supervisor
 /// picker's prefilled name.
 @MainActor
+@Suite(.testWindows)
 struct SessionNameStartTests {
     let sent = SentMessages()
 

@@ -9,6 +9,7 @@ import Testing
 /// into view, whether the page was closed, open or loading; a late idea or a card drawn
 /// again never takes the keyboard from where the user put it.
 @MainActor
+@Suite(.testWindows)
 struct OpenIdeaWindowTests {
     typealias T = OpenIdeaTests
     typealias F = ProjectFixtures
@@ -17,7 +18,7 @@ struct OpenIdeaWindowTests {
 
     /// The window as the app draws it, with `model` in it.
     func window(_ model: AppModel) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

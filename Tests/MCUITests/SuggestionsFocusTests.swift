@@ -8,6 +8,7 @@ import Testing
 /// From the G7 review: the keyboard is never left nowhere, a shown command is sent only as it
 /// was shown, a refusal brings back only its own rows, and nothing waits forever.
 @MainActor
+@Suite(.testWindows)
 struct SuggestionsFocusTests {
     typealias S = SuggestionFixtures
     let sent = SentMessages()
@@ -78,7 +79,7 @@ struct SuggestionsFocusTests {
         let model = makeModel()
         model.apply(.suggestions(items: [S.rg, S.npm], more: 0, mutes: []))
         model.show(.home)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

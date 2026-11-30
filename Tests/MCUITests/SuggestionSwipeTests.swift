@@ -7,6 +7,7 @@ import Testing
 /// Two-finger swipes on a suggestion row: right does what the row's button does, left what its
 /// menu's Dismiss does, with Undo; the scroll events as AppKit sends them; the mid-swipe hints.
 @MainActor
+@Suite(.testWindows)
 struct SuggestionSwipeTests {
     typealias S = SuggestionFixtures
     let sent = SentMessages()
@@ -323,7 +324,7 @@ struct SuggestionSwipeTests {
         }
         var received: [SwipeEvent] = []
         catcher.receive = { received.append($0); return $0.phase != .began }
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         catcher.frame = CGRect(x: 0, y: 100, width: 400, height: 60)
@@ -337,7 +338,7 @@ struct SuggestionSwipeTests {
         #expect(!catcher.route(began, window: window, at: CGPoint(x: 10, y: 20)))
         #expect(!catcher.route(changed, window: window, at: CGPoint(x: 10, y: 120)))
         // Started in another window, or in none: the same.
-        let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
+        let other = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
         other.isReleasedWhenClosed = false
         defer { other.close() }
         #expect(!catcher.route(began, window: other, at: CGPoint(x: 10, y: 120)))
@@ -363,7 +364,7 @@ struct SuggestionSwipeTests {
     /// A window with a feed scrolled over a composer: `catcher` is a row in the feed's
     /// document, scrolled so its lower part lies under the composer.
     static func feedWindow(_ catcher: SwipeCatcherView) -> (NSWindow, NSView) {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         let root = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         window.contentView = root
@@ -483,7 +484,7 @@ struct SuggestionSwipeTests {
 
     @Test func theDefaultMonitorIsAppKitsAndIsRemovedWithTheRow() {
         let catcher = SwipeCatcherView()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [], backing: .buffered, defer: true)
+        let window = TestWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView?.addSubview(catcher)

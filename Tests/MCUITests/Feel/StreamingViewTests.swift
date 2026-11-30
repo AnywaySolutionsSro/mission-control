@@ -8,7 +8,7 @@ import Testing
 /// The real views in a window, where SwiftUI decides: text that streams does not animate,
 /// and a reading user's row stays where it is (spec §8a.5, audit F4 and F16).
 @MainActor
-@Suite(.serialized)
+@Suite(.testWindows, .serialized)
 struct StreamingViewTests {
     /// A window that is never shown, with `view` as its content, laid out.
     @MainActor final class Stage<Content: View> {
@@ -17,7 +17,7 @@ struct StreamingViewTests {
 
         init(_ view: Content, size: CGSize) {
             host = NSHostingView(rootView: view)
-            window = NSWindow(
+            window = TestWindow(
                 contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
             window.contentView = host
             settle()

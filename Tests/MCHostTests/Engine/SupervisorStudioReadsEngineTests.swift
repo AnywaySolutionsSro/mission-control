@@ -137,11 +137,14 @@ private final class SlowRunner: ProcessRunning, Sendable {
         let h = try await EngineHarness(scripts: DriveScripts.idle)
         defer { h.cleanup() }
         let id = try await h.start()
-        let slow = sources(SlowRunner(.seconds(3)), deadline: .milliseconds(200))
+        // The runner answers only after an hour, so a call that comes back at all came back at
+        // its deadline. The bound on the time is generous on purpose: a busy machine stretched
+        // the 200 ms deadline past 2 s in a loaded gate; two minutes is far below the hour.
+        let slow = sources(SlowRunner(.seconds(3_600)), deadline: .milliseconds(200))
         let began = ContinuousClock.now
         #expect(await h.engine.supervisorPorts(sessionIds: [id], using: slow) == nil)
         #expect(await h.engine.supervisorHealth(sessionIds: [id], using: slow) == nil)
-        #expect(ContinuousClock.now - began < .seconds(2))
+        #expect(ContinuousClock.now - began < .seconds(120))
         await h.engine.stopAgent(of: id)
     }
 
