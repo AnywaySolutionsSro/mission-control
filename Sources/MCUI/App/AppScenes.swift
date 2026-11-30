@@ -154,6 +154,12 @@ public struct AppCommands: Commands {
                 .keyboardShortcut("/")
             Button("Supervisor Doctor", action: actions.toggleSupervisorDoctor)
                 .keyboardShortcut("j", modifiers: [.shift, .command])
+            Button("Show or Hide Goals Column", action: actions.toggleGoalsColumn)
+                .keyboardShortcut("g", modifiers: [.control, .command])
+                .disabled(!actions.canToggleGoalsColumn)
+            Button("Show or Hide Suggestions", action: actions.toggleFeedColumn)
+                .keyboardShortcut("u", modifiers: [.control, .command])
+                .disabled(!actions.canToggleFeedColumn)
         }
         CommandGroup(after: .appSettings) {
             Button("Change Role…", action: actions.changeRole)
@@ -253,6 +259,11 @@ struct CommandActions {
     func endSession() { perform(.endSession) }
     func toggleSupervisor() { perform(.toggleSupervisor) }
     func toggleSupervisorDoctor() { perform(.toggleSupervisorDoctor) }
+    func toggleGoalsColumn() { perform(.toggleGoalsColumn) }
+    /// On the Supervisor page only; the feed's only while the page is too narrow for its column.
+    var canToggleGoalsColumn: Bool { isRunning && shell.model.canToggleGoalsColumn }
+    var canToggleFeedColumn: Bool { isRunning && shell.model.canToggleFeedColumn }
+    func toggleFeedColumn() { perform(.toggleFeedColumn) }
 
     /// The sidebar's pin, for the View menu. It applies in every phase.
     var keepSidebarOpen: Binding<Bool> {

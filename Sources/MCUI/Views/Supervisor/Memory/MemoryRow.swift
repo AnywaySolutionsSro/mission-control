@@ -2,7 +2,8 @@ import MCProtocol
 import SwiftUI
 
 /// One note: its kind and scope, "check" when it was not confirmed for 90 days, the text and a
-/// decision's reason, each one line, cleaned. While it is being edited, the field instead.
+/// decision's reason, cleaned, then what waits on the Studio or (selected) the row's keys on a
+/// line of their own. While it is being edited, the field instead.
 struct MemoryRow: View {
     let model: AppModel
     let note: MemoryNoteModel
@@ -29,18 +30,10 @@ struct MemoryRow: View {
                     .lineLimit(1)
                 if note.isStale {
                     Chip(text: "check", tone: .signal, symbol: "clock.badge.questionmark")
+                        .fixedSize()
                         .help(Self.staleHelp(note))
                 }
-                Spacer(minLength: Metrics.sm)
-                if let state = Self.state(note, in: memory) {
-                    Text(verbatim: state)
-                        .font(Typography.small)
-                        .foregroundStyle(Palette.textTertiary)
-                } else if isSelected, let hint = Self.hint(note) {
-                    Text(verbatim: hint)
-                        .font(Typography.small)
-                        .foregroundStyle(Palette.textTertiary)
-                }
+                Spacer(minLength: 0)
             }
             Text(verbatim: note.text)
                 .font(Typography.secondary)
@@ -52,6 +45,16 @@ struct MemoryRow: View {
                     .font(Typography.small)
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(2)
+            }
+            // On a line of its own, so a narrow column never squeezes the chips.
+            if let state = Self.state(note, in: memory) {
+                Text(verbatim: state)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
+            } else if isSelected, let hint = Self.hint(note) {
+                Text(verbatim: hint)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textTertiary)
             }
         }
         .padding(.horizontal, Metrics.sm)

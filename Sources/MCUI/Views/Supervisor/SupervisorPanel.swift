@@ -65,6 +65,9 @@ struct SupervisorPanel: View {
     let model: AppModel
     let panel: SupervisorPanelStore
     var isDocked = false
+    /// The thread and the composer are at most this wide, centred (the Supervisor page's
+    /// main column, so a line stays readable); nil fills the panel.
+    var maxContentWidth: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.md) {
@@ -72,17 +75,22 @@ struct SupervisorPanel: View {
             if model.supervisorPanelBudget?.state == .notConfigured {
                 SupervisorPanelNotConfigured()
             } else {
-                HStack(spacing: Metrics.xs + 2) {
-                    if panel.isDoctor {
-                        SupervisorDoctorNote(project: model.panelContextProject?.name)
-                    } else {
-                        SupervisorContextChip(model: model, panel: panel)
+                VStack(alignment: .leading, spacing: Metrics.md) {
+                    HStack(spacing: Metrics.xs + 2) {
+                        if panel.isDoctor {
+                            SupervisorDoctorNote(project: model.panelContextProject?.name)
+                        } else {
+                            SupervisorContextChip(model: model, panel: panel)
+                        }
+                        SupervisorDoctorSwitch(model: model)
                     }
-                    SupervisorDoctorSwitch(model: model)
+                    SupervisorPanelThread(model: model, panel: panel)
+                    SupervisorQuickActions(model: model)
+                    SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
+                        .background { ComposerTopReader() }
                 }
-                SupervisorPanelThread(model: model, panel: panel)
-                SupervisorQuickActions(model: model)
-                SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
+                .frame(maxWidth: maxContentWidth ?? .infinity)
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(Metrics.lg)
@@ -217,10 +225,15 @@ struct SupervisorContextChip: View {
 }
 
 /// The global thread, bubbles as in the session view; the user's show what they were
-/// looking at when they sent them.
+/// looking at when they sent them. While a side column beside it moves
+/// (`conversationWidthChange`, the Supervisor page's goals column), its messages hold one
+/// width, as a session's conversation does (`ConversationList.Seen.heldWidth`), and rewrap
+/// once when the move settles.
 struct SupervisorPanelThread: View {
     let model: AppModel
     let panel: SupervisorPanelStore
+    @State private var hold = ConversationList.Seen()
+    @Environment(\.conversationWidthChange) private var widthChange
 
     var body: some View {
         ScrollView {
@@ -255,10 +268,17 @@ struct SupervisorPanelThread: View {
                 }
             }
             .padding(.vertical, Metrics.xxs)
+            .modifier(HoldsWidth(width: hold.heldWidth(change: widthChange)))
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width, action: widthChanged)
         .scrollIndicators(.never)
         .defaultScrollAnchor(.bottom)
         .frame(maxHeight: .infinity)
+    }
+
+    /// The thread's width, for the next hold.
+    func widthChanged(_ width: CGFloat) {
+        hold.width = width
     }
 
     static func placeholder(_ panel: SupervisorPanelStore) -> String {
@@ -367,5 +387,24 @@ struct SupervisorPanelNotConfigured: View {
         }
         .padding(Metrics.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Where the composer's top is in the Supervisor page's columns (`SupervisorPageColumns.space`),
+/// so a column shown over the thread ends above it.
+struct ComposerTopKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct ComposerTopReader: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(
+                key: ComposerTopKey.self, value: proxy.frame(in: .named(SupervisorPageColumns.space)).minY)
+        }
     }
 }

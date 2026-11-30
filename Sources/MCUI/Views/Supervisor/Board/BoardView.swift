@@ -7,9 +7,13 @@ import SwiftUI
 /// brief (or asks the Supervisor for one), `n` adds a goal, `e` edits its title, `x` marks
 /// done, `f` follows and ⌫ removes. Edits show at once and go back if the Studio refuses
 /// them. Nothing here takes the keyboard by itself. Shown only by a host that serves it.
+///
+/// Compact (the Supervisor page's narrow column), the rows wrap instead of cutting their
+/// titles, and with no open goal the board says only "No open goals" beside New goal.
 struct BoardView: View {
     let model: AppModel
     let projectPath: String?
+    var isCompact = false
     @FocusState private var focused: Bool
 
     private var board: GoalBoardStore { model.board }
@@ -19,19 +23,19 @@ struct BoardView: View {
             header
             if !board.hasLoaded {
                 quiet(Self.loadingText)
-            } else if board.shownGoals.isEmpty, model.boardEditor == nil {
-                quiet(Self.emptyText)
+            } else if let empty = Self.emptyText(board, editing: model.boardEditor != nil, compact: isCompact) {
+                quiet(empty)
             }
             if let editor = model.boardEditor, editor.goalId == nil {
                 GoalTitleField(model: model)
             }
             VStack(alignment: .leading, spacing: Metrics.xxs) {
                 ForEach(board.shownGoals) { plan in
-                    GoalRow(model: model, plan: plan, isSelected: isSelected(plan.id), onTap: take)
+                    GoalRow(model: model, plan: plan, isSelected: isSelected(plan.id), isCompact: isCompact, onTap: take)
                     ForEach(Array(Self.shownSteps(plan, in: board).enumerated()), id: \.element.id) { index, step in
                         StepRow(
                             model: model, step: step, number: index + 1, isNext: BoardProgress.next(in: plan.steps)?.id == step.id,
-                            isSelected: isSelected(step.id), onTap: take)
+                            isSelected: isSelected(step.id), isCompact: isCompact, onTap: take)
                     }
                 }
             }
@@ -111,6 +115,17 @@ struct BoardView: View {
 
     static let loadingText = "Loading goals…"
     static let emptyText = "No goals yet. Add one with New goal, or ask the Supervisor for a plan."
+    static let noOpenGoalsText = "No open goals"
+
+    /// The line shown instead of goals: none at all, or (compact) none open; nil while a new
+    /// goal's title is being typed or there is something to show.
+    static func emptyText(_ board: GoalBoardStore, editing: Bool, compact: Bool) -> String? {
+        guard !editing else { return nil }
+        if board.shownGoals.isEmpty {
+            return compact ? noOpenGoalsText : emptyText
+        }
+        return compact && !board.shownGoals.contains { GoalBoardStore.isOpen($0.goal) } ? noOpenGoalsText : nil
+    }
 
     /// The key of New goal, shown while the board has the keyboard (the only time it works).
     static func newGoalHint(_ board: GoalBoardStore) -> String? {

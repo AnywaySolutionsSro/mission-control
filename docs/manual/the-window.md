@@ -70,7 +70,7 @@ When nothing has been decided for you yet, the area says "Nothing decided for yo
 
 ## Supervisor
 
-The supervisor's page: see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page). ⌘4 opens it with the keyboard in its message field.
+The supervisor's page: see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page). ⌘4 opens it with the keyboard in its message field. Goals or memory sit in a narrow column on the left, the supervisor's thread in the wide middle column and the suggestions on the right. ⌃⌘G hides or shows the left column; on a narrow window it and the suggestions (⌃⌘U) show over the thread instead.
 
 ## Dashboard
 

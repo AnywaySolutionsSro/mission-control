@@ -8,16 +8,18 @@ Nothing here acts by itself. Every update, every dismissal and every mute is you
 
 - **Home** has a **Suggestions** card under **Usage**. It lists everything, urgent first, then soon, then the oldest. It shows at most 50; under them, "12 more, shown as you clear these" counts the rest. With nothing to suggest it says "Nothing to suggest right now."
 - **A project page** shows its own **Suggestions** above **Ideas**, only when it has any: problems in that project's agent setup. The project's ideas stay in **Ideas**.
-- **The Supervisor page** shows the same list as Home (see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page)).
+- **The Supervisor page** shows the same list as Home in its right column (see [The Supervisor page](project-page-and-supervisor.md#the-supervisor-page)). On a narrow window it is hidden; **Suggestions** or ⌃⌘U shows it over the thread.
 - **The sidebar** shows the number on **Home**, as a quiet count.
 
 A new suggestion only changes the count and the list. It never opens anything, never shows a sheet and never takes the keyboard from what you are typing.
 
 ## Each row
 
-A row shows the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal), and **Briefing**: see [Briefings](project-page-and-supervisor.md#briefings)), the title and a detail such as "14.1.0 → 14.1.1 (Homebrew)". A red icon is urgent, an amber one is soon.
+A row shows the whole title, wrapping onto as many lines as it needs, then the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal), and **Briefing**: see [Briefings](project-page-and-supervisor.md#briefings)), then a detail such as "14.1.0 → 14.1.1 (Homebrew)" in the regular text size. A red icon is urgent, an amber one is soon.
 
-The button on the right does one thing:
+A long detail shows four lines. Click the row (or move onto it with `j` / `k`) to read all of it; Escape, which leaves the list, shortens it again.
+
+The row's button sits on the title's line when the row is wide (Home on a wide window), and on its own line under the text when it is narrow (the Supervisor page, a project page). The **⋯** menu always sits on the title's line. The button does one thing:
 
 | Button | What happens |
 |---|---|

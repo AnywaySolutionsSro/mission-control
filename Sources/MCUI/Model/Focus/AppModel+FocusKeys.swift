@@ -207,9 +207,14 @@ extension AppModel {
             grants: grantsAvailable)
             + ShortcutCatalog.assistant(
                 thread: hostServesAssistant && (projectPage != nil || supervisorPanel.isOpen || isShowingSupervisorPage),
-                board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals)),
-                memory: isShowingSupervisorPage && supervisorPage.tab == .memory, palette: true)
+                board: hostServesAssistant && (projectPage != nil || (isShowingSupervisorPage && supervisorPage.tab == .goals && isGoalsColumnShown)),
+                memory: isShowingSupervisorPage && supervisorPage.tab == .memory && isGoalsColumnShown, palette: true)
             + (suggestions.hasKeyboard || projectFeed?.hasKeyboard == true ? ShortcutCatalog.suggestions : [])
+    }
+
+    /// The Supervisor page's goals or memory column is on screen (a column or over the thread).
+    var isGoalsColumnShown: Bool {
+        supervisorPage.columns.goals.isShown
     }
 
     // MARK: Rewind by keys
