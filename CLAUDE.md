@@ -36,6 +36,9 @@ The repository keeps two sets of Markdown documentation. They must always descri
 - **Gate:** `scripts/check.sh` must pass, with 100% coverage.
 - **Security first:**
   - Tests never touch real user data, `~/.claude`, `~/.codex`, or the `-L mission-control` tmux server.
-  - Nothing ever modifies the user's global agent configs.
-  - Exception, for building the Supervisor doctor's config-change card (task S18) only: the shipped app may edit `~/.claude/settings.json` or `~/.codex/config.toml` after the user clicks the card. The card shows the exact change first and keeps a backup. Development, tests and agents still never touch these files.
+  - Octopod never changes the user's global agent configs (`~/.claude/settings.json`, `~/.claude.json`, `~/.codex/config.toml` and the like) on its own. The shipped app changes them only in the cases below, each one only after the user's click, with the exact change shown first:
+    - **The Doctor's config-change card (S18):** the app edits `~/.claude/settings.json` or `~/.codex/config.toml` itself and keeps a backup.
+    - **MCP servers (MCP1):** the app adds, edits, removes and signs in to MCP servers only through the agents' own commands (`claude mcp …`, `codex mcp …`, Claude's `mcp_authenticate`). Those commands write the agents' configs; Octopod never writes those files itself. From a laptop, Touch ID confirms the exact command.
+  - When the app runs an agent's CLI for the user (a session, a sign-in, a usage Refresh), the CLI may update its own state files, as it does when run by hand. That is the agent's own behaviour, not Octopod editing its configs.
+  - Development, tests and agents never touch any of these files and never run the real `claude` or `codex`, not even with `--help`. Learn CLI shapes from fixtures and docs; anything that needs a live run goes to `docs/notes/live-checks.md` for the owner.
 - **Commits:** local only. Commits are `<type>: <description>`. Nothing is pushed without the owner's go-ahead.
