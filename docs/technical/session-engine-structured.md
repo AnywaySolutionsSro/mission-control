@@ -1891,6 +1891,13 @@ Every refusal of a message with a `clientId` before it reached an agent (steps 1
 
 `RecentInputs` holds each connection weakly, so a connection that went is released. It keeps at most 4 096 tracked messages and forgets the oldest half at a time. A message that was `dropped` stays dropped, and a `delivered` one never goes back to `queued`.
 
+**Across a restart of the host** (Z3 M-2). `RecentInputs` is memory only, so each message with a `clientId` is also kept in the store's `sent_inputs` (`Store+Inputs.swift`, at most 4 096, the newest):
+
+- before it goes to the agent, with no state (`keepSent` in `deliver`): a host that dies before it hears back cannot tell whether it landed;
+- then with what became of it: the answer's state, `dropped` when the agent refused it, and each later `AgentEvent.inputState` (`inputStateArrived`). A timed-out write stays without a state.
+
+A `clientId` this run does not track is looked up there before anything is sent (`storedRepeat`): a known state is answered with that `inputState`, no state with `mayNotHaveBeenSent`, another session's id with `dropped` and "invalid message". Nothing is sent again. A store that cannot be read or written is logged and the message is sent: within one run `RecentInputs` still guards it.
+
 ### Input states, taking back and interrupting
 
 - `AgentEvent.inputState` updates the tracked message and goes to the `ClientOutbox` of the connection that sent it, or repeated it and is still open, and to no other (`inputStateArrived`).
