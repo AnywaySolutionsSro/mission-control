@@ -57,7 +57,13 @@ TEST_LOG="$SCRATCH_PATH/tests.log"
 DRIFT_FILE=".build/snapshot-drift.txt"
 rm -f "$DRIFT_FILE"
 tests_status=0
-swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}" 2>&1 | tee "$TEST_LOG" || tests_status=$?
+# The run's Swift Testing events (testing.md, "A helper that stops"): SwiftPM hands each helper
+# a file of its own and joins them here at the end. While the run goes on, check.sh's watchdog
+# reads a stalled helper's own file and names the tests that started and never ended.
+EVENTS="$SCRATCH_PATH/test-events.jsonl"
+rm -f "$EVENTS"
+swift test --enable-code-coverage --parallel "${COVERAGE_FLAGS[@]}" \
+    --experimental-event-stream-output "$EVENTS" --experimental-event-stream-version 0 2>&1 | tee "$TEST_LOG" || tests_status=$?
 if [[ $tests_status -ne 0 ]]; then
     drift_status=0
     DRIFTED="$(python3 -I scripts/snapshot-drift.py "$TEST_LOG")" || drift_status=$?

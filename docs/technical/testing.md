@@ -12,18 +12,27 @@ The gate is `scripts/check.sh`. It must pass, with nothing missed by coverage, b
 4. `scripts/terminal-parity-selftest.sh`: `terminal-parity.sh`'s exit status on a failed and a clean run, with a stand-in app that exits at once, so no host, broker or agent starts. It needs `tmux`, `jq`, `python3`, `git`, `uuidgen` and `openssl` (`ph_require`).
 5. A grep over `Sources/` that fails on `print(`, `debugPrint(`, `dump(`, `NSLog(` or the word `TODO`.
 
-It also runs `python3 -I scripts/snapshot-drift.py --self-test`. Before `check: OK` at the end, it repeats each drift warning from step 2.
+It also runs `python3 -I scripts/snapshot-drift.py --self-test` and `python3 -I scripts/open-tests.py --self-test`. Before `check: OK` at the end, it repeats each drift warning from step 2.
 
 The tests never outlive the check. `swift test` runs each test target in a `swiftpm-testing-helper` process. A test that never ends keeps its helper alive: a `.timeLimit` only cancels the test, and a test that ignores cancellation runs on, so the run never finishes. A run stopped from outside (`timeout`, Ctrl-C) used to leave its helpers behind too, with their test windows. So `scripts/check.sh`:
 
 - runs `scripts/coverage.sh` in the background, in a process group of its own, and waits for it, so a stop from outside reaches its traps at once;
 - on every exit, passed, failed or stopped, ends that whole group, its watchdog, and its own helpers (`TERM`, then `KILL`). It finds the helpers by their bundle path in the coverage build (`swiftpm-testing-helper --test-bundle-path <worktree>/.build/coverage/`, with the real path of the worktree and its special characters escaped). A `swift test` of the same worktree in `.build` is left alone;
 - exits 143 on `TERM` and 130 on `INT`;
-- treats a check still running `MC_TEST_DEADLINE` seconds after it started (2 400 by default; the build counts) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. `check-slot.sh`, which stops a check after 1 500 s, passes 1 380, so the stacks are saved first;
+- treats a check still running `MC_TEST_DEADLINE` seconds after it started (2 400 by default; the build counts) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, names the tests the helper started and never ended (`check: helper <pid> never ended test <id>`, see below), then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. `check-slot.sh`, which stops a check after 1 500 s, passes 1 380, so the stacks are saved first;
 - when the script itself is killed (`KILL`, no trap runs), the watchdog sees it gone within two seconds, ends the test step's group and the helpers, and exits;
 - fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
 
-Such a hang was seen once in a loaded gate (FLK22). About three minutes in, the `MCHostTests` helper stopped making progress: its main thread waited in its run loop, every pooled thread was idle, it had no child process, and no time-limit issue was ever reported. The run's output stopped in the middle of a line. The cause is not known. The deadline is what ends such a run and keeps its stacks.
+### A helper that stops
+
+A test that awaits something that never comes holds no thread. Its helper's stacks then show only idle threads: the main thread in its run loop and the pooled threads parked. Such a stall was seen once in a loaded gate (FLK22), in the `MCHostTests` helper. The stacks cannot name the test, and neither can the log:
+
+- `swift test` writes its output in blocks when it goes to a pipe (`coverage.sh` pipes it through `tee`). Nothing reaches the log for many seconds, and the last block ends wherever the buffer was cut. So the log's last line (in FLK22, `CheckProcessRunnerTests.aCheckStartedWhileQuittingIsKilledAtOnce`, cut in the middle) only says roughly how far the run had got. It does not name the stalled test, and an issue the run recorded later, a time limit's included, may still be in the buffer.
+- Swift Testing starts every test at once, so the run's order says nothing either.
+
+So `coverage.sh` asks `swift test` for Swift Testing's event stream (`--experimental-event-stream-output .build/coverage/test-events.jsonl --experimental-event-stream-version 0`). SwiftPM gives each helper a file of its own, named on the helper's command line, and joins them into that file at the end. The helper writes each event as it happens. When the deadline passes, the watchdog reads each stalled helper's file with `scripts/open-tests.py`, copies it to `.build/hung-helper-<pid>-events.jsonl`, and prints every test that started and never ended. `scripts/check-selftest.sh` checks this with a stand-in helper whose stream holds one test that ended and one that never did.
+
+The cause of the FLK22 stall is not known yet. FLK23 ran the `MCHostTests` helper about 75 times under a load of 70 to 130 (debug and coverage builds, up to five helpers at once, plus `swift test` piped through `tee` as the gate runs it), and no run stalled. The next stall in a real gate names its test.
 
 `scripts/check-selftest.sh` checks this, and `check.sh` runs it. It starts `check.sh` with a stand-in for the build and the test step (`MC_CHECK_BUILD`, `MC_CHECK_COVERAGE`), which starts a child and a grandchild and waits. It stops the check with `TERM`, `INT` and `KILL`, and checks the exit status (143, 130, 137) and that no process of the test step and no watchdog is left.
 
