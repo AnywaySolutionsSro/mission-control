@@ -17,7 +17,7 @@ Start with [architecture.md](architecture.md).
 
 | Page | Covers |
 |---|---|
-| [architecture.md](architecture.md) | The Studio host inside the app, the laptop client, roles, ssh and Tailscale, `mc-relay`, `mc-hook`, a permission request end to end |
+| [architecture.md](architecture.md) | The Studio host inside the app, the laptop client, roles, ssh and Tailscale, `mc-relay`, a permission request end to end |
 | [targets.md](targets.md) | Every SwiftPM target: purpose, main types with paths, dependencies |
 | [wire-protocol.md](wire-protocol.md) | `ClientMessage` and `ServerMessage`, the line codec and its limits, events, snapshots, sequence numbers, versions |
 | [security.md](security.md) | Where each control lives and the invariants to keep. Links to [SECURITY.md](../../SECURITY.md) |

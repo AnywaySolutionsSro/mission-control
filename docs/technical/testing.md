@@ -53,7 +53,6 @@ All tests use Swift Testing (`import Testing`). There is one test target per lib
 | `MCSocketTests` | The Unix socket server and client |
 | `MCCoreTests` | The rules engine: `RuleEngineTests.swift`, `EvasionTests.swift`, `ShellSplitterTests.swift`, `ReadScopeTests.swift`, `ArtifactScopeTests.swift`, `SensitiveNamesTests.swift` |
 | `MCHostTests` | The engine, store, migrations, tmux control, parsers, git, review, supervisor, artifacts, attachments, ports, health, housekeeping, phone approvals, resilience |
-| `MCHookKitTests` | `HookRunner`, the Codex hook path |
 | `MCClientTests` | `HostConnection`, ssh command lines, heartbeat, reconnect triggers, the offline cache, forwards, downloads, uploads |
 | `MCAccessTests` | The app key, `authorized_keys` lines, the presence key |
 | `MCRelayKitTests` | `mc-relay`'s classification, bridge and forward |
@@ -242,7 +241,8 @@ Cases:
 - the installed `mc-relay` bridges the control socket and refuses a shell command;
 - `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
 - the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
-- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`).
+- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`);
+- the bundle's `Contents/MacOS` holds exactly `Octopod`, `mc-relay` and `octopod-agentd`.
 
 The script never touches the host's real folder or the user's own tmux servers.
 

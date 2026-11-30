@@ -363,7 +363,7 @@ Pushing a tag alone starts nothing. Don't tag by hand a version that the automat
       - `Autoupdate`;
       - `Updater.app`;
       - `Sparkle.framework`;
-      - `mc-hook`;
+      - each helper in `Contents/MacOS` (`mc-relay`, `octopod-agentd`);
       - the main executable;
       - the bundle.
    5. `scripts/release.sh package` takes over:

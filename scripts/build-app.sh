@@ -32,7 +32,7 @@ readonly ICON="Resources/AppIcon.icns"
 readonly DEV_ICON="Resources/AppIcon-Dev.icns"
 readonly DEV_NAME="Octopod Dev"
 readonly BUNDLE_ID="app.missioncontrol.MissionControl"
-readonly BINARIES=(Octopod mc-hook mc-relay octopod-agentd)
+readonly BINARIES=(Octopod mc-relay octopod-agentd)
 readonly KEY_PLACEHOLDER="__SPARKLE_PUBLIC_ED_KEY__"
 readonly FRAMEWORKS_RPATH="@executable_path/../Frameworks"
 readonly LAUNCH_CHECK_SECONDS=2
@@ -188,8 +188,7 @@ sign "$sparkle/Autoupdate"
 sign "$sparkle/Updater.app"
 sign "$framework"
 
-sign --identifier "$BUNDLE_ID.mc-hook" "$contents/MacOS/mc-hook"
-# The forced command behind the app's SSH key. Like mc-hook it gets no entitlements.
+# The forced command behind the app's SSH key. It gets no entitlements.
 sign --identifier "$BUNDLE_ID.mc-relay" "$contents/MacOS/mc-relay"
 # The per-session broker that outlives the app. No entitlements either.
 sign --identifier "$BUNDLE_ID.octopod-agentd" "$contents/MacOS/octopod-agentd"

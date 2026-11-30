@@ -169,7 +169,7 @@ If a session in Octopod already runs a conversation such a terminal may run too,
 - The conversation stays on disk. After an End, resume it from **Session › Resume a Conversation…**.
 - Nothing is ended without your click. A terminal that ends by itself leaves the list within a few seconds.
 
-Octopod never types into these terminals and never reads their screens; anything they ask, you answer in the terminal. When it starts, Octopod also deletes what the old terminal sessions kept in its own data folder: their hook settings files and hook socket. Your `~/.claude` and `~/.codex` are never touched.
+Octopod never types into these terminals and never reads their screens; anything they ask, you answer in the terminal. When it starts, Octopod also deletes what the old terminal sessions kept in its own data folder: their hook settings files, hook socket and the copy of the old hook program. Octopod no longer ships that program. Your `~/.claude` and `~/.codex` are never touched.
 - The buttons need a live connection.
 
 The same banner lists a Codex session whose agent Octopod cannot take over: its agent was started with write access in a folder that Codex no longer trusts. The row says "Codex no longer trusts this folder, so Octopod cannot take its agent over". **End** stops that agent and keeps the session; its next message starts a new agent, which follows the folder's trust as Codex records it now. If there are no terminal rows, the banner reads **1 agent Octopod cannot take over is still running**.

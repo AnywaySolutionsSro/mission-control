@@ -58,15 +58,6 @@ public enum SessionRestriction: String, Codable, Sendable {
     case untrustedFolder
 }
 
-/// A question an agent asks before it works in a folder, which only the user may answer:
-/// accepting it lets the folder's own hooks, MCP servers and permission rules run.
-public enum TrustPrompt: String, Codable, Sendable, Hashable {
-    /// "Do you trust this folder?" (Claude Code, Codex).
-    case folder
-    /// "Hooks need review" (Codex).
-    case hooks
-}
-
 public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let id: String
     public let name: String
@@ -76,20 +67,12 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public let task: String?
     public let agent: AgentKind
     public let permissionMode: PermissionMode
-    /// `true` when the session seems stuck on a screen the host does not recognise, so the
-    /// user should look at its terminal. `nil` (omitted on the wire) otherwise, and from a
-    /// host that predates it.
-    public let needsTerminal: Bool?
     /// The model's display name from the agent's status line (`Opus 5.5`), if reported.
     public let model: String?
     /// How much of the context window is used, 0...100, if reported.
     public let contextUsedPercent: Double?
     /// The session's cost estimate in US dollars (a list-price estimate on a subscription).
     public let costUSD: Double?
-    /// The trust question the session's agent is showing, which the host never answers by
-    /// itself. `nil` (omitted on the wire) when there is none, and from a host that
-    /// predates it.
-    public let trustPrompt: TrustPrompt?
     /// What the session started in the background and has not heard the end of (Claude
     /// only). `nil` (omitted on the wire) when there is none, when the host cannot tell,
     /// and from a host that predates it.
@@ -114,11 +97,9 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         task: String?,
         agent: AgentKind = .claude,
         permissionMode: PermissionMode = .rules,
-        needsTerminal: Bool? = nil,
         model: String? = nil,
         contextUsedPercent: Double? = nil,
         costUSD: Double? = nil,
-        trustPrompt: TrustPrompt? = nil,
         backgroundTasks: [BackgroundTaskInfo]? = nil,
         title: String? = nil,
         drive: SessionDrive? = nil,
@@ -132,11 +113,9 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         self.task = task
         self.agent = agent
         self.permissionMode = permissionMode
-        self.needsTerminal = needsTerminal
         self.model = model
         self.contextUsedPercent = contextUsedPercent
         self.costUSD = costUSD
-        self.trustPrompt = trustPrompt
         self.backgroundTasks = backgroundTasks
         self.title = title
         self.drive = drive
@@ -147,18 +126,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(status: SessionStatus, lastActivity: Date) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
-        )
-    }
-
-    /// The same session with the needs-terminal flag set (`true`) or cleared (`nil`).
-    public func with(needsTerminal: Bool?) -> SessionInfo {
-        SessionInfo(
-            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
@@ -167,18 +136,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(backgroundTasks: [BackgroundTaskInfo]?) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
-            backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
-        )
-    }
-
-    /// The same session showing a trust question (or, with `nil`, none).
-    public func with(trustPrompt: TrustPrompt?) -> SessionInfo {
-        SessionInfo(
-            id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
@@ -187,8 +146,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(title: String?) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
@@ -197,8 +156,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(drive: SessionDrive?) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
@@ -207,8 +166,8 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(restriction: SessionRestriction?) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
@@ -222,23 +181,23 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
     public func with(model: String?, contextUsedPercent: Double?, costUSD: Double?) -> SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: status, lastActivity: lastActivity,
-            task: task, agent: agent, permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD, trustPrompt: trustPrompt,
+            task: task, agent: agent, permissionMode: permissionMode,
+            model: model, contextUsedPercent: contextUsedPercent, costUSD: costUSD,
             backgroundTasks: backgroundTasks, title: title, drive: drive, restriction: restriction
         )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, projectPath, status, lastActivity, task, agent, permissionMode, needsTerminal
-        case model, contextUsedPercent, costUSD, trustPrompt, backgroundTasks, title, drive, restriction
+        case id, name, projectPath, status, lastActivity, task, agent, permissionMode
+        case model, contextUsedPercent, costUSD, backgroundTasks, title, drive, restriction
     }
 
     /// A peer that predates `agent` omits it; its sessions are Claude's. An agent or status
     /// this version does not know decodes as `.unknown`. A peer that predates
-    /// `permissionMode` omits it; its sessions ask through the rules. `needsTerminal` is
-    /// optional and a value that is not a boolean reads as absent. The status line values
-    /// are optional and only informative: missing or malformed ones decode as `nil`, as
-    /// does a `trustPrompt` that is missing, malformed or unknown. `drive` and `restriction`
+    /// `permissionMode` omits it; its sessions ask through the rules. The status line values
+    /// are optional and only informative: missing or malformed ones decode as `nil`. An
+    /// older host's `needsTerminal` and `trustPrompt` keys (the old engine) are ignored.
+    /// `drive` and `restriction`
     /// are absent from a host that predates them: a malformed one reads as absent, an unknown
     /// drive as `.structured` and an unknown restriction as none.
     public init(from decoder: any Decoder) throws {
@@ -251,13 +210,9 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         task = try container.decodeIfPresent(String.self, forKey: .task)
         agent = try container.decodeIfPresent(AgentKind.self, forKey: .agent) ?? .claude
         permissionMode = try container.decodeIfPresent(PermissionMode.self, forKey: .permissionMode) ?? .rules
-        needsTerminal = (try? container.decodeIfPresent(Bool.self, forKey: .needsTerminal)) ?? nil
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         contextUsedPercent = try? container.decodeIfPresent(Double.self, forKey: .contextUsedPercent)
         costUSD = try? container.decodeIfPresent(Double.self, forKey: .costUSD)
-        // A question this version does not know, or a value that is not text, reads as none.
-        trustPrompt = ((try? container.decodeIfPresent(String.self, forKey: .trustPrompt)) ?? nil)
-            .flatMap(TrustPrompt.init(rawValue:))
         backgroundTasks = Self.decodeBackgroundTasks(from: container, forKey: .backgroundTasks)
         // Only informative: a missing, malformed or empty name reads as none.
         title = ((try? container.decodeIfPresent(String.self, forKey: .title)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }

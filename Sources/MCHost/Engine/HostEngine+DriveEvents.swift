@@ -316,10 +316,9 @@ extension SessionInfo {
         SessionInfo(
             id: id, name: name, projectPath: projectPath, status: delta.status ?? status,
             lastActivity: delta.status == nil ? lastActivity : now, task: task, agent: agent,
-            permissionMode: permissionMode, needsTerminal: needsTerminal,
-            model: delta.metrics?.model ?? model,
+            permissionMode: permissionMode, model: delta.metrics?.model ?? model,
             contextUsedPercent: delta.metrics?.contextUsedPercent ?? contextUsedPercent,
-            costUSD: delta.metrics?.costUSD ?? costUSD, trustPrompt: trustPrompt, backgroundTasks: backgroundTasks,
+            costUSD: delta.metrics?.costUSD ?? costUSD, backgroundTasks: backgroundTasks,
             title: title, drive: drive, restriction: restriction)
     }
 }

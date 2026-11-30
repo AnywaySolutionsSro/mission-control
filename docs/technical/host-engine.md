@@ -168,7 +168,7 @@ The status follows the driver's events through `SessionReducer`. See [session-en
 - An agent that crashes sets `errored`. An agent that ends by itself sets `interrupted`.
 - A session that was mid-turn when the host went away is `interrupted` at the next start.
 
-`flagged(_:)` (`HostEngine+Events.swift`) adds the in-memory facts to a session before clients see it: `backgroundTasks` and `restriction`. `emit` applies it to every `sessionUpdated`, and the snapshot applies it to every session. The host never sets `needsTerminal` or `trustPrompt`. A session stored without a `drive` reads as structured ([session-engine-tmux.md](session-engine-tmux.md#sessions-without-a-drive)).
+`flagged(_:)` (`HostEngine+Events.swift`) adds the in-memory facts to a session before clients see it: `backgroundTasks` and `restriction`. `emit` applies it to every `sessionUpdated`, and the snapshot applies it to every session. A session stored without a `drive` reads as structured ([session-engine-tmux.md](session-engine-tmux.md#sessions-without-a-drive)).
 
 ## Starting a session
 

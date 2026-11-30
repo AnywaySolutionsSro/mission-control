@@ -59,7 +59,7 @@ import Testing
         // The app's own environment: what the agents and the helpers start from. The engine
         // is handed it (`HostEngine(agentEnvironment:)`), never reads it itself.
         "ProcessInfo.processInfo.environment": [
-            "Sources/mc-hook/main.swift", "Sources/mc-relay/main.swift", "Sources/MCHost/Broker/BrokerMain.swift",
+            "Sources/mc-relay/main.swift", "Sources/MCHost/Broker/BrokerMain.swift",
             "Sources/MCHost/Git/GitHardening.swift", "Sources/MCHost/Process/LoginShellPath.swift",
             "Sources/MCHost/Process/RealProcesses.swift", "Sources/MCUI/App/HostRuntime.swift",
             "Sources/MCUI/App/LaunchOptions.swift", "Sources/MCUI/Model/Feel/FeelBudget.swift",

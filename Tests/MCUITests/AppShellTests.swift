@@ -62,7 +62,7 @@ final class ShellRig {
             makeRuntime: { [weak self] paths, hook, loginItem in
                 self?.runtimes.append((paths, hook, loginItem != nil))
                 return HostRuntime.fake(
-                    paths: paths, hookBinary: URL(fileURLWithPath: "/usr/bin/true"),
+                    paths: paths, helpers: URL(fileURLWithPath: "/usr/bin"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
                 )
             },
@@ -99,7 +99,7 @@ struct AppShellTests {
         #expect(await eventually { shell.model.connection == .connected })
         #expect(rig.runtimes.count == 1)
         #expect(rig.runtimes[0].0 == rig.root.paths)
-        #expect(rig.runtimes[0].1 == nil) // /usr/bin has no mc-hook
+        #expect(rig.runtimes[0].1?.path == "/usr/bin") // the executable's folder
         #expect(rig.runtimes[0].2)
         #expect(rig.login.registrations == 1)
         #expect(shell.terminalHost == nil)

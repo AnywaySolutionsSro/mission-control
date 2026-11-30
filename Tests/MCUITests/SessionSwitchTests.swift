@@ -16,8 +16,7 @@ enum SwitchFixtures {
             .with(backgroundTasks: [BackgroundFixtures.watch]),
         F.session("s-21c9", project: "billing-api", status: .waitingOnMe, age: 360, task: "Upgrade", agent: .codex),
         F.session("s-9b10", project: "docs-site", status: .working, age: 2, task: "Rewrite the guide", agent: .codex),
-        F.session("s-e5d2", project: "search-svc", status: .idle, age: 180, task: "Fix flaky test")
-            .with(trustPrompt: .folder),
+        F.session("s-e5d2", project: "search-svc", status: .idle, age: 180, task: "Fix flaky test"),
     ]
 
     static let atelier = "/Users/me/code/atelier"
