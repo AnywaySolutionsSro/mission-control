@@ -72,20 +72,30 @@ struct SuggestionRowLayoutTests {
         #expect(renderPNG(NSHostingController(rootView: lastBaseline), size: CGSize(width: 200, height: 40)) != nil)
     }
 
-    /// A click in the composer's text tells its owner, through one click recogniser that
-    /// never delays the text view's own handling of the mouse.
-    @Test func aClickInTheComposerTextIsReported() throws {
-        let text = ComposerTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
-        var clicks = 0
-        text.onClick = { clicks += 1 }
-        text.onClick = { clicks += 1 }
-        let recognizer = try #require(text.clickRecognizer)
-        #expect(text.gestureRecognizers.filter { $0 === recognizer }.count == 1 && !recognizer.delaysPrimaryMouseButtonEvents)
-        text.clicked(recognizer)
-        #expect(clicks == 1)
-        // None asked for: none installed.
-        let plain = ComposerTextView(frame: .zero)
-        plain.onClick = nil
-        #expect(plain.clickRecognizer == nil)
+    /// A click in the docked composer's text closes what is over the Supervisor page's
+    /// thread, and the text view's own mouse handling still runs after it. The text view is
+    /// made unselectable for the click: a selectable one runs AppKit's mouse-tracking loop,
+    /// which in the test process waits for, or swallows, events the test runner needs.
+    @Test(.timeLimit(.minutes(15))) func aClickInTheComposerClosesTheOverlays() async throws {
+        let (model, _) = SupervisorPageFixtures.page()
+        model.supervisorPageResized(to: 900)
+        #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: SupervisorPage(model: model).frame(width: 900, height: 820))
+        let all = { PanelMotionTests.all(ComposerTextView.self, in: window.contentView) }
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return !all().isEmpty
+        })
+        let text = try #require(all().first)
+        text.isSelectable = false
+        let point = text.convert(CGPoint(x: 10, y: 5), to: nil)
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        text.mouseDown(with: click)
+        #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .hidden)
     }
 }
