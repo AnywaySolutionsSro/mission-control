@@ -6,7 +6,7 @@ import Testing
 /// Z0 review (ruling on Minor 1): input the Studio refused because it would wake a
 /// wide-mode session is signed once, then sent again behind a `wakeSession`.
 @MainActor
-@Suite struct WakeModelTests {
+@Suite(.timeLimit(.minutes(15))) struct WakeModelTests {
     private static let id = "s-wake"
 
     private func model(mode: PermissionMode = .bypass) -> (AppModel, SentMessages, FakePresenceSigner) {

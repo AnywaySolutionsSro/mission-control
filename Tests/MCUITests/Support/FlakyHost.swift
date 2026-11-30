@@ -60,10 +60,11 @@ final class FlakyHost {
         self.sessions = sessions
         self.pending = pending
         model = AppModel(now: clock.date, clock: { clock.date })
-        model.link.schedule = { [unowned self] delay, body in
+        model.link.schedule = { [weak self] delay, body in
+            guard let self else { return }
             timers.append((clock.date.addingTimeInterval(delay), body))
         }
-        model.onSend = { [unowned self] in received($0) }
+        model.onSend = { [weak self] in self?.received($0) }
         restore()
         model.show(.sessions)
         model.select(session: Self.session)

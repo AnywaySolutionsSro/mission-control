@@ -7,6 +7,7 @@ import Testing
 /// The palette's field and rows, the argument sheet's and output's buttons, the editor's
 /// caret after a completion, and ⌘K from the menu.
 @MainActor
+@Suite(.timeLimit(.minutes(15)))
 struct CommandPaletteViewTests {
     static let id = CommandPaletteTests.id
 
