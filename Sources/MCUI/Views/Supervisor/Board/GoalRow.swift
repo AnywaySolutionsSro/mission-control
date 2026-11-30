@@ -2,11 +2,13 @@ import MCProtocol
 import SwiftUI
 
 /// One goal on the board: its title, how many steps are done, and whether the user follows
-/// it. The title is the user's or the Supervisor's words, drawn on one line, cleaned.
+/// it. The title is the user's or the Supervisor's words, cleaned, drawn on one line; compact
+/// (a narrow column) it wraps, and Follow and the grant key go on a line under it.
 struct GoalRow: View {
     let model: AppModel
     let plan: GoalWithSteps
     let isSelected: Bool
+    var isCompact = false
     let onTap: (UUID) -> Void
 
     var body: some View {
@@ -18,49 +20,35 @@ struct GoalRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: Metrics.sm) {
-            Button(action: fold) {
-                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Palette.textTertiary)
-                    .frame(width: 12)
-            }
-            .buttonStyle(.plain)
-            .help(Self.foldHelp(folded: isFolded))
-            .accessibilityLabel(isFolded ? "Unfold the goal's steps" : "Fold the goal's steps")
-            Image(systemName: plan.goal.status == .done ? "checkmark.circle.fill" : "target")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(plan.goal.status == .done ? Palette.success : Palette.accent)
-            Text(verbatim: Self.title(plan.goal))
-                .font(Typography.bodyEmphasis)
-                .foregroundStyle(plan.goal.status == .done ? Palette.textTertiary : Palette.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: Metrics.sm)
-            if plan.goal.status == .paused {
-                Chip(text: "Paused", tone: .neutral, symbol: nil)
-            }
-            Button(action: follow) {
-                Chip(
-                    text: plan.goal.follows ? "Following" : "Follow", tone: plan.goal.follows ? .accent : .neutral,
-                    symbol: plan.goal.follows ? "eye.fill" : "eye")
-            }
-            .buttonStyle(.plain)
-            .disabled(!model.canEditBoard)
-            .help(Self.followHelp(plan.goal))
-            if model.grantsAvailable, plan.goal.projectPath != nil, plan.goal.status == .active {
-                Button(action: grant) {
-                    Image(systemName: "key")
-                        .font(.system(size: 11, weight: .semibold))
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            HStack(alignment: isCompact ? .firstTextBaseline : .center, spacing: Metrics.sm) {
+                Button(action: fold) {
+                    Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Palette.textTertiary)
+                        .frame(width: 12)
                 }
                 .buttonStyle(.plain)
-                .help(Self.grantHelp)
-                .accessibilityLabel(Self.grantHelp)
+                .help(Self.foldHelp(folded: isFolded))
+                .accessibilityLabel(isFolded ? "Unfold the goal's steps" : "Fold the goal's steps")
+                Image(systemName: plan.goal.status == .done ? "checkmark.circle.fill" : "target")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(plan.goal.status == .done ? Palette.success : Palette.accent)
+                if isCompact {
+                    title.fixedSize(horizontal: false, vertical: true)
+                } else {
+                    title.lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: Metrics.sm)
+                if !isCompact { controls }
+                Text(verbatim: Self.progress(plan))
+                    .font(Typography.monoSmall)
+                    .foregroundStyle(Palette.textTertiary)
             }
-            Text(verbatim: Self.progress(plan))
-                .font(Typography.monoSmall)
-                .foregroundStyle(Palette.textTertiary)
+            if isCompact {
+                HStack(spacing: Metrics.sm) { controls }
+                    .padding(.leading, 12 + 12 + 2 * Metrics.sm)
+            }
         }
         .padding(.horizontal, Metrics.sm)
         .padding(.vertical, Metrics.xs + 2)
@@ -69,6 +57,37 @@ struct GoalRow: View {
         .onTapGesture(perform: tap)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var title: some View {
+        Text(verbatim: Self.title(plan.goal))
+            .font(Typography.bodyEmphasis)
+            .foregroundStyle(plan.goal.status == .done ? Palette.textTertiary : Palette.textPrimary)
+    }
+
+    /// Paused, Follow and the grant key.
+    @ViewBuilder private var controls: some View {
+        if plan.goal.status == .paused {
+            Chip(text: "Paused", tone: .neutral, symbol: nil)
+        }
+        Button(action: follow) {
+            Chip(
+                text: plan.goal.follows ? "Following" : "Follow", tone: plan.goal.follows ? .accent : .neutral,
+                symbol: plan.goal.follows ? "eye.fill" : "eye")
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canEditBoard)
+        .help(Self.followHelp(plan.goal))
+        if model.grantsAvailable, plan.goal.projectPath != nil, plan.goal.status == .active {
+            Button(action: grant) {
+                Image(systemName: "key")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help(Self.grantHelp)
+            .accessibilityLabel(Self.grantHelp)
+        }
     }
 
     static let grantHelp = "Let the Supervisor run this…"

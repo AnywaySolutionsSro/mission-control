@@ -433,7 +433,8 @@ extension AppModel {
     /// or a reply is open, whatever the caller says.
     public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
-            return cancel()
+            // With nothing else to close, a column shown over the Supervisor page's thread goes.
+            return cancel() || closeLastSupervisorOverlay()
         }
         // From anywhere, whatever has the keyboard: one chord ends every grant.
         if intent == .revokeAllGrants {
@@ -447,6 +448,13 @@ extension AppModel {
         if intent == .toggleSupervisorDoctor {
             toggleSupervisorDoctor()
             return true
+        }
+        // The page's columns: layout only, so they work while the composer has the keyboard.
+        if intent == .toggleGoalsColumn {
+            return toggleGoalsColumn()
+        }
+        if intent == .toggleFeedColumn {
+            return toggleFeedColumn()
         }
         if intent == .focusComposer {
             return focusComposerByKey()

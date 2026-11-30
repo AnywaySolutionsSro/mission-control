@@ -82,6 +82,15 @@ final class ComposerTextView: NSTextView {
         return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
     }
 
+    /// A click in the text (the Supervisor page puts away what is shown over its thread),
+    /// told before the text view handles it. Focus given in code never calls it.
+    var onClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+        super.mouseDown(with: event)
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         onFocusChange?(became)

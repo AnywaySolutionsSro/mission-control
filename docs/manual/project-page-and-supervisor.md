@@ -273,20 +273,36 @@ Escape closes the picker without starting anything.
 
 The **Supervisor** area (⌘4, or **Go › Supervisor**) is the supervisor's own page, for every project at once. ⌘4 puts the keyboard in its message field. Nothing on the page takes the keyboard by itself afterwards: new messages, cards and suggestions only appear.
 
-![The Supervisor page on a Studio](../../Tests/MCUITests/__Snapshots__/SupervisorPageTests/thePageShowsBoardThreadAndFeed.supervisor-page-studio-light.png)
+![The Supervisor page on a wide window](../../Tests/MCUITests/__Snapshots__/SupervisorPageLayoutTests/thePageIsDrawnAtAStudiosAndALaptopsWidth.supervisor-layout-1700-3-goals-light.png)
+
+The page has three columns, left to right: **Goals** or **Memory** (narrow), the supervisor's thread (the widest) and **Suggestions**. The title, the number of open goals, the search field and **New session** sit above them.
 
 - **Goals** shows the goals of every project with their plans, as on a project page (see [Goals and plans](#goals-and-plans)), and also the goals of no project. Return on a step of a project's goal opens that project's page and asks there for the step's brief, or moves to its open **Proposed session** card. Return on a step of a goal of no project asks in the supervisor's thread on this page.
 - **Memory** lists what the supervisor remembers: see [Memory](#memory).
-- **The thread** in the middle is the supervisor panel's, docked: the same messages, cards and Doctor switch. Its **Looking at** chip reads **Supervisor · N open goals** on Goals and **Memory · N notes** on Memory; a message sent from it carries the open goals, or the notes the Memory tab lists. ⌘J moves the keyboard into it and out again; Escape leaves it.
+- **The thread** in the middle is the supervisor panel's, docked. On a wide window its messages and message field stay at a readable width, centred in the column. It is the same messages, cards and Doctor switch. Its **Looking at** chip reads **Supervisor · N open goals** on Goals and **Memory · N notes** on Memory; a message sent from it carries the open goals, or the notes the Memory tab lists. ⌘J moves the keyboard into it and out again; Escape leaves it.
 - **Suggestions** is the same feed as on Home, with the same keys and two-finger swipes (see [Swiping a row](suggestions.md#swiping-a-row)).
-- On a wide window (a Studio's) the page has three columns. On a narrower one (a laptop's) the suggestions sit under the goals.
-- With a Studio that has no goals board, the page says so and shows only the thread and the suggestions.
+- With no open goal, **Goals** says only "No open goals" beside **New goal**. Long goal and step titles wrap in the narrow column; **Follow** sits under the goal's title.
+- With a Studio that has no goals board, the first column says so; the thread and the suggestions work as usual.
 
-![The Supervisor page on a laptop](../../Tests/MCUITests/__Snapshots__/SupervisorPageTests/thePageShowsBoardThreadAndFeed.supervisor-page-laptop-light.png)
+### Showing and hiding the columns
+
+- The **Goals** (or **Memory**) button under the page's title, or ⌃⌘G (**View › Show or Hide Goals Column**), hides the first column and gives the thread its width. The page remembers this the next time Octopod starts.
+- On a narrower window (a laptop's) the first column is hidden by itself. The same button or ⌃⌘G shows it over the thread's left edge, without moving the thread; press it again to put it away.
+- On a narrow window (under about 1 000 points for the page) **Suggestions** is hidden too, and a **Suggestions** button appears beside **Goals**. It, or ⌃⌘U, shows the suggestions over the thread's right edge.
+- A column shown over the thread ends above the message field, so it never covers what you type. Escape puts away the one shown last (also from the message field, before Escape's usual effect there); a click on the thread or in the message field puts both away. Leaving the page and coming back puts them away too.
+- **Goals**, **New goal**, **Memory** and **Today's briefing** in ⌘K show their column first (over the thread on a narrow window; on a wide one a hidden **Goals** column comes back), then give it the keyboard.
+- A goal's title or a note you are typing stays when its column hides and is there again when it comes back; an empty title or an unchanged note is just put away.
+- **View › Show or Hide Goals Column** works only on the Supervisor page, and **Show or Hide Suggestions** only when the window is too narrow for the suggestions' column; elsewhere they are dimmed. The keyboard shortcuts list shows the goals' and memory's keys only while their column is on screen.
+- A column never takes the keyboard with it: if its list or field had the keyboard when it went, the keyboard moves to the thread's message field.
+- The **Goals** column slides in and out like the session list: the thread's edge follows it, and the thread's messages keep their line breaks until it stops, then rewrap once. Resizing the window switches it without sliding. With **Reduce motion** on in System Settings it simply appears or goes.
+
+![The Supervisor page on a laptop](../../Tests/MCUITests/__Snapshots__/SupervisorPageLayoutTests/thePageIsDrawnAtAStudiosAndALaptopsWidth.supervisor-layout-1100-3-goals-light.png)
+
+![A narrow window with goals and suggestions shown over the thread](../../Tests/MCUITests/__Snapshots__/SupervisorPageLayoutTests/aNarrowPageIsDrawnWithItsColumnsOverTheThread.supervisor-layout-900-overlays-light.png)
 
 ## Memory
 
-The **Memory** tab of the Supervisor page lists every note the supervisor is shown: the global ones first, then each project's. Each note shows its kind (**Fact**, **Preference** or **Decision**), its project or **Global**, its text and a decision's reason.
+The **Memory** tab of the Supervisor page lists every note the supervisor is shown: the global ones first, then each project's. Each note shows its kind (**Fact**, **Preference** or **Decision**), its project or **Global**, its text and a decision's reason. A selected note lists its keys on a line under its text.
 
 ![Memory](../../Tests/MCUITests/__Snapshots__/MemoryViewTests/theMemoryViewIsDrawn.memory-view-light.png)
 

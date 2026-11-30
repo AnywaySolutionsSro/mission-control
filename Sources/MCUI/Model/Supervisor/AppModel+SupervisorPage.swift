@@ -14,6 +14,7 @@ extension AppModel {
 
     /// The page was chosen (⌘4, the sidebar, the menu): its composer takes the keyboard.
     func supervisorPageShown() {
+        resetSupervisorOverlays()
         supervisorPanel.askedFrom = nil
         supervisorPanel.isFocused = true
     }
@@ -93,12 +94,15 @@ extension AppModel {
             boardArrivedForPage()
         case .goals:
             showSupervisorPage(tab: .goals)
+            revealGoalsColumn()
             takeBoard()
         case .newGoal:
             showSupervisorPage(tab: .goals)
+            revealGoalsColumn()
             beginNewGoal()
         case .memory:
             showSupervisorPage(tab: .memory)
+            revealGoalsColumn()
             takeMemory()
         case .briefing:
             showBriefing()
@@ -153,6 +157,7 @@ extension AppModel {
             return showToast(.info, Self.noBriefingMessage)
         }
         suggestions.select(row.id)
+        revealFeedColumn()
         suggestions.takeKeyboard()
     }
 }

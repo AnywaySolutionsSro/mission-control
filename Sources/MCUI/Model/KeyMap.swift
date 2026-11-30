@@ -191,6 +191,8 @@ public enum KeyIntent: Hashable, Sendable {
     /// The suggestions feed, while its list has the keyboard: Return acts on the row (its
     /// button), `d` or ⌫ dismisses, `s` and `S` snooze (`SuggestionKey`).
     case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
+    /// The Supervisor page's goals column (`⌃⌘G`), and its feed on a narrow page (`⌃⌘U`).
+    case toggleGoalsColumn, toggleFeedColumn
     /// The MCP servers sheet: `n` adds, `e` edits, ⌫ removes, `s` signs in, `r` reads the
     /// list again, `a` shows the other agent's.
     case addMcpServer, editMcpServer, removeMcpServer, signInMcpServer, refreshMcpServers, switchMcpAgent
@@ -219,6 +221,7 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
+        .toggleGoalsColumn, .toggleFeedColumn,
         .addMcpServer, .editMcpServer, .removeMcpServer, .signInMcpServer, .refreshMcpServers, .switchMcpAgent,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }

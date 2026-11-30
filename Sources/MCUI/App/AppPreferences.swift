@@ -42,6 +42,7 @@ public struct AppPreferences: @unchecked Sendable {
     static let fontFamilyKey = "MissionControl.terminalFontFamily"
     static let fontSizeKey = "MissionControl.terminalFontSize"
     static let toolStepsKey = "MissionControl.toolSteps"
+    static let supervisorGoalsHiddenKey = "MissionControl.supervisorGoalsHidden"
 
     // UserDefaults is documented thread-safe.
     let defaults: UserDefaults
@@ -65,6 +66,12 @@ public struct AppPreferences: @unchecked Sendable {
     public var toolSteps: ToolStepsChoice {
         get { defaults.string(forKey: Self.toolStepsKey).flatMap(ToolStepsChoice.init(rawValue:)) ?? .collapsed }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.toolStepsKey) }
+    }
+
+    /// The Supervisor page's goals column hidden on a wide window; shown unless hidden.
+    public var supervisorGoalsHidden: Bool {
+        get { defaults.object(forKey: Self.supervisorGoalsHiddenKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.supervisorGoalsHiddenKey) }
     }
 
     public var terminalFont: TerminalFont {

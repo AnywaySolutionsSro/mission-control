@@ -24,6 +24,8 @@ struct SupervisorPaletteTests {
         let sent = SentMessages()
         model.onSend = { sent.record($0) }
         model.selection.area = area
+        // The page as a Studio's window lays it out: every column shows (LAY1).
+        model.supervisorPageResized(to: 1_700)
         return (model, sent)
     }
 

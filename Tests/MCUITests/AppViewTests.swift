@@ -129,9 +129,12 @@ struct AppViewTests {
         _ = AppCommands(shell: picking).body
 
         rig.store.save(role: .both, clientConfig: nil)
+        rig.store.preferences.supervisorGoalsHidden = true
         let running = shell(rig)
         let actions = CommandActions(shell: running)
         #expect(actions.isRunning)
+        // The Supervisor page's goals column starts as the user last left it.
+        #expect(running.model.supervisorPage.columnsState.goalsCollapsed)
         // A running role lands on Home; ⌘0 comes back to it.
         #expect(running.model.selection.area == .home)
         actions.showSessions()
@@ -143,6 +146,18 @@ struct AppViewTests {
         #expect(running.model.selection.area == .decided)
         actions.showSupervisor()
         #expect(running.model.selection.area == .supervisor)
+        // ⌃⌘G on a wide page shows or hides the goals column and saves it; ⌃⌘U on a narrow
+        // one shows the feed over the thread.
+        running.model.supervisorPageResized(to: 1_700)
+        // The View menu's items are on only where they do something.
+        #expect(actions.canToggleGoalsColumn && !actions.canToggleFeedColumn)
+        actions.toggleGoalsColumn()
+        #expect(!rig.store.preferences.supervisorGoalsHidden)
+        actions.toggleGoalsColumn()
+        #expect(rig.store.preferences.supervisorGoalsHidden)
+        running.model.supervisorPageResized(to: 900)
+        actions.toggleFeedColumn()
+        #expect(running.model.supervisorPage.columnsState.feedOverlay)
         actions.showDashboard()
         #expect(running.model.selection.area == .dashboard)
         actions.showInbox()
