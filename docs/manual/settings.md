@@ -81,6 +81,17 @@ On the Studio: **Run the supervisor**, **Suggest ideas on a schedule** (on by de
 
 On every Mac, while the Studio serves grants, **Grants › Activity** lists each grant given, used, revoked and expired, newest first.
 
+On every Mac, **Is it helping?** shows what the supervisor did for you in the **Last 7 days**, so you can turn off what does not help. **Refresh** counts again. The Studio counts it from what it already keeps; nothing is recorded for it and nothing is sent anywhere.
+
+- One line per kind of card it proposed (**Plans**, **Sessions**, **Batches of sessions**, **Notes**, **Notes to retire**, **Grants**, **Messages to sessions**, **Session controls**): how many you accepted of those shown, with the share, how many you dismissed and how many are left (still open, or out of date). Older cards, such as git actions and approval reviews, are not counted.
+- **Suggestions feed**: rows first shown in the week, and how many of them you dismissed or snoozed.
+- **Board steps done**: steps of your goals whose session ended in the week.
+- **Review after a session finished**: the median time from a session finishing to you opening its review, and over how many sessions.
+- **Supervisor turns**: how many times it answered, and what that cost of the API key.
+- **Offered less**: a kind of card you accepted under 30% of over two weeks (at least 4 shown). Its line is orange, and the supervisor now proposes it only when you ask for one or the case is clear.
+
+The weekly briefing ends with the same figures.
+
 On every Mac, **Suggestions**:
 
 - **Notify me of urgent suggestions** (on by default): a security update for macOS, or the disk nearly full, at most once for each and once a day for each kind. It belongs to this Mac.

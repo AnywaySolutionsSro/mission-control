@@ -18,10 +18,11 @@ struct HeartbeatProtocolTests {
     @Test func snapshotsAnnounceTheHostsFeatures() throws {
         let data = try LineCodec.encode(ServerMessage.event(seq: 1, .snapshot(sessions: [], pending: [])))
         #expect(String(decoding: data, as: UTF8.self).contains(
-            #""features":["adaptiveAck","assistantEdits","confirmsInput","grants","linkAck","memoryView","ping","runsProposedControls","signInTerminal","structuredErrors","structuredSessions","supervisorAssistant","supervisorStreaming"]"#))
+            #""features":["adaptiveAck","assistantEdits","confirmsInput","grants","linkAck","memoryView","ping","runsProposedControls","signInTerminal","structuredErrors","structuredSessions","supervisorAssistant","supervisorHelping","supervisorStreaming"]"#))
         #expect(HostFeature.announced(in: data) == HostFeature.current)
         #expect(HostFeature.current == [.ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-                                        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming])
+                                        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming,
+                                        .supervisorHelping])
         // The field is ignored when decoding the event itself.
         #expect(try LineCodec.decode(ServerMessage.self, from: data) == .event(seq: 1, .snapshot(sessions: [], pending: [])))
     }

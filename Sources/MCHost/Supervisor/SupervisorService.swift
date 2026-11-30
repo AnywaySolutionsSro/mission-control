@@ -276,6 +276,8 @@ public actor SupervisorService {
             return confirmNote(id)
         case .openMemory, .closeMemory:
             return await handleMemory(message, client: client)
+        case .supervisorHelping:
+            return await helpingReply()
         case .openSuggestions, .closeSuggestions, .dismissSuggestion, .snoozeSuggestion, .muteSuggestions,
              .runSuggestedUpdate, .openSoftwareUpdate:
             // The suggestions feed (`SupervisorService+Initiative`).

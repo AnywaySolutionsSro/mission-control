@@ -433,6 +433,9 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case revokeGrants(id: UUID?, interruptSessions: Bool = false)
     /// The grants' audit trail, newest first: answered with `auditEntries`.
     case auditEntries
+    /// Settings › Supervisor › "Is it helping?": answered with `supervisorHelping`. Needs
+    /// `HostFeature.supervisorHelping`.
+    case supervisorHelping
     /// "Send to session" on a proposed message (`ThreadAction.replyToSession`) of `projectPath`'s
     /// thread: the host claims the message once, across clients and against a standing grant,
     /// and sends its stored text only when it is exactly `text`, the text the card showed. A
@@ -594,6 +597,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case grants(GrantsState)
     /// The answer to `ClientMessage.auditEntries`: given, used, revoked and expired, newest first.
     case auditEntries([GrantActivity])
+    /// The answer to `ClientMessage.supervisorHelping`: the last seven days' counts.
+    case supervisorHelping(HelpingReport)
 }
 
 /// One "Don't suggest this again": a subject of `kind`, or (nil) the whole kind.

@@ -67,7 +67,7 @@ extension HostEngine {
              .runSuggestedUpdate, .openSoftwareUpdate,
              .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .actOnProposal, .dismissProposalRecord,
              .editNote, .confirmNote, .orderGoals, .reviseBrief, .openGrants, .giveGrant, .revokeGrants, .auditEntries,
-             .openMemory, .closeMemory, .stopSupervisorTurn, .newSupervisorConversation:
+             .openMemory, .closeMemory, .stopSupervisorTurn, .newSupervisorConversation, .supervisorHelping:
             guard let supervisor else { return [.error("supervisor not available")] }
             let replies = await supervisor.handle(message, client: client)
             return replies + configChangeStates(in: replies)

@@ -147,15 +147,20 @@ extension SupervisorService {
             return await note(failure)
         case .success(let answer):
             backoff = 0
-            return postBriefing(due, answer: answer.text, now: run.startedAt)
+            // The weekly one ends with the week's figures, in the host's own words.
+            let figures = due == .weekly ? await metrics()?.sentence : nil
+            return postBriefing(due, answer: answer.text, figures: figures, now: run.startedAt)
         }
     }
 
-    /// The answer as the one briefing item, cleaned to one line and bounded by the store; any
-    /// earlier briefing item is retired. Nil when it was posted.
-    private func postBriefing(_ due: BriefingSchedule.Due, answer: String, now: Date) -> String? {
-        let detail = SupervisorText.line(answer, maxBytes: SuggestionStore.maxDetailBytes)
-        guard !detail.isEmpty else { return "the briefing was empty" }
+    /// The answer as the one briefing item, cleaned to one line and bounded by the store, then
+    /// the host's `figures` when given (the answer is cut to leave them room); any earlier
+    /// briefing item is retired. Nil when it was posted.
+    private func postBriefing(_ due: BriefingSchedule.Due, answer: String, figures: String?, now: Date) -> String? {
+        let tail = figures.map { " " + $0 } ?? ""
+        let text = SupervisorText.line(answer, maxBytes: SuggestionStore.maxDetailBytes - tail.utf8.count)
+        guard !text.isEmpty else { return "the briefing was empty" }
+        let detail = text + tail
         let fact = SuggestionFact(
             kind: .briefing, subject: due.rawValue, projectPath: nil,
             title: due == .weekly ? "This week's briefing" : "Today's briefing", detail: detail, urgency: .info,
