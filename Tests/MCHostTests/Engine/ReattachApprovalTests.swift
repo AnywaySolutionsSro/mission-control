@@ -414,6 +414,12 @@ struct ReattachApprovalTests {
             detail: ApprovalBroker.shown(request).detail, status: .denied, decidedBy: .user, reason: "not now",
             createdAt: Date(timeIntervalSince1970: 1), decidedAt: Date(timeIntervalSince1970: 2))
         #expect(HostEngine.redelivery(of: denied, for: Asked.bash("rm -rf /")) == .deny(message: "not now"))
+        // A record that carries a secret answer is never given again: refused, with the user's reason.
+        let secret = QuestionPrompt(items: [
+            QuestionItem(question: "Token?", header: "Token", options: [], multiSelect: false, secret: true),
+        ], answers: [QuestionAnswer(selected: [], other: HostEngine.secretPlaceholder)])
+        let withSecret = denied.resolved(as: .denied, by: .user, question: secret)
+        #expect(HostEngine.redelivery(of: withSecret, for: request) == .deny(message: "not now"))
     }
 
     @Test func aStoreThatCannotListDecisionsDuringARestoreAnswersNothingItCannotShow() async throws {

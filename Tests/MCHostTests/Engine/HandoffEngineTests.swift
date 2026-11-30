@@ -351,6 +351,17 @@ import Testing
         #expect(await t.h.timelineItems(session.id).map(\.kind).filter { $0 == .notice(text: HostEngine.lostContactNotice) }.count == 1)
     }
 
+    @Test func anAgentWhoseBrokerCannotBeReachedOpensNoTerminal() async throws {
+        let t = try await HandoffHarness(brokerGone: true, lostWith: .unreachable)
+        defer { t.h.cleanup() }
+        let session = try await t.started()
+        // Its `exited` came over a broker that cannot be reached: contact is lost, said once.
+        #expect(await t.open(session.id) == openError(.notStopped))
+        #expect(t.tmux.windows.isEmpty)
+        #expect(await t.h.status(session.id) == .interrupted)
+        #expect(await t.h.timelineItems(session.id).map(\.kind).filter { $0 == .notice(text: HostEngine.lostContactNotice) }.count == 1)
+    }
+
     @Test func aDriverThatReportsItsBrokerLostOpensNoTerminal() async throws {
         let t = try await HandoffHarness { $0[0].failure = .gone }
         defer { t.h.cleanup() }

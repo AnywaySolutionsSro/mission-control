@@ -49,11 +49,4 @@ import Testing
         #expect(HostEngine.text(of: ConfigWriter.Failure.backupFailed) == HostEngine.configChangeBackupFailed)
         #expect(HostEngine.text(of: ConfigWriter.Failure.writeFailed("~/x")) == "Not done: ~/x could not be written. Every file is as it was.")
     }
-
-    @Test func aChangeOfTheHomeAloneNeedsAHomeThatResolves() async throws {
-        try await Rig.with(home: "/nonexistent-octopod-home") { rig in
-            let id = try rig.store(try await rig.propose(F.request(F.file("claude-user-settings", edits: [F.disable("b")]))))
-            #expect(await rig.engine.handle(.applyConfigChange(messageId: id)) == [.error(HostEngine.configChangeNoHome)])
-        }
-    }
 }

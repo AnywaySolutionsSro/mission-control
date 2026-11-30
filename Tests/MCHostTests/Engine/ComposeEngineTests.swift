@@ -222,6 +222,14 @@ import Testing
         #expect(agent.calls.inputs.count == 1)
     }
 
+    @Test func aRefusalNamesNoSessionIdItMayNotTellBack() async throws {
+        let (h, _) = try await composeHarness()
+        defer { h.cleanup() }
+        let long = String(repeating: "s", count: 129)
+        #expect(await h.engine.handle(.sendText(sessionId: long, text: "hi", clientId: UUID())) == [.error(HostErrorText.unknownSession)])
+        #expect(await h.engine.handle(.sendText(sessionId: "", text: "", clientId: UUID())) == [.error(HostEngine.emptyMessageReason)])
+    }
+
     @Test func anyOtherFailureIsDroppedWithFixedWords() async throws {
         let (h, drivers) = try await composeHarness()
         defer { h.cleanup() }

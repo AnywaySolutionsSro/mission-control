@@ -36,7 +36,10 @@ public struct GitTools: Sendable, Equatable {
 
     /// The first executable candidate of each. `lookup` runs the few commands that learn
     /// what the git found is made of (`GitInstalls.install(of:)`); nothing runs here.
-    public static func locate(lookup: any ProcessRunning, isExecutable: (String) -> Bool = isExecutableFile) -> GitTools {
+    /// No default for `isExecutable`: the app passes `isExecutableFile`, a test its own.
+    public static func locate(
+        lookup: any ProcessRunning, isExecutable: (String) -> Bool
+    ) -> GitTools {
         func first(_ candidates: [String]) -> URL? {
             candidates.first(where: isExecutable).map { URL(fileURLWithPath: $0) }
         }

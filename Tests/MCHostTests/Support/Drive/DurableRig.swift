@@ -544,7 +544,7 @@ final class UncountedStub: DurableSession, HandshakePinning, @unchecked Sendable
     func checkpoint() async -> Bool { await stub.checkpoint() }
     func brokerFailure() async -> BrokerFailure? { await stub.brokerFailure() }
     var openRequests: [AgentRequestID] { get async { await stub.openRequests } }
-    var answeredRequests: [AgentRequestID] { get async { await stub.answeredRequests } }
+    var answeredRequests: [AgentRequestID] { get async { stub.answeredRequests } }
 }
 
 extension DurableRig {

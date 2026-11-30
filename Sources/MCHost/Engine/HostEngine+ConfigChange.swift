@@ -50,12 +50,12 @@ extension HostEngine {
     /// The home and the change's project, resolved. The project must still be listed.
     private func configRoots(project: String?) -> Result<AgentConfigRoots, ToolRefusal> {
         guard let home = agentHome else { return .failure(ToolRefusal(Self.configChangeNoHome)) }
-        if let project, knownProjects()?.contains(where: { $0.path == project }) != true {
+        let roots = AgentConfigRoots.resolved(home: home, project: project)
+        // A project's change needs the project listed and resolved (and so the home).
+        if let project, knownProjects()?.contains(where: { $0.path == project }) != true || roots?.project == nil {
             return .failure(ToolRefusal(Self.configChangeNoProject))
         }
-        guard let roots = AgentConfigRoots.resolved(home: home, project: project), project == nil || roots.project != nil else {
-            return .failure(ToolRefusal(project == nil ? Self.configChangeNoHome : Self.configChangeNoProject))
-        }
+        guard let roots else { return .failure(ToolRefusal(Self.configChangeNoHome)) }
         return .success(roots)
     }
 

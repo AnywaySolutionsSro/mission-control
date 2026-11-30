@@ -41,6 +41,17 @@ struct EngineRefusalTests {
         #expect(await h.engine.storedBriefStart(StartOrigin(proposal: UUID(), brief: 0)).refusedReason == HostEngine.noSupervisor)
     }
 
+    @Test func aBriefStartWithoutAnIndexIsProvedForItsFirstBrief() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let (engine, supervisor, origin) = try await SupervisorProposalServiceTests.engineWithBrief(harness)
+        let id = try #require(origin.proposalId)
+        let brief = try #require(try supervisor.storedBrief(id, index: 0))
+        let statement = try await engine.presenceStatement(for: .startSession(
+            projectPath: harness.projectPath, prompt: brief.prompt, origin: StartOrigin(proposal: id)))
+        #expect(statement?.0 == .startBrief(proposalId: id, brief: 0, content: brief))
+    }
+
     @Test func aBatchStartWithoutABriefIndexIsSpentAsRowZero() {
         let origin = StartOrigin(proposal: UUID(), batch: [0, 1])
         #expect(HostEngine.proofUse(.startSession(projectPath: "/p", prompt: "x", origin: origin)) == "brief 0")

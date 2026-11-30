@@ -29,4 +29,16 @@ struct GrantSendTests {
         #expect(await eventually { (recorder.transport?.written.count ?? 0) > before })
         #expect(recorder.transport?.written.last.map { "\($0)".contains("go on") } == true)
     }
+
+    @Test func aGrantsStartWhoseGrantMayNotActIsNeverLaunched() async throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let start = HostEngine.NewSession(
+            projectPath: harness.projectPath, prompt: "Fix the build", mode: .plan, agent: .claude, model: nil, effort: nil,
+            isolation: .sameCheckout, origin: nil, title: nil, grant: UUID())
+        let reply = await harness.engine.startSession(start)
+        #expect(reply.count == 1 && reply.first.map { "\($0)".contains(HostEngine.startFailed) } == true, "\(reply)")
+        #expect(harness.recorder.specs.isEmpty)
+        #expect(try harness.store.sessions().isEmpty)
+    }
 }
