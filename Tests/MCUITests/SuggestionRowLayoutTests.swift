@@ -57,6 +57,8 @@ struct SuggestionRowLayoutTests {
         .fixedSize()
         let size = NSHostingController(rootView: free).sizeThatFits(in: CGSize(width: 10_000, height: 10_000))
         #expect(size.width > 0 && size.height > 0)
+        let alone = SuggestionHeadLayout { Text(verbatim: "Update ripgrep") }.fixedSize()
+        #expect(NSHostingController(rootView: alone).sizeThatFits(in: CGSize(width: 10_000, height: 10_000)).width > 0)
         // Empty, and asked for a baseline it does not give: nothing breaks.
         let empty = HStack(alignment: .firstTextBaseline) {
             SuggestionHeadLayout {}

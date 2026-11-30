@@ -34,7 +34,7 @@ struct SuggestionHeadLayout: Layout {
 
     /// Where the text and the button go in `width` (nil: as wide as the text would be).
     static func frames(width: CGFloat?, subviews: Subviews) -> (width: CGFloat, height: CGFloat, rects: [CGRect]) {
-        guard let text = subviews.first else { return (width ?? 0, 0, []) }
+        guard let text = subviews.first else { return (0, 0, []) }
         let button = subviews.count > 1 ? subviews[1].sizeThatFits(.unspecified) : .zero
         let hasButton = button.width > 0 && button.height > 0
         let total = width ?? (text.sizeThatFits(.unspecified).width + (hasButton ? spacing + button.width : 0))

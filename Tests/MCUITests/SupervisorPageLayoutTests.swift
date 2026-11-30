@@ -221,6 +221,22 @@ struct SupervisorPageLayoutTests {
         #expect(SupervisorColumnToggles.help("Memory", isShown: true, key: "⌃⌘G") == "Hide Memory (⌃⌘G)")
         #expect(SupervisorColumnToggles.help("Suggestions", isShown: false, key: nil) == "Show Suggestions")
         #expect(SupervisorColumnToggles.goalsTitle(Models.typical()) == "Goals")
+        // The buttons do what the keys do.
+        model.chooseSupervisorTab(.goals)
+        model.supervisorPageResized(to: 900)
+        let toggles = SupervisorColumnToggles(model: model, columns: model.supervisorPage.columns)
+        toggles.toggleGoals()
+        toggles.toggleFeed()
+        #expect(model.supervisorPage.columns.goals == .overlay && model.supervisorPage.columns.feed == .overlay)
+        // A width-only change moves nothing.
+        let columns = SupervisorPageColumns(model: model, columns: model.supervisorPage.columns, width: 900)
+        columns.goalsChanged(.init(open: false, width: 900), .init(open: false, width: 950))
+        // Compact, a board of done goals only says there is none open.
+        let done = AssistantFixtures.goal("Old goal", id: Fixtures.id(905), status: .done, project: nil)
+        model.apply(.boardState([GoalWithSteps(goal: done, steps: [])]))
+        #expect(BoardView.emptyText(model.board, editing: false, compact: true) == BoardView.noOpenGoalsText)
+        #expect(BoardView.emptyText(model.board, editing: false, compact: false) == nil)
+        #expect(BoardView.emptyText(model.board, editing: true, compact: true) == nil)
         #expect(SupervisorPageColumns.animation(reduceMotion: true) == nil)
         #expect(SupervisorPageColumns.animation(reduceMotion: false) == SupervisorPageColumns.columnEase)
         #expect(SupervisorPageColumns.overlays(L.columns(width: 900, state: .init(goalsOverlay: true))) == [true, false])

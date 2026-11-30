@@ -67,13 +67,11 @@ struct SupervisorColumnToggles: View {
 
     var body: some View {
         HStack(spacing: Metrics.xs) {
-            toggle(Self.goalsTitle(model), symbol: "sidebar.left", intent: .toggleGoalsColumn, isShown: columns.goals.isShown) {
-                model.toggleGoalsColumn()
-            }
+            toggle(
+                Self.goalsTitle(model), symbol: "sidebar.left", intent: .toggleGoalsColumn, isShown: columns.goals.isShown,
+                action: toggleGoals)
             if columns.feed != .column {
-                toggle("Suggestions", symbol: "sidebar.right", intent: .toggleFeedColumn, isShown: columns.feed.isShown) {
-                    model.toggleFeedColumn()
-                }
+                toggle("Suggestions", symbol: "sidebar.right", intent: .toggleFeedColumn, isShown: columns.feed.isShown, action: toggleFeed)
             }
         }
     }
@@ -89,6 +87,16 @@ struct SupervisorColumnToggles: View {
         .fixedSize()
         .help(Self.help(title, isShown: isShown, key: key))
         .accessibilityAddTraits(isShown ? .isSelected : [])
+    }
+
+    /// The Goals (or Memory) button.
+    func toggleGoals() {
+        model.toggleGoalsColumn()
+    }
+
+    /// The Suggestions button.
+    func toggleFeed() {
+        model.toggleFeedColumn()
     }
 
     /// The first column's name: what its tab shows.
