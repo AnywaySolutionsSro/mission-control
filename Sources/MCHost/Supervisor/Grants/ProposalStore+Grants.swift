@@ -18,6 +18,20 @@ extension ProposalStore {
         return try read("id IN (\(BoardStore.placeholders(wanted.count)))", wanted.map { .text($0.uuidString) }, limit: Self.maxRead)
     }
 
+    /// The sessions a grant sent a message to or controlled (records done by a grant), newest
+    /// first, at most `maxRead` records looked at.
+    func grantActedSessions() throws -> [String] {
+        try read("state = 'done' AND done_by LIKE '{\"grant\"%'", [], limit: Self.maxRead).compactMap { record in
+            guard case .grant? = record.proposal.doneBy else { return nil }
+            switch record.proposal.action {
+            case .replyToSession(let sessionId, _), .sessionControl(let sessionId, _, _):
+                return sessionId.utf8.count <= Self.maxSessionIdBytes ? sessionId : nil
+            default:
+                return nil
+            }
+        }
+    }
+
     /// The most bytes of a session id read back; a longer one is not a session the host made.
     static let maxSessionIdBytes = 128
 

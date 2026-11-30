@@ -6,7 +6,9 @@ import MCProtocol
 /// fills the sheet in. Giving it needs Touch ID or the Mac's password: with an approval key the
 /// Touch ID prompt signs the grant (`PresenceStatement.giveGrant`), else this Mac authenticates
 /// first and the Studio refuses a laptop's unsigned grant. Revoking needs nothing: ⌃⌘. revokes
-/// every grant at once.
+/// every grant at once. A revoke asked for while the link is down is never dropped: it is
+/// kept, said so, and sent the moment the link returns; meanwhile the chip says the grants it
+/// shows may be out of date (`grantsAreStale`).
 ///
 /// While grants are off on the host there is no sheet, no goal row entry and no ⌃⌘. hint.
 extension AppModel {
@@ -38,10 +40,26 @@ extension AppModel {
         id.flatMap { id in board.goals.first { $0.goal.id == id }?.goal.title }.map(InertActionModel.fact)
     }
 
-    /// Opens the grants on the host once per link, as soon as it announces them.
+    /// Whether the grants this client shows may be out of date: it has some, from a host that
+    /// serves them, and the link is down. The chip says so, and a revoke waits for the link.
+    public var grantsAreStale: Bool {
+        hasLiveGrants && connection != .connected
+    }
+
+    /// Opens the grants on the host once per link, as soon as it announces them; a revoke asked
+    /// for while the link was down goes first.
     func syncGrantsSubscription() {
+        flushPendingRevokes()
         guard hostServesGrants, !grants.isOpenOnHost, sendAssistant(.openGrants) else { return }
         grants.isOpenOnHost = true
+    }
+
+    /// Sends the revokes kept while the link was down, oldest first, once the host serves grants.
+    func flushPendingRevokes() {
+        guard hostServesGrants else { return }
+        for revoke in grants.takePendingRevokes() {
+            sendAssistant(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions))
+        }
     }
 
     // MARK: The sheet
@@ -104,16 +122,28 @@ extension AppModel {
 
     // MARK: Revoking
 
-    /// ⌃⌘.: every grant ends at once. False (the key is not taken) while grants are not available.
+    static let revokePending = "Not connected: the grants are not revoked yet. The revoke goes to the Studio the moment the link returns."
+
+    /// ⌃⌘.: every grant ends at once. False (the key is not taken) while this client shows no
+    /// grant. With the link down it is kept and sent when the link returns, and said so.
     public func revokeAllGrants() -> Bool {
-        guard hostServesGrants, hasLiveGrants else { return false }
-        return sendAssistant(.revokeGrants(id: nil))
+        guard hasLiveGrants else { return false }
+        revoke(PendingRevoke(id: nil, interruptSessions: false))
+        return true
     }
 
     /// One grant's Revoke; `interruptSessions` also interrupts the working sessions it covers.
+    /// With the link down it is kept and sent when the link returns, and said so.
     public func revokeGrant(_ id: UUID, interruptSessions: Bool = false) {
-        guard hostServesGrants else { return }
-        sendAssistant(.revokeGrants(id: id, interruptSessions: interruptSessions))
+        guard hostFeatures.contains(.grants) else { return }
+        revoke(PendingRevoke(id: id, interruptSessions: interruptSessions))
+    }
+
+    /// Sends `revoke` now, or keeps it for the link's return and says so: a revoke never does nothing silently.
+    private func revoke(_ revoke: PendingRevoke) {
+        if hostServesGrants, sendAssistant(.revokeGrants(id: revoke.id, interruptSessions: revoke.interruptSessions)) { return }
+        grants.queue(revoke)
+        showToast(.error, Self.revokePending)
     }
 
     /// Asks for the activity list (Settings › Supervisor › Activity).
@@ -149,8 +179,15 @@ extension AppModel {
         }
     }
 
-    /// Whether a grant started this session: its "by Supervisor" chip.
+    /// Whether the session is the Supervisor's: a grant started it, or sent a message to it or
+    /// controlled it. Its "by Supervisor" chip.
     public func startedByGrant(_ sessionId: String) -> Bool {
         hostFeatures.contains(.grants) && grants.startedByGrant(sessionId)
+    }
+
+    /// The messages of `store`'s conversation the user did not type, from a host that marks
+    /// them (`HostFeature.messageAuthors`); none from an older host.
+    public func messageAuthors(in store: TimelineStore) -> [String: MessageAuthor] {
+        hostFeatures.contains(.messageAuthors) ? store.authors : [:]
     }
 }

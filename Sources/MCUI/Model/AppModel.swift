@@ -703,6 +703,7 @@ public final class AppModel {
             memoryLinkLost()
             assistantCards.linkLost()
             grants.linkLost()
+            supervisorPanelLinkLost()
             linkReset()
         }
     }

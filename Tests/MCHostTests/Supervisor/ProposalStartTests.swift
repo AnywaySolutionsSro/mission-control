@@ -87,11 +87,13 @@ import Testing
         }
     }
 
+    /// Logged, never thrown; and a start whose starts cannot be read is refused (Z3 M2: it
+    /// fails closed, as every other start path does).
     @Test func storeFailuresAreLoggedNotThrown() async throws {
         try await withService { h in
             try h.store.rawDatabase.execute("DROP TABLE supervisor_proposal_starts")
             let origin = StartOrigin(messageId: UUID(), ideaId: UUID())
-            #expect(await h.service.startRefusal(origin, projectPath: h.path) == nil)
+            #expect(await h.service.startRefusal(origin, projectPath: h.path) == HostErrorText.storeFailure)
             await h.service.recordStart(origin, sessionId: "s", projectPath: h.path)
             #expect(h.logs.withLock { $0 }.filter { $0.hasPrefix("supervisor: re") }.count == 2)
         }

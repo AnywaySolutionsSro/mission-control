@@ -26,6 +26,12 @@ import Testing
             agentEnvironment: { ["PATH": "/usr/bin:/bin"] })
     }
 
+    /// A session `id` of project `path` in the engine's store.
+    static func session(_ id: String, in path: String, _ harness: EngineHarness, agent: AgentKind = .claude) throws {
+        try harness.store.upsert(SessionInfo(
+            id: id, name: id, projectPath: path, status: .idle, lastActivity: harness.clock.now, task: nil, agent: agent))
+    }
+
     static let claimed = ClaimedControl(sessionId: "s-1", control: .interrupt)
     static let already = Result<ClaimedControl, ToolRefusal>.failure(ToolRefusal(SupervisorService.alreadyControlled))
     static let unknown = Result<ClaimedControl, ToolRefusal>.failure(ToolRefusal(SupervisorService.unknownControl))
@@ -121,6 +127,7 @@ import Testing
             let ledger = SupervisorStore(store: h.store)
             let id = UUID()
             try ledger.insert(Self.control(id, path: h.path, .compact(instructions: nil)), runId: nil)
+            try Self.session("s-1", in: h.path, harness, agent: .unknown)
             let laptop = LaptopKey()
             let client = ClientOutbox()
             client.setFeatures(ClientFeature.current)
@@ -146,6 +153,7 @@ import Testing
             let engine = Self.engine(h, harness)
             let id = UUID()
             try SupervisorStore(store: h.store).insert(Self.control(id, path: h.path), runId: nil)
+            try Self.session("s-1", in: h.path, harness)
             let runs = Mutex<[ClientMessage]>([])
             let perform: @Sendable (ClientMessage) async -> [ServerMessage] = { request in
                 runs.withLock { $0.append(request) }
@@ -172,9 +180,18 @@ import Testing
             let ledger = SupervisorStore(store: h.store)
             let id = UUID()
             try ledger.insert(Self.control(id, path: h.path), runId: nil)
-            // No session s-1 on this engine: the interrupt is refused as a client's would be.
+            // No session s-1 in this project: refused at the click (Z3 M5), the claim given back.
             let replies = await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path), client: ClientOutbox())
-            #expect(replies == [.error(HostErrorText.unknownSession)])
+            #expect(replies == [.error(HostEngine.replyOtherProject)])
+            #expect(try ledger.message(id: id, projectPath: h.path)?.started == nil)
+            // The session of another project: refused the same way.
+            try Self.session("s-1", in: "/elsewhere", harness)
+            #expect(await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path), client: ClientOutbox())
+                == [.error(HostEngine.replyOtherProject)])
+            // In this project, but not running: refused as a client's own interrupt would be.
+            try Self.session("s-1", in: h.path, harness)
+            #expect(await engine.handle(.recordProposalControl(messageId: id, projectPath: h.path), client: ClientOutbox())
+                .contains(where: HostEngine.isRefusal))
             #expect(try ledger.message(id: id, projectPath: h.path)?.started == nil)
             // A claim the supervisor refuses runs nothing.
             #expect(await engine.handle(.recordProposalControl(messageId: UUID(), projectPath: h.path))

@@ -362,11 +362,15 @@ extension SupervisorService {
     }
 
     @Test func aProposalMadeInAWakeIsACard() async throws {
-        let brief = try #require(SessionBrief(
-            title: "Step 2", prompt: "Carry out step 2", workflow: .implement, agent: .claude, model: nil, effort: nil,
-            mode: .plan, isolation: .worktree, stepId: nil))
-        try await WakeRig.with([.proposal(.startBrief(brief)), .finished(text: "Step 2 is next.", usage: .dollars(0))]) { rig in
+        let brain = SettableBrain()
+        let rig = try WakeRig(brain: brain)
+        defer { rig.project.cleanup() }
+        do {
             let plan = try rig.goal(steps: 2)
+            let brief = try #require(SessionBrief(
+                title: "Step 2", prompt: "Carry out step 2", workflow: .implement, agent: .claude, model: nil, effort: nil,
+                mode: .plan, isolation: .worktree, stepId: plan.steps[1].id))
+            brain.events.withLock { $0 = [.proposal(.startBrief(brief)), .finished(text: "Step 2 is next.", usage: .dollars(0))] }
             await rig.tick()
             try rig.set(plan, .idle)
             await rig.tick()
@@ -387,6 +391,7 @@ extension SupervisorService {
             // Nothing started: the same two sessions, and no draft.
             #expect(try rig.store.sessions().count == 2)
         }
+        await rig.service.waitForRuns()
     }
 
     @Test func aWakeWaitsForABusyOrUnknownProjectAndForAStoreThatWorks() async throws {

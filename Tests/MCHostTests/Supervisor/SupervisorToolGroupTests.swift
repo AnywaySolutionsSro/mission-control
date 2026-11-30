@@ -61,8 +61,9 @@ func encodedBytes(_ values: [JSONValue]) -> Int {
 
     @Test func everyToolThatStartsAProcessDeclaresItsCost() {
         let costly = SupervisorTools.registry.tools.filter { if case .none = $0.cost { false } else { true } }
-        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + GitReadTools.all.map(\.name) + ReviewReadTools.group.tools.map(\.name)
-            + [GitProposalTools.proposeGitAction] + StudioReadTools.all.map(\.name) + [FollowTools.shipReadiness])
+        #expect(costly.map(\.name) == [ProjectReadTools.gitStatus] + HousekeepingTools.all.map(\.name) + GitReadTools.all.map(\.name)
+            + ReviewReadTools.group.tools.map(\.name) + [GitProposalTools.proposeGitAction] + StudioReadTools.all.map(\.name)
+            + [FollowTools.shipReadiness])
         for tool in GitReadTools.all + ReviewReadTools.group.tools.dropLast() + GitProposalTools.all + StudioReadTools.all {
             if case .subprocess = tool.cost {} else { Issue.record("\(tool.name) should cost a git command") }
         }

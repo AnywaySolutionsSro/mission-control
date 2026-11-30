@@ -110,7 +110,7 @@ import Testing
     @Test func aTerminalDriveAndARestrictionAreSaid() {
         let text = SessionReadTools.describe(state(.idle, drive: .terminal, cost: nil, restriction: .untrustedFolder))
         #expect(text == "idle · claude · open in a terminal · \"Login fix\"\nmode: rules · model: default · context unknown · cost unknown\nuntrusted folder: read-only")
-        #expect(SessionReadTools.describe(state(.idle, drive: nil)).hasPrefix("idle · claude · tmux · \"Login fix\"\n"))
+        #expect(SessionReadTools.describe(state(.idle, drive: nil)).hasPrefix("idle · claude · drive unknown · \"Login fix\"\n"))
     }
 
     @Test func signInEffortModelsAndEveryServerStateAreSaid() {

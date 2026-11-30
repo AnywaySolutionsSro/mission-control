@@ -252,14 +252,15 @@ public struct GrantStart: Codable, Sendable, Hashable {
 }
 
 /// What every client shows of the grants: whether they are switched on, the live grants (the
-/// chip), and the sessions a grant started (their "by Supervisor" chip).
+/// chip), and the Supervisor's sessions (their "by Supervisor" chip).
 public struct GrantsState: Codable, Sendable, Hashable {
     /// The most grants or sessions one state lists.
     public static let maxListed = 512
 
     public let enabled: Bool
     public let live: [SupervisorGrant]
-    /// Ids of sessions started under a grant, newest first.
+    /// Ids of the Supervisor's sessions: those started under a grant, newest first, then those a
+    /// grant sent a message to or controlled.
     public let sessions: [String]
     /// The same sessions with the proposal each carried out (a done card's End session).
     public let starts: [GrantStart]

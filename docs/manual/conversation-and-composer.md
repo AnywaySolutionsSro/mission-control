@@ -18,6 +18,7 @@ The **Conversation** view shows the session as a chat: your messages, the agent'
 - **Thin centred lines** mark what happened to the session rather than what was said, for example "Interrupted", "Compacted" or "Resumed".
 - **Subagent work** shows under the step that started it, indented behind a line. Its steps count in the line above ("Working · 31 steps"). The newest 24 show, and older ones are counted ("7 earlier steps"). Click the count to show them all, and **Show fewer** to fold them again. A very busy subagent keeps its running and newest steps; older finished ones are only counted, failures included.
 - **"edited"** on a step means you changed what the tool would run before it ran.
+- **Supervisor, under your grant** on a message means you did not type it: the supervisor sent it under a grant you gave (see [Letting the Supervisor run a plan](project-page-and-supervisor.md#letting-the-supervisor-run-a-plan)). **Not typed by you** marks a message a newer Studio says someone else sent.
 
 When the host can't read this agent's conversation, the view says "Conversation view isn't available from this host. The host can't read this agent's conversation." **Open in terminal** (⌘T) still works.
 

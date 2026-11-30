@@ -167,16 +167,25 @@ import Testing
         #expect(try ledger.thread(projectPath: "/p", limit: 2) == Array(messages.suffix(2)))
     }
 
-    @Test func corruptRowsThrow() throws {
+    /// Z3 M9: a row that does not read is left out; the rows around it still read.
+    @Test func corruptRowsAreLeftOut() throws {
         let store = try Store(path: ":memory:")
         let ledger = SupervisorStore(store: store)
         try store.rawDatabase.execute(
             """
             INSERT INTO supervisor_ideas VALUES ('nope', '/p', 'idea', 't', 't', 'r', NULL, 0, 'new', NULL, 0, 0, 'r')
             """)
-        #expect(throws: StoreError.self) { try ledger.openIdeas(projectPath: "/p") }
+        let good = SupervisorIdea(id: UUID(), projectPath: "/p", kind: .idea, title: "ok", rationale: "r", proposedPrompt: nil,
+                                  businessLogic: false, status: .new, createdAt: Date(timeIntervalSince1970: 1))
+        try ledger.insert(good, runId: UUID())
+        #expect(try ledger.openIdeas(projectPath: "/p").map(\.id) == [good.id])
         try store.rawDatabase.execute("INSERT INTO supervisor_messages (id, project_path, role, body, at) VALUES ('x', '/p', 'robot', 'b', 0)")
-        #expect(throws: StoreError.self) { try ledger.thread(projectPath: "/p") }
+        let message = ThreadMessage(id: UUID(), projectPath: "/p", role: .user, body: "hi", at: Date(timeIntervalSince1970: 1), ideaId: nil)
+        try ledger.insert(message, runId: nil)
+        #expect(try ledger.thread(projectPath: "/p").map(\.id) == [message.id])
+        try store.rawDatabase.execute(
+            "INSERT INTO supervisor_messages (id, project_path, role, body, at) VALUES ('y', ?, 'robot', 'b', 0)", [.text(ThreadMessage.globalThread)])
+        #expect(try ledger.globalThread().isEmpty)
     }
 
     @Test func migrationIsTheEighth() throws {

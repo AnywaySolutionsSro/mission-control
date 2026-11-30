@@ -149,15 +149,19 @@ extension SupervisorService {
 
     // MARK: - What clients see
 
-    /// Whether grants are on, the live grants, and the sessions started under a grant.
+    /// Whether grants are on, the live grants, and the Supervisor's sessions (their "by
+    /// Supervisor" chip): those started under a grant, then those a grant sent a message to or
+    /// controlled (a session the user started from a goal's brief card, say), each once.
     func grantsState() -> GrantsState {
         do {
             let started = try proposals.startedBriefs(thread: nil).filter { item in
                 if case .grant? = item.record.proposal.doneBy { return true }
                 return false
             }
+            var seen = Set<String>()
+            let sessions = (started.map(\.sessionId) + (try proposals.grantActedSessions())).filter { seen.insert($0).inserted }
             return GrantsState(
-                enabled: config.grantsEnabled, live: try grantStore.live(now: clock()), sessions: started.map(\.sessionId),
+                enabled: config.grantsEnabled, live: try grantStore.live(now: clock()), sessions: sessions,
                 starts: started.map { GrantStart(proposalId: $0.record.proposal.id, sessionId: $0.sessionId) })
         } catch {
             log("supervisor: cannot read the grants: \(error)")

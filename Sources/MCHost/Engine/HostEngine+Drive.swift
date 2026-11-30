@@ -416,6 +416,7 @@ extension HostEngine {
         guard !conversation.isNew, !drive.seeded.contains(session.id), let timeline else { return }
         do throws(AgentFailure) {
             let history = try await driver.history()
+            await restoreAuthors(of: session.id)
             await timeline.seed(sessionId: session.id, history: history)
         } catch {
             log("host: no history for session \(session.id) (\(error.logWord))")
@@ -457,6 +458,7 @@ extension HostEngine {
         // An agent may have started meanwhile: its driver's history, or its events, win.
         guard !history.isEmpty, !drive.driven.contains(session.id), isKnown(session.id) else { return }
         drive.seeded.insert(session.id)
+        await restoreAuthors(of: session.id)
         await timeline.seed(sessionId: session.id, history: history)
     }
 

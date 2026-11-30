@@ -248,8 +248,11 @@ extension ServerMessage {
 
     @Test func storeFailures() async throws {
         try await withService { h in
+            // A row that does not read is left out (Z3 M9); a thread that cannot be read fails.
             try h.store.rawDatabase.execute(
                 "INSERT INTO supervisor_messages (id, project_path, role, body, at) VALUES ('x', 'mc:global', 'robot', 'b', 0)")
+            #expect(await h.service.handle(.openSupervisor, client: ClientOutbox()) != [.error("store failure")])
+            try h.store.rawDatabase.execute("DROP TABLE supervisor_message_contexts")
             #expect(await h.service.handle(.openSupervisor, client: ClientOutbox()) == [.error("store failure")])
         }
         try await withService { h in

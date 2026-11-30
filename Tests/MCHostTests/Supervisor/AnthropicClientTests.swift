@@ -49,6 +49,19 @@ final class SupervisorStubProtocol: URLProtocol, @unchecked Sendable {
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "k")
     }
 
+    /// Z3 M13: no redirect is followed, so the key header never travels to where one points.
+    @Test func exchangerFollowsNoRedirect() async {
+        let delegate = URLSessionExchanger.NoRedirects()
+        let url = URL(string: "https://api.example.com/v1/messages")!
+        let response = HTTPURLResponse(url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": "https://elsewhere.example/"])!
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: url)
+        #expect(await delegate.urlSession(
+            session, task: task, willPerformHTTPRedirection: response, newRequest: URLRequest(url: URL(string: "https://elsewhere.example/")!)) == nil)
+        task.cancel()
+        session.invalidateAndCancel()
+    }
+
     @Test func exchangerRefusesANonHTTPResponse() async throws {
         let configuration = URLSessionExchanger.makeConfiguration()
         configuration.protocolClasses = [SupervisorStubProtocol.self]

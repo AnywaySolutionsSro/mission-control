@@ -101,7 +101,7 @@ struct ProposalStore: Sendable {
         let changed: [Void] = try store.withDatabase { db in
             try Self.makeSchema(db)
             return try db.transaction {
-                let changed = try db.query(
+                let changed: [Void] = try db.query(
                     "UPDATE supervisor_proposals SET state = ?, done_by = ?, updated_at = ? WHERE id = ? AND state = 'open' RETURNING id",
                     [.text(state.rawValue), actor.map(SQLValue.text) ?? .null, .real(at.timeIntervalSince1970), .text(id.uuidString)]
                 ) { _ in () }
@@ -142,6 +142,26 @@ struct ProposalStore: Sendable {
                 "UPDATE supervisor_brief_starts SET session_id = ? WHERE proposal_id = ? AND brief = ? AND session_id = '' RETURNING brief",
                 [.text(sessionId), .text(id.uuidString), .int(Int64(brief))]
             ) { _ in () }.isEmpty
+        }
+    }
+
+    /// At the host's start, no start is under way: a claim with no session was left by a host
+    /// that stopped between the claim and `recordStart` (Z3 M1). Its agent may have started (the
+    /// broker outlives the host), so its record, if still open, turns `stale` as an abandoned
+    /// start's does (`SupervisorService.abandonBriefStart`) and can never start again; then the
+    /// claim is released. Returns the records that turned stale.
+    func sweepLeftClaims(at: Date) throws -> [UUID] {
+        try store.withDatabase { db in
+            try Self.makeSchema(db)
+            return try db.transaction {
+                let stale = try db.query(
+                    """
+                    UPDATE supervisor_proposals SET state = 'stale', updated_at = ? WHERE state = 'open' AND id IN (
+                        SELECT proposal_id FROM supervisor_brief_starts WHERE session_id = '') RETURNING id
+                    """, [.real(at.timeIntervalSince1970)]) { UUID(uuidString: try $0.text(0)) }.compactMap { $0 }
+                try db.execute("DELETE FROM supervisor_brief_starts WHERE session_id = ''")
+                return stale
+            }
         }
     }
 

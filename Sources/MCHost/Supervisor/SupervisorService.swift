@@ -107,6 +107,8 @@ public actor SupervisorService {
     /// card is refused (`GrantedReplies`).
     nonisolated let grantedReplies = GrantedReplies()
     var grantTasks: [UUID: Task<Void, Never>] = [:]
+    /// When the history was last swept (`pruneHistoryIfDue`); nil before the first sweep.
+    var lastHistoryPrune: Date?
     /// The run that holds each thread and the brain thread it answers in, the runs the user
     /// stopped, and the reply each thread is drafting (`SupervisorService+Streaming`).
     var threadRuns: [String: (id: UUID, key: ThreadKey)] = [:]
@@ -182,8 +184,16 @@ public actor SupervisorService {
         do {
             // The proposal tables, revisions included, exist before any start reads them.
             try ProposalStore(store: store).prepare()
+            let stale = try ProposalStore(store: store).sweepLeftClaims(at: clock())
+            if !stale.isEmpty { log("supervisor: \(stale.count) proposal start(s) left by a stopped host turned stale") }
         } catch {
             log("supervisor: could not prepare the proposal tables: \(error)")
+        }
+        do {
+            try SupervisorStore(store: store).pruneHistory(now: clock())
+            lastHistoryPrune = clock()
+        } catch {
+            log("supervisor: cannot prune the history: \(error)")
         }
         // The loop holds the service weakly: it ends with it.
         if let sleep = setup?.sleep {

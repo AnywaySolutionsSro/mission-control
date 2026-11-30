@@ -13,7 +13,8 @@ extension HostEngine {
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
     /// item from the Trash for good, running a suggested update and opening Software Update
     /// on the Studio (spec §17.4), ending agents that run without Octopod, applying or
-    /// undoing a doctor's config change, and giving a standing grant. A doctor's
+    /// undoing a doctor's config change, giving a standing grant, and carrying out a proposed
+    /// plan, note or note retirement (bound to the stored action). A doctor's
     /// hook test is checked in its handler (`hookTestRefusal`): its statement is the stored
     /// test's content. Throws when the store cannot say whether a request needs a proof: the
     /// caller refuses it rather than let it through without one.
@@ -77,6 +78,11 @@ extension HostEngine {
         case .giveGrant(let draft, let proof):
             // A standing grant lets the Supervisor act without a click: only the user, present.
             return (.giveGrant(draft), proof)
+        case .actOnProposal(let id, _, let proof):
+            // A saved or retired note (durable memory) and a saved plan (what a goal's grant
+            // covers): a laptop proves it for the record's stored action (Z3 M3).
+            guard let action = try supervisor?.storedAction(id), SupervisorService.actNeedsPresence(action) else { return nil }
+            return (.actOnProposal(proposalId: id, action: action), proof)
         default:
             return nil
         }

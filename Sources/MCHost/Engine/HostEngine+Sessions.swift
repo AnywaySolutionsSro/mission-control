@@ -102,13 +102,16 @@ extension HostEngine {
             workingDirectory: cwd.path))
         // A grant revoked while its start was on its way: the agent is never launched.
         guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
+        // A grant's prompt is the Supervisor's, marked before any agent starts; unmarked, it is not sent.
+        let promptId = UUID()
+        if request.grant != nil, prompt != nil, !(await markGrantAuthored(promptId, sessionId: session.id)) { throw GrantStartEnded() }
         agentStarting = true
         let driver = try await ensureRunning(session)
         // Again once the agent runs, before it is told anything: a grant revoked meanwhile gets
         // no prompt sent; the start is abandoned and its agent stopped.
         guard await grantStartMayLaunch(request) else { throw GrantStartEnded() }
         if let prompt {
-            _ = try await driver.send(AgentInput(clientId: UUID(), text: prompt, mentions: [], queueForNextTurn: false))
+            _ = try await driver.send(AgentInput(clientId: promptId, text: prompt, mentions: [], queueForNextTurn: false))
             // The agent took a message: its conversation exists from here on.
             keepConversation(of: session.id)
         } else if registry.session(session.id) != nil {

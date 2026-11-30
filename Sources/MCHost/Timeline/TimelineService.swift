@@ -249,8 +249,37 @@ public actor TimelineService {
         flush(timeline, by: .tick)
     }
 
+    // MARK: - Authors
+
+    /// The marked messages one session keeps; the oldest are forgotten past it.
+    static let maxAuthorMarks = 512
+
+    /// Marks the user messages `itemIds` of `sessionId` as sent by `author` (a standing grant's
+    /// message, `HostEngine+Grants`). Called before the message is sent, so its item arrives
+    /// marked; an item already stored is marked now and sent again.
+    public func markAuthor(_ author: MessageAuthor, sessionId: String, itemIds: [String]) {
+        let timeline = timeline(for: sessionId)
+        var changed = false
+        for id in itemIds.suffix(Self.maxAuthorMarks) {
+            timeline.authors.set(id, author)
+            if let item = timeline.store.entry(id)?.item, item.author != author {
+                store(item, in: timeline)
+                changed = true
+            }
+        }
+        if changed { flush(timeline, by: .ingest) }
+    }
+
+    /// `item` with its mark, when it is a user message someone else sent; the agent's items
+    /// and the user's own carry none.
+    private func marked(_ item: TimelineItem, in timeline: SessionTimeline) -> TimelineItem {
+        guard case .userMessage = item.kind else { return item.authored(by: nil) }
+        return item.authored(by: timeline.authors.value(item.id))
+    }
+
     private func store(_ item: TimelineItem, in timeline: SessionTimeline) {
         if case .unknown = item.kind { return }
+        let item = marked(item, in: timeline)
         guard let bytes = try? LineCodec.encode(item).count, bytes <= settings.maxItemBytes else {
             log("timeline: dropped item \(item.id) of session \(timeline.id): too large")
             return

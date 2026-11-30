@@ -19,6 +19,9 @@ public final class SupervisorGrantsStore {
     public internal(set) var giving = false
     /// `openGrants` was sent on this link.
     var isOpenOnHost = false
+    /// Revokes asked for while the link was down (Z3 I4): each is sent the moment the link
+    /// returns (`AppModel.flushPendingRevokes`), oldest first.
+    public internal(set) var pendingRevokes: [PendingRevoke] = []
     /// Touch ID or the Mac's password, asked before a grant is given where no approval key
     /// signs it. Nil: no grant can be given from this client.
     @ObservationIgnored public var authenticator: (any DeviceAuthenticating)?
@@ -66,7 +69,8 @@ public final class SupervisorGrantsStore {
         state.starts.first { $0.proposalId == id }?.sessionId
     }
 
-    /// Whether a grant started this session ("by Supervisor").
+    /// Whether the session is the Supervisor's ("by Supervisor"): a grant started it, or sent a
+    /// message to it or controlled it.
     public func startedByGrant(_ sessionId: String) -> Bool {
         state.sessions.contains(sessionId)
     }
@@ -94,6 +98,27 @@ public final class SupervisorGrantsStore {
     func refused() {
         giving = false
     }
+
+    /// The most revokes kept for the link's return.
+    static let maxPendingRevokes = 64
+
+    /// Keeps `revoke` to send when the link returns, once.
+    func queue(_ revoke: PendingRevoke) {
+        guard !pendingRevokes.contains(revoke) else { return }
+        pendingRevokes = Array((pendingRevokes + [revoke]).suffix(Self.maxPendingRevokes))
+    }
+
+    /// The revokes waiting to be sent, taken.
+    func takePendingRevokes() -> [PendingRevoke] {
+        defer { pendingRevokes = [] }
+        return pendingRevokes
+    }
+}
+
+/// A revoke asked for while the link was down: of one grant (`id`), or of every grant.
+public struct PendingRevoke: Equatable, Sendable {
+    public let id: UUID?
+    public let interruptSessions: Bool
 }
 
 /// What the grant sheet holds while the user fills it in. Only the user's choices: the host

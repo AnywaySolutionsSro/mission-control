@@ -11,11 +11,43 @@ public struct TimelineItem: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public let at: Date
     public let kind: Kind
+    /// Who sent a `userMessage` when it was not the person at the keyboard: the Supervisor,
+    /// under a standing grant the user gave (`HostFeature.messageAuthors`). Nil for anything
+    /// the user sent, for every other kind, and from an older host. An older client ignores
+    /// the field and draws the message as the user's, as it did before.
+    public let author: MessageAuthor?
 
-    public init(id: String, at: Date, kind: Kind) {
+    public init(id: String, at: Date, kind: Kind, author: MessageAuthor? = nil) {
         self.id = id
         self.at = at
         self.kind = kind
+        self.author = author
+    }
+
+    /// The same item, sent by `author`.
+    public func authored(by author: MessageAuthor?) -> TimelineItem {
+        TimelineItem(id: id, at: at, kind: kind, author: author)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, at, kind, author
+    }
+
+    /// An author that does not read (a newer host's) reads as `unknown`: never as the user's.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        at = try container.decode(Date.self, forKey: .at)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        author = try container.decodeIfPresent(MessageAuthor.self, forKey: .author)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(at, forKey: .at)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(author, forKey: .author)
     }
 
     public enum Kind: Codable, Sendable, Hashable {
@@ -79,6 +111,16 @@ public struct TimelineItem: Codable, Sendable, Hashable, Identifiable {
             }
         }
     }
+}
+
+/// Who sent a user message that the user did not type (`TimelineItem.author`).
+public enum MessageAuthor: String, LenientEnum {
+    /// The Supervisor, under a standing grant the user gave.
+    case supervisor
+    /// An author this version does not know: drawn as not the user's.
+    case unknown
+
+    public static let fallback = MessageAuthor.unknown
 }
 
 public struct ToolCall: Codable, Sendable, Hashable {

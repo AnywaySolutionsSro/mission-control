@@ -8,7 +8,8 @@ import MCProtocol
 /// - a brief's start: Claude Code, in `plan` or `rules` mode, from one proposal record, with no
 ///   proof, batch or revision; then every check of a click's start applies (`startSession`),
 ///   and it uses the claim the grant made (`SupervisorService.claimGranted`).
-/// - a message to a session: plain text, to an idle session;
+/// - a message to a session: plain text, to an idle session, marked as the Supervisor's in the
+///   session's conversation (`markGrantAuthored`);
 /// - an interrupt: of a working session;
 /// - a compact with no instructions: of an idle session.
 ///
@@ -35,7 +36,11 @@ extension HostEngine {
                 origin: origin, title: title, grant: grant))
         case .sendText(let sessionId, let text, nil, nil, nil):
             if let refusal = GrantText.refusal(text) { return [.error(refusal)] }
-            return await performGrantedControl(request, sessionId: sessionId, working: false, grant: grant)
+            // Its own id, marked as the Supervisor's before it is sent, so the conversation shows
+            // it as the Supervisor's, never as the user's (`TimelineItem.author`).
+            let clientId = UUID()
+            let marked = ClientMessage.sendText(sessionId: sessionId, text: text, clientId: clientId, mentions: nil, queue: nil)
+            return await performGrantedControl(marked, sessionId: sessionId, working: false, grant: grant, author: clientId)
         case .interrupt(let sessionId):
             return await performGrantedControl(request, sessionId: sessionId, working: true, grant: grant)
         case .runCommand(let sessionId, .compact(nil), nil, nil):
@@ -47,10 +52,44 @@ extension HostEngine {
 
     /// A message or a control: the grant must still be allowed to act, asked last before
     /// `handle` with no suspension after it, and the session must be in the state it needs.
-    private func performGrantedControl(_ request: ClientMessage, sessionId: String, working: Bool, grant: UUID) async -> [ServerMessage] {
+    /// A message's `author` id is marked (`markGrantAuthored`) after the last check and before
+    /// it is sent; a mark that cannot be stored refuses the message.
+    private func performGrantedControl(
+        _ request: ClientMessage, sessionId: String, working: Bool, grant: UUID, author: UUID? = nil
+    ) async -> [ServerMessage] {
         guard await supervisor?.grantMayAct(grant) == true else { return [.error(SupervisorService.grantEnded)] }
         if let refusal = grantedSessionRefusal(sessionId, working: working) { return refusal }
+        if let author, !(await markGrantAuthored(author, sessionId: sessionId)) { return [.error(HostErrorText.storeFailure)] }
         return await handle(request, client: nil)
+    }
+
+    /// Marks the user message that `clientId` will carry in `sessionId` as the Supervisor's: in
+    /// the store (so a conversation read again after a restart keeps it) and in the timeline.
+    /// False, logged, when the store cannot keep it.
+    func markGrantAuthored(_ clientId: UUID, sessionId: String) async -> Bool {
+        let itemId = clientId.uuidString.lowercased()
+        do {
+            try TimelineAuthorStore(store: store).mark(.supervisor, sessionId: sessionId, itemId: itemId, at: clock())
+        } catch {
+            log("host: cannot mark a grant's message as the Supervisor's: \(error)")
+            return false
+        }
+        await timeline?.markAuthor(.supervisor, sessionId: sessionId, itemIds: [itemId])
+        return true
+    }
+
+    /// Before a session's history is seeded: the marks its store keeps, so the history shows
+    /// the Supervisor's messages as its own. A store that cannot be read is logged.
+    func restoreAuthors(of sessionId: String) async {
+        guard let timeline else { return }
+        do {
+            let marks = try TimelineAuthorStore(store: store).marks(sessionId: sessionId)
+            for author in Set(marks.map(\.author)) {
+                await timeline.markAuthor(author, sessionId: sessionId, itemIds: marks.filter { $0.author == author }.map(\.itemId))
+            }
+        } catch {
+            log("host: cannot read who sent session \(sessionId)'s messages: \(error)")
+        }
     }
 
     /// Whether the start `request` may still launch its agent: always for a client's start; for a

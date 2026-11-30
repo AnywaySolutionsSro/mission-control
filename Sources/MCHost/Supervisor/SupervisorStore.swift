@@ -288,6 +288,9 @@ struct SupervisorStore: Sendable {
         try ideas(where: "i.id = ?", [.text(id.uuidString)]).first?.idea
     }
 
+    /// The most ideas one read returns, newest first.
+    static let maxIdeasRead = 512
+
     /// Newest first; dismissed ones left out.
     func openIdeas(projectPath: String) throws -> [SupervisorIdea] {
         try ideas(where: "i.project_path = ? AND i.status != 'dismissed'", [.text(projectPath)]).map(\.idea)
@@ -306,14 +309,15 @@ struct SupervisorStore: Sendable {
                 """
                 SELECT \(Self.ideaColumns) FROM supervisor_ideas i
                 LEFT JOIN supervisor_proposal_starts s ON s.proposal_id = i.id
-                WHERE \(condition) ORDER BY i.created_at DESC, i.rowid DESC
+                WHERE \(condition) ORDER BY i.created_at DESC, i.rowid DESC LIMIT ?
                 """,
-                binds
+                binds + [.int(Int64(Self.maxIdeasRead))]
             ) { row in
+                // A row that does not read is left out; the other ideas still read (Z3 M9).
                 guard let id = UUID(uuidString: try row.text(0)),
                       let kind = SupervisorIdea.Kind(rawValue: try row.text(2)),
                       let status = SupervisorIdea.Status(rawValue: try row.text(7))
-                else { throw StoreError.corrupt("bad supervisor idea row") }
+                else { return nil }
                 let started = try row.optionalText(10).map {
                     ProposalStart(sessionId: $0, at: Date(timeIntervalSince1970: row.real(11)))
                 }
@@ -322,7 +326,7 @@ struct SupervisorStore: Sendable {
                     proposedPrompt: try row.optionalText(5), businessLogic: row.int(6) != 0, status: status,
                     createdAt: Date(timeIntervalSince1970: row.real(8)), started: started)
                 return (idea, try row.optionalText(9))
-            }
+            }.compactMap { $0 }
         }
     }
 
@@ -372,14 +376,15 @@ struct SupervisorStore: Sendable {
                 """,
                 [.text(projectPath), .int(Int64(limit))]
             ) { row in
+                // A row that does not read is left out; the rest of the thread still reads (Z3 M9).
                 guard let id = UUID(uuidString: try row.text(0)), let role = ThreadMessage.Role(rawValue: try row.text(2)) else {
-                    throw StoreError.corrupt("bad supervisor message row")
+                    return nil
                 }
                 return ThreadMessage(
                     id: id, projectPath: try row.text(1), role: role, body: try row.text(3),
                     at: Date(timeIntervalSince1970: row.real(4)), ideaId: try row.optionalText(5).flatMap(UUID.init(uuidString:)),
                     action: Self.decode(try row.optionalText(6)))
-            }.reversed()
+            }.compactMap { $0 }.reversed()
         }
     }
 

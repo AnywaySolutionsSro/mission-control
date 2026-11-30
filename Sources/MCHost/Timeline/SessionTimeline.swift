@@ -9,6 +9,9 @@ final class SessionTimeline {
     var loop: Task<Void, Never>?
     /// The push due when the pace of a watcher it held back runs out (`TimelineService`).
     var pacedPush: Task<Void, Never>?
+    /// The user messages someone other than the user sent, by item id (`markAuthor`): kept
+    /// across a reset, so a seeded history is marked as the live one was.
+    var authors = RecentMap<MessageAuthor>(limit: TimelineService.maxAuthorMarks)
 
     init(id: String, capacity: Int, maxBytes: Int) {
         self.id = id

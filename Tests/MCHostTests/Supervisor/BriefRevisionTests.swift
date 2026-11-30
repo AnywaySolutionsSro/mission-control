@@ -136,6 +136,36 @@ import Testing
         #expect(SupervisorService.revisionRefusal(of: brief("a", step: step), brief("b", step: step)) == nil)
     }
 
+    /// The audit's scenario (Z3 I6): revision 1 on day 0, revision 2 on day 3, an edit on day 8.
+    /// The next number is the highest kept plus one, and a brief's revisions are pruned together
+    /// (by the age of its newest), so a number is never stored twice.
+    @Test func revisionNumbersNeverCollideAfterAPrune() throws {
+        let harness = try EngineHarness()
+        defer { harness.cleanup() }
+        let store = ProposalStore(store: harness.store)
+        let id = UUID()
+        let day: TimeInterval = 24 * 3_600
+        let start = harness.clock.now
+        #expect(try store.addRevision(id, brief: 0, brief("one", step: nil), at: start) == 1)
+        #expect(try store.addRevision(id, brief: 0, brief("two", step: nil), at: start.addingTimeInterval(3 * day)) == 2)
+        #expect(try store.addRevision(id, brief: 0, brief("three", step: nil), at: start.addingTimeInterval(8 * day)) == 3)
+        // Revision 1 is past the age, but its brief's newest is not: the brief keeps all three.
+        #expect(try store.revision(id, brief: 0, 1)?.prompt == "one")
+        #expect(try store.revision(id, brief: 0, 3)?.prompt == "three")
+        // Rows already cut by an older prune (only revision 2 left): the next is 3, not 2.
+        let other = UUID()
+        _ = try store.addRevision(other, brief: 1, brief("a", step: nil), at: start)
+        _ = try store.addRevision(other, brief: 1, brief("b", step: nil), at: start)
+        try harness.store.rawDatabase.execute(
+            "DELETE FROM supervisor_brief_revisions WHERE proposal_id = ? AND revision = 1", [.text(other.uuidString)])
+        #expect(try store.addRevision(other, brief: 1, brief("c", step: nil), at: start) == 3)
+        #expect(try store.revision(other, brief: 1, 2)?.prompt == "b")
+        // A brief whose newest revision is past the age goes whole.
+        let later = start.addingTimeInterval(8 * day + ProposalStore.maxRevisionAge + 1)
+        _ = try store.addRevision(UUID(), brief: 0, brief("x", step: nil), at: later)
+        #expect(try store.revision(id, brief: 0, 3) == nil && store.revision(id, brief: 0, 1) == nil)
+    }
+
     /// An engine with a batch of three briefs of independent steps.
     func batch(_ harness: EngineHarness) async throws -> (HostEngine, SupervisorService, UUID, [SessionBrief]) {
         let (engine, supervisor, _) = try await Tests.engineWithBrief(harness)
