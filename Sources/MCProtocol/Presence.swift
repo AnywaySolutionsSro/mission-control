@@ -8,8 +8,8 @@ import Foundation
 /// `authorized_keys` line next to the app's SSH key (`mc-relay --presence …`), so only
 /// someone who could already edit that file can enroll one. The host then refuses, from a
 /// connection that came in with such a line, an approval of a dangerous request, a session
-/// that edits or runs without asking (started so, or switched to it), and trusting a folder,
-/// unless the message carries a fresh signature over exactly that request. A copied SSH key, or a process riding the
+/// that edits or runs without asking (started so, or switched to it), unless the message
+/// carries a fresh signature over exactly that request. A copied SSH key, or a process riding the
 /// laptop's connection, cannot make one.
 public struct PresenceProof: Codable, Sendable, Hashable {
     /// When the laptop signed, by its clock (the host allows a little skew).
@@ -29,7 +29,8 @@ public enum PresenceStatement: Equatable, Sendable {
     case approve(id: UUID, detailHash: String)
     /// Starting (or resuming) a session in `projectPath` in a mode that does not ask.
     case start(projectPath: String, mode: PermissionMode)
-    /// Answering a session's "trust this folder?" with yes.
+    /// Kept for the old engine's `answerTrustPrompt`, which the host refuses (code
+    /// `unavailable`) before any presence check.
     case trust(sessionId: String)
     /// Adding a project source (W4-ROOTS): what sessions and the supervisor may reach widens.
     /// `kind` nil is "detect it", `depth` as asked (nil is 1).

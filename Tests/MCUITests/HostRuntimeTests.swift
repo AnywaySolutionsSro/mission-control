@@ -101,8 +101,13 @@ struct HostRuntimeTests {
         try await runtime.start() // idempotent
         #expect(root.mode(root.paths.root) == 0o700)
         #expect(root.mode(root.paths.controlSocket) == 0o600)
-        // Sessions are driven as child processes: nothing listens for hooks.
+        // Sessions are driven as child processes: the control socket is the folder's only socket.
         #expect(runtime.controlSocketPath == root.paths.controlSocket.path)
+        let sockets = try FileManager.default.contentsOfDirectory(atPath: root.paths.root.path).filter { name in
+            var info = stat()
+            return lstat(root.paths.root.appendingPathComponent(name).path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK
+        }
+        #expect(sockets == [root.paths.controlSocket.lastPathComponent])
 
         let channel = try LocalSocketChannel(path: runtime.controlSocketPath)
         var lines = channel.lines().makeAsyncIterator()
@@ -147,7 +152,8 @@ struct HostRuntimeTests {
     }
 
 
-    /// A host without a helper folder starts and serves, and only installs no relay. Stopping it stops the sessions' agents, which `sessionsStopped` waits for.
+    /// A host without a helper folder starts and serves, and only installs no relay.
+    /// Stopping it stops the sessions' agents, which `sessionsStopped` waits for.
     @Test func hostRuntimeStartsWithoutAHelperFolder() async throws {
         let root = try HostRoot()
         defer { root.cleanUp() }

@@ -105,9 +105,15 @@ plutil -lint "$ENTITLEMENTS" >/dev/null
 staging=""
 check_dir=""
 check_pid=""
+check_server=""
+check_tmux=""
 cleanup() {
     if [[ -n "$check_pid" ]]; then
         kill -TERM "$check_pid" 2>/dev/null || true
+    fi
+    # The launch check's private tmux server, on every exit path. Never the user's own.
+    if [[ -n "$check_server" && -n "$check_tmux" ]]; then
+        "$check_tmux" -L "$check_server" kill-server 2>/dev/null || true
     fi
     if [[ -n "$check_dir" ]]; then
         rm -rf "$check_dir"
@@ -202,17 +208,21 @@ codesign --verify --strict --deep "$staged_app"
 # temporary home (HOME, and CFFIXED_USER_HOME, which Foundation's NSHomeDirectory honours),
 # so it never reads or writes the real one. MC_INITIATIVE=off keeps the supervisor's checks
 # (brew, npm, pnpm, pip, softwareupdate) from running, and BROWSER, GH_BROWSER, GIT_EDITOR,
-# EDITOR, VISUAL and PAGER are /usr/bin/true, so nothing it starts can open a window.
-# The temporary root and the host are cleaned up by the EXIT trap whatever happens.
+# EDITOR, VISUAL and PAGER are /usr/bin/true, so nothing it starts can open a window, and
+# CLAUDE_CONFIG_DIR, CODEX_HOME, ZDOTDIR and XDG_CONFIG_HOME are unset, so no agent or shell
+# config is read from outside the temporary home. The temporary root, the host and the
+# private tmux server are cleaned up by the EXIT trap whatever happens.
 launch_check() {
     local base="${TMPDIR:-/tmp}" status=0
     local server="mc-build-$$"
-    check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")"
-    mkdir -m 700 "$check_dir/root" "$check_dir/projects" "$check_dir/home"
+    check_dir="$(mktemp -d "${base%/}/mc-build.XXXXXX")" || return 1
+    mkdir -m 700 "$check_dir/root" "$check_dir/projects" "$check_dir/home" || return 1
     # The check starts no session, so it needs no `claude` (a build machine may not have
     # one): the host gets its own config with a placeholder, and the real tmux.
     local tmux_bin
     tmux_bin="$(command -v tmux)" || { echo "build-app: tmux is required for the launch check" >&2; return 1; }
+    check_tmux="$tmux_bin"
+    check_server="$server"
     jq -n --arg tmux "$tmux_bin" --arg projects "$check_dir/projects" '{
         projectRoots: [$projects],
         ntfy: {server: "https://ntfy.sh", topic: "mc-build-unused-topic", enabled: false},
@@ -220,7 +230,8 @@ launch_check() {
         tmuxPath: $tmux
     }' > "$check_dir/root/config.json"
     chmod 600 "$check_dir/root/config.json"
-    HOME="$check_dir/home" CFFIXED_USER_HOME="$check_dir/home" \
+    env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u ZDOTDIR -u XDG_CONFIG_HOME \
+        HOME="$check_dir/home" CFFIXED_USER_HOME="$check_dir/home" \
         BROWSER=/usr/bin/true GH_BROWSER=/usr/bin/true GIT_EDITOR=/usr/bin/true \
         EDITOR=/usr/bin/true VISUAL=/usr/bin/true PAGER=/usr/bin/true \
         MC_HOST_ROOT="$check_dir/root" MC_TMUX_SERVER="$server" MC_INITIATIVE=off \
@@ -237,7 +248,7 @@ launch_check() {
     kill -TERM "$check_pid"
     wait "$check_pid" || status=$?
     check_pid=""
-    tmux -L "$server" kill-server 2>/dev/null || true
+    "$tmux_bin" -L "$server" kill-server 2>/dev/null || true
     [[ $status -eq 0 ]] || { echo "build-app: the host exited with $status after SIGTERM" >&2; return 1; }
 }
 launch_check || die "launch check failed"

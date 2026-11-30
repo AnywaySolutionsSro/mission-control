@@ -59,8 +59,8 @@ final class ShellRig {
             isAppActive: { false },
             // Held weakly: the app may outlive the rig, and a late call must not trap.
             activateApp: { [weak self] in self?.activations += 1 },
-            makeRuntime: { [weak self] paths, hook, loginItem in
-                self?.runtimes.append((paths, hook, loginItem != nil))
+            makeRuntime: { [weak self] paths, helpers, loginItem in
+                self?.runtimes.append((paths, helpers, loginItem != nil))
                 return HostRuntime.fake(
                     paths: paths, helpers: URL(fileURLWithPath: "/usr/bin"),
                     runner: NoTmuxRunner(), http: NoHTTP(), loginItem: loginItem, loginPath: stubLoginPath(), powerAssertions: NoPowerAssertions()
