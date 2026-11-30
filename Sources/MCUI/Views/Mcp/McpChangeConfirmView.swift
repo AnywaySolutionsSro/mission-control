@@ -76,7 +76,7 @@ struct McpChangeConfirmView: View {
                 Button(action: mcp.confirm) {
                     PillLabel(title: "Run", symbol: "checkmark", key: AssistantKeys.hint(for: .confirm, in: .mcpServers))
                 }
-                .buttonStyle(PillStyle(kind: Self.isRemoval(preview.change) ? .deny : .primary))
+                .buttonStyle(PillStyle(kind: Self.runKind(preview.change)))
                 .keyboardShortcut(AssistantKeys.keyboardShortcut(for: .confirm, in: .mcpServers))
                 .disabled(isRunning || !Self.shown(preview).complete)
                 .fixedSize()
@@ -106,6 +106,11 @@ struct McpChangeConfirmView: View {
     static func target(_ spec: McpServerSpec) -> String {
         McpServerEntryRow.target(McpServerEntry(
             name: spec.name, scope: spec.scope, transport: spec.transport, command: spec.command, args: spec.args, url: spec.url, state: .unknown))
+    }
+
+    /// Run is red for a removal.
+    static func runKind(_ change: McpChange) -> PillStyle.Kind {
+        isRemoval(change) ? .deny : .primary
     }
 
     static func isRemoval(_ change: McpChange) -> Bool {

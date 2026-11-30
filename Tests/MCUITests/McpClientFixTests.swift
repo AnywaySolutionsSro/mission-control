@@ -137,6 +137,7 @@ struct McpClientFixTests {
         #expect(!McpChangeConfirmView.passesValuesOnCommandLine(Self.preview(.remove(name: "f", scope: .user), agent: .codex)))
         let web = McpServerSpec(name: "w", scope: .user, transport: .http, url: "https://x.example")
         #expect(!McpChangeConfirmView.passesValuesOnCommandLine(Self.preview(.add(web), agent: .codex)))
+        #expect(McpChangeConfirmView.runKind(.remove(name: "f", scope: .user)) == .deny && McpChangeConfirmView.runKind(.add(env)) == .primary)
         #expect(McpChangeConfirmView.target(McpServerSpec(name: "f", scope: .user, transport: .stdio, command: "npx", args: ["-y", "a b"])) == "npx -y 'a b'")
         let model = model()
         model.openMcpServers(projectPath: "/Users/me/code/search-svc", agent: .codex)
