@@ -88,10 +88,9 @@ final class SwipeCatcherView: NSView {
     /// outside it, AppKit's or SwiftUI's own, takes the point instead.
     func showsRow(at point: NSPoint) -> Bool {
         guard visibleRect.intersection(bounds).contains(convert(point, from: nil)),
-              let content = window?.contentView else { return false }
-        let floor = enclosingScrollView ?? content
-        guard let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return false }
-        return isDescendant(of: hit) && hit.isDescendant(of: floor)
+              let content = window?.contentView, let frameView = content.superview,
+              let hit = content.hitTest(frameView.convert(point, from: nil)) else { return false }
+        return isDescendant(of: hit) && hit.isDescendant(of: enclosingScrollView ?? content)
     }
 }
 
