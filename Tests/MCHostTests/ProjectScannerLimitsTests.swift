@@ -23,8 +23,10 @@ private final class CallCounter: @unchecked Sendable {
             counter.increment()
             return try ProjectScanner.readAttributes(url)
         }
-        // None of them is marked: nothing is suggested, and the budget still holds.
-        #expect(scanner.report().suggestions.isEmpty)
+        // Each is a plain folder: suggested up to the cap, and the budget still holds.
+        let report = scanner.report()
+        #expect(report.suggestions.count == ProjectSourceLimits.maxSuggestions)
+        #expect(report.statuses.map(\.projectCount) == [ProjectScanner.maxScanned])
         #expect(counter.value == ProjectScanner.maxScanned)
     }
 

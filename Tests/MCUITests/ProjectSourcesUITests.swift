@@ -123,7 +123,7 @@ struct ProjectSourcesUITests {
         #expect(Panel.previewLine(nil, path: "").text == "Type a folder on the Studio.")
         #expect(Panel.previewLine(nil, path: "~/a").text == "Checking on the Studio…")
         #expect(Panel.previewLine(ProjectSourcePreview(path: "/", kind: nil, depth: 1, refusal: "No."), path: "/").text == "No.")
-        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text.hasPrefix("No repositories"))
+        #expect(Panel.previewLine(ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1), path: "~/a").text == "No projects there yet: nothing to suggest.")
         let few = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 2, sampleNames: ["x", "y"])
         #expect(Panel.previewLine(few, path: "~/a").text == "This would suggest 2 projects: x, y")
         let many = ProjectSourcePreview(path: "~/a", kind: .folder, depth: 1, projectCount: 9, sampleNames: ["x"])

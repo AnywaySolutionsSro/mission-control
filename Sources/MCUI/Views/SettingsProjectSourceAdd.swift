@@ -32,7 +32,7 @@ struct ProjectSourceAddPanel: View {
             if sources.currentPreview?.needsConfirmation == true {
                 SettingsRow(
                     title: "Use my whole home folder",
-                    detail: "Every repository directly in your home folder is suggested."
+                    detail: "Every repository and folder directly in your home folder is suggested."
                 ) {
                     SettingsSwitch(isOn: $sources.confirmsHome)
                 }
@@ -94,7 +94,7 @@ struct ProjectSourceAddPanel: View {
             return ("checkmark.circle.fill", "This would add the project \(preview.sampleNames.first ?? path).", Palette.success)
         }
         guard preview.projectCount > 0 else {
-            return ("exclamationmark.triangle.fill", "No repositories there yet: nothing to suggest.", Palette.warning)
+            return ("exclamationmark.triangle.fill", "No projects there yet: nothing to suggest.", Palette.warning)
         }
         let names = preview.sampleNames.joined(separator: ", ")
         let more = preview.projectCount > preview.sampleNames.count ? ", …" : ""
@@ -185,7 +185,7 @@ struct ProjectSourcePathField: View {
     }
 }
 
-/// Detect, a folder of repositories (one or two levels deep) or one project.
+/// Detect, a folder of projects (one or two levels deep) or one project.
 struct ProjectSourceKindPicker: View {
     @Bindable var sources: ProjectSourcesModel
 

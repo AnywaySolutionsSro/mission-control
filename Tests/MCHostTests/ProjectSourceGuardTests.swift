@@ -110,6 +110,26 @@ import Testing
         }
     }
 
+    /// PRJ1: Detect matches what a folder source would suggest: a folder whose only
+    /// subfolders are hidden or build and tool folders would suggest nothing, so it is one project.
+    @Test func detectIgnoresHiddenAndToolFoldersAsTheScannerDoes() throws {
+        let tree = try SourceTree()
+        defer { tree.cleanup() }
+        try tree.folder("cad/followme/node_modules")
+        try tree.folder("cad/followme/__pycache__")
+        try tree.folder("cad/followme/.cache")
+        try tree.folder("cad/drawings/parts")
+        let checks = ProjectSourceGuard(home: tree.path)
+        let sources = [ProjectSource(path: "~/cad")]
+        func detected(_ path: String) throws -> ProjectSourceKind {
+            try checks.checkSource(path, kind: nil, depth: nil, existing: sources).get().source.kind
+        }
+        #expect(try detected("~/cad/followme") == .project)
+        #expect(try detected("~/cad/drawings") == .folder)
+        // Browsing still lists every visible folder.
+        #expect(checks.browse("~/cad/followme").names == ["__pycache__", "node_modules"])
+    }
+
     @Test func browsingListsFolderNamesOnly() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }

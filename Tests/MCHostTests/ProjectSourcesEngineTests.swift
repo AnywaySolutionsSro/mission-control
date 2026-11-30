@@ -34,10 +34,13 @@ import Testing
         let recorder = await h.subscribe()
         let demo = ProjectInfo(name: "demo", path: h.projectPath)
         let bracket = ProjectInfo(name: "bracket", path: tree.path + "/cad/bracket")
+        let followme = ProjectInfo(name: "followme", path: tree.path + "/cad/followme", hasGit: false)
         let replies = await h.engine.handle(.addProjectSource(path: "~/cad/", kind: .folder, depth: 1))
         let cad = ProjectSource(path: "~/cad")
-        let suggesting = harnessStatuses(h) + [ProjectSourceStatus(source: cad, projectCount: 1, suggestions: [bracket])]
-        // A folder adds no project: it suggests its repository.
+        let suggesting = harnessStatuses(h) + [
+            ProjectSourceStatus(source: cad, projectCount: 2, suggestions: [bracket, followme]),
+        ]
+        // A folder adds no project: it suggests its repository and its plain folder (PRJ1).
         #expect(replies == [.projectSources(suggesting), .projects([demo])])
         #expect(try stored(h).last == cad)
         #expect(await eventually { recorder.messages.contains(.projectSources(suggesting)) })
@@ -45,7 +48,8 @@ import Testing
         let added = await h.engine.handle(.addProjectSource(path: bracket.path, kind: .project))
         let explicit = ProjectSource(path: "~/cad/bracket", kind: .project)
         let statuses = harnessStatuses(h) + [
-            ProjectSourceStatus(source: cad, projectCount: 0), ProjectSourceStatus(source: explicit, projectCount: 1),
+            ProjectSourceStatus(source: cad, projectCount: 1, suggestions: [followme]),
+            ProjectSourceStatus(source: explicit, projectCount: 1),
         ]
         #expect(added == [.projectSources(statuses), .projects([bracket, demo])])
         #expect(await h.engine.handle(.listProjects) == [.projects([bracket, demo])])
@@ -103,6 +107,18 @@ import Testing
         #expect(await h.engine.handle(.previewProjectSource(path: "~/outer", kind: .folder, depth: 2))
             == [.projectSourcePreview(ProjectSourcePreview(path: "~/outer", kind: .folder, depth: 2, projectCount: 1, sampleNames: ["b"]))])
         #expect(HostEngine.previewed(ProjectScanner(sources: []).report(), kind: .folder) == (0, []))
+    }
+
+    /// PRJ1: a plain folder is suggested, but never one no project may be in (`~/Library`).
+    @Test func aHomeSourceNeverSuggestsItsLibrary() async throws {
+        let (h, tree) = try await rig()
+        defer { h.cleanup(); tree.cleanup() }
+        try tree.folder("Library/Caches")
+        try tree.folder("Applications")
+        try tree.folder("Documents/letters")
+        let replies = await h.engine.handle(.previewProjectSource(path: "~", kind: .folder, depth: 1))
+        #expect(replies == [.projectSourcePreview(ProjectSourcePreview(
+            path: "~", kind: .folder, depth: 1, projectCount: 1, sampleNames: ["Documents"], needsConfirmation: true))])
     }
 
     /// The entry gates read the explicit entries only: no folder is walked for them.

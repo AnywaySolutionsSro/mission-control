@@ -36,8 +36,10 @@ extension HostEngine {
         config.projectSourceURLs(home: projectHome).filter { $0.source.kind == .project }
     }
 
+    /// Never suggested: the sessions' worktrees, and the folders no project may be in
+    /// (`~/Library`, which a home source would otherwise offer as a plain folder).
     func scanner(_ sources: [(source: ProjectSource, url: URL)]) -> ProjectScanner {
-        ProjectScanner(sources: sources, excluded: [sessionWorktreesRoot])
+        ProjectScanner(sources: sources, excluded: [sessionWorktreesRoot] + sourceGuard.refusedTrees)
     }
 
     func handleSources(_ message: ClientMessage) async -> [ServerMessage] {

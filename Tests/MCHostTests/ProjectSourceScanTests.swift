@@ -50,7 +50,7 @@ struct SourceTree {
         ProjectScanner(sources: sources, excluded: excluded, attributes: ProjectScanner.readAttributes, mountFlags: flags).report()
     }
 
-    @Test func aMixedFolderSuggestsOnlyItsRepositories() throws {
+    @Test func aMixedFolderSuggestsItsRepositoriesAndPlainFolders() throws {
         let tree = try SourceTree()
         defer { tree.cleanup() }
         try tree.folder("mixed/repo", git: true)
@@ -61,9 +61,12 @@ struct SourceTree {
         try tree.link("mixed/link", to: outside.path)
         let source = ProjectSource(path: tree.path + "/mixed")
         let report = scan([(source, tree.root.appendingPathComponent("mixed"))])
-        let repo = ProjectInfo(name: "repo", path: tree.path + "/mixed/repo")
-        #expect(report.projects.isEmpty && report.suggestions == [repo])
-        #expect(report.statuses == [ProjectSourceStatus(source: source, projectCount: 1, suggestions: [repo])])
+        let found = [
+            ProjectInfo(name: "plain", path: tree.path + "/mixed/plain", hasGit: false),
+            ProjectInfo(name: "repo", path: tree.path + "/mixed/repo"),
+        ]
+        #expect(report.projects.isEmpty && report.suggestions == found)
+        #expect(report.statuses == [ProjectSourceStatus(source: source, projectCount: 2, suggestions: found)])
     }
 
     @Test func depthTwoLooksInsideFoldersThatAreNotRepositories() throws {
@@ -73,6 +76,7 @@ struct SourceTree {
         try tree.folder("work/client/app", git: true)
         try tree.folder("work/client/site")
         try tree.folder("work/client/app/inner", git: true)
+        // `client` holds a repository: it groups, and its plain `site` is not suggested.
         let source = ProjectSource(path: tree.path + "/work", depth: 2)
         let report = scan([(source, tree.root.appendingPathComponent("work"))])
         #expect(report.suggestions.map(\.name) == ["app", "top"])

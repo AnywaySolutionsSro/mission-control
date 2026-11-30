@@ -102,9 +102,10 @@ struct ProjectSourceGuard: Sendable {
         if let same = existing.first(where: { HostConfig.expand($0.path, home: home) == checked.expanded }) {
             return .failure(same.kind == .project ? .alreadyProject : .duplicate)
         }
-        // Detected: a repository, or a folder with no folders inside, is one project.
+        // Detected: a repository, or a folder with no folder inside that a folder source
+        // would suggest or look into (hidden and build or tool folders don't count), is one project.
         let isOneProject = FileManager.default.fileExists(atPath: checked.expanded + "/.git")
-            || childFolders(of: checked.expanded).isEmpty
+            || !childFolders(of: checked.expanded).contains { !ProjectScanner.toolFolders.contains($0) }
         let kind = kind ?? (isOneProject && !checked.isHome ? .project : .folder)
         if let refusal = kind == .project ? projectRefusal(checked, existing: existing) : folderRefusal(existing) {
             return .failure(refusal)
@@ -157,10 +158,13 @@ struct ProjectSourceGuard: Sendable {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    /// The folders no source or project may be in: the system's and the home's own.
+    var refusedTrees: [String] { Self.systemTrees + Self.homeTrees.map { home + "/" + $0 } }
+
     /// Why `path` (expanded) is no place for a source, by name alone.
     func placeRefusal(_ path: String) -> Refusal? {
         if path == "/" { return .wholeDisk }
-        let trees = Self.systemTrees + Self.homeTrees.map { home + "/" + $0 }
+        let trees = refusedTrees
         if Self.systemFolders.contains(path) || trees.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
             return .system
         }

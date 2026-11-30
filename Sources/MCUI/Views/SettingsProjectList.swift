@@ -147,7 +147,7 @@ struct ProjectSuggestionsCard: View {
                         isHighlighted: index == sources.highlightedSuggestion && focused)
                 }
                 if sources.statuses != nil, sources.projectSuggestions.isEmpty {
-                    SettingsNote(symbol: "checkmark.circle", text: "Nothing to suggest: the repositories in your sources are projects already.")
+                    SettingsNote(symbol: "checkmark.circle", text: "Nothing to suggest: the folders in your sources are projects already.")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Metrics.md)
                 }
@@ -160,7 +160,7 @@ struct ProjectSuggestionsCard: View {
             if let error = sources.projectError {
                 SettingsNote(symbol: "exclamationmark.triangle.fill", text: error, color: Palette.danger)
             }
-            Text("Repositories in your sources that aren’t projects yet. Git worktrees and folders of them are never suggested.")
+            Text("Repositories and other folders in your sources that aren’t projects yet. Hidden, build and tool folders, git worktrees and folders of them are never suggested.")
                 .font(Typography.small)
                 .foregroundStyle(Palette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
