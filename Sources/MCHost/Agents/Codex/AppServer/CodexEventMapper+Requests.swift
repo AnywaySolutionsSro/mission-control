@@ -277,10 +277,12 @@ extension CodexEventMapper {
     /// each must be answered by its id, so none may be left out.
     private static func asked(_ input: CodexUserInputRequest, sent: JSONValue?) -> Asked {
         let prompt = questionPrompt(input.questions, sent: sent)
+        // Text that hides something would be shown cleaned: less than Codex asked. A prompt
+        // is made only from what was sent.
+        let readable = if prompt != nil, let sent { !ApprovalBroker.hidesText(sent) } else { false }
         return Asked(
             kind: .question(prompt, raw: .object(["questions": sent].compactMapValues { $0 })),
-            // Text that hides something would be shown cleaned: less than Codex asked.
-            readable: prompt != nil && !ApprovalBroker.hidesText(sent ?? .null),
+            readable: readable,
             toolUseId: itemId(input.itemId), turnId: input.turnId)
     }
 

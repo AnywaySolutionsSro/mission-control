@@ -159,6 +159,21 @@ private final class StepClock: Sendable {
         }
     }
 
+    @Test func anAdaptiveClientThatCannotSayItsBacklogIsPacedAsOneWithNoneWaiting() async throws {
+        try await withService { service, clock in
+            let recorder = TimelineRecorder()
+            // No `backlog` given: the client is taken to have nothing waiting.
+            let client = TimelineClient(id: recorder.id, pacing: .adaptive, appends: true, deliver: recorder.client.deliver)
+            await service.watch(timelineSession(), after: nil, client: client)
+            await ingest([text("m", "a")], service, clock)
+            let first = recorder.messages.count
+            // The fastest pace: the next growth goes out at once, as an append.
+            await ingest([text("m", "ab")], service, clock)
+            #expect(recorder.messages.count == first + 1)
+            #expect(recorder.messages.last == .timelineAppend(sessionId: "s-1", itemId: "m", offset: 1, text: "b"))
+        }
+    }
+
     @Test func anOlderClientGetsWholeItemsAtMostEveryQuarterSecond() async throws {
         try await withService { service, clock in
             let client = AppendingClient(pacing: .slow, appends: false)

@@ -331,7 +331,8 @@ extension CodexSession {
     func refreshBackground() async throws(AgentFailure) {
         let read = try readable(CodexReplies.background(try await request(.backgroundTerminalsList(threadId: thread))))
         let now = clock()
-        let known = Dictionary(background.map { ($0.id, $0.startedAt) }, uniquingKeysWith: { first, _ in first })
+        // Its ids are unique (`CodexReplies.background`); the first would win if not.
+        let known = background.reduce(into: [String: Date]()) { dates, task in dates[task.id] = dates[task.id] ?? task.startedAt }
         let listed = read.map { $0.with(startedAt: known[$0.id] ?? now) }
         guard listed != background else { return }
         background = listed

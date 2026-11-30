@@ -23,7 +23,7 @@ struct TimelineStore {
         /// as an append (`TimelineService`).
         var rewrites = 0
         /// The length of the item's text in Unicode scalars (0 for an item without text).
-        var scalars = 0
+        var scalars: Int
     }
 
     let capacity: Int
@@ -86,7 +86,8 @@ struct TimelineStore {
         while entries.count > capacity || (totalBytes > maxBytes && entries.count > 1) {
             // The plan moves up one slot instead of going; the item behind it goes.
             if order[head] == planId { order.swapAt(head, head + 1) }
-            totalBytes -= entries.removeValue(forKey: order[head])?.bytes ?? 0
+            // Every id in `order` from `head` on is stored, as `all` relies on too.
+            totalBytes -= entries.removeValue(forKey: order[head])!.bytes
             head += 1
         }
         if head > capacity {

@@ -246,4 +246,19 @@ func listThatCannotConnectThrows(stderr: String) async {
     let long = "/" + String(repeating: "a", count: 200)
     #expect(TmuxSocketProbe.connectResult(to: long) == (-1, ENAMETOOLONG))
     #expect(TmuxSocketProbe.assumeLive.state(nowhere) == .live)
+    // A socket that cannot be made says why, and nothing is connected.
+    #expect(TmuxSocketProbe.connectResult(to: nowhere, makeSocket: {
+        errno = EMFILE
+        return -1
+    }) == (-1, EMFILE))
+}
+
+@Test(.timeLimit(.minutes(1))) func theDefaultWaitIsARealOneThatACancelEnds() async {
+    let tmux = TmuxController(runner: FakeProcessRunner(), tmux: URL(fileURLWithPath: "/opt/t/tmux"), server: "mc-fake")
+    let start = ContinuousClock.now
+    await #expect(throws: Never.self) { try await tmux.sleep(.milliseconds(20)) }
+    #expect(ContinuousClock.now - start >= .milliseconds(20))
+    let waiting = Task { try await tmux.sleep(.seconds(3_600)) }
+    waiting.cancel()
+    await #expect(throws: CancellationError.self) { try await waiting.value }
 }

@@ -80,7 +80,8 @@ struct LingeringTerminalsTests {
         #expect(LingeringTerminals.agentCommand(command)?.folder == folder)
     }
 
-    @Test(arguments: ["", "/bin/zsh -l", "/usr/bin/env", "/usr/bin/env PATH=/x", "claudette --resume x", "node /opt/claude/cli.js", "env -u"])
+    @Test(arguments: ["", "/bin/zsh -l", "/usr/bin/env", "/usr/bin/env PATH=/x", "claudette --resume x", "node /opt/claude/cli.js", "env -u",
+                      "/ --resume x", "// claude"])
     func anythingElseIsNoAgentByItsCommand(command: String) {
         #expect(LingeringTerminals.agentCommand(command) == nil)
     }

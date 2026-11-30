@@ -80,7 +80,8 @@ extension HostEngine {
 
     private func scanPorts(_ ids: [String], runner: any ProcessRunning, ownPID: Int32) async -> SupervisorPortScan? {
         guard let stored = try? store.sessions() else { return nil }
-        let byId = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Stored ids are unique (the store's key).
+        let byId = Dictionary(grouping: stored, by: \.id).compactMapValues(\.first)
         var seen = Set<String>()
         let sessions = ids.filter { seen.insert($0).inserted }.compactMap { byId[$0] }
         guard let roots = await strictRoots(of: sessions) else { return nil }

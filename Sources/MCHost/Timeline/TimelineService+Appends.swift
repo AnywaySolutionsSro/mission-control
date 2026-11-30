@@ -21,9 +21,10 @@ extension TimelineService {
         var room = watcher.client.room()
         let roomBefore = room
         while let next = ready.first, budget > 0, room > 0 {
-            if let held = watcher.heldText(of: next) {
+            // A held text is a text's (`Watcher.noteText`); anything else goes whole.
+            if let held = watcher.heldText(of: next), let text = next.item.kind.appendableText {
                 guard let caughtUp = sendAppends(
-                    of: next, from: held.scalars, to: &watcher, room: &room, budget: &budget, session: timeline.id, at: now)
+                    text, of: next, from: held.scalars, to: &watcher, room: &room, budget: &budget, session: timeline.id, at: now)
                 else { return nil }
                 guard caughtUp else { break }
                 done.insert(next.item.id)
@@ -46,14 +47,13 @@ extension TimelineService {
         return room < roomBefore
     }
 
-    /// Appends of `entry`'s text from scalar `offset` on, in pieces of at most `appendBytes`,
+    /// Appends of `entry`'s `text` from scalar `offset` on, in pieces of at most `appendBytes`,
     /// while `room` and `budget` last. Nil when the client could not take one; else whether
     /// the client now holds the whole text. Nothing is sent when it already does.
     private func sendAppends(
-        of entry: TimelineStore.Entry, from offset: Int, to watcher: inout Watcher,
+        _ text: String, of entry: TimelineStore.Entry, from offset: Int, to watcher: inout Watcher,
         room: inout Int, budget: inout Int, session: String, at now: ContinuousClock.Instant
     ) -> Bool? {
-        guard let text = entry.item.kind.appendableText else { return true }
         var rest = Substring(text).unicodeScalars.dropFirst(offset)
         var at = offset
         while !rest.isEmpty, room > 0, budget > 0 {

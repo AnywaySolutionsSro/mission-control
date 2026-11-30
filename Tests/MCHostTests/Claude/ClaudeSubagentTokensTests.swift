@@ -141,4 +141,25 @@ struct ClaudeSubagentTokensTests {
         }
         #expect(mapper.trackedTasks == ClaudeEventMapper.maxTrackedTasks)
     }
+
+    @Test func aStartWithoutATaskIdIsNotRemembered() {
+        var mapper = H.mapper()
+        #expect(mapper.map(H.system("task_started", #""tool_use_id":"toolu_1""#), at: t0).isEmpty)
+        #expect(mapper.map(H.system("task_started", #""task_id":"","tool_use_id":"toolu_1""#), at: t0).isEmpty)
+        #expect(mapper.trackedTasks == 0)
+    }
+
+    @Test func aHeldCountGoesOutAfterTheLinesOwnEvents() {
+        var mapper = H.mapper()
+        _ = mapper.map(H.system("background_tasks_changed", #""tasks":[{"task_id":"ag1","task_type":"local_agent"}]"#), at: t0)
+        let progress = { (tokens: Int) in H.system("task_progress", #""task_id":"ag1","usage":{"total_tokens":\#(tokens)}"#) }
+        #expect(mapper.map(progress(1), at: t0).count == 1)
+        // Within the interval: held.
+        #expect(mapper.map(progress(2), at: t0 + 0.1).isEmpty)
+        // A line with events of its own, past the interval: they go first, then the held list.
+        let later = mapper.map(H.toolUse("toolu_7"), at: t0 + 30)
+        #expect(later.count == 2)
+        #expect(H.toolCalls(Array(later.prefix(1))).map(\.toolUseId) == ["toolu_7"])
+        #expect(later.last == .background([BackgroundTaskInfo(id: "ag1", kind: .agent, summary: "", startedAt: t0, tokens: 2)]))
+    }
 }

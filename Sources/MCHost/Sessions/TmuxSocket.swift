@@ -33,14 +33,17 @@ public struct TmuxSocketProbe: Sendable {
     }
 
     /// `connect()` on a new Unix socket to `path`, and the `errno` when it failed. A path too
-    /// long for a socket address is `ENAMETOOLONG`; a socket that cannot be made, its `errno`.
-    static func connectResult(to path: String) -> (status: Int32, error: Int32) {
+    /// long for a socket address is `ENAMETOOLONG`; a socket that cannot be made (`makeSocket`
+    /// fails, as when the process is out of descriptors), its `errno`.
+    static func connectResult(
+        to path: String, makeSocket: () -> Int32 = { socket(AF_UNIX, SOCK_STREAM, 0) }
+    ) -> (status: Int32, error: Int32) {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
         guard bytes.count < capacity else { return (-1, ENAMETOOLONG) }
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = makeSocket()
         guard descriptor >= 0 else { return (-1, errno) }
         defer { close(descriptor) }
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)

@@ -193,15 +193,16 @@ public actor TimelineService {
         let now = now()
         let ends = timeline.watchers.values.filter(\.isOwed).map(\.paceEnds)
         guard let due = ends.filter({ $0 > now }).min() else { return }
-        let (id, sleep, wait) = (timeline.id, sleep, due - now)
+        let (sleep, wait) = (sleep, due - now)
+        // Cancelled when the session goes (`remove`), on this actor: a push that runs finds
+        // its timeline still held.
         timeline.pacedPush = Task {
             guard (try? await sleep(wait)) != nil, !Task.isCancelled else { return }
-            self.pacedPush(id)
+            self.pacedPush(timeline)
         }
     }
 
-    private func pacedPush(_ sessionId: String) {
-        guard let timeline = sessions[sessionId] else { return }
+    private func pacedPush(_ timeline: SessionTimeline) {
         timeline.pacedPush = nil
         flush(timeline, by: .ingest)
         schedulePacedPush(timeline)
@@ -265,8 +266,10 @@ public actor TimelineService {
     /// watcher's own pace (`Watcher.refreshPace`).
     func flush(_ timeline: SessionTimeline, by push: Watcher.Push) {
         let now = now()
-        for id in Array(timeline.watchers.keys) {
-            guard var watcher = timeline.watchers[id] else { continue }
+        // Only the watcher at hand can lose its watch meanwhile (`send`): the others are
+        // still as copied here.
+        for (id, copied) in timeline.watchers {
+            var watcher = copied
             watcher.refreshPace(fixed: settings.pushInterval)
             watcher.noteFinished(newest: timeline.store.newestId, at: now, limit: settings.maxItems)
             timeline.watchers[id] = watcher

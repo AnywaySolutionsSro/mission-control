@@ -167,3 +167,21 @@ struct ClaudeHistoryTests {
         ])
     }
 }
+
+/// The stream's text ids are counted for a bounded number of messages.
+@Suite struct ClaudeStreamTextIdsTests {
+    @Test func pastTheCountedMessagesTextKeepsTheTranscriptsId() {
+        var names = ClaudeHistory.StreamTextIds()
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let text = { (id: String) in TimelineItem(id: id, at: at, kind: .assistantText(text: "hi")) }
+        for index in 0..<ClaudeHistory.StreamTextIds.maxMessages {
+            #expect(names.named(text("t\(index)"), message: "msg_\(index)").id == "msg_\(index):t0")
+        }
+        // A message already counted goes on counting; a new one is not counted.
+        #expect(names.named(text("again"), message: "msg_0").id == "msg_0:t1")
+        #expect(names.named(text("own-id"), message: "msg_new").id == "own-id")
+        // Anything but assistant text, or text without a message, keeps its id.
+        #expect(names.named(TimelineItem(id: "u", at: at, kind: .userMessage(text: "q")), message: "msg_1").id == "u")
+        #expect(names.named(text("plain"), message: nil).id == "plain")
+    }
+}

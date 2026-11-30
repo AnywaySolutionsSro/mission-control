@@ -96,12 +96,6 @@ extension ClaudeEventMapper {
     }
 }
 
-extension ClaudeTaskMeta {
-    init(startedAt: Date) {
-        self.init(startedAt: startedAt, toolUseId: nil, tokens: nil)
-    }
-}
-
 extension PendingCall {
     /// A call that starts a subagent (`Agent`, `Task`); such a call is always shown as a row
     /// (`ClaudeToolKind.of` reads it as `.call`).

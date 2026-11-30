@@ -96,7 +96,7 @@ public struct SystemProcessRunner: ProcessRunning {
         let group = DispatchGroup()
         let outBox = DataBox()
         let errBox = DataBox()
-        let abandoned = Flag()
+        let abandoned = ReaderFlag()
         for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
             group.enter()
             // A thread of its own, not the shared pool: with many children running at once
@@ -136,20 +136,34 @@ public struct SystemProcessRunner: ProcessRunning {
     /// How long a reader waits for output before it looks whether the run let go of it.
     static let readerPoll: Int32 = 100
 
+    /// The two system calls a reader makes: wait for input (`poll`, for `POLLIN`, with a
+    /// timeout in milliseconds) and `read` it. Tests stand in for them to reach the paths
+    /// a signal or a failing descriptor takes.
+    struct ReadCalls: Sendable {
+        var poll: @Sendable (Int32, Int32) -> Int32 = { descriptor, timeout in
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            return Darwin.poll(&ready, 1, timeout)
+        }
+        var read: @Sendable (Int32, UnsafeMutableRawBufferPointer) -> Int = { descriptor, buffer in
+            Darwin.read(descriptor, buffer.baseAddress, buffer.count)
+        }
+    }
+
     /// Reads what arrives, as it arrives, until EOF or an error other than `EINTR` (which is
     /// retried), or until `abandoned` is set; calls `onOverflow` and stops once more than `limit` bytes arrived.
-    private static func drain(_ handle: FileHandle, into box: DataBox, limit: Int, until abandoned: Flag, onOverflow: () -> Void) {
+    static func drain(
+        _ handle: FileHandle, into box: DataBox, limit: Int, until abandoned: ReaderFlag, calls: ReadCalls = ReadCalls(), onOverflow: () -> Void
+    ) {
         let descriptor = handle.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while !abandoned.isSet {
-            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-            let polled = poll(&ready, 1, readerPoll)
+            let polled = calls.poll(descriptor, readerPoll)
             // A signal ends the wait early: look again. Any other error ends the reading.
             if polled < 0 { if errno == EINTR { continue } else { return } }
             guard polled > 0 else { continue }
             var count: Int
             repeat {
-                count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+                count = buffer.withUnsafeMutableBytes { calls.read(descriptor, $0) }
             } while count < 0 && errno == EINTR
             guard count > 0 else { return }
             if box.append(Data(buffer[0..<count])) > limit {
@@ -224,7 +238,7 @@ private final class Supervisor: @unchecked Sendable {
     }
 }
 
-private final class DataBox: @unchecked Sendable {
+final class DataBox: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
 
@@ -242,7 +256,7 @@ private final class DataBox: @unchecked Sendable {
 }
 
 /// Set once, read by the pipe readers.
-private final class Flag: @unchecked Sendable {
+final class ReaderFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
 

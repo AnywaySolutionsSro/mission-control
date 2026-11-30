@@ -72,6 +72,8 @@ extension OldJournals {
         #expect(OwnedCaches.nobodyListens(f.root + "/0123456789ab.sock"))
         #expect(!OwnedCaches.nobodyListens(f.root + "/0123456789ac.sock"))
         #expect(!OwnedCaches.nobodyListens(f.root + "/missing.sock"))
+        // No socket could be made to ask with (out of descriptors): someone may listen.
+        #expect(!OwnedCaches.nobodyListens(f.root + "/0123456789ab.sock", makeStream: { throw CancellationError() }))
         #expect(!OwnedCaches.nobodyListens(f.root + "/" + String(repeating: "x", count: 120)))
         #expect(OwnedCaches.socketName(of: F.id(1).uppercased()) == "a000000100cd.sock")
     }
@@ -115,6 +117,10 @@ extension OldJournals {
         #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root) }
         chmod(f.root, 0o000)
         #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root) }
+        // Its path's lock can be taken, but the root cannot be opened to look: kept.
+        chmod(f.root, 0o300)
+        #expect(throws: SafeRemover.Failure.failed(errno: EACCES)) { try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root) }
+        #expect(SafeRemover.identity(of: path) == identity)
         chmod(f.root, 0o700)
         try SafeRemover.removeSocket(at: path, expected: identity, inside: f.root)
         #expect(SafeRemover.identity(of: path) == nil)

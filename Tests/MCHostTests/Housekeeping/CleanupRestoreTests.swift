@@ -178,6 +178,9 @@ import Testing
         defer { unconfigured.h.cleanup() }
         #expect(await unconfigured.h.engine.handle(.restoreCleanup(id: cut.id)) == [.error("housekeeping is not available")])
         #expect(await unconfigured.h.engine.handle(.purgeCleanup(id: cut.id)) == [.error("housekeeping is not available")])
+        // The change itself checks again, whoever calls it.
+        #expect(await unconfigured.h.engine.restoreCleanup(cut.id) == [.error(HostEngine.housekeepingUnavailable)])
+        #expect(await unconfigured.h.engine.purgeCleanup(cut.id) == [.error(HostEngine.housekeepingUnavailable)])
     }
 
     @Test(.timeLimit(.minutes(1))) func restoreNeverGoesThroughALinkOrIntoAFolderThatIsGone() async throws {
