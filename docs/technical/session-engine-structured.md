@@ -1864,7 +1864,7 @@ The client messages of a structured session reach its driver through these files
 3. A blank message without mentions is "empty message".
 4. A `clientId` the engine already tracks is a repeat (a client resending after its link dropped, spec §7a row 3). It is never sent again, whatever became of the session since (`RecentInputs.repeatAnswer`):
    - a known state is answered with that `inputState`;
-   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeaters`); a repeat without a connection waits for that answer (`ComposeState.repeatWaiters`);
+   - a send still under way answers nothing now: when that send returns, its answer also goes to the repeating connection (`forwardToRepeaters`); a repeat without a connection waits for that answer (`ComposeState.repeatWaiters`), or until its caller's task is cancelled: it is then let go at once with no answer (`awaitFirstAnswer`, `releaseRepeatWaiter`), so a caller that gives up never waits on a send that cannot return. Every connection (`ControlServer.serve`) passes its outbox, so only in-process callers take this path;
    - a send whose write timed out answers `mayNotHaveBeenSent` again;
    - the same id for another session is `inputState(.dropped)` for that session and "invalid message".
    A repeat from a connection binds that connection to the message (`RecentInputs.bind`): closed outboxes (`ClientOutbox.isClosed`) are let go, open ones stay bound, at most 4. The agent's later word goes to each.
