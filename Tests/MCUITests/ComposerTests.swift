@@ -201,9 +201,10 @@ struct ComposerWindowTests {
         try await press("\u{19}", code: 48, .shift, in: window, box)
         window.makeFirstResponder(textView)
         #expect(await eventually { box.focused })
+        // Escape changes no draft: the focus it gives back is waited for itself.
         try await press(Self.escape, code: 53, in: window, box)
-        #expect(!box.focused)
-        #expect(window.firstResponder !== textView)
+        #expect(await eventually { !box.focused })
+        #expect(await eventually { window.firstResponder !== textView })
 
         // Focusing again from the model takes the keyboard back.
         box.focused = true

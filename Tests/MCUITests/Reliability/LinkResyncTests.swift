@@ -41,8 +41,10 @@ import Testing
         let lastSeen = try #require(host.model.selectedTimeline?.lastId)
         host.drop()
         F.long(count: 16).suffix(4).forEach(host.agentWrites)
+        let before = host.sent.all.count
         host.restore()
-        // The new link also opens the grants again (once per link); the timeline asks for the rest.
+        // The new link opens the grants again, exactly once; the timeline asks for the rest.
+        #expect(host.sent.all.dropFirst(before).filter { $0 == .openGrants }.count == 1)
         #expect(host.sent.all.last { $0 != .openGrants } == .watchTimeline(sessionId: session, after: lastSeen))
         #expect(host.model.selectedTimeline?.rows.map(\.id) == F.long(count: 16).map(\.id).reduce(into: [String]()) { ids, id in
             // Consecutive tool calls share one strip, named by its first call.
