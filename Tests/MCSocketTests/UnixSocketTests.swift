@@ -165,8 +165,12 @@ private func eventually(_ condition: @Sendable () async -> Bool) async throws {
         let path = freshSocketPath()
         try FileManager.default.createDirectory(
             atPath: directory(of: path), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // A socket file left behind by a crashed server: bound, then closed without unlinking.
-        _ = try UnixSocketServer.bindListener(SocketAddress(path: path))
+        // A socket file left behind by a crashed server. It is bound but never listens: a
+        // closed listener still answers while another test's child is being spawned, because
+        // `posix_spawn` holds a copy of every descriptor until the exec is done.
+        let stale = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(try SocketAddress(path: path).withSockaddr { Darwin.bind(stale, $0, $1) } == 0)
+        close(stale)
         var info = stat()
         #expect(lstat(path, &info) == 0)
         #expect(info.st_mode & S_IFMT == S_IFSOCK)

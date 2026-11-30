@@ -276,7 +276,7 @@ struct ServedBroker {
         // A dead broker's socket file is replaced.
         let b = try BrokerFixture()
         let path = try b.paths.socket(BrokerFixture.sessionId).path
-        close(try BrokerServer.listen(path).descriptor)
+        try leaveStaleSocketFile(at: path)
         #expect(FileManager.default.fileExists(atPath: path))
         let server = BrokerServer(path: path, broker: b.broker)
         try server.start()
@@ -482,5 +482,16 @@ struct ServedBroker {
         #expect(BrokerSocket.uid(of: file) == nil)
         #expect(BrokerSocket.pid(of: file) == nil)
         #expect(throws: BrokerSocketError.system(call: "close", code: EBADF)) { try BrokerSocket.check(close(-1), "close") }
+    }
+
+    @Test func everySocketOfTheBrokerIsCloseOnExec() throws {
+        let made = try BrokerSocket.stream()
+        defer { close(made) }
+        #expect(fcntl(made, F_GETFD) & FD_CLOEXEC != 0)
+        let root = try BrokerRoot()
+        defer { root.cleanUp() }
+        let listener = try BrokerServer.listen(root.url.appendingPathComponent("b.sock").path)
+        defer { close(listener.descriptor) }
+        #expect(fcntl(listener.descriptor, F_GETFD) & FD_CLOEXEC != 0)
     }
 }

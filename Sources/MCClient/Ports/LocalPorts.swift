@@ -35,6 +35,7 @@ public struct LoopbackPortProbe: LocalPortProbing {
     private func withSocket(family: Int32, _ body: (Int32) -> Bool) -> Bool {
         let fd = socket(family, SOCK_STREAM, IPPROTO_TCP)
         defer { _ = close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         return fd >= 0 && body(fd)
     }
 

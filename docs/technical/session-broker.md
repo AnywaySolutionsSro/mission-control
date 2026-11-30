@@ -310,7 +310,10 @@ one, it touches nothing.
      to it fails with `ECONNREFUSED` or `ENOENT`; with any other error the file stays and
      the broker exits with 73;
    - one that another broker listens on is left alone, and the broker exits with 75. Two
-     sessions whose ids share their first 12 hex digits therefore cannot share a socket;
+     sessions whose ids share their first 12 hex digits therefore cannot share a socket.
+     A connect that succeeds always counts as "someone listens", even when the listener was
+     closed a moment ago and only a child that is still being spawned holds a copy of it
+     (see [security.md](security.md#processes));
    - anything else at the path is left alone (73).
 6. It writes a first `meta.json`, without an agent. When that fails it exits with 73 and
    starts no agent: no host could find the agent again.

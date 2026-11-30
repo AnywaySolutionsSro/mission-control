@@ -25,6 +25,16 @@ enum BrokerSocket {
         return result
     }
 
+    /// A new Unix stream socket, close-on-exec: a broker's listener, a link's connection and
+    /// every probe of a broker's socket. macOS has no `SOCK_CLOEXEC`, so the flag follows at
+    /// once; every child is started with `POSIX_SPAWN_CLOEXEC_DEFAULT` or Foundation's
+    /// `Process`, which pass it on in neither case, even in that moment.
+    static func stream() throws(BrokerSocketError) -> Int32 {
+        let descriptor = try check(socket(AF_UNIX, SOCK_STREAM, 0), "socket")
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        return descriptor
+    }
+
     /// Calls `body` with `path` as a `sockaddr_un`.
     static func withAddress<R>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> R) throws(BrokerSocketError) -> R {
         guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= BrokerPaths.maxSocketPath else { throw .invalidPath }
@@ -140,7 +150,7 @@ final class BrokerChannel: Sendable {
     static func connect(
         path: String, limits: Limits = .init(), peerUid: (Int32) -> uid_t? = BrokerSocket.uid(of:)
     ) throws(BrokerSocketError) -> BrokerChannel {
-        let channel = BrokerChannel(descriptor: try BrokerSocket.check(socket(AF_UNIX, SOCK_STREAM, 0), "socket"), limits: limits)
+        let channel = BrokerChannel(descriptor: try BrokerSocket.stream(), limits: limits)
         try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.connect(channel.descriptor, $0, $1) }, "connect")
         guard peerUid(channel.descriptor) == getuid() else { throw .peerRejected }
         return channel
@@ -396,7 +406,7 @@ final class BrokerServer: Sendable {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }
         guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { throw .occupied }
-        let probe = try BrokerSocket.check(socket(AF_UNIX, SOCK_STREAM, 0), "socket")
+        let probe = try BrokerSocket.stream()
         defer { close(probe) }
         try checkProbe(try BrokerSocket.withAddress(path) { Darwin.connect(probe, $0, $1) == 0 ? 0 : errno })
         try BrokerSocket.check(unlink(path), "unlink")
@@ -412,9 +422,8 @@ final class BrokerServer: Sendable {
 
     /// A bound, listening, non-blocking socket at `path`, mode 0600, and its file's identity.
     static func listen(_ path: String) throws(BrokerSocketError) -> (descriptor: Int32, device: dev_t, inode: ino_t) {
-        let descriptor = try BrokerSocket.check(socket(AF_UNIX, SOCK_STREAM, 0), "socket")
+        let descriptor = try BrokerSocket.stream()
         do {
-            _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
             try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(descriptor, $0, $1) }, "bind")
             try BrokerSocket.check(chmod(path, 0o600), "chmod")
             var info = stat()

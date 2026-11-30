@@ -156,7 +156,7 @@ extension OwnedCaches {
     /// other answer, or a path that cannot be a socket's, says someone may.
     static func nobodyListens(_ path: String) -> Bool {
         // (A descriptor that could not be made fails to connect with EBADF: someone may listen.)
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = (try? BrokerSocket.stream()) ?? -1
         defer { close(descriptor) }
         _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
         let code = try? BrokerSocket.withAddress(path) { address, length in connect(descriptor, address, length) == 0 ? 0 : errno }
