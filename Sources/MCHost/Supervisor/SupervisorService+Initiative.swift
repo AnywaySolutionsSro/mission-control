@@ -141,14 +141,22 @@ extension SupervisorService {
     }
 
     /// The item with its title and detail as one clean line each (escape sequences, control,
-    /// bidi and hidden characters removed), within the store's byte limits.
+    /// bidi and hidden characters removed), within the store's byte limits. A weekly briefing's
+    /// detail is two such lines: its text, then the host's figures (`Suggestion.briefingParts`).
     static func cleaned(_ item: Suggestion) -> Suggestion {
         func line(_ text: String, _ maxBytes: Int) -> String {
             SupervisorText.bounded(TextSanitizer.plain(text, maxLength: maxBytes), maxBytes: maxBytes)
         }
+        // A weekly briefing keeps its figures on their own line: each part is cleaned to one line.
+        let parts = item.briefingParts
+        let maxDetail = SuggestionStore.maxDetailBytes
+        let detail = parts.figures.map { raw in
+            let figures = line(raw, maxDetail / 2)
+            return line(parts.text, maxDetail - figures.utf8.count - 1) + Suggestion.figuresSeparator + figures
+        } ?? line(item.detail, maxDetail)
         return Suggestion(
             id: item.id, kind: item.kind, subject: item.subject, projectPath: item.projectPath,
-            title: line(item.title, SuggestionStore.maxTitleBytes), detail: line(item.detail, SuggestionStore.maxDetailBytes),
+            title: line(item.title, SuggestionStore.maxTitleBytes), detail: detail,
             urgency: item.urgency, facts: item.facts, action: item.action, firstSeen: item.firstSeen)
     }
 

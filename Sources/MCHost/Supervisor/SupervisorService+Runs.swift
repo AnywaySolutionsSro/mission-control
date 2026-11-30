@@ -125,7 +125,8 @@ extension SupervisorService {
         let parts = SupervisorTools.registry.promptParts(
             in: ToolContext(kind: run.kind, files: files, allowsProposals: true, isWake: run.origin == .event))
         let system = SupervisorPrompts.system(
-            run.kind, fence: fence, tools: parts.tools, guidance: parts.guidance, wake: run.origin == .event)
+            run.kind, fence: fence, tools: parts.tools, guidance: run.kind == .chat ? guidance(parts.guidance) : parts.guidance,
+            wake: run.origin == .event)
         let task = withHostReads(
             SupervisorTask(
                 kind: run.kind, origin: run.origin, system: system, user: prompt, files: files, fence: fence, projectPath: project.path,

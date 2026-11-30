@@ -129,6 +129,8 @@ public final class AppModel {
     public let grants = SupervisorGrantsStore()
     /// The Supervisor page (⌘4): its tab, the memory view, a "next step" waiting for the board.
     public let supervisorPage = SupervisorPageStore()
+    /// Settings › Supervisor › "Is it helping?", as the host last counted it (`AppModel+Helping`).
+    public internal(set) var supervisorHelping: HelpingReport?
     /// A goal's title being typed on the board.
     public internal(set) var boardEditor: GoalEditor?
     public internal(set) var toast: Toast? {
@@ -543,6 +545,8 @@ public final class AppModel {
             assistantCards.apply(proposal)
         case .grants, .auditEntries:
             _ = grants.apply(message)
+        case .supervisorHelping(let report):
+            supervisorHelping = report
         case .globalNotes(let notes):
             assistantCards.apply(globalNotes: notes)
         case .changes, .fileDiff, .fileChunk:

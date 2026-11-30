@@ -43,6 +43,9 @@ struct SupervisorSettingsPage: View {
                     SupervisorGrantsCard(model: model)
                 }
             }
+            if let model, model.hostServesHelping {
+                SupervisorHelpingCard(model: model)
+            }
             if let model, let notices {
                 SuggestionSettingsCard(model: model, notices: notices)
             }

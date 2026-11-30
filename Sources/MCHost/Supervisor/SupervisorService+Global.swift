@@ -166,7 +166,7 @@ extension SupervisorService {
             in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))
         let system = turn.kind == .doctor
             ? SupervisorPrompts.doctorSystem(fence: fence, tools: parts.tools, guidance: parts.guidance)
-            : SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil, tools: parts.tools, guidance: parts.guidance)
+            : SupervisorPrompts.globalSystem(fence: fence, canRead: files != nil, tools: parts.tools, guidance: guidance(parts.guidance))
         let task = withHostReads(
             SupervisorTask(
                 kind: turn.kind, system: system, user: prompt, files: files, fence: fence, projectPath: turn.project?.path ?? "",
