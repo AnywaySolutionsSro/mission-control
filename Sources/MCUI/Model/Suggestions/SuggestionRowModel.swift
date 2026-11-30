@@ -158,6 +158,7 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .idea: "Idea"
         case .stepReady: "Next step"
         case .reviewReady: "Review"
+        case .briefing: "Briefing"
         case .unknown: "Other"
         }
     }
@@ -178,6 +179,7 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .idea: "ideas"
         case .stepReady: "next-step notes"
         case .reviewReady: "review reminders"
+        case .briefing: "briefings"
         case .unknown: "other suggestions"
         }
     }
@@ -194,6 +196,7 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .idea: "lightbulb"
         case .stepReady: "arrow.forward.circle"
         case .reviewReady: "checklist"
+        case .briefing: "sun.horizon"
         case .unknown: "questionmark.circle"
         }
     }

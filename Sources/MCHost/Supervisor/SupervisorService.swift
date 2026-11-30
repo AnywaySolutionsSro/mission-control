@@ -82,6 +82,16 @@ public actor SupervisorService {
     /// The wake running for each project, and the wakes that gave way to a typed message.
     var wakeRuns: [String: UUID] = [:]
     var yieldedWakes: Set<UUID> = []
+    /// The briefing running, and the briefings that gave way to a typed message
+    /// (`SupervisorService+Briefing`).
+    var briefingRun: UUID?
+    var yieldedBriefings: Set<UUID> = []
+    /// Bumped by every message the user types, before its first suspension. A wake or a
+    /// briefing reads it before it decides and starts only if it is unchanged right before
+    /// its launch: the user comes first.
+    var userClaims = 0
+    /// The keys (a project's path, the panel's) of the runs the user asked for that are in flight.
+    var userRuns: Set<String> = []
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -362,6 +372,7 @@ public actor SupervisorService {
     }
 
     private func send(_ text: String, path: String, ideaId: UUID?, client: ClientOutbox?) async -> [ServerMessage] {
+        userClaims &+= 1
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [.error("empty message")] }
         guard text.utf8.count <= Self.maxThreadMessageBytes else { return [.error("message too long")] }
         guard !SupervisorText.hasHiddenScalars(text) else { return [.error("invalid characters")] }
@@ -373,18 +384,25 @@ public actor SupervisorService {
         } catch {
             return [.error(HostErrorText.storeFailure)]
         }
-        // A wake gives way: the user's message is never refused because of one.
-        await yieldWake(path)
-        // From here to the launch nothing suspends: no other run can start in between.
-        if let refusal = await refusal(path: path, origin: .onDemand) { return [.error(refusal)] }
+        // A wake of the project never refuses the user's message: it gives way once the message is admitted.
+        if let refusal = await refusal(path: path, origin: .onDemand, yieldingWake: true) { return [.error(refusal)] }
+        // From the refusal to `takeWake` nothing suspends; from there the project stays busy for this message.
         let message = ThreadMessage(id: UUID(), projectPath: path, role: .user, body: text, at: clock(), ideaId: ideaId)
         do {
             try ledger.insert(message, runId: nil)
         } catch {
             return [.error(HostErrorText.storeFailure)]
         }
+        if takeWake(path) { await brain.cancel(thread: .project(path)) }
         broadcast(.threadMessage(message), to: path)
-        return launch(.chat(message), project: project, origin: .onDemand, client: client)
+        let replies = launch(.chat(message), project: project, origin: .onDemand, client: client)
+        guard replies.isEmpty else {
+            busy.remove(path)
+            return replies
+        }
+        // A briefing gives way too, once the message runs.
+        await yieldBriefing()
+        return []
     }
 
     // MARK: - Pushing

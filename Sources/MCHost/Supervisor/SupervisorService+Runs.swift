@@ -22,13 +22,15 @@ enum SupervisorWork: Sendable {
 extension SupervisorService {
     /// Why no run may start for `path` now, or nil. The busy check comes after the only
     /// suspension point, so a caller that launches without awaiting again cannot race another.
-    func refusal(path: String, origin: SupervisorRunOrigin) async -> String? {
+    /// With `yieldingWake`, a project busy only with its wake is not busy: the caller takes the
+    /// wake's place (`takeWake`) before it suspends again.
+    func refusal(path: String, origin: SupervisorRunOrigin, yieldingWake: Bool = false) async -> String? {
         let inputs = await budgetInputs()
         if let until = backoffUntil, clock() < until {
             return "the API is rate limited; try again after \(Int(until.timeIntervalSince(clock()).rounded(.up))) s"
         }
         if case .refuse(let reason) = BudgetPolicy.admit(inputs, origin: origin, reservationUSD: 0) { return reason }
-        guard !busy.contains(path) else { return "the supervisor is busy with this project" }
+        guard !busy.contains(path) || (yieldingWake && wakeRuns[path] != nil) else { return "the supervisor is busy with this project" }
         return nil
     }
 
@@ -55,6 +57,7 @@ extension SupervisorService {
         }
         busy.insert(path)
         if case .wake = work { wakeRuns[path] = run.id }
+        if origin == .onDemand { userRuns.insert(path) }
         pushState(path)
         runs[run.id] = Task { await self.execute(run, work: work, project: project, client: client) }
         return []
@@ -88,6 +91,7 @@ extension SupervisorService {
         // A wake that gave way no longer holds the project: the typed message's run does.
         if yieldedWakes.remove(run.id) == nil { busy.remove(run.projectPath) }
         if wakeRuns[run.projectPath] == run.id { wakeRuns[run.projectPath] = nil }
+        if run.origin == .onDemand { userRuns.remove(run.projectPath) }
         pushState(run.projectPath)
         await broadcastBudget()
         runs[run.id] = nil
@@ -231,11 +235,18 @@ extension SupervisorService {
     /// The ledger's error of a wake that gave way to a typed message.
     static let wakeGaveWay = "the wake gave way to the user's message"
 
-    /// Stops the project's wake, if one runs, so the user's message can start: its turn is
-    /// cancelled, its answer will be dropped and its ledger row kept, and the project is free.
-    func yieldWake(_ path: String) async {
-        guard let id = wakeRuns.removeValue(forKey: path) else { return }
+    /// Takes the place of the project's wake, if one runs: it is marked as given way (its
+    /// answer will be dropped, its ledger row kept, and its end will not free the project),
+    /// and the project stays busy for the caller. Synchronous; the caller then cancels its turn.
+    func takeWake(_ path: String) -> Bool {
+        guard let id = wakeRuns.removeValue(forKey: path) else { return false }
         yieldedWakes.insert(id)
+        return true
+    }
+
+    /// Stops the project's wake, if one runs, and frees the project.
+    func yieldWake(_ path: String) async {
+        guard takeWake(path) else { return }
         busy.remove(path)
         await brain.cancel(thread: .project(path))
     }
@@ -327,8 +338,9 @@ extension SupervisorService {
 
     /// Nil when the request may start (its worst case is now held by the run), else why not.
     func reserve(_ amount: Double, for run: SupervisorStore.Run) async -> String? {
-        // Switching scheduled ideas off stops a scheduled run before its next request.
-        if run.origin == .scheduled, !config.scheduledIdeas { return "scheduled ideas were switched off" }
+        // Switching scheduled ideas or briefings off stops such a run before its next request.
+        if run.origin == .scheduled, run.kind == .ideas, !config.scheduledIdeas { return "scheduled ideas were switched off" }
+        if run.kind == .briefing, !config.briefings.enabled { return "briefings were switched off" }
         if let until = backoffUntil, clock() < until { return "the API is rate limited" }
         let inputs = await budgetInputs()
         guard let period = currentPeriod() else { return BudgetPolicy.state(inputs).1 }

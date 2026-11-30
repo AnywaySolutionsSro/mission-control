@@ -1,6 +1,6 @@
 # Suggestions
 
-The supervisor keeps a quiet list of things you may want to do: outdated packages, agent and macOS updates, a nearly full disk, problems in the agents' setup, clean-up to review, its own ideas, and news of the goals you follow. What it checks, and how often, is in [Suggestions it finds by itself](project-page-and-supervisor.md#suggestions-it-finds-by-itself).
+The supervisor keeps a quiet list of things you may want to do: outdated packages, agent and macOS updates, a nearly full disk, problems in the agents' setup, clean-up to review, its own ideas, news of the goals you follow, and the daily briefing. What it checks, and how often, is in [Suggestions it finds by itself](project-page-and-supervisor.md#suggestions-it-finds-by-itself).
 
 Nothing here acts by itself. Every update, every dismissal and every mute is your click or key.
 
@@ -14,7 +14,7 @@ A new suggestion only changes the count and the list. It never opens anything, n
 
 ## Each row
 
-A row shows the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, and **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal)), the title and a detail such as "14.1.0 → 14.1.1 (Homebrew)". A red icon is urgent, an amber one is soon.
+A row shows the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal), and **Briefing**: see [Briefings](project-page-and-supervisor.md#briefings)), the title and a detail such as "14.1.0 → 14.1.1 (Homebrew)". A red icon is urgent, an amber one is soon.
 
 The button on the right does one thing:
 
