@@ -83,8 +83,13 @@ struct SuggestionsFeed: View {
         .onChange(of: store.hasKeyboard, initial: true) { _, has in
             if focused != has { focused = has }
         }
-        // The window took the keyboard back: the list lets go too, never half-focused.
-        .onChange(of: model.blurToken) { focused = false }
+        // The window took the keyboard back: the list lets go too, never half-focused. The store
+        // is told at once: a blur that comes before the list's focus took hold would otherwise
+        // leave it saying it has the keyboard.
+        .onChange(of: model.blurToken) {
+            focused = false
+            store.keyboardChanged(false)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Suggestions")
     }

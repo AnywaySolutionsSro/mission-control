@@ -119,13 +119,16 @@ struct BoardKeyTests {
         model.takeBoard(row: A.goalId)
         _ = model.boardKey(.return)
         #expect(A.sentWithoutBoard(sent).count == 1)
-        // A step of a goal of another project than the page's asks nothing.
+        // A step of a goal of no project asks in the global thread (A7), not the page's.
         let other = GoalWithSteps(goal: A.goal("Tidy", id: Fixtures.id(901), project: nil), steps: [A.step(7, goal: Fixtures.id(901))])
         model.board.projectPath = nil
         model.apply(.goalUpdated(other))
         model.takeBoard(row: other.steps[0].id)
         _ = model.boardKey(.return)
-        #expect(A.sentWithoutBoard(sent).count == 1)
+        #expect(A.sentWithoutBoard(sent).filter { if case .sendThreadMessage = $0 { true } else { false } }.count == 1)
+        #expect(A.sentWithoutBoard(sent).contains {
+            if case .sendSupervisorMessage(let text, _) = $0 { text == "Write the brief for step 1 of the goal “Tidy”" } else { false }
+        })
         // The page's own draft is left as it is.
         #expect(model.projectPage?.draft.isEmpty == true)
     }

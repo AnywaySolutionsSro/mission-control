@@ -117,6 +117,8 @@ public enum RequestName {
     public static let actOnProposal = "actOnProposal"
     public static let saveGoal = "saveGoal"
     public static let editNote = "editNote"
+    public static let confirmNote = "confirmNote"
+    public static let deleteSupervisorNote = "deleteSupervisorNote"
     public static let orderGoals = "orderGoals"
     public static let reviseBrief = "reviseBrief"
     public static let giveGrant = "giveGrant"

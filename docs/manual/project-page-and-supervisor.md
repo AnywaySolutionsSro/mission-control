@@ -102,7 +102,7 @@ A **goal** is one line of what you want done in the project, such as "Ship the l
 - **Removing a goal** (⌫ on a goal's row) hides it with "Goal removed" and **Undo**; it is removed on the Studio when the message goes. ⌫ on a step does nothing.
 - **Return on a step** opens its brief: the keyboard moves to its **Proposed session** card in the Thread, and Escape there brings you back to the board. When there is none, Octopod sends "Write the brief for step N" to the Thread for you, and the supervisor answers with a card. Return on a step that has a session opens that session.
 - **The supervisor writes plans only as proposals.** Ask it for a plan in the Thread; it answers with a **Proposed goal** or **Proposed plan** card. The board changes only when you press **Save plan**.
-- A goal of no project shows nowhere on a project page; its steps are asked about in the supervisor panel.
+- A goal of no project shows on the [Supervisor page](#the-supervisor-page), not on a project page; Return on its step asks in the supervisor panel.
 
 ## Ideas
 
@@ -253,6 +253,50 @@ The supervisor panel shows the clean-up, session control, review, plan, note and
 2. Pick the permission mode: **Rules engine** (`1`), **Accept edits** (`2`), **Plan** (`3`) or **Allow everything** (`4`). Picking starts the session at once. In a narrow column the four modes show on two rows.
 
 Escape closes the picker without starting anything.
+
+## The Supervisor page
+
+The **Supervisor** area (⌘4, or **Go › Supervisor**) is the supervisor's own page, for every project at once. ⌘4 puts the keyboard in its message field. Nothing on the page takes the keyboard by itself afterwards: new messages, cards and suggestions only appear.
+
+![The Supervisor page on a Studio](../../Tests/MCUITests/__Snapshots__/SupervisorPageTests/thePageShowsBoardThreadAndFeed.supervisor-page-studio-light.png)
+
+- **Goals** shows the goals of every project with their plans, as on a project page (see [Goals and plans](#goals-and-plans)), and also the goals of no project. Return on a step of a project's goal opens that project's page and asks there for the step's brief, or moves to its open **Proposed session** card. Return on a step of a goal of no project asks in the supervisor's thread on this page.
+- **Memory** lists what the supervisor remembers: see [Memory](#memory).
+- **The thread** in the middle is the supervisor panel's, docked: the same messages, cards and Doctor switch. Its **Looking at** chip reads **Supervisor · N open goals** on Goals and **Memory · N notes** on Memory; a message sent from it carries the open goals, or the notes the Memory tab lists. ⌘J moves the keyboard into it and out again; Escape leaves it.
+- **Suggestions** is the same feed as on Home.
+- On a wide window (a Studio's) the page has three columns. On a narrower one (a laptop's) the suggestions sit under the goals.
+- With a Studio that has no goals board, the page says so and shows only the thread and the suggestions.
+
+![The Supervisor page on a laptop](../../Tests/MCUITests/__Snapshots__/SupervisorPageTests/thePageShowsBoardThreadAndFeed.supervisor-page-laptop-light.png)
+
+## Memory
+
+The **Memory** tab of the Supervisor page lists every note the supervisor is shown: the global ones first, then each project's. Each note shows its kind (**Fact**, **Preference** or **Decision**), its project or **Global**, its text and a decision's reason.
+
+![Memory](../../Tests/MCUITests/__Snapshots__/MemoryViewTests/theMemoryViewIsDrawn.memory-view-light.png)
+
+- **Filter** with the two chips: a kind (**All kinds**, **Fact**, **Preference**, **Decision**) and a scope (**Every scope**, **Global**, or one project). The filters work on this Mac; nothing is asked of the Studio.
+- **check** marks a note nobody confirmed for 90 days. Click it and press Return to confirm it still holds; the supervisor stops calling it "unconfirmed".
+- **Edit** a note: click it, then `e` (or Return on a note without **check**). Return saves the new text, which also confirms the note; Escape keeps it as it was. A note shown with hidden characters can't be edited from its text.
+- **Delete** a note: click it, then ⌫. It disappears with "Note deleted" and **Undo**, and is deleted on the Studio, once, when the message goes. Without a connection then, it comes back and a message says so.
+- While the Studio works on a request the note says **Confirming…**, **Saving…** or **Deleting…**, and the same key does nothing.
+- **Copy as Markdown** copies every note, whatever the filters, grouped by project (two projects with one name stay apart) with kinds and reasons. Nothing else is copied.
+- A pasted text longer than a note can be is cut in the field; Return then says nothing is saved until it fits 500 bytes.
+- With a Studio that can't list every note, the tab shows the global notes only.
+- Notes are only ever saved by you: typed on a project page, or a proposed note you saved.
+
+## Asking from anywhere
+
+Press ⌘K in any area, type a question and press ⌥Return. The question goes to the supervisor with what is on screen (the selected approval, the open session, the project page, and so on), the supervisor panel opens (on Home and the Supervisor page, the docked one) and the keyboard is in its message field for a follow-up. Escape there closes the panel and brings the keyboard back where it was before ⌘K.
+
+![Ask the Supervisor](../../Tests/MCUITests/__Snapshots__/SupervisorPaletteTests/thePaletteOverAnyAreaIsDrawn.palette-ask-light.png)
+
+- When what you type matches no command, the palette's first row is **Ask the Supervisor: …** with ⌥↩. Outside a session, Return on it does the same. Over a session, Return does nothing there (a typo must not become a question); only ⌥↩ or a click asks.
+- On the Supervisor page and on a project page, when a goal has a step ready, ⌘K opens with **Start the next step: …** first and highlighted, so ⌘K, Return opens that step as Return on the board would. On the Supervisor page it is the first followed goal's step; on a project page that project's (followed goals first).
+- Escape in the palette, or in the message field after asking, gives the keyboard back where it was: a session's composer, the search field, the supervisor's message field, a project page's message field, the goals board, the memory list or the suggestions, on the same row.
+- What you type is sent as a message, never run as a command, even when it starts with `/`.
+- When the question can't go now (no connection, the budget is stopped, or an answer is still coming), it waits in the panel's message field, after anything already typed there.
+- Outside a session, ⌘K lists the supervisor's rows: **What needs me?** (asks it), **Start the next step** (opens the first next step of your open goals, as Return on it would), **Goals**, **New goal…**, **Memory**, **Today's briefing** (selects the briefing in the suggestions) and **Doctor**. With a Studio that has no goals board, only **What needs me?**, **Today's briefing** and **Doctor**. Inside a session they show once you type.
 
 ## The supervisor panel
 

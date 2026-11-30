@@ -146,7 +146,7 @@ public enum KeyIntent: Hashable, Sendable {
     case nextSession, previousSession, session(Int)
     /// Names the open session (`⌘⇧R`, W4-NAME).
     case renameSession
-    /// Opens or closes the command palette over the open session (`⌘K`).
+    /// Opens or closes the command palette (`⌘K`): over the open session, or over any area.
     case openPalette
     /// Esc Esc, idle with an empty composer: Rewind at the last user message.
     case openRewind
@@ -183,6 +183,11 @@ public enum KeyIntent: Hashable, Sendable {
     case moveGoalUp, moveGoalDown, collapseGoal, expandGoal
     /// Return and Escape on the brief's start sheet: start it (revised if edited), or close.
     case startBrief
+    /// ⌥↩ in the command palette: the typed text goes to the Supervisor as a question.
+    case askSupervisor
+    /// The memory view: Return confirms a note marked "check" (else edits it), `e` edits,
+    /// ⌫ deletes.
+    case openNote, editNote, deleteNote
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -206,6 +211,7 @@ public enum KeyIntent: Hashable, Sendable {
         .approvalAllowForSession, .jumpToApproval, .showShortcuts, .jumpToLatest, .openAgents, .stopAgent,
         .stopAllAgents, .previousCard, .nextCard, .cardPrimary, .dismissCard, .boardOpen, .newGoal, .editGoal, .markDone,
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
+        .askSupervisor, .openNote, .editNote, .deleteNote,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

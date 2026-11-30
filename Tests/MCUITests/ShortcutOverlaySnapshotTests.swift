@@ -36,7 +36,7 @@ struct ShortcutOverlaySnapshotTests {
         #expect(model.focus.current == .approval(Fixtures.id(1)))
         #expect(model.toggleShortcuts())
         let groups = ShortcutGroup.groups(of: model.activeShortcuts)
-        #expect(groups.map(\.title) == ["Anywhere", "Approval card", "Session", "Lists"])
+        #expect(groups.map(\.title) == ["Anywhere", "Approval card", "Session", "Lists", "Command palette"])
         assertAppearances(
             of: ShortcutOverlayHost(model: model).background(Palette.canvas), size: CGSize(width: 860, height: 640),
             named: "shortcut-overlay")
