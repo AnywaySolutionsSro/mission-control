@@ -289,7 +289,10 @@ The page has three columns, left to right: **Goals** or **Memory** (narrow), the
 - The **Goals** (or **Memory**) button under the page's title, or ⌃⌘G (**View › Show or Hide Goals Column**), hides the first column and gives the thread its width. The page remembers this the next time Octopod starts.
 - On a narrower window (a laptop's) the first column is hidden by itself. The same button or ⌃⌘G shows it over the thread's left edge, without moving the thread; press it again to put it away.
 - On a narrow window (under about 1 000 points for the page) **Suggestions** is hidden too, and a **Suggestions** button appears beside **Goals**. It, or ⌃⌘U, shows the suggestions over the thread's right edge.
-- Leaving the page and coming back puts away whatever was shown over the thread.
+- A column shown over the thread ends above the message field, so it never covers what you type. Escape puts away the one shown last (also from the message field, before Escape's usual effect there); a click on the thread or in the message field puts both away. Leaving the page and coming back puts them away too.
+- **Goals**, **New goal**, **Memory** and **Today's briefing** in ⌘K show their column first (over the thread on a narrow window; on a wide one a hidden **Goals** column comes back), then give it the keyboard.
+- A goal's title or a note you are typing stays when its column hides and is there again when it comes back; an empty title or an unchanged note is just put away.
+- **View › Show or Hide Goals Column** works only on the Supervisor page, and **Show or Hide Suggestions** only when the window is too narrow for the suggestions' column; elsewhere they are dimmed. The keyboard shortcuts list shows the goals' and memory's keys only while their column is on screen.
 - A column never takes the keyboard with it: if its list or field had the keyboard when it went, the keyboard moves to the thread's message field.
 - The **Goals** column slides in and out like the session list: the thread's edge follows it, and the thread's messages keep their line breaks until it stops, then rewrap once. Resizing the window switches it without sliding. With **Reduce motion** on in System Settings it simply appears or goes.
 

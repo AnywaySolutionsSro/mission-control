@@ -121,6 +121,35 @@ struct SupervisorColumnMotionTests {
         #expect(start.minX - end.minX > 100)
     }
 
+    @Test(.timeLimit(.minutes(15))) func theOverlaysStopAboveTheComposer() async throws {
+        let model = Self.model()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 820), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(
+            rootView: SupervisorPage(model: model).environment(\._accessibilityReduceMotion, true).frame(width: 900, height: 820))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(await eventually { model.supervisorPage.width == 900 })
+        #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
+        let views = { PanelMotionTests.all(NSScrollView.self, in: window.contentView) }
+        let composer = { PanelMotionTests.all(ComposerTextView.self, in: window.contentView).first }
+        // The feed's scroll view (its column's width) and the goals' (theirs), over the thread.
+        let overlay = { (width: CGFloat) in views().first { abs($0.frame.width - width) < 2 } }
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return overlay(SupervisorPageLayout.feedWidth) != nil && overlay(SupervisorPageLayout.goalsWidth) != nil && composer() != nil
+        })
+        let field = try #require(composer())
+        // Window coordinates grow upwards: each overlay's bottom is above the composer's top.
+        let fieldBox = try #require(field.enclosingScrollView ?? field.superview).convert(
+            (field.enclosingScrollView ?? field.superview)!.bounds, to: nil)
+        for width in [SupervisorPageLayout.feedWidth, SupervisorPageLayout.goalsWidth] {
+            let scroll = try #require(overlay(width))
+            let box = scroll.convert(scroll.bounds, to: nil)
+            #expect(box.minY >= fieldBox.maxY, "overlay \(box) covers the composer \(fieldBox)")
+        }
+    }
+
     @Test func aResizeIsNotAnimatedAndAToggleIs() {
         typealias C = SupervisorPageColumns.GoalsChange
         #expect(SupervisorPageColumns.goalsAnimation(C(open: true, width: 1_400), C(open: false, width: 1_200), reduceMotion: false) == nil)

@@ -57,19 +57,29 @@ struct SuggestionHeadLayout: Layout {
     }
 }
 
-/// Records each laid-out text a view reports (`reportsTextFit`), with the size it was given:
-/// tests measure that the whole text fits in it. Nil in the app, where nothing is recorded.
+/// Records each laid-out text a view reports (`reportsTextFit`), with its frame in its row
+/// (`SuggestionRow.space`), and each row's size (`reportsRowBounds`): tests measure that the
+/// whole text fits in its frame and that the frame lies inside the row. Nil in the app, where
+/// nothing is recorded.
 @MainActor
 final class TextFitProbe {
     struct Fit: Equatable {
         let text: String
-        let size: CGSize
+        /// In the row's coordinate space.
+        let frame: CGRect
+        var size: CGSize { frame.size }
     }
 
     private(set) var fits: [Fit] = []
+    /// Each row's size, by the text it reported.
+    private(set) var rows: [String: CGSize] = [:]
 
-    func record(_ text: String, size: CGSize) {
-        fits.append(Fit(text: text, size: size))
+    func record(_ text: String, frame: CGRect) {
+        fits.append(Fit(text: text, frame: frame))
+    }
+
+    func recordRow(_ text: String, size: CGSize) {
+        rows[text] = size
     }
 }
 
@@ -77,14 +87,22 @@ extension EnvironmentValues {
     @Entry var textFitProbe: TextFitProbe?
 }
 
-/// Tells the environment's `TextFitProbe`, if any, the size `text` was laid out at.
+/// Tells the environment's `TextFitProbe`, if any, where `text` was laid out in its row, or
+/// (`isRow`) the row's size.
 struct ReportsTextFit: ViewModifier {
     let text: String
+    var isRow = false
     @Environment(\.textFitProbe) private var probe
 
     func body(content: Content) -> some View {
         if let probe {
-            content.onGeometryChange(for: CGSize.self, of: { $0.size }, action: { probe.record(text, size: $0) })
+            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(SuggestionRow.space)) }, action: { frame in
+                if isRow {
+                    probe.recordRow(text, size: frame.size)
+                } else {
+                    probe.record(text, frame: frame)
+                }
+            })
         } else {
             content
         }
@@ -94,5 +112,10 @@ struct ReportsTextFit: ViewModifier {
 extension View {
     func reportsTextFit(_ text: String) -> some View {
         modifier(ReportsTextFit(text: text))
+    }
+
+    /// The row whose title is `text`: its bounds, for `TextFitProbe`.
+    func reportsRowBounds(_ text: String) -> some View {
+        modifier(ReportsTextFit(text: text, isRow: true))
     }
 }

@@ -2,8 +2,8 @@ import MCProtocol
 import SwiftUI
 
 /// The panel's composer: a multi-line editor (Return sends, Shift-Return a new line, Escape
-/// stops the Supervisor's turn while it answers, else closes the panel and hands the
-/// keyboard back) and Send. While it has the keyboard the
+/// stops the Supervisor's turn while it answers, else, on the Supervisor page, puts away a
+/// column shown over the thread, else closes the panel and hands the keyboard back) and Send. While it has the keyboard the
 /// window's root steps aside (`AppModel.rootTakesKeyboard`); a click anywhere on the card
 /// asks for the keyboard, since SwiftUI does not always hand clicks to the AppKit text view.
 struct SupervisorPanelComposer: View {
@@ -70,6 +70,11 @@ struct SupervisorPanelComposer: View {
     /// to where a question asked from the palette took it from; else the editor hands it back.
     func command(_ command: EditorCommand) -> Bool {
         if command == .cancel, model.stopSupervisorTurn(in: ThreadMessage.globalThread) {
+            return true
+        }
+        // On the Supervisor page a column shown over the thread goes first; the composer
+        // keeps the keyboard.
+        if command == .cancel, isDocked, model.closeLastSupervisorOverlay() {
             return true
         }
         if command == .cancel {

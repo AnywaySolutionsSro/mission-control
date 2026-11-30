@@ -15,7 +15,7 @@ A new suggestion only changes the count and the list. It never opens anything, n
 
 ## Each row
 
-A row shows the whole title, wrapping onto as many lines as it needs, then the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal), and **Briefing**: see [Briefings](project-page-and-supervisor.md#briefings)), then a detail such as "14.1.0 → 14.1.1 (Homebrew)". A red icon is urgent, an amber one is soon.
+A row shows the whole title, wrapping onto as many lines as it needs, then the kind (Homebrew, npm, pnpm, pip, Agent, macOS, Disk, Setup, Clean-up, Idea, **Next step** or **Review** for a goal you follow: see [Following a goal](project-page-and-supervisor.md#following-a-goal), and **Briefing**: see [Briefings](project-page-and-supervisor.md#briefings)), then a detail such as "14.1.0 → 14.1.1 (Homebrew)" in the regular text size. A red icon is urgent, an amber one is soon.
 
 A long detail shows four lines. Click the row (or move onto it with `j` / `k`) to read all of it; Escape, which leaves the list, shortens it again.
 

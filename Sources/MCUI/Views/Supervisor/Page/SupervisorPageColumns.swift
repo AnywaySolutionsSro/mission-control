@@ -31,6 +31,11 @@ struct SupervisorPageColumns: View {
         _goals = State(initialValue: PanelMotion(isOpen: columns.goals == .column))
     }
 
+    /// The columns' coordinate space, where the composer's top is measured.
+    static let space = "supervisorColumns"
+    /// Where the thread's composer starts, in `space`: a column over the thread ends above it.
+    @State private var composerTop: CGFloat?
+
     /// The goals column with its gap.
     static let goalsColumnWidth = Layout.goalsWidth + Layout.gap
 
@@ -44,6 +49,9 @@ struct SupervisorPageColumns: View {
                 SupervisorPanel(model: model, panel: model.supervisorPanel, isDocked: true, maxContentWidth: Layout.messageMaxWidth)
                     .frame(minWidth: Layout.chatMinWidth, maxWidth: .infinity)
                     .environment(\.conversationWidthChange, goals.widthChange(narrowingBy: Self.goalsColumnWidth))
+                    // A click on the thread or its composer puts away what is over it.
+                    .simultaneousGesture(TapGesture().onEnded(closeOverlays))
+                    .onChange(of: model.supervisorPanel.isFocused) { _, focused in composerFocused(focused) }
                 if columns.feed == .column {
                     feedColumn
                         .frame(width: Layout.feedWidth)
@@ -52,28 +60,49 @@ struct SupervisorPageColumns: View {
             }
             .overlay(alignment: .topLeading) {
                 if columns.goals == .overlay {
-                    goalsColumn
-                        .padding(Metrics.md)
-                        .frame(width: Layout.goalsWidth + 2 * Metrics.md)
-                        .flatLayer(RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous), fill: Layers.sheet, floating: true)
+                    overlayLayer(goalsColumn, width: Layout.goalsWidth)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if columns.feed == .overlay {
-                    feedColumn
-                        .padding(Metrics.md)
-                        .frame(width: Layout.feedWidth + 2 * Metrics.md)
-                        .flatLayer(RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous), fill: Layers.sheet, floating: true)
+                    overlayLayer(feedColumn, width: Layout.feedWidth)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .coordinateSpace(.named(Self.space))
+            .onPreferenceChange(ComposerTopKey.self) { composerTop = $0 }
             .animation(Self.animation(reduceMotion: reduceMotion), value: Self.overlays(columns))
         }
         .padding(.horizontal, Layout.inset)
         .padding(.bottom, Metrics.windowInset)
         .clipped()
         .onChange(of: GoalsChange(open: columns.goals == .column, width: width), goalsChanged)
+    }
+
+    /// A column over the thread's edge: a floating layer that ends above the composer, so the
+    /// field being typed in is never covered; its cards draw no frame of their own.
+    private func overlayLayer(_ column: some View, width: CGFloat) -> some View {
+        column
+            .environment(\.cardsAreBorderless, true)
+            .padding(Metrics.md)
+            .frame(width: width + 2 * Metrics.md)
+            .flatLayer(RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous), fill: Layers.sheet, floating: true)
+            .frame(height: Self.overlayHeight(composerTop: composerTop), alignment: .top)
+    }
+
+    /// The overlay's height: down to a gap above the composer; unmeasured, the column's own.
+    static func overlayHeight(composerTop: CGFloat?) -> CGFloat? {
+        composerTop.map { max(0, $0 - Metrics.sm) }
+    }
+
+    func closeOverlays() {
+        model.closeSupervisorOverlays()
+    }
+
+    /// The composer took the keyboard (a click in it): what is over the thread goes.
+    func composerFocused(_ focused: Bool) {
+        if focused { model.closeSupervisorOverlays() }
     }
 
     /// The goals column at its full width, at the trailing edge of a slot whose width moves;
@@ -164,16 +193,13 @@ struct SupervisorPageColumns: View {
 }
 
 /// A flat card like the Dashboard's, for a column that draws its own header.
+/// Inside a layer with its own frame (`cardsAreBorderless`) it draws none.
 struct PageCard<Content: View>: View {
     var padding: CGFloat = Metrics.cardPadding
     @ViewBuilder let content: Content
+    @Environment(\.cardsAreBorderless) private var borderless
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(Palette.surface, in: shape)
-            .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        content.modifier(CardFrame(padding: padding, borderless: borderless))
     }
 }

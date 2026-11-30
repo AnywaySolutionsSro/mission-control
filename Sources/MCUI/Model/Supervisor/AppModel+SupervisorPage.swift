@@ -94,12 +94,15 @@ extension AppModel {
             boardArrivedForPage()
         case .goals:
             showSupervisorPage(tab: .goals)
+            revealGoalsColumn()
             takeBoard()
         case .newGoal:
             showSupervisorPage(tab: .goals)
+            revealGoalsColumn()
             beginNewGoal()
         case .memory:
             showSupervisorPage(tab: .memory)
+            revealGoalsColumn()
             takeMemory()
         case .briefing:
             showBriefing()
@@ -154,6 +157,7 @@ extension AppModel {
             return showToast(.info, Self.noBriefingMessage)
         }
         suggestions.select(row.id)
+        revealFeedColumn()
         suggestions.takeKeyboard()
     }
 }

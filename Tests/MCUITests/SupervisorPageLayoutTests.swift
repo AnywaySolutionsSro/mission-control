@@ -89,7 +89,7 @@ struct SupervisorPageLayoutTests {
         #expect(model.supervisorPage.columns.goals == .column)
         // Back to narrow: nothing is over the thread until asked again.
         model.supervisorPageResized(to: 900)
-        #expect(model.supervisorPage.columnsState == SupervisorColumnsState())
+        #expect(!model.supervisorPage.columnsState.goalsOverlay && !model.supervisorPage.columnsState.feedOverlay)
         #expect(model.toggleGoalsColumn())
         // The same width again changes nothing; choosing the page again puts the overlays away.
         model.supervisorPageResized(to: 900)
@@ -162,6 +162,142 @@ struct SupervisorPageLayoutTests {
         #expect(sent.all.contains(.openBoard) && model.board.projectPath == nil)
     }
 
+    // MARK: Round 1
+
+    @Test func paletteRowsShowTheirColumnBeforeGivingItTheKeyboard() {
+        // A laptop's page: the goals column shows over the thread.
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 1_100)
+        model.performSupervisorRow(.goals)
+        #expect(model.supervisorPage.columns.goals == .overlay && model.board.hasKeyboard)
+        model.resetSupervisorOverlays()
+        model.performSupervisorRow(.memory)
+        #expect(model.supervisorPage.columns.goals == .overlay && model.supervisorPage.memory.hasKeyboard)
+        model.resetSupervisorOverlays()
+        model.performSupervisorRow(.newGoal)
+        #expect(model.supervisorPage.columns.goals == .overlay && model.boardEditor != nil)
+        model.cancelGoalEditor()
+        // A Studio's page with the column hidden: it comes back, and that is kept.
+        let (wide, _) = P.page()
+        var saved: [Bool] = []
+        wide.supervisorPage.useGoalsColumnPreference(collapsed: true) { saved.append($0) }
+        wide.supervisorPageResized(to: 1_700)
+        #expect(wide.supervisorPage.columns.goals == .hidden)
+        wide.performSupervisorRow(.goals)
+        #expect(wide.supervisorPage.columns.goals == .column && wide.board.hasKeyboard && saved == [false])
+        // Before the page was ever laid out, the column shows whatever the width turns out to be.
+        let (fresh, _) = P.page()
+        fresh.supervisorPage.useGoalsColumnPreference(collapsed: true) { _ in }
+        fresh.performSupervisorRow(.memory)
+        #expect(fresh.supervisorPage.columnsState.goalsOverlay && !fresh.supervisorPage.columnsState.goalsCollapsed)
+        // Today's briefing on a narrow page: the feed shows over the thread with its row.
+        let (narrow, _) = P.page()
+        narrow.supervisorPageResized(to: 900)
+        narrow.performSupervisorRow(.briefing)
+        #expect(narrow.supervisorPage.columns.feed == .overlay && narrow.suggestions.hasKeyboard)
+        // A wide page's feed is a column already.
+        wide.performSupervisorRow(.briefing)
+        #expect(wide.supervisorPage.columns.feed == .column && !wide.supervisorPage.columnsState.feedOverlay)
+    }
+
+    @Test func escapeClosesTheLastOverlayFirst() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 900)
+        #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
+        // In the composer: the feed (shown last), then the goals; the composer keeps the keyboard.
+        let composer = SupervisorPanelComposer(model: model, panel: model.supervisorPanel, isDocked: true)
+        #expect(composer.command(.cancel))
+        #expect(model.supervisorPage.columns.feed == .hidden && model.supervisorPage.columns.goals == .overlay)
+        #expect(composer.command(.cancel))
+        #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPanel.isFocused)
+        // Then the composer's own Escape: it lets go.
+        #expect(!composer.command(.cancel) && !model.supervisorPanel.isFocused)
+        // Shown the other way round, the goals go first; from the window's Escape too.
+        #expect(model.toggleFeedColumn() && model.toggleGoalsColumn())
+        #expect(model.perform(.cancel))
+        #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .overlay)
+        #expect(model.perform(.cancel) && model.supervisorPage.columns.feed == .hidden)
+        #expect(!model.closeLastSupervisorOverlay())
+        // Off the page nothing of this runs.
+        model.show(.inbox)
+        #expect(!model.closeLastSupervisorOverlay())
+    }
+
+    @Test func aClickOnTheThreadOrComposerClosesTheOverlays() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 900)
+        let view = SupervisorPageColumns(model: model, columns: model.supervisorPage.columns, width: 900)
+        #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
+        view.closeOverlays()
+        #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .hidden)
+        #expect(model.toggleFeedColumn())
+        view.composerFocused(false)
+        #expect(model.supervisorPage.columns.feed == .overlay)
+        view.composerFocused(true)
+        #expect(model.supervisorPage.columns.feed == .hidden)
+        // Nothing over the thread: nothing changes.
+        view.closeOverlays()
+        #expect(SupervisorPageColumns.overlayHeight(composerTop: nil) == nil)
+        #expect(SupervisorPageColumns.overlayHeight(composerTop: 600) == 600 - Metrics.sm)
+        #expect(SupervisorPageColumns.overlayHeight(composerTop: 2) == 0)
+    }
+
+    @Test func anEditorKeepsWhatWasTypedWhenItsColumnGoes() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 1_700)
+        // Nothing typed: put away.
+        model.beginNewGoal()
+        #expect(model.toggleGoalsColumn())
+        #expect(model.boardEditor == nil && model.supervisorPanel.isFocused)
+        // Something typed: kept, and back with the column.
+        #expect(model.toggleGoalsColumn())
+        model.beginNewGoal()
+        model.updateGoalEditor("Ship the layout")
+        #expect(model.toggleGoalsColumn())
+        #expect(model.boardEditor?.text == "Ship the layout")
+        #expect(model.toggleGoalsColumn())
+        model.cancelGoalEditor()
+        // A note left as it was: put away; changed: kept.
+        model.chooseSupervisorTab(.memory)
+        let note = model.shownMemoryNotes[0]
+        model.beginEditNote(note)
+        #expect(model.toggleGoalsColumn())
+        #expect(model.supervisorPage.memory.editor == nil)
+        #expect(model.toggleGoalsColumn())
+        model.beginEditNote(note)
+        model.updateNoteEditor(note.text + " always")
+        #expect(model.toggleGoalsColumn())
+        #expect(model.supervisorPage.memory.editor?.text == note.text + " always")
+    }
+
+    @Test func theBoardsKeysAreListedOnlyWithItsColumn() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 1_700)
+        let boardKey = { model.activeShortcuts.contains { $0.scope == .board } }
+        let memoryKey = { model.activeShortcuts.contains { $0.scope == .memory } }
+        #expect(boardKey())
+        #expect(model.toggleGoalsColumn())
+        #expect(!boardKey())
+        model.chooseSupervisorTab(.memory)
+        #expect(!memoryKey())
+        #expect(model.toggleGoalsColumn())
+        #expect(memoryKey())
+        // Over a narrow page's thread they are listed too.
+        model.supervisorPageResized(to: 900)
+        #expect(!memoryKey())
+        #expect(model.toggleGoalsColumn() && memoryKey())
+    }
+
+    @Test func theKeysAreOffWhereTheyDoNothing() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 1_700)
+        #expect(model.canToggleGoalsColumn && !model.canToggleFeedColumn)
+        model.supervisorPageResized(to: 900)
+        #expect(model.canToggleFeedColumn)
+        model.show(.inbox)
+        #expect(!model.canToggleGoalsColumn && !model.canToggleFeedColumn)
+    }
+
     // MARK: Drawn
 
     @Test func noSuggestionTitleIsCutAtAnyWidth() throws {
@@ -179,6 +315,9 @@ struct SupervisorPageLayoutTests {
             for fit in probe.fits {
                 let needed = Self.height(of: fit.text, width: fit.size.width)
                 #expect(fit.size.height + 1 >= needed, "“\(fit.text)” is cut at \(width): \(fit.size.height) < \(needed)")
+                // Nor clipped by its row: its frame lies inside the row's bounds.
+                let row = try #require(probe.rows[fit.text])
+                #expect(CGRect(origin: .zero, size: row).insetBy(dx: -1, dy: -1).contains(fit.frame), "“\(fit.text)” leaves its row")
             }
             // The long titles wrap: one of them takes more than one line.
             #expect(probe.fits.contains { $0.size.height > Self.height(of: "A", width: 400) + 1 })

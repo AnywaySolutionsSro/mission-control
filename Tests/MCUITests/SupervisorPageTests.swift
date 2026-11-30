@@ -173,6 +173,8 @@ struct SupervisorPageWindowTests {
 
     @Test func theOverlayListsTheMemoryKeysWhileItShows() {
         let (model, _) = P.page()
+        // A Studio's page, where the column shows (LAY1: its keys are listed only then).
+        model.supervisorPageResized(to: SupervisorPageTests.studio.width)
         model.chooseSupervisorTab(.memory)
         #expect(model.activeShortcuts.contains { $0.scope == .memory } && !model.activeShortcuts.contains { $0.scope == .board })
         model.chooseSupervisorTab(.goals)

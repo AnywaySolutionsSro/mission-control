@@ -87,6 +87,7 @@ struct SupervisorPanel: View {
                     SupervisorPanelThread(model: model, panel: panel)
                     SupervisorQuickActions(model: model)
                     SupervisorPanelComposer(model: model, panel: panel, isDocked: isDocked)
+                        .background { ComposerTopReader() }
                 }
                 .frame(maxWidth: maxContentWidth ?? .infinity)
                 .frame(maxWidth: .infinity)
@@ -386,5 +387,24 @@ struct SupervisorPanelNotConfigured: View {
         }
         .padding(Metrics.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Where the composer's top is in the Supervisor page's columns (`SupervisorPageColumns.space`),
+/// so a column shown over the thread ends above it.
+struct ComposerTopKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct ComposerTopReader: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(
+                key: ComposerTopKey.self, value: proxy.frame(in: .named(SupervisorPageColumns.space)).minY)
+        }
     }
 }

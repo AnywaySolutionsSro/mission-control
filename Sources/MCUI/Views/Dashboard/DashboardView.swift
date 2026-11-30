@@ -43,9 +43,9 @@ struct DashboardCard<Content: View>: View {
     let title: String
     let note: String?
     @ViewBuilder let content: Content
+    @Environment(\.cardsAreBorderless) private var borderless
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: Metrics.md) {
             HStack {
                 SectionLabel(title: title)
@@ -58,10 +58,34 @@ struct DashboardCard<Content: View>: View {
             }
             content
         }
-        .padding(Metrics.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Palette.surface, in: shape)
-        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        .modifier(CardFrame(padding: Metrics.cardPadding, borderless: borderless))
+    }
+}
+
+extension EnvironmentValues {
+    /// Cards inside a layer that draws its own frame (a column over the Supervisor page's
+    /// thread) draw no background or border of their own, and only a small inset.
+    @Entry var cardsAreBorderless = false
+}
+
+/// A card's inset, background and border; with `borderless`, a small inset only.
+struct CardFrame: ViewModifier {
+    let padding: CGFloat
+    let borderless: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
+        if borderless {
+            content
+                .padding(Metrics.xs)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        } else {
+            content
+                .padding(padding)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(Palette.surface, in: shape)
+                .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        }
     }
 }
 

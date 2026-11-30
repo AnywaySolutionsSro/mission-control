@@ -80,6 +80,8 @@ struct SuggestionRow: View {
         }
         .padding(.horizontal, Metrics.sm)
         .padding(.vertical, Metrics.sm)
+        .coordinateSpace(.named(Self.space))
+        .reportsRowBounds(row.title)
         .background(isSelected ? Palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
@@ -100,7 +102,7 @@ struct SuggestionRow: View {
                 .lineLimit(1)
             if !row.detail.isEmpty {
                 Text(verbatim: row.detail)
-                    .font(Typography.small)
+                    .font(Typography.body)
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(Self.detailLineLimit(expanded: isSelected))
                     .fixedSize(horizontal: false, vertical: true)
@@ -180,6 +182,8 @@ struct SuggestionRow: View {
     }
 
     static let dismissTitle = "Dismiss"
+    /// The row's own coordinate space, where `TextFitProbe` measures its title.
+    static let space = "suggestionRow"
 
     /// The row's tooltip: the swipes, with the keys that do the same.
     static func swipeHelp(_ row: SuggestionRowModel) -> String {

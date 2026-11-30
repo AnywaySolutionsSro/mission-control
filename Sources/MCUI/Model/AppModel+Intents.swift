@@ -433,7 +433,8 @@ extension AppModel {
     /// or a reply is open, whatever the caller says.
     public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
-            return cancel()
+            // With nothing else to close, a column shown over the Supervisor page's thread goes.
+            return cancel() || closeLastSupervisorOverlay()
         }
         // From anywhere, whatever has the keyboard: one chord ends every grant.
         if intent == .revokeAllGrants {

@@ -68,9 +68,16 @@ public enum SupervisorPageLayout {
 /// What the user asked of the page's side columns: goals hidden on a wide page (kept across
 /// launches), and goals or the feed shown over the thread on a narrower one (for this visit).
 public struct SupervisorColumnsState: Equatable, Sendable {
+    /// A column that can show over the thread.
+    public enum Side: Equatable, Sendable {
+        case goals, feed
+    }
+
     public var goalsCollapsed = false
     public var goalsOverlay = false
     public var feedOverlay = false
+    /// The column last shown over the thread: Escape puts it away first.
+    public var lastOpened: Side?
 
     public init(goalsCollapsed: Bool = false, goalsOverlay: Bool = false, feedOverlay: Bool = false) {
         self.goalsCollapsed = goalsCollapsed

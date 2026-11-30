@@ -149,6 +149,8 @@ struct AppViewTests {
         // ⌃⌘G on a wide page shows or hides the goals column and saves it; ⌃⌘U on a narrow
         // one shows the feed over the thread.
         running.model.supervisorPageResized(to: 1_700)
+        // The View menu's items are on only where they do something.
+        #expect(actions.canToggleGoalsColumn && !actions.canToggleFeedColumn)
         actions.toggleGoalsColumn()
         #expect(!rig.store.preferences.supervisorGoalsHidden)
         actions.toggleGoalsColumn()
