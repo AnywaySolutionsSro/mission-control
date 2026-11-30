@@ -52,7 +52,7 @@ struct SupervisorPageTests {
         }
         #expect(SupervisorPageLayout.hasFeedColumn(width: Self.studio.width))
         #expect(!SupervisorPageLayout.hasFeedColumn(width: Self.laptop.width))
-        #expect(SupervisorPageHeader.subtitle(model) == "2 open goals · every project")
+        #expect(SupervisorPageHeader.subtitle(model) == "2 open goals · all projects")
     }
 
     @Test func theMemoryTabAndAnOlderHostAreDrawnToo() {
@@ -65,8 +65,7 @@ struct SupervisorPageTests {
         older.show(.supervisor)
         #expect(SupervisorPageHeader.subtitle(older) == "Goals and memory need a newer Octopod on the Studio.")
         assertAppearances(
-            of: SupervisorPage(model: older).background(Palette.canvas), size: Self.studio, named: "supervisor-page-older-host",
-            appearances: [.darkAqua])
+            of: SupervisorPage(model: older).background(Palette.canvas), size: Self.studio, named: "supervisor-page-older-host")
     }
 
     @Test func theTabsSwitchWhatTheFirstColumnShows() {

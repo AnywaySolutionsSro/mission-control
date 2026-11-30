@@ -37,18 +37,25 @@ struct SupervisorPageHeader: View {
 
     var body: some View {
         AreaHeader(model: model, title: "Supervisor") {
-            // One line at a laptop's width too: the title's column gives way, never the subtitle.
-            Text(verbatim: Self.subtitle(model))
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            if model.hostServesAssistant {
+                // Short, and one line at a laptop's width too, within the column.
+                Text(verbatim: Self.subtitle(model))
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                // The older Studio's line wraps beside the search field, never pushing it out.
+                Text(verbatim: Self.subtitle(model))
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(3)
+            }
         }
     }
 
     static func subtitle(_ model: AppModel) -> String {
         guard model.hostServesAssistant else { return "Goals and memory need a newer Octopod on the Studio." }
         let open = model.board.shownGoals.filter { GoalBoardStore.isOpen($0.goal) }.count
-        return AppModel.goalCount(open) + " · every project"
+        return AppModel.goalCount(open) + " · all projects"
     }
 }
 
