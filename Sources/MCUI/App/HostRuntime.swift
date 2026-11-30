@@ -23,7 +23,8 @@ public enum HostRuntimeError: Error, Equatable, Sendable {
 @MainActor
 public final class HostRuntime {
     public let paths: HostPaths
-    private let hookBinary: URL?
+    /// The folder holding `mc-relay` and `octopod-agentd` (the executable's folder).
+    private let helpers: URL?
     private let tmuxServer: String
     private let home: String
     private let runner: any ProcessRunning
@@ -58,8 +59,8 @@ public final class HostRuntime {
     /// The auto-resume started at the last `start()`, if enabled.
     private(set) var autoResume: Task<Int, Never>?
 
-    /// `hookBinary` is where `mc-relay` is looked for (next to it); nil installs no relay.
-    /// The host starts without it: no session needs `mc-hook`. `tmuxServer`
+    /// `helpers` is the folder where `mc-relay` and `octopod-agentd` are looked for; nil
+    /// installs no relay and runs agents as the app's own processes. `tmuxServer`
     /// is the app's own server except in headless e2e runs. `loginPath` reads the PATH
     /// sessions get, in the background from `start()`; nil leaves tmux's own. `keys` is
     /// where the supervisor reads its API key: none unless given, so only the app's own
@@ -74,7 +75,7 @@ public final class HostRuntime {
     /// values are put together in one place, the app's entry point; a test names fakes.
     public init(
         paths: HostPaths,
-        hookBinary: URL?,
+        helpers: URL?,
         tmuxServer: String,
         home: String,
         runner: any ProcessRunning,
@@ -103,7 +104,7 @@ public final class HostRuntime {
         self.bootTime = bootTime
         self.loginPath = loginPath
         self.paths = paths
-        self.hookBinary = hookBinary
+        self.helpers = helpers
         self.tmuxServer = tmuxServer
         self.home = home
         self.runner = runner
@@ -127,16 +128,11 @@ public final class HostRuntime {
     /// The initiative checks' working folder, under the host's folder.
     static let initiativeFolder = "initiative"
 
-    /// `mc-hook` in the executable's directory (`Contents/MacOS` in the bundle, the build
-    /// products directory under `swift run`), or nil when it is not there.
-    public static func locateHook(
-        executable: URL?,
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
-    ) -> URL? {
-        guard let hook = executable?.deletingLastPathComponent().appendingPathComponent("mc-hook"),
-              isExecutable(hook.path)
-        else { return nil }
-        return hook
+    /// The folder of the helper programs, `mc-relay` and `octopod-agentd`: the executable's
+    /// folder (`Contents/MacOS` in the bundle, the build products folder under `swift run`).
+    /// Nil when the executable is not known.
+    public static func helperFolder(executable: URL?) -> URL? {
+        executable?.deletingLastPathComponent()
     }
 
     /// Prepares the folder and claims it (`HostLock`) before anything else: a second
@@ -158,7 +154,7 @@ public final class HostRuntime {
             let lock = try HostLock.acquire(at: paths.lock)
             resilience = ResilienceConfig.load(from: paths.resilienceConfig)
             let marker = RunMarker(url: paths.runMarker, bootTime: bootTime)
-            if let hookBinary { installRelay(nextTo: hookBinary) }
+            if let helpers { installRelay(from: helpers) }
             let (engine, config) = try makeEngine()
             let cause = marker.previousCause()
             try await engine.start(after: cause)
@@ -224,12 +220,12 @@ public final class HostRuntime {
         }
     }
 
-    /// `mc-relay` ships next to `mc-hook`. The host folder's copy is the one the app key's
-    /// `authorized_keys` line names. A bundle without it (an older build) only logs.
-    private func installRelay(nextTo hook: URL) {
-        let bundled = hook.deletingLastPathComponent().appendingPathComponent("mc-relay")
+    /// `mc-relay` ships in the helper folder. The host folder's copy is the one the app key's
+    /// `authorized_keys` line names. A folder without it only logs.
+    private func installRelay(from helpers: URL) {
+        let bundled = helpers.appendingPathComponent("mc-relay")
         guard FileManager.default.isExecutableFile(atPath: bundled.path) else {
-            log("host: no mc-relay next to \(hook.lastPathComponent); the app's SSH key cannot be used")
+            log("host: no mc-relay in \(helpers.lastPathComponent); the app's SSH key cannot be used")
             return
         }
         do {
@@ -313,7 +309,7 @@ public final class HostRuntime {
                 runner: runner, updateRunner: updateRunner, claudePath: config.claudePath,
                 home: home, searchPath: searchPath),
             home: home,
-            runtime: Self.prepared(agentRuntime, dataRoot: paths.root, nextTo: hookBinary, build: Self.appBuild, log: log),
+            runtime: Self.prepared(agentRuntime, dataRoot: paths.root, helpers: helpers, build: Self.appBuild, log: log),
             // The agents start from the app's own environment, scrubbed (`AgentEnvironment`).
             agentEnvironment: { ProcessInfo.processInfo.environment },
             orphanProbe: orphanProbe
@@ -328,18 +324,18 @@ public final class HostRuntime {
     }
 
     /// The runtime the engine gets. One with brokers needs the broker program
-    /// (`octopod-agentd`, beside `mc-hook`) installed into `<root>/bin` before it launches
+    /// (`octopod-agentd`, in the helper folder) installed into `<root>/bin` before it launches
     /// one; when it is missing or cannot be installed, new agents run as the app's own
     /// processes, and the log says so. The brokers that run are still scanned, attached,
     /// drained and reaped by identity: nothing that runs under a broker is killed for it.
     /// A runtime without brokers is used as it is.
     static func prepared(
-        _ runtime: AgentRuntime, dataRoot: URL, nextTo hook: URL?, build: String, log: @Sendable (String) -> Void
+        _ runtime: AgentRuntime, dataRoot: URL, helpers: URL?, build: String, log: @Sendable (String) -> Void
     ) -> AgentRuntime {
         guard runtime.broker != nil else { return runtime }
         var direct = runtime
         direct.broker?.launches = false
-        guard let bundled = hook?.deletingLastPathComponent().appendingPathComponent(BrokerArguments.program) else {
+        guard let bundled = helpers?.appendingPathComponent(BrokerArguments.program) else {
             log("host: no broker program; agents run as the app's own processes")
             return direct
         }

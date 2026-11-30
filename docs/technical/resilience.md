@@ -20,7 +20,7 @@ The Studio runs unattended. This page covers what happens when the host, the app
 1. `HostPaths.prepare()` checks the folder.
 2. `HostLock.acquire` claims it.
 3. `ResilienceConfig.load` reads `resilience.json`.
-4. `mc-relay` is copied into `bin/` in the host folder (`HostPaths+Replace.swift`), from next to the hook binary the runtime was given. `mc-hook` is no longer installed or needed: a runtime without a hook binary starts, and only installs no relay.
+4. `mc-relay` is copied into `bin/` in the host folder (`HostPaths+Replace.swift`), from the helper folder the runtime was given (`HostRuntime.helperFolder`: the executable's folder). A runtime without a helper folder, or a folder without `mc-relay`, starts and only installs no relay.
 5. The engine is built from `config.json` and the store.
 6. `RunMarker.previousCause()` says how the last run ended.
 7. `HostEngine.start(after:)` runs. See below.

@@ -16,11 +16,11 @@ import Testing
 
     func session(
         _ id: String = "s", status: SessionStatus = .working, project: String = "/p/demo", title: String? = "Login fix",
-        lastActivity: Date = base, needsTerminal: Bool? = nil
+        lastActivity: Date = base
     ) -> SessionInfo {
         SessionInfo(
             id: id, name: "demo-" + id, projectPath: project, status: status, lastActivity: lastActivity, task: nil,
-            agent: .claude, needsTerminal: needsTerminal, title: title, drive: .structured)
+            agent: .claude, title: title, drive: .structured)
     }
 
     func call(
@@ -462,9 +462,6 @@ import Testing
         let lines = text.split(separator: "\n")
         #expect(text.utf8.count <= FollowTools.maxAttentionBytes)
         #expect(lines.first?.hasPrefix("waiting on you · ") == true)
-        // The terminal engine's flag, from an older host, puts nothing on the list.
-        let flagged = await read("attention", [:], context(attentionApp(), sessions: [session("t", needsTerminal: true)]))
-        #expect(!flagged.contains("terminal"))
         let small = (0..<40).map { session("s\($0)", status: .errored, title: "x") }
         let capped = await read("attention", [:], context(attentionApp(), sessions: small)).split(separator: "\n")
         #expect(capped.count == FollowTools.maxRows && capped.last == "… 11 more")

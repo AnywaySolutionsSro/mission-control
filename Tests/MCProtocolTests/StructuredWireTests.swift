@@ -54,8 +54,8 @@ struct StructuredWireTests {
     @Test func everyOtherChangeKeepsTheDriveAndRestriction() {
         let info = Fixtures.session.with(drive: .structured).with(restriction: .untrustedFolder)
         let changed = [
-            info.with(status: .idle, lastActivity: Self.date), info.with(needsTerminal: true),
-            info.with(backgroundTasks: []), info.with(trustPrompt: .folder), info.with(title: "t"),
+            info.with(status: .idle, lastActivity: Self.date),
+            info.with(backgroundTasks: []), info.with(title: "t"),
             info.with(model: "m", contextUsedPercent: 1, costUSD: 2),
         ]
         #expect(changed.allSatisfy { $0.drive == .structured && $0.restriction == .untrustedFolder })
@@ -69,16 +69,6 @@ struct StructuredWireTests {
         #expect(info.drive == nil); #expect(info.restriction == nil)
         let newer = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":0,"drive":"warp"}"#
         #expect(try decode(SessionInfo.self, newer).drive == .structured)
-    }
-
-    /// A known trust question decodes; an unknown or malformed one reads as none.
-    @Test func aSessionsTrustPromptDecodesOnlyWhenKnown() throws {
-        let base = #"{"id":"s","name":"n","projectPath":"/p","status":"idle","lastActivity":0"#
-        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"folder"}"#).trustPrompt == .folder)
-        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"hooks"}"#).trustPrompt == .hooks)
-        #expect(try decode(SessionInfo.self, base + #","trustPrompt":"network"}"#).trustPrompt == nil)
-        #expect(try decode(SessionInfo.self, base + #","trustPrompt":3}"#).trustPrompt == nil)
-        #expect(try decode(SessionInfo.self, base + "}").trustPrompt == nil)
     }
 
     // MARK: Decisions, questions, forms

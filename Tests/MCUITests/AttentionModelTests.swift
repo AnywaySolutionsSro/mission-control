@@ -7,11 +7,11 @@ import Testing
 /// Sessions and decisions shaped for the "Needs you" queue.
 enum AttentionFixtures {
     static func session(
-        _ id: String, _ status: SessionStatus, age: TimeInterval, task: String? = nil, needsTerminal: Bool? = nil
+        _ id: String, _ status: SessionStatus, age: TimeInterval, task: String? = nil
     ) -> SessionInfo {
         SessionInfo(
             id: id, name: "proj-\(id)", projectPath: "/Users/me/code/proj", status: status,
-            lastActivity: Fixtures.ago(age), task: task, needsTerminal: needsTerminal
+            lastActivity: Fixtures.ago(age), task: task
         )
     }
 
@@ -74,11 +74,6 @@ struct AttentionDerivationTests {
         #expect(kind(F.session("a", .working, age: 599)) == nil)
         #expect(kind(F.session("a", .working, age: 600)) == .stuck)
         #expect(kind(F.session("a", .unknown, age: 5_000)) == nil)
-        // The terminal engine's flags, from an older host, ask nothing of the user: the
-        // session is what its status says.
-        #expect(kind(F.session("a", .working, age: 5, needsTerminal: true)) == nil)
-        #expect(kind(F.session("a", .errored, age: 5, needsTerminal: true)) == .errored)
-        #expect(kind(F.session("a", .working, age: 5).with(trustPrompt: .folder)) == nil)
         let limit = AttentionSignals(limitReached: { $0.id == "a" })
         #expect(kind(F.session("a", .errored, age: 5), signals: limit) == .limitReached)
         let login = AttentionSignals(loginRequired: { _ in true }, limitReached: { _ in true })
