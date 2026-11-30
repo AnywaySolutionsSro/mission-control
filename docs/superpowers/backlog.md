@@ -30,3 +30,19 @@ Added 2026-11-30.
   - The laptop gets housekeeping for itself (updates, disk, leftovers), shown in the same Suggestions list and marked by machine.
   - A project cloned on both machines is two separate entries ("atelierhlavina · Studio" and "atelierhlavina · Laptop"), each with its own sessions, notes, goals and ideas.
   - With the Studio shut down, the supervisor still works for laptop projects: it can run from the laptop, and its memory and budget sync when the Studio is back.
+
+## Bug: a message sent while a turn runs can go unanswered
+
+Added 2026-11-30. Reported by the owner; not investigated or fixed yet.
+
+- **Seen:** in a Claude session, the agent was running a long shell step (a `gh` command). The owner sent "Was it now merged?". The composer bubble showed **Delivered into the current step**, but the question was never answered, neither during the step nor after it ended.
+- **Expected:** a message typed during a turn is answered: either the agent replies to it within the turn, or the turn ends and the question is taken as the next turn.
+- **What "Delivered into the current step" means today:** Octopod handed the text to Claude Code during the running turn, mid-turn steering (`docs/manual/conversation-and-composer.md`, the table of composer states; `Sources/MCUI/Views/Session/PendingInputBubble.swift`).
+- **Possible causes, to check:**
+  - Claude Code takes a steering message as extra context and doesn't treat it as a question that needs an answer.
+  - The text reaches the model only at the next tool boundary, so a single long step delays it, and the turn may end without the model addressing it.
+  - Octopod marks it delivered before Claude Code has really accepted it.
+- **Ideas for the fix:**
+  - Show the steering message in the conversation where the agent saw it.
+  - When the turn ends and the agent hasn't addressed it, offer **Ask again** or send it as the next turn automatically.
+  - Let a question sent while the agent works wait for the next turn by default, so steering is a deliberate choice.
