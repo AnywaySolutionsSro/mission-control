@@ -145,9 +145,9 @@ actor LinkScript {
     }
 
     /// N2 review: on a slow link the step shrinks to a tenth of a second of the link, and
-    /// what arrives without making a step is acknowledged once the host has been quiet for
-    /// `Pinger.quietAck`, so a host that waits for it never waits for the heartbeat.
-    @Test func bytesThatMissAStepAreAcknowledgedOnceTheHostIsQuiet() async throws {
+    /// while bytes are owed, a line still arriving included, the client acknowledges them
+    /// every `Pinger.ackPoll`; the poll ends once nothing is owed.
+    @Test func owedBytesAreAcknowledgedEveryPollUntilNoneAreOwed() async throws {
         let channel = PingChannel(pongs: .ignore)
         let connection = connection(LinkScript([channel]))
         _ = await connected(connection)
@@ -161,14 +161,20 @@ actor LinkScript {
         }
         let step = await connection.pinger.step
         #expect(step < LinkAck.ackEveryBytes && step >= LinkAck.minimumAckBytes)
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 0 }
         let pings = channel.pings.count
         channel.serve(.error(String(repeating: "y", count: LinkAck.minimumAckBytes)))
         await waitUntil { await connection.pinger.linesHeard == 5 }
         #expect(channel.pings.count == pings)
-        await waitUntil { clock.waiting(for: Pinger.quietAck) == 1 }
-        clock.advance(Pinger.quietAck)
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 1 }
+        clock.advance(Pinger.ackPoll)
         await waitUntil { channel.pings.count == pings + 1 }
         #expect(await connection.pinger.unacknowledged == 0)
+        // Nothing owed at the next look: the poll ends, no more pings.
+        await waitUntil { clock.waiting(for: Pinger.ackPoll) == 1 }
+        clock.advance(Pinger.ackPoll)
+        await waitUntil { await connection.ackPollTask == nil }
+        #expect(channel.pings.count == pings + 1)
         await connection.stop()
     }
 

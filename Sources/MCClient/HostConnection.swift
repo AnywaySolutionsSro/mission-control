@@ -92,8 +92,8 @@ public actor HostConnection {
     private(set) var generation = 0
     var pinger = Pinger()
     var heartbeatTask: Task<Void, Never>?
-    /// Waits to acknowledge bytes that did not make a step (`scheduleQuietAck`).
-    var quietAckTask: Task<Void, Never>?
+    /// Acknowledges owed bytes every `Pinger.ackPoll` while there are any (`scheduleAckPoll`).
+    var ackPollTask: Task<Void, Never>?
     var probeTask: Task<Void, Never>?
     var helloTask: Task<Void, Never>?
     /// What is yet to be written to the current channel, and the task that writes it.
@@ -238,9 +238,8 @@ public actor HostConnection {
             for try await received in lines {
                 if pinger.heard(lineBytes: received.count, at: now()), pinger.isEnabled {
                     sendPing(on: channel)
-                } else {
-                    scheduleQuietAck(on: channel)
                 }
+                scheduleAckPoll(on: channel)
                 var line = received
                 var decoded = try decode(line)
                 // A long line comes in pieces (`LineParts`): it is read once it is whole. A

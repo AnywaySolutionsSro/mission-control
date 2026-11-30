@@ -157,6 +157,25 @@ struct OutboundScheduler: Sendable {
         lanes[lane.rawValue] = rebuilt
     }
 
+    /// Pongs to a client that adapts, while other lines are on the way, at most this often.
+    static let pongInterval: Duration = .seconds(2)
+    private var lastPong: ContinuousClock.Instant?
+
+    /// Whether to answer a ping now. A client that adapts acknowledges every
+    /// `Pinger.ackPoll` while bytes arrive; a pong for each would take a fifth of a slow link.
+    /// So a ping that acknowledges, from such a client, gets no pong within `pongInterval` of
+    /// the last one while more than `LinkAck.minimumAckBytes` or a queued line is still on
+    /// its way: those lines prove the link as well (`Pinger.heard`). Every other ping is
+    /// answered: an idle link always answers, so a probe is never left unanswered.
+    mutating func answersPing(acknowledging: Bool, at now: ContinuousClock.Instant) -> Bool {
+        let busy = inFlight > Int64(LinkAck.minimumAckBytes) || lanes.contains { !$0.isEmpty }
+        if adaptsToSlowLinks, acknowledging, busy, let lastPong, now - lastPong < Self.pongInterval {
+            return false
+        }
+        lastPong = now
+        return true
+    }
+
     /// Queues the answer to a ping; only the newest `pongCapacity` are kept, since any of
     /// them proves the link and only the newest is timed.
     mutating func enqueuePong(_ line: Data) {
@@ -265,10 +284,9 @@ struct OutboundScheduler: Sendable {
     /// At the floor (`FlowWindow.isAtFloor`) a line of a lane without a reserve is admitted
     /// by time instead: when it fits `admissionBytes`, or when less than
     /// `LinkAck.minimumAckBytes` is on the way (a pong, the tail of a line). The client
-    /// acknowledges in steps of a tenth of a second of the link and whatever is left once the
-    /// host is quiet (`Pinger.quietAck`), so the host is never left waiting for the heartbeat.
-    /// The client
-    /// then acknowledges in smaller steps (`ReceiveCounter.step`). So on a link slower than
+    /// acknowledges in steps of a tenth of a second of the link, and every `Pinger.ackPoll`
+    /// what arrived, a line still arriving included, so the host is never left waiting for
+    /// the heartbeat (`ClientFeature.adaptiveAck`). So on a link slower than
     /// what is sent, an approval waits behind at most `admissionHorizon` of the link plus one
     /// piece, never behind `minimumBytes` of history.
     private func admits(_ line: Data, reserve: Int) -> Bool {

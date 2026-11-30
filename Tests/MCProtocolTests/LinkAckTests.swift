@@ -171,23 +171,30 @@ import Testing
         #expect(counter.unacknowledged == 33)
     }
 
-    @Test func aQuietAcknowledgementIsOwedOnlyForWhatMattersAndOnlyToAHostThatCounts() {
+    @Test func anAcknowledgementIsOwedForWhatMattersAndOnlyToAHostThatCounts() {
         var plain = Pinger()
         _ = plain.heard(lineBytes: 1_000, at: start)
         #expect(plain.unacknowledged == 0)
-        #expect(!plain.quietAckDue(at: start + .seconds(1)))
+        #expect(!plain.owesAck(channelBytes: 5_000))
+        var older = Pinger()
+        older.acknowledges = true
+        older.adapts = false
+        _ = older.heard(lineBytes: 1_000, at: start)
+        #expect(!older.owesAck(channelBytes: 5_000))
         var pinger = Pinger()
         pinger.acknowledges = true
         // A pong's worth is never owed.
         _ = pinger.heard(lineBytes: 40, at: start)
-        #expect(!pinger.owesQuietAck)
-        #expect(!pinger.quietAckDue(at: start + .seconds(1)))
-        _ = pinger.heard(lineBytes: LinkAck.minimumAckBytes, at: start)
-        #expect(pinger.owesQuietAck)
-        #expect(!pinger.quietAckDue(at: start + Pinger.quietAck - .milliseconds(1)))
-        #expect(pinger.quietAckDue(at: start + Pinger.quietAck))
-        _ = pinger.ping(at: start + Pinger.quietAck)
-        #expect(!pinger.owesQuietAck)
+        #expect(!pinger.owesAck(channelBytes: 41))
+        // Bytes of a line still arriving count.
+        #expect(pinger.owesAck(channelBytes: 41 + Int64(LinkAck.minimumAckBytes)))
+        let nonce = pinger.ping(at: start, channelBytes: 41 + Int64(LinkAck.minimumAckBytes))
+        #expect(LinkAck.received(in: nonce) == 41 + Int64(LinkAck.minimumAckBytes))
+        #expect(!pinger.owesAck(channelBytes: 41 + Int64(LinkAck.minimumAckBytes)))
+        // The line, once whole, is not owed again.
+        _ = pinger.heard(lineBytes: LinkAck.minimumAckBytes - 1, at: start)
+        #expect(pinger.unacknowledged == 0)
+        #expect(!pinger.owesAck(channelBytes: 0))
         #expect(pinger.step == LinkAck.ackEveryBytes)
     }
 }

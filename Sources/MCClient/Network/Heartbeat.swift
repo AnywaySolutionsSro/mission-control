@@ -64,8 +64,8 @@ extension HostConnection {
     func stopHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = nil
-        quietAckTask?.cancel()
-        quietAckTask = nil
+        ackPollTask?.cancel()
+        ackPollTask = nil
         probeTask?.cancel()
         probeTask = nil
         helloTask?.cancel()
@@ -136,29 +136,28 @@ extension HostConnection {
         await closeDeadChannel()
     }
 
-    /// Acknowledges bytes that did not make a step once the host has been quiet for
-    /// `Pinger.quietAck` (`Pinger.quietAckDue`). One wait at a time; a line that arrives
-    /// meanwhile moves the moment on.
-    func scheduleQuietAck(on channel: any ByteChannel) {
-        guard pinger.owesQuietAck, quietAckTask == nil else { return }
+    /// While bytes are owed (`Pinger.owesAck`, counting a line still arriving), acknowledges
+    /// them every `Pinger.ackPoll`. One poll at a time; it ends at the first look that finds
+    /// less than `LinkAck.minimumAckBytes` owed, so an idle link has none, and a pong (less
+    /// than that) never starts one. At most one ping per `ackPoll`.
+    func scheduleAckPoll(on channel: any ByteChannel) {
+        guard pinger.owesAck(channelBytes: channel.bytesReceived), ackPollTask == nil else { return }
         let current = generation
-        quietAckTask = Task {
-            while (try? await self.tick(Pinger.quietAck)) != nil {
-                guard self.quietAckStep(on: channel, generation: current) else { return }
+        ackPollTask = Task {
+            while (try? await self.tick(Pinger.ackPoll)) != nil {
+                guard self.ackPollStep(on: channel, generation: current) else { return }
             }
         }
     }
 
-    /// True while the acknowledgement is still to come.
-    private func quietAckStep(on channel: any ByteChannel, generation current: Int) -> Bool {
-        guard generation == current, pinger.owesQuietAck else {
-            quietAckTask = nil
+    /// True while the poll goes on.
+    private func ackPollStep(on channel: any ByteChannel, generation current: Int) -> Bool {
+        guard generation == current, pinger.owesAck(channelBytes: channel.bytesReceived) else {
+            ackPollTask = nil
             return false
         }
-        guard pinger.quietAckDue(at: now()) else { return true }
-        quietAckTask = nil
         sendPing(on: channel)
-        return false
+        return true
     }
 
     /// Queues a ping ahead of everything else. It acknowledges what `channel` has read,

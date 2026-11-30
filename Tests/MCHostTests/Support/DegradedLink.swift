@@ -86,6 +86,7 @@ struct DegradedLink {
         fileprivate var toHost: [(at: ContinuousClock.Instant, nonce: Int64)] = []
         fileprivate var pinger = Pinger()
         fileprivate var nextHeartbeat: ContinuousClock.Instant
+        fileprivate var nextAckPoll: ContinuousClock.Instant
         fileprivate var lastPong: ContinuousClock.Instant
         /// When each line reached the client, by its bytes (tests use distinct lines).
         private(set) var arrivals: [Data: Duration] = [:]
@@ -105,6 +106,7 @@ struct DegradedLink {
             lastPong = now
             random = link.seed &* 0x9E37_79B9_7F4A_7C15 | 1
             nextHeartbeat = now + link.heartbeat
+            nextAckPoll = now
             pinger.isEnabled = true
             pinger.acknowledges = link.clientAcknowledges
             pinger.adapts = link.clientAdapts
@@ -123,10 +125,14 @@ struct DegradedLink {
             now += DegradedLink.step
             while let ack = toHost.first, ack.at <= now {
                 toHost.removeFirst()
-                if let received = LinkAck.received(in: ack.nonce) {
+                let received = LinkAck.received(in: ack.nonce)
+                if let received {
                     scheduler.acknowledge(received, at: now)
                 }
-                scheduler.enqueuePong(Data("pong \(ack.nonce)\n".utf8))
+                // As `ClientWriter.answerPing`.
+                if scheduler.answersPing(acknowledging: received != nil, at: now) {
+                    scheduler.enqueuePong(Data("pong \(ack.nonce)\n".utf8))
+                }
             }
             while bufferedBytes < link.intermediateBuffer, let line = scheduler.next() {
                 let wire = DegradedLink.isText(line) ? max(line.count / link.textCompression, 1) : line.count
@@ -145,9 +151,10 @@ struct DegradedLink {
             if now >= nextHeartbeat {
                 nextHeartbeat = now + link.heartbeat
                 beat()
-            } else if pinger.quietAckDue(at: now) {
-                // As `HostConnection.scheduleQuietAck`.
-                ping()
+            } else if now >= nextAckPoll {
+                // As `HostConnection.scheduleAckPoll`: what arrived, a line still arriving included.
+                nextAckPoll = now + Pinger.ackPoll
+                if pinger.owesAck(channelBytes: clientBytes) { ping() }
             }
         }
 

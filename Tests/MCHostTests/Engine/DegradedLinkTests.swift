@@ -63,6 +63,8 @@ import MCProtocol
         #expect(r.maxQueuedMessages <= 12, "\(r.maxQueuedMessages)")
         #expect(!r.cutOff)
         #expect(r.p95(.approvalCardOnScreen) <= .seconds(1), "\(r.p95(.approvalCardOnScreen))")
+        // The first cards too: the floor is found before the stream piles up.
+        #expect((r.approvals.prefix(2).max() ?? .zero) <= .seconds(1), "\(r.approvals.prefix(2))")
         #expect(r.updatesPerSecond < fast.updatesPerSecond / 2, "\(r.updatesPerSecond)")
         #expect(r.bytesReceived < fast.bytesReceived, "\(r.bytesReceived) \(fast.bytesReceived)")
         #expect(r.finalText == r.expectedText)

@@ -129,10 +129,13 @@ actor ClientWriter {
     /// may carry (`LinkAck`).
     func answerPing(_ nonce: Int64) {
         guard !closed, !finishing, let line = ControlServer.encode(.pong(nonce: nonce)) else { return }
-        if let received = LinkAck.received(in: nonce) {
+        let received = LinkAck.received(in: nonce)
+        if let received {
             acknowledge(received)
         }
-        scheduler.enqueuePong(line)
+        if scheduler.answersPing(acknowledging: received != nil, at: now()) {
+            scheduler.enqueuePong(line)
+        }
         wake()
     }
 

@@ -43,13 +43,13 @@ struct FlowWindow: Sendable, Equatable {
         rate.map { $0 * (Self.floorHorizon / .seconds(1)) < Double(Self.minimumBytes) } ?? false
     }
 
-    /// What non-urgent lines may have on the way at the floor: `admissionHorizon` of the link,
-    /// and at least two pieces (`pieceBytes`), never more than the window. Two pieces keep a
-    /// second line going while the first is acknowledged: with one, the host would wait for
-    /// each acknowledgement, deliver less than the link carries, measure that, and shrink.
+    /// What non-urgent lines may have on the way at the floor: `admissionHorizon` of the link
+    /// plus one piece (`pieceBytes`), never more than the window. The piece keeps the next
+    /// line going while the acknowledgement of the last is on its way back: without it, the
+    /// host would wait for each acknowledgement, deliver less than the link carries, and the
+    /// link would sit idle.
     var admissionBytes: Int {
-        let byTime = Int((rate ?? 0) * (Self.admissionHorizon / .seconds(1)))
-        return min(max(byTime, 2 * pieceBytes), bytes)
+        min(Int((rate ?? 0) * (Self.admissionHorizon / .seconds(1))) + pieceBytes, bytes)
     }
 
     /// How long a line may be before it is cut (`LineParts`): `horizon` of the link at the
@@ -84,7 +84,11 @@ struct FlowWindow: Sendable, Equatable {
         samples = Array(samples.suffix(Self.samplesKept))
         let queued = onTheWay >= 2 * delivered && markedOnTheWay >= 2 * delivered
         markedOnTheWay = onTheWay
-        if held || queued {
+        // At the floor, lines also wait for the host's own admission: such a sample may raise
+        // the rate but never lower it, or the host would take its throttling for the link and
+        // shrink. Only a standing queue says the link is slower.
+        let selfLimited = held && !queued && isAtFloor && sample < (rate ?? 0)
+        if (held || queued) && !selfLimited {
             heldSamples.append(sample)
             heldSamples = Array(heldSamples.suffix(Self.samplesKept))
         }

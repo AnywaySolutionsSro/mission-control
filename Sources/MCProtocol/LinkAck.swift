@@ -55,8 +55,14 @@ public struct ReceiveCounter: Sendable, Equatable {
     public private(set) var received: Int64 = 0
     /// Bytes after which an acknowledgement is due.
     public private(set) var step = LinkAck.ackEveryBytes
-    /// Bytes received and not yet acknowledged.
-    public var unacknowledged: Int64 { received - acknowledged }
+    /// Bytes of whole lines received and not yet acknowledged.
+    public var unacknowledged: Int64 { max(received - acknowledged, 0) }
+
+    /// Bytes not yet acknowledged, counting those of a line still arriving: the channel has
+    /// read `channelBytes` in all.
+    public func owed(channelBytes: Int64) -> Int64 {
+        max(received, channelBytes) - acknowledged
+    }
     private var acknowledged: Int64 = 0
     private var sequence: Int64 = 0
     private var markedAt: ContinuousClock.Instant?
@@ -104,7 +110,7 @@ public struct ReceiveCounter: Sendable, Equatable {
     /// includes the bytes of a line still arriving, so a long line on a slow link shows as
     /// progress to the host and is not mistaken for a stalled window.
     public mutating func acknowledge(channelBytes: Int64 = 0) -> Int64 {
-        acknowledged = received
+        acknowledged = max(received, channelBytes)
         sequence += 1
         return LinkAck.nonce(received: max(received, channelBytes), sequence: sequence)
     }
@@ -131,10 +137,12 @@ public struct Pinger: Sendable {
     /// Bytes of an unfinished line count as life only this many at a time: a link that
     /// delivers less within the silence limit (a byte now and then) is as good as dead.
     public static let progressFloorBytes: Int64 = 2 * 1024
-    /// Bytes that did not make a step are acknowledged once the host has been quiet this
-    /// long (`quietAckDue`): a host that holds a line back until what it sent is
-    /// acknowledged (`FlowWindow.isAtFloor`) never waits for the heartbeat.
-    public static let quietAck: Duration = .milliseconds(100)
+    /// While at least `LinkAck.minimumAckBytes` arrived unacknowledged, counting the bytes of a
+    /// line still arriving, the client acknowledges every `ackPoll` (`owesAck`), not only when
+    /// a whole line made a step: a host that keeps less than a second of a slow link on the way
+    /// (`FlowWindow.admissionBytes`) then sends its next piece while this one arrives, and
+    /// never waits for the heartbeat. A pong is less than that and never calls for a ping.
+    public static let ackPoll: Duration = .milliseconds(100)
     /// The channel's byte count at the last look (`progress`), and at the last time it
     /// counted as life.
     public private(set) var bytesSeen: Int64 = 0
@@ -168,18 +176,15 @@ public struct Pinger: Sendable {
     /// Bytes received and not yet acknowledged (always 0 without acknowledgements).
     public var unacknowledged: Int64 { acknowledges ? counter.unacknowledged : 0 }
 
-    /// An acknowledgement is owed: at least `LinkAck.minimumAckBytes` arrived that did not
-    /// make a step, and nothing arrived for `quietAck`. Less is never owed (the host does not
-    /// wait for it), so a pong never calls for another ping.
-    public func quietAckDue(at time: ContinuousClock.Instant) -> Bool {
-        owesQuietAck && lastHeard.map { time - $0 >= Self.quietAck } == true
-    }
-
     /// Bytes after which an acknowledgement is due (`ReceiveCounter.step`).
     public var step: Int { counter.step }
 
-    /// At least `LinkAck.minimumAckBytes` arrived unacknowledged.
-    public var owesQuietAck: Bool { adapts && unacknowledged >= Int64(LinkAck.minimumAckBytes) }
+    /// At least `LinkAck.minimumAckBytes` are unacknowledged, counting the bytes of a line
+    /// still arriving (the channel has read `channelBytes` in all). Only for a client that
+    /// adapts and acknowledges.
+    public func owesAck(channelBytes: Int64) -> Bool {
+        adapts && acknowledges && counter.owed(channelBytes: channelBytes) >= Int64(LinkAck.minimumAckBytes)
+    }
 
     /// Whether the host has been silent for `limit`.
     public func isSilent(for limit: Duration, at time: ContinuousClock.Instant) -> Bool {

@@ -100,7 +100,7 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// large item) into pieces, so an approval never waits behind one long line.
     case lineParts
     /// Acknowledges in steps of a tenth of a second of the link and once the host is quiet
-    /// (`ReceiveCounter.step`, `Pinger.quietAck`). Only for such a client does the host admit
+    /// (`ReceiveCounter.step`, `Pinger.ackPoll`), a line still arriving included. Only for such a client does the host admit
     /// lines by time on a slow link (`FlowWindow.isAtFloor`): an older client acknowledges
     /// only every 8 KiB or every 2 s, and would be starved.
     case adaptiveAck

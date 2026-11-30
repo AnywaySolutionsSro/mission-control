@@ -57,11 +57,12 @@ unacknowledged bytes on the way.
 - **When the client acknowledges.** `Pinger` (`Sources/MCProtocol/LinkAck.swift`) keeps the
   count. A ping goes out: at once when the snapshot arrives (before the client
   asks for anything), every `Heartbeat.interval`, whenever a step arrived since the last ping,
-  and once the host has been quiet for `Pinger.quietAck` (100 ms) with at least
-  `LinkAck.minimumAckBytes` (256) unacknowledged (`HostConnection.scheduleQuietAck`; a pong
-  alone never calls for a ping).
-- **Only a client that announced `ClientFeature.adaptiveAck`** takes the step and the quiet
-  acknowledgement below (`Pinger.adapts`), and only for it does the host use the floor rules
+  and, while at least `LinkAck.minimumAckBytes` (256) are unacknowledged counting the bytes of
+  a line still arriving (`Pinger.owesAck`), every `Pinger.ackPoll` (100 ms;
+  `HostConnection.scheduleAckPoll`). The poll ends at the first look that finds less owed, so an
+  idle link has none, and a pong (about 40 bytes) never starts one.
+- **Only a client that announced `ClientFeature.adaptiveAck`** takes the step and the poll
+  below (`Pinger.adapts`), and only for it does the host use the floor rules
   (`ClientWriter.useAdaptiveAck`, `OutboundScheduler.adaptsToSlowLinks`). An L1-era client
   acknowledges every 8 KiB and at the heartbeat; admitted by time it would get a fraction of the
   link and could be cut off, so it keeps the window's rule
@@ -78,23 +79,32 @@ unacknowledged bytes on the way.
 - **Its size.** `FlowWindow`: a fifth of a second (`horizon`) of the delivery rate, between
   16 KiB and 1 MiB. The rate is what was acknowledged over at least 200 ms, and the best of
   the last 5 samples counts.
+- **Pongs to a busy client that adapts** (`OutboundScheduler.answersPing`): a ping that
+  acknowledges gets a pong at most every 2 s (`pongInterval`) while more than 256 bytes or a
+  queued line are on the way; those lines prove the link as well. A pong for every
+  acknowledgement would take a fifth of a 16 kbit/s link. Every other ping is answered, and an
+  idle link always answers, so a probe is never left without a reply.
 - **At the floor** (`FlowWindow.isAtFloor`): when the link carries less than 16 KiB in half a
   second (below about 32 KB/s), 16 KiB on the way would hold an approval back for over half a
   second. Then:
   - the link's rate (`FlowWindow.rate`) is the best of the last 5 samples the link limited:
     lines waited for the window, or more was on the way than twice what the sample delivered
     at both its start and its end. A quiet or bursty sample never counts, so a fast link that
-    is idle is not taken for a slow one;
+    is idle is not taken for a slow one. At the floor, a sample in which lines waited only for
+    the host's own admission may raise the rate but never lower it: only a standing queue says
+    the link is slower, so the host never takes its own throttling for the link;
   - a line of a lane without a reserve (`push`, `normal`, `bulk`) starts only when it fits
-    `admissionBytes` (0.4 s of the link and at least two pieces, at most the window; with one
-    piece the host would wait for each acknowledgement, measure less and shrink) or when less
-    than 256 bytes are on the way; the client's smaller step and quiet acknowledgement keep
-    the host from waiting for the heartbeat;
+    `admissionBytes` (0.4 s of the link plus one piece, at most the window: the piece keeps the
+    next line going while the last one's acknowledgement is on its way back) or when less
+    than 256 bytes are on the way; the client's small step and its poll keep the host from
+    waiting for the heartbeat;
   - a long line goes in pieces of `pieceBytes` (0.2 s of the link, at least 512 bytes) to a
     client that joins them (see Chunk sizes).
 
-  Bound: in front of an approval there is at most `admissionBytes` plus one piece, about 0.6 s
-  of the link or three pieces, against 16 KiB plus one line before. Urgent and interactive lines
+  Bound: in front of an approval there is at most `admissionBytes` plus one piece: 0.4 s of
+  the link and two pieces (about 0.8 s at 2 KB/s), against 16 KiB plus one line before. A
+  current client still gets the whole link: on 16 kbit/s, as many lines as an L1-era client
+  in the same feed (`anOlderClientIsNotStarvedAtTheFloor`). Urgent and interactive lines
   keep the window's rule. The degraded link of spec §8a.1 (about 100 KB/s) is never at the
   floor.
 - **Untrusted input.** An acknowledgement that goes backwards is ignored
@@ -409,7 +419,7 @@ characters per second, text reaching the service every 10 ms, a card every secon
 | same: first token on screen, p95 | ≤ 450 ms | about 160 ms |
 | same: card on screen, p95 | ≤ 500 ms | about 80 ms |
 | 20 ms, no loss: updates per second; first token, median | ≥ 20; ≤ 65 ms | about 20; 12 ms |
-| 16 kbit/s, uncompressed (slower than the stream): lines waiting; card on screen, p95; updates per second | ≤ 12; ≤ 1 s; fewer than half the fast link's | 9; about 820 ms (the first two cards, before the link is measured; the rest 230–470 ms); about 1.6 |
+| 16 kbit/s, uncompressed (slower than the stream): lines waiting; card on screen, p95, and the first two; updates per second | ≤ 12; ≤ 1 s; fewer than half the fast link's | 9 or fewer; about 700 ms, the first two about 630 and 530 ms (the poll's acknowledgements show the standing queue before the stream piles up); about 1.2 |
 | An older client: updates of one item | at least 250 ms apart, the last one whole | holds |
 
 On the 16 kbit/s link the stream itself is more than the link carries: the reply falls behind

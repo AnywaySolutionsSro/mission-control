@@ -35,14 +35,14 @@ import Testing
     @Test func atTheFloorAdmissionAndPiecesFollowTheLink() {
         let slow = window(rate: 2_000)
         #expect(slow.isAtFloor)
-        #expect(slow.admissionBytes == 2 * FlowWindow.minimumPieceBytes)
+        #expect(slow.admissionBytes == 800 + FlowWindow.minimumPieceBytes)
         #expect(slow.pieceBytes == FlowWindow.minimumPieceBytes)
         let slower = window(rate: 500)
-        #expect(slower.admissionBytes == 2 * FlowWindow.minimumPieceBytes)
+        #expect(slower.admissionBytes == 200 + FlowWindow.minimumPieceBytes)
         let medium = window(rate: 25_000)
         #expect(medium.isAtFloor)
         #expect(medium.pieceBytes == 5_000)
-        #expect(medium.admissionBytes == 10_000)
+        #expect(medium.admissionBytes == 15_000)
         // The spec's degraded link (about 100 KB/s) is not at the floor.
         let degraded = window(rate: 100_000)
         #expect(!degraded.isAtFloor)
@@ -66,7 +66,7 @@ import Testing
 
     @Test func atTheFloorANonUrgentLineWaitsForTimeNotBytes() {
         var scheduler = slowScheduler(cuts: false)
-        // 800 bytes are on the way: a 600-byte line would make 1 400, past 800.
+        // 800 bytes are on the way: a 600-byte line would make 1 400, past 1 312.
         scheduler.enqueue(Data(repeating: 2, count: 600), in: .push)
         #expect(scheduler.next() == nil)
         // Urgent lines keep their reserve.
@@ -158,9 +158,11 @@ import Testing
         #expect(!older.filled)
         let starved = feed(clientAdapts: false, hostAdapts: true)
         #expect(starved.delivered < older.delivered / 2, "\(starved.delivered)")
+        // A current client gets the whole link too: it acknowledges the bytes of a line
+        // still arriving, and is not sent a pong for each acknowledgement.
         let current = feed(clientAdapts: true, hostAdapts: true)
         #expect(!current.filled)
-        #expect(current.delivered > starved.delivered, "\(current.delivered)")
+        #expect(current.delivered >= older.delivered, "\(current.delivered)")
     }
 
     @Test func linesAreCutAtEightKilobytesUntilTheLinkIsMeasured() throws {
@@ -189,5 +191,45 @@ import Testing
         older.adaptsToSlowLinks = false
         #expect(older.pieceLimit == LineParts.splitAbove)
         #expect(slowScheduler(cuts: true).pieceLimit == FlowWindow.minimumPieceBytes)
+    }
+
+    @Test func aSampleTheHostItselfHeldBackNeverLowersTheRate() {
+        var window = window(rate: 2_000)
+        // Lines waited, but only for the host's own admission (no standing queue): a lower
+        // sample is not the link.
+        window.acknowledged(400 + 200, at: start + .milliseconds(400), held: true, onTheWay: 300)
+        #expect(window.rate == 2_000)
+        // A higher one raises it.
+        window.acknowledged(600 + 600, at: start + .milliseconds(600), held: true, onTheWay: 300)
+        #expect(window.rate == 3_000)
+        // A queue that stood all through two samples lowers it: the link is slower.
+        window.acknowledged(1_200 + 100, at: start + .milliseconds(800), held: true, onTheWay: 5_000)
+        window.acknowledged(1_300 + 100, at: start + .milliseconds(1_000), held: true, onTheWay: 5_000)
+        #expect(window.rate == 3_000)
+        for index in 0..<FlowWindow.samplesKept {
+            window.acknowledged(1_400 + 100 * Int64(index + 1), at: start + .milliseconds(1_200 + 200 * index), held: true, onTheWay: 5_000)
+        }
+        #expect(window.rate == 500)
+    }
+
+    @Test func aBusyAdaptingClientIsNotSentAPongForEveryAcknowledgement() {
+        var scheduler = slowScheduler(cuts: false)
+        let now = start + .seconds(1)
+        var answers: [Bool] = []
+        answers.append(scheduler.answersPing(acknowledging: true, at: now))
+        // 800 bytes on the way: within two seconds, no pong for an acknowledgement.
+        answers.append(scheduler.answersPing(acknowledging: true, at: now + .milliseconds(100)))
+        // A plain ping (the heartbeat of a client that does not acknowledge) is answered.
+        answers.append(scheduler.answersPing(acknowledging: false, at: now + .milliseconds(200)))
+        answers.append(scheduler.answersPing(acknowledging: true, at: now + .milliseconds(200) + OutboundScheduler.pongInterval))
+        // An idle link always answers: a probe is never left without a reply.
+        scheduler.acknowledge(Int64(scheduler.written), at: now + .seconds(3))
+        answers.append(scheduler.answersPing(acknowledging: true, at: now + .seconds(3)))
+        #expect(answers == [true, false, true, true, true])
+        // A client that does not adapt always gets its pong.
+        var older = slowScheduler(cuts: false)
+        older.adaptsToSlowLinks = false
+        let olderAnswers = [older.answersPing(acknowledging: true, at: now), older.answersPing(acknowledging: true, at: now)]
+        #expect(olderAnswers == [true, true])
     }
 }
