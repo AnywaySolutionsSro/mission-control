@@ -123,11 +123,16 @@ extension AppModel {
     /// edited), the keyboard goes to the thread's composer.
     func supervisorColumnsChanged(from before: SupervisorPageLayout.Columns) {
         let after = supervisorPage.columns
+        if !before.goals.isShown, after.goals.isShown {
+            // A kept title or note shows again with its field, which takes the keyboard.
+            supervisorPage.editorsKeptHidden = false
+        }
         var handOver = false
         if before.goals.isShown, !after.goals.isShown, goalsColumnHasKeyboard {
             board.hasKeyboard = false
             supervisorPage.memory.hasKeyboard = false
             dropUntypedEditors()
+            supervisorPage.editorsKeptHidden = boardEditor != nil || supervisorPage.memory.editor != nil
             handOver = true
         }
         if before.feed.isShown, !after.feed.isShown, suggestions.hasKeyboard {
@@ -139,20 +144,25 @@ extension AppModel {
         }
     }
 
-    /// A goal's title with nothing typed, or a note's text left as it was, holds nothing to
-    /// lose: it is put away. Anything typed stays and shows again with the column.
+    /// A goal's title with nothing typed, or a note's text emptied or left as it was, holds
+    /// nothing to lose: it is put away. Anything typed stays and shows again with the column.
     private func dropUntypedEditors() {
         if let editor = boardEditor, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             boardEditor = nil
         }
         let memory = supervisorPage.memory
-        if let editor = memory.editor, editor.text == memory.notes.first(where: { $0.id == editor.noteId })?.text {
+        if let editor = memory.editor,
+            editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || editor.text == memory.notes.first(where: { $0.id == editor.noteId })?.text
+        {
             memory.editor = nil
         }
     }
 
-    /// The goals or memory column holds the keyboard.
+    /// The goals or memory column holds the keyboard: its list, or a field being typed in
+    /// (not one only kept while the column was hidden).
     var goalsColumnHasKeyboard: Bool {
-        board.hasKeyboard || boardEditor != nil || supervisorPage.memory.hasKeyboard || supervisorPage.memory.editor != nil
+        let editing = !supervisorPage.editorsKeptHidden && (boardEditor != nil || supervisorPage.memory.editor != nil)
+        return board.hasKeyboard || supervisorPage.memory.hasKeyboard || editing
     }
 }

@@ -30,6 +30,9 @@ public final class SupervisorPageStore {
     public internal(set) var columnsState = SupervisorColumnsState()
     /// The page's width as last laid out; 0 before it was.
     public internal(set) var width: CGFloat = 0
+    /// A goal's or note's text kept while its column is hidden: it holds no keyboard until the
+    /// column shows again.
+    @ObservationIgnored var editorsKeptHidden = false
     /// Saves the user's "goals hidden" (`AppPreferences.supervisorGoalsHidden`).
     @ObservationIgnored var saveGoalsCollapsed: (Bool) -> Void = { _ in }
 

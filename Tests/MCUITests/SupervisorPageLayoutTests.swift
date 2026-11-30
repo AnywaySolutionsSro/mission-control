@@ -230,11 +230,17 @@ struct SupervisorPageLayoutTests {
         #expect(model.toggleGoalsColumn() && model.toggleFeedColumn())
         view.closeOverlays()
         #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .hidden)
+        // A click in the composer's text does it too; the floating ⌘J panel's composer never.
         #expect(model.toggleFeedColumn())
-        view.composerFocused(true, false)
+        SupervisorPanelComposer(model: model, panel: model.supervisorPanel, isDocked: false).clicked()
         #expect(model.supervisorPage.columns.feed == .overlay)
-        view.composerFocused(false, true)
+        SupervisorPanelComposer(model: model, panel: model.supervisorPanel, isDocked: true).clicked()
         #expect(model.supervisorPage.columns.feed == .hidden)
+        // The composer taking the keyboard in code (a palette closing) closes nothing.
+        #expect(model.toggleFeedColumn())
+        model.supervisorPanel.isFocused = true
+        #expect(model.supervisorPage.columns.feed == .overlay)
+        model.resetSupervisorOverlays()
         // Nothing over the thread: nothing changes.
         view.closeOverlays()
         #expect(SupervisorPageColumns.overlayHeight(composerTop: nil) == nil)
@@ -268,6 +274,23 @@ struct SupervisorPageLayoutTests {
         model.updateNoteEditor(note.text + " always")
         #expect(model.toggleGoalsColumn())
         #expect(model.supervisorPage.memory.editor?.text == note.text + " always")
+        // Kept while hidden, it holds no keyboard: a later change hands nothing over.
+        #expect(!model.goalsColumnHasKeyboard)
+        // Back with its column, its field has the keyboard again.
+        #expect(model.toggleGoalsColumn() && model.goalsColumnHasKeyboard)
+        // A note emptied: put away.
+        model.updateNoteEditor("  ")
+        #expect(model.toggleGoalsColumn() && model.supervisorPage.memory.editor == nil)
+    }
+
+    @Test func withBothOverlaysTheGoalsKeyClosesOnlyTheGoals() {
+        let (model, _) = P.page()
+        model.supervisorPageResized(to: 900)
+        #expect(model.toggleFeedColumn() && model.toggleGoalsColumn())
+        model.takeBoard(row: AssistantFixtures.plan.id)
+        #expect(model.handle(KeyInput(key: "g", modifiers: [.control, .command])))
+        #expect(model.supervisorPage.columns.goals == .hidden && model.supervisorPage.columns.feed == .overlay)
+        #expect(!model.board.hasKeyboard && model.supervisorPanel.isFocused)
     }
 
     @Test func theBoardsKeysAreListedOnlyWithItsColumn() {

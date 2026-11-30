@@ -166,6 +166,41 @@ struct SupervisorColumnMotionTests {
         }
     }
 
+    /// ⌘K's rows through the real path: the palette closes (giving the composer the keyboard
+    /// back), the row shows its column over the thread and gives it the keyboard, and after
+    /// the views update the column is still there, with the keyboard.
+    @Test(.timeLimit(.minutes(15))) func paletteRowsKeepTheirOverlayAfterTheViewsUpdate() async throws {
+        for (row, width) in [(SupervisorPaletteRows.Row.goals, 1_100.0), (.memory, 1_100), (.briefing, 900)] {
+            let model = Self.model()
+            model.apply(.suggestions(items: [SuggestionFixtures.rg, SupervisorPageFixtures.briefing], more: 0, mutes: []))
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: width, height: 820), styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = NSHostingView(rootView: SupervisorPage(model: model).frame(width: width, height: 820))
+            window.contentView?.layoutSubtreeIfNeeded()
+            #expect(await eventually { model.supervisorPage.width == width })
+            model.supervisorPanel.isFocused = true
+            model.togglePalette()
+            let index = try #require(model.palette?.rows.firstIndex { $0.action == .supervisor(row) })
+            model.choosePaletteRow(at: index)
+            // Let the views update: several run-loop turns with a layout pass each.
+            for _ in 0..<20 {
+                try await Task.sleep(for: .milliseconds(20))
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            let columns = model.supervisorPage.columns
+            switch row {
+            case .briefing:
+                #expect(columns.feed == .overlay && model.suggestions.hasKeyboard, "\(row)")
+            case .memory:
+                #expect(columns.goals == .overlay && model.supervisorPage.memory.hasKeyboard, "\(row)")
+            default:
+                #expect(columns.goals == .overlay && model.board.hasKeyboard, "\(row)")
+            }
+        }
+    }
+
     @Test func aResizeIsNotAnimatedAndAToggleIs() {
         typealias C = SupervisorPageColumns.GoalsChange
         #expect(SupervisorPageColumns.goalsAnimation(C(open: true, width: 1_400), C(open: false, width: 1_200), reduceMotion: false) == nil)

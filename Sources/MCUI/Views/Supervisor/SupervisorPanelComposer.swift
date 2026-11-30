@@ -23,7 +23,7 @@ struct SupervisorPanelComposer: View {
                 }
                 ComposerEditor(
                     text: $panel.draft, isFocused: $panel.isFocused, isEnabled: model.connection == .connected,
-                    onSubmit: send, onCommand: command, onOptionArrow: cardKey)
+                    onSubmit: send, onCommand: command, onOptionArrow: cardKey, onClick: clicked)
             }
             HStack {
                 Spacer(minLength: 0)
@@ -49,6 +49,11 @@ struct SupervisorPanelComposer: View {
             return "Ask the doctor about your agents' setup…"
         }
         return model.panelTarget == nil ? "Ask the supervisor…" : "Ask about what you're looking at…"
+    }
+
+    /// A click in the text: on the Supervisor page, what is over the thread goes.
+    func clicked() {
+        if isDocked { model.closeSupervisorOverlays() }
     }
 
     func focusEditor() {
