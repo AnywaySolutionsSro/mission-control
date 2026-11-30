@@ -19,12 +19,13 @@ The tests never outlive the check. `swift test` runs each test target in a `swif
 - runs `scripts/coverage.sh` in the background, in a process group of its own, and waits for it, so a stop from outside reaches its traps at once;
 - on every exit, passed, failed or stopped, ends that whole group, its watchdog, and its own helpers (`TERM`, then `KILL`). It finds the helpers by their bundle path in the coverage build (`swiftpm-testing-helper --test-bundle-path <worktree>/.build/coverage/`, with the real path of the worktree and its special characters escaped). A `swift test` of the same worktree in `.build` is left alone;
 - exits 143 on `TERM` and 130 on `INT`;
-- treats a test step longer than `MC_TEST_DEADLINE` seconds (2 400 by default) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. The watchdog also ends when the script is gone;
+- treats a check still running `MC_TEST_DEADLINE` seconds after it started (2 400 by default; the build counts) as hung. It saves each helper's stacks to `.build/hung-helper-<pid>.txt` with `/usr/bin/sample`, then ends the test step's whole group, so a build or a lock that hangs before any helper starts fails too. `check-slot.sh`, which stops a check after 1 500 s, passes 1 380, so the stacks are saved first;
+- when the script itself is killed (`KILL`, no trap runs), the watchdog sees it gone within two seconds, ends the test step's group and the helpers, and exits;
 - fails with `check: FAILED, test helpers of this worktree still run after the tests` when a helper is still running after the tests ended, and lists and ends it.
 
 Such a hang was seen once in a loaded gate (FLK22). About three minutes in, the `MCHostTests` helper stopped making progress: its main thread waited in its run loop, every pooled thread was idle, it had no child process, and no time-limit issue was ever reported. The run's output stopped in the middle of a line. The cause is not known. The deadline is what ends such a run and keeps its stacks.
 
-`scripts/check-selftest.sh` checks this, and `check.sh` runs it. It starts `check.sh` with a stand-in for the build and the test step (`MC_CHECK_BUILD`, `MC_CHECK_COVERAGE`), which starts a child and a grandchild and waits. It stops the check with `TERM` and then with `INT`, and checks the exit status and that no process of the test step and no watchdog is left.
+`scripts/check-selftest.sh` checks this, and `check.sh` runs it. It starts `check.sh` with a stand-in for the build and the test step (`MC_CHECK_BUILD`, `MC_CHECK_COVERAGE`), which starts a child and a grandchild and waits. It stops the check with `TERM`, `INT` and `KILL`, and checks the exit status (143, 130, 137) and that no process of the test step and no watchdog is left.
 
 The script also sets `SNAPSHOT_ARTIFACTS` to a fresh temporary folder when it is not set. A failed snapshot's actual image goes there. Each run gets its own folder, so runs in parallel worktrees never overwrite each other's images.
 

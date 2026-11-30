@@ -26,17 +26,25 @@ import Testing
         let text: String
     }
 
+    /// A declaration's first line: attributes on the same line (`@Suite(…) struct X`), then
+    /// access and other modifiers, the kind and the name.
+    static let header =
+        /^((?:@.*?\s+)?)(?:(?:public|private|fileprivate|internal|package|final|open)\s+)*(?:class|struct|enum|actor|extension)\s+(\w+)/
+
     static func declarations(in source: String) -> [Declaration] {
         let lines = source.components(separatedBy: "\n")
-        let starts = lines.indices.filter { lines[$0].contains(/^(?:final class|class|struct|enum|actor|extension) \w/) }
+        let starts = lines.indices.filter { lines[$0].firstMatch(of: header) != nil }
         return starts.enumerated().map { position, start in
             var first = start
             while first > 0, lines[first - 1].hasPrefix("@") { first -= 1 }
             var end = position + 1 < starts.count ? starts[position + 1] : lines.count
             while end > start + 1, lines[end - 1].hasPrefix("@") { end -= 1 }
-            let name = lines[start].firstMatch(of: /^(?:final class|class|struct|enum|actor|extension) (\w+)/).map { String($0.output.1) } ?? ""
+            let match = lines[start].firstMatch(of: header)
+            let sameLine = match.map { String($0.output.1).trimmingCharacters(in: .whitespaces) } ?? ""
+            let above = lines[first..<start].joined(separator: "\n")
             return Declaration(
-                name: name, attributes: lines[first..<start].joined(separator: "\n"),
+                name: match.map { String($0.output.2) } ?? "",
+                attributes: [above, sameLine].filter { !$0.isEmpty }.joined(separator: "\n"),
                 text: lines[start..<end].joined(separator: "\n"))
         }
     }
@@ -81,6 +89,22 @@ import Testing
         #expect(found.map(\.name) == ["Marked", "ByTest", "Helper"])
         #expect(found[0].attributes == "@MainActor\n@Suite(.testWindows)")
         #expect(found.flatMap(Self.unmarked) == ["ByTest.two", "Helper (outside its tests)"])
+        // Attributes on the declaration's own line, and modifiers before its kind.
+        let oneLine = """
+            @MainActor @Suite(.testWindows, .timeLimit(.minutes(15))) struct SameLine {
+                @Test func one() { _ = \(Self.made)) }
+            }
+            private final class Private {
+                @Test func two() { _ = \(Self.made)) }
+            }
+            @Suite(.serialized) public struct Public {
+                @Test(.testWindows) func three() { _ = \(Self.made)) }
+            }
+            """
+        let parsed = Self.declarations(in: oneLine)
+        #expect(parsed.map(\.name) == ["SameLine", "Private", "Public"])
+        #expect(parsed[0].attributes == "@MainActor @Suite(.testWindows, .timeLimit(.minutes(15)))")
+        #expect(parsed.flatMap(Self.unmarked) == ["Private.two"])
     }
 
     @Test func everyWindowATestMakesIsATestWindowClosedWithItsTest() throws {

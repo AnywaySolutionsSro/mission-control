@@ -53,10 +53,11 @@ trap 'echo "check: stopped, ending the tests" >&2; exit 143' TERM
 
 $BUILD_STEP
 
-# The tests run in the background, so a stop from outside reaches the traps at once. A run
-# past TEST_DEADLINE seconds is taken as hung: where each helper is goes to .build, then the
-# test step's whole group is ended (a build or a lock that hangs has no helper) and it fails.
-# The watchdog also ends when this script is gone.
+# The tests run in the background, so a stop from outside reaches the traps at once. A check
+# still running TEST_DEADLINE seconds after it started (`SECONDS` counts from the start of
+# this script, the build included) is taken as hung: where each helper is goes to .build, then
+# the test step's whole group is ended (a build or a lock that hangs has no helper) and it
+# fails. When this script is gone without its traps (SIGKILL), the watchdog ends the group.
 set -m
 $COVERAGE_STEP &
 tests=$!
@@ -64,14 +65,18 @@ set +m
 (
     trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
     parent=$$
-    started=$SECONDS
-    while (( SECONDS - started < TEST_DEADLINE )); do
-        kill -0 "$parent" 2>/dev/null || exit 0
+    while (( SECONDS < TEST_DEADLINE )); do
+        if ! kill -0 "$parent" 2>/dev/null; then
+            kill -TERM -- "-$tests" 2>/dev/null || true
+            stop_helpers
+            kill -KILL -- "-$tests" 2>/dev/null || true
+            exit 0
+        fi
         sleep 2 &
         sleeper=$!
         wait "$sleeper"
     done
-    echo "check: FAILED, the tests ran past ${TEST_DEADLINE}s" >&2
+    echo "check: FAILED, the check ran past ${TEST_DEADLINE}s" >&2
     for pid in $(helpers); do
         echo "check: helper $pid's stacks are in .build/hung-helper-$pid.txt" >&2
         /usr/bin/sample "$pid" 5 -file ".build/hung-helper-$pid.txt" >/dev/null 2>&1 || true

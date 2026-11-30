@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/check.sh, stopped from outside while its tests run, leaves no process behind and
-# exits 143 on TERM and 130 on INT. Its build and test steps are replaced by a stand-in
-# (MC_CHECK_BUILD, MC_CHECK_COVERAGE) that starts a child and a grandchild and waits, so no
-# Swift build or test runs here.
+# exits 143 on TERM and 130 on INT; killed (KILL), its watchdog ends what it started. Its
+# build and test steps are replaced by a stand-in (MC_CHECK_BUILD, MC_CHECK_COVERAGE) that
+# starts a child and a grandchild and waits, so no Swift build or test runs here.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -23,8 +23,12 @@ chmod +x "$WORK/coverage.sh"
 check=""
 fail() {
     echo "check-selftest: FAILED, $1" >&2
-    # A check that did not stop is stopped here, so nothing of it is left either.
+    # A check that did not stop is stopped here, and so is the stand-in it started, so a
+    # failed self-test leaves nothing behind either.
     [[ -z "$check" ]] || kill -KILL -- "-$check" 2>/dev/null || true
+    for file in "$WORK"/*.pid; do
+        [[ -s "$file" ]] && kill -KILL "$(cat "$file")" 2>/dev/null || true
+    done
     exit 1
 }
 
@@ -58,7 +62,8 @@ stop_with() {
     eventually '[[ -s "$WORK/grandchild.pid" ]]' || fail "the stand-in did not start ($signal)"
     kill "-$signal" "$check"
     status=0
-    wait "$check" || status=$?
+    # (The shell's own "Killed" notice is not wanted in the gate's output.)
+    { wait "$check"; } 2>/dev/null || status=$?
     [[ $status -eq $expected ]] || fail "check.sh exited $status on $signal, not $expected"
     for pid in "$(cat "$WORK/coverage.pid")" "$(cat "$WORK/child.pid")" "$(cat "$WORK/grandchild.pid")"; do
         eventually "! alive $pid" || fail "process $pid of the test step outlived check.sh ($signal)"
@@ -69,4 +74,6 @@ stop_with() {
 
 stop_with TERM 143
 stop_with INT 130
+# KILL runs no trap: the watchdog sees the script gone and ends the test step.
+stop_with KILL 137
 echo "check-selftest: OK"
