@@ -248,6 +248,40 @@ The script never touches the host's real folder or the user's own tmux servers.
 
 `scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server. It also gets a temporary home (`HOME` and `CFFIXED_USER_HOME`, which Foundation's `NSHomeDirectory` honours), so it never reads or writes the real one; `MC_INITIATIVE=off`, so the supervisor's checks never run; and `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`, so nothing it starts can open a window. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` are unset. The temporary folder and the private tmux server (`mc-build-<pid>`) are removed on every exit path.
 
+## Soak and terminal parity
+
+Spec §7a row 10: a session that runs for hours with thousands of rows does not slow down and does not grow without bound.
+
+### The soak tests (in the gate)
+
+They run on a virtual clock (`VirtualClock` in `Tests/MCHostTests/Soak/SoakBroker.swift`): nothing sleeps, and eight hours of turns take seconds.
+
+- `SoakTests.eightHoursOfTurnsStayWithinEveryCap` (`Tests/MCHostTests/Soak/`): 2 000 turns of 12 streamed replies, an approval every 25 turns, the host restarted every 400 turns and the client's link dropped every 150. The load goes through the real parts: `Journal` (on `MemoryJournalFiles`, with Claude's ephemeral prefixes and the real `JournalLimits`), behind `SoakBroker`, which journals before it delivers and takes a repeated write id once; the real `ClaudeSession` over `SoakTransport`; `LiveTimeline`; and `TimelineService`, watched by `SoakClient`. `LoadAgent.swift` writes Claude 2.1.332's lines. A host restart is `detach`, then a new host that attaches, restores from the journal and seeds its timeline with what the last one held (standing in for the transcript history). Half the restarts come with an approval open, half after its answer was written. It checks: no row lost or doubled, every decision answered once, every message read once, no journal refusal, the journal within 64 MiB + 8 MiB, the host timeline within 32 MiB and 5 000 items, no open control request or approval at the end, and no slowdown with age.
+- The gate streams each reply in 6 deltas. Every line costs about 40 µs in a debug build (journal encoding, the driver's decoding), so the brief's 150 deltas take minutes; `eightHoursOfTurnsAtFullDeltasStayWithinEveryCap` runs them with `OCTOPOD_SOAK=1`.
+- "No slowdown with age" is a ratio taken under the same load: at the end, 15 turns on the aged session and 15 on a fresh one, alternately. The aged median per line must be at most twice the fresh one.
+- `SoakTests.twentySessionsAtOnceDoNotStarveEachOther` (`ManySessions.swift`): 20 sessions stream at once into one `TimelineService`, pushed to one client through a real `ClientOutbox` with adaptive pacing and appends. The first line of every item reaches the client the moment it arrives; no line waits longer than `DeltaPacer.slowest` and a step; no session waits longer at p95 than one session alone; the outbox is never cut off.
+- `ClientSoakTests` (`Tests/MCUITests/Reliability/`): the same pace of turns, restarts and drops for one `AppModel` through `FlakyHost`, with messages typed while the link is down. The rows held must be the host's newest items, each once, with their text; every typed message reaches the agent once, in order; nothing stays held; the client stays within `FeelBudget.clientBytesPerSession`; and applying an update at the row cap costs at most twice what it costs on a fresh client.
+
+The soak suites' `.timeLimit(.minutes(10))` is a hang guard: they are CPU-bound for seconds, and a busy gate can keep them waiting.
+
+### scripts/soak.sh
+
+`OCTOPOD_SOAK=1 scripts/soak.sh [--app PATH] [--minutes N]`. Without the variable it does nothing. It runs the Swift soaks at full shape, then a real-speed run (120 minutes by default): the headless host (`.build/debug/Octopod --host-only`, or the bundle's executable) with `scripts/fake-agent.py` as `claude`, streaming turns of twelve 150-word replies at about 125 words a second, and a client through `mc-relay` that sends the next message when a turn ends. Every minute it samples the host's RSS, the journal's size on disk and the rows the host holds, and fails past `SOAK_MAX_RSS_MB` (1024), `SOAK_MAX_RSS_GROWTH` (1.5, against minute 10), `SOAK_MAX_JOURNAL_MB` (72) or `SOAK_MAX_ROWS` (5000).
+
+### scripts/terminal-parity.sh
+
+The acceptance script. The workflows and which of them run with fakes are in [docs/notes/terminal-parity-workflows.md](../notes/terminal-parity-workflows.md). Each case runs twice on a fresh root, a control run and a disrupted one, with `fake-agent.py` as `claude` and `codex` replaying a fixture from `Tests/MCHostTests/Fixtures/agentscript/`, and every client line sent through the installed `mc-relay` (`SSH_CONNECTION` and `SSH_ORIGINAL_COMMAND` set as sshd sets them). The final timeline dumps must match byte for byte, with no row lost or doubled and no decision or message delivered twice. It runs against `swift build` products by default (`--app` for a bundle). `OCTOPOD_LIVE=1 … --live --host <studio>` only prints the md5 of the Studio's agent configs before and after the owner's live run.
+
+### Isolation (scripts/parity-lib.sh)
+
+Both scripts share `scripts/parity-lib.sh`:
+
+- a temporary root (`MC_HOST_ROOT`), `HOME` and `CFFIXED_USER_HOME`, and a private tmux server `mc-<name>-<pid>`;
+- `MC_INITIATIVE=off`; `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` set to `/usr/bin/true`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR` and `XDG_CONFIG_HOME` unset;
+- `PATH` set to the fakes' folder and the system's folders. The host's agent inventory (`AgentInventory.locate`) searches `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` whatever the config says, so an inherited `PATH` would lead it to the user's real `claude` and `codex`. `ph_init` refuses to run when one of the system folders holds either;
+- the config names one explicit project and the fakes. A fake replays its agentscript only when a session runs it (its working directory is the run's project); it answers `--version` itself and any other probe with nothing. Each session run's exit status is recorded: 2, 3 or 4 (a malformed script, a line the script did not expect, input closed early) fails the case, so a case cannot pass by both runs going wrong the same way;
+- at the end the relay and the host are stopped, and every process whose arguments name the run's folder (the brokers by `--data-root`, the agents by the fake's path) gets `SIGTERM`, then `SIGKILL`; the tmux server and the folder are removed.
+
 ## What CI runs
 
 | Workflow | When | What |
@@ -267,4 +301,6 @@ swift test --filter MCCoreTests                # one target
 scripts/coverage.sh                            # the coverage gate
 scripts/check.sh                               # the whole gate
 scripts/build-app.sh && scripts/e2e.sh         # bundle and end to end
+swift build && scripts/terminal-parity.sh      # the acceptance workflows, with fakes
+OCTOPOD_SOAK=1 scripts/soak.sh                 # full-shape soaks, then two hours at real speed
 ```

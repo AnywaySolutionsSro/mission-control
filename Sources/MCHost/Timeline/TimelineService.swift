@@ -337,4 +337,6 @@ public actor TimelineService {
     func hasPacedPush(_ sessionId: String) -> Bool { sessions[sessionId]?.pacedPush != nil }
     func hasPushLoop(_ sessionId: String) -> Bool { sessions[sessionId]?.loop != nil }
     func itemCount(_ sessionId: String) -> Int? { sessions[sessionId]?.store.count }
+    /// The encoded bytes of the items a session's store holds (the soak's cap check).
+    func storedBytes(_ sessionId: String) -> Int? { sessions[sessionId]?.store.totalBytes }
 }
