@@ -5,7 +5,9 @@ import MCProtocol
 /// before it goes, never different in effect. A client applying the squashed queue ends with
 /// the same conversation, the same rows in the same order, as one applying every message.
 ///
-/// - Appends to one item merge: `He` at 0 then `llo` at 2 is `Hello` at 0.
+/// - Appends to one item merge: `He` at 0 then `llo` at 2 is `Hello` at 0. So do the
+///   Supervisor's deltas to one reply (`threadDelta`), when no other message about that
+///   reply waits between them.
 /// - A newer whole item replaces an older one still waiting alone in its message, in that
 ///   message's place, and the appends to it that wait after the older one go.
 /// - A reset drops what waits for that session's timeline: it carries all of it.
@@ -55,6 +57,10 @@ enum OutboxSquash {
             if !mergeAppend(session: session, item: item, offset: offset, text: text, into: &slots) {
                 slots.append(Slot(message: message, origin: .incoming))
             }
+        case .threadDelta(let thread, let id, let offset, let text):
+            if !mergeDelta(thread: thread, id: id, offset: offset, text: text, into: &slots) {
+                slots.append(Slot(message: message, origin: .incoming))
+            }
         case .timeline(let session, let items, false):
             let left = items.filter { !replace($0, session: session, in: &slots) }
             guard !left.isEmpty else { return }
@@ -78,6 +84,31 @@ enum OutboxSquash {
         slots[index] = Slot(
             message: .timelineAppend(sessionId: session, itemId: item, offset: start, text: before + text), origin: .changed)
         return true
+    }
+
+    /// Merges a reply's delta into the last delta to that reply that waits, when it ends where
+    /// this one starts and no other message about the reply (its activity or the whole reply)
+    /// or opaque slot waits after it. False when it cannot.
+    private static func mergeDelta(thread: String, id: UUID, offset: Int, text: String, into slots: inout [Slot]) -> Bool {
+        for index in slots.indices.reversed() {
+            switch slots[index].message {
+            case nil:
+                return false
+            case .threadDelta(thread, id, let start, let before)?:
+                guard start + before.unicodeScalars.count == offset, before.utf8.count + text.utf8.count <= maxMergedBytes
+                else { return false }
+                slots[index] = Slot(
+                    message: .threadDelta(thread: thread, messageId: id, offset: start, text: before + text), origin: .changed)
+                return true
+            case .threadActivity(_, id, _)?:
+                return false
+            case .threadMessage(let message)? where message.id == id:
+                return false
+            default:
+                continue
+            }
+        }
+        return false
     }
 
     /// A whole `item`: the appends to it that wait after its last whole message go, since it
@@ -130,7 +161,7 @@ extension ServerMessage {
     /// ahead of them. Anything else is queued as it is.
     var isSquashable: Bool {
         switch self {
-        case .timeline, .timelineAppend: true
+        case .timeline, .timelineAppend, .threadDelta: true
         default: isPriority
         }
     }

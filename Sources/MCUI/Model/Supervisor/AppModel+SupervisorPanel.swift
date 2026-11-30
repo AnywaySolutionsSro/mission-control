@@ -261,6 +261,7 @@ extension AppModel {
 
     private func sendToSupervisor(_ text: String) {
         supervisorPanel.isAwaitingReply = true
+        threadStreams.noteSent(ThreadMessage.globalThread)
         onSend(.sendSupervisorMessage(text: text, context: supervisorMessageContext))
     }
 

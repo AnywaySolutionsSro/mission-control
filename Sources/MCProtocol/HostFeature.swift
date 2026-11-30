@@ -49,12 +49,16 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Lists every note to the memory view (`openMemory`, `closeMemory`, `memoryNotes`). A
     /// client sends neither to a host without it, and shows the global notes it has instead.
     case memoryView
+    /// Streams the Supervisor's answers to a client that announced `ClientFeature.threadDeltas`
+    /// (`threadDelta`, `threadActivity`), and answers `stopSupervisorTurn` and
+    /// `newSupervisorConversation`. A client sends neither to a host without it.
+    case supervisorStreaming
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
-        .supervisorAssistant, .assistantEdits, .grants, .memoryView,
+        .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.
@@ -119,9 +123,14 @@ public enum ClientFeature: String, Sendable, CaseIterable {
     /// lines by time on a slow link (`FlowWindow.isAtFloor`): an older client acknowledges
     /// only every 8 KiB or every 2 s, and would be starved.
     case adaptiveAck
+    /// Reads `ServerMessage.threadDelta` and `threadActivity`: the Supervisor's answer shows as
+    /// it is written. An older client gets only the whole `threadMessage` at the end.
+    case threadDeltas
 
     /// What a client built from this code announces.
-    public static let current: Set<ClientFeature> = [.structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck]
+    public static let current: Set<ClientFeature> = [
+        .structuredErrors, .notesCards, .timelineAppend, .lineParts, .adaptiveAck, .threadDeltas,
+    ]
 
     /// `current` as the `hello` carries it: raw values, sorted.
     public static var announced: [String] { current.map(\.rawValue).sorted() }

@@ -24,6 +24,7 @@ struct SupervisorSettingsPage: View {
                 HostSettingsGate(host: host) { draft in
                     SupervisorSwitchCard(enabled: draft.supervisor.enabled, scheduledIdeas: draft.supervisor.scheduledIdeas)
                     SupervisorBriefingsCard(briefings: draft.supervisor.briefings)
+                    SupervisorBrainCard()
                     SupervisorSpendCard(budget: budget)
                     SupervisorKeyCard(key: key)
                     SupervisorLimitsCard(limits: draft.supervisor)
@@ -352,6 +353,9 @@ struct SupervisorSpendCard: View {
                     Text(verbatim: Self.period(budget, locale: locale, timeZone: timeZone))
                         .font(Typography.small)
                         .foregroundStyle(Palette.textSecondary)
+                }
+                if let today = Self.today(budget) {
+                    SettingsNote(symbol: "clock", text: today)
                 }
                 if let reason = budget.reason {
                     SettingsNote(symbol: "info.circle", text: CardText.plain(reason, maxLength: 200))
