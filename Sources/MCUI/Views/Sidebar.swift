@@ -64,6 +64,9 @@ struct Sidebar: View {
         .simultaneousGesture(TapGesture().onEnded(model.sidebarClicked))
         .onHover(perform: layout.setPointerInside)
         .animation(Motion.sidebar(reduceMotion: reduceMotion), value: expanded)
+        // Pinning changes only the sidebar's own backing and pin; the content beside it
+        // slides by itself (`RootView`).
+        .animation(Motion.sidebar(reduceMotion: reduceMotion), value: layout.isPinned)
     }
 
     private func brand(expanded: Bool) -> some View {

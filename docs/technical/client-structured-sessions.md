@@ -959,6 +959,54 @@ its target moves, so a second change redirects the first instead of restarting i
   `SessionsBoard` animates only a change of the shown session's id, so showing or hiding the
   session list does not fade. `SessionSwitchFade` makes a switch during the last one's fade
   (⌃⇥ held down) instant, so at most one fade is in flight.
+- **Side panels** (FEEL1). Showing or hiding the sessions list and changing the sidebar's
+  slot (Keep sidebar open) move the open session smoothly without measuring its
+  conversation again on each frame. Before, the slot's width animated with the
+  conversation laid out at every width in between, and its scroll place jumped between
+  frames. `PanelMotion` (`Sources/MCUI/Views/PanelMotion.swift`) now drives both panels:
+  - The view keeps its own copy of the panel (`PanelMotion.isOpen`), set by
+    `PanelMotion.move(_:to:animation:)` after the model changes. The panels and the
+    sidebar share one spring, `Motion.sidebarSpring` (0.34 s, no bounce, so the edges move
+    one way only and the sidebar's edge and its slot move in step); under Reduce Motion
+    nothing animates. The panel's width animates: the session's leading edge moves a little
+    on each frame, its trailing edge and its top stay, and the composer never moves up or
+    down.
+  - While the move runs (`isMoving`, until `withAnimation`'s `.removed` completion of the
+    latest move), the environment's `conversationWidthChange` carries the signed change of
+    the session's width (`PanelMotion.widthChange(narrowingBy:)`, known from the move's
+    start through `PanelMotion.target`; the board adds the slot's and the list's with
+    `PanelMotion.combined`). `ConversationList` lays its rows out in `HeldWidth` at the
+    narrower of its width when the move began and its end width
+    (`Seen.heldWidth(change:)`, never wider during one move). A session that widens keeps
+    its rows and takes the new width once, when the move settles; one that narrows takes
+    its end width on the first frame, so no row is ever cut by the scroll view. Either way
+    the rows are measured at most once during the move, and the list's row-named
+    `ScrollPosition` keeps the reading row. A change against the hold's first direction is
+    a reversal back to the start, so its end width is the start width. `HeldWidth` never
+    lays the rows out wider than the width offered: a window made narrower during a move
+    reflows them rather than cut them.
+  - `SessionsBoard` keeps one tree whether the list shows or not, so the `SessionView`
+    (`.id(session.id)`) is never built again and keeps its `ConversationList` state and its
+    `TailFollower`. (Before, the hidden list was another branch, and a fresh
+    `ConversationList.appeared()` jumped a reading user to the bottom.) The header stays.
+    The list sits at the trailing edge of a column whose width moves
+    (`SessionsBoard.listColumnWidth`): it rides out with the session's edge, fades, and is
+    clipped by its column; the board is clipped to its own bounds. From the first frame of
+    closing it is `Inert` (`SessionsBoard.listTakesInput`), and once closed it leaves the
+    tree (`SessionsBoard.isListBuilt`), so it neither redraws nor sits in the focus loop.
+  - `RootView` drives the sidebar's slot (`RootView.slotWidth(isFull:)`) the same way from
+    `SidebarLayout.reservesFullWidth`; the sidebar animates its own pin state. Unpinning
+    while the pointer is on the sidebar sets `SidebarLayout.holdsSlot`: the sidebar keeps
+    its width in the layout until it collapses, so the content never slides under the open
+    sidebar, where its titles were cut mid-letter.
+  - `PanelMotionTests` hosts the board and the root view in a window and samples every
+    drawn frame: the composer's leading edge moves one way over at least two frames in
+    between, its trailing edge and top stay, no row reaches past the scroll view's trailing
+    edge, the conversation's content height and offset hold while it moves, the same scroll view and composer remain, the
+    reading row and the follow state hold, the composer keeps the keyboard, a click where
+    a closing list's row was lands on the session, ending the last session with the list
+    hidden still lets the width go, and under Reduce Motion each panel switches in one
+    frame.
 - **Banners** are always laid out (an empty `SessionBanners` has no height), so each row
   arrives and leaves with its own transition, once.
 - The front approval card is keyed by its decision id, so the next card arrives as the

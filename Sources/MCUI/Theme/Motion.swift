@@ -8,8 +8,9 @@ public enum Motion {
     public static let quick = Animation.snappy(duration: 0.16)
     /// Toasts and overlays.
     public static let overlay = Animation.spring(duration: 0.3, bounce: 0.18)
-    /// The sidebar expanding from its rail and collapsing back.
-    public static let sidebarSpring = Animation.spring(duration: 0.34, bounce: 0.06)
+    /// The sidebar expanding from its rail and collapsing back, and the side panels beside
+    /// the session (`PanelMotion`): no bounce, so their edges move one way, in step.
+    public static let sidebarSpring = Animation.spring(duration: 0.34, bounce: 0)
 
     /// A sidebar element answering the pointer: a quick fade in.
     public static let hoverFade = Animation.easeOut(duration: 0.12)

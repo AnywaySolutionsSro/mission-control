@@ -112,7 +112,9 @@ struct SidebarLayoutTests {
         layout.togglePin()
         #expect(!layout.isPinned)
         #expect(layout.isExpanded)
-        #expect(layout.isOverlaying)
+        // FEEL1: still beside the content, not over it, until it collapses.
+        #expect(!layout.isOverlaying)
+        #expect(layout.reservedWidth == Metrics.sidebarWidth)
 
         layout.setPinned(true)
         layout.setPointerInside(false)
@@ -123,6 +125,41 @@ struct SidebarLayoutTests {
         await leaving?.value
         #expect(!layout.isExpanded)
         #expect(saved == [true, false, true, false])
+    }
+
+    /// FEEL1: unpinned under the pointer, the sidebar keeps its width in the layout, so the
+    /// content never slides under it while it is open; it gives the width back as it
+    /// collapses, in the same update.
+    @Test func unpinningUnderThePointerHoldsTheSlotUntilTheSidebarCollapses() async {
+        let layout = SidebarLayout(isPinned: true, sleep: RecordingSleep().sleep)
+        layout.setPointerInside(true)
+        await layout.pendingHover?.value
+        layout.setPinned(false)
+        #expect(layout.holdsSlot && layout.reservesFullWidth && layout.isExpanded && !layout.isOverlaying)
+        // Unpinning again, or the pointer leaving and coming back, keeps the slot held.
+        layout.setPinned(false)
+        layout.setPointerInside(false)
+        layout.setPointerInside(true)
+        #expect(layout.pendingHover == nil)
+        #expect(layout.holdsSlot && layout.reservedWidth == Metrics.sidebarWidth)
+        // Leaving for good: the sidebar collapses and the slot goes with it.
+        layout.setPointerInside(false)
+        await layout.pendingHover?.value
+        #expect(!layout.isExpanded && !layout.holdsSlot)
+        #expect(layout.reservedWidth == Metrics.sidebarRailWidth)
+        // Hovering again overlays, as it always did; pinning holds nothing.
+        layout.setPointerInside(true)
+        await layout.pendingHover?.value
+        #expect(layout.isOverlaying && !layout.holdsSlot)
+        layout.setPinned(true)
+        #expect(!layout.holdsSlot && layout.reservesFullWidth)
+    }
+
+    /// Unpinned with the pointer elsewhere (⌃⌘S), the sidebar collapses at once and holds nothing.
+    @Test func unpinningAwayFromThePointerGivesTheSlotBackAtOnce() {
+        let layout = SidebarLayout(isPinned: true)
+        layout.setPinned(false)
+        #expect(!layout.holdsSlot && !layout.isExpanded && layout.reservedWidth == Metrics.sidebarRailWidth)
     }
 
     @Test func theDefaultLayoutSavesNowhere() {
