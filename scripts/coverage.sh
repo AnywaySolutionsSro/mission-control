@@ -66,16 +66,18 @@ if [[ $tests_status -ne 0 ]]; then
         exit 1
     fi
     echo "coverage: only snapshots failed; running them again alone: $DRIFTED" >&2
-    # The coverage of the whole run is kept; the second run must not replace it.
+    # The coverage of the whole run is kept outside the codecov folder, which the second run
+    # empties, and put back after it.
     if [[ ! -f "$PROFDATA" ]]; then
         xcrun llvm-profdata merge -sparse "$(dirname "$CODECOV_JSON")"/*.profraw -o "$PROFDATA"
     fi
-    cp "$PROFDATA" "$PROFDATA.whole"
+    cp "$PROFDATA" "$SCRATCH_PATH/whole.profdata"
     if ! swift test --enable-code-coverage --no-parallel "${COVERAGE_FLAGS[@]}" --filter "$DRIFTED"; then
         echo "coverage: FAILED, snapshots that do not match in a fresh process either: $DRIFTED" >&2
         exit 1
     fi
-    mv "$PROFDATA.whole" "$PROFDATA"
+    mkdir -p "$(dirname "$PROFDATA")"
+    mv "$SCRATCH_PATH/whole.profdata" "$PROFDATA"
     sed -e 's/\\//g' <<<"$DRIFTED" | tr '|' '\n' > "$DRIFT_FILE"
     while read -r name; do
         echo "coverage: WARNING, snapshot $name drifted under load, matched in a fresh process" >&2
