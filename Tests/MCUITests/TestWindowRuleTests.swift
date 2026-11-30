@@ -66,4 +66,25 @@ import Testing
         #expect(TestWindows.owner == nil && made.last?.alphaValue == 0)
         made.last?.close()
     }
+
+    @Test func testsWithWindowsTakeTurns() async throws {
+        let order = Order()
+        async let first: Void = TestWindowsTrait.scoped(takingTurn: true) {
+            order.log.append("first in")
+            await Task.yield()
+            await Task.yield()
+            order.log.append("first out")
+        }
+        async let second: Void = TestWindowsTrait.scoped(takingTurn: true) {
+            order.log.append("second in")
+            order.log.append("second out")
+        }
+        _ = try await (first, second)
+        #expect(order.log == ["first in", "first out", "second in", "second out"]
+            || order.log == ["second in", "second out", "first in", "first out"])
+    }
+
+    @MainActor final class Order {
+        var log: [String] = []
+    }
 }

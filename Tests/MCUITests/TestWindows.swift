@@ -96,20 +96,52 @@ enum TestWindows {
     }
 }
 
-/// For a suite or a test that makes `TestWindow`s: the windows it made are closed when it
-/// ends, whether it passed, failed or threw.
+/// One test with windows at a time. Each test window orders in and becomes key; two tests
+/// running side by side took the key window from each other, and SwiftUI then moved the
+/// keyboard of the one that got it back (`OpenIdeaWindowTests` failed loaded gates this way).
+@MainActor
+final class WindowTurn {
+    static let shared = WindowTurn()
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    /// Waits until no other test holds the turn, in the order asked.
+    func take() async {
+        guard busy else {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /// Hands the turn to the next test waiting, if any.
+    func give() {
+        if waiting.isEmpty {
+            busy = false
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+}
+
+/// For a suite or a test that makes `TestWindow`s: each of its tests runs alone among the
+/// tests with windows (`WindowTurn`), and the windows it made are closed when it ends, whether
+/// it passed, failed or threw.
 struct TestWindowsTrait: SuiteTrait, TestTrait, TestScoping {
     let isRecursive = true
 
     func provideScope(
         for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
     ) async throws {
-        try await Self.scoped { try await function() }
+        try await Self.scoped(takingTurn: !test.isSuite) { try await function() }
     }
 
-    /// Runs `body` as the owner of the windows it makes, and closes them when it ends.
+    /// Runs `body` as the owner of the windows it makes, and closes them when it ends. With
+    /// `takingTurn`, it first waits for the window turn and gives it back after closing.
     @MainActor
-    static func scoped(_ body: @MainActor () async throws -> Void) async throws {
+    static func scoped(takingTurn: Bool = false, _ body: @MainActor () async throws -> Void) async throws {
+        if takingTurn { await WindowTurn.shared.take() }
+        defer { if takingTurn { WindowTurn.shared.give() } }
         let owner = TestWindows.Owner()
         try await TestWindows.$owner.withValue(owner) {
             do {
