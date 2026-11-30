@@ -10,13 +10,14 @@ import MCSocket
 ///
 /// Three ways in, by who is producing:
 /// - `push` never waits. A client that lets its lane overflow is cut off at once and
-///   reconnects from a snapshot. The event stream, timeline and supervisor pushes and the
-///   replies to interactive requests come this way, so none of them ever waits for a slow
-///   client, and none is silently missing either.
+///   reconnects from a snapshot. The event stream, timeline and supervisor pushes, port
+///   lists and the replies to every request but a slow one come this way, so none of them
+///   ever waits for a slow client, and none is silently missing either.
 /// - `send` waits while its lane is full. Only producers that may wait use it: the replies
-///   to slow requests, health samples and port lists.
+///   to slow requests.
 /// - `offer` and `answerPing` never wait and never cut off: the read loop uses them, so it
-///   always goes on reading (the client's acknowledgements arrive there).
+///   always goes on reading (the client's acknowledgements arrive there). Health samples
+///   are offered to the push lane: one that finds it full is skipped.
 actor ClientWriter {
     typealias Write = @Sendable (Data) async throws -> Void
     typealias Now = @Sendable () -> ContinuousClock.Instant
