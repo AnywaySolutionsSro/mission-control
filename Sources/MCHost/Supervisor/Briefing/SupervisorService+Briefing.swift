@@ -137,6 +137,9 @@ extension SupervisorService {
         let gate = SupervisorSpendGate(
             reserve: { amount in await self.reserve(amount, for: run) },
             settle: { reserved, charged, usage in await self.settle(run.id, reserved: reserved, charged: charged, usage: usage) })
+        // The weekly one ends with the week's figures, in the host's own words: read before the
+        // turn, so nothing suspends between the last "gave way" check and the post.
+        let figures = due == .weekly ? await metrics()?.sentence : nil
         // A briefing that gave way before its turn began spends nothing.
         if yieldedBriefings.contains(run.id) { return Self.briefingGaveWay }
         let result = await BrainEvent.answer(of: brain.turn(BrainTurn(task, thread: .briefing, origin: .scheduled, gate: gate)))
@@ -147,17 +150,17 @@ extension SupervisorService {
             return await note(failure)
         case .success(let answer):
             backoff = 0
-            // The weekly one ends with the week's figures, in the host's own words.
-            let figures = due == .weekly ? await metrics()?.sentence : nil
             return postBriefing(due, answer: answer.text, figures: figures, now: run.startedAt)
         }
     }
 
     /// The answer as the one briefing item, cleaned to one line and bounded by the store, then
-    /// the host's `figures` when given (the answer is cut to leave them room); any earlier
-    /// briefing item is retired. Nil when it was posted.
+    /// the host's `figures` when given, on a line of their own (`figuresSeparator`; the answer is
+    /// cut to leave them room). The answer, cleaned to one line, can hold no line break, so
+    /// nothing it says can pass for the figures. Any earlier briefing item is retired. Nil when
+    /// it was posted.
     private func postBriefing(_ due: BriefingSchedule.Due, answer: String, figures: String?, now: Date) -> String? {
-        let tail = figures.map { " " + $0 } ?? ""
+        let tail = figures.map { Suggestion.figuresSeparator + $0 } ?? ""
         let text = SupervisorText.line(answer, maxBytes: SuggestionStore.maxDetailBytes - tail.utf8.count)
         guard !text.isEmpty else { return "the briefing was empty" }
         let detail = text + tail

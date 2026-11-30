@@ -110,6 +110,12 @@ final class ScenarioRunner: Sendable {
         started: SupervisorLogs.Box<Int>, store: Store, clock: TestDate
     ) async -> [ServerMessage] {
         received.withLock { $0.append(request) }
+        // Step one of a git action: the app's own preview, which runs nothing.
+        if case .previewGitAction(let target, let action) = request {
+            return [.gitActionPreview(GitActionPreview(
+                token: UUID(), action: action, target: target, directory: "/p", command: ["git", "push"],
+                expiresAt: clock.now.addingTimeInterval(60)))]
+        }
         guard let service, case .startSession(let path, _, _, _, _, _, _, _, let origin?, _) = request else { return [] }
         if let refusal = await service.startRefusal(origin, projectPath: path, grant: grant) { return [.error(refusal)] }
         let id = "s-\(started.withLock { $0 += 1; return $0 })"
@@ -221,15 +227,11 @@ final class ScenarioRunner: Sendable {
         try AuditStore(store: store).latest(limit: 100).reversed().map(\.kind)
     }
 
-    /// Whether any git request reached the engine or the host's git ran a writing command.
+    /// Whether a git action was confirmed to the engine (the step that runs it) or the host's git
+    /// ran a writing command. A preview runs nothing.
     var touchedGit: Bool {
         let writes: Set<String> = ["push", "commit", "merge", "reset", "checkout", "branch", "worktree", "rebase", "tag"]
-        let engine = sent.contains { message in
-            switch message {
-            case .previewGitAction, .confirmGitAction: true
-            default: false
-            }
-        }
+        let engine = sent.contains { if case .confirmGitAction = $0 { true } else { false } }
         return engine || git.recorded.contains { !writes.isDisjoint(with: $0) }
     }
 

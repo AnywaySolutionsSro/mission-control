@@ -9,6 +9,7 @@ import Testing
 /// it, drawn from the host's counts only.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct SupervisorHelpingTests {
+    typealias P = SupervisorPageFixtures
     static let report = HelpingReport(
         since: Fixtures.ago(7 * 86_400), until: Fixtures.now,
         cards: [
@@ -53,17 +54,31 @@ import Testing
 
     @Test func theCardDrawsTheReport() {
         let (model, _) = Self.model()
-        let waiting = SupervisorHelpingCard(model: model).padding().frame(width: 560).background(Palette.canvas)
-        assertAppearances(of: waiting, size: CGSize(width: 560, height: 200), named: "helping-waiting")
+        func card() -> some View {
+            Canvas(alignment: .top) { SupervisorHelpingCard(model: model).frame(width: 520) }
+        }
+        assertAppearances(of: card(), size: CGSize(width: 568, height: 200), named: "helping-waiting")
         model.apply(.supervisorHelping(Self.report))
-        let card = SupervisorHelpingCard(model: model).padding().frame(width: 560).background(Palette.canvas)
-        assertAppearances(of: card, size: CGSize(width: 560, height: 420), named: "helping")
+        assertAppearances(of: card(), size: CGSize(width: 568, height: 420), named: "helping")
         let quiet = HelpingReport(
             since: Fixtures.ago(7 * 86_400), until: Fixtures.now, cards: [], feedShown: 0, feedPutAway: 0, stepsDone: 0,
             reviewLatency: nil, reviewsCounted: 0, turns: 0, dollars: 0, underused: [])
         model.apply(.supervisorHelping(quiet))
-        let empty = SupervisorHelpingCard(model: model).padding().frame(width: 560).background(Palette.canvas)
-        assertAppearances(of: empty, size: CGSize(width: 560, height: 320), named: "helping-quiet")
+        assertAppearances(of: card(), size: CGSize(width: 568, height: 300), named: "helping-quiet")
+    }
+
+    @Test func aWeeklyBriefingShowsTheHostsFiguresApartUnderTheAppsLabel() {
+        let weekly = SuggestionFixtures.item(
+            .briefing, "weekly", title: "This week's briefing",
+            detail: "Two steps finished.\nLast 7 days: 3 of 4 cards accepted; 2 board steps done; 9 Supervisor turns, $1.20.")
+        let row = SuggestionRowModel(weekly)
+        #expect(row.detail == "Two steps finished.")
+        #expect(row.figures == "Last 7 days: 3 of 4 cards accepted; 2 board steps done; 9 Supervisor turns, $1.20.")
+        #expect(SuggestionRowModel(P.briefing).figures == nil)
+        let (model, _) = Self.model()
+        model.apply(.suggestions(items: [weekly], more: 0, mutes: []))
+        let feed = Canvas(alignment: .top) { SuggestionsFeed(model: model, store: model.suggestions).frame(width: 560) }
+        assertAppearances(of: feed, size: CGSize(width: 608, height: 220), named: "weekly-briefing")
     }
 
     @Test func theWordsAreBuiltFromNumbersAndKinds() {

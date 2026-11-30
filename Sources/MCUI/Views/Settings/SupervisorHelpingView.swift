@@ -82,17 +82,7 @@ enum HelpingWords {
     static let privacy = "Counted on the Studio from what it already keeps. Nothing is sent anywhere."
 
     static func title(_ kind: CardKind) -> String {
-        switch kind {
-        case .savePlan: "Plans"
-        case .startBrief: "Sessions"
-        case .startBriefs: "Batches of sessions"
-        case .saveNote: "Notes"
-        case .retireNote: "Notes to retire"
-        case .giveGrant: "Grants"
-        case .replyToSession: "Messages to sessions"
-        case .sessionControl: "Session controls"
-        case .unknown: "Other cards"
-        }
+        kind.label
     }
 
     static func cards(_ cards: HelpingReport.Cards) -> String {

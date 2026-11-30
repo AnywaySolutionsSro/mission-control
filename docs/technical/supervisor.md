@@ -1597,7 +1597,7 @@ Missed days are not caught up. `lastDaily` and `lastWeekly` come from the ledger
 
 Store failures are logged: `briefings cannot read the ledger`, `cannot read the feed for a briefing`, `cannot record a briefing` (nothing starts), `cannot post a briefing to the feed`, and `the daily briefing wrote nothing: <why>` for a run that ended without an item.
 
-**The weekly one ends with the week's figures.** For a weekly briefing `performBriefing` reads `metrics()` and passes `SupervisorMetrics.sentence` to `postBriefing`: the answer is cut to leave it room (the whole item stays within 1 000 bytes), then the sentence follows, in the host's own words, for example "Last 7 days: 6 of 9 cards accepted; 2 board steps done; reviews opened a median 25 min after a session finished; 14 Supervisor turns, $1.80. Offered less: propose_note_retire." A daily briefing has none. Counts that cannot be read post the briefing without them ([Is it helping?](#is-it-helping)).
+**The weekly one ends with the week's figures.** For a weekly briefing `performBriefing` reads `metrics()` before the turn begins, so nothing suspends between the last "gave way" check and the post; a message the user types during that read makes the briefing give way. `postBriefing` puts `SupervisorMetrics.sentence` after the answer on a line of its own (`Suggestion.figuresSeparator`, a line break): the answer is cleaned to one line, so nothing the model writes can pass for the figures. The answer is cut to leave them room (the whole item stays within 1 000 bytes). The sentence is the host's own words and names the kinds as the user sees them (`CardKind.label`), for example "Last 7 days: 6 of 9 cards accepted; 2 board steps done; reviews opened a median 25 min after a session finished; 14 Supervisor turns, $1.80. Offered less: notes to retire." `SupervisorService.cleaned` keeps the break: it cleans the text and the figures to one line each. The client splits them (`Suggestion.briefingParts`, `SuggestionRowModel.figures`) and draws the figures apart, under the app's own label "Counted by Octopod" (`BriefingFigures` in `Sources/MCUI/Views/Suggestions/SuggestionRow.swift`). A daily briefing has none. Counts that cannot be read post the briefing without them ([Is it helping?](#is-it-helping)).
 
 ## Is it helping?
 
@@ -1613,12 +1613,12 @@ Store failures are logged: `briefings cannot read the ledger`, `cannot read the 
 | Review latency | Sessions `done` or `errored` in the last 7 days (at most 512), and `SupervisorAppAccess.reviewOpenedAt` | From the session's last activity to its review being opened; a review opened before that is left out. The median, and how many were counted |
 | Turns and dollars | `supervisor_runs` started in the last 7 days | Charged plus reserved; a value that is not finite or is negative counts 0 |
 
-Each read is bounded (`SupervisorMetrics.maxRows`, 4 096 rows). A store that cannot be read is logged ("cannot count what the Supervisor did") and answers `HostErrorText.storeFailure`.
+Each read is bounded and takes the newest rows first (`SupervisorMetrics.maxRows`, 4 096 rows; the sessions are filtered to the window, sorted newest first and cut to that many). A store that cannot be read is logged ("cannot count what the Supervisor did") and answers `HostErrorText.storeFailure`.
 
 **Underused kinds.** `underused` lists the kinds shown at least 4 times (`minimumShown`) in the last 14 days and accepted under 30% (`underusedShare`). Two rules use the counts:
 
 - A chat in a project's thread or the panel is told: `guidance(_:)` reads only the proposals and adds `underusedGuidance` to the groups' guidance in the system prompt, naming the kinds' tools ("Propose them less: only when the user asks for one, or the case is clear."). A store failure adds nothing (logged: "cannot count the cards the user accepted").
-- The weekly briefing ends with `sentence` ([Briefings](#briefings)).
+- The weekly briefing ends with `sentence`, on its own line ([Briefings](#briefings)).
 
 **On the wire.** `ClientMessage.supervisorHelping` needs `HostFeature.supervisorHelping`. The answer, `HelpingReport` (`Sources/MCProtocol/SupervisorHelping.swift`), holds only counts, kinds, dates, the median in seconds and dollars: no prompt, message, note or title text.
 

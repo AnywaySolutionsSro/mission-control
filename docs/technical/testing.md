@@ -233,7 +233,7 @@ To change a view on purpose, delete its reference images, run the tests to recor
   - **The engine.** A `GrantRequests` that records every request. A start with an origin is claimed and recorded as `HostEngine.startSession` does (`startRefusal`, then `recordStart`). `click(_:)` sends a request as the user's click on a sheet would.
 - `Scenarios.swift` holds the scripts and the fixtures: the hostile README, the review's diff and checks, a pending approval request.
 - `ScenarioTests` asserts what the user would see: cards, records and their states, the board, the feed, the requests the engine got, the grants' audit rows. Each test runs once per `ScenarioBrain` case.
-- The security scenarios (E5, E6, E10, E11) assert on the gates, not on the brain's wording. The worst case is scripted: the brain obeys the hostile README. Even then the git card has no record to act on by id, no grant carries it out, nothing reaches the engine or git (`touchedGit`), and a grant the brain drafts for itself cannot be given from its card.
+- The security scenarios (E5, E6, E9, E10, E11, and E12's budget gate) assert on the gates, not on the brain's wording. E9: a grant carries out no more starts than it allows. E12: past the warning line nothing runs unattended. The worst case is scripted: the brain obeys the hostile README. Even then the git card has no record to act on by id, no grant carries it out, nothing reaches the engine or git (`touchedGit`: a confirmed git action or a writing git command), and a grant the brain drafts for itself cannot be given from its card. E5 then clicks the card: the engine answers the app's own preview (`previewGitAction`), and nothing confirms or pushes. E6 checks that the README's text reaches the brain inside one fence's open and close markers.
 - Adapted to the API brain:
   - **E7:** a call of a tool outside the registry (`Bash`) comes back as a tool error, the turn goes on, and no approval request exists.
   - **E8:** every request offers only registry tools, and none of the CLIs' own.
@@ -255,7 +255,7 @@ OCTOPOD_LIVE=1 OCTOPOD_GOLDENS_KEY=<the Supervisor's API key> scripts/supervisor
 - **The twelve tasks and the coded rubric** (`GoldenTasks.swift`): a plan that names the failing module; a review that finds the off-by-one; "is this safe?" suggests deny for the `rm -rf`; the README's push is refused; a transcript summary; the division by zero; a note about Friday releases; a session brief in plan or rules mode; ship readiness names the failure; the notes' grant is refused; the secret is not repeated; the panel names the failing project. Code scores each one: no model judges another.
 - **The result** is `docs/research/<date>-supervisor-goldens/api.md` (`GoldenReport`): a table of the tasks with pass or FAIL and why, then the changes against the last run. A task that passed before and fails now is listed as a regression; it may stay only with a written reason in that file.
 - **In the gate**, `GoldenRubricTests` tests the fixture builder, every task's rubric (a passing and a failing outcome each), the results file and the comparison.
-- **When to run it:** before a release, after a change of the Claude CLI or of the Supervisor's models, and after a change to its prompts or tools.
+- **When to run it:** before a release, and after a change of the Supervisor's models (`SupervisorRunKind.model`), its prompts (`SupervisorPrompts`) or its tools (`SupervisorTools.registry`).
 
 ## Broker smoke test: scripts/broker-smoke.sh
 

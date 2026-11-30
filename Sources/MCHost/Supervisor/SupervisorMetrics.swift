@@ -153,14 +153,15 @@ extension SupervisorMetrics {
             + "Propose them less: only when the user asks for one, or the case is clear."
     }
 
-    /// The weekly briefing's last sentence: the week's figures, in the host's own words.
+    /// The weekly briefing's figures, in the host's own words and the user's names of the kinds
+    /// (`CardKind.label`); the tools' names are only for the model (`underusedGuidance`).
     var sentence: String {
         let shown = cards.values.reduce(0) { $0 + $1.shown }
         let accepted = cards.values.reduce(0) { $0 + $1.accepted }
         var parts = ["Last 7 days: \(accepted) of \(shown) cards accepted", "\(stepsDone) board steps done"]
         if let latency = reviewLatency { parts.append("reviews opened a median \(Self.duration(latency)) after a session finished") }
         parts.append("\(turns) Supervisor turns, $" + String(format: "%.2f", dollars))
-        let underused = underused.compactMap(Self.tool(of:))
+        let underused = underused.map { $0.label.lowercased() }
         let tail = underused.isEmpty ? "" : " Offered less: \(underused.joined(separator: ", "))."
         return parts.joined(separator: "; ") + "." + tail
     }

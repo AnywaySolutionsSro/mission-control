@@ -22,12 +22,13 @@ extension SupervisorService {
         do {
             let proposals = try metricProposals(since: since)
             let (feed, runs) = try (metricFeed(since: since), metricRuns(since: since))
-            let listed = try sessions.sessions()
+            // The sessions that ended in the window, the most recent first, at most `maxRows`.
+            let ended = try sessions.sessions().filter { [.done, .errored].contains($0.status) && $0.lastActivity >= since }
+                .sorted { $0.lastActivity > $1.lastActivity }.prefix(SupervisorMetrics.maxRows)
             let linked = Set(try boardStore.board().flatMap(\.steps).compactMap(\.sessionId))
-            let ended = listed.filter { [.done, .errored].contains($0.status) && $0.lastActivity >= since }
             let steps = ended.filter { $0.status == .done && linked.contains($0.id) }.map(\.lastActivity)
             var finished: [SupervisorMetrics.Finished] = []
-            for session in ended.sorted(by: { $0.lastActivity > $1.lastActivity }).prefix(Self.maxReviewLookups) {
+            for session in ended.prefix(Self.maxReviewLookups) {
                 finished.append(SupervisorMetrics.Finished(at: session.lastActivity, reviewed: await app.reviewOpenedAt(session.id)))
             }
             return SupervisorMetrics(now: now, proposals: proposals, feed: feed, steps: steps, finished: finished, runs: runs)
@@ -64,7 +65,7 @@ extension SupervisorService {
         try sessions.withDatabase { db in
             try db.query(
                 "SELECT first_seen, dismissed_facts IS NOT NULL OR snoozed_until IS NOT NULL FROM supervisor_suggestions "
-                    + "WHERE first_seen >= ? LIMIT ?",
+                    + "WHERE first_seen >= ? ORDER BY first_seen DESC LIMIT ?",
                 [.real(since.timeIntervalSince1970), .int(Int64(SupervisorMetrics.maxRows))]
             ) { (firstSeen: Date(timeIntervalSince1970: $0.real(0)), putAway: $0.int(1) != 0) }
         }
@@ -74,7 +75,8 @@ extension SupervisorService {
     private func metricRuns(since: Date) throws -> [(at: Date, usd: Double)] {
         try sessions.withDatabase { db in
             try db.query(
-                "SELECT started_at, charged_usd + reserved_usd FROM supervisor_runs WHERE started_at >= ? LIMIT ?",
+                "SELECT started_at, charged_usd + reserved_usd FROM supervisor_runs WHERE started_at >= ? "
+                    + "ORDER BY started_at DESC LIMIT ?",
                 [.real(since.timeIntervalSince1970), .int(Int64(SupervisorMetrics.maxRows))]
             ) { (at: Date(timeIntervalSince1970: $0.real(0)), usd: $0.real(1)) }
         }

@@ -7,6 +7,22 @@ public enum CardKind: String, LenientEnum {
 
     public static let fallback = CardKind.unknown
 
+    /// The kind's name as the user sees it (Settings › Supervisor › "Is it helping?", the
+    /// weekly briefing's figures).
+    public var label: String {
+        switch self {
+        case .savePlan: "Plans"
+        case .startBrief: "Sessions"
+        case .startBriefs: "Batches of sessions"
+        case .saveNote: "Notes"
+        case .retireNote: "Notes to retire"
+        case .giveGrant: "Grants"
+        case .replyToSession: "Messages to sessions"
+        case .sessionControl: "Session controls"
+        case .unknown: "Other cards"
+        }
+    }
+
     /// The kind of a recorded action; `.unknown` for an action that is never a record.
     public init(_ action: ThreadAction) {
         switch action {
@@ -87,5 +103,19 @@ public struct HelpingReport: Codable, Sendable, Hashable {
         self.turns = turns
         self.dollars = dollars
         self.underused = underused
+    }
+}
+
+extension Suggestion {
+    /// What starts the host's figures in a weekly briefing's detail: a line break, which the
+    /// briefing's own text (cleaned to one line by the host) never holds.
+    public static let figuresSeparator = "\n"
+
+    /// A briefing's detail split into the Supervisor's text and the host's figures (nil when it
+    /// has none). Any other kind's detail is all text.
+    public var briefingParts: (text: String, figures: String?) {
+        guard kind == .briefing, let range = detail.range(of: Self.figuresSeparator) else { return (detail, nil) }
+        let figures = String(detail[range.upperBound...])
+        return (String(detail[..<range.lowerBound]), figures.isEmpty ? nil : figures)
     }
 }

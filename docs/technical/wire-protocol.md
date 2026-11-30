@@ -381,7 +381,7 @@ Sent only to a host that announces `HostFeature.grants`. See [supervisor.md](sup
 | `turns`, `dollars` | The Supervisor's runs in the week and their cost |
 | `underused` | Kinds accepted under 30% over two weeks |
 
-`CardKind` names the recorded `ThreadAction` cases (`savePlan`, `startBrief`, `startBriefs`, `saveNote`, `retireNote`, `giveGrant`, `replyToSession`, `sessionControl`); a kind from a newer host reads `unknown`. The report holds no text.
+`CardKind` names the recorded `ThreadAction` cases (`savePlan`, `startBrief`, `startBriefs`, `saveNote`, `retireNote`, `giveGrant`, `replyToSession`, `sessionControl`); a kind from a newer host reads `unknown`. The report holds no text. A weekly briefing's feed item (`Suggestion`, kind `briefing`) carries the host's figures after a line break in `detail`; `Suggestion.briefingParts` splits them, and an older client shows them as part of the detail.
 
 ### The assistant's messages
 

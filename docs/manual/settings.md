@@ -90,7 +90,7 @@ On every Mac, **Is it helping?** shows what the supervisor did for you in the **
 - **Supervisor turns**: how many times it answered, and what that cost of the API key.
 - **Offered less**: a kind of card you accepted under 30% of over two weeks (at least 4 shown). Its line is orange, and the supervisor now proposes it only when you ask for one or the case is clear.
 
-The weekly briefing ends with the same figures.
+The weekly briefing ends with the same figures, under **Counted by Octopod**.
 
 On every Mac, **Suggestions**:
 

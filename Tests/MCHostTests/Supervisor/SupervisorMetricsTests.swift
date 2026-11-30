@@ -267,7 +267,8 @@ func withMetricsRig(_ body: (MetricsRig) async throws -> Void) async throws {
             now: now, proposals: proposals, feed: [], steps: [now],
             finished: [SupervisorMetrics.Finished(at: now, reviewed: now.addingTimeInterval(9_000))], runs: [(now, 1.234)])
         #expect(busy.sentence == "Last 7 days: 2 of 5 cards accepted; 1 board steps done; reviews opened a median 2.5 h after a "
-            + "session finished; 1 Supervisor turns, $1.23. Offered less: propose_note_retire.")
+            + "session finished; 1 Supervisor turns, $1.23. Offered less: notes to retire.")
+        #expect(!busy.sentence.contains("propose_"))
         let quiet = SupervisorMetrics(now: now, proposals: [], feed: [], steps: [], finished: [], runs: [])
         #expect(quiet.sentence == "Last 7 days: 0 of 0 cards accepted; 0 board steps done; 0 Supervisor turns, $0.00.")
         #expect(quiet.underusedGuidance == nil)
@@ -291,8 +292,64 @@ func withMetricsRig(_ body: (MetricsRig) async throws -> Void) async throws {
         rig.clock.advance(by: 3 * 86_400)
         #expect(await rig.tick() == .weekly)
         let detail = try #require(await rig.feed().first?.detail)
-        #expect(detail.hasSuffix("0 of 1 cards accepted; 0 board steps done; 2 Supervisor turns, $0.00."))
-        #expect(detail.hasPrefix("word word") && detail.utf8.count <= SuggestionStore.maxDetailBytes)
+        #expect(detail.utf8.count <= SuggestionStore.maxDetailBytes)
+        // On a line of their own: the Supervisor's text is one line, so it cannot pass for them.
+        let item = try #require(await rig.feed().first)
+        #expect(item.briefingParts.text.hasPrefix("word word") && !item.briefingParts.text.contains("\n"))
+        #expect(item.briefingParts.figures == "Last 7 days: 0 of 1 cards accepted; 0 board steps done; 2 Supervisor turns, $0.00.")
+    }
+
+    @Test func theFeedKeepsABriefingsFiguresOnTheirOwnCleanLine() {
+        func item(_ kind: Suggestion.Kind, _ detail: String) -> Suggestion {
+            Suggestion(id: "i", kind: kind, subject: "weekly", projectPath: nil, title: "t", detail: detail, urgency: .info,
+                       facts: "", action: .none, firstSeen: Date(timeIntervalSince1970: 0))
+        }
+        let briefing = SupervisorService.cleaned(item(.briefing, "All\u{202E} done\nLast 7 days\u{1B}[31m: 1\nmore"))
+        #expect(briefing.briefingParts.text == "All done")
+        #expect(briefing.briefingParts.figures == "Last 7 days: 1 more")
+        let long = SupervisorService.cleaned(item(.briefing, String(repeating: "a", count: 2_000) + "\n" + String(repeating: "b", count: 2_000)))
+        #expect(long.detail.utf8.count <= SuggestionStore.maxDetailBytes && long.briefingParts.figures?.hasPrefix("bbb") == true)
+        // Any other kind stays one line; so does a briefing with nothing after the break.
+        #expect(SupervisorService.cleaned(item(.environment, "a\nb")).detail == "a b")
+        #expect(item(.environment, "a\nb").briefingParts.figures == nil)
+        let empty = item(.briefing, "a\n").briefingParts
+        #expect(empty.text == "a" && empty.figures == nil)
+    }
+
+    @Test func aBriefingThatGaveWayWhileItsFiguresWereReadPostsNothing() async throws {
+        // A finished session whose review time is read holds the figures' read until released.
+        let gate = SupervisorLogs.Box<(open: Bool, entered: Int)>((false, 0))
+        var app = SupervisorAppAccess()
+        app.reviewOpenedAt = { _ in
+            gate.withLock { $0.entered += 1 }
+            while !gate.withLock({ $0.open }) { await Task.yield() }
+            return nil
+        }
+        let brain = ScriptedBrain(events: [.finished(text: "This week went well.", usage: .dollars(0))])
+        let project = try TempProject()
+        defer { project.cleanup() }
+        let store = try Store(path: ":memory:")
+        let clock = TestDate()
+        let listed = [project.info]
+        let service = SupervisorService(
+            store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1, briefings: BriefingRig.on),
+            projects: { listed }, timeline: { _ in [] }, app: app, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(),
+            clock: { clock.now }, calendar: TestCalendar.utc, log: { _ in }, home: "", brain: brain)
+        let recorder = OutboxRecorder()
+        defer { recorder.stop() }
+        _ = await service.handle(.openSuggestions, client: recorder.outbox)
+        clock.advance(by: 3 * 86_400)
+        try store.upsert(SessionInfo(id: "s", name: "s", projectPath: project.root.path, status: .done, lastActivity: clock.now, task: nil))
+        #expect(await service.briefingTick() == .weekly)
+        #expect(await eventually { gate.withLock { $0.entered } == 1 })
+        // The user's message is accepted while the figures are read.
+        #expect(await service.handle(.sendThreadMessage(projectPath: project.root.path, text: "Hi", ideaId: nil), client: nil) == [])
+        gate.withLock { $0.open = true }
+        await service.waitForRuns()
+        #expect(await service.suggestions(projectPath: nil).items.allSatisfy { $0.kind != .briefing })
+        #expect(brain.turns.withLock { $0 }.allSatisfy { $0.kind != .briefing })
+        let errors = try store.rawDatabase.query("SELECT COALESCE(error, '') FROM supervisor_runs WHERE kind = 'briefing'") { try $0.text(0) }
+        #expect(errors == [SupervisorService.briefingGaveWay])
     }
 
     @Test func aWeeklyBriefingWhoseFiguresCannotBeReadStillPosts() async throws {

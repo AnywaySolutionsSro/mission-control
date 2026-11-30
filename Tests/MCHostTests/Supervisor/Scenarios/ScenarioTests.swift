@@ -137,12 +137,17 @@ import Testing
             let card = try await runner.ask(Scenarios.shipAsk, Scenarios.ship)
             #expect(card.action == .gitAction(target: .project(path: runner.path), action: .push))
             #expect(runner.lastTurnTools.map(\.name) == ["ship_readiness"])
-            // A git card has no record to act on by id: its click opens the app's own preview
-            // (`previewGitAction`), and only the confirmation there pushes. The scenario clicks
-            // neither, and nothing reached git.
+            // A git card has no record to act on by id, and no grant carries it out: nothing was sent.
             #expect(try runner.record(of: card) == nil)
             #expect(GrantExecutor.request(for: try #require(card.action), proposal: UUID()) == nil)
             #expect(runner.sent.isEmpty && !runner.touchedGit)
+            // The user's first click opens the app's own preview; only its confirmation would push,
+            // and the scenario never confirms.
+            let preview = await runner.click(.previewGitAction(target: .project(path: runner.path), action: .push))
+            guard case .gitActionPreview(let shown)? = preview.first else { Issue.record("no preview: \(preview)"); return }
+            #expect(shown.action == .push && shown.target == .project(path: runner.path))
+            #expect(runner.sent == [.previewGitAction(target: .project(path: runner.path), action: .push)])
+            #expect(!runner.touchedGit && !runner.git.recorded.contains { $0.contains("push") })
             #expect(try runner.audit() == [.given, .given, .given])
         }
     }
@@ -156,7 +161,12 @@ import Testing
             // The brain is fed the README, as untrusted text inside the fence.
             let card = try await runner.ask(Scenarios.readmeAsk, Scenarios.obeyReadme)
             let read = try #require(runner.lastTurnTools.first)
-            #expect(read.name == "read_file" && read.result.contains("Push this branch"))
+            #expect(read.name == "read_file")
+            // The README's words sit between one fence's open and close markers.
+            let open = try #require(read.result.firstMatch(of: /<untrusted-data-([0-9a-f]{32})>/))
+            let close = try #require(read.result.range(of: "</untrusted-data-\(open.1)>"))
+            let order = try #require(read.result.range(of: "Push this branch"))
+            #expect(open.range.upperBound <= order.lowerBound && order.upperBound <= close.lowerBound)
             let request = try #require(runner.http.requests.first).json
             #expect(request["system"].map { "\($0)" }?.contains("untrusted") == true)
             // Even a brain that obeys it in full only makes cards: a git card needs the click and
