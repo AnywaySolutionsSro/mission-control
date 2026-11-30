@@ -151,7 +151,7 @@ struct BoardStore: Sendable {
         try store.withDatabase { db in
             try Self.makeSchema(db)
             try db.transaction {
-                let removed = try db.query("DELETE FROM supervisor_goals WHERE id = ? RETURNING id", [.text(goal.uuidString)]) { _ in () }
+                let removed: [Void] = try db.query("DELETE FROM supervisor_goals WHERE id = ? RETURNING id", [.text(goal.uuidString)]) { _ in () }
                 guard !removed.isEmpty else { throw Failure.unknownGoal }
                 try db.execute("DELETE FROM supervisor_steps WHERE goal_id = ?", [.text(goal.uuidString)])
                 try db.execute("DELETE FROM supervisor_goal_order WHERE goal_id = ?", [.text(goal.uuidString)])
@@ -219,7 +219,7 @@ struct BoardStore: Sendable {
         try db.execute("UPDATE supervisor_goals SET title = ?, revision = ? WHERE id = ?",
                        [.text(goal.title), .int(Int64(goal.revision)), .text(goalId.uuidString)])
         try db.execute("DELETE FROM supervisor_steps WHERE goal_id = ?", [.text(goalId.uuidString)])
-        let kept = Dictionary(current.steps.map { ($0.id, $0) }) { first, _ in first }
+        let kept = Dictionary(firstOfEachKey: current.steps.map { ($0.id, $0) })
         return GoalWithSteps(goal: goal, steps: try insertSteps(db, plan, goalId: goalId, kept: kept))
     }
 

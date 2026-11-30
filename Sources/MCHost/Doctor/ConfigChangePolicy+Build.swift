@@ -42,7 +42,7 @@ extension ConfigChangePolicy {
         let diff = UnifiedDiff.render(old: old ?? "", new: new, path: display, shown: ConfigChangeLines.shown(target, old: old ?? ""))
         let wire = ConfigFileChange(
             target: target.rawValue, displayPath: display, isNew: !place.exists, executable: false, diff: diff,
-            baseSHA256: ConfigWriter.sha256(current?.data), newSHA256: ConfigWriter.sha256(Data(new.utf8)) ?? "")
+            baseSHA256: ConfigWriter.sha256(current?.data), newSHA256: ConfigWriter.sha256Hex(Data(new.utf8)))
         return PlannedChange(path: place.path, old: current?.data, new: Data(new.utf8), mode: current?.mode ?? 0o644, wire: wire)
     }
 

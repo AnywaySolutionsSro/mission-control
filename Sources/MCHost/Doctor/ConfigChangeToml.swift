@@ -46,7 +46,7 @@ enum ConfigChangeToml {
             case .table(let path, _):
                 headers += path == ["features"] ? 1 : 0
             case .pair(let table, let key, _):
-                let path = (table ?? ["?"]) + key
+                let path = fullPath(table, key)
                 outside = outside || (table != ["features"] && path.first == "features")
                 if !paths.insert(path).inserted { return true }
             case .unknown:
@@ -54,6 +54,11 @@ enum ConfigChangeToml {
             }
         }
         return headers > 1 || (headers == 1 && outside)
+    }
+
+    /// A key's full path; a key after a table header that could not be read is under "?".
+    private static func fullPath(_ table: [String]?, _ key: [String]) -> [String] {
+        (table ?? ["?"]) + key
     }
 
     static func hasShape(_ line: String) -> Bool {
@@ -75,7 +80,7 @@ enum ConfigChangeToml {
     private static func otherKeys(_ scan: TomlScan) -> [(path: [String], value: TomlValue)] {
         scan.items.compactMap { item in
             guard case .pair(let table, let key, let value) = item else { return nil }
-            let path = (table ?? ["?"]) + key
+            let path = fullPath(table, key)
             return TomlLines.Kind.isEditable(path) ? nil : (path, value)
         }
     }

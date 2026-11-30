@@ -254,4 +254,37 @@ final class StreamStubProtocol: URLProtocol, @unchecked Sendable {
         }.result.get()
         #expect(whole.content.first?["text"] == .string("all"))
     }
+
+    @Test func fieldsAnEventLeavesOutAreReadAsEmptyOrKeptFromBefore() throws {
+        func event(_ fields: [String: JSONValue]) -> String { SSE.data(.object(fields)) }
+        let lines = SSE.start() + [
+            // A text block with no text yet, then a delta that carries none.
+            event(["type": .string("content_block_start"), "index": .number(0), "content_block": .object(["type": .string("text")])]),
+            event(["type": .string("content_block_delta"), "index": .number(0), "delta": .object(["type": .string("text_delta")])]),
+            // A tool block with no id or name, and a delta with no JSON: an empty input.
+            event(["type": .string("content_block_start"), "index": .number(1), "content_block": .object(["type": .string("tool_use")])]),
+            event(["type": .string("content_block_delta"), "index": .number(1), "delta": .object(["type": .string("input_json_delta")])]),
+            // A block start with no block is kept as it came.
+            event(["type": .string("content_block_start"), "index": .number(2)]),
+        ] + SSE.end("max_tokens", output: 9) + [
+            // A later delta with neither a stop reason nor usage keeps both.
+            event(["type": .string("message_delta"), "delta": .object([:])]),
+        ]
+        let (texts, result) = Self.read(lines)
+        #expect(texts.isEmpty)
+        let response = try result.get()
+        #expect(response.stopReason == "max_tokens" && response.usage.outputTokens == 9)
+        #expect(response.content == [
+            .object(["type": .string("text"), "text": .string("")]),
+            .object(["type": .string("tool_use"), "id": .string(""), "name": .string(""), "input": .object([:])]),
+            .null,
+        ])
+        // A delta with no delta at all fits no block.
+        let bare = event(["type": .string("content_block_delta"), "index": .number(0)])
+        #expect(throws: MessagesStream.Failure.self) {
+            var stream = MessagesStream()
+            for line in SSE.start() + SSE.textBlock(0, []) + [bare] { _ = try stream.read(line) }
+        }
+    }
+
 }

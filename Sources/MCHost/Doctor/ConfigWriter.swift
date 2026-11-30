@@ -138,11 +138,10 @@ struct ConfigWriter: Sendable {
 
     /// The real home of the user (from the account, not `$HOME`) when this process runs
     /// tests; nil in the app.
-    static func testProcessHome() -> String? {
-        guard isTestProcess(name: ProcessInfo.processInfo.processName, bundles: Bundle.allBundles.map(\.bundlePath)) else {
-            return nil
-        }
-        return accountHome()
+    static func testProcessHome(
+        name: String = ProcessInfo.processInfo.processName, bundles: [String] = Bundle.allBundles.map(\.bundlePath)
+    ) -> String? {
+        isTestProcess(name: name, bundles: bundles) ? accountHome() : nil
     }
 
     static func isTestProcess(name: String, bundles: [String]) -> Bool {
@@ -156,7 +155,12 @@ struct ConfigWriter: Sendable {
     // MARK: - Files
 
     static func sha256(_ data: Data?) -> String? {
-        data.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+        data.map(sha256Hex)
+    }
+
+    /// Lowercase hex SHA-256 of `data`.
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The bytes and permission bits of the regular file at `path`, opened without following
