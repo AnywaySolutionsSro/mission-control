@@ -14,7 +14,7 @@ extension SupervisorService {
     static let proposalDismissed = "that proposal was dismissed"
     static let proposalStale = "that proposal is out of date; ask the Supervisor again"
     static let planChanged = "the plan changed since this was drafted; ask the Supervisor to draft it again"
-    static let grantsUnavailable = "grants are not available yet"
+    static let grantsUnavailable = "a grant is given from its sheet, not from the card"
     static let badSelection = "choose which sessions to start"
     static let briefsStarted = "those sessions were already started"
     static let otherProject = "that proposal is for another project"
@@ -32,20 +32,28 @@ extension SupervisorService {
     /// Records the proposal of a supervisor message just stored in `thread`, and pushes it to
     /// the thread's clients after the message. A failure is logged: the card then has no
     /// record, and nothing can carry it out.
+    ///
+    /// Then the proposal is offered to the standing grants (`considerGrant`): a brief, a message
+    /// to a session or a control a live grant covers is carried out by `GrantExecutor`. A message
+    /// or a control gets a record only then.
     func recordProposal(of message: ThreadMessage, thread: String) {
-        guard message.role == .supervisor, Self.isRecorded(message.action), let action = message.action else { return }
+        guard message.role == .supervisor, let action = message.action else { return }
         let proposal = SupervisorProposal(id: UUID(), messageId: message.id, action: action, state: .open)
+        guard Self.isRecorded(action) else { return considerGrant(proposal, thread: thread) }
         do {
             try proposals.insert(proposal, thread: thread, at: clock())
             broadcast(.proposalUpdated(proposal), to: thread)
         } catch {
             log("supervisor: cannot record a proposal: \(error)")
+            return
         }
+        considerGrant(proposal, thread: thread)
     }
 
     /// The records of the messages a client is shown, after the thread itself.
     func proposalReplies(for thread: [ThreadMessage], in key: String) -> [ServerMessage] {
-        let shown = Set(thread.filter { Self.isRecorded($0.action) }.map(\.id))
+        // A message or a control has a record only when a grant carried it out.
+        let shown = Set(thread.filter { Self.isRecorded($0.action) || $0.action.map(GrantExecutor.isGrantable) == true }.map(\.id))
         guard !shown.isEmpty else { return [] }
         do {
             return try proposals.records(messages: Array(shown)).filter { $0.thread == key }.map { .proposalUpdated($0.proposal) }
@@ -119,12 +127,14 @@ extension SupervisorService {
         }
     }
 
-    /// Moves an open record to `state` (`done` by the user) and pushes it to its thread. True
+    /// Moves an open record to `state` (`done` by the user, or by the grant carrying it out:
+    /// `doneBy`) and pushes it to its thread. True
     /// when it moved, or another act settled it first; false on a store failure (logged).
     @discardableResult
     func settle(_ record: ProposalStore.Record, to state: SupervisorProposal.State) -> Bool {
         do {
-            let settled = try proposals.settle(record.proposal.id, to: state, doneBy: state == .done ? .user : nil, at: clock())
+            let actor = state == .done ? doneBy(record.proposal.id) : nil
+            let settled = try proposals.settle(record.proposal.id, to: state, doneBy: actor, at: clock())
             if let settled {
                 broadcast(.proposalUpdated(settled.proposal), to: settled.thread)
                 noteSettled(settled)

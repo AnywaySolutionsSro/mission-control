@@ -215,6 +215,11 @@ public final class ProjectPageStore {
         startName = ""
     }
 
+    /// A send the host refused: the card can be used again (the host's own mark, if any, stays).
+    func unmarkStarted(_ target: StartTarget) {
+        started.remove(target)
+    }
+
     func markStarted(_ target: StartTarget) {
         started.insert(target)
         closeStartPicker()

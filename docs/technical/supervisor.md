@@ -117,6 +117,15 @@ Costs are estimates from token counts and list prices, not the bill.
 
 The ledger rows are never deleted. A trigger enforces it.
 
+### Today's unattended work
+
+`SupervisorBudget.today` (`UnattendedToday`, absent from an older host) says what today's work that nobody asked for took from its daily limits. `SupervisorService.unattendedToday()` (`SupervisorService+Today.swift`) reads it from the ledger at each `budget()`, so it survives a restart:
+
+- `scheduledUSD`: what scheduled runs (ideas and briefings) reserved and charged since midnight (`SupervisorStore.scheduledSpend(since:)`), against `scheduledCeilingUSD`, `ScheduledIdeasPolicy.dailyCeilingUSD` ($1.50).
+- `wakes`: the wakes since midnight (`SupervisorStore.eventRuns(since:)`), against `maxWakes`, `WakePolicy.maxPerDay` (24).
+
+A ledger that cannot be read leaves `today` out and is logged. Settings › Supervisor › This period shows the line ([settings](../manual/settings.md#supervisor)).
+
 ### Errors from the API
 
 `SupervisorService` records what an error says about the key, the rate limit or billing.
@@ -156,7 +165,8 @@ protocol SupervisorBrain: Sendable {
 ```
 
 - `BrainTurn` is one turn: the `ThreadKey` (`.global`, `.project(path)` or `.doctor`), the run kind and origin, a `BrainPrompt` (system text, user text, the `UntrustedFence`), the `ToolContext` its tool calls may see, and `gate`, the run's `SupervisorSpendGate`.
-- `BrainEvent` is `.textDelta`, `.activity(toolName:state:)`, `.proposal(ThreadAction)`, `.ideas(JSONValue)`, `.finished(text:usage:)` or `.failed(BrainFailure)`.
+- `BrainTurn.streams` says whether the turn reports its progress as it happens: only a turn the user waits for in a thread ([Streaming](#streaming-stop-and-new-conversation)).
+- `BrainEvent` is `.restart` (a new request began: the text streamed before it is not the answer), `.textDelta`, `.activity(toolName:state:)`, `.proposal(ThreadAction)`, `.ideas(JSONValue)`, `.finished(text:usage:)` or `.failed(BrainFailure)`.
 - `BrainFailure` is `.missingKey`, `.budget(reason)`, `.runCap`, `.api(AnthropicError)` or `.noAnswer(reason)`.
 - `BrainUsage` is `.dollars`: the estimated charge of the turn's requests, margin included.
 
@@ -168,11 +178,16 @@ One brain serves a service for its whole life, one turn per thread at a time. Th
 
 `APIBrain` (`Brain/APIBrain.swift`) is the only brain. It wraps `SupervisorAgent` unchanged.
 
-- `turn` runs the agent once. A proposal becomes `.proposal`, the input of `submit_ideas` becomes `.ideas`, and then `.finished` carries the text and what the turn's requests were charged. An error becomes one `.failed`. It sends no `.textDelta` and no `.activity`: the agent does not stream.
+- `turn` runs the agent once. A proposal becomes `.proposal`, the input of `submit_ideas` becomes `.ideas`, and then `.finished` carries the text and what the turn's requests were charged. An error becomes one `.failed`.
+- A turn that `streams` passes the agent a `progress` callback (`SupervisorAgent.Progress`: `.request`, `.text`, `.tool(name:state)`), which `APIBrain.event` turns into `.restart`, `.textDelta` and `.activity` as they happen. The agent then asks for the answer as server-sent events (`"stream": true`) when its exchanger can stream (`AnthropicClient.canStream`). An activity names a registered tool (`SupervisorAgent.toolName`); any other name is `tool`, so model text never reaches the line.
+- `AnthropicClient.stream` (`Brain/AnthropicClient+Stream.swift`) reads the events line by line through `HTTPStreaming` (`URLSessionExchanger.stream`, lines of at most 1 MiB, `LineSplitter`) and puts the answer back together with `MessagesStream` (`Brain/MessagesStream.swift`): only `data:` lines, at most 4 MiB in all, at most 64 content blocks, a tool's input parsed as JSON at the end. A refusal (any status but 200) is read whole, at most 64 KiB, and classified as before. The usage counts are read as a whole answer's (`AnthropicClient.usage`).
+- An `error` event of type `rate_limit_error` or `overloaded_error` is `rateLimited`, so the service backs off as after a 429 or 529. Any other `error` event, a block out of range, a delta for no block of its kind or a stream that ends before `message_delta` is `badResponse`.
+- A watch ends a stream with no line for `streamIdleTimeout` (30 s; the API sends `ping` events while it works) as "the answer stopped arriving", and one that took `streamTotalTimeout` (300 s, room for 4 096 tokens at a slow 15 a second) as "the answer took too long", both `badResponse`. It reads the client's `clock` and waits with its `sleep`, which tests replace. The streaming `URLSession` has the same bounds as a backstop (`URLSessionExchanger.streamConfiguration`: 30 s between bytes, 310 s in all); whole answers keep their 60 s.
+- A stream that ended part way (`StreamedReply.charge`, `MessagesStream.cutCharge`) is charged on the safe side by `SupervisorAgent.failedCharge`, margin included and never more than its reservation: exactly what it reported once `message_delta` carried a numeric `output_tokens` (`StreamCharge.usage`); before that its reported input and cache with the worst-case output, `max(reported, kind.maxTokens)` (`StreamCharge.input`); its whole reservation unless `message_start` carried a numeric `input_tokens` (`MessagesStream.reported` is nil). A connection lost part way is charged the reservation. A refusal before the stream began is charged as a whole request's (nothing for a 429, 529 or 401).
 - Every request still passes the turn's gate before it is sent and is settled after ([How spending is counted](#how-spending-is-counted)). `APIBrain` only adds up the charges for `.finished`.
 - The last event is sent after the agent returned, so after every request of the turn was settled.
 - It keeps the turn in flight of each thread. A turn leaves the table when its agent returns, unless a newer turn of the same thread took its place.
-- `cancel(thread:)` cancels that thread's turn. The request in flight is cut, the agent settles it as possibly billed (its whole reservation), and the turn ends with `.failed(.api(.transport))`.
+- `cancel(thread:)` cancels that thread's turn. The request in flight is cut, the agent settles it as possibly billed (its whole reservation), and the turn ends with `.failed(.api(.transport))`. A turn cancelled before its next request sends none: the agent checks `Task.isCancelled` before it reserves one and ends with `.failed(.noAnswer(SupervisorAgent.stopped))`, having spent nothing.
 - A stream nobody reads any more also cancels its turn. The request is settled the same way, but no event reaches anyone.
 - The API key is handled as before: the agent reads it from its `APIKeyProvider` for each run and puts it only in the request's `x-api-key` header. The seam does not carry, store or log it.
 
@@ -180,18 +195,18 @@ One brain serves a service for its whole life, one turn per thread at a time. Th
 
 - `SupervisorService.brain` is one `any SupervisorBrain`, built in `SupervisorService.init` as `APIBrain(agent:)`. Tests pass their own.
 - `SupervisorService+Runs.swift` (`perform`) and `SupervisorService+Global.swift` (`performGlobal`) build the `SupervisorTask` as before, turn it into a `BrainTurn` with the run's gate, and fold the events with `BrainEvent.answer(of:)`. A project run's thread is `.project(path)`. A panel run's is `.global`, or `.doctor` for a doctor run.
-- `BrainEvent.answer(of:)` gives the `SupervisorAnswer` the service stores. It keeps the first proposal and never an `.unknown` one. It ignores `.textDelta` and `.activity`. It reads nothing after `.finished` or `.failed`. A stream that ends without either is the failure "the supervisor stopped before it answered".
+- `BrainEvent.answer(of:onProgress:)` gives the `SupervisorAnswer` the service stores. It keeps the first proposal and never an `.unknown` one. It hands `.restart`, `.textDelta` and `.activity` to `onProgress` (the thread's draft) and keeps none of them. It reads nothing after `.finished` or `.failed`. A stream that ends without either is the failure "the supervisor stopped before it answered".
 - `SupervisorService.note(_:)` turns a `BrainFailure` into the error line and records what it says about the key, the rate limit or billing ([Errors from the API](#errors-from-the-api)).
 
 ### Stopping a turn
 
-`SupervisorService.stopTurn(thread:)` calls `brain.cancel(thread:)`. It is the only way the service stops a turn. No client message calls it yet.
+`SupervisorService.stopTurn(in:)` (`Streaming/SupervisorService+Streaming.swift`), on `stopSupervisorTurn`, stops the user's turn that holds the thread with `brain.cancel(thread:)`. Only such turns hold a thread (`holdThread`: a project's on-demand chat run, every panel run): Stop never stops a summary, ideas, a briefing or a wake; a wake gives way only to a typed message (A14, `takeWake`). A run stopped before its turn began never reaches the brain: `begin(_:run:in:replyId:)` checks `stoppedRuns` right before `brain.turn`, synchronously. The agent also checks for cancellation before and after it reserves each request; stopped while it reserved, it settles the reservation at 0.
 
 - The turn then ends with its own last event, after its request is settled, and the run finishes as any failed run does: the error goes to the client, the run is closed in the ledger, the project stops being busy.
 - The service never cancels the task that reads a turn's events (`runs`). A stream cut on the reading side ends at once as "the supervisor stopped before it answered" (`.noAnswer`), and the run would be closed before its last request was settled.
 - `SupervisorBrainSeamTests.aStoppedRunFinishesAfterItsRequestIsSettled` holds this: after a stop, the run is over, the request was cut, and its reservation stays spent.
 
-`SupervisorConfig.brain` (`BrainChoice`: `apiOnly`, `hybrid`, `subscriptionOnly`) is stored in `config.json` and defaults to `apiOnly`. Nothing reads it yet: every run is answered by `APIBrain`. A value this version does not know reads as `apiOnly`.
+`SupervisorConfig.brain` (`BrainChoice`: `apiOnly`, `hybrid`, `subscriptionOnly`) is stored in `config.json` and defaults to `apiOnly`. Nothing reads it, and Settings does not offer it: the owner chose the API key as the only brain (assistant spec §16.1), so every run is answered by `APIBrain` and there is no brain routing. Which model a run uses is still its kind's and origin's (`SupervisorRunKind.model(_:)`: Haiku for summaries and scheduled ideas, Sonnet for the rest). A value this version does not know reads as `apiOnly`.
 
 ## Tools
 
@@ -605,7 +620,7 @@ Input rules, checked before the engine is asked:
 They read through two closures of `SupervisorAppAccess` (`Tools/SupervisorTool.swift`), `sessionState` and `sessionActivity`, and the existing `agents`. `SupervisorAppAccess.reading` wires them to `Sources/MCHost/Engine/HostEngine+SupervisorSessionReads.swift`. The engine answers from what it already holds and calls no `AgentSession` method: a read never starts, resumes, messages or changes a session.
 
 - `HostEngine.supervisorSessionState(sessionId:)` returns a `SupervisorSessionState`: the stored session as clients see it (`flagged`: background tasks and the restriction added), its MCP servers (`ComposeState.mcp`, else the catalog's), its pending decisions in the store, whether its agent's sign-in ended (`lifecycleRuntime.needsLogin`), the model ids its catalog lists (`ComposeState.catalogs`) and the effort it was launched with (`storedLaunch`). It does not probe the CLI. Nil for a session the store does not hold.
-- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. A held timeline that tails a transcript (a session a client opened) reads the transcript's new lines first, as any read of it does. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
+- `HostEngine.supervisorSessionActivity(sessionId:limit:)` reads the session's timeline through `TimelineService.heldItems(_:)` (`Sources/MCHost/Timeline/TimelineService.swift`), which returns nil, and creates nothing, when the service holds no timeline for the session. A held timeline is one the engine fed from the live driver, or one a client opened. A cold session whose conversation was not loaded in this run has no activity, and no transcript is located for the supervisor. It keeps tool calls and notices (`SessionReadTools.isActivity`) and returns the newest `limit`, at most 40.
 
 `session_state` (`SessionReadTools.describe(_: SupervisorSessionState)`), at most 4 KiB (`maxStateBytes`):
 
@@ -1156,6 +1171,33 @@ The supervisor panel is a thread tied to no project (`SupervisorService+Global.s
 - A message may carry a `SupervisorContext`: the area (`inbox`, `sessions`, `decided`, `dashboard`, `project`, `doctor`; an unknown one decodes as `unknown`), a project, a session, a decision, an item and an excerpt. It is at most 16 KiB.
 - It runs as a chat run: the same model, cap and refusals. A message whose checked context has area `doctor` runs as a doctor run instead (see [Doctor mode](#doctor-mode)).
 - The context decides which project the run may read, after `SupervisorContextCheck`.
+- "New conversation" starts it afresh ([Streaming, Stop and New conversation](#streaming-stop-and-new-conversation)).
+
+## Streaming, Stop and New conversation
+
+Assistant spec §8.6. Served by a host that announces `HostFeature.supervisorStreaming` (`Sources/MCHost/Supervisor/Streaming/`).
+
+**What streams.** A turn the user waits for in a thread: a typed message in a project's thread (an on-demand chat run) and every panel run (chat, doctor). Summaries, ideas, briefings and wakes do not stream (`BrainTurn.streams` is false); a wake shows only its feed item (spec §8.5 rule 4).
+
+**The draft.** Before the turn begins the service picks the reply's id and opens a `ThreadDraft` for the thread (`beginDraft`). The whole reply is stored under that id, so it takes the draft's place on the client. Each `onProgress` step (`progress(_:in:run:)`) goes only to the thread's clients that announced `ClientFeature.threadDeltas`:
+
+- Text is cleaned as it comes (`SupervisorText.clean`, chunk by chunk; a CR at the end of one chunk and an LF at the start of the next make one newline) and kept to `ThreadStreamWire.maxDraftBytes` (16 KiB).
+- A client is sent `threadDelta(thread:messageId:offset:text:)`: the text after what it was sent, offset in Unicode scalars. The first delta goes at once. Later ones go at most every `DeltaPacer` interval for the client's backlog (50 ms, up to 250 ms), and only while the client has room (`ClientOutbox.room`); a client without room catches up with a later delta or the whole reply.
+- Text the pace held back does not wait for the model's next event: `scheduleFlush` starts one task per thread (`draftFlushes`) that sleeps until the earliest client's pace runs out (`ThreadDraft.due`, with 1 ms of slack for a date's rounding) and flushes then (`flushDue`), and again while text is owed. Only clients with room set that time; while every owed client has none, it looks again after `DeltaPacer.slowest`, so it never spins. Closed clients are dropped from the thread's subscribers first (`dropClosed`). A client that subscribes again (`openSupervisor`, `openProject`) is forgotten by the draft (`resumeDraft`): its next delta starts at offset 0 with the whole draft. The sleep is `draftSleep` (tests: `useDraftSleep`). The draft's end cancels it.
+- `.restart` empties the draft; every client's next delta is at offset 0.
+- An activity flushes the text before it, then goes as `threadActivity(…, .tool(name:phase:))`, the name a single line of at most 64 bytes.
+- In a client's outbox, contiguous deltas to one reply merge while they wait (`OutboxSquash.mergeDelta`, at most 8 KiB), never across that reply's activity, its whole message or a line in pieces.
+- When the run ends (`releaseThread`), a run that stored a reply closes its draft silently; any other sends `threadActivity(…, .ended)`. Only the run that opened a draft touches it (`ThreadDraft.run`).
+
+An older client gets only the whole `threadMessage` at the end, as before.
+
+**The client** (`Sources/MCUI/Model/Supervisor/ThreadStreams.swift`, `AppModel+ThreadStreaming.swift`). `AppModel.threadStreams` holds at most one `ThreadDraftModel` per thread, and only for the threads it shows (the panel's and the open project's). A draft is its own observable object, so a delta redraws its row (`ThreadDraftRow`, `Views/Supervisor/ThreadStreaming.swift`) and nothing else. A delta at the draft's length appends; offset 0 starts it again; a delta whose range is already applied is ignored; any other offset, or text past 16 KiB, leaves the draft as it is until the whole reply comes. A Supervisor `threadMessage` of the thread, `.ended`, `supervisorThread` or a `projectState` that is not busy drop it; a busy `projectState` keeps it. The draft is drawn as plain text, with the stop key's hint from `ShortcutCatalog` (`AppModel.stopHint`); the reply, rendered, takes its place.
+
+Esc in the panel's composer or the project's Thread calls `stopSupervisorTurn(in:)`. It sends Stop only for a turn the user can see (`isSupervisorAnswering`: a draft in that thread, or a message this client sent there with no answer or end yet, `ThreadStreams.awaiting`; never a busy project alone) and only to a host that serves it, and keeps the keyboard where it is; otherwise Esc does what it did before. A Stop hides the draft at once (`ThreadStreams.stop`): later deltas and activity of that reply are dropped (the newest 16 stopped ids are kept; a thread stopped before its first delta drops the next reply that starts there until its end or the next message sent). The panel's wait (`isAwaitingReply`) lasts until the turn's end. `NewConversationButton` is shown only with such a host and is off while the Supervisor answers or the project is busy. `ShortcutCatalog` lists Esc as "Stop the Supervisor's answer, while it answers" in the thread's rows.
+
+**Stop** (`stopSupervisorTurn(thread:)`). `threadRuns` holds the user's run that holds each thread and its brain thread (`.project(path)`, `.global` or `.doctor`), set at launch for a project's on-demand chat and every panel run. Stop bumps `userClaims` first, so a wake or briefing deciding then does not start after it. It acts once: a second Stop for the same run, or a Stop with nothing running, does nothing. A stopped run that failed has the ledger error "stopped by the user"; one that had already answered keeps its answer and no error. A requester that reads deltas is not sent an error (it sees `.ended`); an older requester is sent "supervisor: stopped by the user".
+
+**New conversation** (`newSupervisorConversation(thread:)`). The thread is a listed project's path or `ThreadMessage.globalThread`. It bumps `userClaims`, lets a wake of the project give way, and is refused with "the supervisor is still answering" while any other run holds the thread. `SupervisorStore.startConversation(thread:)` (`SupervisorStore+Conversations.swift`) records the thread's newest message row in `supervisor_conversations` (made where it is used, no migration number); `thread(projectPath:)` and `globalThread()` then return only the rows after it, so neither the clients nor the next turn see the earlier messages. They stay stored, and their proposals can still be acted on by id. With nothing said since the last start it changes nothing (acts once). Afterwards the thread goes to its clients again: `supervisorThread` for the panel, `projectState` for a project. A store failure is "store failure".
 
 ## Doctor mode
 
@@ -1240,7 +1282,7 @@ The hook that runs is the one `resolve` found: its real command, from the config
 
 `ProjectContextGatherer` collects bounded facts for the prompt: at most 30 commits, 20 sessions and 20 conversation excerpts of 500 bytes each. Git runs through `HardenedGit`.
 
-`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`).
+`HostEngine.supervisorExcerpts` supplies the excerpts through the timeline service, 6 messages per session (`HostEngine.excerptsPerSession`). A session whose conversation no one loaded in this run is first seeded from what its agent left on disk (`HostEngine.supervisorExcerpts` → `seedColdHistory` → `ColdHistory`, Claude's transcript or Codex's rollout): bounded, read off the engine's actor, once per run, as a watch would. The same holds for the `session_timeline` read (`supervisorTimeline`).
 
 ## The assistant's contracts
 
@@ -1309,7 +1351,6 @@ A7 adds the fourth area, the memory view and the palette's Supervisor rows.
 | no session linked, a brief for it is an open card | `proposed` |
 | no session linked, no open card | none |
 | linked, but the host no longer lists the session | `needsYou` |
-| `needsTerminal` is true | `needsYou` |
 | `working` | `running` |
 | `waitingOnMe`, `idle` (its turn ended; it waits for a prompt) or `interrupted` | `needsYou` |
 | `done` or `errored`, with unreviewed changes | `needsYou` |
@@ -1567,7 +1608,80 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - `SupervisorGrant.Limits`: 1 to 6 sessions, 1 to 12 messages an hour, at most 8 hours, 2 hours by default.
 - A grant or a draft outside these limits cannot be built (the initializers return nil) and does not decode: a count outside its range, no mode, a mode other than `plan` or `rules`, an unknown mode or scope, a project path that is empty or over 4 096 bytes, a negative use count, or a life that is not above zero and at most 8 hours.
 
-**Not reachable: see the spec** (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §7). The gate and the stores below exist and are tested, but nothing calls them: no message gives a grant and nothing is carried out under one. The supervisor still acts only on the user's click.
+- `SupervisorGrant.Scope.Kind`: `startSessions`, `messageOwnSessions`, `controlOwnSessions`. `SupervisorGrant.Limits.livePerKind` is 1.
+- `GrantsState`: `enabled`, `live` and `sessions` (ids of sessions started under a grant), each list cut to 512. `GrantActivity`: `kind` (`given`, `used`, `revoked`, `expired`, or `unknown` from a newer host), `at`, `grant` and `proposalId?`.
+
+Grants are the one way the Supervisor acts without a click per action. The owner decided this in the spec (`docs/superpowers/specs/2026-11-29-supervisor-assistant-design.md` §16, item 2): only the owner creates a grant, nothing is granted by default, and no grant ever covers the approval of a session's tool use. The rest of this section is how the code keeps that.
+
+### Giving, revoking and seeing
+
+`Sources/MCHost/Supervisor/SupervisorService+Grants.swift` handles `openGrants`, `giveGrant`, `revokeGrants` and `auditEntries` ([wire-protocol.md](wire-protocol.md)).
+
+- **The switch.** `SupervisorConfig.grantsEnabled` (host config, Settings › Supervisor) is off by default and reaches the service as `SupervisorBudgetConfig.grantsEnabled`. While it is off, `giveGrant` answers `grantsOff` and nothing is offered to the gate. `reconfigure(budget:)` that turns it off revokes every live grant (`endAllGrants`).
+- **Only the user gives one.** `giveGrant(draft:proof:)` is a client message. From a laptop, `HostEngine.presenceStatement(for:)` needs `PresenceStatement.giveGrant(draft)` (the SHA-256 of the draft's JSON with sorted keys), so a proof of one scope, project, goal or duration never gives another; any refusal answers `confirm on this Mac to give a grant`. The client asks for Touch ID or the Mac's password before it sends one. The brain's `propose_grant` only drafts (`ThreadAction.giveGrant`): its record is refused by `actOnProposal` (`grantsUnavailable`), and its card only opens the user's sheet.
+- **What is checked.** The project must be listed; a goal must be an active goal of that project (`grantGoalUnknown`). A draft outside `SupervisorGrant.Limits` cannot exist.
+- **Stacking.** A project has at most one unrevoked grant of each scope kind whose life overlaps the new one's (`GrantStore.Failure.alreadyLive`, answered `grantAlreadyLive`). So a project's limits are never the sum of several grants: at most 6 sessions, 12 messages an hour, and the control of its own sessions.
+- **Revoking.** `revokeGrants(id:interruptSessions:)` revokes one grant, or every grant (nil). It never ends a session. With `interruptSessions` the host sends `interrupt` for each working session the revoked grants could message or control, as the user's request.
+- **Seeing.** `openGrants` subscribes the client (key `SupervisorService.grantsKey`) and answers `grants(GrantsState)`; every change (give, revoke, use, expiry, an end, the switch) is pushed to every subscribed client (`broadcastGrants`). `auditEntries` answers the audit with each row's grant (`grantActivity`, at most 512).
+
+### Ending by itself
+
+`sweepGrants()` runs before every offer to the gate, on `openGrants`, and on each initiative tick.
+
+- **Expiry.** `GrantStore.expire(now:)` writes one `expired` audit row, dated at the grant's `expiresAt`, for each grant that ran out unrevoked and has none yet. A grant with that row is never live again (`GrantStore.notExpiredClause`, and `recordUse`), even if the clock goes back.
+- **Switched off.** While `grantsEnabled` is off, every sweep revokes every stored live grant; switching grants on again first revokes any left (`reconfigure`). None is ever revived.
+- **Project removed.** A live grant whose project the host no longer lists is revoked. When the list cannot be read, nothing is ended there; the gate itself refuses a project it cannot find.
+- **Errored sessions.** Each sweep notes for good every session a grant started that the engine lists as `errored` (`GrantStore.noteErrored`, table `supervisor_grant_errors`). A grant with three such sessions (`erroredSessionsToEnd`) is revoked, also when some have since left the list.
+- **Goal closed.** `goalChanged` revokes the grants given for a goal that is no longer `active`; `removeGoal` revokes them too (`endGrants(ofGoal:)`).
+- **No surface check.** Spec §7.3.5 also ends grants when the brain fails its surface check. That check belongs to the subscription brain (`SessionBrain`), which the owner dropped (§16, item 1). The API brain's only tools are its registry, so nothing can fail such a check and no code path for it exists. A brain added later must add this end.
+
+Each such end is a `revoked` row in the audit, and the reason is logged. A store that cannot be read ends nothing and is logged. `grantMayAct(_:)` (`Grants/SupervisorService+GrantEnds.swift`) answers whether a grant may still act: switched on, and live by `GrantStore.live`.
+
+### Using a grant
+
+`GrantExecutor.perform` (`Sources/MCHost/Supervisor/Grants/GrantExecutor.swift`) is the one place that acts without a click. `recordProposal(of:thread:)` hands each new proposal of a project's thread to `considerGrant`, which runs it in a task of its own: the card is shown first either way. A brief is a record already; a message to a session or a session control gets a record only when a grant carries it out (`claimGranted`). The steps, all on the Supervisor's actor:
+
+1. `GrantExecutor.request(for:proposal:)`: the one request the action is, as a click would send it. `.startBrief` of a Claude Code brief in `plan` or `rules` becomes `startSession` with the brief's prompt, mode, isolation, model, effort and title and `StartOrigin(proposal:)`; `.replyToSession` becomes plain `sendText`; `.sessionControl` becomes `interrupt` or `runCommand(.compact)`. Anything else has no request and stays a card.
+2. The sweep, then the gate: `grantVerdict(for:project:)` calls `GrantGate.evaluate` with the live grants, their usage and the budget. It answers `.card` while grants are off, for the panel's thread, or for a project the host does not list. The host knows no project default model or effort and never takes a Codex folder as trusted, so only a Claude Code brief that names no model and no effort can start. `ownSessions` are the sessions started from a brief of the grant's project: for a grant with a goal, a brief of one of that goal's steps (from a card or under a grant); for a grant with no goal, a brief started under a grant. A session the user started without a brief is never one.
+3. The claim, without a suspension (`claimGranted`): a brief's start is claimed for this grant (`ProposalStore.claim`, held in `grantClaims`); a message or a control gets its record and its message's start mark (`SupervisorStore.ProposalKind.reply` or `.control`), so every client reads its card as sent. A click that claimed first wins, and the proposal stays a card here; a click after the grant's claim is refused. So the proposal is labelled by whoever won the claim.
+4. The audit row and the use, together: `GrantStore.recordUse` checks again that the grant is live and has room. A grant revoked after the gate stops here. If it throws (the row cannot be written, the grant is gone or used up), the claim is given back and the proposal stays a card.
+5. The request, through `GrantRequests` (`HostEngine.performGranted`, with the grant's id). A revoke after step 4 still stops it: the engine asks `grantMayAct` as its last step before `handle` for a message or a control; a start's claim is honoured only while the grant may act; and a start's agent is not launched once it may not, nor told its prompt (`HostEngine.grantStartMayLaunch` in `begin`, before `ensureRunning` and again before the prompt is sent; the start is rolled back, and an agent already launched is abandoned and stopped). `interruptOnStart` keeps only grants with a start in flight; `settleAct` drops a grant when its last act settles. A start whose grant is revoked with "Revoke and interrupt its sessions" in the instant its agent launches is interrupted once recorded (`interruptOnStart`).
+6. Done: `settle` marks the proposal `done, doneBy: .grant(id)` (`SupervisorService.doneBy` reads `grantActs`). A brief's proposal is settled when its session is recorded (`recordBriefStart`), with the same actor.
+
+A refused request gives the claim back, turns a message's or control's record `stale` and leaves its card usable; the use stays counted and audited.
+
+`GrantRequests` is not part of `SupervisorAppAccess`: the brain's tools never hold it. `HostRuntime` wires it to the engine (`GrantRequests.engine`).
+
+### The engine's side
+
+`HostEngine.performGranted` (`Sources/MCHost/Engine/HostEngine+Grants.swift`) takes only four requests and refuses everything else (`notGrantRequest`):
+
+- `startSession` for Claude Code, in `plan` or `rules`, with one proposal record as its origin and no proof, batch, revision, message or idea. It goes through `startSession` with every check of a local click's start: the stored brief must match (`briefStartMismatch`) and its step must be free. It carries the grant's id (`NewSession.grant`): `claimBriefStart(_:brief:projectPath:grant:)` passes it only while that grant holds the brief's claim, uses the claim once, and makes no second claim. So there is one start of a brief, never two agents on one conversation. A start the engine refuses before its launch gives the claim back (`releaseGranted`, while the record is open).
+- `sendText` with plain text (no client id, mentions or queue), to an idle session.
+- `interrupt`, of a working session.
+- `runCommand(.compact(instructions: nil))` with no proof, of an idle session. A proposed compact with instructions stays a card (`GrantExecutor.request(for:)` has no request for it).
+
+A prompt or a message whose first non-blank scalar is `/`, or that holds an `@` followed by anything but white space, is refused (`GrantText.refusal`). The check stands on its own: control and format scalars are dropped (white space kept) and the rest is compared after compatibility mapping (`GrantText.folded`), so U+FF0F, U+FF20 and U+FE6B count as `/` and `@`; the gate keeps such a proposal a card first. A message or a control is refused (`SupervisorService.grantEnded`) when `grantMayAct` says the grant may no longer act. A message a grant sent is remembered for 10 minutes (`GrantedReplies`): a raw `sendText` of exactly that text to that session from a client (an older client's card shows no host mark) is refused with "that message was already sent". "Revoke and interrupt" sends the user's own `interrupt` (`GrantRequests.interrupt`), which needs no grant.
+
+For a message or a control, `grantedSessionRefusal` checks the session again on the host, at once before `handle`: it is listed, structured, its agent runs, it is not paused, it shows no trust question, and it waits on no approval or question. Otherwise the answer is `grantSessionState`. No request here is a decision, a trust answer or a hook review.
+
+### The client
+
+`Sources/MCUI/Model/Supervisor/SupervisorGrantsStore.swift`, `AppModel+SupervisorGrants.swift`, `GrantWords.swift`; views in `Sources/MCUI/Views/Supervisor/Grants/`.
+
+- The client sends `openGrants` once per link to a host that announces `HostFeature.grants` (`syncGrantsSubscription`).
+- The grants shown are the host's: this Mac's clock never hides one (`SupervisorGrantsStore.live`, `AppModel.hasLiveGrants`); the host ends grants and says so.
+- `GrantChip` sits at the top of the window (`RootView`) on every client while any grant is live: what the Supervisor may do, the project and the time left (`GrantWords.chip`), Revoke all, and a menu to revoke one grant or revoke it and interrupt its sessions.
+- `GrantSheet` is the only place a grant is given. It opens from a goal's key button on the board ("Let the Supervisor run this…") or a proposed grant's card (`GrantProposalCard`, "Review and give…"), filled in. Give grant signs `PresenceStatement.giveGrant` with the approval key when there is one; otherwise it asks `SupervisorGrantsStore.authenticator` (Touch ID or the Mac's password) first, and nothing is sent when the person declines or no authenticator exists. A refusal keeps the sheet.
+- ⌃⌘. (`KeyIntent.revokeAllGrants`, `ShortcutCatalog.grants`) sends `revokeGrants(id: nil)` from anywhere, before any other key handling, while the host says a grant is live. The overlay lists it only while grants are on. ⌘K lists "Revoke all grants" (`SupervisorPaletteRows.Row.revokeGrants`) only while a grant is live; it asks nothing more, like ⌃⌘..
+- The words of a scope are exact (`GrantWords.scope`): a message or control grant covers "the sessions a grant started", or with a goal "the sessions started for goal “…”". The sheet always names its goal: a proposed grant for a goal this Mac's board does not show opens no sheet (`grantGoalUnknown`), and its card says so.
+- A brief card done under a grant shows **End session** while its session runs (`GrantSessionEnd`, from `GrantsState.starts`); the first press asks "End it now?", the second sends `retire`.
+- An activity row says what a use did (`GrantActivity.outcome`: started, sent, interrupted, compacted, or refused by the Studio) and offers **Show**, which opens the project's page at that card (`showGrantActivity`).
+- A proposed message's **Send to session** sends `sendProposedReply(messageId:projectPath:text:)` to a host that serves grants (`sendText` to an older one). The host claims the message (`SupervisorService.claimReply`, start mark kind `reply`), sends its stored text only when it is exactly the text the card showed, and refuses a second send, from any client or against a grant, with "that message was already sent" (code `refused`). A session of another project, or a send the engine refuses, gives the claim back (`HostEngine.runProposedReply`). The client frees its card on a refusal (`proposedReplyRefused`).
+- Cards carried out under a grant read "Done under your grant" (`AppModel.doneUnderGrant`): a brief's footer, a session control (`SessionControlCard.state`) and a proposed message (`ReplyProposalCard`, `ThreadBubbleModel.replySent`).
+- A session in `GrantsState.sessions` carries `BySupervisorChip` ("by Supervisor") on its row.
+- Settings › Supervisor › Grants: the switch (Studio only) and `ActivityList`, which asks for `auditEntries` when shown.
+- While the host has grants off there is no sheet, no goal entry and no ⌃⌘. hint.
 
 ### The gate
 
@@ -1596,14 +1710,15 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - `GrantUsage` holds each grant's use times. A use counts against the rate while it is later than one hour before `now`. A use dated after `now` counts too.
 - `BudgetView` is `active`, `limited` or `stopped`. `SupervisorBudget.State.notConfigured` reads as `stopped`.
 - When several grants cover an action, the one that expires first is used (ties by id).
-- Grants add up. Two live `startSessions` grants in one project allow both counts, and the gate takes whichever expires first. Nothing limits how many grants a project has.
+- Grants do not add up: `GrantStore.give` allows one grant of each scope kind per project at a time (see Stacking above).
 - `SupervisorGrant.isLive(at:)` is the one liveness rule; the gate and `GrantStore.recordUse` both use it.
 
 ### The grant store
 
 `GrantStore` (`Sources/MCHost/Supervisor/Grants/GrantStore.swift`) keeps `supervisor_grants` and `supervisor_grant_uses` ([store.md](store.md#supervisor)). Like the notes table, it is made on first use.
 
-- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. A reused id is a store error.
+- `give(_:id:at:)` is the only way a grant comes to exist. Its life starts at `at` cut to the whole second, so it lasts exactly the draft's `durationSeconds`. The grant row and its `given` audit row are written in one transaction. A start outside 1970 to `Date.distantFuture` throws `Failure.timeOutOfRange`. An end past that range throws `Failure.outsideLimits`. An unrevoked grant of the same scope kind in the project whose life overlaps the new one's throws `Failure.alreadyLive`, checked inside the transaction. A reused id is a store error.
+- `grants(ids:)` reads grants by id, whatever their state (the activity list). `expire(now:)` writes the `expired` rows (see Ending by itself).
 - A draft longer than 8 hours, or for no project, cannot exist: `GrantDraft`'s initializer returns nil and its decoding fails. So `give` has no such case to refuse.
 - `live(now:)` returns the grants given by `now`, not expired and never revoked, soonest to expire first, at most 512. A row that is not a valid `SupervisorGrant` (an unknown scope, a count or a life outside the limits, an empty path, a bad id) is left out.
 - `revoke(_:at:)` revokes one grant, or every grant when the id is nil, that is not revoked and not expired at `at`. A grant given for later is revoked too. Each gets a `revoked` audit row in the same transaction. It returns how many it revoked.
@@ -1619,7 +1734,7 @@ The weekly briefing does not yet end with `SupervisorMetrics`' figures (plan A17
 - A `used` entry holds the proposal's id and `payloadHash`: the lowercase hex SHA-256 of the action's JSON with sorted keys. It never holds the action or its prompt. The other kinds hold neither.
 - `append(_:)` writes one entry. A time outside 1970 to `Date.distantFuture` is a store error.
 - `latest(limit:)` returns the newest entries first, at most 512. A row with an unknown kind, a bad id, a malformed hash, or a proposal id and hash on the wrong kind is left out.
-- `GrantStore` writes `given`, `revoked` and `used` entries. Nothing writes `expired` entries yet.
+- `GrantStore` writes every kind: `given`, `revoked`, `used` and `expired`. An index on `(grant_id, kind)` serves the expiry check.
 
 ## Proposal records
 

@@ -377,6 +377,8 @@ extension AppModel {
     /// Performs the intent `KeyRouter` gives a key where focus is now. Returns false when
     /// the key is not ours to handle.
     public func handle(_ input: KeyInput) -> Bool {
+        // One chord ends every standing grant, whatever has the keyboard (assistant spec §8.4).
+        if ShortcutCatalog.grants.contains(where: { $0.keys == input.canonical }), revokeAllGrants() { return true }
         // The Review pane handles its own keys; none may reach the decisions under it.
         guard review == nil else { return false }
         if isComposingSession {
@@ -431,6 +433,10 @@ extension AppModel {
     public func perform(_ intent: KeyIntent, isCommandChord: Bool = false) -> Bool {
         if intent == .cancel {
             return cancel()
+        }
+        // From anywhere, whatever has the keyboard: one chord ends every grant.
+        if intent == .revokeAllGrants {
+            return revokeAllGrants()
         }
         guard !isComposingSession else { return false }
         if intent == .toggleSupervisor {

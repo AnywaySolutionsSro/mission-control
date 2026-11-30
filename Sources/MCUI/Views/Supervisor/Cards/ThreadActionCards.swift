@@ -8,7 +8,7 @@ public enum CardSurface: Sendable {
 
 /// One of the v2 proposal cards.
 enum ActionCardKind: Hashable {
-    case gitAction, note, sessionControl, decisionReview, hookTest, configChange
+    case gitAction, note, sessionControl, decisionReview, hookTest, configChange, grant
 }
 
 /// The v2 proposal cards of one supervisor message (spec §8). The panel shows session
@@ -29,6 +29,9 @@ struct ThreadActionCards: View {
         }
         if surface == .project, proposals.note != nil {
             kinds.append(.note)
+        }
+        if surface == .project, proposals.grant != nil {
+            kinds.append(.grant)
         }
         if proposals.sessionControl != nil {
             kinds.append(.sessionControl)
@@ -65,6 +68,8 @@ struct ThreadActionCards: View {
             proposals.hookTest.map { HookTestCard(model: model, messageId: messageId, proposal: $0) }
         case .configChange:
             proposals.configChange.map { ConfigChangeCard(model: model, messageId: messageId, proposal: $0) }
+        case .grant:
+            proposals.grant.map { GrantProposalCard(model: model, draft: $0) }
         }
     }
 }

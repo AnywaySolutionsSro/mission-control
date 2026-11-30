@@ -11,11 +11,10 @@ Octopod tells you when a session waits on you in three ways: macOS notifications
 | **Session errored** | A turn failed, the session's agent crashed, or the Studio paused sessions because its disk is full (one push for the whole Studio). |
 | **Login required** | The agent has to log in again. |
 | **Usage limit reached** | A usage or rate limit stopped the session. |
-| **Needs the terminal** | A session is on a screen only the terminal can answer. |
 | **Turn finished** | A turn ended and its result is ready to review. |
 | **Session seems stuck** | A session has been working with no update for a while (10 minutes unless you change it). |
 
-Each kind also appears as a card in the Inbox and on Home, with a button to deal with it: **Review**, **Open Session**, **Open Terminal** or **Log In…**.
+Each kind also appears as a card in the Inbox and on Home, with a button to deal with it: **Review**, **Open Session** or **Log In…**.
 
 ![The kinds of card](../../Tests/MCUITests/__Snapshots__/AttentionViewTests/everyKind.needs-you-kinds-light.png)
 

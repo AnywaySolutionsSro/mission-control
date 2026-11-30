@@ -152,9 +152,9 @@ The `relayHello` line tells the host the client's address (from `SSH_CONNECTION`
 
 ## mc-hook
 
-`mc-hook` is the command the agents run for their hooks. It relays each hook to `hook.sock`. It belongs to the tmux session engine, which is being replaced. See [session-engine-tmux.md](session-engine-tmux.md).
+`mc-hook` relayed the hooks of the terminal engine, which is gone. It still ships in the bundle, and nothing runs it; task D2 removes it. The host removes the copy an earlier build put in its folder (`bin/mc-hook`) and the old `hook.sock` at start ([session-engine-tmux.md](session-engine-tmux.md#what-the-old-engine-left-in-the-data-folder)).
 
-Both helpers ship inside the app bundle next to the main executable. At start the host copies them to `bin/` in its folder (`HostPaths.installHook`, `installRelay`). Sessions and the `authorized_keys` line name that copy, so it outlives the bundle being moved, renamed or updated.
+`mc-relay` ships inside the app bundle next to the main executable. At start the host copies it to `bin/` in its folder (`HostPaths.installRelay`). The `authorized_keys` line names that copy, so it outlives the bundle being moved, renamed or updated.
 
 ## A permission request, end to end
 

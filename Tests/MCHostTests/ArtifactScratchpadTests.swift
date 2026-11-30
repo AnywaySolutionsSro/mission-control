@@ -186,18 +186,15 @@ import Testing
     }
 
     @Test func listingsIncludeWhatTheAgentMentioned() async throws {
-        let dir = try TranscriptDir()
-        let timeline = TimelineService(
-            roots: [.claude: dir.root], locate: { _ in dir.transcript }, makeParser: { _ in AssistantLines() },
-            sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, log: { _ in })
+        let timeline = manualService()
         let h = try EngineHarness(timeline: timeline, home: "/h")
-        defer {
-            h.cleanup()
-            dir.cleanup()
-        }
+        defer { h.cleanup() }
         let session = try h.addSession()
         try Data("r".utf8).write(to: URL(fileURLWithPath: h.projectPath).appendingPathComponent("report.html"))
-        try dir.append("a Wrote demo/report.html and \(h.projectPath)/report.html\nu also see x/y.txt\n")
+        var parser = AssistantLines()
+        let said = "a Wrote demo/report.html and \(h.projectPath)/report.html\nu also see x/y.txt"
+        await timeline.ingest(
+            sessionId: session.id, items: said.split(separator: "\n").flatMap { parser.consume(line: $0) }, reset: false)
         let roots = await h.engine.artifactRoots(of: session)
         #expect(await roots.mentions() == ["demo/report.html", h.projectPath + "/report.html"])
         // The session is bound to no conversation and its id is no UUID: no scratchpad.

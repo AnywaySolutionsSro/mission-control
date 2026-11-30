@@ -23,8 +23,7 @@ import Testing
             engine = HostEngine(
                 store: harness.store, rules: RuleEngine(home: HostEngine.noHome),
                 tmux: TmuxController(runner: harness.runner, tmux: URL(fileURLWithPath: "/opt/homebrew/bin/tmux"), server: "mc-fake"),
-                notifier: nil, paths: harness.paths, config: harness.config, hookBinary: harness.hookBinary,
-                clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: harness.paths.root),
+                notifier: nil, paths: harness.paths, config: harness.config, clock: { harness.clock.now }, supervisor: supervisor, gitTools: .none, hookProcesses: FakeHookProcesses(), git: .none(hostRoot: harness.paths.root),
                 review: ChangeReview.none, agentEnvironment: { [:] })
         }
 

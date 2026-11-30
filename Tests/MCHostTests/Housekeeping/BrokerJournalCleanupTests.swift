@@ -236,6 +236,23 @@ struct OldJournals {
         #expect(shared.listed().isEmpty)
     }
 
+    /// Dot-files (socket locks among them) sort before every journal. They are dropped before
+    /// the scan's cut, so a folder full of them still has its journals looked at.
+    @Test func dotFilesNeverCrowdOutAJournal() throws {
+        let f = try F()
+        defer { f.cleanUp() }
+        for index in 0..<BrokerScanner.maxFolders {
+            #expect(FileManager.default.createFile(atPath: f.root + String(format: "/.held-%04d", index), contents: Data()))
+        }
+        let path = try f.session(F.id(1), meta: F.meta(F.id(1)))
+        #expect(f.listed() == [path])
+        // 1 024 socket locks that nothing uses: the journal is listed, and the locks are gone.
+        let locks = (0..<BrokerScanner.maxFolders).map { SocketPathLock.path(forSocket: f.root + "/" + OwnedCaches.socketName(of: F.id($0 + 10))) }
+        for lock in locks { #expect(FileManager.default.createFile(atPath: lock, contents: Data())) }
+        #expect(f.listed() == [path])
+        #expect(locks.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
+    }
+
     @Test func oneScanListsABoundedNumber() throws {
         let f = try F()
         defer { f.cleanUp() }

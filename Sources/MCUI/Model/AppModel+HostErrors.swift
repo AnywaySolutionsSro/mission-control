@@ -41,6 +41,11 @@ extension AppModel {
         }
         if subject.answers(RequestName.sendSupervisorMessage) {
             supervisorPanel.noteError()
+            threadStreams.settle(ThreadMessage.globalThread)
+        }
+        if subject.answers("sendThreadMessage"), let path = subject.path {
+            // The message was refused: no turn of this client's runs there.
+            threadStreams.settle(path)
         }
         if subject.answers(RequestName.runHookTest), let id = subject.itemId.flatMap(UUID.init(uuidString:)) {
             supervisorPanel.noteHookTestFailed(id)
@@ -51,6 +56,8 @@ extension AppModel {
         }
         proposalRefused(subject, message: error.message)
         boardEditRefused(subject)
+        if subject.answers(RequestName.giveGrant) { grantRefused() }
+        proposedReplyRefused(subject)
         memoryRequestRefused(subject)
         if subject.answers(RequestName.addSupervisorNote) {
             projectPage?.noteSaveFailed(path: subject.path)
@@ -58,6 +65,7 @@ extension AppModel {
         if subject.request == nil, error.code == .failed, let path = subject.path {
             // A project's supervisor run that failed after its request was answered.
             projectPage?.noteRunFailure(path: path, error.message)
+            threadStreams.settle(path)
         }
         if subject.answers(RequestName.addProjectSource, RequestName.removeProjectSource), let path = subject.path,
            projectSources.noteFailure(path: path, removal: subject.answers(RequestName.removeProjectSource), error.message) {
@@ -89,6 +97,7 @@ extension AppModel {
         supervisorPanel.noteHookTestsFailed()
         housekeepingRequestFailed()
         lingering.deciding = false
+        grantRefused()
         projectPage?.noteSaveFailed(path: nil)
         guard !projectSources.noteError(text) else { return flushQueuedProjectAdd() }
         // A logo that is gone is not worth a toast; its place in the batch is freed.

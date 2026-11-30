@@ -44,7 +44,8 @@ extension ClientMessage {
              .previewGitAction(.project(let path), _), .fetchProjectLogo(let path), .findProjectLogos(let path),
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
-             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _):
+             .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _),
+             .sendProposedReply(_, let path, _):
             path
         case .saveGoal(let goal):
             goal.projectPath
@@ -62,6 +63,7 @@ extension ClientMessage {
              .searchFiles(_, _, let id), .cancelInput(_, let id), .deleteSupervisorNote(_, let id), .runHookTest(let id, _),
              .setStep(let id, _), .removeGoal(let id), .followGoal(let id, _), .actOnProposal(let id, _, _),
              .dismissProposalRecord(let id), .editNote(let id, _), .confirmNote(let id), .recordProposalControl(let id, _, _, _),
+             .sendProposedReply(let id, _, _),
              .reviseBrief(let id, _, _):
             id.uuidString
         case .orderGoals(let ids):
@@ -119,4 +121,6 @@ public enum RequestName {
     public static let deleteSupervisorNote = "deleteSupervisorNote"
     public static let orderGoals = "orderGoals"
     public static let reviseBrief = "reviseBrief"
+    public static let giveGrant = "giveGrant"
+    public static let sendProposedReply = "sendProposedReply"
 }

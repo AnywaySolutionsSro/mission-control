@@ -86,7 +86,6 @@ struct StreamRig {
         let box = Box()
         let clock = Mutex(run.now)
         let service = TimelineService(
-            roots: [:], locate: { _ in nil }, makeParser: TimelineService.parser(for:),
             sleep: { _ in try await Task.sleep(for: .seconds(86_400)) }, now: { clock.withLock { $0 } }, log: { _ in })
         let timelineClient = TimelineClient(
             room: { box.state.withLock { $0.room } }, backlog: { box.state.withLock { $0.backlog } },

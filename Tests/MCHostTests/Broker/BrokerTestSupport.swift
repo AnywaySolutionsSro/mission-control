@@ -502,3 +502,15 @@ extension BrokerToHost {
         }
     }
 }
+
+/// Leaves a socket file at `path` that nobody listens on, as a broker that crashed leaves it.
+///
+/// The socket is bound but never listens. A listener that is closed instead still answers
+/// for a moment when another test is starting a child: Darwin's `posix_spawn` copies every
+/// descriptor of this process into the child, close-on-exec or not, and drops them only when
+/// the exec is done. Until then the closed listener has a holder, and a probe reads it as live.
+func leaveStaleSocketFile(at path: String) throws {
+    let descriptor = try BrokerSocket.check(socket(AF_UNIX, SOCK_STREAM, 0), "socket")
+    defer { close(descriptor) }
+    try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(descriptor, $0, $1) }, "bind")
+}

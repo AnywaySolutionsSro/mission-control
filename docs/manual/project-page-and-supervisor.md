@@ -136,6 +136,16 @@ The Thread is a chat with the supervisor about this project: "Ask the supervisor
 
 When the supervisor is stopped for the month, the composer says so and sends nothing.
 
+### Answers as they are written
+
+The supervisor's answer shows while it is written, below your message, with a line such as "Read file…" while it reads something. The finished answer then takes its place, with its formatting and cards. This works the same in the supervisor panel.
+
+- **Esc** while it answers your message stops it (the hint under the answer shows the key). What it had written goes away at once, and the keyboard stays in the composer, so you can type the next message. Esc only stops the answer to a message: a summary, ideas, a briefing or a followed goal's check is never stopped from the composer. With nothing to stop, Esc does what it did before.
+- **New conversation** (the pencil-on-square button beside **Thread**, and in the panel's header) starts the thread afresh. Earlier messages are no longer shown or sent to the supervisor, which makes its answers quicker and cheaper; your notes, goals and plans stay. The button is off while the supervisor answers.
+- Answers the supervisor writes by itself (summaries, ideas, briefings, followed goals) do not stream.
+- An answer that stops arriving for 30 seconds, or takes more than 5 minutes, ends with an error. It is counted as if it had written its whole answer, never more than the most that request could cost, because the API does not say how much it had written. When the API is busy, the supervisor waits a minute or more before it tries again, as it does for a whole answer.
+- With an older Studio or laptop you see the whole answer at the end, and neither Esc nor **New conversation** is offered.
+
 ### Proposal cards
 
 The supervisor can't act, but it can propose. A proposal appears in the Thread as a card, and nothing happens until you click.
@@ -305,6 +315,7 @@ The supervisor panel (⌘J, or **View › Supervisor**) opens beside any area. A
 - **Looking at: …** shows what it will be told about. **Pin** keeps that while you look elsewhere; **Unpin** follows the screen again. The x sends without context, and **Attach** adds the current view again.
 - Ready-made questions change with the area, for example "Second opinion: is this safe to approve?", "What is this session doing / stuck on?", "Summarise progress", "Summarise today's decisions", "Ideas for this project", "What needs me first?" and "Anything worrying?".
 - A command that touches secrets is never sent to the supervisor, not even in a request's headline: such a request is named by its tool.
+- Answers show as they are written; **Esc** stops one and **New conversation** in the header starts afresh (see [Answers as they are written](#answers-as-they-are-written)).
 
 ![The supervisor panel](../../Tests/MCUITests/__Snapshots__/SupervisorPanelViewTests/overInboxWithADecision.panel-inbox-decision-light.png)
 
@@ -581,6 +592,28 @@ Once a day the supervisor can sum up the work you follow in a few plain sentence
 - **What it costs.** At most $0.50 of the API key each, one a day, within the $1.50 a day it shares with the ideas the supervisor has by itself: at most $15.50 a month for briefings. When that day's $1.50 is nearly spent, past the warning, or with the supervisor off or without a key, there is none.
 - **Dismiss, snooze, mute.** Dismissing today's row ends it for today. Snoozing it, or **Don't suggest this again**, also stops the next briefings, daily and weekly, while it lasts, so nothing is spent.
 - **You come first.** It does not start while the supervisor answers you, or if you send a message as it is about to start. If you send a message in a Thread or the supervisor panel while it writes the briefing, it stops once your message is accepted, and that day has no briefing. A message that is refused stops nothing.
+
+### Letting the Supervisor run a plan
+
+Normally every session, message and control the supervisor proposes waits for your click. A **grant** lets it carry out some of them by itself, in one project, for a few hours. Grants are off until you turn them on, and only you can give one.
+
+- **Turn grants on.** On the Studio, **Settings › Supervisor › Grants › Let me give the Supervisor grants**. Off, there is no grant sheet, no key button on the board and no ⌃⌘. in the shortcut list. Turning it off revokes every grant.
+- **Give a grant.** On a project page, the key button on an active goal's row on the board opens **Let the Supervisor act without asking** ("Let the Supervisor run this…"). A **Proposed grant** card in the Thread has **Review and give…**, which opens the same sheet filled in; the card gives nothing. On the sheet choose what it may do, the limits and how long, then **Give grant** and confirm with Touch ID or your Mac's password. The sheet says the grant in plain words before you give it.
+- **What a grant can allow.** One of:
+  - **Start sessions from its briefs**: at most 1 to 6 sessions, in plan mode (and rules mode if you tick it), in their own worktree unless you untick it. Only a Claude Code brief that names no model or effort is started this way; any other stays a card. A session started like this still asks you for every tool the rules send to you.
+  - **Message the sessions it started**: up to 1 to 12 messages an hour, only to its own sessions, and only while one is idle.
+  - **Interrupt or compact them**: only its own sessions, and a compact only without instructions.
+
+  Under a grant nothing is sent that starts with `/` or holds an `@` mention (a file it would read without asking): such a proposal stays a card. A message or control grant covers the sessions a grant started, or with a goal the sessions started for that goal's steps; the sheet says which.
+
+  Each lasts 1 to 8 hours (2 by default), in that project only, and for the goal when you gave it from a goal. A project has at most one grant of each kind at a time: revoke one to give another.
+- **What a grant never does.** It never approves a tool, answers a question or a trust dialog, reviews a hook, or touches git, notes, plans, other projects or the sessions you started yourself. It never acts while the supervisor's budget is **Limited** or **Stopped**, and it never sends a message to a session that waits on you.
+- **Seeing it.** While any grant is live, a chip at the top of the window says what the supervisor may do, where and for how long, for example "Supervisor may start 3 plan sessions in octopod, in worktrees · 1 h 42 m". It shows on every Mac. Each thing it does is a card in the Thread already marked **Done under your grant**, and each session it started has a **by Supervisor** chip in the sidebar.
+- **One send each.** A card the supervisor carries out under a grant can no longer be pressed, and a card you pressed first is never carried out again by the grant. **Send to session** on a proposed message works once across every Mac; a second press says "that message was already sent".
+- **Revoking.** **Revoke all** on the chip, ⌃⌘. from anywhere, or **Revoke all grants** in ⌘K ends every grant at once, also a use already on its way: a session it was about to start is not started. The chip's menu revokes one grant, or revokes it and interrupts its working sessions. Revoking never ends a session by itself.
+- **Ending by itself.** A grant also ends when its time is up, when its goal is marked done or dropped or is removed, when its project is no longer listed, and when three sessions it started ended with an error. Once it has started its number of sessions, it starts no more; the rest are cards.
+- **End session.** A **Proposed session** card done under your grant has **End session** while its session runs; press it twice ("End it now?") to end the session.
+- **Activity.** **Settings › Supervisor › Grants › Activity**, on every Mac, lists each grant given, used, revoked and expired, newest first. A use says what it did (started a session, sent a message, interrupted or compacted a session, or was refused by the Studio), and **Show** opens its card. **Refresh** reads it again. The list is kept on the Studio and survives restarts.
 
 ## The project logo
 

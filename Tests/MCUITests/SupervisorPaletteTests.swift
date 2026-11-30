@@ -41,7 +41,7 @@ struct SupervisorPaletteTests {
         let palette = try #require(model.palette)
         #expect(palette.sessionId == nil)
         // Over any area, the Supervisor's rows are listed at once.
-        #expect(palette.rows.map(\.title) == SupervisorPaletteRows.Row.allCases.map(\.title))
+        #expect(palette.rows.map(\.title) == SupervisorPaletteRows.Row.allCases.filter { $0 != .revokeGrants }.map(\.title))
         #expect(palette.querying("why is login slow").rows.first?.title == "Ask the Supervisor: why is login slow")
         #expect(palette.querying("why is login slow").rows.first?.keyHint == "⌥↩")
         #expect(palette.querying("memo").rows.map(\.title) == ["Memory"])

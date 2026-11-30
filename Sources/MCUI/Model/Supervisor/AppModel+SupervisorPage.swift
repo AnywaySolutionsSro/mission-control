@@ -106,6 +106,9 @@ extension AppModel {
             // On, whatever it was: the panel shows with the keyboard in its editor.
             setSupervisorDoctor(false)
             toggleSupervisorDoctor()
+        case .revokeGrants:
+            // As ⌃⌘.: no further question, every grant ends.
+            _ = revokeAllGrants()
         }
     }
 

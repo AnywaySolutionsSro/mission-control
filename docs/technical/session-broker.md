@@ -305,12 +305,19 @@ one, it touches nothing.
 4. It opens the journal. A folder that already holds records is refused (73): a new agent's
    lines never follow another agent's in one journal. The host deletes a dead broker's folder
    before it starts a new one.
-5. It binds the socket, mode 0600 (`BrokerServer.start`):
+5. It binds the socket, mode 0600 (`BrokerServer.start`). Throughout this step it holds an
+   `flock` on `agents/.<12 hex>.sock.lock` (`SocketPathLock.claim`). Another broker whose id
+   shares the 12 hex digits holds it while it binds the same path; this one waits about 2 s
+   for it and then exits with 75. A FIFO or other non-file there exits with 73. Housekeeping
+   removes lock files that nothing uses (see [health-and-housekeeping.md](health-and-housekeeping.md)).
    - a socket file that nobody listens on is removed first. "Nobody" means that connecting
      to it fails with `ECONNREFUSED` or `ENOENT`; with any other error the file stays and
      the broker exits with 73;
    - one that another broker listens on is left alone, and the broker exits with 75. Two
-     sessions whose ids share their first 12 hex digits therefore cannot share a socket;
+     sessions whose ids share their first 12 hex digits therefore cannot share a socket.
+     A connect that succeeds always counts as "someone listens", even when the listener was
+     closed a moment ago and only a child that is still being spawned holds a copy of it
+     (see [security.md](security.md#processes));
    - anything else at the path is left alone (73).
 6. It writes a first `meta.json`, without an agent. When that fails it exits with 73 and
    starts no agent: no host could find the agent again.
@@ -966,6 +973,13 @@ answers anything but `unreachable` (`DriveState.agentsUnreadable`).
   journal's end (the driver's events ended, or the journal holds no handshake,
   `readToItsEnd`). A read that was refused or failed to start keeps the folder and the
   journal; the session stays unreachable, and its next start collects it again.
+  The start-up, and any caller of `collect`, waits for the collection to end with no time
+  limit (`collected`), unlike the settle wait of a re-attached session. While it runs, the
+  collector's driver is registered: a caller that stopped waiting could reach it with a
+  send, Stop, End or a terminal hand-off, a stop would finish the collection
+  (`finishCollect(read: true)`) on a half-read journal and delete it, and
+  `hasBrokeredAgent` / `stopColdAgent` would say no agent runs. A time limit needs the
+  collector kept out of every user path first.
 - **`exited`** with a broker failure is not taken as proof (`lostContact`): the session is
   unreachable until a scan says otherwise. One exception: a `.gone` broker hands over its
   journal's exit, and one that is not a crash is the broker's record that the agent ended,

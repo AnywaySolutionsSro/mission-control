@@ -2,48 +2,26 @@ import Foundation
 import MCProtocol
 
 /// Beside the hand-off itself: Claude's sign-in in a visible terminal window, and what keeps
-/// the old engine's pane handlers away from a driven session's window.
+/// requests away from a session whose conversation is open in a terminal.
 extension HostEngine {
-    // MARK: The old engine's pane handlers
-
-    /// Why a handler that types into, or reads, a session's tmux pane must not run for
-    /// `session`; nil for a session the old engine runs (no `drive`), the only kind that
-    /// has such a pane. A driven session has none, and the window of a session in a
-    /// terminal is the user's: the host types nothing into it and reads nothing from it.
-    static func paneRefusal(for session: SessionInfo) -> String? {
-        switch session.drive {
-        case nil: nil
-        case .terminal: inTerminalReason
-        case .structured: structuredUnavailable
-        }
-    }
+    // MARK: Sessions in a terminal
 
     /// Why a structured-session request (a message, a command, a mode, a search, a model
-    /// change, a restart) must not reach `session`'s driver; nil when it may. It is the
-    /// counterpart of `paneRefusal(for:)`: a session in a terminal is the user's window.
+    /// change, a restart) must not reach `session`'s driver; nil when it may: the window
+    /// of a session in a terminal is the user's.
     static func driveRefusal(for session: SessionInfo) -> String? {
         session.drive == .terminal ? inTerminalReason : nil
     }
 
-    /// The answer to an interrupt that would be an Escape typed into a pane (the pane is
-    /// read afterwards): nil when the session has a live agent, which is interrupted
-    /// through its driver, or is one the old engine runs. A session in a terminal is
-    /// refused: that window is the user's. A driven session with no agent has no turn to
-    /// interrupt: nothing is done, and the answer says so.
-    func paneInterruptReply(_ sessionId: String) -> [ServerMessage]? {
-        guard registry.session(sessionId) == nil, let session = (try? session(sessionId)) ?? nil, session.drive != nil
-        else { return nil }
-        return [.error(session.drive == .terminal ? Self.inTerminalReason : Self.noTurnReason)]
+    /// The answer to an interrupt of a session in a terminal: refused, that window is the
+    /// user's. Nil for any other session, or an unknown one: `interruptSession` answers it.
+    func terminalInterruptRefusal(_ sessionId: String) -> [ServerMessage]? {
+        guard let session = (try? session(sessionId)) ?? nil, session.drive == .terminal else { return nil }
+        return [.error(Self.inTerminalReason)]
     }
 
-    /// The answer to an interrupt of a driven session whose agent is not running.
+    /// The answer to an interrupt of a session whose agent is not running.
     static let noTurnReason = "no turn is running"
-
-    /// `paneRefusal(for:)` as a reply; nil for an unknown session, which its handler answers.
-    func paneRefusal(_ sessionId: String) -> [ServerMessage]? {
-        guard let session = (try? session(sessionId)) ?? nil else { return nil }
-        return Self.paneRefusal(for: session).map { [.error($0)] }
-    }
 
     // MARK: Sign-in in a terminal
 

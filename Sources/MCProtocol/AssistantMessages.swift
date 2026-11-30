@@ -13,8 +13,12 @@ extension ClientMessage {
             .supervisorAssistant
         case .orderGoals, .reviseBrief:
             .assistantEdits
+        case .openGrants, .giveGrant, .revokeGrants, .auditEntries, .sendProposedReply:
+            .grants
         case .openMemory, .closeMemory:
             .memoryView
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            .supervisorStreaming
         default:
             nil
         }

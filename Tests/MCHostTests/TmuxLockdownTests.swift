@@ -156,14 +156,6 @@ import Testing
             #expect(try await tmux(["show-options", "-g", "prefix"]) == "prefix None\n")
             #expect(try await tmux(["show-options", "-g", "prefix2"]) == "prefix2 None\n")
             #expect(try await tmux(["show-options", "-g", "mouse"]) == "mouse on\n")
-            // The host still drives the pane with commands.
-            try await locked.sendText(name: "it-locked", text: "typed by the host")
-            var seen = ""
-            for _ in 0..<50 where !seen.contains("typed by the host") {
-                seen = try await locked.capture(name: "it-locked", lines: 20)
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            #expect(seen.contains("typed by the host"))
         }
     }
 
@@ -188,24 +180,6 @@ import Testing
             await locked.relock()
             try await expectOnlyTheWheel(tmux)
             #expect(try await tmux(["show-options", "-g", "mouse"]) == "mouse on\n")
-        }
-    }
-
-    /// Scrolled back (copy mode) a pane swallows keys: the host's typing brings it back first.
-    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: tmuxPath)))
-    func theHostsTypingReachesAPaneScrolledBack() async throws {
-        try await withLockedServer { locked, _, tmux in
-            try await locked.start(name: "it-scrolled", cwd: URL(fileURLWithPath: "/tmp"), env: [:], command: ["cat"])
-            _ = try await tmux(["copy-mode", "-t", "=it-scrolled:"])
-            #expect(try await tmux(["display-message", "-p", "-t", "=it-scrolled:", "#{pane_in_mode}"]) == "1\n")
-            try await locked.sendText(name: "it-scrolled", text: "typed while scrolled")
-            var seen = ""
-            for _ in 0..<50 where !seen.contains("typed while scrolled") {
-                seen = try await locked.capture(name: "it-scrolled", lines: 20)
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            #expect(seen.contains("typed while scrolled"))
-            #expect(try await tmux(["display-message", "-p", "-t", "=it-scrolled:", "#{pane_in_mode}"]) == "0\n")
         }
     }
 

@@ -124,6 +124,8 @@ import Testing
         #expect(try AuditStore(store: store).latest(limit: 5).isEmpty)
         let names = try store.rawDatabase.query(
             "SELECT name FROM sqlite_master WHERE name LIKE 'supervisor_audit%' ORDER BY name") { try $0.text(0) }
-        #expect(names == ["supervisor_audit", "supervisor_audit_no_delete", "supervisor_audit_no_replace", "supervisor_audit_no_update"])
+        #expect(names == [
+            "supervisor_audit", "supervisor_audit_grant", "supervisor_audit_no_delete", "supervisor_audit_no_replace", "supervisor_audit_no_update",
+        ])
     }
 }

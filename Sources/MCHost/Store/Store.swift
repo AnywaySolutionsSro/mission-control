@@ -37,11 +37,11 @@ public final class Store: @unchecked Sendable {
     }
 
     private static func prepareFile(_ path: String) throws -> String {
-        var descriptor = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR, 0o600)
+        var descriptor = open(path, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC, 0o600)
         if descriptor < 0 && errno == EEXIST {
             // Opening the existing path ourselves (no symlinks) and checking the
             // descriptor leaves no window between the check and the chmod.
-            descriptor = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+            descriptor = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         }
         let fd = try posix(descriptor)
         defer { close(fd) }
@@ -175,8 +175,11 @@ public final class Store: @unchecked Sendable {
                     contextUsedPercent: row.optionalReal(8),
                     costUSD: row.optionalReal(9),
                     title: try row.optionalText(11),
-                    // A value a newer host wrote reads as structured: never as a terminal.
-                    drive: try row.optionalText(12).map { SessionDrive(rawValue: $0) ?? .structured }
+                    // A value a newer host wrote reads as structured: never as a terminal. So
+                    // does none: every session has a drive since the reset of migration 18,
+                    // and the terminal engine that ran sessions without one is gone. Such a
+                    // session's agent is started through a driver, like any cold session's.
+                    drive: try row.optionalText(12).map { SessionDrive(rawValue: $0) ?? .structured } ?? .structured
                 )
             }
         }

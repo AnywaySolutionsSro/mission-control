@@ -343,7 +343,7 @@ private struct RawHost {
         // A dead broker's socket file is replaced.
         let b = try BrokerFixture()
         let path = try b.paths.socket(BrokerFixture.sessionId).path
-        close(try BrokerServer.listen(path).descriptor)
+        try leaveStaleSocketFile(at: path)
         #expect(FileManager.default.fileExists(atPath: path))
         let server = BrokerServer(path: path, broker: b.broker)
         try server.start()
@@ -354,6 +354,48 @@ private struct RawHost {
         try Data("mine".utf8).write(to: URL(fileURLWithPath: path))
         #expect(throws: BrokerSocketError.occupied) { try BrokerServer(path: path, broker: b.broker).start() }
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("mine".utf8))
+        await b.shutDown()
+    }
+
+    /// Two sessions whose ids share their first 12 hex digits share a socket path, but not a
+    /// folder, so not a `broker.lock`. While one broker binds there, the other must not take
+    /// the half-made socket for a stale one: the socket path has a lock of its own.
+    @Test func twoSessionsThatShareASocketPathNeverBindItTogether() async throws {
+        let b = try BrokerFixture()
+        let first = BrokerFixture.sessionId
+        let second = "6f9619ff-8b86-0000-0000-000000000001"
+        let path = try b.paths.socket(first).path
+        #expect(try b.paths.socket(second).path == path)
+        // The first broker is between its bind and its listen: it holds the path's lock.
+        do {
+            let held = try HostLock.acquire(at: URL(fileURLWithPath: SocketPathLock.path(forSocket: path)))
+            let bound = try BrokerSocket.stream()
+            try BrokerSocket.check(try BrokerSocket.withAddress(path) { Darwin.bind(bound, $0, $1) }, "bind")
+            let rival = BrokerServer(path: path, broker: b.broker)
+            #expect(throws: BrokerSocketError.alreadyRunning) { try rival.start() }
+            #expect(FileManager.default.fileExists(atPath: path))
+            close(bound)
+            withExtendedLifetime(held) {}
+        }
+        // Once the lock is let go, the path is claimed as usual.
+        unlink(path)
+        let server = BrokerServer(path: path, broker: b.broker)
+        try server.start()
+        #expect(try await BrokerClient(path: path).hello()?.isWelcome == true)
+        await server.stop()
+        await b.shutDown()
+    }
+
+    @Test func aSocketPathWhoseLockIsNoFileOfOursIsLeftAlone() async throws {
+        let b = try BrokerFixture()
+        let path = try b.paths.socket(BrokerFixture.sessionId).path
+        let lock = SocketPathLock.path(forSocket: path)
+        #expect(lock.hasSuffix("/." + URL(fileURLWithPath: path).lastPathComponent + ".lock"))
+        #expect(mkfifo(lock, 0o600) == 0)
+        #expect(throws: BrokerSocketError.occupied) { try BrokerServer(path: path, broker: b.broker).start() }
+        var info = stat()
+        #expect(lstat(lock, &info) == 0 && info.st_mode & S_IFMT == S_IFIFO)
+        #expect(!FileManager.default.fileExists(atPath: path))
         await b.shutDown()
     }
 
@@ -370,7 +412,7 @@ private struct RawHost {
     @Test func aPathThatCannotBeBoundFailsCleanly() async throws {
         let b = try BrokerFixture()
         let missing = b.root.url.appendingPathComponent("missing/a.sock").path
-        #expect(throws: BrokerSocketError.system(call: "bind", code: ENOENT)) { try BrokerServer(path: missing, broker: b.broker).start() }
+        #expect(throws: BrokerSocketError.system(call: "open", code: ENOENT)) { try BrokerServer(path: missing, broker: b.broker).start() }
         #expect(throws: BrokerSocketError.invalidPath) { try BrokerServer(path: "relative.sock", broker: b.broker).start() }
         let long = "/" + String(repeating: "s", count: BrokerPaths.maxSocketPath)
         #expect(throws: BrokerSocketError.invalidPath) { try BrokerServer(path: long, broker: b.broker).start() }
@@ -565,5 +607,16 @@ private struct RawHost {
         #expect(BrokerSocket.uid(of: file) == nil)
         #expect(BrokerSocket.pid(of: file) == nil)
         #expect(throws: BrokerSocketError.system(call: "close", code: EBADF)) { try BrokerSocket.check(close(-1), "close") }
+    }
+
+    @Test func everySocketOfTheBrokerIsCloseOnExec() throws {
+        let made = try BrokerSocket.stream()
+        defer { close(made) }
+        #expect(fcntl(made, F_GETFD) & FD_CLOEXEC != 0)
+        let root = try BrokerRoot()
+        defer { root.cleanUp() }
+        let listener = try BrokerServer.listen(root.url.appendingPathComponent("b.sock").path)
+        defer { close(listener.descriptor) }
+        #expect(fcntl(listener.descriptor, F_GETFD) & FD_CLOEXEC != 0)
     }
 }

@@ -393,7 +393,7 @@ extension JSONValue {
     /// The board's read and the plan proposal (A6 draws its card).
     static let planTools = ["read_board", "propose_plan"]
     /// The delegation tools, offered to a project thread (A6 draws their cards).
-    static let delegationTools = ["propose_session", "propose_sessions"]
+    static let delegationTools = ["propose_session", "propose_sessions", "propose_grant"]
     /// What a session's checks say, whether a checkout is ready to ship and what needs the user.
     static let followTools = ["session_checks", "ship_readiness", "attention"]
 }

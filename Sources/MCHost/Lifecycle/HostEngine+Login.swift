@@ -74,12 +74,6 @@ extension HostEngine {
         return []
     }
 
-    /// Nothing is typed into a sign-in: Claude's code goes into its terminal window, and
-    /// Codex takes none.
-    func submitLoginCode(_ agent: AgentKind, code: String, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
-        [.error("this agent takes no code")]
-    }
-
     func cancelLogin(_ agent: AgentKind, _ lifecycle: AgentLifecycle) async -> [ServerMessage] {
         _ = nextLoginGeneration(agent)
         guard await lifecycle.login.isActive(agent) else { return [] }

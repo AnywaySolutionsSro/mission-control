@@ -458,10 +458,13 @@ import Testing
 
     @Test func attentionIsCappedInRowsAndBytes() async {
         let sessions = (0..<40).map { session("s\($0)", status: .errored, title: String(repeating: "n", count: 400)) }
-        let text = await read("attention", [:], context(attentionApp(), sessions: sessions + [session("t", needsTerminal: true)]))
+        let text = await read("attention", [:], context(attentionApp(), sessions: sessions + [session("t", status: .waitingOnMe)]))
         let lines = text.split(separator: "\n")
         #expect(text.utf8.count <= FollowTools.maxAttentionBytes)
-        #expect(lines.first?.hasPrefix("needs the terminal · ") == true)
+        #expect(lines.first?.hasPrefix("waiting on you · ") == true)
+        // The terminal engine's flag, from an older host, puts nothing on the list.
+        let flagged = await read("attention", [:], context(attentionApp(), sessions: [session("t", needsTerminal: true)]))
+        #expect(!flagged.contains("terminal"))
         let small = (0..<40).map { session("s\($0)", status: .errored, title: "x") }
         let capped = await read("attention", [:], context(attentionApp(), sessions: small)).split(separator: "\n")
         #expect(capped.count == FollowTools.maxRows && capped.last == "… 11 more")

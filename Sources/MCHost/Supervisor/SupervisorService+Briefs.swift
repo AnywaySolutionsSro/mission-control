@@ -95,20 +95,32 @@ extension SupervisorService {
     /// proposal is unknown, not open, of another project, its step is no longer free, or the
     /// brief's start is claimed already. When nil, the start is claimed (`ProposalStore.claim`):
     /// a second start of the same brief, even one arriving at the same moment, is refused until
-    /// the claim is released. A store that cannot be read refuses.
-    func claimBriefStart(_ id: UUID, brief index: Int, projectPath: String) -> String? {
+    /// the claim is released. A store that cannot be read refuses. With `grant`, the start is the
+    /// grant's: it claims nothing and passes only while that grant holds the claim
+    /// (`grantClaims`, made by `claimGranted`); anything else is "already started".
+    func claimBriefStart(_ id: UUID, brief index: Int, projectPath: String, grant: UUID? = nil) -> String? {
         do {
             guard let record = try proposals.record(id), let briefs = Self.briefs(of: record.proposal.action),
                   briefs.indices.contains(index)
             else { return Self.unknownProposal }
             if let refusal = Self.refusal(of: record.proposal.state) { return refusal }
             guard record.thread == projectPath else { return Self.otherProject }
+            if let grant {
+                guard grantClaims[id] == grant, index == 0 else { return Self.alreadyStarted }
+                // Revoked, expired or switched off since its claim: it never starts.
+                guard grantMayAct(grant) else { return Self.grantEnded }
+            }
             // Said first, so a second start hears why; the claim below is what holds.
-            guard !(try proposals.starts(id)).contains(index) else { return Self.alreadyStarted }
+            if grant == nil, try proposals.starts(id).contains(index) { return Self.alreadyStarted }
             if let step = briefs[index].stepId {
                 let facts = SessionBriefCheck.ProjectFacts(path: projectPath, board: try boardStore.board())
                 let free = Result { () throws(ToolRefusal) in try SessionBriefCheck.freeStep(step, in: facts) }
                 if let refusal = free.failureReason { return refusal }
+            }
+            if grant != nil {
+                // The grant's claim is used once.
+                grantClaims[id] = nil
+                return nil
             }
             return try proposals.claim(id, brief: index, at: clock()) ? nil : Self.alreadyStarted
         } catch {
@@ -149,6 +161,10 @@ extension SupervisorService {
                   try proposals.recordStart(id, brief: index, sessionId: sessionId)
             else { return }
             if try proposals.started(id).count == briefs.count { settle(record, to: .done) }
+            if let grant = grantActs[id], interruptOnStart.contains(grant) {
+                log("supervisor: a session started as its grant was revoked with its sessions; interrupting it")
+                _ = await grantRequests.interrupt(sessionId)
+            }
             if let step = briefs[index].stepId { try await link(step, to: sessionId, projectPath: projectPath) }
         } catch {
             log("supervisor: recording a brief's start failed: \(error)")

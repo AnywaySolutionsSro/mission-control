@@ -252,6 +252,7 @@ extension AppModel {
             return
         }
         guard let message = page.takeMessage() else { return }
+        threadStreams.noteSent(page.projectPath)
         onSend(.sendThreadMessage(projectPath: page.projectPath, text: message.text, ideaId: message.ideaId))
     }
 
@@ -260,6 +261,7 @@ extension AppModel {
     @discardableResult
     func sendThreadMessage(_ text: String) -> Bool {
         guard canSendThreadMessage, let page = projectPage, text.utf8.count <= Self.threadMessageLimit else { return false }
+        threadStreams.noteSent(page.projectPath)
         onSend(.sendThreadMessage(projectPath: page.projectPath, text: text, ideaId: nil))
         return true
     }

@@ -20,6 +20,7 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
 | ⇧⌘J | Turn the supervisor's Doctor mode on or off |
+| ⌃⌘. | Revoke every grant you gave the supervisor (while one is live; works even while a text field or a sheet has the keyboard). ⌘K's **Revoke all grants** does the same |
 | ⌃Tab / ⌃⇧Tab (or ⌘] / ⌘[) | Next / previous session, in the sidebar's order |
 | ⌥⌘1 … ⌥⌘9 | The first to ninth session in the sidebar's order |
 | ⌘Return | Go to what needs you: the open session's oldest approval, or the next session that waits |
@@ -196,6 +197,7 @@ A card never takes the keyboard by itself. In the Thread's composer or the super
 |---|---|
 | ⌥↑ | Move the keyboard to the newest card; again, to the one before |
 | ⌥↓ | The next card; past the newest, back to the composer. These work from a card too |
+| Escape | While the supervisor answers your message: stop it; the keyboard stays in the composer. It never stops a summary, ideas, a briefing or a followed goal's check. Otherwise as before (the panel closes; the Thread hands the keyboard back) |
 
 On the card the keyboard is on (its border turns blue and its buttons show their keys):
 

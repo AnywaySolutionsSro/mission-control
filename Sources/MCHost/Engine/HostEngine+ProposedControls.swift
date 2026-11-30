@@ -32,10 +32,36 @@ extension HostEngine {
         return replies
     }
 
-    private static func isRefusal(_ reply: ServerMessage) -> Bool {
+    static func isRefusal(_ reply: ServerMessage) -> Bool {
         switch reply {
         case .error, .failure: true
         default: false
         }
+    }
+}
+
+/// A proposed message sent from its card (`sendProposedReply`): claimed once by the supervisor
+/// (`SupervisorService.claimReply`), against other clicks and a standing grant, then sent as the
+/// client's own `sendText` through `handle`, with every check of that request. A session of
+/// another project, or a send the checks refuse, gives the claim back.
+extension HostEngine {
+    static let replyOtherProject = "that session is not in this project"
+
+    func runProposedReply(_ messageId: UUID, projectPath: String, shownText: String, client: ClientOutbox?) async -> [ServerMessage] {
+        guard let supervisor else { return [.error("supervisor not available")] }
+        let claimed: ClaimedReply
+        switch await supervisor.claimReply(messageId, projectPath: projectPath, shownText: shownText) {
+        case .success(let claim): claimed = claim
+        case .failure(let refusal): return [.error(refusal.reason)]
+        }
+        guard ((try? session(claimed.sessionId)) ?? nil)?.projectPath == projectPath else {
+            await supervisor.releaseReply(messageId, projectPath: projectPath)
+            return [.error(Self.replyOtherProject)]
+        }
+        let replies = await handle(.sendText(sessionId: claimed.sessionId, text: claimed.text), client: client)
+        if replies.contains(where: Self.isRefusal) {
+            await supervisor.releaseReply(messageId, projectPath: projectPath)
+        }
+        return replies
     }
 }

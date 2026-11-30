@@ -276,6 +276,15 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case closeSupervisor
     /// A message to that thread with what the user is looking at, if they kept it attached.
     case sendSupervisorMessage(text: String, context: SupervisorContext?)
+    /// Stops the Supervisor's turn in flight in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread` for the panel), if one runs: its text so far is dropped
+    /// and nothing else changes. A client sends it only to a host that announces
+    /// `HostFeature.supervisorStreaming`; with nothing running it does nothing.
+    case stopSupervisorTurn(thread: String)
+    /// Starts a new conversation in `thread`: the messages so far stay stored but are no
+    /// longer shown or sent with the next turn. Refused while the Supervisor answers there
+    /// (a wake gives way). Only to a host that announces `HostFeature.supervisorStreaming`.
+    case newSupervisorConversation(thread: String)
     /// The "Run test and continue" button of a doctor's hook test card (`ThreadAction.hookTest`):
     /// the host looks the test up by its message, runs it once if the config still has that
     /// command, posts the result to the thread and lets the diagnosis continue. From a laptop
@@ -410,6 +419,26 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     /// Restores the backup of an applied config change, where the file is still as the change
     /// wrote it. From a laptop it needs a presence proof.
     case undoConfigChange(messageId: UUID, proof: PresenceProof? = nil)
+    // Standing grants (assistant spec §7). A client sends these only to a host that announces
+    // `HostFeature.grants`.
+    /// Subscribes this client to the live grants: answered with `grants`, sent again on every
+    /// change, to every client that opened them.
+    case openGrants
+    /// The user gives a grant. The host refuses it while `SupervisorConfig.grantsEnabled` is off,
+    /// and from a laptop without a presence proof of exactly this draft
+    /// (`PresenceStatement.giveGrant`).
+    case giveGrant(draft: GrantDraft, proof: PresenceProof? = nil)
+    /// Revokes the grant `id`, or every grant when nil. `interruptSessions` also interrupts the
+    /// working sessions the revoked grants may control or message; without it no session ends.
+    case revokeGrants(id: UUID?, interruptSessions: Bool = false)
+    /// The grants' audit trail, newest first: answered with `auditEntries`.
+    case auditEntries
+    /// "Send to session" on a proposed message (`ThreadAction.replyToSession`) of `projectPath`'s
+    /// thread: the host claims the message once, across clients and against a standing grant,
+    /// and sends its stored text only when it is exactly `text`, the text the card showed. A
+    /// second send is refused ("that message was already sent"). Needs `HostFeature.grants`; to
+    /// an older host the client sends `sendText` as before.
+    case sendProposedReply(messageId: UUID, projectPath: String, text: String)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -438,6 +467,15 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case projectState(ProjectSupervisorState)
     case ideaUpdated(SupervisorIdea)
     case threadMessage(ThreadMessage)
+    /// More text of the reply `messageId` being drafted in `thread` (a project's path, or
+    /// `ThreadMessage.globalThread`): `text` goes after the first `offset` Unicode scalars of
+    /// the draft. Offset 0 starts the draft again. A client whose draft is not `offset`
+    /// scalars long waits for the whole message (`threadMessage`, same id). Only to a client
+    /// that announced `ClientFeature.threadDeltas`.
+    case threadDelta(thread: String, messageId: UUID, offset: Int, text: String)
+    /// What the Supervisor does while it drafts `messageId` (`ThreadActivity`). Only to a
+    /// client that announced `ClientFeature.threadDeltas`.
+    case threadActivity(thread: String, messageId: UUID, activity: ThreadActivity)
     case projectSummary(ProjectSummary)
     case supervisorBudget(SupervisorBudget)
     /// Opens the New Session flow prefilled (accepted idea); the user still presses Return.
@@ -551,6 +589,11 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     /// An update started with `runSuggestedUpdate`: its state and the last of its log (at
     /// most 64 KiB, sanitized).
     case updateProgress(id: String, state: UpdateState, logTail: String)
+    /// Whether grants are switched on, the live grants and the sessions started under a grant
+    /// (`HostFeature.grants`): to a client that opened them, and again on every change.
+    case grants(GrantsState)
+    /// The answer to `ClientMessage.auditEntries`: given, used, revoked and expired, newest first.
+    case auditEntries([GrantActivity])
 }
 
 /// One "Don't suggest this again": a subject of `kind`, or (nil) the whole kind.

@@ -1,35 +1,22 @@
-# Session engine: tmux and the TUI
+# tmux: terminals beside the structured engine
 
-> **This engine is being replaced.** Octopod will drive each agent through its structured protocol instead of a terminal UI in tmux. The design is [docs/superpowers/specs/2026-11-29-structured-sessions-design.md](../superpowers/specs/2026-11-29-structured-sessions-design.md). The replacement's page is [session-engine-structured.md](session-engine-structured.md).
->
-> This page describes the engine that is in `Sources/` today. It stays short on purpose where the code is about to be deleted.
+Every session's agent is driven through its structured protocol ([session-engine-structured.md](session-engine-structured.md)). The engine that ran each agent's terminal UI in tmux, typed into its pane and read its screen is gone (task D1). tmux is left for the terminals the user opens:
 
-> **Sessions no longer start through this engine.** `HostEngine.startSession`, resume, recovery and quitting go through the structured drivers ([session-engine-structured.md](session-engine-structured.md#engine-integration)). `HostRuntime` starts no `HookIntake`, so no hook reaches the host. Gone from `Sources/`: `HostEngine+Lifecycle.swift` (the hook state machine), `HostEngine+TurnReconcile.swift`, `HostEngine+Background.swift` and `BackgroundTaskWatch.swift`. Claude's `SessionStart`, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, `PostCompact` and `SessionEnd` hooks change nothing any more, and a transcript path or a first Codex hook is no longer kept in the store. What is left below (typing, dialogs, hooks, the status line) only acts on a session without a `drive`, which no stored session is, and is removed as its replacement lands.
+- **Open in terminal** (I4): a session's conversation handed to the agent's own TUI ([session-engine-structured.md](session-engine-structured.md#terminal-hand-off)).
+- **Sign-in windows**: `login-claude`, where Claude's `claude auth login` runs ([agents-and-lifecycle.md](agents-and-lifecycle.md#signing-an-agent-in)).
+- **Terminal sessions from before the update** (I7): TUIs an earlier build left running, which the host lists and ends only when the user clicks End ([session-engine-structured.md](session-engine-structured.md#lingering-sessions)).
 
-## What the engine does
-
-Each session is one agent's terminal UI running in a pane of a dedicated tmux server. The host:
-
-- starts the agent in a tmux session;
-- types the user's messages into the pane as keystrokes;
-- learns what the agent does from command hooks that `mc-hook` relays;
-- reads the conversation by tailing the agent's transcript file;
-- reads the model, context and cost from Claude Code's status line;
-- looks at the pane for dialogs that no hook covers.
-
-Clients can also attach to the pane and show it as a live terminal.
+The host types nothing into a pane and reads no pane's screen. It starts, lists and kills tmux sessions, and reads the processes in their panes.
 
 ## Parts
 
 | Part | Files |
 |---|---|
-| tmux control | `Sources/MCHost/Sessions/TmuxController.swift`, `KeystrokeQueue.swift`, `Sources/MCHost/Lifecycle/TmuxController+Respawn.swift` |
+| tmux control | `Sources/MCHost/Sessions/TmuxController.swift`, `TmuxPane.swift`, `TmuxSocket.swift` |
 | tmux lockdown | `Sources/MCHost/Sessions/TmuxLockdown.swift` |
-| Launch command lines | `Sources/MCHost/Sessions/ClaudeCommand.swift`, `CodexCommand.swift`, `WorkerSettings.swift` |
-| Dialogs on screen | `Sources/MCHost/Sessions/DialogTable.swift`, `DialogWatcher.swift`, `CodexDialog.swift`, `IdlePrompt.swift`, `Sources/MCHost/Engine/HostEngine+Dialogs.swift`, `HostEngine+Trust.swift` |
-| Hook relay | `Sources/mc-hook/`, `Sources/MCHookKit/`, `Sources/MCHost/Engine/HookIntake.swift`, `HostEngine+CodexHook.swift` |
-| Status line | `Sources/MCHookKit/StatusLine.swift` (the host ignores its reports) |
-| Transcript tailing | `Sources/MCHost/Timeline/`, `Sources/MCHost/Agents/` |
+| Hand-offs and sign-in windows | `Sources/MCHost/Engine/TerminalHandoff.swift`, `HostEngine+Handoff.swift`, `HostEngine+HandoffSignIn.swift` |
+| Terminals from before the update | `Sources/MCHost/Engine/LingeringTerminals.swift`, `HostEngine+Lingering*.swift` |
+| What the old engine left in the data folder | `Sources/MCHost/Engine/HostPaths+OldEngine.swift` |
 | Live terminal | `Sources/MCUI/Views/TerminalPane.swift` |
 
 ## The tmux server
@@ -37,141 +24,64 @@ Clients can also attach to the pane and show it as a live terminal.
 `TmuxController` drives one tmux server, named `mission-control` (`tmux -L mission-control`, `TerminalCommand.tmuxServer`). Every call is an argument array run through `ProcessRunning`. Nothing is passed as a shell string.
 
 - `start(name:cwd:env:command:)` runs `new-session -d -s <name> -c <cwd> -e KEY=value … -- <command>`.
-- `list()`, `kill(name:)`, `capture(name:lines:)`, `panePIDs(name:)` and `paneWidth(name:)` read or end sessions. `list()` is empty only when tmux says no server runs: "no server running", or "error connecting to … (No such file or directory)" for a socket that is not there (`TmuxController.saysNoServer`). Any other failure to connect (permission denied, a refused or foreign socket) throws: it says nothing about the sessions.
-- `sendText`, `sendNow`, `sendCommand` and `interrupt` type into a pane.
-- A session's tmux name comes from `SessionNaming.name(project:id:)`: the project name and the first characters of the session id. Targets are always exact (`=<name>`).
+- `list()`, `sessionIds()`, `panes()`, `panePIDs(name:)`, `kill(name:)` and `kill(sessionId:)` read or end sessions. `list()` is empty only when tmux says no server runs: "no server running", or "error connecting to … (No such file or directory)" for a socket that is not there (`TmuxController.saysNoServer`). Any other failure to connect (permission denied, a refused or foreign socket) throws: it says nothing about the sessions.
+- `serverIsAbsent()` says no server can run: no socket at `socketPaths` takes a connection.
+- A tmux name is a session's `name` (`SessionNaming.name(project:id:)`): letters, digits, `_` and `-`. Targets are always exact (`=<name>`).
 
 ### Lockdown
 
 Whoever attaches to a session gets a tmux client. With tmux's default key bindings a client is a shell. So the server starts with the host's own file, `tmux.conf` in the host folder, instead of the user's `~/.tmux.conf` (`TmuxLockdown`).
 
 - There is no prefix key.
-- No key table has a binding except the mouse wheel's, which scrolls the pane's history.
+- No key table has a binding except the mouse wheel's, which scrolls the pane's history (copy mode), and leaving copy mode.
 - After each start, `unbindRemainingTables` empties any key table the installed tmux still lists.
 - `relock()` applies the file to a server that is already running when the host starts.
 
-The host drives sessions with tmux commands, never with bound keys.
-
 ### Environment
 
-A session gets `MC_SESSION_ID`, `MC_HOOK_SOCKET` and a `PATH` on purpose.
+A window gets the variables its caller passes on purpose and a `PATH`.
 
 - `PATH` is the user's login shell's, read once by `LoginShellPath` (`Sources/MCHost/Process/LoginShellPath.swift`) and cleaned by `SessionPath`.
-- `scrubPrefix` puts `/usr/bin/env -u …` in front of the command, so variables that leaked from the app's own environment do not reach the agent. `isLeakedVariable` picks them: names that start with `CLAUDE`, `CODEX`, `ANTHROPIC`, `OPENAI` or `AI_AGENT`, and names that contain `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY` or `APIKEY`. Names that start with `MC_` are kept.
-
-### Keystrokes
-
-Everything that types into a pane runs through one `KeystrokeQueue` per session, so two inputs never interleave.
-
-- `TmuxKey` lists the only named keys the host presses.
-- Text is typed, then Enter is pressed in a separate call after `TmuxController.defaultEnterDelay` (500 ms). Text with a line break goes through a tmux buffer as one bracketed paste.
-- `sendCommand` reads the screen first and types only when `IdlePrompt` says the pane shows the agent at rest. Otherwise it throws `TmuxError.screenNotReady`.
-- `HostEngine.maxTextBytes` (10 240) caps a prompt or message.
-
-## Starting an agent
-
-`HostEngine.startSession` (`Sources/MCHost/Engine/HostEngine+Sessions.swift`) builds the command line.
-
-**Claude Code** (`ClaudeCommand.arguments`):
-
-```
-claude --settings <host folder>/settings/<id>.json --permission-mode <mode> --session-id <id> [--model …] [--effort …] [-- <prompt>]
-```
-
-- `--session-id` makes Claude's own session id, and so its transcript's file name, the session's id.
-- The settings file is written per session by `WorkerSettings.make`. It registers `mc-hook <kind>` for every hook event and as the `statusLine` command. It is never the user's own settings file.
-
-**Codex** (`CodexCommand.arguments`):
-
-```
-codex --cd <dir> --sandbox workspace-write --ask-for-approval <policy> --no-alt-screen -c hooks.<Event>=[…] … [-m …] [-- <prompt>]
-```
-
-- Hooks are injected with `-c` for four events: `PermissionRequest`, `PreToolUse`, `Stop`, `SessionStart`. Nothing is written to `~/.codex/config.toml`.
-- The hook definitions are byte-identical for every session, because Codex keys its hook trust on a hash of the definition.
-
-The host stores the session before its hooks can fire, and rolls it back if tmux fails.
-
-## The hook relay
-
-`mc-hook` is the command the agent runs for each hook. All logic is in `MCHookKit`.
-
-1. The agent runs `mc-hook <kind>` (Claude) or `mc-hook codex <Event>` (Codex) with the hook's JSON on stdin.
-2. `HookRunner` (`Sources/MCHookKit/HookRunner.swift`) reads `MC_SESSION_ID` and `MC_HOOK_SOCKET` from the environment and validates the input.
-3. It sends one `HookEnvelope` line to `hook.sock` (`UnixSocketHookTransport`).
-4. For a permission request it waits for the `HookReply` and prints the agent's decision JSON (`HookOutput`). Every other kind is posted once without waiting.
-
-Fail safe: any invalid input or failure prints nothing and exits 0. The agent then shows its own prompt.
-
-- A permission request keeps one `requestId` across retries, so the host can re-attach it to the same decision. It retries an unreachable host for up to 10 minutes (`HookRunner.defaultMaxRetryDuration`).
-- A Codex payload is written from model output. `CodexHookPayload` reduces it to checked fields before it is relayed.
-- `HookIntake` answers a permission request at once, without a verdict: `HostEngine.handleHook` decides nothing any more, so the agent shows its own prompt. Approvals go only through the structured drivers ([rules-and-decisions.md](rules-and-decisions.md#the-decision-flow)). `DecisionWaiters`, the grace period and `HostEngine+Hooks.swift` are gone; `handleHook` lives in `HostEngine+CodexHook.swift` until the rest of this engine is removed.
-
-`HookKind` (`Sources/MCProtocol/Messages.swift`) lists the kinds. `HostEngine.handleHook` dispatches them.
-
-| Hook | Effect in the host |
-|---|---|
-| `permissionRequest` | The decision flow. See [rules-and-decisions.md](rules-and-decisions.md) |
-| `notification` | `agent_needs_input` and `elicitation_dialog` set `waitingOnMe`. `idle_prompt` is ignored |
-| `stop` | The session goes `idle`. A "finished" push follows unless background work still runs |
-| `stopFailure` | The session goes `errored` |
-| `sessionStart` | Idle unless a decision waits. The transcript path is recorded |
-| `userPromptSubmit`, `preToolUse`, `preCompact` | Working, unless a decision is pending |
-| `postToolUse`, `postToolUseFailure` | Working, never from idle. Background tasks are re-read |
-| `subagentStart`, `subagentStop`, `postCompact` | No status change |
-| `sessionEnd` | Done and marked for cleanup, unless the process goes on |
-| `statusline` | Nothing: usage and metrics come from the drivers ([health-and-housekeeping.md](health-and-housekeeping.md#subscription-usage)) |
-
-An interrupt goes to the session's driver (`HostEngine+Compose.swift`); `PostToolUse` and `PostToolUseFailure` change nothing any more.
-
-## Dialogs the hooks do not cover
-
-Some full-screen prompts of the TUI reach no hook. `DialogWatcher` looks at the bottom of the pane and matches it against `DialogTable`, which is tied to one Claude Code version (`DialogTable.version`).
-
-- The host answers a launch dialog only while the session is starting and its agent has not run yet.
-  - `HostEngine.launchPermit` decides this when the dialog is on the screen, not when the look begins. `DialogWatcher` asks it again before every key, so a hook that comes during an answer stops it before the next key.
-  - A session that is gone (retired) gets no answer.
-- A look that a hook or input overtook (`DialogState.signs` changed while the pane was read) changes nothing: it does not raise the trust card again or set `needsTerminal`. A dialog it answered is still logged.
-- It never answers a trust question by itself. That becomes a card (`SessionInfo.trustPrompt`).
-- It never presses a key on a Codex dialog (`CodexDialog`).
-- A working session with no hook or input for `DialogTiming.stallAfter` is looked at. A screen nobody recognises sets `SessionInfo.needsTerminal`, and the UI offers the raw pane.
-
-## The conversation
-
-The conversation shown in the session view is read from the agent's own transcript file.
-
-| Agent | File | Parser |
-|---|---|---|
-| Claude Code | `~/.claude/projects/<escaped cwd>/<session id>.jsonl` (`ClaudeTranscriptPath`) | `ClaudeTranscriptParser` |
-| Codex | `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-….jsonl`, reported by the `SessionStart` hook and checked by `CodexRolloutPath.validate` | `CodexRolloutParser` |
-
-- `TranscriptTailer` follows one file from a byte offset. The file must be a regular file owned by this user, opened without following a symlink, in a directory under the allowed root. A line is at most 4 MiB. One poll reads at most 16 MiB.
-- A `TimelineParser` turns lines into `TimelineItem`s: `userMessage`, `assistantText`, `toolCall`, `plan`. Every string is sanitised and bounded in the parser.
-- `TimelineService` tails a session while at least one client watches it. It keeps at most 5 000 items per session. Every 100 ms it pushes up to 256 KiB per watcher, in `timeline` messages of at most 256 items and 32 KiB of encoded items, and no more messages than the client has room for (see [remote-link.md](remote-link.md#chunk-sizes)).
-- `ClientMessage.watchTimeline(sessionId:after:)` starts the stream. The first answer has `reset: true`.
-- Background work is no longer read from the transcript: a driven session's agent reports it.
-
-The host only reads these files. It never writes under `~/.claude` or `~/.codex`.
+- `scrubPrefix` puts `/usr/bin/env -u …` in front of the command, so variables that leaked from the app's own environment or the server's global one do not reach the agent. `isLeakedVariable` picks them: names that start with `CLAUDE`, `CODEX`, `ANTHROPIC`, `OPENAI` or `AI_AGENT`, and names that contain `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY` or `APIKEY`. Names that start with `MC_` are kept.
 
 ## Reconciling with tmux
 
-`HostEngine.maintain` runs every 5 s (`HostEngine.reconcileInterval`).
+`HostEngine.maintain` runs every 5 s (`HostEngine.reconcileInterval`). `reconcileSessions` (`HostEngine+Cleanup.swift`) lists tmux's sessions once, then:
 
-- `reconcileSessions` removes each stored session that tmux no longer has. A session younger than 30 s (`HostEngine.sessionStartGrace`) is kept, because it is stored before tmux creates it. A session that reported `SessionEnd` skips the grace. An `interrupted` session has no tmux session by definition and stays.
-- `checkStalledSessions` looks at stalled panes.
-- Removal expires the session's pending decisions, deletes its settings file and emits `sessionRemoved`.
+- reconciles the terminal hand-offs with that list (`reconcileTerminals`): a terminal whose window is gone returns, and a window beside a driven session is closed;
+- lists the terminals from before the update again while any are listed (`refreshLingering`).
 
-## Restart, resume and model changes
+It removes no session. A driven session's driver says when its agent is gone.
 
-Gone from this engine: restart, model and effort go through the drivers ([agents-and-lifecycle.md](agents-and-lifecycle.md#restart-model-change-and-resume)). `TmuxController+Respawn.swift` is left, with no caller in the host.
+## Sessions without a drive
+
+Every session has a `drive` since migration 18 reset the sessions, and every way of starting one stores `.structured`. A row with no drive could only come from a development build in between. The store reads it as `.structured` (`Store.sessions`, `Sources/MCHost/Store/Store.swift`), and the session is treated like any cold driven session:
+
+- Nothing is typed into a pane or read from one, and no dialog is answered. Approvals reach its agent only through the driver's protocol.
+- Its agent starts through a driver on its next input, resuming its stored conversation. That launch is refused while a terminal from before the update may run the conversation (`lingeringHold`): the user reads "This conversation is still open in the terminal session <name> from before the update. End it first." and ends that terminal from the banner. Before the first listing of tmux the launch is refused with "Octopod is still checking for terminal sessions from before the update." So two agents never run one conversation.
+- It can be handed off with Open in terminal once it has a conversation, or ended with End. Its row, its conversation and its decisions are kept.
+
+## What the old engine left in the data folder
+
+At start, after the worktree sweep, `HostEngine.removeOldEngineFiles` calls `HostPaths.removeOldEngineFiles` (`HostPaths+OldEngine.swift`). It removes:
+
+- each `settings/<id>.json` the terminal engine wrote per session, then the `settings` folder once it is empty;
+- the hook socket `hook.sock`;
+- the host folder's copy of `mc-hook`, `bin/mc-hook`.
+
+Only this user's own files of the expected kind go: a regular file for the settings and `mc-hook`, a socket for `hook.sock`. A symlink is never followed. The host folder, `settings` and `bin` are each opened once with `O_NOFOLLOW`; the settings are listed from that descriptor (`fdopendir` on a copy), and each entry is checked and removed relative to its folder (`fstatat`, `unlinkat`). A `settings` or `bin` that is a symlink, another kind of entry, or a file that cannot be removed is left alone. The host logs how many files it removed. Nothing outside the data folder is touched, and `~/.claude` and `~/.codex` never are.
+
+## Wire messages of the old engine
+
+Three client messages of the terminal engine stay decodable, so an older client mid-upgrade is answered: `sendNow`, `answerTrustPrompt` and `submitLoginCode`. Each gets `ServerMessage.error("not available")` (`HostEngine.structuredUnavailable`, code `unavailable`), whatever the session, and nothing else happens. The current client sends none of them. `SessionInfo.needsTerminal` and `trustPrompt` are still decoded; the host never sets them, and the client shows nothing for them.
 
 ## The live terminal
 
-`TerminalPane` (`Sources/MCUI/Views/TerminalPane.swift`) shows a session's pane with SwiftTerm. `TerminalCommand` builds the process:
+`TerminalPane` (`Sources/MCUI/Views/TerminalPane.swift`) shows a window with SwiftTerm. `TerminalCommand` builds the process:
 
 - on the Studio, `tmux -L mission-control attach -t =<name>`;
 - on the laptop, the same command over ssh with a TTY. With the app's key, `mc-relay` recognises exactly this command and replaces itself with `tmux attach`.
 
-## What survives the replacement
+## Removed with the old engine
 
-The spec's §10 lists what is deleted. These parts are outside the session engine and are documented on their own pages: the decision store, the rules engine, the supervisor, artifacts, ports, review and git.
+Gone from `Sources/`: the keystroke queue and every way of typing into a pane (`KeystrokeQueue`, `sendText`, `sendNow`, `sendCommand`, `interrupt`, `TmuxKey`), reading a pane's screen (`capture`, `paneWidth`), the dialog watcher and its tables (`DialogWatcher`, `DialogTable`, `CodexDialog`, `IdlePrompt`, `HostEngine+Dialogs`, `HostEngine+Trust`), the stall check and the needs-the-terminal flag, the scan of panes for sign-in errors, the hook intake (`HookIntake`, `HostEngine+CodexHook`), the per-session hook settings (`WorkerSettings`, `HostPaths.writeSettings`), the TUI launch command lines (`ClaudeCommand`, `CodexCommand`), respawning a pane (`TmuxController+Respawn`), the reconcile that removed sessions tmux no longer listed, and transcript tailing in `TimelineService`. The `mc-hook` program and `MCHookKit` still ship with nothing to run them; task D2 removes them.

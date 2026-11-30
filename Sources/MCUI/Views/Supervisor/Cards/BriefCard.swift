@@ -22,6 +22,7 @@ struct BriefCard: View {
             AssistantCardFooter(
                 model: model, record: record, surface: surface, title: "Start session", symbol: "play.fill",
                 enabled: record.map { model.canAct(.brief(brief), id: $0.id) } ?? false, doneText: "Started")
+            GrantSessionEnd(model: model, record: record)
             if Self.offersEdit(record, in: model) {
                 Button(action: edit) {
                     Label("Edit before starting…", systemImage: "pencil")

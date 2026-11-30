@@ -1038,7 +1038,11 @@ its target moves, so a second change redirects the first instead of restarting i
   rewritten).
 - **Removed:** `SessionPane` and the Conversation / Terminal switch, `NeedsTerminalBar`, the
   trust card (`TrustQuestion`, `AttentionAction.trustFolder`, `AppModel.trustFolder(of:)`),
-  and the unavailable state's "Open terminal" button.
+  the unavailable state's "Open terminal" button, and (D1) the "Needs the terminal" kind
+  (`AttentionKind.needsTerminal`, `AttentionAction.openTerminal`). A session an older host
+  flags `needsTerminal` or with a `trustPrompt` shows as its status says, and a trust prompt
+  no longer counts as waiting on you (`AppModel.sessionsNeedingYou`, the projects' waiting
+  marks).
 
 ## Banners
 

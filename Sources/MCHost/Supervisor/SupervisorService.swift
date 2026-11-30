@@ -4,7 +4,8 @@ import MCProtocol
 
 /// The project-page supervisor: summaries, ideas and a discussion thread per project, made
 /// by the Anthropic Messages API under a hard monthly budget. Read-and-propose only: it
-/// never edits files, runs commands or starts sessions. Accepting an idea hands the client
+/// never edits files or runs commands, and starts, messages or controls a session only on
+/// the user's click or inside a standing grant the user gave (`GrantExecutor`). Accepting an idea hands the client
 /// a New Session draft, or (`startsSession`) only records that the user started it; in the
 /// thread its mutating tools (`ProposalTools`) only propose: a session, a logo, a message
 /// to a session, each of which the user acts on, or not.
@@ -92,6 +93,29 @@ public actor SupervisorService {
     var userClaims = 0
     /// The keys (a project's path, the panel's) of the runs the user asked for that are in flight.
     var userRuns: Set<String> = []
+    /// How a proposal a grant covers is sent (`GrantExecutor`); never handed to the brain's tools.
+    let grantRequests: GrantRequests
+    /// The grant carrying out each proposal now (`SupervisorService.doneBy`), and the proposals
+    /// being offered to the grants.
+    var grantActs: [UUID: UUID] = [:]
+    /// The brief starts a grant claimed, by proposal: only that grant's engine request uses them.
+    var grantClaims: [UUID: UUID] = [:]
+    /// Grants revoked with "Revoke and interrupt": a start of theirs still on its way is
+    /// interrupted once its session is recorded.
+    var interruptOnStart: Set<UUID> = []
+    /// Messages sent under a grant, so a raw `sendText` of the same text from an older client's
+    /// card is refused (`GrantedReplies`).
+    nonisolated let grantedReplies = GrantedReplies()
+    var grantTasks: [UUID: Task<Void, Never>] = [:]
+    /// The run that holds each thread and the brain thread it answers in, the runs the user
+    /// stopped, and the reply each thread is drafting (`SupervisorService+Streaming`).
+    var threadRuns: [String: (id: UUID, key: ThreadKey)] = [:]
+    var stoppedRuns: Set<UUID> = []
+    var drafts: [String: ThreadDraft] = [:]
+    /// The flush each thread's draft waits for (text its pace held back), and the sleep it
+    /// waits with; tests pass a virtual one (`useDraftSleep`).
+    var draftFlushes: [String: Task<Void, Never>] = [:]
+    var draftSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     /// `projects` lists the projects the host knows (only those can be opened);
     /// `timeline` gives recent conversation excerpts of a project's sessions, when available.
@@ -111,11 +135,12 @@ public actor SupervisorService {
         calendar: Calendar = .current,
         log: @escaping @Sendable (String) -> Void = { _ in },
         initiativeFolder: URL? = nil,
-        home: String = ""
+        home: String = "",
+        grants: GrantRequests = .none
     ) {
         self.init(
             store: store, keys: keys, budget: budget, projects: projects, timeline: timeline, app: app, runner: runner,
-            git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home,
+            git: git, http: URLSessionExchanger(), clock: clock, calendar: calendar, log: log, home: home, grants: grants,
             initiative: initiativeFolder.flatMap {
                 InitiativeSetup.standard(
                     app: app, folder: $0, sources: .stored(home: home, projects: projects, store: store), log: log)
@@ -128,10 +153,11 @@ public actor SupervisorService {
         timeline: @escaping @Sendable (String) async -> [String], app: SupervisorAppAccess = SupervisorAppAccess(),
         runner: any ProcessRunning, git: GitTools,
         http: any HTTPExchanging, clock: @escaping @Sendable () -> Date, calendar: Calendar,
-        log: @escaping @Sendable (String) -> Void, home: String = "", initiative setup: InitiativeSetup? = nil,
-        brain: (any SupervisorBrain)? = nil
+        log: @escaping @Sendable (String) -> Void, home: String = "", grants: GrantRequests = .none,
+        initiative setup: InitiativeSetup? = nil, brain: (any SupervisorBrain)? = nil
     ) {
         self.home = home
+        grantRequests = grants
         ledger = SupervisorStore(store: store)
         sessions = store
         self.brain = brain ?? APIBrain(agent: SupervisorAgent(client: AnthropicClient(http: http), keys: keys))
@@ -178,9 +204,15 @@ public actor SupervisorService {
 
     /// New budget settings (from Settings). Also clears a billing stop: the user has seen it.
     public func reconfigure(budget: SupervisorBudgetConfig) async {
+        let grantsWereOn = config.grantsEnabled
         config = budget
         billingStop = nil
         await broadcastBudget()
+        // Switching grants off ends every live grant; either way every client hears it.
+        if grantsWereOn, !budget.grantsEnabled { endAllGrants(because: "grants were switched off") }
+        // Switched on again: nothing stored before comes back to life.
+        if !grantsWereOn, budget.grantsEnabled { endAllGrants(because: "grants were switched on again") }
+        if grantsWereOn != budget.grantsEnabled { broadcastGrants() }
     }
 
     // MARK: - Client messages
@@ -192,6 +224,7 @@ public actor SupervisorService {
             guard let client else { return [.error("no client channel")] }
             guard let project = await project(path) else { return [.error(HostErrorText.unknownProject)] }
             subscribers[project.path, default: [:]][client.id] = client
+            resumeDraft(project.path, for: client.id)
             do {
                 let state = try state(of: project.path)
                 initiative.sentFeeds[project.path] = state.suggestions
@@ -224,10 +257,15 @@ public actor SupervisorService {
         case .openSupervisor, .closeSupervisor, .sendSupervisorMessage:
             // The panel's global thread (`SupervisorService+Global`).
             return await handleGlobal(message, client: client)
+        case .stopSupervisorTurn, .newSupervisorConversation:
+            return await handleStreaming(message)
         case .openBoard, .closeBoard, .saveGoal, .setStep, .removeGoal, .followGoal, .orderGoals:
             return await handleBoard(message, client: client)
         case .reviseBrief(let id, let index, let revised):
             return await reviseBrief(id, brief: index, revised)
+        case .openGrants, .giveGrant, .revokeGrants, .auditEntries:
+            // Standing grants (`SupervisorService+Grants`).
+            return await handleGrants(message, client: client)
         case .actOnProposal(let id, let selection, let proof):
             return await actOnProposal(id, selection: selection, proof: proof, client: client)
         case .dismissProposalRecord(let id):
@@ -479,7 +517,7 @@ public actor SupervisorService {
         let period = currentPeriod() ?? DateInterval(start: clock(), duration: 0)
         return SupervisorBudget(
             state: state, monthlyCapUSD: config.effectiveCapUSD ?? 0, spentUSD: inputs.spentUSD,
-            periodStart: period.start, periodEnd: period.end, reason: reason)
+            periodStart: period.start, periodEnd: period.end, reason: reason, today: unattendedToday())
     }
 
     static func fingerprint(_ key: String) -> String {

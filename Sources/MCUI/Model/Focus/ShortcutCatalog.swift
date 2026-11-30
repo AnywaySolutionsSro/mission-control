@@ -51,7 +51,13 @@ public enum ShortcutCatalog {
     private static let returnKey = KeyEquivalent.return.character
     private static let tabKey = KeyEquivalent.tab.character
 
-    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant
+    public static let all: [Shortcut] = anywhere + session + composer + list + approvalCard + transient + assistant + grants
+
+    /// Revoking every standing grant (assistant spec §8.4): one chord, from anywhere. Listed in
+    /// the overlay only while the host has grants switched on (`active(for:session:grants:)`).
+    static let grants: [Shortcut] = [
+        Shortcut("revoke-grants", KeyInput(key: ".", modifiers: [.control, .command]), "Revoke all grants", .revokeAllGrants, .anywhere),
+    ]
 
     static let anywhere: [Shortcut] = [
         Shortcut("new-session", command("n"), "New session", .newSession, .anywhere),
@@ -154,6 +160,7 @@ public enum ShortcutCatalog {
     static let assistant: [Shortcut] = [
         Shortcut("card-previous", KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option), "Previous card", .previousCard, .thread),
         Shortcut("card-next", KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option), "Next card", .nextCard, .thread),
+        Shortcut("thread-stop", .escape, "Stop the Supervisor's answer, while it answers", .cancel, .thread),
         Shortcut("card-primary", .return, "The card's main action", .cardPrimary, .proposalCard),
         Shortcut("card-dismiss", plain("x"), "Dismiss the card", .dismissCard, .proposalCard),
         Shortcut("card-leave", .escape, "Back to the composer", .cancel, .proposalCard),
@@ -294,11 +301,11 @@ public enum ShortcutCatalog {
     }
 
     /// Every shortcut that works with focus on `focus`, in the table's order. The session's
-    /// own (`session`, `composer`) only with a session on screen.
-    public static func active(for focus: FocusTarget, session: SessionInfo?) -> [Shortcut] {
+    /// own (`session`, `composer`) only with a session on screen; revoking grants only with `grants`.
+    public static func active(for focus: FocusTarget, session: SessionInfo?, grants: Bool = false) -> [Shortcut] {
         let scopes = scopes(for: focus, hasSession: session != nil)
         return all.filter { shortcut in
-            guard scopes.contains(shortcut.scope) else { return false }
+            guard scopes.contains(shortcut.scope), grants || shortcut.intent != .revokeAllGrants else { return false }
             switch (shortcut.scope, focus) {
             case (.transient, .transient(let transient)):
                 return works(shortcut, in: transient)

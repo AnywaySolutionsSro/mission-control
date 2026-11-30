@@ -73,7 +73,13 @@ Projects you already had join the 90-day rule on their next Octopod session, or 
 
 ## Supervisor
 
-On the Studio: **Run the supervisor**, **Suggest ideas on a schedule** (on by default: at most once a day for each active project that changed, up to $1.50 a day, never past the warning; see [Ideas the supervisor has by itself](project-page-and-supervisor.md#ideas-the-supervisor-has-by-itself)), **Briefings** (**Write a daily briefing**, on by default, up to $0.50 a day within the $1.50 a day shared with scheduled ideas; **From**, the hour, 08:00 by default; **Weekly on**, Monday by default; see [Briefings](project-page-and-supervisor.md#briefings)), the **Anthropic API key**, **Monthly limits** and **This period**. See [Set it up](project-page-and-supervisor.md#set-it-up-on-the-studio).
+On the Studio: **Run the supervisor**, **Suggest ideas on a schedule** (on by default: at most once a day for each active project that changed, up to $1.50 a day, never past the warning; see [Ideas the supervisor has by itself](project-page-and-supervisor.md#ideas-the-supervisor-has-by-itself)), **Briefings** (**Write a daily briefing**, on by default, up to $0.50 a day within the $1.50 a day shared with scheduled ideas; **From**, the hour, 08:00 by default; **Weekly on**, Monday by default; see [Briefings](project-page-and-supervisor.md#briefings)), **Brain**, the **Anthropic API key**, **Monthly limits**, **This period** and **Grants** (**Let me give the Supervisor grants**, off by default; turning it off revokes every grant; see [Letting the Supervisor run a plan](project-page-and-supervisor.md#letting-the-supervisor-run-a-plan)). See [Set it up](project-page-and-supervisor.md#set-it-up-on-the-studio).
+
+**Brain** says what answers for the supervisor: its own API key, never your Claude or Codex subscription. Summaries and scheduled ideas use Haiku; chat, the doctor, ideas you ask for and briefings use Sonnet. There is nothing to choose.
+
+**This period** shows what the supervisor spent of the monthly cap, its state, and **Unattended today**: what scheduled ideas and briefings spent today of their $1.50 a day, and how many of its 24 wakes a day for followed goals it used. The figures come from the Studio's records, so a restart does not reset them.
+
+On every Mac, while the Studio serves grants, **Grants › Activity** lists each grant given, used, revoked and expired, newest first.
 
 On every Mac, **Suggestions**:
 
