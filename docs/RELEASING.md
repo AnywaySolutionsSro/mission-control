@@ -269,6 +269,8 @@ Use one key for Octopod and never commit it. The public key is not secret: it sh
 
 ## Cutting a release
 
+Before a release that changes the Supervisor's prompts, tools or models, run its live golden tasks and commit the results file: `OCTOPOD_LIVE=1 OCTOPOD_GOLDENS_KEY=… scripts/supervisor-goldens.sh` ([testing.md](technical/testing.md#supervisor-goldens-scriptssupervisor-goldenssh)).
+
 ### Versions
 
 Tags are `vMAJOR.MINOR.PATCH`, with MINOR and PATCH always two digits, for example `v1.00.00`, `v1.01.00` or `v1.00.01`.
