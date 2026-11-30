@@ -29,19 +29,28 @@ public struct SSHMaster: Sendable {
         SSHMaster(host: host, options: options.with(identity: identity), launcher: launcher, timeout: timeout)
     }
 
-    /// Asks both masters to close every channel and exit, at the same time, then removes
-    /// stale sockets. Does nothing without multiplexing; failures (no master running) are
-    /// ignored.
+    /// Asks both masters to close every channel and exit, at the same time. Does nothing
+    /// without multiplexing; failures (no master running) are ignored. A master's socket
+    /// that ssh found nobody listening on is removed (`SSHControlDirectory.removeDeadSocket`);
+    /// no other socket in the directory is touched.
     public func exit() async {
-        let commands = [options, options.forControlChannel].compactMap { $0.control(.exit, host: host) }
-        guard !commands.isEmpty else { return }
-        let (launcher, timeout) = (launcher, timeout)
-        await withTaskGroup(of: Void.self) { group in
-            for arguments in Set(commands) {
-                group.addTask { await Self.run(arguments: arguments, launcher: launcher, timeout: timeout) }
+        var masters: [String: [String]] = [:]
+        for options in [options, options.forControlChannel] {
+            if let path = options.controlPath, let arguments = options.control(.exit, host: host) {
+                masters[path] = arguments
             }
         }
-        options.controlDirectory?.removeStaleSockets()
+        guard !masters.isEmpty else { return }
+        let (launcher, timeout) = (launcher, timeout)
+        let reports = await withTaskGroup(of: (String, String?).self) { group in
+            for (path, arguments) in masters {
+                group.addTask { (path, await Self.run(arguments: arguments, launcher: launcher, timeout: timeout)) }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        for (path, stderr) in reports {
+            options.controlDirectory?.removeDeadSocket(reportedBy: stderr, controlPath: path)
+        }
     }
 
     /// `exit()` for quitting, where nothing asynchronous runs afterwards: blocks the
@@ -56,14 +65,15 @@ public struct SSHMaster: Sendable {
     }
 
     /// Runs ssh to completion: its output is drained (and discarded) until end of file or
-    /// `timeout`, after which it is terminated.
-    static func run(arguments: [String], launcher: any ProcessLauncher, timeout: Duration) async {
-        guard let process = try? launcher.launch(executable: SSHOptions.executable, arguments: arguments) else { return }
+    /// `timeout`, after which it is terminated. Returns the summary of its stderr.
+    static func run(arguments: [String], launcher: any ProcessLauncher, timeout: Duration) async -> String? {
+        guard let process = try? launcher.launch(executable: SSHOptions.executable, arguments: arguments) else { return nil }
         _ = Darwin.close(process.writeFD)
         let output = StderrCollector(fd: process.readFD)
         let errors = StderrCollector(fd: process.errorFD)
         _ = await output.summary(grace: timeout)
-        _ = await errors.summary(grace: timeout)
+        let summary = await errors.summary(grace: timeout)
         process.terminate()
+        return summary
     }
 }

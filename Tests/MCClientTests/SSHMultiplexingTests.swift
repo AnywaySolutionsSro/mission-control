@@ -260,29 +260,6 @@ struct ScratchDirectory {
         ])
         #expect(SSHControlDirectory.standardCandidates().count == 2)
     }
-
-    @Test func removesOnlyStaleSockets() throws {
-        let scratch = ScratchDirectory()
-        defer { scratch.cleanUp() }
-        let directory = try SSHControlDirectory.prepare(candidates: [scratch.path + "/cm"])
-        let socketPath = directory.path + "/stale"
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(socketPath.utf8)) }
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        #expect(bound == 0)
-        close(fd)
-        FileManager.default.createFile(atPath: directory.path + "/keep", contents: Data())
-
-        directory.removeStaleSockets()
-        #expect(!FileManager.default.fileExists(atPath: socketPath))
-        #expect(FileManager.default.fileExists(atPath: directory.path + "/keep"))
-        try FileManager.default.removeItem(atPath: directory.path)
-        directory.removeStaleSockets()
-    }
 }
 
 /// A launcher for `ssh -O …` runs: every launch gets pipes of its own (closing both masters
@@ -295,9 +272,12 @@ final class MasterLauncher: ProcessLauncher, Sendable {
 
     private let state = Mutex(State())
     private let fails: Bool
+    /// What the pretend ssh writes to stderr for each argv.
+    private let stderr: @Sendable ([String]) -> String
 
-    init(fails: Bool = false) {
+    init(fails: Bool = false, stderr: @escaping @Sendable ([String]) -> String = { _ in "" }) {
         self.fails = fails
+        self.stderr = stderr
     }
 
     struct Launch: Equatable {
@@ -315,6 +295,8 @@ final class MasterLauncher: ProcessLauncher, Sendable {
             (input + output + errors).filter { $0 >= 0 }.forEach { _ = close($0) }
             throw FakeError()
         }
+        let message = Array(stderr(arguments).utf8)
+        _ = message.withUnsafeBytes { write(errors[1], $0.baseAddress, $0.count) }
         // The far ends close once, when the process is terminated.
         let farEnds = Mutex<[Int32]>([input[0], output[1], errors[1]])
         return LaunchedProcess(readFD: output[0], writeFD: input[1], errorFD: errors[0], terminate: { [self] in

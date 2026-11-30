@@ -96,16 +96,70 @@ public struct SSHControlDirectory: Sendable, Equatable {
         }
     }
 
-    /// Removes sockets left in the directory (by a master that died without cleaning up).
-    /// Only sockets are touched; anything else is left alone.
-    public func removeStaleSockets() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
-        for name in names {
-            let file = path + "/" + name
-            var info = stat()
-            if lstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK {
-                unlink(file)
+    /// The socket name ssh gives `%C`: 40 lowercase hex characters (SHA-1 of the local host,
+    /// host, port and user). The name ssh binds first has a temporary suffix, so never matches.
+    static let connectionHashLength = 40
+    /// What ssh writes when a socket file is there but no master listens on it.
+    static let refusedPrefix = "Control socket connect("
+    static let refusedSuffix = "): Connection refused"
+
+    /// Removes the socket of the master behind `controlPath` (one of this directory's
+    /// `controlPath(appKey:controlChannel:)` values) when ssh's `stderr` from `ssh -O …` on
+    /// it says the connect was refused, and only if all of these hold now:
+    /// - the path ssh names is that master's own: this directory, the master's prefix, then
+    ///   exactly 40 lowercase hex characters (never ssh's temporary name, another key's or
+    ///   channel's master, or a file elsewhere);
+    /// - it is a socket owned by `owner` (`lstat`, so never through a symlink);
+    /// - a connect to it is refused (`ECONNREFUSED`): no master answers;
+    /// - it is still the same file (device and inode) when it is unlinked.
+    /// Anything else, a live master included, is left alone. Returns whether it removed one.
+    @discardableResult
+    public func removeDeadSocket(reportedBy stderr: String?, controlPath: String, owner: uid_t = getuid()) -> Bool {
+        guard let reported = stderr.flatMap(Self.refusedSocket),
+              isOwnSocket(reported, controlPath: controlPath) else { return false }
+        var before = stat()
+        guard lstat(reported, &before) == 0, before.st_mode & S_IFMT == S_IFSOCK, before.st_uid == owner,
+              Self.connectError(reported) == ECONNREFUSED else { return false }
+        var now = stat()
+        guard lstat(reported, &now) == 0, now.st_dev == before.st_dev, now.st_ino == before.st_ino else { return false }
+        return unlink(reported) == 0
+    }
+
+    /// The path in ssh's "Control socket connect(<path>): Connection refused", if any.
+    static func refusedSocket(in stderr: String) -> String? {
+        guard let start = stderr.range(of: refusedPrefix),
+              let end = stderr.range(of: refusedSuffix, range: start.upperBound..<stderr.endIndex) else { return nil }
+        return String(stderr[start.upperBound..<end.lowerBound])
+    }
+
+    /// Whether `file` is `controlPath` with `%C` expanded: nothing else in the directory.
+    func isOwnSocket(_ file: String, controlPath: String) -> Bool {
+        let folder = path + "/"
+        guard controlPath.hasPrefix(folder), controlPath.hasSuffix("%C"), file.hasPrefix(folder) else { return false }
+        let prefix = controlPath.dropFirst(folder.count).dropLast(2)
+        let name = file.dropFirst(folder.count)
+        guard name.hasPrefix(prefix) else { return false }
+        let hash = name.dropFirst(prefix.count).utf8
+        return hash.count == Self.connectionHashLength
+            && hash.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
+
+    /// `errno` from connecting to the socket at `file`, or 0 when something accepted.
+    static func connectError(_ file: String) -> Int32 {
+        // Should `socket` fail, `connect` on -1 fails with `EBADF`, which never removes.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(file.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return ENAMETOOLONG }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
+        return result == 0 ? 0 : errno
     }
 }

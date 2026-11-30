@@ -311,7 +311,24 @@ checks that a representative stream shrinks at least 3 times under zlib.
 A port forward uses no master: `PortForwardCommand` sets `ControlMaster=no` and opens its own
 connection.
 
-`SSHMaster.exit()` asks both masters of the key to exit, at the same time.
+`SSHMaster.exit()` asks both masters of the key to exit, at the same time. It then removes a
+master's socket only when that master is proven dead
+(`SSHControlDirectory.removeDeadSocket(reportedBy:controlPath:)`):
+
+- its own `ssh -O exit` wrote `Control socket connect(<path>): Connection refused`;
+- `<path>` is that master's `ControlPath` with `%C` expanded: the directory, the master's
+  prefix (none, `c-`, `k-` or `k-c-`) and exactly 40 lowercase hex characters;
+- the file is a socket owned by this user (`lstat`, no symlink is followed);
+- a `connect()` to it fails with `ECONNREFUSED`;
+- it is still the same file (device and inode) when it is unlinked.
+
+Nothing else in the directory is touched. A master whose `-O exit` timed out keeps its socket.
+So do ssh's temporary socket names (the 17-character suffix), the other key's and the other
+channel's masters, other hosts' masters, and anything in another folder. The dev and the
+installed app share `~/Library/Caches/mc-ssh`. For the same host and key they compute the same
+`%C` name, so they share that master; it is removed only when dead. ssh itself also unlinks a
+socket nobody listens on when the next connection with `ControlMaster=auto` starts. Names are
+not made per app: that would leave the masters running under the old names unreachable.
 
 The longest socket name is `/k-c-` plus 40 hex characters plus ssh's 17-character temporary
 suffix; `SSHControlDirectory.isUsable` checks it against the 103-byte limit.
