@@ -38,13 +38,14 @@ struct IdleClientTests {
         }
     }
 
-    static func client(remote: Bool, scale: CGFloat) async throws -> Client {
+    /// - Parameter roundTrips: the round trips the pongs take in turn, on the link's clock.
+    ///   None: the link's clock moves a microsecond per look, so every round trip differs a
+    ///   little, as live, and the sidebar always shows it as "<1 ms".
+    static func client(remote: Bool, scale: CGFloat, roundTrips: [Duration] = []) async throws -> Client {
         let clock = FeelClock()
         let model = AppModel(now: clock.now, clock: { clock.now })
-        let link = IdleStudio(session: session)
-        // The link's clock moves a microsecond per look: every round trip differs a little,
-        // as live, and the sidebar always shows it as "<1 ms" (a pass would be for nothing).
-        let linkClock = LinkClock()
+        let linkClock = LinkClock(stepPerRead: roundTrips.isEmpty ? .microseconds(1) : .zero)
+        let link = IdleStudio(session: session, clock: linkClock, roundTrips: roundTrips)
         let center = FakeNotificationCenter()
         let coordinator = AppCoordinator(
             role: remote ? .client : .host, model: model,
@@ -117,22 +118,50 @@ struct IdleClientTests {
         await client.stop()
     }
 
-    /// Once idle, the window is never laid out again: no pass in a whole second of
-    /// heartbeats. The pongs are held for that second, so the round trip the sidebar shows
-    /// (which a pass may draw) stays as it is; the pings and their acknowledgements go on.
+    /// A round trip that shows differently each time (20 ms, 30 ms, …) redraws the connection
+    /// tile alone: never the sidebar around it, and nothing of the session.
+    @Test(.timeLimit(.minutes(15)))
+    func aChangingRoundTripRedrawsOnlyTheConnectionTile() async throws {
+        let client = try await Self.client(
+            remote: true, scale: 2, roundTrips: [.milliseconds(20), .milliseconds(30)])
+        await Self.settle(client.host)
+        client.probe.reset()
+        var shown: [Duration] = []
+        _ = await eventually {
+            if let latency = client.model.latency, latency != shown.last {
+                shown.append(latency)
+            }
+            return shown.count >= 6
+        }
+        #expect(Set(shown) == [.milliseconds(20), .milliseconds(30)], "shown: \(shown)")
+        #expect(client.probe.count(.sidebar) == 0)
+        #expect(client.probe.count(.sessionView) == 0)
+        #expect(client.probe.count(.conversationList) == 0)
+        await client.stop()
+    }
+
+    /// Once idle, the window is never laid out again: no pass in a hundred main-loop turns of
+    /// heartbeats. The pongs are held, so the round trip the sidebar shows (which a pass may
+    /// draw) stays as it is; the pings and their acknowledgements go on.
     @Test(.timeLimit(.minutes(15)), arguments: [(true, 1.0), (true, 2.0), (false, 2.0)])
     func anIdleWindowSettlesToNoLayoutAtAll(remote: Bool, scale: CGFloat) async throws {
         let client = try await Self.client(remote: remote, scale: scale)
         client.link.holdsPongs(true)
-        await Self.settle(client.host)
-        // A pass already asked for (a row's settled mentions, the list's last scroll) may come.
-        try await Task.sleep(for: .seconds(1))
+        // A pass already asked for (a row's settled mentions, the list's last scroll) comes
+        // within these turns, however loaded the machine.
+        await Self.settle(client.host, quiet: 100)
         let before = client.host.layouts
         let pings = client.link.pings
         client.probe.reset()
-        try await Task.sleep(for: .seconds(1))
+        // Turns, not seconds: each gives the main actor away, so a slow machine only stretches
+        // them; and they last until the heartbeat has gone on.
+        var turns = 0
+        _ = await eventually {
+            turns += 1
+            return turns >= 100 && client.link.pings >= pings + 5
+        }
         #expect(client.link.pings >= pings + 5, "the heartbeat went on")
-        #expect(client.host.layouts == before, "\(client.host.layouts - before) layout passes in an idle second")
+        #expect(client.host.layouts == before, "\(client.host.layouts - before) layout passes in \(turns) idle turns")
         #expect(client.probe.counts.isEmpty, "drawn: \(client.probe.counts)")
         client.link.holdsPongs(false)
         await client.stop()
@@ -212,16 +241,25 @@ struct IdleClientTests {
     }
 }
 
-/// A clock that moves one microsecond each time it is read.
+/// The link's clock: it moves `stepPerRead` each time it is read, and by hand (`advance`).
 final class LinkClock: Sendable {
     private let start = ContinuousClock.now
-    private let reads = Mutex(0)
+    private let stepPerRead: Duration
+    private let elapsed = Mutex(Duration.zero)
+
+    init(stepPerRead: Duration) {
+        self.stepPerRead = stepPerRead
+    }
 
     func next() -> ContinuousClock.Instant {
-        start + .microseconds(reads.withLock { reads in
-            reads += 1
-            return reads
-        })
+        start + elapsed.withLock { elapsed in
+            elapsed += stepPerRead
+            return elapsed
+        }
+    }
+
+    func advance(_ duration: Duration) {
+        elapsed.withLock { $0 += duration }
     }
 }
 
@@ -248,11 +286,16 @@ final class IdleStudio: ByteChannel, Sendable {
     private let stream: AsyncThrowingStream<Data, any Error>
     private let input: AsyncThrowingStream<Data, any Error>.Continuation
     private let session: SessionInfo
+    private let clock: LinkClock
+    private let roundTrips: [Duration]
     private let counts = Mutex<(pings: Int, pongs: Int, git: Int, holding: Bool)>((0, 0, 0, false))
 
-    init(session: SessionInfo) {
+    /// Each pong first moves `clock` by the next of `roundTrips`, in turn (none: by nothing).
+    init(session: SessionInfo, clock: LinkClock, roundTrips: [Duration] = []) {
         (stream, input) = AsyncThrowingStream.makeStream()
         self.session = session
+        self.clock = clock
+        self.roundTrips = roundTrips
     }
 
     var pings: Int { counts.withLock { $0.pings } }
@@ -275,12 +318,16 @@ final class IdleStudio: ByteChannel, Sendable {
                 .replacingOccurrences(of: #""snapshot":{"#, with: Self.features)
             input.yield(Data(text.utf8))
         case .ping(let nonce):
-            let answers = counts.withLock { counts in
+            let answered = counts.withLock { counts -> Int? in
                 counts.pings += 1
-                counts.pongs += counts.holding ? 0 : 1
-                return !counts.holding
+                guard !counts.holding else { return nil }
+                counts.pongs += 1
+                return counts.pongs
             }
-            if answers {
+            if let answered {
+                if !roundTrips.isEmpty {
+                    clock.advance(roundTrips[(answered - 1) % roundTrips.count])
+                }
                 push(.pong(nonce: nonce))
             }
         case .gitStatus(let target):

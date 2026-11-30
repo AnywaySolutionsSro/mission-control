@@ -60,7 +60,7 @@ struct NoGitAndDismissTests {
             id: "s-cad", name: "anvil-1", projectPath: Self.cad, status: .working, lastActivity: Fixtures.now, task: nil))))
         model.openReview(sessionId: "s-cad")
         #expect(model.review == nil && model.toast?.message == AppModel.reviewNeedsGit)
-        #expect(renderPNG(NSHostingController(rootView: SessionGitChip(model: model, sessionId: "s-cad", projectPath: Self.cad)),
+        #expect(renderPNG(NSHostingController(rootView: SessionGitChipFace(model: model, sessionId: "s-cad", projectPath: Self.cad)),
                           size: SnapshotSize.card) != nil)
         #expect(renderPNG(NSHostingController(rootView: NoGitCard()), size: SnapshotSize.card) != nil)
         let page = Models.projectPage()

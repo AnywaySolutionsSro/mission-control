@@ -50,23 +50,10 @@ struct GitChip: View {
     }
 }
 
-/// A session's Git chip as one header item: it keeps the session's Git facts fresh while
-/// on screen and shows the chip once the host has answered. Place it with one line,
-/// `SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)`.
-struct SessionGitChip: View {
-    let model: AppModel
-    let sessionId: String
-    let projectPath: String
-
-    var body: some View {
-        SessionGitChipFace(model: model, sessionId: sessionId, projectPath: projectPath)
-            .modifier(GitRefresh(model: model.git, target: .session(id: sessionId)))
-    }
-}
-
-/// The session's Git chip alone, once the host has answered, with nothing that runs: for a
-/// place that may build it more than once (a `ViewThatFits` measures each of its choices),
-/// whose container keeps the facts fresh (`GitRefresh`) once.
+/// A session's Git chip, once the host has answered, with nothing that runs: a place that
+/// may build it more than once (a `ViewThatFits` measures each of its choices) keeps the
+/// facts fresh once, around it, with `GitRefresh` (as `SessionHeader` does). Never put the
+/// refresh inside such a choice: every re-fit would ask the host again.
 struct SessionGitChipFace: View {
     let model: AppModel
     let sessionId: String

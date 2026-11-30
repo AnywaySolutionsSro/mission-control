@@ -811,9 +811,10 @@ environment as `\.renderProbe`; the app has none) counts the `body` evaluations 
   reaches the main actor; only its round trip does (`HostConnection.latencies`).
 - **The round trip changes nothing it does not show.** `AppModel.apply(latency:)` keeps a
   new round trip only when the connection tile would show it differently (`LinkQuality`:
-  whole milliseconds and bars). Only `SidebarConnection` reads it, inside an
+  whole milliseconds and bars). In the sidebar only `SidebarConnection` reads it, inside an
   `ObservationScope` (`Model/Feel/RenderProbe.swift`): a view that reads the model in its
   own `body`, so what it reads invalidates it alone, never the `Sidebar` that built it.
+  Home's connection tile (`ConnectionView` in `Views/Home/HomeSections.swift`) reads it too.
 - **The clock invalidates only what shows time.** `AppModel.tick` moves `now` every second.
   `SessionView` reads it only inside the `ObservationScope` around `SessionBanners`.
 - **Streamed rows invalidate only the list.** `AppModel.runningAgents(in:)` reads the

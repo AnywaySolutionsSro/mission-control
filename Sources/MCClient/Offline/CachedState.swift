@@ -110,13 +110,10 @@ public struct TimelineRecorder: Sendable, Equatable {
     /// items, and no other session's timeline is copied.
     public mutating func apply(_ message: ServerMessage, at date: Date) {
         guard case .timeline(let sessionId, let items, let reset) = message else { return }
-        let place = timelines.firstIndex { $0.sessionId == sessionId }
-        let previous = reset ? [] : (place.map { timelines[$0].items } ?? [])
+        let previous = reset ? [] : (timelines.first { $0.sessionId == sessionId }?.items ?? [])
         let merged = Self.merge(previous, items)
         let updated = CachedTimeline(sessionId: sessionId, items: Array(merged.suffix(Self.maxItems)), viewedAt: date)
-        if let place {
-            timelines.remove(at: place)
-        }
+        timelines.removeAll { $0.sessionId == sessionId }
         timelines.insert(updated, at: 0)
         if timelines.count > Self.capacity {
             timelines.removeLast(timelines.count - Self.capacity)
