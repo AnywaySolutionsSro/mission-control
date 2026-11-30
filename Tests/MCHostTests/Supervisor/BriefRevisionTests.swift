@@ -60,7 +60,7 @@ import Testing
         let proof = try key.proof(.startBrief(proposalId: id, brief: 0, content: revised), at: harness.clock.now)
         #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: stored.prompt, origin: next))
             == [.error(SupervisorService.briefChanged)])
-        #expect(await start(revised.prompt, proof) == [])
+        #expect(await start(revised.prompt, proof).isStarted)
         #expect(try harness.store.sessions().count == 1)
         // Once started (the record is done), the brief is not edited again.
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: revised), client: nil)
@@ -205,9 +205,9 @@ import Testing
         let proof = try key.proof(.startBriefs(proposalId: id, rows: rows, contents: [briefs[0], briefs[2]]), at: harness.clock.now)
         #expect(await start(1, batch: rows, proof) == [.error(HostEngine.badBatch)])
         #expect(await start(0, batch: rows, proof, revision: 1) == [.error(HostEngine.badBatch)])
-        #expect(await start(0, batch: rows, proof) == [])
+        #expect(await start(0, batch: rows, proof).isStarted)
         #expect(await start(0, batch: rows, proof) == [.error(PresenceGate.Refusal.replayed.message)])
-        #expect(await start(2, batch: rows, proof) == [])
+        #expect(await start(2, batch: rows, proof).isStarted)
         #expect(try harness.store.sessions().count == 2)
         // A started row of a batch still open is not edited.
         #expect(await supervisor.handle(.reviseBrief(proposalId: id, brief: 0, revised: briefs[0]), client: nil)

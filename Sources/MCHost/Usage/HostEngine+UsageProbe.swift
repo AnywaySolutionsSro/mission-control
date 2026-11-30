@@ -111,7 +111,7 @@ extension HostEngine {
     }
 
     /// The sign-in's environment (keys and `CODEX_HOME` scrubbed), with nothing to launch.
-    private func codexProbeEnvironment() async -> [String: String] {
+    func codexProbeEnvironment() async -> [String: String] {
         Self.withoutLaunchers(await codexLoginEnvironment())
     }
 
@@ -131,12 +131,17 @@ extension HostEngine {
     /// the folders it runs in records one. Whatever is there first (a folder, a file, a link,
     /// which is removed, not followed) goes, and so do the earlier builds' `probe-*` folders.
     static func newProbeFolder(for agent: AgentKind, in parent: URL) throws -> URL {
+        try newProbeFolder(named: agent.rawValue, in: parent)
+    }
+
+    /// The probe folder `name` under `parent`, made empty the same way.
+    static func newProbeFolder(named name: String, in parent: URL) throws -> URL {
         try HostPaths.secureDirectory(parent.path)
         let files = FileManager.default
         for name in try files.contentsOfDirectory(atPath: parent.path) where name.hasPrefix(oldProbeFolderPrefix) {
             try? files.removeItem(at: parent.appendingPathComponent(name))
         }
-        let folder = parent.appendingPathComponent(agent.rawValue, isDirectory: true)
+        let folder = parent.appendingPathComponent(name, isDirectory: true)
         var info = stat()
         if lstat(folder.path, &info) == 0 { try files.removeItem(at: folder) }
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

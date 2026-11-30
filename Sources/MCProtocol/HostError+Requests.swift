@@ -45,7 +45,8 @@ extension ClientMessage {
              .setProjectLogo(let path, _, _), .previewProjectSource(let path, _, _), .browseDirectory(let path),
              .addProjectSource(let path, _, _, _, _), .removeProjectSource(let path, _),
              .addSupervisorNote(let path, _), .deleteSupervisorNote(let path, _), .recordProposalControl(_, let path, _, _),
-             .sendProposedReply(_, let path, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _):
+             .sendProposedReply(_, let path, _), .listMcpServers(_, let path?), .previewMcpChange(_, let path?, _),
+             .readFolderTrust(_, let path), .trustFolder(_, let path, _):
             path
         case .saveGoal(let goal):
             goal.projectPath
@@ -78,7 +79,7 @@ extension ClientMessage {
             clientId.uuidString
         case .beginLogin(let agent, _), .submitLoginCode(let agent, _), .cancelLogin(let agent), .updateAgent(let agent, _, _),
              .openSignInTerminal(let agent, _),
-             .resumeConversation(_, let agent, _, _, _, _, _):
+             .resumeConversation(_, let agent, _, _, _, _, _), .readFolderTrust(let agent, _), .trustFolder(let agent, _, _):
             agent.rawValue
         default:
             nil
@@ -121,6 +122,10 @@ public enum RequestName {
     public static let listMcpServers = "listMcpServers"
     public static let previewMcpChange = "previewMcpChange"
     public static let confirmMcpChange = "confirmMcpChange"
+    public static let readFolderTrust = "readFolderTrust"
+    public static let trustFolder = "trustFolder"
+    public static let startSession = "startSession"
+    public static let resumeConversation = "resumeConversation"
     public static let deleteSupervisorNote = "deleteSupervisorNote"
     public static let orderGoals = "orderGoals"
     public static let reviseBrief = "reviseBrief"

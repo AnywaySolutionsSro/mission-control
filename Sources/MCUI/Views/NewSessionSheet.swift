@@ -38,6 +38,9 @@ struct NewSessionSheet: View {
                 if model.newSessionMode == .start {
                     NewSessionOptionsRow(model: model)
                 }
+                if let failure = model.newSessionStartFailure {
+                    NewSessionStartFailure(text: failure)
+                }
                 buttons
             }
             .padding(Metrics.xl + 4)
@@ -70,7 +73,15 @@ struct NewSessionSheet: View {
                 projectList
             }
         case .agent: NewSessionAgentPicker(model: model)
-        case .permissions: PermissionModePicker(model: model)
+        case .permissions:
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                PermissionModePicker(model: model)
+                if let block = model.newSessionBypassBlock {
+                    NewSessionTrustNote(model: model, block: block)
+                }
+            }
+            // Codex's trust of the folder is asked for once the agent and the folder are picked.
+            .task(id: model.newSessionTrustPath) { model.ensureFolderTrust() }
         case .name:
             // Optional: a header line (with the name, once typed) until Tab or a click reaches it.
             if model.newSessionStep == .name {
@@ -167,7 +178,9 @@ struct NewSessionSheet: View {
     }
 
     @ViewBuilder private var submitLabel: some View {
-        if model.newSessionMode == .resume {
+        if model.newSessionStarting {
+            PillLabel(title: model.newSessionMode == .resume ? "Resuming…" : "Starting…", symbol: "hourglass", key: nil)
+        } else if model.newSessionMode == .resume {
             PillLabel(title: "Resume", symbol: "clock.arrow.circlepath", key: "⌘↩")
         } else {
             PillLabel(title: "Start session", symbol: "play.fill", key: "⌘↩")
@@ -175,12 +188,33 @@ struct NewSessionSheet: View {
     }
 
     private var canSubmit: Bool {
-        model.newSessionProjectPath != nil && (model.newSessionMode == .start || !model.newSessionConversations.isEmpty)
+        model.newSessionProjectPath != nil && !model.newSessionStarting && model.newSessionBypassBlock == nil
+            && (model.newSessionMode == .start || !model.newSessionConversations.isEmpty)
     }
 
     func endEditing() {
         model.setEditing(.newSessionPrompt, false)
         model.setEditing(.newSessionName, false)
+    }
+}
+
+/// Why the host did not start the session, in its words, above the buttons. The panel keeps
+/// what was typed and chosen, so the start can be changed and sent again.
+struct NewSessionStartFailure: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(verbatim: text)
+        } icon: {
+            Image(systemName: "exclamationmark.octagon.fill")
+        }
+        .font(Typography.secondary.weight(.semibold))
+        .foregroundStyle(Palette.danger)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(Metrics.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.dangerSoft, in: RoundedRectangle(cornerRadius: Metrics.wellRadius, style: .continuous))
     }
 }
 

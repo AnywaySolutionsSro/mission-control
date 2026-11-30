@@ -41,7 +41,7 @@ private extension ServerMessage {
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, model: "gpt-9"))
                 == [.error("unknown model")])
             #expect(await h.engine.handle(
-                .startSession(projectPath: h.projectPath, prompt: nil, model: "opus", effort: "high")).isEmpty)
+                .startSession(projectPath: h.projectPath, prompt: nil, model: "opus", effort: "high")).isStarted)
             let id = try #require(try h.store.sessions().first?.id)
             #expect(h.recorder.specs.map(\.model) == ["opus"])
             #expect(h.recorder.specs.map(\.effort) == ["high"])
@@ -84,7 +84,7 @@ private extension ServerMessage {
     @Test func startSessionUsesTheDefaultsAndRecordsTheLaunch() async throws {
         try await withLifecycle(defaults: (nil, AgentDefaults(model: "sonnet", effort: "low"), nil)) { h in
             _ = await h.engine.handle(.listAgents)
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isStarted)
             let id = try #require(try h.store.sessions().first?.id)
             #expect(h.recorder.specs.map(\.model) == ["sonnet"])
             #expect(h.recorder.specs.map(\.effort) == ["low"])
@@ -97,7 +97,7 @@ private extension ServerMessage {
 
     @Test func invalidDefaultsAreDropped() async throws {
         try await withLifecycle(defaults: (nil, AgentDefaults(model: "gpt-6"), nil)) { h in
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isEmpty)
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil)).isStarted)
             let id = try #require(try h.store.sessions().first?.id)
             #expect(h.recorder.specs.map(\.model) == [nil])
             #expect(h.recorder.specs.map(\.conversation) == [.new(id: id)])
@@ -157,7 +157,7 @@ private extension ServerMessage {
             let listed = await h.engine.handle(.listConversations(projectPath: h.projectPath))
             guard case .conversations(_, let items) = try #require(listed.first) else { Issue.record("no list"); return }
             #expect(items.map(\.firstPrompt) == ["hello there"])
-            #expect(await h.engine.handle(request(h, id: Fake.claudeId.uppercased(), model: "haiku")).isEmpty)
+            #expect(await h.engine.handle(request(h, id: Fake.claudeId.uppercased(), model: "haiku")).isStarted)
             let session = try #require(try h.store.sessions().first)
             #expect(session.id == Fake.claudeId && session.permissionMode == .bypass && session.status == .idle)
             #expect(session.drive == .structured)
@@ -175,7 +175,7 @@ private extension ServerMessage {
         try await withLifecycle { h in
             try saveCodexRollout(h)
             _ = await h.engine.handle(.listAgents)
-            #expect(await h.engine.handle(request(h, agent: .codex, id: Fake.codexThread)).isEmpty)
+            #expect(await h.engine.handle(request(h, agent: .codex, id: Fake.codexThread)).isStarted)
             let session = try #require(try h.store.sessions().first)
             #expect(session.agent == .codex && session.id != Fake.codexThread && session.drive == .structured)
             #expect(h.recorder.specs.map(\.conversation) == [.resume(id: Fake.codexThread)])
@@ -190,7 +190,7 @@ private extension ServerMessage {
         try await withLifecycle(drivers: [:]) { h in
             try saveClaudeTranscript(h)
             let recorder = await h.subscribe()
-            #expect(await h.engine.handle(request(h)) == [.error("could not resume the conversation")])
+            #expect(await h.engine.handle(request(h)).isStartFailure(HostEngine.resumeFailed))
             #expect(try h.store.sessions().isEmpty)
             #expect(await recorder.waitFor { $0.contains(.sessionRemoved(id: Fake.claudeId)) })
             #expect(h.tmux.calls.isEmpty)

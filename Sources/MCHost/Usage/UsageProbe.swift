@@ -50,14 +50,15 @@ struct UsageProbeLines {
     }
 }
 
-/// Runs one usage probe on `transport`: starts it, runs `exchange` within `timeLimit` of awake
-/// time (`sleep`), and stops the process whatever happened, at once.
+/// Runs one short-lived probe on `transport` (a usage read, or Codex's folder trust): starts
+/// it, runs `exchange` within `timeLimit` of awake time (`sleep`), and stops the process
+/// whatever happened, at once.
 enum UsageProbeRun {
-    static func run(
+    static func run<Value: Sendable>(
         _ transport: any AgentTransport, timeLimit: Duration,
         sleep: @escaping @Sendable (Duration) async throws -> Void = BoundedWork.suspendingSleep,
-        _ exchange: @escaping @Sendable (UsageProbeLines) async -> Result<AgentLimits, UsageProbeFailure>
-    ) async -> Result<AgentLimits, UsageProbeFailure> {
+        _ exchange: @escaping @Sendable (UsageProbeLines) async -> Result<Value, UsageProbeFailure>
+    ) async -> Result<Value, UsageProbeFailure> {
         let lines: AsyncStream<TransportEvent>
         do {
             lines = try transport.start()

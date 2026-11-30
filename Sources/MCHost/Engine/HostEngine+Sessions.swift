@@ -73,16 +73,18 @@ extension HostEngine {
         var agentStarting = false
         do {
             try await begin(session, request, prompt: prompt, choice: choice, projectName: project.name, agentStarting: &agentStarting)
-            return []
+            return [.sessionStarted(sessionId: id, projectPath: project.path)]
         } catch {
             if agentStarting {
                 await abandonProposalStart(request.origin)
             } else {
                 await releaseProposalStart(request.origin)
             }
+            // Where its agent was to run (its worktree, once it has one), read before the rollback.
+            let folder = launchFolder(of: id, else: project.path)
             await rollBack(session)
             log("host: starting session \(id) failed: \(Self.startFailureCode(error))")
-            return [.error(Self.startFailed + Self.startFailureDetail(error))]
+            return [startFailure(error, folder: folder, resume: false)]
         }
     }
 
@@ -138,16 +140,11 @@ extension HostEngine {
         try? emit(.sessionRemoved(id: session.id))
     }
 
-    /// What the user is told beside "could not start session": a worktree's reason, and the
-    /// two agent failures the user can act on. Fixed words, never the agent's.
-    static func startFailureDetail(_ error: any Error) -> String {
-        switch error {
-        case let failure as WorktreeFailure: ": " + failure.message
-        case let failure as AgentFailure where failure == .apiKeyInUse: ": " + failure.message
-        case let failure as AgentFailure:
-            if case .versionUnsupported = failure { ": " + failure.message } else { "" }
-        default: ""
-        }
+    /// Where session `id`'s agent was to run, as its launch record says; `fallback` when
+    /// there is none (the start failed before it was recorded) or it cannot be read.
+    func launchFolder(of id: String, else fallback: String) -> String {
+        guard let record = try? store.launchRecord(sessionId: id) else { return fallback }
+        return record.workingDirectory
     }
 
     /// A start failure as a word for the log: an agent failure's code, else the error's type.

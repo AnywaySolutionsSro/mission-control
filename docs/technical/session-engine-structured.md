@@ -1216,7 +1216,11 @@ the engine does not start one yet.
 - **Folder trust:** a folder is loaded writable only when `AgentLaunchSpec.folderTrusted` is
   true and Codex's `config/read` shows a `trusted` entry for the folder itself in the
   user's own config layer (`CodexTrust.recordsTrust`). Otherwise the thread and every turn are read-only and ask
-  before everything, and bypass is refused.
+  before everything, and bypass is refused with `refused(CodexSession.untrustedFolder)`
+  before `thread/start` or `thread/resume`. A session's own worktree is a folder of its own:
+  Codex trusts it only once it has its own entry, so bypass in a new worktree is refused.
+  New session checks the trust first and offers **Trust this folder in Codex** (see
+  [Start outcomes and folder trust](#start-outcomes-and-folder-trust)).
 - **Turns:** `send` is `turn/start`, or `turn/steer` while a turn runs. Every turn carries
   its whole policy.
 - **Answers:** only for a request that is open, once, never an allow on an error path. A
@@ -1970,4 +1974,56 @@ MCP servers reported after the catalog replace its list. The same catalog again 
 
 ## Updating this page
 
-Each change that lands a part of the new engine documents that part here, in the same commit. Describe only what the code does. The design stays in the spec.
+Each change that lands a part of the new engine documents that part here, in the same commit. Describe only what the code does. The design stays in the spec.## Start outcomes and folder trust
+
+CDX1. Host: `Sources/MCHost/Engine/HostEngine+StartOutcome.swift`,
+`HostEngine+FolderTrust.swift`; client: `Sources/MCUI/Model/AppModel+StartOutcome.swift`,
+`AppModel+FolderTrust.swift`, `Sources/MCUI/Views/NewSessionTrustNote.swift`.
+
+- **A start's answer** (`HostFeature.startOutcomes`). `startSession` and
+  `resumeConversation` answer the client that asked with `sessionStarted(sessionId:
+  projectPath:)` once the agent runs. A start that fails after its session was stored is
+  rolled back as before and answered with `failure(HostError(.failed, reason:))`
+  (`HostEngine.startFailure`). `StartFailureReason` comes from the error
+  (`startFailureReason`): `untrustedFolder` for `refused(CodexSession.untrustedFolder)`,
+  `signInRequired`, `apiKeyInUse`, `unsupportedVersion`, `worktree`, else `agentFailed`. The
+  words are fixed, never the agent's: "Codex doesn't trust ~/…, so it refuses Allow
+  everything there." (the folder the agent was to run in, with the Studio's home as `~`,
+  `FolderTrust.shown`), or "could not start session: " / "could not resume the
+  conversation: " and the failure's own message. A client without structured errors gets
+  the same words as `error`. `startFork` and a grant's start read the failure's text.
+- **Trust in New session** (`HostFeature.folderTrust`). With Codex picked (or a Codex
+  conversation highlighted on **Resume**) and a project picked, the client sends
+  `readFolderTrust` once per folder while the panel is open (`AppModel.ensureFolderTrust`,
+  also from the permissions step's `.task`). `AppModel.newSessionBypassBlock` says why
+  **Allow everything** cannot start: `checking`, `untrusted`, `unreadable(reason)`, or
+  `worktree` (a new worktree is a folder Codex does not trust). While it is set,
+  `submitNewSession` sends nothing and goes to the permissions step. The host answers from
+  `CodexTrustProbe.read` ([codex-app-server.md](codex-app-server.md#asking-codex-to-record-trust)).
+  Both trust requests are answered in the background (`ClientMessage.answersInBackground`),
+  so Interrupt and Send never wait behind a probe. One probe runs and at most three wait
+  (`HostEngine.maxTrustWaiting`); a read never takes the last place, kept for Trust; two
+  reads of one folder share one probe.
+- **The trust action.** **Trust this folder in Codex…** shows `FolderTrust.confirmation`
+  ("Codex will record that it trusts ~/…."), built from the host's answer for the same
+  `projectPath` that `trustFolder` then sends, with that full path under it.
+  `FolderTrust.displayPath` shows the host's `~` form only when it names the same folder and
+  `~` stands for a macOS home folder (`/Users/<name>`, `/var/root`); otherwise the full path. From a laptop the client signs
+  `PresenceStatement.trustFolder(agent:path:)`; a declined prompt sends nothing. The
+  confirmation also shows `FolderTrust.disclosure`. The host refuses a folder that is the
+  home, `/` or a system tree, is not its own real path, or lies inside a Git repository
+  without being its top level (`HostEngine.recordingRefusal`), and reports any other
+  `projects` entry Codex wrote (in `failure`, and in the host log with the cleaned keys); a client shows that report in the note, or once as an info toast when the reading says trusted (`AppModel.applyFolderTrust`). It answers with a new reading; **Allow everything** is allowed only when that reading says
+  `trusted`. A reading or recording that failed is shown in the note with **Check again**.
+- **The panel waits.** With `startOutcomes`, the panel stays open after **Start session**
+  or **Resume** (`newSessionStarting`), keeping the name, the first prompt, the choices and
+  the highlighted conversation. `sessionStarted` closes it and opens the session; the
+  `sessionUpdated` of a start in flight opens nothing, so a start that fails never leaves an
+  ended session with **Resume** on screen. A failure is shown above the buttons
+  (`newSessionStartFailure`), not as a toast; `untrustedFolder` reads the trust again and
+  goes back to the permissions step. A dropped link ends the wait with
+  `AppModel.startLinkLost`. With an older host the panel closes at once and nothing is
+  checked, as before.
+- **Claude** has no such refusal: `claude -p` asks no folder-trust question and starts in
+  every mode, so nothing is checked for it.
+

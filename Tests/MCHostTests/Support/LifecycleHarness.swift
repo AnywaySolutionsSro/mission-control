@@ -123,6 +123,11 @@ enum Fake {
 /// app-server) with `environment` added to the agents' environment, plus a
 /// temporary home with `~/.local/bin/codex` and one scanned project, `demo`.
 struct LifecycleHarness {
+    /// A new folder for a harness: its project is `projects/demo` under it.
+    static func newBase() -> URL {
+        URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
+    }
+
     let engine: HostEngine
     let store: Store
     let tmux: FakeTmux
@@ -146,9 +151,11 @@ struct LifecycleHarness {
         claudeInstalled: Bool = true,
         runtime given: AgentRuntime? = nil,
         environment extra: [String: String] = [:],
-        drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil
+        drivers givenDrivers: [AgentKind: ScriptedRuntime.Driver]? = nil,
+        base givenBase: URL? = nil,
+        gitTools: GitTools = .none
     ) throws {
-        base = URL(fileURLWithPath: realTemporaryDirectory()).appendingPathComponent("mc-lc-" + UUID().uuidString.prefix(8))
+        base = givenBase ?? Self.newBase()
         let projects = base.appendingPathComponent("projects")
         let demo = projects.appendingPathComponent("demo")
         try FileManager.default.createDirectory(at: demo.appendingPathComponent(".git"), withIntermediateDirectories: true)
@@ -192,7 +199,8 @@ struct LifecycleHarness {
             store: store, rules: RuleEngine(home: HostEngine.noHome),
             tmux: TmuxController(runner: tmux, tmux: URL(fileURLWithPath: "/t"), server: "mc-fake", sleep: { _ in }),
             notifier: nil, paths: paths, config: config, clock: { clock.now },
-            gitTools: .none, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root), review: ChangeReview.none,
+            gitTools: gitTools, hookProcesses: FakeHookProcesses(), lifecycle: lifecycle, git: .none(hostRoot: paths.root),
+            review: gitTools == .none ? ChangeReview.none : nil,
             runtime: given ?? scripted,
             agentEnvironment: { extra.merging(["HOME": agentHome, "PATH": "/usr/bin:/bin"]) { _, fixed in fixed } },
             orphanProbe: DriveScripts.probe)

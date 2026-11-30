@@ -240,7 +240,7 @@ Only `HostEngine.decide` writes a user's answer, and only three callers reach it
 
 An agent asks before it works in a folder it has not seen. Accepting lets that folder's own hooks, MCP servers and permission rules run. Nothing in Octopod answers such a question: the host types into no pane and reads no screen.
 
-- A trust question is answered in a terminal only ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)).
+- A trust question is answered in a terminal ("Open in terminal", [client-structured-sessions.md](client-structured-sessions.md#terminal-hand-off)), or, for Codex, by **Trust this folder in Codex** in New session: on the user's click, Codex itself records the trust ([codex-app-server.md](codex-app-server.md#asking-codex-to-record-trust)). Octopod never answers one on its own.
 - For Codex in an untrusted folder the session runs read-only and shows the `untrustedFolder` banner ([codex-app-server.md](codex-app-server.md#launch-and-policy)).
 - The terminal engine's `ClientMessage.answerTrustPrompt` is still read from an older client and refused with "not available" (code `unavailable`). `SessionInfo` has no `trustPrompt` any more; an older host's key is ignored.
 

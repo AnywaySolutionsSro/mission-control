@@ -69,13 +69,21 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// in to a server (`SessionCommand.mcpLogin`). A client sends none of them to a host
     /// without it.
     case mcpServers
+    /// Reads whether Codex trusts a listed project (`readFolderTrust`) and asks Codex to
+    /// record that it does (`trustFolder`), answering both with `folderTrust`. A client sends
+    /// neither to a host without it, and checks no trust in New session.
+    case folderTrust
+    /// Answers every `startSession` and `resumeConversation` with `sessionStarted` once the
+    /// agent runs, or with a `failure` that carries its `reason`. Only with such a host does
+    /// New session stay open until the start is answered; with an older one it closes at once.
+    case startOutcomes
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
-        .messageAuthors, .agentUsage, .mcpServers,
+        .messageAuthors, .agentUsage, .mcpServers, .folderTrust, .startOutcomes,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

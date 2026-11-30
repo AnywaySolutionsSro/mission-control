@@ -174,7 +174,7 @@ private let conversation = "55555555-5555-4555-8555-555555555555"
         defer { h.cleanup() }
         let events = await h.subscribe()
         let reply = await h.engine.handle(.startSession(projectPath: h.project, prompt: nil, permissionMode: .rules, agent: .claude))
-        #expect(reply == [])
+        #expect(reply.isStarted)
         let id = DriveScripts.sessionId(1)
         let recorded = try #require(try h.store.recordedProcesses().first)
         #expect(recorded.sessionId == id)

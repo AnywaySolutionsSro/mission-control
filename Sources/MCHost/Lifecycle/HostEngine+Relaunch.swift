@@ -123,7 +123,8 @@ extension HostEngine {
         let session = SessionInfo(
             id: id, name: SessionNaming.name(project: project.name, id: id), projectPath: project.path, status: .idle,
             lastActivity: clock(), task: nil, agent: request.agent, permissionMode: request.mode, drive: .structured)
-        return await launchResumed(session, conversation: conversation, choice: choice)
+        let replies = await launchResumed(session, conversation: conversation, choice: choice)
+        return replies.isEmpty ? [.sessionStarted(sessionId: id, projectPath: project.path)] : replies
     }
 
     static let resumeFailed = "could not resume the conversation"
@@ -150,7 +151,7 @@ extension HostEngine {
         } catch {
             await rollBack(session)
             log("host: resuming a conversation failed: \(Self.startFailureCode(error))")
-            return [.error(Self.resumeFailed + Self.startFailureDetail(error))]
+            return [startFailure(error, folder: session.projectPath, resume: true)]
         }
     }
 

@@ -418,6 +418,41 @@ from. In `level`, a path must be absolute without `.` or `..` parts, paths are c
 written (the caller passes the real path), two spellings of one folder must agree, and
 anything unreadable is untrusted.
 
+### Asking Codex to record trust
+
+**Trust this folder in Codex** in New session (CDX1) is the one place Octopod makes Codex
+record trust, and only after the user's click. Octopod still never writes the file: Codex
+does, as it does when a terminal user answers its trust question. `CodexTrustProbe`
+(`Sources/MCHost/Agents/Codex/AppServer/CodexTrustProbe.swift`) runs on a short-lived
+`codex app-server` started by `HostEngine+FolderTrust.swift`:
+
+- `read(transport:cwd:)`: `initialize` (the supported minor), `initialized`,
+  `config/read {cwd, includeLayers: true}`, judged by `CodexTrust.recordsTrust`. Nothing is
+  written.
+- `record(transport:cwd:)`: the same greeting, `account/read` (the ChatGPT subscription, or
+  `notSubscription`), `config/read`; a folder already trusted is left alone. Otherwise one
+  `thread/start {cwd, sandbox: "workspace-write", approvalPolicy: "on-request",
+  config: {"features.hooks": false}}`: Codex writes `[projects."<folder>"] trust_level =
+  "trusted"` while it loads that thread (probes.md, case (b)). No `turn/start` is sent, and a
+  thread with no turns is never saved (probes.md, "Zero-turn thread"), so nothing shows in
+  the Resume list. A last `config/read` says whether Codex recorded it.
+
+`record` reads the merged `projects` table before the thread load and after it, and returns
+every other key whose entry appeared or changed (`TrustRecording.otherFolders`, at most 8,
+cleaned); the host reports them in the answer's `failure`. The thread load makes Codex load
+the folder's own settings, so MCP servers in the user's or the project's
+`.codex/config.toml` may start for it. The repository has no evidence that a per-thread
+`config` override of `mcp_servers` is accepted, so none is sent; live check 2.18 records
+what starts. The host asks only for a folder that is its own real path and either outside
+Git or its repository's top level (`HostEngine.recordingRefusal`).
+
+The repository's schema notes list no direct config-write request that Octopod may use:
+`config/value/write` and `config/batchWrite` write the user's global Codex state and are
+banned (`CodexMethodTests`, spec §9), so the thread load is the Codex-owned way. A folder
+that is not a plain absolute path that shows as it is (`CodexTrustProbe.isAskable`) is never
+sent. Lines and time are bounded as for the usage probe (`UsageProbeRun`, `UsageProbeLines`,
+30 s), and the process is stopped at the end whatever happened.
+
 A session treats its folder as trusted only when both hold:
 
 1. `AgentLaunchSpec.folderTrusted` is true, and

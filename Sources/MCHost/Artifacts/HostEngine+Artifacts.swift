@@ -5,12 +5,12 @@ import MCProtocol
 /// request to `ArtifactService`, naming the client so rate limits and packed downloads are
 /// per connection.
 extension HostEngine {
-    /// `handle(_:from:)` for a caller known only by its id: artifact requests are answered
-    /// for `client`. A control connection passes its `TimelineClient`, whose id is the same
-    /// (`handle(_:from:)` comes here for artifact requests).
+    /// The artifact requests of a caller known only by its id, answered for `client`.
+    /// `handle(_:client: ClientOutbox?)` comes here only after its presence and notes checks;
+    /// nothing else in the app calls it. Any other message is refused here, never handled
+    /// without those checks.
     public func handle(_ message: ClientMessage, client: UUID) async -> [ServerMessage] {
-        if let replies = await artifactReplies(message, client: client) { return replies }
-        return await handle(message)
+        await artifactReplies(message, client: client) ?? [.error(ControlServer.unsupportedMessage)]
     }
 
     /// Deletes what `client` prepared or was uploading; called when its connection ends.
@@ -88,10 +88,10 @@ extension HostEngine {
 
 extension ClientMessage {
     /// Answered without holding up the connection's next request: packing a bundle, or a
-    /// usage check that starts an agent.
+    /// usage check or a folder-trust probe that starts an agent.
     var answersInBackground: Bool {
         switch self {
-        case .prepareArtifactDownload, .refreshUsage: true
+        case .prepareArtifactDownload, .refreshUsage, .readFolderTrust, .trustFolder: true
         default: false
         }
     }

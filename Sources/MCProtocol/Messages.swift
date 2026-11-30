@@ -414,6 +414,16 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case confirmMcpChange(token: UUID, proof: PresenceProof? = nil)
     /// The user cancelled the preview `token`: the host forgets it (and the secrets it holds).
     case discardMcpChange(token: UUID)
+
+    // Folder trust (`HostFeature.folderTrust`). A client sends neither to a host without it.
+    /// Whether `agent` (Codex) trusts listed project `projectPath`, read from the agent
+    /// itself: answered with `folderTrust`. Nothing is written.
+    case readFolderTrust(agent: AgentKind, projectPath: String)
+    /// **Trust this folder in Codex**: asks the agent itself to record that it trusts listed
+    /// project `projectPath`, then reads the trust again: answered with `folderTrust`. From a
+    /// laptop it needs a proof for exactly that agent and folder
+    /// (`PresenceStatement.trustFolder`).
+    case trustFolder(agent: AgentKind, projectPath: String, proof: PresenceProof? = nil)
 }
 
 public enum ServerMessage: Codable, Sendable, Hashable {
@@ -586,6 +596,12 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case mcpChangePreview(McpChangePreview)
     /// What a confirmed change came to (`confirmMcpChange`).
     case mcpChangeResult(McpChangeResult)
+    /// The answer to `readFolderTrust` and `trustFolder` (`HostFeature.folderTrust`).
+    case folderTrust(FolderTrust)
+    /// The answer to a `startSession` or `resumeConversation` whose agent started
+    /// (`HostFeature.startOutcomes`), to the client that asked: the session to open. A start
+    /// that failed is answered with a `failure` that carries its `reason` instead.
+    case sessionStarted(sessionId: String, projectPath: String)
 }
 
 /// One "Don't suggest this again": a subject of `kind`, or (nil) the whole kind.

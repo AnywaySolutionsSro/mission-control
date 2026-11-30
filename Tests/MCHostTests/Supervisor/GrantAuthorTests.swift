@@ -128,7 +128,7 @@ import Testing
         // The user's click starts it.
         #expect(await engine.handle(.startSession(
             projectPath: harness.projectPath, prompt: "Do it", permissionMode: .rules, agent: .claude,
-            origin: StartOrigin(proposal: record.proposal.id, brief: 0))) == [])
+            origin: StartOrigin(proposal: record.proposal.id, brief: 0))).isStarted)
         let session = try #require(try harness.store.sessions().first)
         #expect(await supervisor.grantsState().sessions.isEmpty)
         let grant = try #require(GrantDraft(

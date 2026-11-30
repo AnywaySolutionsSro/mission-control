@@ -782,7 +782,7 @@ extension ServerMessage {
         async let first = engine.handle(start)
         async let second = engine.handle(start)
         let replies = await [first, second].sorted { $0.count < $1.count }
-        #expect(replies == [[], [.error(SupervisorService.alreadyStarted)]])
+        #expect(replies.count == 2 && replies[0].isStarted && replies[1] == [.error(SupervisorService.alreadyStarted)])
         #expect(try harness.store.sessions().count == 1)
         let session = try #require(try harness.store.sessions().first)
         #expect(try BoardStore(store: harness.store).board()[0].steps[0].sessionId == session.id)
@@ -828,7 +828,7 @@ extension ServerMessage {
         let otherProof = try laptop.proof(.startBrief(proposalId: id, brief: 0, content: other), at: harness.clock.now)
         #expect(await start(otherProof) == [.error(PresenceGate.Refusal.invalid.message)])
         let proof = try laptop.proof(.startBrief(proposalId: id, brief: 0, content: brief), at: harness.clock.now)
-        #expect(await start(proof) == [])
+        #expect(await start(proof).isStarted)
         #expect(try harness.store.sessions().count == 1)
         // A record the host does not hold has no statement: the request is refused outright.
         await #expect(throws: ToolRefusal(SupervisorService.unknownProposal)) {
@@ -851,10 +851,10 @@ extension ServerMessage {
         // kept): rolled back, the claim given back again.
         try harness.store.rawDatabase.execute(
             "CREATE TRIGGER events_broken BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'broken'); END")
-        #expect(await engine.handle(start) == [.error(HostEngine.startFailed)])
+        #expect(await engine.handle(start).isStartFailure())
         try harness.store.rawDatabase.execute("DROP TRIGGER events_broken")
         #expect(try harness.store.sessions().isEmpty)
-        #expect(await engine.handle(start) == [])
+        #expect(await engine.handle(start).isStarted)
         #expect(try harness.store.sessions().count == 1)
     }
 

@@ -17,7 +17,7 @@ extension EngineHarness {
     func start(prompt: String? = nil, agent: AgentKind = .claude, mode: PermissionMode = .rules) async throws -> String {
         let before = Set(await sessions().map(\.id))
         let reply = await engine.handle(.startSession(projectPath: project, prompt: prompt, permissionMode: mode, agent: agent))
-        #expect(reply == [])
+        #expect(reply.count == 1 && reply.allSatisfy { if case .sessionStarted = $0 { true } else { false } }, "\(reply)")
         return try #require(await sessions().first { !before.contains($0.id) }?.id)
     }
 

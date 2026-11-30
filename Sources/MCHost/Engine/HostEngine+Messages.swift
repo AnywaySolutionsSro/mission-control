@@ -101,6 +101,10 @@ extension HostEngine {
             return await handleLifecycle(message)
         case .listMcpServers(let agent, let projectPath):
             return await listMcpServers(agent, projectPath)
+        case .readFolderTrust(let agent, let projectPath):
+            return await readFolderTrust(agent, projectPath)
+        case .trustFolder(let agent, let projectPath, _):
+            return await trustFolder(agent, projectPath)
         case .previewMcpChange(let agent, let projectPath, let change):
             return await previewMcpChange(agent, projectPath, change)
         case .confirmMcpChange(let token, _):

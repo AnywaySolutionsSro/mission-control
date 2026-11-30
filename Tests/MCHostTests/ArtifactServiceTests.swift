@@ -496,8 +496,8 @@ final class BlockingGate: Sendable {
                 .readDownloadChunk(downloadId: download, offset: 0, length: 1), client: client)) == .unknownDownload)
             #expect(await h.engine.handle(.releaseArtifactDownload(downloadId: download), client: client).isEmpty)
             await h.engine.clientDisconnected(client)
-            // Other messages go through the ordinary handler.
-            #expect(await h.engine.handle(.interrupt(sessionId: "nope"), client: client) == [.error("unknown session")])
+            // Other messages are refused here: none skips the ordinary handler's checks this way.
+            #expect(await h.engine.handle(.interrupt(sessionId: "nope"), client: client) == [.error(ControlServer.unsupportedMessage)])
         }
     }
 }

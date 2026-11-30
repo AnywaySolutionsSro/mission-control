@@ -121,20 +121,20 @@ import Testing
         let origin = StartOrigin(messageId: message, ideaId: nil)
         let start = ClientMessage.startSession(projectPath: harness.projectPath, prompt: "Do it", origin: origin)
 
-        #expect(await engine.handle(start) == [])
+        #expect(await engine.handle(start).isStarted)
         let session = try #require(try harness.store.sessions().first)
         #expect(try ledger.thread(projectPath: harness.projectPath).first?.started?.sessionId == session.id)
         #expect(await engine.handle(start) == [.error(SupervisorService.alreadyStarted)])
         #expect(try harness.store.sessions().count == 1)
         // Without an origin (New session), nothing is asked or recorded.
-        #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Do it")) == [])
+        #expect(await engine.handle(.startSession(projectPath: harness.projectPath, prompt: "Do it")).isStarted)
         #expect(try ledger.starts(projectPath: harness.projectPath).count == 1)
     }
 
     @Test func anEngineWithoutASupervisorStartsAndRecordsNothing() async throws {
         try await withHarness { h in
             let origin = StartOrigin(messageId: UUID(), ideaId: nil)
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, origin: origin)) == [])
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, origin: origin)).isStarted)
             #expect((try? h.store.sessions().count) == 1)
         }
     }

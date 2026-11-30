@@ -77,7 +77,7 @@ import Testing
     private func start(_ h: LifecycleHarness, _ agent: AgentKind) async throws -> String {
         let before = Set(try h.store.sessions().map(\.id))
         let reply = await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: nil, permissionMode: .rules, agent: agent))
-        #expect(reply == [])
+        #expect(reply.isStarted)
         let id = try #require(try h.store.sessions().first { !before.contains($0.id) }?.id)
         #expect(await eventually { await h.engine.liveSessionIds.contains(id) })
         return id

@@ -52,6 +52,17 @@ Some requests need a Touch ID confirmation from the laptop (see [Touch ID confir
 - The agent's sign-in ended: press **Sign in** on the banner (see [Agents and sign-in](agents-and-sign-in.md)).
 - "Octopod is still reading what this session's agent did while Octopod was away. Try again in a moment.": after a restart of the Studio, Octopod reads what an agent that ended meanwhile did before the session takes a message, a restart, an end or a terminal. Usually this takes a second or two. Send again shortly.
 
+## A session doesn't start
+
+New session stays open and says why above its buttons. What to do:
+
+- "Codex doesn't trust ~/…, so it refuses Allow everything there.": Codex runs **Allow everything** only in a folder it trusts. Use **Trust this folder in Codex…** or **Use Rules engine instead** in the Permissions step (see [Codex and folders it doesn't trust](sessions.md#codex-and-folders-it-doesnt-trust)).
+- "could not start session: Codex is not signed in on the Studio.": sign Codex in (see [Agents and sign-in](agents-and-sign-in.md)).
+- "could not start session: This session would bill an API key, so it was stopped.": the agent is signed in with an API key. Sign in with the subscription instead.
+- "could not start session: This version of the agent is not supported. …": update the agent on the Studio.
+- "could not start session: The agent did not answer in time." or another reason: try again; if it keeps failing, the Studio's log says more.
+- **Allow everything** is off with **A new worktree is a folder Codex doesn't trust yet**: turn **Separate worktree** off under **Options**, or use the Rules engine.
+
 ## "This conversation is still open in the terminal session …"
 
 A terminal from before the update still runs that conversation, and Octopod won't start a second agent on it. Press **End** on that row of the banner at the top of the window, then resume again. See [Terminal sessions from before the update](health-and-housekeeping.md#terminal-sessions-from-before-the-update).

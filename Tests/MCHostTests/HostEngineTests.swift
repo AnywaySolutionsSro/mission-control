@@ -86,7 +86,7 @@ import Testing
     @Test(arguments: ["", "  \n "])
     func aBlankPromptIsNoPrompt(_ prompt: String) async throws {
         try await withHarness { h in
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt)).isEmpty)
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: prompt)).isStarted)
             // The agent was started and got no message.
             let started = try #require(try h.store.sessions().first?.id)
             let agent = try #require(h.agents.agent(of: started))
@@ -99,7 +99,7 @@ import Testing
     @Test func startSessionCapsThePrompt() async throws {
         try await withHarness { h in
             let atCap = String(repeating: "p ", count: HostEngine.maxTextBytes / 2)
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: atCap)).isEmpty)
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: atCap)).isStarted)
             let over = atCap + "p"
             #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: over)) == [.error("prompt too long")])
         }
@@ -164,7 +164,7 @@ import Testing
 
     @Test func promptsMayContainNewlinesAndTabs() async throws {
         try await withHarness { h in
-            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "fix\nthe\tbug")).isEmpty)
+            #expect(await h.engine.handle(.startSession(projectPath: h.projectPath, prompt: "fix\nthe\tbug")).isStarted)
             let started = try #require(try h.store.sessions().first?.id)
             let agent = try #require(h.agents.agent(of: started))
             #expect(agent.calls.sends == ["fix\nthe\tbug"])
