@@ -6,7 +6,34 @@ import MCProtocol
 extension AppModel {
     /// The dashboard as it reads now (countdowns follow `now`).
     public var dashboard: DashboardModel {
-        DashboardModel.make(dashboardData, sessions: sessions, now: now)
+        DashboardModel.make(dashboardData, sessions: sessions, installed: installedAgents, now: now)
+    }
+
+    /// The agents the inventory found installed; nil before it is known.
+    var installedAgents: Set<AgentKind>? {
+        agents.inventory.isEmpty ? nil : Set(agents.inventory.filter(\.installed).map(\.agent))
+    }
+
+    static let usageRefreshEvery: TimeInterval = 60
+    static let usageRefreshHelp = "Reads Claude's and Codex's limits now. It starts each agent briefly; "
+        + "starting Claude runs your SessionStart hooks, plugins and MCP servers. Once a minute at most."
+
+    /// The Studio reads the agents' usage on request (`ClientMessage.refreshUsage`).
+    public var offersUsageRefresh: Bool { hostFeatures.contains(.agentUsage) }
+
+    /// A refresh was asked for less than `usageRefreshEvery` ago.
+    public var usageRefreshWaits: Bool {
+        lastUsageRefresh.map { now.timeIntervalSince($0) < Self.usageRefreshEvery } ?? false
+    }
+
+    /// Asks the Studio to read each shown agent's usage now, on the user's click. Claude is read
+    /// only this way while none of its sessions runs.
+    public func refreshUsage() {
+        guard offersUsageRefresh, !usageRefreshWaits else { return }
+        lastUsageRefresh = now
+        for agent in UsageMeters.shownAgents(dashboardData, installed: installedAgents) {
+            onSend(.refreshUsage(agent: agent))
+        }
     }
 
     func healthAreaChanged(from old: AppArea) {
@@ -36,6 +63,14 @@ extension AppModel {
         applyClaudeUsage(ClaudeUsage(
             weekly: window(usage.sevenDayPercent, usage.sevenDayResetsAt, minutes: 7 * 24 * 60),
             fiveHour: window(usage.fiveHourPercent, usage.fiveHourResetsAt, minutes: 5 * 60)))
+    }
+
+    /// Each agent's windows (`ServerMessage.agentUsage`): the full set, so an agent the host no
+    /// longer reports is forgotten.
+    func applyAgentUsage(_ reports: [AgentUsage]) {
+        var byAgent: [AgentKind: AgentUsage] = [:]
+        for report in AgentUsage.bounded(reports) { byAgent[report.agent] = report }
+        dashboardData.agentUsage = byAgent
     }
 
     /// A session's context and cost as its row reports them (the status line's values); a

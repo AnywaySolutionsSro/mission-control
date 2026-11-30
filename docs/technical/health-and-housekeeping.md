@@ -5,7 +5,7 @@ The dashboard shows how the Studio is doing, how much of the agents' limits is u
 | Area | Host code | Protocol types | Client code |
 |---|---|---|---|
 | Health | `Sources/MCHost/Health/` | `Sources/MCProtocol/Health.swift` | `Sources/MCUI/Model/Dashboard/` |
-| Subscription usage | `Sources/MCHost/Engine/HostEngine+Usage.swift` | `Sources/MCProtocol/SubscriptionUsage.swift` | `Sources/MCUI/Views/Dashboard/SidebarUsageMeter.swift` |
+| Subscription usage | `Sources/MCHost/Engine/HostEngine+Usage.swift`, `Sources/MCHost/Usage/` | `Sources/MCProtocol/AgentUsage.swift`, `Sources/MCProtocol/SubscriptionUsage.swift` | `Sources/MCUI/Model/Dashboard/UsageMeters.swift`, `Sources/MCUI/Views/Dashboard/SidebarUsageMeter.swift` |
 | Housekeeping | `Sources/MCHost/Housekeeping/` | `Sources/MCProtocol/Housekeeping.swift` | `Sources/MCUI/Model/Dashboard/HousekeepingModels.swift` |
 
 ## Health
@@ -45,25 +45,77 @@ The probes are `/usr/bin/vm_stat`, `/usr/sbin/sysctl` (`hw.memsize`, `hw.ncpu`, 
 
 ## Subscription usage
 
+The host keeps each agent's latest windows in `HostEngine.limits` (`AgentLimits`: `windows`, `rejected`, `usingOverage`, `observedAt`). A window is a `UsageWindow`: `usedPercent`, `resetsAt`, `windowMinutes`, `observedAt`, and two optional fields:
+
+- `model`: the model a window counts alone ("Fable" for `seven_day_fable`); nil for a window every model counts toward. Cleaned by `TextSanitizer` and at most 24 characters.
+- `resetEarlyAt`: when the host saw the window reset early (see below).
+
+An older peer ignores both. A `UsageWindow` older than 15 minutes counts as stale (`UsageWindow.staleAfter`).
+
 ### Claude
 
-A Claude session's driver reports the subscription's windows from the stream's `rate_limit_event` (`ClaudeUsage`, as `AgentEvent.limits`).
+Claude names its windows: `five_hour`, `seven_day`, and `seven_day_<model>` for a per-model weekly limit. `ClaudeWindows` (`Sources/MCHost/Agents/Claude/Stream/ClaudeWindows.swift`) reads a name as its length and model:
 
-- `HostEngine.limitsArrived` (`Sources/MCHost/Engine/HostEngine+Usage.swift`) keeps the latest report per agent. Claude's five-hour and seven-day windows become `SubscriptionUsage`, rounded to a tenth of a percent.
-- The limits travel as `HostEvent.usage(SubscriptionUsage)`: `fiveHourPercent`, `fiveHourResetsAt`, `sevenDayPercent`, `sevenDayResetsAt`, `observedAt`. Every limit is optional. A report without either window says nothing new.
-- Only a change is broadcast. A new subscriber gets the latest `usage` right after its snapshot.
-- A session's model, context used and cost come from its driver's `metrics` (`SessionReducer`).
+- the model is the suffix, one lower-case word of ASCII letters and digits, at most 16 bytes, capitalised;
+- `oauth`, `cowork`, `overage` and `extra` are not models, and any other name is no window;
+- a map is read for at most 16 names, in sorted order;
+- a reset time must be in the future and at most 31 days away. It is read as seconds since 1970 or as an ISO 8601 date.
 
-`SessionInfo.costUSD` is a list-price estimate. On a subscription it is not a bill.
+The sources:
+
+- **A session's stream:** `rate_limit_event`'s `rate_limit_info` (`ClaudeRateLimit`). It names one window (`rateLimitType`, `utilization` 0…1, `resetsAt`) and carries `unifiedWindows`, a map of every window by name. `ClaudeUsage.limits` reads both and keeps the windows it was not told about. `isUsingOverage` becomes `usingOverage`; `rejected` is set only when the window is used up and overage does not cover it. The recorded events (`claude/lines-live-turn.jsonl`, `lines-tasks.jsonl`) carry only `seven_day`.
+- **The `get_usage` control request:** `rate_limits`, a map by name with `utilization` in percent and `resets_at` (`ClaudeUsage.limits(usageReply:at:)`). The usage probe uses it. The fixture `claude/usage.agentscript` is shaped after the control schema; no live answer was recorded.
+
+`HostEngine.limitsArrived` merges a Claude report into the windows it holds (`ClaudeWindows.merged`). Claude's every-model five-hour and seven-day windows still go to every client as `HostEvent.usage(SubscriptionUsage)`, rounded to a tenth of a percent. Only a change is broadcast, and a new subscriber gets the latest right after its snapshot.
+
+A session's model, context used and cost come from its driver's `metrics` (`SessionReducer`). `SessionInfo.costUSD` is a list-price estimate. On a subscription it is not a bill.
 
 ### Codex
 
-A Codex session's driver reports its plan's windows from `account/rateLimits/read` at start and `account/rateLimits/updated` (`CodexUsage`).
+A Codex session's driver reports its plan's windows from `account/rateLimits/read` at start and `account/rateLimits/updated` (`CodexUsage`). A Codex report replaces the one before. `HostEngine.codexLimits()` gives it as `CodexLimits` (`primary`, `secondary`) to the health sample (`HealthSampler.codexLimits`, wired by `HealthMonitor.forHost`). Nothing is read from disk.
 
-- `HostEngine.codexLimits()` gives the latest report as `CodexLimits` (`primary`, `secondary`) to the health sample (`HealthSampler.codexLimits`, wired by `HealthMonitor.forHost`).
-- Nothing is read from disk. Before any Codex session has reported, the sample has no Codex limits.
+### Usage probes
 
-A `UsageWindow` older than 15 minutes counts as stale (`UsageWindow.staleAfter`).
+The host can read an agent's windows itself with a short-lived, read-only probe (`Sources/MCHost/Usage/HostEngine+UsageProbe.swift`):
+
+- **Codex, by itself.** `maintain()` calls `usageProbeTick()` every 5 seconds. Codex's probe starts only when a client is subscribed, no Codex session has a live driver (`agentRuns`), its last reading and its last probe are both older than `codexProbeInterval` (300 s), and no Codex probe runs (`codexProbeDue`).
+- **Either agent, on the user's click.** `ClientMessage.refreshUsage(agent:)` (`refreshUsage`) runs one probe and answers with `agentUsage`, or with an error: "Usage was checked less than a minute ago." within `usageRefreshEvery` (60 s) of the last click for that agent, "Usage is being checked." while one runs, "Claude is not installed or not signed in.", or "Claude's usage could not be read. The Studio's log says why.". It is answered off the connection's lanes (`answersInBackground`).
+- **Claude is never probed by itself.** Starting Claude runs the user's SessionStart hooks, plugins and MCP servers (the recorded handshake shows `SessionStart:startup` at `initialize`), so it happens only on the user's click. Between clicks, Claude's windows come from its live sessions.
+
+Every probe needs an `AgentLifecycle` whose inventory found the agent usable and not signed out (`AgentProbe.usable`, `loggedIn != false`); otherwise it reads nothing (`UsageProbeFailure.unavailable`). It runs the inventory's executable (the configured path) with the home folder as its working directory. Its environment is the sessions' environment with API keys scrubbed: Codex's is the sign-in's (`codexLoginEnvironment`, no `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`); Claude's drops every `CLAUDE*` and `ANTHROPIC*` variable except `CLAUDE_CONFIG_DIR`, as `ClaudeLaunch` does. `BROWSER`, `GH_BROWSER`, `GIT_EDITOR`, `EDITOR`, `VISUAL` and `PAGER` are `/usr/bin/true` (`noLaunchEnvironment`).
+
+- `CodexUsageProbe` runs `codex app-server --disable hooks -c check_for_update_on_startup=false` (`codexProbeArguments`) and writes `initialize`, `initialized` and `account/rateLimits/read`. It starts no thread. The recorded handshake (`codex/handshake.agentscript`) shows MCP servers starting only after `thread/start`, and hook notifications name a thread; `--disable hooks` turns the user's hooks off for the process whatever Codex does (research 7b). The `userAgent` must pass `CodexVersionGate`.
+- `ClaudeUsageProbe` runs `claude -p --input-format stream-json --output-format stream-json --verbose` and sends the `initialize` and `get_usage` control requests, then closes its input. No user message is sent, so no model turn runs. The login must be `firstParty` with a `subscriptionType`, and the version at least `ClaudeLaunch.minimumVersion`.
+
+Both read through `UsageProbeLines` (at most 64 lines; a line over 64 KiB is skipped unread) within a time limit (Codex 20 s, Claude 30 s, `BoundedWork` on awake time). The process is stopped whatever happened. A failure (`UsageProbeFailure`) is logged and reads nothing; Codex's next probe waits for the interval. A reading older than the one held is dropped (`limitsProbed`).
+
+### Every agent's windows on the wire
+
+A host that announces `HostFeature.agentUsage` sends `ServerMessage.agentUsage([AgentUsage])` to each client whose `hello` announced `ClientFeature.agentUsage` (`UsageState.readers`, passed by `ControlServer` to `subscribe(from:remote:features:)`). An older client is never sent it.
+
+- `AgentUsage`: `agent`, `windows` (shortest first, every-model before per-model, one per length and model, at most 8), `limitReached`, `usingExtraUsage`, `observedAt`. A window that does not decode is left out. A client keeps one report per known agent (`AgentUsage.bounded`).
+- `agentUsageReport()` builds the full set, Claude then Codex, rounded to a tenth of a percent. A reader gets it right after it subscribes, and again whenever it says something new (`worthAnnouncing`): a changed window or flag, or a reading at least 60 seconds newer (`usageReannounceAfter`), so the client's "as of" stays true.
+
+### Early resets
+
+`noteEarlyResets` compares each window with the one held before it, by agent, length and model. When the share fell by 20 points or more (`earlyResetDrop`) while the old reading's reset time was more than 60 seconds ahead (`resetMargin`), the window was reset early. The host logs it once ("claude's 10080-minute window reset early: 66% → 3%") and marks the window's `resetEarlyAt` in the reports for 12 hours (`UsageWindow.earlyResetShownFor`). Usage inside a window only grows, so ordinary readings never fall that far.
+
+What the agents expose about one-off resets, credits and extra usage:
+
+- Claude's `rate_limit_info` has `isUsingOverage` (shown), `overageStatus`, `overageDisabledReason` (for example `out_of_credits`), `overageEnabled` and `surpassedThreshold`. Nothing in the fixtures or the control schema announces a reset, credit or promotion, and no control request claims one.
+- Codex's `account/rateLimits/read` answer has `rateLimitResetCredits`, `rateLimitUpsell` and `rateLimitsByLimitId` beside `rateLimits`. They are `null` in the only recording, so their shape is unknown, and no `CodexMethod` claims a credit. Octopod reads none of them. `docs/notes/live-checks.md` lists what to confirm.
+
+### The client
+
+`UsageMeters.make` (`Sources/MCUI/Model/Dashboard/UsageMeters.swift`) builds the Usage card's agent rows and the sidebar's meters from the same windows, so they always agree:
+
+- An agent's windows come from `DashboardData.agentUsage` when the host sent them; else, from an older host, Claude's from `HostEvent.usage` (`DashboardData.claude`) and Codex's from the health sample.
+- Only installed agents are shown (`AgentStore.inventory`). Before the inventory is known, the card shows Claude and any agent with a reading, and the sidebar only agents with a reading.
+- One row per window: "Claude 5-hour", "Claude weekly", "Fable weekly", "Codex weekly". Its caption is "Reset early, now N %" (for 12 hours), "using extra usage" (on the agent's headline row), the reset countdown, and "as of 3m ago", joined by " · ".
+- An agent with no reading has one row, "Claude weekly", "—", "not known yet", with no bar.
+- From a host that announces `HostFeature.agentUsage`, the card has a **Refresh** button (`UsageRefreshButton`) and the sidebar meters a **Refresh Usage** context-menu item (`UsageRefreshMenu`). Both call `AppModel.refreshUsage`, which sends `refreshUsage` for each shown agent (`UsageMeters.shownAgents`) and is disabled for 60 seconds after a click (`usageRefreshWaits`). Their help (`AppModel.usageRefreshHelp`) says that it starts each agent briefly and that starting Claude runs the user's SessionStart hooks, plugins and MCP servers.
+- `DashboardModel.sidebar` holds each agent's headline row: the every-model weekly window, else the first every-model window, else the first. `SidebarUsageMeter` draws them stacked, with a stale reading's caption under its bar; the rail shows each value and bar, with no bar for an unknown one.
+- The last row is the Supervisor's spending on its own API key against its monthly cap (`SupervisorBudget`), titled "Supervisor API budget".
 
 ## Housekeeping
 

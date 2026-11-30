@@ -343,13 +343,20 @@ struct ClaudeRateLimit: Sendable, Equatable {
     let utilization: Double?
     let resetsAt: Date?
     let isUsingOverage: Bool
+    /// `unifiedWindows`: every window Claude reports with this event, by name
+    /// (`ClaudeWindows`), as it came; read by `ClaudeUsage.limits`.
+    let unifiedWindows: JSONValue?
 
-    init(status: String, kind: String?, utilization: Double?, resetsAt: Date?, isUsingOverage: Bool) {
+    init(
+        status: String, kind: String?, utilization: Double?, resetsAt: Date?, isUsingOverage: Bool,
+        unifiedWindows: JSONValue? = nil
+    ) {
         self.status = status
         self.kind = kind
         self.utilization = utilization
         self.resetsAt = resetsAt
         self.isUsingOverage = isUsingOverage
+        self.unifiedWindows = unifiedWindows
     }
 
     init?(_ value: JSONValue?) {
@@ -358,6 +365,6 @@ struct ClaudeRateLimit: Sendable, Equatable {
             status: status, kind: ClaudeWireRead.identifier(value["rateLimitType"]),
             utilization: ClaudeWireRead.number(value["utilization"]),
             resetsAt: ClaudeWireRead.number(value["resetsAt"]).map(Date.init(timeIntervalSince1970:)),
-            isUsingOverage: value["isUsingOverage"] == .bool(true))
+            isUsingOverage: value["isUsingOverage"] == .bool(true), unifiedWindows: value["unifiedWindows"])
     }
 }

@@ -140,7 +140,8 @@ struct ClaudeWireTests {
             uuid: UUID(uuidString: "00000000-0000-4000-8000-000000000028")!, state: "queued"))
         #expect(lines[7] == .rateLimit(ClaudeRateLimit(
             status: "allowed_warning", kind: "seven_day", utilization: 0.44,
-            resetsAt: Date(timeIntervalSince1970: 1_796_446_800), isUsingOverage: false)))
+            resetsAt: Date(timeIntervalSince1970: 1_796_446_800), isUsingOverage: false,
+            unifiedWindows: ["seven_day": ["utilization": 0.44, "resetsAt": 1_796_446_800, "status": "allowed"]])))
     }
 
     @Test func malformedLinesAreDroppedOrNamed() throws {

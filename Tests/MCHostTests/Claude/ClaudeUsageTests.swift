@@ -58,14 +58,15 @@ struct ClaudeUsageTests {
             windows: [try window(10, minutes: 10_080), try window(20), try window(5, minutes: nil)], rejected: true,
             observedAt: t0 - 60)
         let limits = ClaudeUsage.limits(Self.event(utilization: 0.5), previous: old, at: t0)
+        // Shortest first, a window of unknown length last.
         #expect(limits == AgentLimits(
-            windows: [try window(5, minutes: nil), try window(50), try window(10, minutes: 10_080)], rejected: false,
+            windows: [try window(50), try window(10, minutes: 10_080), try window(5, minutes: nil)], rejected: false,
             observedAt: t0))
     }
 
     @Test func aWindowOctopodDoesNotKnowChangesNoWindow() throws {
         let old = AgentLimits(windows: [try window(20)], rejected: false, observedAt: t0 - 60)
-        for event in [Self.event("seven_day_opus"), Self.event(nil), Self.event(utilization: nil), Self.event(utilization: -0.1)] {
+        for event in [Self.event("seven_day_oauth_apps"), Self.event("hourly"), Self.event(nil), Self.event(utilization: nil), Self.event(utilization: -0.1)] {
             #expect(ClaudeUsage.limits(event, previous: old, at: t0) == AgentLimits(windows: old.windows, rejected: false, observedAt: t0))
         }
         #expect(ClaudeUsage.limits(Self.event(nil), previous: nil, at: t0).windows.isEmpty)
@@ -74,10 +75,98 @@ struct ClaudeUsageTests {
     @Test func aRejectedWindowIsFull() throws {
         let rejected = ClaudeUsage.limits(Self.event(status: "rejected", utilization: nil), previous: nil, at: t0)
         #expect(rejected == AgentLimits(windows: [try window(100)], rejected: true, observedAt: t0))
-        // Overage keeps turns going: nothing is refused.
-        #expect(!ClaudeUsage.limits(Self.event(status: "rejected", overage: true), previous: nil, at: t0).rejected)
+        // Overage keeps turns going: nothing is refused, and the account runs on extra usage.
+        let overage = ClaudeUsage.limits(Self.event(status: "rejected", overage: true), previous: nil, at: t0)
+        #expect(!overage.rejected && overage.usingOverage)
+        #expect(!rejected.usingOverage)
         // More than all of it is all of it.
         #expect(ClaudeUsage.limits(Self.event(utilization: 1.7), previous: nil, at: t0).windows == [try window(100)])
+    }
+
+    // MARK: Every window Claude names (USG1)
+
+    @Test func windowNamesGiveTheirLengthAndModel() {
+        func read(_ name: String) -> String? {
+            ClaudeWindows.parse(name).map { "\($0.minutes) \($0.model ?? "all")" }
+        }
+        #expect(read("five_hour") == "300 all")
+        #expect(read("seven_day") == "10080 all")
+        #expect(read("seven_day_fable") == "10080 Fable")
+        #expect(read("seven_day_opus") == "10080 Opus")
+        #expect(read("five_hour_sonnet4") == "300 Sonnet4")
+        // Hostile and unknown names are no window.
+        for name in [
+            "", "seven_day_", "seven_day_oauth_apps", "seven_day_cowork", "seven_day_Opus", "seven_day_4o", "seven_day_op-us",
+            "seven_day_" + String(repeating: "a", count: ClaudeWindows.maxSuffixBytes + 1), "seven_day_opu\u{301}s", "seven_day_🐙",
+            "-seven_day", "../seven_day", "seven_days", "hourly", "overage",
+        ] {
+            #expect(ClaudeWindows.parse(name) == nil, "\(name)")
+        }
+    }
+
+    /// The recorded event's `unifiedWindows` (`claude/lines-live-turn.jsonl`): the weekly window
+    /// at 80 %, which resets at 1796400000.
+    @Test func theRecordedUnifiedWindowsAreRead() throws {
+        let lines = try ClaudeFixtures.lines("claude/lines-live-turn")
+        let line = try #require(lines.first { String(decoding: $0, as: UTF8.self).contains("unifiedWindows") })
+        guard case .rateLimit(let event)? = ClaudeInbound.decode(line) else { Issue.record("not a limit"); return }
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let limits = ClaudeUsage.limits(event, previous: nil, at: now)
+        #expect(limits.windows == [try window(80, minutes: 10_080, resetsAt: Date(timeIntervalSince1970: 1_796_400_000), at: now)])
+        #expect(!limits.usingOverage)
+    }
+
+    /// A per-model weekly window next to the every-model one, in the shape of the recorded
+    /// event (whose account had only `seven_day`).
+    @Test func everyUnifiedWindowIsKeptWithItsModel() throws {
+        let raw = #"""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.2,"resetsAt":1800003600,\#
+        "unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1800003600},"seven_day":{"utilization":0.66,"resetsAt":1800400000},\#
+        "seven_day_fable":{"utilization":0.31,"resetsAt":1800400000},"seven_day_oauth_apps":{"utilization":0.9},\#
+        "seven_day_opus":{"utilization":"x"},"seven_day_sonnet":{"utilization":-1}},"isUsingOverage":true}}
+        """#
+        guard case .rateLimit(let event)? = ClaudeInbound.decode(Data(raw.utf8)) else { Issue.record("not a limit"); return }
+        let limits = ClaudeUsage.limits(event, previous: nil, at: t0)
+        #expect(limits.windows.map(\.windowMinutes) == [300, 10_080, 10_080])
+        #expect(limits.windows.map(\.model) == [nil, nil, "Fable"])
+        #expect(limits.windows.map(\.usedPercent) == [20, 66, 31])
+        #expect(limits.windows[2].resetsAt == Date(timeIntervalSince1970: 1_800_400_000))
+        #expect(limits.usingOverage)
+        // A later event about one window keeps the others.
+        let later = ClaudeUsage.limits(Self.event("seven_day_fable", utilization: 0.4), previous: limits, at: t0 + 60)
+        #expect(later.windows.map(\.usedPercent) == [20, 66, 40])
+    }
+
+    @Test func aMapWithTooManyNamesIsReadOnlySoFar() {
+        var members: [String: JSONValue] = [:]
+        for index in 0..<100 { members["seven_day_m\(index)"] = ["utilization": 0.1] }
+        let windows = ClaudeWindows.windows(.object(members), scale: 100, resetKey: "resetsAt", at: t0)
+        #expect(windows.count == ClaudeWindows.maxEntries)
+        #expect(ClaudeWindows.windows(.string("x"), scale: 1, resetKey: "r", at: t0).isEmpty)
+    }
+
+    /// `get_usage`'s `rate_limits` (`claude/usage.agentscript`): percents, ISO reset times.
+    @Test func getUsageGivesEveryWindow() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-20T00:00:00Z"))
+        let reply: JSONValue = [
+            "subscription_type": "max", "rate_limits_available": true,
+            "rate_limits": [
+                "five_hour": ["utilization": 37, "resets_at": "2027-01-01T05:00:00Z"], "seven_day": ["utilization": 12, "resets_at": .null],
+                "seven_day_fable": ["utilization": 100, "resets_at": 1_798_000_000], "extra_usage": ["utilization": 3],
+                "seven_day_opus": ["utilization": 5, "resets_at": "not a date"],
+            ],
+        ]
+        let limits = try #require(ClaudeUsage.limits(usageReply: reply, at: now))
+        #expect(limits.windows.map(\.usedPercent) == [37, 12, 100, 5])
+        #expect(limits.windows.map(\.model) == [nil, nil, "Fable", "Opus"])
+        #expect(limits.windows[0].resetsAt == ISO8601DateFormatter().date(from: "2027-01-01T05:00:00Z"))
+        #expect(limits.windows[2].resetsAt == Date(timeIntervalSince1970: 1_798_000_000))
+        #expect(limits.windows[3].resetsAt == nil)
+        #expect(limits.rejected)
+        #expect(ClaudeUsage.limits(usageReply: ["rate_limits": .null], at: now) == nil)
+        #expect(ClaudeWindows.reset(.string(String(repeating: "9", count: 65)), at: now) == nil)
+        #expect(ClaudeWindows.reset(.number(.infinity), at: now) == nil)
+        #expect(ClaudeWindows.reset(.bool(true), at: now) == nil)
     }
 
     // MARK: Metrics

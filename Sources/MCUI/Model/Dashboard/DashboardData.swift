@@ -33,6 +33,10 @@ public struct DashboardData: Equatable, Sendable {
     public var health: StudioHealth?
     public var claude = ClaudeUsage()
     public var budget: SupervisorBudget?
+    /// Each agent's windows as the host last sent them (`ServerMessage.agentUsage`), from a
+    /// host that announces `HostFeature.agentUsage`. When an agent has none here, Claude's
+    /// come from `claude` and Codex's from the health sample (an older host).
+    public var agentUsage: [AgentKind: AgentUsage] = [:]
     /// By session id.
     public var sessionUsage: [String: SessionUsage] = [:]
 

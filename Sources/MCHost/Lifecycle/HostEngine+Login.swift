@@ -148,7 +148,7 @@ extension HostEngine {
 
     /// The sessions' environment (API keys scrubbed, the login shell's `PATH`), without
     /// what `CodexLaunch` keeps out of Codex, and with no browser to open.
-    private func codexLoginEnvironment() async -> [String: String] {
+    func codexLoginEnvironment() async -> [String: String] {
         var environment = AgentEnvironment.scrubbed(agentEnvironment(), path: await cleanedSessionPath())
             .filter { !CodexLaunch.forbiddenEnvironment.contains($0.key) }
         environment["BROWSER"] = "/usr/bin/true"

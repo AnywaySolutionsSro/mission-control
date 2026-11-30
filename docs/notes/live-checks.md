@@ -69,6 +69,9 @@ fed JSON lines on stdin (send `initialize` first).
 | 1.15 | Run a foreground subagent, then a background one | `task_progress` `usage.total_tokens`, and the result's `tool_use_result.totalTokens` | Both fields are there with these names, as `claude/lines-subagents.jsonl` assumes |
 | 1.16 | Compare `ConfigValidity.knownHookEvents` (Claude) with the hook events the installed CLI documents | The two lists | Same set, or the difference is recorded |
 | 1.17 | Sign-in: Settings, Agents, Claude, **Open sign-in in terminal** | The terminal window it opens | `claude auth login` runs; record whether it signs in with the subscription without `--claudeai` |
+| 1.18 | (USG1) In the scratch repo, send a message to a Claude session; then, by hand, send `initialize` and `get_usage` with no message | The `rate_limit_event` lines in `journal-*.jsonl`, and the `get_usage` answer | Record every key of `unifiedWindows` and of `rate_limits`, with the scale of `utilization` in each (0…1 or 0…100). Pass when the five-hour, weekly and every per-model weekly window (for example `seven_day_fable`, `seven_day_opus`) appear under names `ClaudeWindows.parse` reads, and `get_usage` utilization is a percent. Record any key that is not a model (Octopod skips `oauth`, `cowork`, `overage` and `extra` suffixes) |
+| 1.19 | (USG1) By hand, in the scratch repo: `claude -p --input-format stream-json --output-format stream-json --verbose`, then `initialize`, `get_usage`, and close stdin. Then in the app, click **Refresh** on the Usage card | The lines before the answers, `~/.claude/projects/` for the scratch repo, the account's usage page | Record whether the SessionStart hooks and MCP servers start (the recorded handshake says the hooks do), whether a transcript file is written with no message sent, and that no usage is counted. Octopod does this only when the owner clicks Refresh |
+| 1.20 | (USG1) While Claude runs on extra usage, or after a one-off reset | `rate_limit_info` (`isUsingOverage`, `overageStatus`, `overageDisabledReason`, `overageEnabled`) and `get_usage` | Record any field that announces a reset, credit, bonus or promotion, its exact wording, and any control request that claims one. Octopod shows only `isUsingOverage` ("using extra usage") today |
 
 ## 2. Codex CLI
 
@@ -88,6 +91,8 @@ Codex 0.172. Sessions in the scratch repo unless an item says otherwise.
 | 2.10 | Compare `ConfigValidity.knownHookEvents` (Codex) with the installed CLI's hook events | The two lists | Same set, or the difference is recorded |
 | 2.11 | From the MacBook, sign in to Codex through the app (the localhost callback goes through the port forward) | The sign-in sheet | Sign-in completes and the session starts |
 | 2.12 | Slash commands in another case (`/Review`) | Whether Codex runs them | Record, as 1.14 |
+| 2.13 | (USG1) Add a `SessionStart` hook that writes a file, and an MCP server, to a throwaway `CODEX_HOME`'s config. Run `codex app-server --disable hooks -c check_for_update_on_startup=false` with that `CODEX_HOME`, send `initialize`, `initialized`, `account/rateLimits/read`, close stdin. Then, in the app with no Codex session, wait 5 minutes | The hook's file, the MCP server's process, the lines, the host log | No hook runs, no MCP server starts, no thread is created; the app's probe ends within seconds and the Dashboard's Codex rows read "as of <1m ago". If a hook or MCP server does start, make Codex refresh-on-click like Claude |
+| 2.14 | (USG1) Codex's `account/rateLimits/read` answer, from a session's journal | `rateLimitResetCredits`, `rateLimitUpsell`, `rateLimitsByLimitId`, `ordinaryUsageAllowed` | Record their shape when not `null`, their exact wording, and whether an app-server method claims a reset credit. Octopod reads none of them today |
 
 ## 3. App UI walk
 
@@ -108,6 +113,7 @@ In the installed app, on the Studio and then on the MacBook where an item says s
 | 3.11 | (Z2) VoiceOver through SessionView | The reading order of its regions | Record the order; it follows the screen from top to bottom |
 | 3.12 | (Z2) The shortcut overlay by keys; ⌥⌘1…9 and ⌘] / ⌘[ from the composer and from the terminal | Scrolling and switching | The overlay scrolls by keys; each shortcut works from both places |
 | 3.13 | Open a session in a terminal and return (the e2e covers the host side) | The window and the session | The TUI resumes the conversation; Return closes it and the session takes input again |
+| 3.14 | (USG1) With both agents installed, open the Dashboard and the sidebar | The Usage card and the sidebar meters | Every window each agent reports has a row with its reset and "as of"; the sidebar's Claude weekly and Codex weekly match the card's; an agent never started since launch reads "not known yet" until its probe answers |
 
 ## 4. Supervisor live streaming
 

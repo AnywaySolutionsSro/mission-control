@@ -4,25 +4,29 @@ import MCProtocol
 /// The numbers a Claude session reports: subscription windows from `rate_limit_event`, and a
 /// turn's cost from its `result`.
 enum ClaudeUsage {
-    /// The windows Octopod shows, by the name the event gives them. Any other window (a
-    /// per-model weekly one, overage) changes no window.
-    static let windowMinutes: [String: Int] = ["five_hour": 300, "seven_day": 10_080]
     /// A reset further away than this, or not in the future, cannot be right and is dropped.
-    static let maxResetAhead: TimeInterval = 31 * 24 * 60 * 60
+    static let maxResetAhead = ClaudeWindows.maxResetAhead
     static let maxCostUSD = 1_000_000.0
     static let rejectedStatus = "rejected"
 
-    /// `previous` with the event's window replaced, shortest window first. `rejected` is the
-    /// newest event's word: a window is used up and overage does not cover it.
+    /// `previous` with the event's windows put in place: the one it is about
+    /// (`rateLimitType`) and every one of its `unifiedWindows` (`ClaudeWindows`), shortest
+    /// first. `rejected` and `usingOverage` are the newest event's word: a window is used up,
+    /// and overage does not cover it, or does.
     static func limits(_ event: ClaudeRateLimit, previous: AgentLimits?, at now: Date) -> AgentLimits {
         let rejected = event.status == rejectedStatus && !event.isUsingOverage
-        var windows = previous?.windows ?? []
-        if let window = window(event, at: now) {
-            windows.removeAll { $0.windowMinutes == window.windowMinutes }
-            windows.append(window)
-            windows.sort { minutes($0) < minutes($1) }
-        }
-        return AgentLimits(windows: windows, rejected: rejected, observedAt: now)
+        let unified = ClaudeWindows.windows(event.unifiedWindows, scale: 100, resetKey: "resetsAt", at: now)
+        let fresh = (window(event, at: now).map { [$0] } ?? []) + unified
+        let windows = ClaudeWindows.merged(fresh, into: previous?.windows ?? [])
+        return AgentLimits(windows: windows, rejected: rejected, usingOverage: event.isUsingOverage, observedAt: now)
+    }
+
+    /// `get_usage`'s `rate_limits`, every window it names (`ClaudeWindows`; utilization in
+    /// percent). Nil when it names none.
+    static func limits(usageReply reply: JSONValue, at now: Date) -> AgentLimits? {
+        let windows = ClaudeWindows.windows(reply["rate_limits"], scale: 1, resetKey: "resets_at", at: now)
+        guard !windows.isEmpty else { return nil }
+        return AgentLimits(windows: AgentUsage.ordered(windows), rejected: windows.contains { $0.usedPercent >= 100 }, observedAt: now)
     }
 
     /// The turn's numbers, over what was known before it: a number this `result` does not
@@ -49,14 +53,10 @@ enum ClaudeUsage {
     }
 
     private static func window(_ event: ClaudeRateLimit, at now: Date) -> UsageWindow? {
-        guard let kind = event.kind, let minutes = windowMinutes[kind],
+        guard let kind = event.kind, let (minutes, model) = ClaudeWindows.parse(kind),
               let used = event.utilization ?? (event.status == rejectedStatus ? 1 : nil)
         else { return nil }
         let resetsAt = event.resetsAt.flatMap { $0 > now && $0 <= now + maxResetAhead ? $0 : nil }
-        return UsageWindow(usedPercent: used * 100, resetsAt: resetsAt, windowMinutes: minutes, observedAt: now)
-    }
-
-    private static func minutes(_ window: UsageWindow) -> Int {
-        window.windowMinutes ?? 0
+        return UsageWindow(usedPercent: used * 100, resetsAt: resetsAt, windowMinutes: minutes, observedAt: now, model: model)
     }
 }
