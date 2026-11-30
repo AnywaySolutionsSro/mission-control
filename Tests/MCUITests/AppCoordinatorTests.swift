@@ -82,6 +82,12 @@ func eventually(_ condition: () -> Bool) async -> Bool {
     return condition()
 }
 
+/// `eventually` under the name the presence, lock and attachment suites use.
+@MainActor
+func until(_ condition: () -> Bool) async -> Bool {
+    await eventually(condition)
+}
+
 @MainActor
 @Suite(.serialized)
 struct AppCoordinatorTests {

@@ -83,7 +83,7 @@ struct ConfigChangeCardTests {
         let model = model([message], signer: signer)
         #expect(model.configChangeNeedsPresence)
         model.applyConfigChange(messageId: message.id)
-        for _ in 0..<200 where sent.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        await model.confirmationsSettled()
         #expect(signer.signed == [.configChange(messageId: message.id, undo: false, newHashes: [String(repeating: "b", count: 64)])])
         guard case .applyConfigChange(message.id, let proof?)? = sent.all.first else {
             Issue.record("expected a signed apply")
@@ -92,7 +92,7 @@ struct ConfigChangeCardTests {
         #expect(proof.signedAt == Date(timeIntervalSince1970: 1_800_000_000))
         model.apply(.configChangeState(messageId: message.id, state: .applied))
         model.undoConfigChange(messageId: message.id)
-        for _ in 0..<200 where sent.all.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        await model.confirmationsSettled()
         #expect(signer.signed.last == .configChange(messageId: message.id, undo: true, newHashes: [String(repeating: "b", count: 64)]))
     }
 

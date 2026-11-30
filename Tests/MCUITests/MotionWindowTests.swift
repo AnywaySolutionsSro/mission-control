@@ -84,16 +84,14 @@ struct MotionWindowTests {
     @Test func aSessionFadingOutNeverTakesTheKeyboard() async throws {
         let leaving = ComposerBox()
         let window = window(ComposerHarness(box: leaving).environment(\.sessionIsLeaving, true))
-        try await Task.sleep(for: .milliseconds(50))
-        let textView = try #require(ComposerWindowTests().find(ComposerTextView.self, in: window.contentView))
-        #expect(leaving.focused)
-        #expect(window.firstResponder !== textView)
-        // The same composer, not leaving, takes it.
+        // The same composer, not leaving, takes it: once it has, the leaving one had as long.
         let staying = ComposerBox()
         let other = self.window(ComposerHarness(box: staying))
-        try await Task.sleep(for: .milliseconds(50))
-        let otherView = try #require(ComposerWindowTests().find(ComposerTextView.self, in: other.contentView))
-        #expect(other.firstResponder === otherView)
+        let find = { (window: NSWindow) in ComposerWindowTests().find(ComposerTextView.self, in: window.contentView) }
+        #expect(await eventually { find(other).map { other.firstResponder === $0 } ?? false })
+        let textView = try #require(find(window))
+        #expect(leaving.focused)
+        #expect(window.firstResponder !== textView)
     }
 
     /// As it finishes fading out, a leaving session is drawn as nothing (the reference is the
@@ -128,7 +126,7 @@ struct MotionWindowTests {
         }
     }
 
-    func click(_ window: NSWindow) async throws {
+    func click(_ window: NSWindow) throws {
         let center = CGPoint(x: window.contentLayoutRect.midX, y: window.contentLayoutRect.midY)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(
@@ -136,7 +134,6 @@ struct MotionWindowTests {
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             window.sendEvent(event)
         }
-        try await Task.sleep(for: .milliseconds(50))
     }
 
     /// A card on its way out (answered with a click) takes no second click: a double-click
@@ -145,14 +142,15 @@ struct MotionWindowTests {
         let live = Clicks()
         let liveWindow = shownWindow(Clickable(clicks: live, isInert: false))
         defer { liveWindow.close() }
-        try await Task.sleep(for: .milliseconds(100))
-        try await click(liveWindow)
-        #expect(live.count == 1)
         let leaving = Clicks()
         let leavingWindow = shownWindow(Clickable(clicks: leaving, isInert: true))
         defer { leavingWindow.close() }
-        try await Task.sleep(for: .milliseconds(100))
-        try await click(leavingWindow)
+        for window in [liveWindow, leavingWindow] { window.contentView?.layoutSubtreeIfNeeded() }
+        // The leaving card is clicked first; once the live one has taken its click, the
+        // leaving one had as long to take its own.
+        try click(leavingWindow)
+        try click(liveWindow)
+        #expect(await eventually { live.count == 1 })
         #expect(leaving.count == 0)
         _ = ArrivalTransition.transition(insertion: .cardArrive, removal: .cardResolve, reduceMotion: false)
         _ = Inert.transition

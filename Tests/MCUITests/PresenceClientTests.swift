@@ -71,6 +71,34 @@ struct PresenceClientTests {
         sent.all.compactMap { if case .decide(_, .allow, _, let proof, _, _, _) = $0 { proof } else { nil } }
     }
 
+    /// A test waits for the model's own confirmations, never for a time or a count of turns:
+    /// one resume, however busy the main actor is (`docs/technical/testing.md`).
+    @Test func confirmationsSettledWaitsForEveryPromptAndWhatItStarts() async throws {
+        let signer = FakePresenceSigner()
+        let dangerous = record(ruleReason: "git push")
+        let model = model([dangerous], signer: signer)
+        await model.confirmationsSettled()
+        model.decide(id: dangerous.id, verdict: .allow)
+        model.sendProven(.returnFromTerminal(sessionId: "s-1"), reason: AppModel.returnFromTerminalReason) { proof in
+            // A confirmation that starts another: the wait covers that one too.
+            model.sendProven(.openInTerminal(sessionId: "s-2", interrupt: false), reason: AppModel.openInTerminalReason) {
+                .openInTerminal(sessionId: "s-2", interrupt: false, proof: $0)
+            }
+            return .returnFromTerminal(sessionId: "s-1", proof: proof)
+        }
+        #expect(sent.all.isEmpty && !model.confirmations.isEmpty)
+        await model.confirmationsSettled()
+        #expect(model.confirmations.isEmpty)
+        #expect(proofs.count == 1)
+        #expect(sent.all.contains { if case .returnFromTerminal("s-1", .some) = $0 { true } else { false } })
+        #expect(sent.all.contains { if case .openInTerminal("s-2", false, .some) = $0 { true } else { false } })
+        // Declined: the refusal is shown by the time the wait returns.
+        signer.declines = true
+        model.sendProven(.returnFromTerminal(sessionId: "s-3"), reason: AppModel.returnFromTerminalReason) { .returnFromTerminal(sessionId: "s-3", proof: $0) }
+        await model.confirmationsSettled()
+        #expect(model.toast?.message == AppModel.presenceRefusedMessage)
+    }
+
     @Test func aDangerousApprovalIsSignedAndCarriesTheProof() async throws {
         let signer = FakePresenceSigner()
         let dangerous = record(ruleReason: "git push")

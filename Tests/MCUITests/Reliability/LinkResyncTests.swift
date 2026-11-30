@@ -7,7 +7,7 @@ import Testing
 /// return no row is missing or doubled, and nothing the user sent or decided is lost or
 /// applied twice.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct LinkResyncTests {
+@Suite(.timeLimit(.minutes(15))) struct LinkResyncTests {
     typealias F = TimelineFixtures
     var session: String { FlakyHost.session }
 

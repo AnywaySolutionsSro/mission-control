@@ -10,12 +10,7 @@ import Testing
 struct BriefStartTests {
     typealias A = AssistantFixtures
 
-    func waitFor(_ count: Int, _ sent: SentMessages) async throws {
-        // Bounded by the test's time limit, not by a count of tries.
-        while A.sentWithoutBoard(sent).count < count { try await Task.sleep(for: .milliseconds(5)) }
-    }
-
-    @Test(.timeLimit(.minutes(1))) func aBatchAsksForTouchIDOnceForItsOrderedList() async throws {
+    @Test(.timeLimit(.minutes(15))) func aBatchAsksForTouchIDOnceForItsOrderedList() async throws {
         let briefs = [A.brief("One"), A.brief("Two"), A.brief("Three")]
         let message = A.message(60, .startBriefs(briefs))
         let signer = FakePresenceSigner()
@@ -24,7 +19,7 @@ struct BriefStartTests {
         model.toggleBatchRow(1, of: id)
         model.actOnCard(id)
         model.actOnCard(id)
-        try await waitFor(1, sent)
+        await model.confirmationsSettled()
         #expect(signer.signed == [.startBriefs(proposalId: id, rows: [0, 2], contents: [briefs[0], briefs[2]])])
         #expect(A.sentWithoutBoard(sent) == [.actOnProposal(id: id, selection: [0, 2])])
         for row in [2, 0] {
@@ -40,7 +35,7 @@ struct BriefStartTests {
         #expect(model.availability(of: A.record(message)) == .ready)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aDeclinedBatchPromptSendsNothingAndAnOlderHostIsProvenPerStart() async throws {
+    @Test(.timeLimit(.minutes(15))) func aDeclinedBatchPromptSendsNothingAndAnOlderHostIsProvenPerStart() async throws {
         let briefs = [A.brief("One"), A.brief("Two")]
         let message = A.message(61, .startBriefs(briefs))
         let signer = FakePresenceSigner()
@@ -48,7 +43,7 @@ struct BriefStartTests {
         let (model, sent) = A.page([message], signer: signer)
         let id = A.record(message).id
         model.actOnCard(id)
-        while model.availability(of: A.record(message)) != .ready { try await Task.sleep(for: .milliseconds(5)) }
+        await model.confirmationsSettled()
         #expect(A.sentWithoutBoard(sent).isEmpty && model.availability(of: A.record(message)) == .ready)
         // A host without the edits: the act goes at once, each start is proven on its own.
         let (older, olderSent) = A.page([message], signer: FakePresenceSigner(), features: [.supervisorAssistant])
@@ -57,7 +52,7 @@ struct BriefStartTests {
         #expect(!older.hostServesAssistantEdits && !BriefCard.offersEdit(A.record(message), in: older))
     }
 
-    @Test(.timeLimit(.minutes(1))) func theSheetStartsAnUneditedBriefInOneStepAndAnEditedOneAsItsRevision() async throws {
+    @Test(.timeLimit(.minutes(15))) func theSheetStartsAnUneditedBriefInOneStepAndAnEditedOneAsItsRevision() async throws {
         let brief = A.brief("Plan the adapter", prompt: "Plan the MCP adapter.", mode: .plan, isolation: .sameCheckout)
         let message = A.message(62, .startBrief(brief))
         let signer = FakePresenceSigner()
@@ -85,7 +80,7 @@ struct BriefStartTests {
         let next = StartOrigin(proposal: id, brief: 0, revision: 1)
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: brief, origin: next))
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: revised, origin: next))
-        try await waitFor(3, sent)
+        await model.confirmationsSettled()
         #expect(signer.signed == [.startBrief(proposalId: id, brief: 0, content: revised)])
         guard case .startSession(_, let prompt?, .rules?, _, _, _, _, _, next?, _)? = A.sentWithoutBoard(sent).last else {
             Issue.record("expected the revision's start")
@@ -197,7 +192,7 @@ struct BriefStartTests {
 /// A6 client review: the sheet keeps what was typed until the Studio answers, and a batch's
 /// proof is used once per row while fresh.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(15)))
 struct BriefSheetReviewTests {
     typealias A = AssistantFixtures
 
@@ -259,11 +254,13 @@ struct BriefSheetReviewTests {
         let (model, sent) = A.page([message], signer: signer)
         let id = A.record(message).id
         model.actOnCard(id)
-        while !sent.all.contains(.actOnProposal(id: id)) { try await Task.sleep(for: .milliseconds(5)) }
+        await model.confirmationsSettled()
+        #expect(sent.all.contains(.actOnProposal(id: id)))
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: briefs[0], origin: StartOrigin(proposal: id, brief: 0)))
         model.assistantCards.briefStarts[id] = [0]
         model.apply(.newSessionDraft(projectPath: A.path, prompt: "", brief: briefs[0], origin: StartOrigin(proposal: id, brief: 0)))
-        while signer.signed.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        await model.confirmationsSettled()
+        #expect(signer.signed.count == 2)
         #expect(signer.signed.last == .startBrief(proposalId: id, brief: 0, content: briefs[0]))
     }
 

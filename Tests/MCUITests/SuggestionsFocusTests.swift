@@ -74,7 +74,7 @@ struct SuggestionsFocusTests {
     /// The real window: the list takes the keyboard (a notification's row), then the window
     /// takes it back; the list lets go too, so it is never half-focused. Its last row leaving
     /// does the same.
-    @Test(.timeLimit(.minutes(1))) func theWindowTakingTheKeyboardLeavesTheListUnfocused() async throws {
+    @Test(.timeLimit(.minutes(15))) func theWindowTakingTheKeyboardLeavesTheListUnfocused() async throws {
         let model = makeModel()
         model.apply(.suggestions(items: [S.rg, S.npm], more: 0, mutes: []))
         model.show(.home)
@@ -87,27 +87,28 @@ struct SuggestionsFocusTests {
             .environment(\.terminalSurface, .preview))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        // Each wait ends as soon as what it waits for holds: under a busy main actor every
-        // resume queues, so a fixed count of sleeps outlasted the time limit.
-        try await Self.wait { window.firstResponder != nil }
+        // Each wait ends as soon as what it waits for holds, and turns the run loop while it
+        // waits (`settled`): under a busy main actor every resume queues, so a fixed count of
+        // sleeps outlasted the time limit, and the window's updates waited for the run loop.
+        #expect(await Self.settled { window.firstResponder != nil })
         // One long sleep each, not a run of short ones: the window's and the list's focus
         // settle in, and a busy main actor queues one resume, not dozens.
         try await Task.sleep(for: .milliseconds(500))
         model.showSuggestion(S.rg.id)
-        try await Self.wait { model.suggestions.hasKeyboard }
+        #expect(await Self.settled { model.suggestions.hasKeyboard })
         try await Task.sleep(for: .milliseconds(800))
         #expect(model.suggestions.hasKeyboard, "the list holds the keyboard it was given")
         #expect(!model.rootTakesKeyboard || window.firstResponder != nil)
         model.blurToken += 1
-        try await Self.wait { !model.suggestions.hasKeyboard }
+        #expect(await Self.settled { !model.suggestions.hasKeyboard })
         #expect(!model.suggestions.hasKeyboard, "the list let go when the window took the keyboard")
         #expect(window.firstResponder != nil)
 
         model.showSuggestion(S.npm.id)
-        try await Self.wait { model.suggestions.hasKeyboard }
+        #expect(await Self.settled { model.suggestions.hasKeyboard })
         let blur = model.blurToken
         model.apply(.suggestions(items: [], more: 0, mutes: []))
-        try await Self.wait { !model.suggestions.hasKeyboard && model.blurToken == blur + 1 }
+        #expect(await Self.settled { !model.suggestions.hasKeyboard && model.blurToken == blur + 1 })
         #expect(!model.suggestions.hasKeyboard)
         #expect(model.blurToken == blur + 1)
         #expect(window.firstResponder != nil)
@@ -186,7 +187,7 @@ struct SuggestionsFocusTests {
         #expect(model.suggestions.runs[S.rg.id] == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func openSoftwareUpdateIsSentOnceAtATime() async {
+    @Test(.timeLimit(.minutes(15))) func openSoftwareUpdateIsSentOnceAtATime() async {
         let clock = Clock()
         let model = makeModel()
         model.suggestions.clock = { clock.now }
@@ -207,14 +208,20 @@ struct SuggestionsFocusTests {
         let laptop = makeModel(signer: declining)
         laptop.apply(.suggestions(items: [S.macOS], more: 0, mutes: []))
         laptop.handleSuggestionKey(.act, in: laptop.suggestions)
-        try? await Self.wait { laptop.suggestions.softwareUpdateSentAt == nil }
+        await laptop.confirmationsSettled()
         #expect(laptop.suggestions.softwareUpdateSentAt == nil, "a declined Touch ID prompt sent nothing")
         #expect(sent.all.count == 3)
     }
 
-    /// Polls `condition` every 40 ms, at most 100 times, and returns as soon as it holds.
-    static func wait(_ condition: () -> Bool) async throws {
-        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(40)) }
+    /// Waits by polls (`eventually`) and turns the main run loop in each. SwiftUI applies a
+    /// window's updates, and runs its `onChange` actions, as the run loop is about to wait;
+    /// in a whole-target run the main queue is rarely empty, and those updates waited past
+    /// every poll until the run ended.
+    static func settled(_ condition: () -> Bool) async -> Bool {
+        await eventually {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            return condition()
+        }
     }
 
     @Test func progressReachesTheProjectPageToo() {

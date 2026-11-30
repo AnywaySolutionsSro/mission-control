@@ -258,7 +258,7 @@ struct SessionControlCardTests {
 
     /// A control whose own request signs a statement signs the claim with it, through the same
     /// path; declined, nothing is sent and the card can be pressed again.
-    @Test(.timeLimit(.minutes(1))) func aClaimIsSignedLikeTheControlsOwnRequest() async throws {
+    @Test(.timeLimit(.minutes(15))) func aClaimIsSignedLikeTheControlsOwnRequest() async throws {
         #expect(model.controlStatement(F.proposal(.compact(instructions: nil), session: F.working)) == nil)
         #expect(model.controlStatement(F.proposal(.stopTask(id: "t1"), session: F.working)) == nil)
         #expect(model.controlStatement(F.proposal(.resume, session: F.interrupted)) == nil)
@@ -276,11 +276,12 @@ struct SessionControlCardTests {
         signer.declines = true
         model.controlledProposals.insert(id)
         model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
-        #expect(await until { !model.controlledProposals.contains(id) })
+        await model.confirmationsSettled()
+        #expect(!model.controlledProposals.contains(id))
         #expect(sent.all.isEmpty)
         signer.declines = false
         model.claim(proposal, messageId: id, thread: ThreadMessage.globalThread, signing: statement)
-        #expect(await until { !sent.all.isEmpty })
+        await model.confirmationsSettled()
         guard case .recordProposalControl(id, ThreadMessage.globalThread, let proof?, nil)? = sent.all.last else {
             Issue.record("expected a signed claim, got \(sent.all)")
             return

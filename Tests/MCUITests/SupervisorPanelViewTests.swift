@@ -189,23 +189,13 @@ struct SupervisorPanelHitTests {
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         #expect(model.perform(.toggleSupervisor))
-        var textView: ComposerTextView?
-        for _ in 0..<50 where textView == nil {
-            try await Task.sleep(for: .milliseconds(40))
-            textView = find(ComposerTextView.self, in: window.contentView)
-        }
-        let editor = try #require(textView)
-        for _ in 0..<50 where window.firstResponder !== editor {
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        #expect(window.firstResponder === editor)
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
+        let editor = try #require(find(ComposerTextView.self, in: window.contentView))
+        #expect(await eventually { window.firstResponder === editor })
         #expect(!model.rootTakesKeyboard)
         editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(!model.supervisorPanel.isOpen)
-        for _ in 0..<50 where !model.rootTakesKeyboard {
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        #expect(model.rootTakesKeyboard)
+        #expect(await eventually { model.rootTakesKeyboard })
         #expect(window.firstResponder !== editor)
     }
 }

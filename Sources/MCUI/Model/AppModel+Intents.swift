@@ -79,7 +79,7 @@ extension AppModel {
                 return
             }
             guard authorizing.insert(id).inserted else { return }
-            Task {
+            confirming { [self] in
                 // Signed as it is sent: the proof binds the scope, the mode and the form's values.
                 let statement = PresenceStatement.approve(
                     record, scope: extras.scope, form: extras.form, switchMode: extras.switchMode)
@@ -92,7 +92,7 @@ extension AppModel {
         }
         if verdict == .allow, !authorized, let gate = approvalGate, gate.needsAuthentication(for: record) {
             guard authorizing.insert(id).inserted else { return }
-            Task {
+            confirming { [self] in
                 let passed = await gate.authorize(record)
                 authorizing.remove(id)
                 if passed {

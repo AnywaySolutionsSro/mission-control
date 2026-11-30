@@ -235,10 +235,8 @@ extension LoopHarness {
         model.apply(.fileMatches(sessionId: Self.shown, requestId: request, items: files))
     }
 
-    /// Lets the model's search task reach its next sleep (an event wait, not a timer).
+    /// Waits by polls (`eventually`) until the model's search task reaches its next sleep.
     private func waitForSleepers(_ count: Int) async {
-        for _ in 0..<10_000 where searchSleep.waiting < count {
-            await Task.yield()
-        }
+        #expect(await eventually { searchSleep.waiting >= count })
     }
 }

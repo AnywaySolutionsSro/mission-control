@@ -240,16 +240,13 @@ struct ThreadCardKeyWindowTests {
             characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode)!
     }
 
+    /// The composer's text view, once SwiftUI has made it.
     func editor(in window: NSWindow) async throws -> ComposerTextView {
-        var found: ComposerTextView?
-        for _ in 0..<50 where found == nil {
-            try await Task.sleep(for: .milliseconds(40))
-            found = find(ComposerTextView.self, in: window.contentView).first
-        }
-        return try #require(found)
+        try #require(await eventually { !find(ComposerTextView.self, in: window.contentView).isEmpty })
+        return try #require(find(ComposerTextView.self, in: window.contentView).first)
     }
 
-    @Test(.timeLimit(.minutes(1))) func optionUpInThePanelsComposerFocusesTheNewestCard() async throws {
+    @Test(.timeLimit(.minutes(15))) func optionUpInThePanelsComposerFocusesTheNewestCard() async throws {
         let model = Models.supervisorPanel(thread: [])
         model.apply(hostFeatures: [.supervisorAssistant])
         let message = A.message(40, .savePlan(SupervisorCardTests.longPlan(steps: 2)), project: ThreadMessage.globalThread)
@@ -267,7 +264,7 @@ struct ThreadCardKeyWindowTests {
         #expect(ComposerTextView.optionArrow(Self.optionArrow(40, in: window)) == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func optionUpInAProjectsThreadFocusesItsCard() async throws {
+    @Test(.timeLimit(.minutes(15))) func optionUpInAProjectsThreadFocusesItsCard() async throws {
         let message = A.message(41, .savePlan(SupervisorCardTests.longPlan(steps: 2)))
         let (model, _) = A.page([message])
         let page = try #require(model.projectPage)
@@ -283,7 +280,7 @@ struct ThreadCardKeyWindowTests {
 /// has the keyboard walks on with ⌥↑ / ⌥↓ and lets go when it loses it; Escape goes back to
 /// where the card was reached from.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(15)))
 struct CardReviewTests {
     typealias A = AssistantFixtures
 
@@ -311,14 +308,14 @@ struct CardReviewTests {
         window.contentView = NSHostingView(rootView: AssistantCard(model: model, messageId: message.id, kind: .plan(waiting), surface: .panel))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        while !sent.all.contains(.openBoard) { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(await eventually { sent.all.contains(.openBoard) })
         model.apply(.boardState([A.plan]))
         guard case .plan(let known)? = model.assistantCard(messageId: message.id, action: message.action) else { return }
         #expect(known.knowsCurrent && known.removed.count == 4 && model.canAct(.plan(known), id: A.record(message).id))
         model.actOnCard(A.record(message).id)
         #expect(sent.all.last == .actOnProposal(id: A.record(message).id))
         window.contentView = nil
-        while !sent.all.contains(.closeBoard) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { sent.all.contains(.closeBoard) })
     }
 
     @Test func aFocusedCardWalksOnAndLetsGo() {

@@ -63,7 +63,7 @@ struct ComposerWindowTests {
         let window = makeWindow()
         window.contentView = NSHostingView(rootView: harness)
         window.contentView?.layoutSubtreeIfNeeded()
-        try await settle()
+        try #require(await eventually { find(ComposerTextView.self, in: window.contentView) != nil })
         let textView = try #require(find(ComposerTextView.self, in: window.contentView))
         return (window, textView)
     }
@@ -103,11 +103,7 @@ struct ComposerWindowTests {
     /// a fixed wait does not always cover on a loaded machine; keys typed before it lands
     /// would go into the old text.
     func caughtUp(_ textView: ComposerTextView, with box: ComposerBox) async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while textView.string != box.text, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(textView.string == box.text, "the editor never showed the model's draft")
+        #expect(await eventually { textView.string == box.text }, "the editor never showed the model's draft")
     }
 
     static let up = String(KeyEquivalent.upArrow.character)
@@ -195,16 +191,14 @@ struct ComposerWindowTests {
         try await press("\t", code: 48, in: window)
         try await press("\u{19}", code: 48, .shift, in: window)
         window.makeFirstResponder(textView)
-        try await settle()
-        #expect(box.focused)
+        #expect(await eventually { box.focused })
         try await press(Self.escape, code: 53, in: window)
         #expect(!box.focused)
         #expect(window.firstResponder !== textView)
 
         // Focusing again from the model takes the keyboard back.
         box.focused = true
-        try await settle()
-        #expect(window.firstResponder === textView)
+        #expect(await eventually { window.firstResponder === textView })
     }
 
     @Test func aDisabledComposerTakesNoKeyboardAndSendsNothing() async throws {
