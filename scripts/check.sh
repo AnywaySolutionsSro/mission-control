@@ -42,7 +42,7 @@ stop_helpers() {
 # A test that awaits something that never comes holds no thread, so its stacks cannot name it.
 name_open_tests() {
     local pid="$1" events
-    events="$(ps -o command= -ww -p "$pid" | tr ' ' '\n' | grep -A1 -x -- '--experimental-event-stream-output' | tail -n 1)" || true
+    events="$(python3 -I scripts/open-tests.py --path-in "$(ps -o command= -ww -p "$pid")")" || true
     if [[ -z "$events" || ! -f "$events" ]]; then
         echo "check: helper $pid has no event stream; the tests it was running are not known" >&2
         return 0
