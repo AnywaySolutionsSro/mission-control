@@ -34,7 +34,7 @@ extension HostEngine {
             sessionId = id
         default: return nil
         }
-        guard registry.session(sessionId) == nil, drive.starting[sessionId] == nil else { return nil }
+        guard liveDriver(sessionId) == nil, drive.starting[sessionId] == nil else { return nil }
         let found: SessionInfo?
         do {
             found = try session(sessionId)

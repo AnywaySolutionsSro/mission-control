@@ -129,6 +129,13 @@ extension HostEngine {
     static let collectingMessage = "Octopod is still reading what this session's agent did while Octopod was away. Try again in a moment."
     static let noReadyStep = "no ready"
 
+    /// The driver of the session's live agent, for a check or a request that must not reach
+    /// a collection: a session whose journal is being read (`drive.collecting`) has no agent,
+    /// whatever its registered driver (Z3 M-1).
+    func liveDriver(_ sessionId: String) -> (any AgentSession)? {
+        drive.collecting.contains(sessionId) ? nil : registry.session(sessionId)
+    }
+
     /// The session's live agent. One that is not running is spawned first: on a new
     /// conversation, or on the session's own when it has one (spec R6). Callers that arrive
     /// while a launch is under way wait for that launch, so there is one spawn.

@@ -991,6 +991,10 @@ answers anything but `unreachable` (`DriveState.agentsUnreadable`).
   `HostEngine.collectingMessage` (code `collectingCode`), a stop is not proven, and
   `hasBrokeredAgent` says an agent may run. So the collector is never stopped, and the
   journal is never deleted before every event was pumped.
+  The checks that ask whether a session's agent runs take `HostEngine.liveDriver`, which
+  hides a collection's driver: the wake check (`wakeRefusal`: a laptop's input to a
+  collecting session in a wide mode needs presence), `grantedSessionRefusal` (a grant may not
+  message it), `setSessionModel`, `switchMode` and the interrupts.
 - **`exited`** with a broker failure is not taken as proof (`lostContact`): the session is
   unreachable until a scan says otherwise. One exception: a `.gone` broker hands over its
   journal's exit, and one that is not a crash is the broker's record that the agent ended,
