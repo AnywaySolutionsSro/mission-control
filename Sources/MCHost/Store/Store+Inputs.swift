@@ -55,7 +55,7 @@ extension Store {
     func settleUnknownInputs() throws -> Int {
         try queue.sync {
             try database.execute("UPDATE sent_inputs SET state = ? WHERE state IS NULL", [.text(InputState.dropped.rawValue)])
-            return try database.query("SELECT changes()") { Int($0.int(0)) }.first ?? 0
+            return try database.query("SELECT changes()") { Int($0.int(0)) }.reduce(0, +)
         }
     }
 

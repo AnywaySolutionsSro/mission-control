@@ -66,7 +66,7 @@ extension AppModel {
     /// One kept for another Studio, or older than `PendingRevoke.maxAge`, is dropped unsent; one
     /// whose send fails stays for the next time.
     func flushPendingRevokes() {
-        flushPendingRevokes { [weak self] in self?.sendAssistant($0) ?? false }
+        flushPendingRevokes { sendAssistant($0) }
     }
 
     /// `flushPendingRevokes` through `send`, which says whether the request went.

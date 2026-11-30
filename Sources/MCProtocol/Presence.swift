@@ -213,10 +213,7 @@ public enum PresenceStatement: Equatable, Sendable {
     /// The statement for carrying out record `proposalId` whose action is `action`: the SHA-256
     /// of the action's JSON with sorted keys, the same bytes on both sides.
     public static func actOnProposal(proposalId: UUID, action: ThreadAction) -> PresenceStatement {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let json = (try? encoder.encode(action)).map { String(decoding: $0, as: UTF8.self) } ?? unreadableForm
-        return .actOnProposal(proposalId: proposalId, actionHash: hash(json))
+        .actOnProposal(proposalId: proposalId, actionHash: hash(sortedJSON(action, or: unreadableForm)))
     }
 
     /// SHA-256 of a brief's JSON with sorted keys: the same bytes on both sides.

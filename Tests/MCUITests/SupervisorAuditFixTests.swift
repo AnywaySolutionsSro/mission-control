@@ -99,6 +99,22 @@ import Testing
         #expect(!kept.isFor(host: nil, at: now))
     }
 
+    /// A revoke kept before this client knew its Studio names none (`""`), so it is dropped
+    /// unsent: no Studio it could later name is known to be the one it was meant for.
+    @Test func aRevokeKeptBeforeTheStudioIsKnownGoesNowhere() {
+        let grant = Self.grant(1)
+        let (model, sent) = GrantUITests.model(live: [grant])
+        sent.clear()
+        model.apply(.reconnecting(attempt: 1))
+        model.revokeGrant(grant.id)
+        #expect(model.grants.pendingRevokes.map(\.host) == [""])
+        #expect(model.toast?.message == AppModel.revokePending)
+        model.useHostIdentity(Self.host)
+        model.apply(.connected)
+        #expect(!sent.all.contains { if case .revokeGrants = $0 { true } else { false } })
+        #expect(model.grants.pendingRevokes.isEmpty)
+    }
+
     /// A revoke whose send fails stays kept for the next time; one that went is cleared.
     @Test func aFailedSendKeepsTheRevoke() {
         let (first, second) = (Self.grant(1), Self.grant(2, scope: .messageOwnSessions(maxPerHour: 4)))
