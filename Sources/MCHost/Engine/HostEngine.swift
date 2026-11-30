@@ -57,7 +57,7 @@ public actor HostEngine {
     /// How many remote clients are connected. The Studio's own window does not count:
     /// it is open whether or not anyone sits at it.
     var remoteClientCount: Int { remoteSubscribers.count }
-    /// The subscription limits the status line last reported, shared by every session.
+    /// Claude's subscription limits as a session last reported them, shared by every session.
     var usage: SubscriptionUsage?
 
     /// Session worktrees and the Git panel (`HostEngine+Git`).

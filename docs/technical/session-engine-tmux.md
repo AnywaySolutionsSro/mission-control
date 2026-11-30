@@ -58,7 +58,7 @@ It removes no session. A driven session's driver says when its agent is gone.
 Every session has a `drive` since migration 18 reset the sessions, and every way of starting one stores `.structured`. A row with no drive could only come from a development build in between. The store reads it as `.structured` (`Store.sessions`, `Sources/MCHost/Store/Store.swift`), and the session is treated like any cold driven session:
 
 - Nothing is typed into a pane or read from one, and no dialog is answered. Approvals reach its agent only through the driver's protocol.
-- Its agent starts through a driver on its next input, resuming its stored conversation. That launch is refused while a terminal from before the update may run the conversation (`lingeringHold`): the user reads "This conversation is still open in the terminal session <name> from before the update. End it first." and ends that terminal from the banner. Before the first listing of tmux the launch waits with "Octopod is still checking for terminal sessions from before the update." So two agents never run one conversation.
+- Its agent starts through a driver on its next input, resuming its stored conversation. That launch is refused while a terminal from before the update may run the conversation (`lingeringHold`): the user reads "This conversation is still open in the terminal session <name> from before the update. End it first." and ends that terminal from the banner. Before the first listing of tmux the launch is refused with "Octopod is still checking for terminal sessions from before the update." So two agents never run one conversation.
 - It can be handed off with Open in terminal once it has a conversation, or ended with End. Its row, its conversation and its decisions are kept.
 
 ## What the old engine left in the data folder
@@ -69,7 +69,7 @@ At start, after the worktree sweep, `HostEngine.removeOldEngineFiles` calls `Hos
 - the hook socket `hook.sock`;
 - the host folder's copy of `mc-hook`, `bin/mc-hook`.
 
-Only this user's own files of the expected kind go: a regular file for the settings and `mc-hook`, a socket for `hook.sock`. A symlink is never followed. The settings folder is opened once with `O_NOFOLLOW`, and each entry is checked and removed relative to it (`fstatat`, `unlinkat`). A settings folder that is a symlink, another kind of entry in it, or a file that cannot be removed is left alone. The host logs how many files it removed. Nothing outside the data folder is touched, and `~/.claude` and `~/.codex` never are.
+Only this user's own files of the expected kind go: a regular file for the settings and `mc-hook`, a socket for `hook.sock`. A symlink is never followed. The host folder, `settings` and `bin` are each opened once with `O_NOFOLLOW`; the settings are listed from that descriptor (`fdopendir` on a copy), and each entry is checked and removed relative to its folder (`fstatat`, `unlinkat`). A `settings` or `bin` that is a symlink, another kind of entry, or a file that cannot be removed is left alone. The host logs how many files it removed. Nothing outside the data folder is touched, and `~/.claude` and `~/.codex` never are.
 
 ## Wire messages of the old engine
 

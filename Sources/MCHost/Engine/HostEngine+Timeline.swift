@@ -47,6 +47,8 @@ extension HostEngine {
         var excerpts: [String] = []
         let sessions = storedSessions().filter { $0.projectPath == projectPath }
         for session in sessions.sorted(by: { $0.lastActivity > $1.lastActivity }) {
+            // The gatherer keeps the first `maxExcerpts`: no older session's disk is read past them.
+            guard excerpts.count < ProjectContext.maxExcerpts else { break }
             excerpts += await supervisorExcerpts(of: session, limit: Self.excerptsPerSession)
         }
         return excerpts

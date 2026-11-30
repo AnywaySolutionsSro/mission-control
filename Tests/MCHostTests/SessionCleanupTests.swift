@@ -254,7 +254,32 @@ private func name(_ id: String) -> String { SessionNaming.name(project: "demo", 
         #expect(fm.fileExists(atPath: root.appendingPathComponent("hook.sock").path))
         #expect(try Data(contentsOf: hook) == Data("hook".utf8))
         // Another user's file is not this user's to remove.
-        #expect(HostPaths.removeOwn("/private/etc/hosts", kind: S_IFREG) == false)
+        let etc = open("/private/etc", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        defer { close(etc) }
+        #expect(HostPaths.removeOwn("hosts", kind: S_IFREG, in: etc) == false)
         #expect(fm.fileExists(atPath: "/private/etc/hosts"))
+        // A folder that cannot be listed has no entries.
+        #expect(HostPaths.names(in: -1).isEmpty)
+        let file = open("/private/etc/hosts", O_RDONLY | O_CLOEXEC)
+        defer { close(file) }
+        #expect(HostPaths.names(in: file).isEmpty)
+    }
+
+    /// A `bin` folder that is a link to a folder elsewhere is not followed: the `mc-hook`
+    /// there stays.
+    @Test func aLinkedBinFolderIsNotFollowed() throws {
+        let h = try EngineHarness()
+        defer { h.cleanup() }
+        let fm = FileManager.default
+        let elsewhere = h.base.appendingPathComponent("elsewhere-bin")
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+        let hook = elsewhere.appendingPathComponent("mc-hook")
+        try Data("hook".utf8).write(to: hook)
+        #expect(!fm.fileExists(atPath: h.paths.binDir.path))
+        symlink(elsewhere.path, h.paths.binDir.path)
+
+        #expect(h.paths.removeOldEngineFiles().isEmpty)
+
+        #expect(try Data(contentsOf: hook) == Data("hook".utf8))
     }
 }

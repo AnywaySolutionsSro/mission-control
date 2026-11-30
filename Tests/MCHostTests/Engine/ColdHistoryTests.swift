@@ -188,7 +188,11 @@ private func cold(_ id: String, _ status: SessionStatus, agent: AgentKind) -> Se
         let excerpts = await h.engine.timelineExcerpts(projectPath: h.projectPath)
         #expect(excerpts.count <= 2 * HostEngine.excerptsPerSession)
         #expect(excerpts.contains(claude.last!))
-        let codex = await h.engine.supervisorTimeline(sessionId: "codex-1")
+        // Two first reads at once share one read: neither comes back empty.
+        async let first = h.engine.supervisorTimeline(sessionId: "codex-1")
+        async let second = h.engine.supervisorTimeline(sessionId: "codex-1")
+        let (codex, again) = await (first, second)
+        #expect(again == codex)
         #expect(!codex.isEmpty && codex.count <= HostEngine.supervisorTimelineMessages)
         #expect(codex.allSatisfy { $0.hasPrefix("User: ") || $0.hasPrefix("Agent: ") })
         #expect(codex.suffix(HostEngine.excerptsPerSession).allSatisfy(excerpts.contains))

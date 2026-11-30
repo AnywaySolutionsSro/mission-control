@@ -42,13 +42,14 @@ import Testing
         #expect(await h.engine.handle(.answerTrustPrompt(sessionId: "nobody", trust: false)) == unavailable)
         #expect(await h.engine.handle(.submitLoginCode(agent: .claude, code: "abcdefgh")) == unavailable)
         #expect(HostErrorCode(hostText: HostEngine.structuredUnavailable) == .unavailable)
-        // Messages, restart and model changes: refused in a terminal; any other session's go
-        // to its driver (task I3), never to a pane.
-        let messages: [ClientMessage] = [
+        // Messages, restart and model changes: refused in a terminal. Any other session's go
+        // to its driver (task I3, covered there), never to a pane: a message stands for them
+        // here, since the scripted agent answers no settings change and would only time out.
+        let messages: [ClientMessage] = drive == .terminal ? [
             .sendText(sessionId: session.id, text: "hello there"), .restartSession(sessionId: session.id),
             .setSessionModel(sessionId: session.id, model: nil, effort: "high"),
             .setSessionModel(sessionId: session.id, model: "opus", effort: nil),
-        ]
+        ] : [.sendText(sessionId: session.id, text: "hello there")]
         for message in messages {
             let reply = await h.engine.handle(message)
             if drive == .terminal { #expect(reply == [.error(HostEngine.inTerminalReason)]) }

@@ -35,6 +35,15 @@ private let thread = "0199c0de-0000-7000-8000-00000000abcd"
         await TimelineFeed(service, sessionId: "s-2").append(lines)
         let both = await h.engine.timelineExcerpts(projectPath: h.projectPath)
         #expect(both.count == 2 * HostEngine.excerptsPerSession)
+        // Once the gatherer has what it keeps, older sessions are not read.
+        for id in ["s-3", "s-4", "s-5"] {
+            h.clock.advance(by: -1)
+            try h.addSession(id: id)
+            await TimelineFeed(service, sessionId: id).append(lines)
+        }
+        let capped = await h.engine.timelineExcerpts(projectPath: h.projectPath)
+        #expect(ProjectContext.maxExcerpts == 20)
+        #expect(capped.count == 4 * HostEngine.excerptsPerSession)
         // No supervisor on this engine: it is shown nothing.
         #expect(await h.engine.supervisorExcerpts(projectPath: h.projectPath).isEmpty)
     }

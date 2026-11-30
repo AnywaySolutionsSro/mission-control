@@ -12,46 +12,64 @@ extension HostPaths {
     static let oldHookSocketName = "hook.sock"
     static let oldHookName = "mc-hook"
 
-    /// Removes the old engine's files, and the settings folder once it is empty. A settings
-    /// folder that is a symlink or not a folder is left alone with all it holds; so is any
-    /// entry in it that is not this user's regular `.json` file. Returns the paths removed,
-    /// relative to `root`, sorted.
+    /// Removes the old engine's files, and the settings folder once it is empty. A folder
+    /// (the root, `settings`, `bin`) is opened once with `O_NOFOLLOW`, and every entry is
+    /// looked at and removed relative to it, whatever happens to its path meanwhile: a
+    /// folder that is a symlink is left alone with all it holds, and so is an entry that is
+    /// not this user's file of the expected kind. Returns the paths removed, relative to
+    /// `root`, sorted.
     public func removeOldEngineFiles() -> [String] {
-        var removed = removeOldSettings()
-        if Self.removeOwn(root.appendingPathComponent(Self.oldHookSocketName).path, kind: S_IFSOCK) {
-            removed.append(Self.oldHookSocketName)
-        }
-        if Self.removeOwn(binDir.appendingPathComponent(Self.oldHookName).path, kind: S_IFREG) {
-            removed.append(binDir.lastPathComponent + "/" + Self.oldHookName)
+        var removed: [String] = []
+        Self.withFolder(root.path) { rootFolder in
+            Self.withFolder(Self.oldSettingsName, in: rootFolder) { settings in
+                removed += Self.names(in: settings).filter { $0.hasSuffix(Self.oldSettingsSuffix) }
+                    .filter { Self.removeOwn($0, kind: S_IFREG, in: settings) }
+                    .map { Self.oldSettingsName + "/" + $0 }
+            }
+            if unlinkat(rootFolder, Self.oldSettingsName, AT_REMOVEDIR) == 0 { removed.append(Self.oldSettingsName) }
+            if Self.removeOwn(Self.oldHookSocketName, kind: S_IFSOCK, in: rootFolder) { removed.append(Self.oldHookSocketName) }
+            Self.withFolder(binDir.lastPathComponent, in: rootFolder) { bin in
+                if Self.removeOwn(Self.oldHookName, kind: S_IFREG, in: bin) {
+                    removed.append(binDir.lastPathComponent + "/" + Self.oldHookName)
+                }
+            }
         }
         return removed.sorted()
     }
 
-    /// The settings folder is opened once, never through a symlink: every entry is looked
-    /// at and removed relative to it, whatever happens to its path meanwhile.
-    private func removeOldSettings() -> [String] {
-        let settings = root.appendingPathComponent(Self.oldSettingsName).path
-        let folder = open(settings, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard folder >= 0 else { return [] }
+    /// Runs `body` with the folder `name` (relative to `parent`, or absolute without one)
+    /// open, never through a symlink; does nothing when it cannot be opened as a folder.
+    private static func withFolder(_ name: String, in parent: Int32 = AT_FDCWD, _ body: (Int32) -> Void) {
+        let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else { return }
         defer { close(folder) }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: settings)) ?? []
-        var removed = names.sorted().filter { $0.hasSuffix(Self.oldSettingsSuffix) && Self.removeOwn($0, in: folder) }
-            .map { Self.oldSettingsName + "/" + $0 }
-        if rmdir(settings) == 0 { removed.append(Self.oldSettingsName) }
-        return removed
+        body(folder)
     }
 
-    /// Unlinks `path` when it is this user's and of `kind`. A symlink is never followed.
-    static func removeOwn(_ path: String, kind: mode_t) -> Bool {
-        var info = stat()
-        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == kind && info.st_uid == getuid() && unlink(path) == 0
+    /// The entries of the open folder `folder`, read from that descriptor (a copy of it, which
+    /// `closedir` closes), sorted.
+    static func names(in folder: Int32) -> [String] {
+        let copy = dup(folder)
+        guard let stream = fdopendir(copy) else {
+            if copy >= 0 { close(copy) }
+            return []
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) {
+                String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names.sorted()
     }
 
-    /// Unlinks the entry `name` of the open folder `folder` when it is this user's regular
-    /// file. A symlink is never followed.
-    private static func removeOwn(_ name: String, in folder: Int32) -> Bool {
+    /// Unlinks the entry `name` of the open folder `folder` when it is this user's and of
+    /// `kind`. A symlink is never followed.
+    static func removeOwn(_ name: String, kind: mode_t, in folder: Int32) -> Bool {
         var info = stat()
-        return fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && info.st_mode & S_IFMT == S_IFREG
+        return fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && info.st_mode & S_IFMT == kind
             && info.st_uid == getuid() && unlinkat(folder, name, 0) == 0
     }
 }

@@ -232,20 +232,17 @@ To change a view on purpose, delete its reference images, run the tests to recor
 `scripts/e2e.sh` tests the built bundle. It needs `build/Octopod.app`, tmux, jq, nc and python3.
 
 - It starts the headless host: the app's executable with `--host-only`, `MC_HOST_ROOT` set to a temporary root, `MC_TMUX_SERVER` set to a private tmux server and `MC_INITIATIVE=off`, so the supervisor's checks (brew, npm, pnpm, pip, softwareupdate) never run. `LaunchOptions` accepts those three variables only with `--host-only`; `MC_INITIATIVE` must be `on` or `off`.
-- A fake `claude` asks permission through the real `mc-hook`.
+- No agent runs: the config names a `claude` that does not exist. Sessions, approvals and the drivers are covered by the Swift suites with scripted agents ([session-engine-structured.md](session-engine-structured.md)).
 - The script drives the control socket with `nc -U` and JSON lines.
 
 Cases:
 
 - the installed `mc-relay` bridges the control socket and refuses a shell command;
-- a user allow;
-- a rule auto-allow, where no decision is shown;
-- a user deny with a message;
-- `mc-relay`'s forward mode: a session's throwaway HTTP server is reachable through it, and a listener outside every session and a privileged port are not.
+- `mc-relay`'s forward mode refuses a listener outside every session and a privileged port;
+- the control socket sends a snapshot after `hello`, lists the configured project, and refuses an unknown session;
+- after the start, the host folder holds none of the terminal engine's files (`settings`, `hook.sock`, `bin/mc-hook`).
 
-`MC_E2E_REAL=1` adds one run of the real `claude`: a harmless `git push --dry-run` in a scratch repository with no remote. The script asserts that a pending decision appears, and denies it.
-
-The script never touches the host's real folder or the user's own tmux servers. It only probes the app's own tmux server read-only.
+The script never touches the host's real folder or the user's own tmux servers.
 
 `scripts/build-app.sh` also runs a launch check on the bundle it built: the headless host must load and keep running, with a private temporary root and tmux server.
 
