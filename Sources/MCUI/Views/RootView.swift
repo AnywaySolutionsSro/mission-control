@@ -68,6 +68,7 @@ public struct RootView: View {
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .overlay { composer }
         .modifier(GitSheets(model: model.git))
+        .modifier(McpSheets(model: model))
         .overlay { signIn }
         .overlay { GrantSheetHost(model: model) }
         // The shortcut overlay (`?`, ⌘/), over everything.

@@ -14,7 +14,7 @@ Each project has a page with its sessions, git state, a summary, notes, ideas an
 
 ![A project page](../../Tests/MCUITests/__Snapshots__/ProjectPageViewTests/populated.project-light.png)
 
-The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**.
+The header shows the project's name, its path and a supervisor chip: **Supervisor · Active**, **Supervisor · Limited · $X of $Y** (amber), **Supervisor · Stopped**, or **Supervisor · Not configured** with **Set up in Settings**. Beside **Back**, **MCP servers** opens the project's MCP servers (see [MCP servers](mcp-servers.md)).
 
 The left column holds:
 

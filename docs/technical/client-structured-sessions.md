@@ -1121,8 +1121,15 @@ At most four rows, then "and N more".
   "Last updated <age> ago · offline" on a dead link), `placeholder(_:isOffline:)` an empty
   panel's text. `McpPanel.swift` draws the servers and the sign-in.
 - **MCP sign-in**, `signInMcp(server:sessionId:)`: only for a server the MCP panel lists in
-  `needsAuth`, by its exact name. Codex records `McpSignIn(server:page: .waiting)` and sends
-  `runCommand(.mcpLogin(server:))`. An `openURL` answer is taken only for `mcpLogin`, only
+  `needsAuth`, by its exact name. Codex, and Claude with a host that announces
+  `HostFeature.mcpServers`, record `McpSignIn(server:page: .waiting)` and send
+  `runCommand(.mcpLogin(server:))` (`startMcpSignIn`); with an older host Claude's button is
+  "Sign in in terminal" and opens the session there (`mcpSignInTitle`). A page that is kept
+  opens in this Mac's browser at once, its `redirect_uri` port forwarded first on a laptop
+  (`AppModel.openMcpPage`, `SignInModel.openMcpPage`); `McpSignIn.opening` says how that went
+  and **Open again** retries. The panel also follows the session's catalog
+  (`followCatalogServers`), and **Manage servers…** opens the project's MCP servers sheet
+  ([mcp-servers.md](mcp-servers.md#client)). An `openURL` answer is taken only for `mcpLogin`, only
   while one waits, and only once. `McpSignIn.page(from:)` keeps it when it is printable
   ASCII without `\`, at most 2 048 bytes, and `URLComponents` reads `https`, a host of
   `[A-Za-z0-9.-]+`, and no user or password; otherwise `.unreadable`. A page still

@@ -1,28 +1,41 @@
 import MCProtocol
 import SwiftUI
 
-/// The session's MCP servers and their state. A server that needs a sign-in offers one:
-/// Codex signs in through its protocol (`SessionCommand.mcpLogin`) and the page it opens is
-/// shown here as text; Claude can only sign in in its own TUI, so the button opens the
-/// session in a terminal.
+/// The session's MCP servers and their state. A server that needs a sign-in offers one: the
+/// agent opens the server's page through its protocol (`SessionCommand.mcpLogin`), and this
+/// Mac opens it in the browser; the page is also shown here. With a Studio too old to sign
+/// Claude in, the button opens the session in a terminal instead. "Manage servers…" opens the
+/// project's MCP servers sheet.
 struct McpPanel: View {
     let servers: [PanelServer]
-    let agent: AgentKind
-    /// The sign-in this client asked Codex for, and the page it opened.
+    /// What the Sign in button says (`AppModel.mcpSignInTitle`).
+    var signInTitle = "Sign in"
+    /// The sign-in this client asked for, and the page the agent opened.
     let signIn: McpSignIn?
     let onSignIn: (String) -> Void
+    /// Opens the project's MCP servers sheet; nil hides the button.
+    var onManage: (() -> Void)?
+    /// Opens the page again.
+    var onReopen: (() -> Void)?
 
     static let empty = "This session has no MCP servers."
-    static let waiting = "Waiting for Codex's sign-in page…"
-    static let unreadable = "Codex sent a sign-in page Octopod can't show."
+    static let waiting = "Waiting for the sign-in page…"
+    static let unreadable = "The agent sent a sign-in page Octopod can't show."
+    static let manageTitle = "Manage servers…"
+    static let restartNote = "Added or changed servers reach this session when it restarts."
 
     static func pageNote(server: String) -> String {
-        "Codex's sign-in page for " + server + ". Copy it into a browser:"
+        "The sign-in page for " + server + ":"
     }
 
-    /// What "Sign in" says for the agent.
-    static func signInTitle(for agent: AgentKind) -> String {
-        agent == .claude ? "Sign in in terminal" : "Sign in"
+    /// How opening the page went, in the user's words; nil before it was tried.
+    static func openingText(_ opening: LoginOpening?) -> String? {
+        switch opening {
+        case nil, .idle: nil
+        case .opening: "Opening it in your browser…"
+        case .opened: "Opened in your browser. Finish signing in there; the list updates by itself."
+        case .failed(let reason): reason
+        }
     }
 
     static func stateText(_ state: McpServerInfo.State) -> String {
@@ -52,20 +65,31 @@ struct McpPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Metrics.sm) {
                     ForEach(servers) { server in
-                        McpServerRow(server: server, agent: agent, onSignIn: onSignIn)
+                        McpServerRow(server: server, signInTitle: signInTitle, onSignIn: onSignIn)
                     }
                 }
             }
             if let signIn {
-                McpSignInView(signIn: signIn)
+                McpSignInView(signIn: signIn, onReopen: onReopen)
+            }
+            if let onManage {
+                HStack(spacing: Metrics.sm) {
+                    Text(verbatim: Self.restartNote).font(Typography.small).foregroundStyle(Palette.textTertiary)
+                    Spacer(minLength: Metrics.sm)
+                    Button(action: onManage) { PillLabel(title: Self.manageTitle, symbol: "slider.horizontal.3", key: nil) }
+                        .buttonStyle(PillStyle(kind: .outline))
+                        .fixedSize()
+                }
             }
         }
     }
 }
 
-/// The page Codex opened for a sign-in: its host on a line of its own, then the address.
+/// The page the agent opened for a sign-in: its host on a line of its own, then the
+/// address, how opening it in the browser went, and Open again.
 struct McpSignInView: View {
     let signIn: McpSignIn
+    var onReopen: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xxs) {
@@ -91,15 +115,31 @@ struct McpSignInView: View {
                     .lineLimit(2)
                     .truncationMode(.tail)
                     .textSelection(.enabled)
+                HStack(spacing: Metrics.sm) {
+                    if let text = McpPanel.openingText(signIn.opening) {
+                        Text(verbatim: text).font(Typography.small).foregroundStyle(Self.openingColor(signIn.opening))
+                    }
+                    Spacer(minLength: Metrics.sm)
+                    if let onReopen, signIn.opening != .opening {
+                        Button(action: onReopen) { PillLabel(title: "Open again", symbol: "safari", key: nil) }
+                            .buttonStyle(PillStyle(kind: .quiet))
+                            .fixedSize()
+                    }
+                }
             }
         }
+    }
+
+    static func openingColor(_ opening: LoginOpening?) -> Color {
+        if case .failed = opening { return Palette.warning }
+        return Palette.textSecondary
     }
 }
 
 /// One server: its name, tools and state, and Sign in when it needs one.
 struct McpServerRow: View {
     let server: PanelServer
-    let agent: AgentKind
+    var signInTitle = "Sign in"
     let onSignIn: (String) -> Void
 
     var body: some View {
@@ -122,7 +162,7 @@ struct McpServerRow: View {
                 .padding(.vertical, 2)
                 .background(McpPanel.tone(server.state).background, in: Capsule())
             if server.state == .needsAuth {
-                Button(McpPanel.signInTitle(for: agent), action: signIn)
+                Button(signInTitle, action: signIn)
                     .buttonStyle(PillStyle(kind: .outline))
                     .fixedSize()
             }

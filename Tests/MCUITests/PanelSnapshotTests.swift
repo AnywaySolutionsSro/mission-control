@@ -29,8 +29,8 @@ struct PanelSnapshotTests {
             content: content, receivedAt: Self.now.addingTimeInterval(-120), requestedAt: refreshing ? Self.now : nil,
             failure: failure)
         return SessionPanelSheet(
-            panel: panel, state: state, agent: agent, signIn: signIn, isOffline: offline, now: Self.now,
-            onSignIn: { _ in }, onClose: {})
+            panel: panel, state: state, agent: agent, signIn: signIn, signInTitle: agent == .claude ? "Sign in in terminal" : "Sign in",
+            isOffline: offline, now: Self.now, onSignIn: { _ in }, onClose: {})
     }
 
     @Test func mcpServersForCodexWithASignInPage() {
@@ -73,7 +73,7 @@ struct PanelSnapshotTests {
     @Test func aServerRowSignsInByItsExactName() {
         var names: [String] = []
         let server = PanelServer.rows([McpServerInfo(name: "cloudflare", state: .needsAuth, toolCount: 1)])[0]
-        McpServerRow(server: server, agent: .codex, onSignIn: { names.append($0) }).signIn()
+        McpServerRow(server: server, onSignIn: { names.append($0) }).signIn()
         #expect(names == ["cloudflare"])
         #expect(McpPanel.stateText(.needsAuth) == "Needs sign-in")
         #expect(Set([McpServerInfo.State.connected, .pending, .failed, .needsAuth, .disabled, .unknown].map(McpPanel.stateText)).count == 6)

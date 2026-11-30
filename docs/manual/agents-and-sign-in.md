@@ -45,6 +45,10 @@ When one session's agent says its sign-in ended, every session of that agent sho
 
 Signing in again never loses the conversation.
 
+## MCP servers
+
+Signing in to an MCP server, and adding or removing one, is on its own page: [MCP servers](mcp-servers.md).
+
 ## Sign-in pages inside a session
 
 Some things a session does open a sign-in page of their own, for example an MCP server that needs you to log in. The conversation then shows a card, **Sign-in page from SITE**, with **Sign in** and **Not now**.

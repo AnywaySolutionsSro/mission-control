@@ -17,11 +17,16 @@ struct SessionPanelSheet: View {
     let agent: AgentKind
     /// The MCP sign-in this client asked for, while its server still needs one.
     var signIn: McpSignIn?
+    /// What the MCP panel's Sign in says (`AppModel.mcpSignInTitle`).
+    let signInTitle: String
     /// The link to the host is down: what shows is as of `state.receivedAt`.
     let isOffline: Bool
     let now: Date
     let onSignIn: (String) -> Void
     let onClose: () -> Void
+    /// The MCP panel's "Manage servers…" and "Open again"; nil hides them.
+    var onManageMcp: (() -> Void)?
+    var onReopenMcp: (() -> Void)?
 
     /// The line under the title: updating, why the last update failed, or how old the
     /// content is while offline; nil when there is nothing to say.
@@ -75,7 +80,9 @@ struct SessionPanelSheet: View {
         case nil:
             placeholder(Self.placeholder(state, isOffline: isOffline), busy: state.isRefreshing)
         case .servers(let servers):
-            McpPanel(servers: servers, agent: agent, signIn: signIn, onSignIn: onSignIn)
+            McpPanel(
+                servers: servers, signInTitle: signInTitle, signIn: signIn, onSignIn: onSignIn, onManage: onManageMcp,
+                onReopen: onReopenMcp)
         case .text(let text):
             ScrollView {
                 Text(verbatim: text.isEmpty ? Self.empty : text)

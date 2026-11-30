@@ -24,6 +24,9 @@ enum ClaudeOutbound: Sendable, Equatable {
     case allow(requestId: String, updatedInput: JSONValue?, sessionSuggestions: [JSONValue])
     case deny(requestId: String, message: String)
     case fileSuggestions(String), mcpStatus, mcpReconnect(String), mcpToggle(String, Bool), getContextUsage, getUsage
+    /// Starts the OAuth sign-in of MCP server `serverName`, with the CLI's own localhost
+    /// callback: the answer carries the page to open (`ClaudeReplies.signIn`).
+    case mcpAuthenticate(String)
     case getSessionCost, rewindFiles(userMessageId: String, dryRun: Bool), renameSession(String), stopTask(String)
     case getTaskOutput(String), listPermissionRules, getHooksListing, getSettings, reloadPlugins, reloadSkills
     /// The answer to the CLI's `elicitation` `requestId`: accept with the form's content, or decline.
@@ -121,6 +124,7 @@ enum ClaudeOutbound: Sendable, Equatable {
         case .mcpReconnect(let server): .request(subtype: "mcp_reconnect", fields: ["serverName": .string(server)])
         case .mcpToggle(let server, let enabled):
             .request(subtype: "mcp_toggle", fields: ["serverName": .string(server), "enabled": .bool(enabled)])
+        case .mcpAuthenticate(let server): .request(subtype: "mcp_authenticate", fields: ["serverName": .string(server)])
         case .getContextUsage: .request(subtype: "get_context_usage", fields: [:])
         case .getUsage: .request(subtype: "get_usage", fields: [:])
         case .getSessionCost: .request(subtype: "get_session_cost", fields: [:])

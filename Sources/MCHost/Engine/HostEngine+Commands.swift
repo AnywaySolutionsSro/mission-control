@@ -45,6 +45,8 @@ extension HostEngine {
         if let reason = Self.driveRefusal(for: session) { return [.error(reason)] }
         do throws(CommandFailure) {
             let output = try await perform(command, for: session)
+            // A sign-in page handed out: the session's servers are followed until it is done.
+            if case .mcpLogin(let server) = command, case .openURL = output { watchMcpSignIn(server, in: session.id) }
             return [.commandOutput(sessionId: session.id, command: command.name, output: output, requestId: requestId)]
         } catch {
             switch error {

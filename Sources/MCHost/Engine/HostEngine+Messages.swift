@@ -99,6 +99,8 @@ extension HostEngine {
             return await handleLifecycle(message)
         case .listAgents, .listConversations, .setSessionModel, .restartSession, .resumeConversation, .cancelLogin:
             return await handleLifecycle(message)
+        case .listMcpServers, .previewMcpChange, .confirmMcpChange:
+            return await handleMcp(message)
         case .gitStatus(let target):
             return await gitStatus(target)
         case .previewGitAction(let target, let action):

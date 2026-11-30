@@ -41,21 +41,26 @@ extension AppModel {
 
     // MARK: MCP sign-in
 
-    /// The MCP panel's "Sign in": Codex signs in through its protocol and shows the page;
-    /// Claude can only sign in in a terminal, so that opens one.
+    /// The MCP panel's "Sign in": the agent opens the server's page through its protocol, and
+    /// this Mac opens it in the browser. A Studio too old to sign Claude in (without
+    /// `HostFeature.mcpServers`) leaves Claude its own terminal.
     public func signInMcp(server: String, sessionId: String) {
         guard let session = liveSession(sessionId), needsSignIn(server, sessionId: sessionId) else { return }
         switch session.agent {
-        case .codex:
-            guard connection == .connected else { return }
-            panels = panels.with(signIn: McpSignIn(server: server, page: .waiting, sentAt: clock()), sessionId: sessionId)
-            sendCommand(.mcpLogin(server: server), sessionId: sessionId)
-        case .claude:
+        case .claude where !hostFeatures.contains(.mcpServers):
             closePanel()
             openInTerminal(sessionId: sessionId)
+        case .codex, .claude:
+            guard connection == .connected else { return }
+            startMcpSignIn(server, sessionId: sessionId)
         case .unknown:
             return
         }
+    }
+
+    /// What the panel's Sign in says for `agent` with this Studio.
+    public func mcpSignInTitle(for agent: AgentKind) -> String {
+        agent == .claude && !hostFeatures.contains(.mcpServers) ? "Sign in in terminal" : "Sign in"
     }
 
     /// The sign-in this client asked for in `sessionId`, while its server still needs one.
@@ -96,7 +101,9 @@ extension AppModel {
         case .openURL(let url):
             guard command == .mcpLogin, let pending = panels.signIn(sessionId: sessionId), pending.page == .waiting
             else { return false }
-            panels = panels.with(signIn: pending.with(page: McpSignIn.page(from: url)), sessionId: sessionId)
+            let page = McpSignIn.page(from: url)
+            panels = panels.with(signIn: pending.with(page: page), sessionId: sessionId)
+            if case .page = page { openMcpPage(url, sessionId: sessionId) }
             return true
         case .forked:
             guard command == .fork else { return false }

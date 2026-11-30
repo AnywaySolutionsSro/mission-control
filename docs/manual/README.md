@@ -30,6 +30,7 @@ This manual describes what you see and do. The [README](../../README.md) covers 
 8. [Approvals](approvals.md): rules, permission modes, phone approvals, plans, forms and "for this session"
 9. [Questions and plans](questions-and-plans.md)
 10. [Agents and sign-in](agents-and-sign-in.md): signing Claude and Codex in, updates, defaults
+    - [MCP servers](mcp-servers.md): listing, adding, editing, removing and signing in to them
 11. [The project page and the supervisor](project-page-and-supervisor.md): summary, ideas, chat, proposal cards, budget, the Supervisor page, memory, asking from anywhere
     - [Suggestions](suggestions.md): the quiet list of updates, problems and ideas, its keys, and what an update does
 12. [Git, worktrees and change review](git-and-review.md)

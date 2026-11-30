@@ -108,6 +108,7 @@ struct AgentSettingsCard: View {
                     title: "Effort", choices: model.defaultEfforts(for: row.agent).map { ($0, $0.capitalized) },
                     selected: model.agentDefaults[row.agent]?.effort, onChoose: chooseEffort)
             }
+            mcpLine
         }
     }
 
@@ -129,6 +130,27 @@ struct AgentSettingsCard: View {
                 ? "Claude updates itself; this restarts idle sessions on the new build."
                 : "Updates Codex on the host, then resumes its idle sessions.")
         }
+    }
+
+    /// The user's own MCP servers for this agent, on a line of its own.
+    private var mcpLine: some View {
+        HStack(spacing: Metrics.md) {
+            AgentFact(symbol: "server.rack", text: Self.mcpText, color: Palette.textSecondary)
+            Spacer(minLength: Metrics.md)
+            Button(action: mcpServers) {
+                PillLabel(title: "MCP servers…", symbol: nil, key: nil)
+            }
+            .buttonStyle(PillStyle(kind: .outline))
+            .fixedSize()
+            .disabled(!row.isUsable || model.mcpServersUnavailable != nil)
+            .help(model.mcpServersUnavailable ?? Self.mcpText)
+        }
+    }
+
+    static let mcpText = "Your own MCP servers, which every project's sessions get"
+
+    func mcpServers() {
+        model.openMcpServers(projectPath: nil, agent: row.agent)
     }
 
     /// The Codex minor Octopod drives (the host's `CodexVersionGate.supported`).

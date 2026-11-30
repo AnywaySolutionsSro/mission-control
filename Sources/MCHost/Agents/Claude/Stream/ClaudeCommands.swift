@@ -30,6 +30,7 @@ extension ClaudeSession {
         case .mcpList: return .mcp(try await listServers())
         case .mcpReconnect(let server): return try await done(.mcpReconnect(try serverName(server)))
         case .mcpToggle(let server, let enabled): return try await done(.mcpToggle(try serverName(server), enabled))
+        case .mcpLogin(let server): return try await signIn(try serverName(server))
         case .context: return try readable(ClaudeReplies.context(try await contextUsage()))
         case .memoryFiles: return try readable(ClaudeReplies.memoryFiles(try await contextUsage()))
         case .usage: return try readable(ClaudeReplies.usage(try await control(.getUsage)))
@@ -42,7 +43,7 @@ extension ClaudeSession {
             relisted(try await control(.reloadPlugins))
             return .done
         case .reloadSkills: return try await done(.reloadSkills)
-        case .review, .rewindConversation, .fork, .mcpLogin, .addDirectory, .export, .goal, .memoryMode, .queueList,
+        case .review, .rewindConversation, .fork, .addDirectory, .export, .goal, .memoryMode, .queueList,
              .queueDelete, .cleanBackground, .unknown:
             throw .unsupported(command.name.rawValue)
         }
@@ -171,6 +172,16 @@ extension ClaudeSession {
         servers = listed
         emit([.mcp(listed)])
         return listed
+    }
+
+    /// `mcp_authenticate`: the page the user opens to sign the server in, or, when it needs
+    /// no sign-in, the servers as they are now. The CLI listens for the page's callback on a
+    /// localhost port of the Studio and connects the server itself once it arrives.
+    private func signIn(_ server: String) async throws(AgentFailure) -> CommandOutput {
+        switch try readable(ClaudeReplies.signIn(try await control(.mcpAuthenticate(server)))) {
+        case .page(let url): return .openURL(url)
+        case .signedIn: return .mcp(try await listServers())
+        }
     }
 
     /// `get_context_usage`. The share it reports goes out as `metrics`.

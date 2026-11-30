@@ -73,6 +73,36 @@ enum ClaudeReplies {
         return Array(servers.prefix(ClaudeEventMapper.maxServers))
     }
 
+    /// What `mcp_authenticate` answered.
+    enum SignIn: Sendable, Equatable {
+        /// The page to open: a plain `https` address.
+        case page(String)
+        /// The server needs no sign-in (`requiresUserAction: false`).
+        case signedIn
+    }
+
+    static let maxPageBytes = 2_048
+    private static let hostScalars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".unicodeScalars)
+
+    /// `mcp_authenticate`: `{authUrl, requiresUserAction, callbackExpected, …}`. A page is
+    /// handed on only as an `https` address of printable ASCII within `maxPageBytes`, with a
+    /// plain host and no user or password. Nil for anything else: an answer that does not
+    /// say, or a page Octopod would not open.
+    static func signIn(_ reply: JSONValue) -> SignIn? {
+        guard case .bool(let needed) = reply["requiresUserAction"] else { return nil }
+        guard needed else { return .signedIn }
+        guard let raw = reply["authUrl"]?.stringValue, isPage(raw) else { return nil }
+        return .page(raw)
+    }
+
+    static func isPage(_ raw: String) -> Bool {
+        guard raw.utf8.count <= maxPageBytes, raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F && $0 != "\\" }),
+              let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              let host = parts.host, !host.isEmpty, host.unicodeScalars.allSatisfy(hostScalars.contains)
+        else { return false }
+        return true
+    }
+
     // MARK: Rewind
 
     /// What the CLI said about a rewind.

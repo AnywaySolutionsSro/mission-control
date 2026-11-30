@@ -45,6 +45,7 @@ Start with [architecture.md](architecture.md).
 | [supervisor.md](supervisor.md) | Run kinds, models, caps, the budget, the API key, every tool, proposals, the global thread |
 | [artifacts-attachments-ports.md](artifacts-attachments-ports.md) | Artifacts and downloads, composer attachments, port scanning and forwarding, sign-in links |
 | [health-and-housekeeping.md](health-and-housekeeping.md) | The health sample, subscription usage, housekeeping, project sources, project logos |
+| [mcp-servers.md](mcp-servers.md) | Listing, adding, editing and removing MCP servers through the agents' own CLIs, previews and their tokens, signing a server in through its session |
 | [presence-and-phone.md](presence-and-phone.md) | Presence proofs, new devices, ntfy pushes, phone approvals, macOS notifications, the app lock |
 | [updates.md](updates.md) | Sparkle at run time: the policy check, the pinned feed, updating a host with pending decisions |
 

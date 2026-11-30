@@ -59,13 +59,18 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// Marks a message a standing grant sent to a session with its author
     /// (`TimelineItem.author`), so a client draws it as the Supervisor's, not the user's.
     case messageAuthors
+    /// Lists, adds, edits and removes MCP servers through the agents' own CLIs
+    /// (`listMcpServers`, `previewMcpChange`, `confirmMcpChange`), and signs a Claude session
+    /// in to a server (`SessionCommand.mcpLogin`). A client sends none of them to a host
+    /// without it.
+    case mcpServers
 
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
         .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant, .assistantEdits, .grants, .memoryView, .supervisorStreaming, .supervisorHelping,
-        .messageAuthors,
+        .messageAuthors, .mcpServers,
     ]
 
     /// The features a snapshot line announces, read without decoding anything else.

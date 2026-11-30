@@ -15,7 +15,7 @@ While the laptop is locked, Settings shows only the lock screen.
 
 ## Agents
 
-Claude and Codex on the Studio: sign-in, updates, and defaults for new sessions. See [Agents and sign-in](agents-and-sign-in.md).
+Claude and Codex on the Studio: sign-in, updates, and defaults for new sessions. See [Agents and sign-in](agents-and-sign-in.md). Each agent's card ends with **MCP servers…**: your own MCP servers, which every project's sessions get. See [MCP servers](mcp-servers.md).
 
 ## Security
 

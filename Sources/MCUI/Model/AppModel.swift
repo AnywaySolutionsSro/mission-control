@@ -411,6 +411,8 @@ public final class AppModel {
     @ObservationIgnored var confirmations: [UUID: Task<Void, Never>] = [:]
     /// The Git panels and the New session worktree choice.
     public let git = GitPanelModel()
+    /// The MCP servers sheet (`AppModel+Mcp`).
+    public let mcp = McpServersModel()
     /// Ports: the sessions' dev servers and this Mac's forwards of them (`PortsModel`).
     public let ports: PortsModel
     /// The Artifacts panel (`Views/Artifacts`); sends through `onSend`.
@@ -460,6 +462,7 @@ public final class AppModel {
         self.clock = clock
         self.ports = ports
         git.send = { [weak self] in self?.sendScoped($0) }
+        wireMcp()
         ports.send = { [weak self] in self?.sendScoped($0) }
         logos.send = { [weak self] in self?.onSend($0) }
         projectSources.send = { [weak self] in self?.onSend($0) }
@@ -562,6 +565,8 @@ public final class AppModel {
             // Pongs never leave the connection, `ports` keeps the port lists, and a forward
             // is only ever authorized for `mc-relay`, which asked for it.
             return
+        case .mcpServers, .mcpChangePreview, .mcpChangeResult:
+            mcp.apply(message)
         case .gitActionResult(let result):
             git.apply(message)
             showToast(result.succeeded ? .info : .error, CardText.plain(result.message, maxLength: Limits.toast))

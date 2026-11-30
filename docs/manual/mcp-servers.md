@@ -1,0 +1,118 @@
+# MCP servers
+
+MCP servers give an agent more tools: a program it starts, or a service it reaches at an
+address. Octopod lists, adds, edits and removes them, and signs you in to them, without a
+terminal.
+
+Octopod changes a server only by running Claude Code's or Codex's own command for it
+(`claude mcp …`, `codex mcp …`), and only after you saw that command and pressed **Run**.
+
+## Where to find them
+
+- **A project's servers.** On the project page, **MCP servers** in the header. The sheet
+  shows the project's servers and your own, for Claude or Codex.
+- **Your own servers.** **Settings** › **Agents**, **MCP servers…** on Claude's or Codex's
+  card. These reach every project's sessions.
+- **From a session.** `/mcp` opens the session's **MCP servers** panel: the servers its agent
+  has connected now. **Manage servers…** there opens the project's sheet.
+
+The sheet needs a connection to the Studio and a Studio whose Octopod is new enough. If it
+is older, the button says "The Studio’s Octopod is too old to manage MCP servers. Update it."
+
+## The list
+
+![The MCP servers sheet](../../Tests/MCUITests/__Snapshots__/McpSheetSnapshotTests/theListShowsEachServersScopeStateAndActions.mcp-sheet-list-light.png)
+
+Each row shows:
+
+- the server's name and where it is kept:
+  - **This project, you**: this project, for you only (Claude's `local`);
+  - **Project (.mcp.json)**: the project's `.mcp.json`, shared with everyone who checks the
+    project out;
+  - **Yours**: every project of yours;
+  - **Managed elsewhere**: set by your organisation, a plugin or claude.ai. Octopod shows it
+    but cannot change it;
+- its state: **Connected**, **Needs sign-in**, **Failed**, **Connecting…**, **Off**, or
+  **Not checked** (Codex does not connect to list its servers; a running session says how it
+  is);
+- the program it runs, or its address;
+- what went wrong, when the agent said.
+
+Values of environment variables and headers are never shown, here or anywhere in Octopod.
+
+**Refresh** (r) reads the list again. Claude checks each server while it lists them, so a
+long list takes a moment.
+
+## Adding and editing
+
+**Add server** (n) opens the form. **Edit** (e) opens it with the server's settings.
+
+- **Name**: letters, numbers, `-` and `_` (Codex also takes `:`, `@`, `/` and `.`), up to 64,
+  not starting with `-`.
+- **Kept**: where the server is kept (see above). Codex keeps every server in your own
+  settings.
+- **Kind**: **Program**, **HTTP address** or **SSE address** (Claude only).
+- A program: the **Program**, its **Arguments** one per line, and **Environment** variables.
+- An address: the **Address** (http or https, without a user name or password) and, for
+  Claude, **Headers** such as `Authorization`. Codex signs in to an address with **Sign in**
+  instead.
+- Values are typed into hidden fields. When you edit a server, a variable or header you
+  leave empty keeps its current value ("Unchanged").
+- The form says what is wrong before you can go on, for example "Use a name of letters,
+  numbers, - and _ (up to 64), not starting with -."
+
+**Show the command** (⌘↩) asks the Studio what it will run. Nothing changes yet.
+
+## Removing
+
+**Remove** (⌫) asks the Studio for the command too.
+
+## The confirmation
+
+![The confirmation of a change](../../Tests/MCUITests/__Snapshots__/McpSheetSnapshotTests/theConfirmationShowsTheExactCommandsMasked.mcp-sheet-confirm-light.png)
+
+You see the exact commands, in order, the folder they run in on the Studio, and for Claude
+what is given on the command's input. Every secret value is shown as `•••`; the Studio
+passes it as you typed it.
+
+- **Run** (⌘↩) runs it. From the laptop it asks for Touch ID first, for exactly these
+  commands. If you cancel Touch ID, nothing runs and the confirmation stays.
+- **Cancel** (Escape) goes back.
+- A confirmation works once, within five minutes. After that: "That preview has expired.
+  Preview the change again."
+
+Afterwards the sheet says what happened, for example "Added files. New sessions use it;
+restart a running session to use it there.", or what the agent's command said when it
+refused. An edit that removes the server and adds it again says so if the second step
+fails: "Removed web, but adding it again failed: …".
+
+## New and running sessions
+
+New sessions use the servers as listed. A session that is already running keeps the
+servers it started with: to give it a change, end it and resume its conversation in a new
+session (see [Sessions](sessions.md)).
+
+## Signing in
+
+A server with **Needs sign-in** has **Sign in** (s). It works through a running session of
+that agent in the project (for your own servers, in any project), because the session's
+agent waits for the sign-in's answer:
+
+- the page opens in the browser of the Mac you are on;
+- on the laptop, Octopod first forwards the page's return port to the Studio, as one of the
+  session's ports;
+- finish signing in in the browser; the state turns **Connected** by itself.
+
+If no session can sign in, **Sign in** is greyed out: "Start a Claude session in this
+project to sign in." (or Codex). The session's own **MCP servers** panel has the same
+**Sign in**, and shows the page's address with **Open again**.
+
+With a Studio whose Octopod is older, a Claude session's **Sign in in terminal** opens the
+session in a terminal instead.
+
+## Keys
+
+In the sheet's list: j/k or ↓/↑ move, n adds, e edits, ⌫ removes, s signs in, r reads the
+list again, a shows the other agent's servers, Escape goes back or closes. In the form and
+the confirmation, ⌘↩ goes on and Escape goes back. See
+[Keyboard shortcuts](keyboard-shortcuts.md#mcp-servers).

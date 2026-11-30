@@ -12,10 +12,12 @@ struct SessionPanelTests {
     static let codex = "s-21c9"
     let sent = SentMessages()
     let clock = TestClock()
+    let opener = RecordingOpener()
 
     func makeModel(open id: String = SessionPanelTests.claude) -> AppModel {
-        let (sent, clock) = (sent, clock)
-        let model = AppModel(now: clock.date, clock: { clock.date })
+        let (sent, clock, opener) = (sent, clock, opener)
+        // A page that comes opens in this Mac's browser: never the real one in a test.
+        let model = AppModel(now: clock.date, clock: { clock.date }, ports: PortsModel(opener: opener))
         model.onSend = { sent.record($0) }
         model.apply(.connected)
         model.apply(.event(seq: 1, .snapshot(sessions: Fixtures.sessions, pending: [])))
@@ -227,8 +229,9 @@ struct SessionPanelTests {
         model.signInMcp(server: "cloudflare", sessionId: Self.claude)
         #expect(model.panels.open == nil)
         #expect(sent.all.last == .openInTerminal(sessionId: Self.claude, interrupt: false, proof: nil))
-        #expect(McpPanel.signInTitle(for: .claude) == "Sign in in terminal")
-        #expect(McpPanel.signInTitle(for: .codex) == "Sign in")
+        // A Studio without `mcpServers` cannot sign Claude in through the protocol.
+        #expect(model.mcpSignInTitle(for: .claude) == "Sign in in terminal")
+        #expect(model.mcpSignInTitle(for: .codex) == "Sign in")
     }
 
     @Test func anUnknownAgentSignsInNowhere() {

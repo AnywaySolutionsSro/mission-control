@@ -61,6 +61,10 @@ extension AppModel {
         proposalRefused(subject, message: error.message)
         boardEditRefused(subject)
         if subject.answers(RequestName.giveGrant) { grantRefused() }
+        if let request = subject.request, Self.mcpRequests.contains(request) {
+            // The sheet says it; no toast as well.
+            return mcp.failed(request, CardText.plain(error.message, maxLength: Limits.toast))
+        }
         proposedReplyRefused(subject)
         memoryRequestRefused(subject)
         if subject.answers(RequestName.addSupervisorNote) {

@@ -91,7 +91,8 @@ public struct HandoffFlight: Equatable, Sendable {
     public let sentAt: Date
 }
 
-/// A Codex MCP sign-in this client asked for (`mcpLogin`), and the page Codex opened.
+/// An MCP sign-in this client asked a session for (`mcpLogin`), the page its agent opened,
+/// and whether this Mac opened it in the browser.
 public struct McpSignIn: Equatable, Sendable {
     public enum Page: Equatable, Sendable {
         case waiting
@@ -106,6 +107,9 @@ public struct McpSignIn: Equatable, Sendable {
     public let page: Page
     /// When `mcpLogin` was sent: a page still awaited after the answer window ends.
     public let sentAt: Date
+    /// The page opened in this Mac's browser (its callback forwarded first on a laptop), or
+    /// why it could not be; nil before it is tried.
+    public var opening: LoginOpening?
 
     static let maxURLBytes = 2_048
     private static let hostScalars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".unicodeScalars)
@@ -123,6 +127,10 @@ public struct McpSignIn: Equatable, Sendable {
     }
 
     func with(page: Page) -> McpSignIn {
-        McpSignIn(server: server, page: page, sentAt: sentAt)
+        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening)
+    }
+
+    func with(opening: LoginOpening) -> McpSignIn {
+        McpSignIn(server: server, page: page, sentAt: sentAt, opening: opening)
     }
 }
