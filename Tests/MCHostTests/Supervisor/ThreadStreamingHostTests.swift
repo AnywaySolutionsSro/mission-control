@@ -230,6 +230,51 @@ extension ServerMessage {
         #expect(!rig.reader.messages.contains { $0.streamed })
     }
 
+    @Test func aProjectRunStoppedBeforeItsTurnBeganSpendsNothingAndSaysItWasStopped() async throws {
+        let gate = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let armed = Mutex(false)
+        let project = try TempProject()
+        defer { project.cleanup() }
+        let store = try Store(path: ":memory:")
+        let brain = GateBrain()
+        let listed = [project.info]
+        let clock = TestDate()
+        // The run's read of its sessions' timeline waits until the test lets it go.
+        let service = SupervisorService(
+            store: store, keys: FakeKeys(), budget: SupervisorBudgetConfig(billingDay: 1), projects: { listed },
+            timeline: { _ in
+                if armed.withLock({ armed in defer { armed = false }; return armed }) {
+                    await withCheckedContinuation { continuation in gate.withLock { $0 = continuation } }
+                }
+                return []
+            }, runner: SupervisorFakeGit(), git: .fake, http: FakeHTTP(), clock: { clock.now }, calendar: TestCalendar.utc,
+            log: { _ in }, home: "", brain: brain)
+        let path = project.root.path
+        armed.withLock { $0 = true }
+        _ = await service.handle(.sendThreadMessage(projectPath: path, text: "Hi", ideaId: nil), client: nil)
+        #expect(await eventually { gate.withLock { $0 } != nil })
+        _ = await service.handle(.stopSupervisorTurn(thread: path), client: nil)
+        gate.withLock { $0 }?.resume()
+        await service.waitForRuns()
+        #expect(brain.turns.withLock { $0 }.isEmpty)
+        let errors = try store.rawDatabase.query("SELECT COALESCE(error, '') FROM supervisor_runs") { try $0.text(0) }
+        #expect(errors == [SupervisorService.stoppedByUser])
+        #expect(await service.budget().spentUSD == 0)
+    }
+
+    @Test func heldTextWaitsForTheOneFlushAlreadyScheduled() async throws {
+        let rig = try DraftRig(brain: GateBrain(), ticking: false)
+        defer { rig.cleanup() }
+        await rig.open()
+        await rig.service.useDraftSleep { _ in try? await Task.sleep(for: .seconds(60)) }
+        let run = UUID()
+        await rig.service.beginDraft(rig.path, messageId: UUID(), run: run)
+        for text in ["One ", "two ", "three"] { await rig.service.progress(.textDelta(text), in: rig.path, run: run) }
+        #expect(await rig.service.draftFlushes.count == 1)
+        await rig.service.endDraft(rig.path, run: run, answered: true)
+        #expect(await rig.service.draftFlushes.isEmpty)
+    }
+
     @Test func stopNeverStopsAWakeOrASummary() async throws {
         let rig = try WakeRig(brain: GateBrain())
         defer { rig.project.cleanup() }

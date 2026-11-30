@@ -81,7 +81,7 @@ enum HookReplyShape {
         if agent == .codex {
             fields["turn_id"] = .string("turn-0")
         }
-        fields.merge(eventFields(event)) { _, new in new }
+        for (key, value) in eventFields(event) { fields[key] = value }
         return encode(.object(fields))
     }
 
@@ -90,7 +90,7 @@ enum HookReplyShape {
         switch event {
         case "PreToolUse", "PermissionRequest": return tool
         case "PostToolUse", "PostToolUseFailure":
-            return tool.merging(["tool_response": .object(["stdout": .string("README.md")])]) { _, new in new }
+            return tool.withValue(.object(["stdout": .string("README.md")]), forKey: "tool_response")
         case "UserPromptSubmit": return ["prompt": .string("hello")]
         case "Stop", "SubagentStop": return ["stop_hook_active": .bool(false)]
         case "SessionStart": return ["source": .string("startup")]

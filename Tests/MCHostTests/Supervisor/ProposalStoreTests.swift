@@ -124,4 +124,37 @@ import Testing
         #expect(try proposals.record(unknown)?.proposal.action == .unknown)
         #expect(try proposals.record(unknown)?.proposal.state == .stale)
     }
+
+    @Test func noIdsReadNoRecordsAndAStartWhoseRowDoesNotReadIsLeftOut() throws {
+        let (proposals, raw) = try store()
+        #expect(try proposals.records(ids: []).isEmpty)
+        #expect(try proposals.records(messages: []).isEmpty)
+        let brief = SessionBrief(
+            title: "B", prompt: "Do it", workflow: .free, agent: nil, model: nil, effort: nil, mode: .plan, isolation: .worktree,
+            stepId: nil)!
+        let (good, long, broken) = (Self.proposal(.startBrief(brief)), Self.proposal(.startBrief(brief)), Self.proposal(.startBrief(brief)))
+        for (proposal, session) in [(good, "s-good"), (long, "s-long"), (broken, "s-broken")] {
+            try proposals.insert(proposal, thread: "/p/demo", at: Self.at)
+            #expect(try proposals.claim(proposal.id, brief: 0, at: Self.at))
+            #expect(try proposals.recordStart(proposal.id, brief: 0, sessionId: session))
+        }
+        // A session id longer than any the host makes, and a record whose actor does not read.
+        try raw.rawDatabase.execute(
+            "UPDATE supervisor_brief_starts SET session_id = ? WHERE proposal_id = ?",
+            [.text(String(repeating: "x", count: ProposalStore.maxSessionIdBytes + 1)), .text(long.id.uuidString)])
+        try raw.rawDatabase.execute("UPDATE supervisor_proposals SET done_by = 'nonsense' WHERE id = ?", [.text(broken.id.uuidString)])
+        #expect(try proposals.startedBriefs(thread: nil).map(\.sessionId) == ["s-good"])
+    }
+
+
+    @Test func aRevisionOverItsSizeIsRefusedBeforeAnythingIsWritten() throws {
+        let (proposals, _) = try store()
+        let prompt = String(repeating: "\u{1}", count: BoardLimits.promptBytes)
+        let brief = try #require(SessionBrief(
+            title: "B", prompt: prompt, workflow: .free, agent: nil, model: nil, effort: nil, mode: .plan, isolation: .worktree,
+            stepId: nil))
+        let proposal = Self.proposal(.startBrief(brief))
+        #expect(throws: StoreError.self) { try proposals.addRevision(proposal.id, brief: 0, brief, at: Self.at) }
+    }
+
 }

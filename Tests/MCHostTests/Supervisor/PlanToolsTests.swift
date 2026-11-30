@@ -175,6 +175,18 @@ import Testing
         #expect(try board.board().first?.goal.revision == 2)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPlanForAGoalMayNameItsOwnProject() async throws {
+        defer { project.cleanup() }
+        let goal = try saved()
+        let input = Self.input(steps: [Self.step("Probe", extra: ["stepId": .string(goal.steps[0].id.uuidString)])],
+                               extra: ["goalId": .string(goal.id.uuidString), "project": "demo"])
+        guard case .proposal(.savePlan(let draft)) = await call("propose_plan", input) else {
+            Issue.record("no plan")
+            return
+        }
+        #expect(draft.goalId == goal.id && draft.projectPath == path)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aGoalOrStepTheBoardDoesNotHoldIsRefused() async throws {
         defer { project.cleanup() }
         let goal = try saved()

@@ -155,7 +155,7 @@ enum PlanTools {
         var header = ["goal \(goal.id.uuidString)", "project \(project)", goal.status.rawValue]
         if goal.follows { header.append("following") }
         header += ["revision \(goal.revision)", "\(done)/\(plan.steps.count) done", "next: \(next)"]
-        let positions = Dictionary(plan.steps.map { ($0.id, $0.order + 1) }) { first, _ in first }
+        let positions = Dictionary(firstOfEachKey: plan.steps.map { ($0.id, $0.order + 1) })
         return [header.joined(separator: " · "), "  title: " + SupervisorText.line(goal.title, maxBytes: BoardLimits.titleBytes)] + plan.steps.flatMap { step in
             var parts = ["  \(step.order + 1). \(step.id.uuidString)", step.workflow.rawValue, step.manual.rawValue]
             if let derived = step.derived { parts.append(derived.rawValue) }

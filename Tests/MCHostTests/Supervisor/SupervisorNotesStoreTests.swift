@@ -150,6 +150,19 @@ import Testing
             "INSERT INTO supervisor_notes (id, project_path, text, created_at) VALUES (?, '/p', ?, ?)",
             [.text(id), .text(text), .real(at)])
     }
+
+    @Test func aRowThatDoesNotReadIsLeftOutAndANoteOutsideTheValidTimesCannotBeReplaced() throws {
+        _ = try notes.add("Ship on Fridays", projectPath: "/p", id: id, at: t0)
+        _ = try notes.memory(projectPath: "/p")
+        try store.rawDatabase.execute(
+            "INSERT INTO supervisor_notes (id, project_path, text, created_at) VALUES ('not-a-uuid', '/p', 'Bad id', ?)",
+            [.real(t0.timeIntervalSince1970)])
+        #expect(try notes.memory(projectPath: "/p").map(\.id) == [id])
+        try store.rawDatabase.execute("UPDATE supervisor_notes SET created_at = -5 WHERE id = ?", [.text(id.uuidString)])
+        #expect(throws: SupervisorNotesStore.MemoryFailure.unknownNote) { try notes.replace(id, with: "Ship on Mondays", at: t0) }
+        let text = try store.rawDatabase.query("SELECT text FROM supervisor_notes WHERE id = ?", [.text(id.uuidString)]) { try $0.text(0) }
+        #expect(text == ["Ship on Fridays"])
+    }
 }
 
 /// The notes block of a run's prompt: at most 4 KiB of notes, the oldest left out first.

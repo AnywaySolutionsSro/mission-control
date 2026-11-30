@@ -106,10 +106,10 @@ struct InitiativeRunner: Sendable {
         case .failed(let reason):
             log("initiative: \(check.id) failed: \(reason)")
             return false
-        case .notReady:
+        case .notInstalled where Self.keepsWithoutResult.contains(check.id), .notReady:
+            // `runDue` never passes `notReady`; a check that keeps its items without a result keeps them.
             return false
         case .notInstalled:
-            guard !Self.keepsWithoutResult.contains(check.id) else { return false }
             facts = []
         case .facts(let found, let skipped):
             if skipped > 0 { log("initiative: \(check.id) dropped \(skipped) entries that failed validation") }

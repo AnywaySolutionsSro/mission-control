@@ -75,7 +75,7 @@ enum StudioReadTools {
         }
         let disk = health.diskFreeBytes.map { String(format: "disk %.0f GB free", Double($0) / 1e9) } ?? "disk unknown"
         let first = [cpu, memory + " (pressure: \(health.memoryPressure.rawValue))", disk, "thermal: " + health.thermal.rawValue]
-        let names = Dictionary(sessions.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let names = Dictionary(firstOfEachKey: sessions.map { ($0.id, $0.displayName) })
         let loads = health.sessions.compactMap { load in names[load.sessionId].map { (name: $0, load: load) } }.prefix(maxSessions)
         let lines = loads.map { entry in
             [quoted(entry.name), String(format: "cpu %.0f%%", entry.load.cpuPercent), size(entry.load.rssBytes)].joined(separator: " · ")
@@ -100,7 +100,7 @@ enum StudioReadTools {
     /// line counting the rest. A first line says how many sessions the scan left out
     /// (`skipped`). At most `maxPortsBytes`.
     static func describe(ports: [SessionPort], sessions: [SessionInfo], skipped: Int = 0) -> String {
-        let order = Dictionary(sessions.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let order = Dictionary(firstOfEachKey: sessions.enumerated().map { ($1.id, $0) })
         let shown = ports.compactMap { port in order[port.sessionId].map { (index: $0, port: port) } }
             .sorted { ($0.index, $0.port.port) < ($1.index, $1.port.port) }
         let cut = skipped > 0 ? ["… the scan was cut: sessions not scanned (too many processes): \(skipped)"] : []

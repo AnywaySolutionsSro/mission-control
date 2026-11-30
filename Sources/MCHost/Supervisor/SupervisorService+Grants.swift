@@ -119,7 +119,7 @@ extension SupervisorService {
     }
 
     static func goalsOfSteps(_ board: [GoalWithSteps]) -> [UUID: UUID] {
-        Dictionary(board.flatMap { plan in plan.steps.map { ($0.id, plan.goal.id) } }, uniquingKeysWith: { first, _ in first })
+        Dictionary(firstOfEachKey: board.flatMap { plan in plan.steps.map { ($0.id, plan.goal.id) } })
     }
 
     /// The sessions `grant` may message or control: of its project, started from a brief, and
@@ -177,6 +177,16 @@ extension SupervisorService {
         }
     }
 
+    /// What an audit row is on the wire: every kind the store reads has its own.
+    static func activityKind(_ kind: AuditEntry.Kind) -> GrantActivity.Kind {
+        switch kind {
+        case .given: .given
+        case .used: .used
+        case .revoked: .revoked
+        case .expired: .expired
+        }
+    }
+
     func broadcastGrants() {
         broadcast(.grants(grantsState()), to: Self.grantsKey)
     }
@@ -185,16 +195,14 @@ extension SupervisorService {
     func grantActivity() -> [GrantActivity] {
         do {
             let entries = try AuditStore(store: sessions).latest(limit: AuditStore.maxRead)
-            let grants = Dictionary(
-                try grantStore.grants(ids: entries.map(\.grantId)).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let grants = Dictionary(firstOfEachKey: try grantStore.grants(ids: entries.map(\.grantId)).map { ($0.id, $0) })
             let records = Dictionary(
-                try proposals.records(ids: entries.compactMap(\.proposalId)).map { ($0.proposal.id, $0.proposal) },
-                uniquingKeysWith: { first, _ in first })
+                firstOfEachKey: try proposals.records(ids: entries.compactMap(\.proposalId)).map { ($0.proposal.id, $0.proposal) })
             return entries.compactMap { entry in
                 grants[entry.grantId].map { grant in
                     let proposal = entry.proposalId.flatMap { records[$0] }
                     return GrantActivity(
-                        kind: GrantActivity.Kind(rawValue: entry.kind.rawValue) ?? .unknown, at: entry.at, grant: grant,
+                        kind: Self.activityKind(entry.kind), at: entry.at, grant: grant,
                         proposalId: entry.proposalId, outcome: proposal.map(Self.outcome), messageId: proposal?.messageId)
                 }
             }
