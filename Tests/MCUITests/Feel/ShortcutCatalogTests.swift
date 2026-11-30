@@ -22,6 +22,8 @@ struct ShortcutCatalogTests {
         case .transient where shortcut.id.hasPrefix("agents-"): .transient(.agents)
         case .transient:
             shortcut.intent == .pagePrevious || shortcut.intent == .pageNext ? .transient(.shortcuts) : .transient(.rewind)
+        // The Supervisor's keys are routed by `AssistantKeys` (checked below), not by focus.
+        case .thread, .proposalCard, .board: .sidebar
         }
     }
 
@@ -50,7 +52,11 @@ struct ShortcutCatalogTests {
     }
 
     @Test func everyHintNamesARoutableKey() {
-        for shortcut in ShortcutCatalog.all {
+        let assistant: Set<Shortcut.Scope> = [.thread, .proposalCard, .board]
+        for shortcut in ShortcutCatalog.all where assistant.contains(shortcut.scope) {
+            #expect(AssistantKeys.intent(for: shortcut.keys, in: shortcut.scope) == shortcut.intent, "\(shortcut.id)")
+        }
+        for shortcut in ShortcutCatalog.all where !assistant.contains(shortcut.scope) {
             // The press before the last one of a double press did nothing, just now.
             let lastEscape = shortcut.taps > 1 ? now - 0.1 : nil
             let routed = KeyRouter.intent(

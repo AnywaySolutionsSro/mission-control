@@ -6,7 +6,8 @@ import MCProtocol
 extension HostEngine {
     /// The statement `message` must be proven for, or nil when it needs no proof: approving
     /// a pending request the rules escalated (not one merely "not covered"), starting or
-    /// resuming a session that accepts edits or runs everything without asking, trusting
+    /// resuming a session that accepts edits or runs everything without asking, starting any
+    /// brief of a supervisor proposal (bound to its stored content), trusting
     /// a folder, adding or removing a project source, a session command the agent's own table
     /// says needs presence (`commandNeedsPresence`, asked here before any command runs), a
     /// mode switch that is not to a narrower mode (`modeStatement`), deleting a cleanup's
@@ -33,7 +34,10 @@ extension HostEngine {
                 return nil
             }
             return (.resume(sessionId: sessionId, mode: session.permissionMode), proof)
-        case .startSession(let path, _, let mode, _, _, _, _, let proof, _, _):
+        case .startSession(let path, _, let mode, _, _, _, _, let proof, let origin, _):
+            // A proposal's brief starts an agent the supervisor described: a laptop proves it
+            // for that brief's stored content, whatever its mode.
+            if let id = origin?.proposalId { return (try briefStatement(id, index: origin?.briefIndex ?? 0), proof) }
             return Self.startStatement(path, mode, proof)
         case .resumeConversation(let path, _, _, let mode, _, _, let proof):
             return Self.startStatement(path, mode, proof)
@@ -83,6 +87,15 @@ extension HostEngine {
     private func configChangeStatement(_ messageId: UUID, undo: Bool) -> PresenceStatement {
         let files = ((try? supervisor?.configChange(messageId: messageId)) ?? nil)?.files ?? []
         return .configChange(messageId: messageId, undo: undo, newHashes: files.map(\.newSHA256))
+    }
+
+    /// Bound to the brief the host stored with the proposal record; one it does not hold
+    /// signs as an empty hash, which no proof matches (and the claim then refuses).
+    private func briefStatement(_ id: UUID, index: Int) throws -> PresenceStatement {
+        guard let brief = try supervisor?.storedBrief(id, index: index) else {
+            return .startBrief(proposalId: id, brief: index, briefHash: "")
+        }
+        return .startBrief(proposalId: id, brief: index, content: brief)
     }
 
     private static func startStatement(

@@ -13,12 +13,18 @@ enum ProposalTools {
     static let replyMark = "refused: a reply cannot start with a combining mark"
 
     static let group = SupervisorToolGroup(
-        name: "proposals", tools: all,
+        name: "proposals", tools: tools(delegation: DelegationTools.isOffered),
         guidance: "When the user asks you to start a session (for example \"start a session with the second idea\"), call "
             + "\(SessionProposal.tool) once, with the idea's id from the open ideas list and/or a prompt, and say in one "
             + "line what the session would do; the user picks how much it may do and starts it, so never claim a session "
             + "has started. For a logo, look with \(ProjectReadTools.findLogos) and call \(proposeLogo) with the best few; "
             + "to tell a session something, call \(proposeReply).")
+
+    /// The group's tools: v1's `propose_session` gives way to the delegation tool of that
+    /// name (which still takes an idea's id) once the chat offers the delegation tools.
+    static func tools(delegation: Bool) -> [SupervisorTool] {
+        delegation ? all.filter { $0.name != SessionProposal.tool } : all
+    }
 
     static let all: [SupervisorTool] = [
         tool(

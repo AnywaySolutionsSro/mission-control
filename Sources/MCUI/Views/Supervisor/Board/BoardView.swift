@@ -1,0 +1,118 @@
+import MCProtocol
+import SwiftUI
+
+/// The goals board on a project page (spec §8.3): each goal with its plan, every step's
+/// status as the Studio derives it, and the next step marked. The user edits directly: a
+/// click on a row puts the keyboard on the board, then `j`/`k` move, Return opens the step's
+/// brief (or asks the Supervisor for one), `n` adds a goal, `e` edits its title, `x` marks
+/// done, `f` follows and ⌫ removes. Edits show at once and go back if the Studio refuses
+/// them. Nothing here takes the keyboard by itself. Shown only by a host that serves it.
+struct BoardView: View {
+    let model: AppModel
+    let projectPath: String?
+    @FocusState private var focused: Bool
+
+    private var board: GoalBoardStore { model.board }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            header
+            if !board.hasLoaded {
+                quiet(Self.loadingText)
+            } else if board.shownGoals.isEmpty, model.boardEditor == nil {
+                quiet(Self.emptyText)
+            }
+            if let editor = model.boardEditor, editor.goalId == nil {
+                GoalTitleField(model: model)
+            }
+            VStack(alignment: .leading, spacing: Metrics.xxs) {
+                ForEach(board.shownGoals) { plan in
+                    GoalRow(model: model, plan: plan, isSelected: isSelected(plan.id), onTap: take)
+                    ForEach(Array(plan.steps.sorted { $0.order < $1.order }.enumerated()), id: \.element.id) { index, step in
+                        StepRow(
+                            model: model, step: step, number: index + 1, isNext: BoardProgress.next(in: plan.steps)?.id == step.id,
+                            isSelected: isSelected(step.id), onTap: take)
+                    }
+                }
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onKeyPress(phases: .down, action: handle)
+            .onChange(of: focused) { _, has in model.board.hasKeyboard = has }
+            .onChange(of: board.hasKeyboard, initial: true) { _, has in
+                if focused != has { focused = has }
+            }
+            .onChange(of: model.blurToken) { focused = false }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Goals")
+        }
+        .onAppear { model.openBoard(projectPath: projectPath) }
+        .onDisappear { model.closeBoard() }
+    }
+
+    private var header: some View {
+        HStack(spacing: Metrics.sm) {
+            SectionLabel(title: "Goals")
+            Spacer(minLength: Metrics.sm)
+            Button(action: model.beginNewGoal) {
+                PillLabel(title: "New goal", symbol: "plus", key: Self.newGoalHint(board))
+            }
+            .buttonStyle(PillStyle(kind: .quiet))
+            .disabled(!model.canEditBoard)
+            .help("Add a goal to this project's board")
+        }
+        .padding(.horizontal, Metrics.xs)
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(Typography.secondary)
+            .foregroundStyle(Palette.textTertiary)
+            .padding(.horizontal, Metrics.xs)
+    }
+
+    private func isSelected(_ id: UUID) -> Bool {
+        board.hasKeyboard && board.selection == id
+    }
+
+    /// A click: the row takes the keyboard, and the board with it.
+    func take(_ id: UUID) {
+        model.takeBoard(row: id)
+        focused = true
+    }
+
+    func handle<Event: KeyEventRepresentable>(_ event: Event) -> KeyPress.Result {
+        guard model.boardEditor == nil else { return .ignored }
+        return model.boardKey(KeyInput(event)) ? .handled : .ignored
+    }
+
+    static let loadingText = "Loading goals…"
+    static let emptyText = "No goals yet. Add one with New goal, or ask the Supervisor for a plan."
+
+    /// The key of New goal, shown while the board has the keyboard (the only time it works).
+    static func newGoalHint(_ board: GoalBoardStore) -> String? {
+        board.hasKeyboard ? AssistantKeys.hint(for: .newGoal, in: .board) : nil
+    }
+}
+
+/// The title field of a new goal, or of a goal being renamed: Return saves, Escape cancels.
+struct GoalTitleField: View {
+    @Bindable var model: AppModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Goal", text: text)
+            .textFieldStyle(.roundedBorder)
+            .font(Typography.secondary)
+            .focused($focused)
+            .onSubmit(model.commitGoalEditor)
+            .onExitCommand(perform: model.cancelGoalEditor)
+            .onAppear { focused = true }
+            .padding(.horizontal, Metrics.xs)
+    }
+
+    private var text: Binding<String> {
+        Binding(get: { model.boardEditor?.text ?? "" }, set: { model.updateGoalEditor($0) })
+    }
+}

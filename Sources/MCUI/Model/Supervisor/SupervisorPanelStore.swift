@@ -58,9 +58,12 @@ public struct SupervisorBubbleModel: Identifiable, Equatable, Sendable {
     public let cleanup: CleanupProposalModel?
     /// A session control, request review or hook test it proposes (the panel's v2 cards).
     public let actions: ActionProposals
+    /// The supervisor's proposal, as sent: the assistant's cards are drawn from it and its record.
+    public let action: ThreadAction?
 
     init(_ message: ThreadMessage) {
         let action = message.role == .supervisor ? message.action : nil
+        self.action = action
         cleanup = action.flatMap(CleanupProposalModel.init)
         actions = ActionProposals(action, projectPath: message.projectPath, started: message.started != nil)
         id = message.id

@@ -119,6 +119,12 @@ public final class AppModel {
     public let logos = ProjectLogos()
     /// The supervisor's suggestions feed (see `AppModel+Suggestions`).
     public let suggestions = SuggestionsStore()
+    /// The goals board (A6), shown on a project page.
+    public let board = GoalBoardStore()
+    /// The assistant's proposal records and the state of their cards (A6).
+    public let assistantCards = AssistantCardStore()
+    /// A goal's title being typed on the board.
+    public internal(set) var boardEditor: GoalEditor?
     public internal(set) var toast: Toast? {
         didSet { commitHeldActionIfGone() }
     }
@@ -502,14 +508,17 @@ public final class AppModel {
         case .supervisorBudget(let budget):
             applySupervisor(budget: budget)
             dashboardData.budget = budget
-        case .newSessionDraft(let path, let prompt, _, _):
-            // A brief's draft (`brief`, `origin`) is drawn by the assistant's cards; until then
-            // it opens like any other draft, without them.
-            applyDraft(projectPath: path, prompt: prompt)
-        case .boardState, .goalUpdated, .goalRemoved, .proposalUpdated, .globalNotes:
-            // The assistant's board, proposal records and global notes: drawn by its views, which
-            // this client does not have yet. It sends no request that asks for them.
-            return
+        case .newSessionDraft(let path, let prompt, let brief, let origin):
+            // A brief's draft answers this client's act on its card: it starts as the card showed
+            // it. One this client did not ask for opens nothing.
+            guard let brief, let origin else { return applyDraft(projectPath: path, prompt: prompt) }
+            _ = startProposedBrief(projectPath: path, brief: brief, origin: origin)
+        case .boardState, .goalUpdated, .goalRemoved:
+            _ = board.apply(message)
+        case .proposalUpdated(let proposal):
+            assistantCards.apply(proposal)
+        case .globalNotes(let notes):
+            assistantCards.apply(globalNotes: notes)
         case .changes, .fileDiff, .fileChunk:
             applyReview(message)
         case .suggestions(let items, let more, let mutes):
@@ -649,6 +658,7 @@ public final class AppModel {
                 resubscribeProjectPage()
                 resubscribeSupervisorPanel()
                 resubscribeSuggestions()
+                syncBoardSubscription()
             }
         } else {
             // A failed link disables the composer, and its picker with it.
@@ -657,6 +667,8 @@ public final class AppModel {
             suggestionsLinkLost()
             handoffLinkLost()
             housekeepingLinkLost()
+            boardLinkLost()
+            assistantCards.linkLost()
             linkReset()
         }
     }

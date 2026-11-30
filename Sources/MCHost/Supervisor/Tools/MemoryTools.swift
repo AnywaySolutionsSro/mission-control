@@ -3,8 +3,10 @@ import MCProtocol
 
 /// The memory proposals: a note with its kind, reason and scope (`propose_note`), and retiring
 /// or replacing a saved note (`propose_note_retire`). Neither saves anything: each returns a
-/// card, and only the user's click remembers or forgets. Each refuses what is state rather
-/// than memory (`SupervisorNotesStore.looksDerivable`) and what looks like a secret.
+/// card, and only the user's click remembers or forgets. The panel draws both cards too
+/// (`worksInPanel`): there only a global note can be proposed, since the panel has no project.
+/// Each refuses what is state rather than memory (`SupervisorNotesStore.looksDerivable`) and
+/// what looks like a secret.
 enum MemoryTools {
     static let proposeNote = "propose_note"
     static let proposeRetire = "propose_note_retire"
@@ -14,7 +16,7 @@ enum MemoryTools {
 
     /// Whether the chat registry offers `propose_note_retire`. Off until a thread draws the
     /// retire card (A6): a proposal the user can neither see nor act on is no proposal.
-    static let retiresNotes = false
+    static let retiresNotes = true
 
     /// The group as the registry lists it.
     static let group = group(retiring: retiresNotes)
@@ -45,7 +47,7 @@ enum MemoryTools {
                  "reason": maxLength(BoardLimits.noteBytes),
                  "scope": .object(["type": .string("string"), "enum": .array(MemoryScope.allCases.map { .string($0.rawValue) })])],
                 required: ["text"]),
-            kinds: [.chat], needsProject: false, handler: .propose(proposeNote(_:_:))),
+            kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(proposeNote(_:_:))),
         SupervisorTool(
             name: proposeRetire,
             description: "Propose retiring a saved note that is wrong or outdated, with the reason and optionally its "
@@ -54,7 +56,7 @@ enum MemoryTools {
                 ["noteId": SupervisorTool.string("The id of a saved note"), "reason": maxLength(BoardLimits.noteBytes),
                  "replacement": maxLength(SupervisorNoteLimits.maxBytes)],
                 required: ["noteId", "reason"]),
-            kinds: [.chat], needsProject: false, handler: .propose(proposeRetire(_:_:))),
+            kinds: [.chat], needsProject: false, worksInPanel: true, handler: .propose(proposeRetire(_:_:))),
     ]
 
     private static func maxLength(_ bytes: Int) -> JSONValue {

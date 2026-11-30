@@ -153,6 +153,41 @@ These work after you click a row of a **Suggestions** list (see [Suggestions](su
 | `S` | Snooze for a week |
 | Escape | Put a shown command away, then leave the list |
 
+## Goals board
+
+These work after you click a goal or a step on a project page's **Goals** board (see [Goals and plans](project-page-and-supervisor.md#goals-and-plans)).
+
+| Keys | Does |
+|---|---|
+| `j` / ↓ | Next goal or step |
+| `k` / ↑ | Previous goal or step |
+| Return | On a step: its brief's card, when one is open; otherwise ask the supervisor for one ("Write the brief for step 4"). On a step with a session: open the session |
+| `n` | New goal |
+| `e` | Edit the goal's title. Return saves, Escape cancels |
+| `x` | Mark the step (or the goal) done; again, back to do |
+| `f` | Follow the goal, or stop following it |
+| ⌫ | Remove the goal |
+| Escape | Leave the board |
+
+## Supervisor cards
+
+A card never takes the keyboard by itself. In the Thread's composer or the supervisor panel's:
+
+| Keys | Does |
+|---|---|
+| ⌥↑ | Move the keyboard to the newest card; again, to the one before |
+| ⌥↓ | The next card; past the newest, back to the composer |
+
+On the card the keyboard is on (its border turns blue and its buttons show their keys):
+
+| Keys | Does |
+|---|---|
+| Return | Its main button: **Save plan**, **Start session**, **Start selected (n)**, **Retire note** or **Replace note**, **Save note**. Nothing while the button is disabled (a long text not yet opened with **Show all**) |
+| `x` | Dismiss it |
+| Escape | Back to the composer |
+
+So accepting the newest proposal takes two keys (⌥↑, Return), and dismissing it two (⌥↑, `x`).
+
 ## Start picker (ideas and proposals)
 
 | Keys | Does |

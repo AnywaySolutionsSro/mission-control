@@ -2,7 +2,7 @@ import MCProtocol
 import SwiftUI
 
 /// Where a message's cards are drawn: a project's thread, or the supervisor panel.
-enum CardSurface {
+public enum CardSurface: Sendable {
     case project, panel
 }
 

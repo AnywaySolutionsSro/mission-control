@@ -38,7 +38,7 @@ enum PlanTools {
     /// Whether the chat registry offers `propose_plan`. Off until a thread draws the plan card
     /// (A6): a proposal the user can neither see nor act on is no proposal. `read_board` is
     /// offered either way.
-    static let proposesPlans = false
+    static let proposesPlans = true
 
     /// The group as the registry lists it.
     static let group = group(proposing: proposesPlans)

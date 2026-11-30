@@ -75,6 +75,8 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
     public let actions: ActionProposals
     /// The session the host recorded as started from its proposal: never startable again.
     public let started: ProposalStart?
+    /// The supervisor's proposal, as sent: the assistant's cards are drawn from it and its record.
+    public let action: ThreadAction?
 
     init(_ message: ThreadMessage) {
         id = message.id
@@ -83,6 +85,7 @@ public struct ThreadBubbleModel: Identifiable, Equatable, Sendable {
         at = message.at
         ideaId = message.ideaId
         let action = message.role == .supervisor ? message.action : nil
+        self.action = action
         proposal = action.flatMap(SessionProposalModel.init)
         logoProposal = action.flatMap { LogoProposalModel($0, projectPath: message.projectPath) }
         replyProposal = action.flatMap(ReplyProposalModel.init)

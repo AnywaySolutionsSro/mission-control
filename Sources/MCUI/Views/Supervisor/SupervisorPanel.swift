@@ -235,7 +235,9 @@ struct SupervisorPanelThread: View {
                     if let proposal = message.cleanup {
                         CleanupProposalCard(model: model, messageId: message.id, proposal: proposal)
                     }
-                    if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
+                    if let card = model.assistantCard(messageId: message.id, action: message.action) {
+                        AssistantCard(model: model, messageId: message.id, kind: card, surface: .panel)
+                    } else if !ThreadActionCards.kinds(message.actions, surface: .panel).isEmpty {
                         ThreadActionCards(model: model, messageId: message.id, proposals: message.actions, surface: .panel)
                     }
                 }

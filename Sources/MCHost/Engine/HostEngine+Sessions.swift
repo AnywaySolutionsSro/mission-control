@@ -50,6 +50,7 @@ extension HostEngine {
             return [.error(HostErrorText.unknownProject)]
         }
         guard request.isolation != .worktree || project.isGitRepository else { return [.error(Self.worktreeNeedsGit)] }
+        if let refusal = briefStartMismatch(request) { return [.error(refusal)] }
         if let refusal = await proposalRefusal(request.origin, projectPath: project.path) { return [.error(refusal)] }
         let id = newSessionId()
         let session = SessionInfo(

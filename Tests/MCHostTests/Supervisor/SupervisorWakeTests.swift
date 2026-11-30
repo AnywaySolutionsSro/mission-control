@@ -369,14 +369,15 @@ extension SupervisorService {
             try rig.set(plan, .idle)
             await rig.tick()
             #expect(rig.wakes.count == 1)
-            // Through the real tool path a wake is offered no proposing tool until the delegation
-            // tools are (A6): read tools only, and no proposals paragraph. So the card here comes
-            // from the scripted brain, to show what the service makes of one.
+            // A wake is offered read tools and one proposing tool, `propose_session`, which takes
+            // only the next step of a followed goal (`DelegationTools.wakeRefusal`); its prompt has
+            // the wake's proposals paragraph, not the chat's. The card here comes from the scripted
+            // brain, to show what the service makes of one.
             let wake = try #require(rig.wakes.first)
             let offered = SupervisorTools.registry.offered(in: wake.tools)
-            #expect(!offered.isEmpty && offered.allSatisfy(\.isReadOnly))
+            #expect(offered.filter { !$0.isReadOnly }.map(\.name) == [DelegationTools.proposeSession])
             #expect(!wake.prompt.system.contains(SupervisorPrompts.proposals))
-            #expect(!wake.prompt.system.contains(SupervisorPrompts.wakeProposals))
+            #expect(wake.prompt.system.contains(SupervisorPrompts.wakeProposals))
             let records = try ProposalStore(store: rig.store).open()
             #expect(records.map(\.proposal.action) == [.startBrief(brief)] && records[0].thread == rig.path)
             let message = try #require(try SupervisorStore(store: rig.store).thread(projectPath: rig.path).last)
@@ -586,8 +587,8 @@ extension SupervisorService {
     }
 
     @Test func aWakeIsOfferedOnlyTheNextStepProposal() {
-        #expect(!SupervisorTool.wakeProposal(DelegationTools.proposeSession))
-        #expect(SupervisorTool.wakeProposal(DelegationTools.proposeSession, delegation: true))
+        #expect(SupervisorTool.wakeProposal(DelegationTools.proposeSession))
+        #expect(!SupervisorTool.wakeProposal(DelegationTools.proposeSession, delegation: false))
         #expect(!SupervisorTool.wakeProposal(DelegationTools.proposeSessions, delegation: true))
         let proposing = [SessionProposal.tool]
         #expect(SupervisorPrompts.proposing(proposing, wake: true) == [SupervisorPrompts.wakeProposals])

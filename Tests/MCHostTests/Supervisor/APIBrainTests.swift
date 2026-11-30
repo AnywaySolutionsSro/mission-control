@@ -397,12 +397,12 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         #expect(SupervisorConfig(enabled: true, monthlyCapUSD: 200, warnUSD: 160, hardStopUSD: 190, billingDay: 1).brain == .apiOnly)
     }
 
-    @Test func theAssistantGroupsExistAndOfferNothingYet() {
-        // Plan (A2), memory (A4) and follow (A12) have their tools; delegation is behind its switch.
+    @Test func theAssistantGroupsExistAndOfferTheirTools() {
+        // Plan (A2), memory (A4) and follow (A12) have their tools; delegation's switch is on (A6).
         let delegation = SupervisorToolGroup.delegation
         #expect(delegation.name == "delegation")
         #expect(!SupervisorToolGroup.plan.tools.isEmpty && !SupervisorToolGroup.follow.tools.isEmpty)
-        #expect(delegation.tools.isEmpty && delegation.guidance.isEmpty && delegation.guidanceTools.isEmpty)
+        #expect(!delegation.tools.isEmpty && !delegation.guidance.isEmpty && delegation.guidanceTools.isEmpty)
         #expect(SupervisorToolGroup.memory.name == "memory" && !SupervisorToolGroup.memory.tools.isEmpty)
         #expect(SupervisorTools.groups.suffix(4).map(\.name) == ["plan", "delegation", "memory", "follow"])
     }

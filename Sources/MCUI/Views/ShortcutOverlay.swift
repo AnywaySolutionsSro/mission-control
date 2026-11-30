@@ -22,6 +22,9 @@ struct ShortcutGroup: Equatable, Identifiable {
         case .list: "Lists"
         case .approvalCard: "Approval card"
         case .transient: "What is open"
+        case .thread: "Supervisor thread"
+        case .proposalCard: "Proposal card"
+        case .board: "Goals board"
         }
     }
 
@@ -49,7 +52,7 @@ struct ShortcutGroup: Equatable, Identifiable {
     }
 
     /// The order of the groups: what works anywhere, then what is nearest the keyboard.
-    static let order: [Shortcut.Scope] = [.anywhere, .approvalCard, .transient, .composer, .session, .list]
+    static let order: [Shortcut.Scope] = [.anywhere, .approvalCard, .transient, .composer, .session, .list, .thread, .proposalCard, .board]
 
     /// `shortcuts` grouped by scope, in the catalog's order of scopes and rows. With the
     /// composer's keys come the things typing does (`ShortcutCatalog.typing`).

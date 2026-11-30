@@ -178,22 +178,24 @@ private func withProject(_ body: (TempProject, ProjectFiles) async throws -> Voi
         let names = { (kind: SupervisorRunKind) in SupervisorTools.definitions(for: kind).compactMap { $0["name"]?.stringValue } }
         #expect(names(.summary) == ["read_file", "list_dir", "search", "git_log", "project_tree", "find_files"])
         #expect(names(.chat) == ["read_file", "list_dir", "search", "git_status", "find_project_logos"]
-            + JSONValue.appToolNames + ["propose_session", "propose_project_logo", "propose_session_reply"]
+            + JSONValue.appToolNames + ["propose_project_logo", "propose_session_reply"]
             + JSONValue.housekeepingReads + ["propose_cleanup"] + GitReadTools.all.map(\.name) + ProjectNavTools.all.map(\.name)
             + JSONValue.sessionWorkReads + ["pull_request"] + JSONValue.selfReadsWithProject.dropLast() + ["propose_git_action"] + JSONValue.liveSessionReads
-            + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools + [MemoryTools.proposeNote] + JSONValue.followTools)
-        // A3's delegation tools stay off until their cards land (`DelegationTools.isOffered`):
-        // its group gives the registry nothing, so `propose_session` is v1's, once.
-        #expect(!DelegationTools.isOffered && SupervisorToolGroup.delegation.tools.isEmpty)
-        #expect(!names(.chat).contains(DelegationTools.proposeSessions))
+            + ["propose_session_control", "propose_decision_review"] + JSONValue.studioReads + ["list_suggestions"] + JSONValue.planTools
+            + JSONValue.delegationTools + JSONValue.memoryProposals + JSONValue.followTools)
+        // A3's delegation tools are on since A6 draws their cards (`DelegationTools.isOffered`):
+        // `propose_session` is theirs, once, and v1's gave way to it.
+        #expect(DelegationTools.isOffered && !SupervisorToolGroup.delegation.tools.isEmpty)
+        #expect(names(.chat).contains(DelegationTools.proposeSessions))
         #expect(names(.chat).filter { $0 == DelegationTools.proposeSession }.count == 1)
-        // A4's memory proposals are a project thread's: the panel, which takes only its own
-        // cards (`worksInPanel`), is not offered them.
+        // A4's memory proposals are drawn in the panel too (A6, `worksInPanel`); the delegation
+        // tools, which need a project thread, are not offered there.
         let panel = ToolContext(
             kind: .chat, files: ProjectFiles(root: URL(fileURLWithPath: NSTemporaryDirectory())), allowsProposals: false,
             allowsPanelProposals: true)
         let inPanel = SupervisorTools.registry.offered(in: panel).map(\.name)
-        #expect(!inPanel.contains(MemoryTools.proposeNote) && !inPanel.contains(MemoryTools.proposeRetire))
+        #expect(inPanel.contains(MemoryTools.proposeNote) && inPanel.contains(MemoryTools.proposeRetire))
+        #expect(!inPanel.contains(DelegationTools.proposeSession) && !inPanel.contains(DelegationTools.proposeSessions))
         #expect(names(.ideas)
             == ["read_file", "list_dir", "search", "git_log", "git_show", "git_diff", "git_branches", "project_tree", "find_files", "submit_ideas"])
         let read = SupervisorTools.definitions(for: .summary)[0]

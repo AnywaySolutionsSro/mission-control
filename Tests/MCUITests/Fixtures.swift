@@ -150,4 +150,8 @@ final class SentMessages {
     func record(_ message: ClientMessage) {
         all.append(message)
     }
+
+    func clear() {
+        all.removeAll()
+    }
 }

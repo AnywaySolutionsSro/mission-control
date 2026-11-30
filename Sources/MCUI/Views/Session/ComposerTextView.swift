@@ -101,7 +101,23 @@ final class ComposerTextView: NSTextView {
         }
     }
 
+    /// ⌥↑ / ⌥↓, as a key the catalog names (`KeyInput` with ⌥ and the arrow), before the text
+    /// view moves the caret by a paragraph: true when a Supervisor thread took it (a card).
+    var onOptionArrow: ((KeyInput) -> Bool)?
+
+    /// The key `event` is, when it is ⌥↑ or ⌥↓ and nothing else.
+    static func optionArrow(_ event: NSEvent) -> KeyInput? {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers == .option else { return nil }
+        switch event.keyCode {
+        case 126: return KeyInput(key: KeyEquivalent.upArrow.character, modifiers: .option)
+        case 125: return KeyInput(key: KeyEquivalent.downArrow.character, modifiers: .option)
+        default: return nil
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if let key = Self.optionArrow(event), onOptionArrow?(key) == true { return }
         keyFlags = event.modifierFlags
         keyIsRepeat = event.isARepeat
         super.keyDown(with: event)
