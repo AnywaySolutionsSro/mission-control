@@ -119,7 +119,7 @@ Its buttons:
 - **Discuss**: talk the idea over in the Thread. The composer then reads "What do you think of this idea?"; the x on the idea chip stops the discussion.
 - **Dismiss**: hides the idea at once and shows "Idea dismissed" with **Undo**. **Undo** (or ⌘Z outside text fields) puts the idea back, with its discussion if it had one. The dismissal goes to the Studio when the toast closes. If the Studio can't be reached then, the idea comes back and "Not connected to the Studio: the idea was not dismissed." says why.
 
-**Open Idea** on an idea's row in **Suggestions** (Home or the Supervisor page) opens this page on that idea: its card scrolls into view with an accent outline, its rationale shows in full, and the keyboard is on it. The outline goes when another idea card takes the keyboard or you start a discussion. If the idea arrives after you moved to another field or list, the keyboard stays where you put it. See [Suggestions](suggestions.md#each-row).
+**Open Idea** on an idea's row in **Suggestions** (Home or the Supervisor page) opens this page on that idea: its card scrolls into view with an accent outline, its rationale shows in full, and the keyboard is on it. The outline goes when you move the keyboard to another idea card or start a discussion. If the idea arrives after you moved to another field or list, the keyboard stays where you put it. See [Suggestions](suggestions.md#each-row).
 
 ### Ideas the supervisor has by itself
 

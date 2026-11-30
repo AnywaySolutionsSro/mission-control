@@ -63,11 +63,18 @@ public final class ProjectPageStore {
             }
         }
     }
-    /// Bumped each time an idea is shown: the column scrolls to its card.
+    /// Bumped each time an idea is shown (the keyboard request's token).
     public internal(set) var revealToken = 0
+    /// Bumped to scroll the shown card into view: when it is shown, and again (a few times at
+    /// most) when its first measures find it outside the column, as layout settles.
+    public internal(set) var scrollToken = 0
+    @ObservationIgnored var scrollRetries = 0
     /// A one-shot request for a card to take the keyboard: the card consumes it as it acts on
     /// it, so a card drawn again later never takes the keyboard by itself.
     public internal(set) var keyboardRequest: KeyboardRequest?
+    /// The shown idea's card has held the keyboard since it was shown: another card taking it
+    /// after that is the user moving on.
+    @ObservationIgnored var revealedCardHadKeyboard = false
     /// The idea whose card holds the keyboard, as its view reports it.
     public internal(set) var ideaWithKeyboard: UUID?
     /// Where the shown idea's card sits in the column's visible area, and that area's height,

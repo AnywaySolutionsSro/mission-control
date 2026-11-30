@@ -53,6 +53,18 @@ extension ProjectPageStore {
         return frame.minY >= -1 && (frame.maxY <= ideasViewportHeight + 1 || frame.minY <= 1)
     }
 
+    /// How many times a shown card measured outside the column is scrolled to again.
+    static let maxScrollRetries = 3
+
+    /// The shown card's view measured it: scrolled to again while it lies outside the column,
+    /// at most `maxScrollRetries` times for one showing.
+    func revealedCardMeasured(_ frame: CGRect) {
+        revealedCardFrame = frame
+        guard !revealedCardIsInView, scrollRetries < Self.maxScrollRetries else { return }
+        scrollRetries += 1
+        scrollToken &+= 1
+    }
+
     /// The card acts on the request: it is used up, whether or not the focus held.
     func consumeKeyboardRequest(_ request: KeyboardRequest) {
         if keyboardRequest == request {
@@ -60,12 +72,15 @@ extension ProjectPageStore {
         }
     }
 
-    /// A card's view took (`has`) or let go of the keyboard. Another card taking it ends the
-    /// shown idea's outline, so two cards never look selected.
+    /// A card's view took (`has`) or let go of the keyboard. Another card taking it after the
+    /// shown idea's card had it ends that outline, so two cards never look selected; a card
+    /// the window focused by itself before the shown one took the keyboard ends nothing.
     func ideaKeyboardChanged(_ id: UUID, has: Bool) {
         if has {
             ideaWithKeyboard = id
-            if revealedIdeaId != id {
+            if revealedIdeaId == id {
+                revealedCardHadKeyboard = true
+            } else if revealedCardHadKeyboard {
                 revealedIdeaId = nil
             }
         } else if ideaWithKeyboard == id {
@@ -80,7 +95,10 @@ extension ProjectPageStore {
 
     private func show(_ id: UUID, takesKeyboard: Bool) {
         revealedIdeaId = id
+        revealedCardHadKeyboard = false
         revealToken &+= 1
+        scrollToken &+= 1
+        scrollRetries = 0
         keyboardRequest = takesKeyboard ? KeyboardRequest(ideaId: id, token: revealToken) : nil
     }
 }

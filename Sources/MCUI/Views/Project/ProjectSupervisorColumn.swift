@@ -37,7 +37,7 @@ struct ProjectSupervisorColumn: View {
                     .defaultScrollAnchor(.bottom)
                     .coordinateSpace(.named(Self.scrollSpace))
                     .onGeometryChange(for: CGFloat.self, of: \.size.height, action: viewportChanged)
-                    .onChange(of: page.revealToken, initial: true) { scrollToRevealed(proxy) }
+                    .onChange(of: page.scrollToken, initial: true) { scrollToRevealed(proxy) }
                 }
                 ThreadComposer(model: model, page: page)
             }
@@ -51,7 +51,7 @@ struct ProjectSupervisorColumn: View {
         page.ideasViewportHeight = height
     }
 
-    /// The idea "Open Idea" showed, in the middle of the column (`ProjectPageStore.revealToken`).
+    /// The idea "Open Idea" showed, in the middle of the column (`ProjectPageStore.scrollToken`).
     func scrollToRevealed(_ proxy: ScrollViewProxy) {
         guard let id = page.revealedIdeaId else { return }
         proxy.scrollTo(id, anchor: .center)
@@ -95,7 +95,7 @@ struct ProjectSupervisorColumn: View {
     /// Only the shown idea's card is followed (`ProjectPageStore.revealedCardIsInView`).
     func cardMoved(_ id: UUID, to frame: CGRect) {
         if id == page.revealedIdeaId {
-            page.revealedCardFrame = frame
+            page.revealedCardMeasured(frame)
         }
     }
 

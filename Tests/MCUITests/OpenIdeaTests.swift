@@ -150,6 +150,10 @@ struct OpenIdeaTests {
         model.apply(.projectState(F.state()))
         let page = try #require(model.projectPage)
         click(Self.row, in: model)
+        // A card the window focuses by itself before the shown one takes the keyboard ends nothing.
+        page.ideaKeyboardChanged(F.ideas[1].id, has: true)
+        #expect(page.revealedIdeaId == Self.ideaId)
+        page.ideaKeyboardChanged(F.ideas[1].id, has: false)
         page.ideaKeyboardChanged(Self.ideaId, has: true)
         #expect(page.revealedIdeaId == Self.ideaId, "its own card keeps it")
         page.ideaKeyboardChanged(F.ideas[0].id, has: false)
@@ -157,6 +161,7 @@ struct OpenIdeaTests {
         page.revealedCardFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
         click(Self.row, in: model)
         #expect(page.revealedCardFrame != nil, "the same idea keeps its measured frame")
+        page.ideaKeyboardChanged(Self.ideaId, has: true)
         page.ideaKeyboardChanged(F.ideas[0].id, has: true)
         #expect(page.revealedIdeaId == nil)
         #expect(page.revealedCardFrame == nil, "a frame of another card is never read as this one's")
@@ -275,6 +280,28 @@ struct OpenIdeaTests {
         #expect(!page.revealedCardIsInView, "cut at the bottom")
         page.revealedCardFrame = CGRect(x: 0, y: -40, width: 300, height: 120)
         #expect(!page.revealedCardIsInView, "cut at the top")
+    }
+
+    @Test func aCardMeasuredOutsideTheColumnIsScrolledToAgainAFewTimes() throws {
+        let model = makeModel()
+        model.openProject(F.path)
+        model.apply(.projectState(F.state()))
+        let page = try #require(model.projectPage)
+        click(Self.row, in: model)
+        #expect(page.scrollToken == 1)
+        page.ideasViewportHeight = 500
+        let outside = CGRect(x: 0, y: 900, width: 300, height: 120)
+        for _ in 0...ProjectPageStore.maxScrollRetries {
+            page.revealedCardMeasured(outside)
+        }
+        #expect(page.scrollToken == 1 + ProjectPageStore.maxScrollRetries, "a few times, never forever")
+        page.revealedCardMeasured(CGRect(x: 0, y: 100, width: 300, height: 120))
+        #expect(page.scrollToken == 1 + ProjectPageStore.maxScrollRetries)
+        click(Self.row, in: model)
+        page.revealedCardMeasured(CGRect(x: 0, y: 100, width: 300, height: 120))
+        #expect(page.scrollToken == 2 + ProjectPageStore.maxScrollRetries, "in view: nothing more")
+        page.revealedCardMeasured(outside)
+        #expect(page.scrollToken == 3 + ProjectPageStore.maxScrollRetries, "a new showing may retry again")
     }
 
     @Test func theCardShowsWhatTheFeedOpened() throws {
