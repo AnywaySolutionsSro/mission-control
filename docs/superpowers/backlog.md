@@ -101,3 +101,12 @@ Added 2026-11-30. Reported by the owner while connecting the MacBook Pro; not fi
   - Keep the last ssh error (stderr, bounded and cleaned) and show it under the banner and on the connection card: "Last error: Could not resolve hostname jakub-mac-studio".
   - Add a **Test connection** button in the laptop settings that runs the same command once and reports the result.
   - Check whether **Pin your Studio** and **Use only the app's key** work with a `~/.ssh/config` alias. Host-key fetching and the pinned known-hosts file may not read the alias; say so in the form if they don't.
+
+## Performance diagnostics: small follow-ups (from the FEEL3 review)
+
+Added 2026-12-01. Not scheduled.
+
+- **The frame meter adds load while on.** Its display link wakes the main thread at the screen rate even when idle (`Sources/MCUI/Views/FrameMeter.swift:47-48`). Live check 3.25 should read CPU with diagnostics off, or compare on and off.
+- **Counters can grow without a writer.** When no log folder can be made, `RenderProbe.sizings` grows while diagnostics stay on (`Sources/MCUI/App/PerfDiagnostics.swift:71`). Reset once a second regardless.
+- **The log line is written on the main thread** (`PerfDiagnostics.swift:74` calls `RotatingLogFile.write`). Move it to a background queue, so a slow disk can't show up as a long frame in its own log.
+- **`ScrollFeelTests` 8.3 ms per-frame budget** (`Tests/MCUITests/Feel/ScrollFeelTests.swift:135`) may flake under gate load. If it does, measure the median frame.
