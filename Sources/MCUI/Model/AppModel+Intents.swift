@@ -448,6 +448,13 @@ extension AppModel {
             toggleSupervisorDoctor()
             return true
         }
+        // The page's columns: layout only, so they work while the composer has the keyboard.
+        if intent == .toggleGoalsColumn {
+            return toggleGoalsColumn()
+        }
+        if intent == .toggleFeedColumn {
+            return toggleFeedColumn()
+        }
         if intent == .focusComposer {
             return focusComposerByKey()
         }

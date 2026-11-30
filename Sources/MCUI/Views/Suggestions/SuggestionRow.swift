@@ -1,8 +1,10 @@
 import MCProtocol
 import SwiftUI
 
-/// One suggestion: its kind, title and detail, its button, and a menu with Snooze,
-/// Dismiss and "Don't suggest this again". An update first shows the exact command and what
+/// One suggestion: its whole title, its kind, its detail (four lines, all of it while the row
+/// is selected), its button, and a menu with Snooze, Dismiss and "Don't suggest this again".
+/// The button sits on the title's line when the row is wide, under the text when it is not
+/// (`SuggestionHeadLayout`). An update first shows the exact command and what
 /// runs with it; only its second click (or Return) sends it. Its log then streams below in a
 /// box of fixed height, and the row ends with a result chip.
 ///
@@ -62,21 +64,11 @@ struct SuggestionRow: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Self.tint(row.urgency))
                     .frame(width: 16)
-                VStack(alignment: .leading, spacing: Metrics.xxs) {
-                    Text(verbatim: row.title)
-                        .font(Typography.bodyEmphasis)
-                        .foregroundStyle(Palette.textPrimary)
-                        .lineLimit(2)
-                    Text(verbatim: Self.subtitle(row))
-                        .font(Typography.small)
-                        .foregroundStyle(Palette.textTertiary)
-                        .lineLimit(2)
-                    if let figures = row.figures {
-                        BriefingFigures(figures: figures)
-                    }
+                SuggestionHeadLayout {
+                    text
+                    trailing
                 }
-                Spacer(minLength: Metrics.sm)
-                trailing
+                .frame(maxWidth: .infinity, alignment: .leading)
                 SuggestionMenu(model: model, store: store, row: row)
             }
             if store.armed == row.id {
@@ -91,6 +83,32 @@ struct SuggestionRow: View {
         .background(isSelected ? Palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
+    }
+
+    /// The whole title, wrapping; the kind; the detail, cut after `detailLines` until the row
+    /// is selected; the briefing's figures.
+    private var text: some View {
+        VStack(alignment: .leading, spacing: Metrics.xxs) {
+            Text(verbatim: row.title)
+                .font(Typography.bodyEmphasis)
+                .foregroundStyle(Palette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .reportsTextFit(row.title)
+            Text(verbatim: row.kindLabel)
+                .font(Typography.small)
+                .foregroundStyle(Palette.textTertiary)
+                .lineLimit(1)
+            if !row.detail.isEmpty {
+                Text(verbatim: row.detail)
+                    .font(Typography.small)
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(Self.detailLineLimit(expanded: isSelected))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let figures = row.figures {
+                BriefingFigures(figures: figures)
+            }
+        }
     }
 
     /// The row's button and its menu's Dismiss, for VoiceOver.
@@ -170,9 +188,12 @@ struct SuggestionRow: View {
         return "Swipe right with two fingers to " + title + " (" + SuggestionKey.hints(for: .actOnSuggestion) + "), left to " + dismiss
     }
 
-    /// "npm · 10.8.1 → 10.9.0", the kind and then the detail.
-    static func subtitle(_ row: SuggestionRowModel) -> String {
-        row.detail.isEmpty ? row.kindLabel : row.kindLabel + " · " + row.detail
+    /// A detail shows this many lines until its row is selected (a click, or `j`/`k` onto it),
+    /// then all of it; Escape, leaving the list, cuts it again.
+    static let detailLines = 4
+
+    static func detailLineLimit(expanded: Bool) -> Int? {
+        expanded ? nil : detailLines
     }
 
     static func tint(_ urgency: Suggestion.Urgency) -> Color {

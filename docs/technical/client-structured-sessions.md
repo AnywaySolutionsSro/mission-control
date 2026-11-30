@@ -1133,6 +1133,10 @@ At most four rows, then "and N more".
   (`mcpSignIn(sessionId:)`). Claude closes the panel and calls `openInTerminal`.
 - Panels and their content go with their session.
 
+### The Supervisor page's columns
+
+The Supervisor page (⌘4) lays out three columns from its own width: goals or memory (288 pt, hidden under 1 300 pt or by ⌃⌘G), the docked supervisor thread (at least 520 pt, its messages capped at 760 pt and centred) and the suggestions (432 pt, hidden under 1 000 pt). A hidden column can show over the thread's edge without moving it (⌃⌘G, ⌃⌘U). The layout is `SupervisorPageLayout.columns(width:state:)` (`Sources/MCUI/Model/Supervisor/SupervisorPageLayout.swift`); the toggles, their saved state and the keyboard hand-over are in `AppModel+SupervisorColumns.swift`. Details: [supervisor.md](supervisor.md#the-supervisor-page-memory-and-asking-from-anywhere).
+
 ## ⌘K: sessions and projects
 
 `CommandPalette.placeRows(sessions:projects:except:)` adds the other sessions (newest activity first) and the projects, at most 200 of each, under the sections **Sessions** and **Projects**, titled `›name`. `AppModel.paletteWithPlaces(for:)` appends them to the session's own rows when ⌘K opens and when the catalog changes. `PaletteState.ranked` lists them only once a query is typed. Choosing one performs `PaletteRow.Action.openSession(_:)` (`select(session:)`) or `.openProject(_:)` (`openProject`).

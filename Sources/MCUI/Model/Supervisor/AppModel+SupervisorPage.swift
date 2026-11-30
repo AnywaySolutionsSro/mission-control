@@ -14,6 +14,7 @@ extension AppModel {
 
     /// The page was chosen (⌘4, the sidebar, the menu): its composer takes the keyboard.
     func supervisorPageShown() {
+        resetSupervisorOverlays()
         supervisorPanel.askedFrom = nil
         supervisorPanel.isFocused = true
     }

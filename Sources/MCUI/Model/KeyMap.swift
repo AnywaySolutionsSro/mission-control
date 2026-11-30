@@ -191,6 +191,8 @@ public enum KeyIntent: Hashable, Sendable {
     /// The suggestions feed, while its list has the keyboard: Return acts on the row (its
     /// button), `d` or ⌫ dismisses, `s` and `S` snooze (`SuggestionKey`).
     case actOnSuggestion, dismissSuggestion, snoozeSuggestionDay, snoozeSuggestionWeek
+    /// The Supervisor page's goals column (`⌃⌘G`), and its feed on a narrow page (`⌃⌘U`).
+    case toggleGoalsColumn, toggleFeedColumn
 
     /// The window's own shortcuts: the only intents a ⌘ chord may run while a text field
     /// has the keyboard. Never a decision.
@@ -216,6 +218,7 @@ public enum KeyIntent: Hashable, Sendable {
         .toggleFollow, .removeGoal, .moveGoalUp, .moveGoalDown, .collapseGoal, .expandGoal, .startBrief,
         .askSupervisor, .openNote, .editNote, .deleteNote,
         .actOnSuggestion, .dismissSuggestion, .snoozeSuggestionDay, .snoozeSuggestionWeek,
+        .toggleGoalsColumn, .toggleFeedColumn,
     ] + AppArea.allCases.map(KeyIntent.showArea) + (0..<sessionKeys).map(KeyIntent.session)
 }
 

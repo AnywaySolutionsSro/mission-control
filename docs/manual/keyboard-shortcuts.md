@@ -20,6 +20,8 @@ Single-letter keys work when no text field has the keyboard. Escape leaves a tex
 | ⌘F or `/` | Search sessions and commands |
 | ⌘J | Open or close the supervisor panel |
 | ⇧⌘J | Turn the supervisor's Doctor mode on or off |
+| ⌃⌘G | On the Supervisor page: hide or show the Goals / Memory column (on a narrow window, show it over the thread) |
+| ⌃⌘U | On the Supervisor page, on a narrow window: show or hide the suggestions over the thread |
 | ⌃⌘. | Revoke every grant you gave the supervisor (while one is live; works even while a text field or a sheet has the keyboard). ⌘K's **Revoke all grants** does the same |
 | ⌃Tab / ⌃⇧Tab (or ⌘] / ⌘[) | Next / previous session, in the sidebar's order |
 | ⌥⌘1 … ⌥⌘9 | The first to ninth session in the sidebar's order |

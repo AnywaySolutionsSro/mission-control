@@ -118,8 +118,9 @@ struct SuggestionsFeedTests {
     }
 
     @Test func theRowsHelpersSayWhatTheyShow() {
-        #expect(SuggestionRow.subtitle(SuggestionRowModel(S.rg)) == "Homebrew · 14.1.0 → 14.1.1 (Homebrew)")
-        #expect(SuggestionRow.subtitle(SuggestionRowModel(S.codex)) == "Agent")
+        // A detail shows four lines until its row is selected, then all of it.
+        #expect(SuggestionRow.detailLineLimit(expanded: false) == 4 && SuggestionRow.detailLineLimit(expanded: true) == nil)
+        #expect(SuggestionHeadLayout.isInline(width: 420) && !SuggestionHeadLayout.isInline(width: 419))
         #expect(SuggestionRow.tint(.urgent) == Palette.danger)
         #expect(SuggestionRow.tint(.soon) == Palette.warning)
         #expect(SuggestionRow.tint(.info) == Palette.textSecondary)

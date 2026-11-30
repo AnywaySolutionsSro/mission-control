@@ -291,6 +291,10 @@ public final class AppShell {
         model.toolSteps = settings.toolSteps
         settings.onToolStepsChange = { [model] in model.toolSteps = $0 }
         model.attention.use(store: store.preferences.attentionMarks)
+        let preferences = store.preferences
+        model.supervisorPage.useGoalsColumnPreference(collapsed: preferences.supervisorGoalsHidden) {
+            preferences.supervisorGoalsHidden = $0
+        }
         model.attention.stuckAfter = { [settings] in settings!.attention.stuckInterval }
         undoKeyMonitor = environment.installUndoKey(model)
         // Posted on the main thread just before the app exits; the block runs synchronously.

@@ -84,6 +84,12 @@ public enum ShortcutCatalog {
         Shortcut("previous-session-bracket", command("["), "Previous session", .previousSession, .anywhere),
         Shortcut("jump-to-approval", command(returnKey), "Go to what needs you", .jumpToApproval, .anywhere),
         Shortcut("shortcuts", command("/"), "Keyboard shortcuts", .showShortcuts, .anywhere),
+        Shortcut(
+            "goals-column", KeyInput(key: "g", modifiers: [.control, .command]), "Supervisor page: goals column",
+            .toggleGoalsColumn, .anywhere),
+        Shortcut(
+            "feed-column", KeyInput(key: "u", modifiers: [.control, .command]), "Supervisor page: suggestions (narrow window)",
+            .toggleFeedColumn, .anywhere),
     ] + (0..<KeyIntent.sessionKeys).map { index in
         Shortcut(
             "session-\(index + 1)", KeyInput(key: Character("\(index + 1)"), modifiers: [.option, .command]),

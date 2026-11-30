@@ -50,8 +50,10 @@ struct SupervisorPageTests {
         for (size, name) in [(Self.studio, "supervisor-page-studio"), (Self.laptop, "supervisor-page-laptop")] {
             assertAppearances(of: SupervisorPage(model: model).background(Palette.canvas), size: size, named: name)
         }
-        #expect(SupervisorPageLayout.hasFeedColumn(width: Self.studio.width))
-        #expect(!SupervisorPageLayout.hasFeedColumn(width: Self.laptop.width))
+        // A Studio's window has every column; a laptop's hides the goals and keeps the feed.
+        #expect(SupervisorPageLayout.hasGoalsColumn(width: Self.studio.width))
+        #expect(!SupervisorPageLayout.hasGoalsColumn(width: Self.laptop.width))
+        #expect(SupervisorPageLayout.hasFeedColumn(width: Self.laptop.width))
         #expect(SupervisorPageHeader.subtitle(model) == "2 open goals · all projects")
     }
 
@@ -59,7 +61,8 @@ struct SupervisorPageTests {
         let (model, _) = P.page()
         model.chooseSupervisorTab(.memory)
         model.takeMemory(row: P.notes[2].id)
-        assertAppearances(of: SupervisorPage(model: model).background(Palette.canvas), size: Self.laptop, named: "supervisor-page-memory")
+        // A Studio's width: the memory has its column (a laptop's hides it, LAY1).
+        assertAppearances(of: SupervisorPage(model: model).background(Palette.canvas), size: Self.studio, named: "supervisor-page-memory")
         // A host without the assistant: the thread and the feed, and a line on why no goals.
         let older = Models.typical()
         older.show(.supervisor)
