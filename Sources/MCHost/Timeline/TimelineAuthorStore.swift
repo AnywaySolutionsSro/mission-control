@@ -6,8 +6,8 @@ import MCProtocol
 /// the Supervisor's. Made on first use (`IF NOT EXISTS`), like the other Supervisor tables:
 /// it is new, has no older shape to move from, and no row is ever changed.
 ///
-/// A session keeps its newest `TimelineService.maxAuthorMarks` marks; marks older than
-/// `maxAge` go at the next write.
+/// The marks go with their session (`Store.removeSession`), never by age; a read returns the
+/// session's newest `TimelineService.maxAuthorMarks`, as many as its timeline keeps.
 struct TimelineAuthorStore: Sendable {
     static let schema = """
         CREATE TABLE IF NOT EXISTS timeline_authors (
@@ -18,7 +18,6 @@ struct TimelineAuthorStore: Sendable {
             PRIMARY KEY (session_id, item_id)
         ) STRICT
         """
-    static let maxAge: TimeInterval = 180 * 24 * 3_600
 
     let store: Store
 
@@ -26,7 +25,6 @@ struct TimelineAuthorStore: Sendable {
     func mark(_ author: MessageAuthor, sessionId: String, itemId: String, at: Date) throws {
         try store.withDatabase { db in
             try db.execute(Self.schema)
-            try db.execute("DELETE FROM timeline_authors WHERE at < ?", [.real(at.timeIntervalSince1970 - Self.maxAge)])
             try db.execute(
                 "INSERT OR REPLACE INTO timeline_authors (session_id, item_id, author, at) VALUES (?, ?, ?, ?)",
                 [.text(sessionId), .text(itemId), .text(author.rawValue), .real(at.timeIntervalSince1970)])

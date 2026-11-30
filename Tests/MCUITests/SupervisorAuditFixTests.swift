@@ -35,7 +35,10 @@ import Testing
         #expect(sent.all == [
             .revokeGrants(id: nil), .revokeGrants(id: GrantUITests.grant().id, interruptSessions: true), .openGrants,
         ])
-        #expect(model.grants.pendingRevokes.isEmpty && !model.grantsAreStale)
+        // Back, but stale until the host sends the grants again on the new link.
+        #expect(model.grants.pendingRevokes.isEmpty && model.grantsAreStale)
+        model.apply(.grants(GrantsState(enabled: true, live: [GrantUITests.grant()], sessions: [])))
+        #expect(!model.grantsAreStale)
         #expect(GrantChip.note(stale: false, pending: false) == nil)
         // A grant revoked while connected goes at once.
         sent.clear()
@@ -47,6 +50,31 @@ import Testing
         older.apply(hostFeatures: [.supervisorAssistant])
         older.revokeGrant(UUID())
         #expect(!older.revokeAllGrants() && older.grants.pendingRevokes.isEmpty)
+    }
+
+    /// A revoke kept while offline survives a quit: the next launch sends it once the link is up.
+    @Test func aPendingRevokeSurvivesAQuit() {
+        let name = "zf2-revokes-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, sent) = GrantUITests.model(live: [GrantUITests.grant()])
+        model.useRevokeMemory(PendingRevokeMemory(defaults: defaults))
+        model.apply(.reconnecting(attempt: 1))
+        #expect(model.revokeAllGrants())
+        sent.clear()
+        // The next launch, offline at first: it keeps the revoke and sends it when connected.
+        let next = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        let nextSent = SentMessages()
+        next.onSend = { nextSent.record($0) }
+        next.useRevokeMemory(PendingRevokeMemory(defaults: defaults))
+        #expect(next.grants.pendingRevokes == [PendingRevoke(id: nil, interruptSessions: false)] && nextSent.all.isEmpty)
+        next.apply(.connected)
+        next.apply(hostFeatures: [.supervisorAssistant, .grants])
+        #expect(nextSent.all.first == .revokeGrants(id: nil))
+        #expect(next.grants.pendingRevokes.isEmpty && PendingRevokeMemory(defaults: defaults).load().isEmpty)
+        // A value that does not read is none.
+        defaults.set(Data("nope".utf8), forKey: PendingRevokeMemory.key)
+        #expect(PendingRevokeMemory(defaults: defaults).load().isEmpty)
     }
 
     @Test func pendingRevokesAreKeptOnceAndBounded() {

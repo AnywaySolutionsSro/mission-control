@@ -56,8 +56,9 @@ public final class TimelineStore {
         public static let childrenTrimmed = 50
         /// Subagent calls remembered for the Agents view; past this the oldest is forgotten.
         public static let agentCalls = 64
-        /// User messages remembered as sent by someone else (`authors`); past this the oldest is forgotten.
-        public static let authorMarks = 512
+        /// User messages remembered as sent by someone else (`authors`): as many as the items
+        /// kept, so a row never loses its author while it is held.
+        public static let authorMarks = items
     }
 
     /// The user messages someone other than the user sent (`TimelineItem.author`), by item id:

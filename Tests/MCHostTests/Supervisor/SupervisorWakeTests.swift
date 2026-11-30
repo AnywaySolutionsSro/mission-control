@@ -366,7 +366,8 @@ extension SupervisorService {
         let rig = try WakeRig(brain: brain)
         defer { rig.project.cleanup() }
         do {
-            let plan = try rig.goal(steps: 2)
+            // Step 1 is worked on; step 2, not started, is the next step.
+            let plan = try rig.goal(steps: 2, linked: 1)
             let brief = try #require(SessionBrief(
                 title: "Step 2", prompt: "Carry out step 2", workflow: .implement, agent: .claude, model: nil, effort: nil,
                 mode: .plan, isolation: .worktree, stepId: plan.steps[1].id))
@@ -388,8 +389,8 @@ extension SupervisorService {
             #expect(records.map(\.proposal.action) == [.startBrief(brief)] && records[0].thread == rig.path)
             let message = try #require(try SupervisorStore(store: rig.store).thread(projectPath: rig.path).last)
             #expect(message.action == .startBrief(brief) && records[0].proposal.messageId == message.id)
-            // Nothing started: the same two sessions, and no draft.
-            #expect(try rig.store.sessions().count == 2)
+            // Nothing started: the same one session, and no draft.
+            #expect(try rig.store.sessions().count == 1)
         }
         await rig.service.waitForRuns()
     }

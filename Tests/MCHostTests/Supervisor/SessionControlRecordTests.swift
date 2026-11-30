@@ -203,6 +203,30 @@ import Testing
         }
     }
 
+    /// A card in the panel may name a session of any project: it runs through `handle`, with
+    /// the control's own checks, and is not refused as another project's.
+    @Test func aPanelCardControlsASessionOfAnyProject() async throws {
+        try await withService { h in
+            let harness = try EngineHarness()
+            defer { harness.cleanup() }
+            let engine = Self.engine(h, harness)
+            let id = UUID()
+            try SupervisorStore(store: h.store).insert(Self.control(id, path: ThreadMessage.globalThread), runId: nil)
+            try Self.session("s-1", in: h.path, harness)
+            let runs = Mutex<[ClientMessage]>([])
+            let replies = await engine.runProposedControl(id, projectPath: ThreadMessage.globalThread, client: nil) { request in
+                runs.withLock { $0.append(request) }
+                return []
+            }
+            #expect(replies.isEmpty && runs.withLock { $0 } == [.interrupt(sessionId: "s-1")])
+            // Through the engine's own message too: the interrupt's checks answer, not the project check.
+            let other = UUID()
+            try SupervisorStore(store: h.store).insert(Self.control(other, path: ThreadMessage.globalThread), runId: nil)
+            let handled = await engine.handle(.recordProposalControl(messageId: other, projectPath: ThreadMessage.globalThread))
+            #expect(!handled.contains(.error(HostEngine.replyOtherProject)))
+        }
+    }
+
     @Test func withoutASupervisorAndOnTheWire() async throws {
         try await withHarness { h in
             #expect(await h.engine.handle(.recordProposalControl(messageId: UUID(), projectPath: h.projectPath))

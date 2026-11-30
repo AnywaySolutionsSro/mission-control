@@ -254,15 +254,16 @@ struct SupervisorTool: Sendable {
     /// project thread), what needs the user and its own spending. Nothing that names another
     /// project (`search_projects`, `read_project_file`, `read_summary`, `list_projects`), nothing
     /// about other projects' sessions (`git_worktrees`, `get_usage`) and nothing that reaches
-    /// out (`pull_request`) or scans the Studio. A wake runs unattended and its one proposal may
+    /// out of the Mac (`pull_request`, `ship_readiness`, `git_status`: each may ask GitHub) or
+    /// scans the Studio. A wake runs unattended and its one proposal may
     /// start under a grant, so it never carries another project's text into one.
     static let wakeTools: Set<String> = [
-        SupervisorTools.readFile, SupervisorTools.listDirectory, SupervisorTools.search, ProjectReadTools.gitStatus,
+        SupervisorTools.readFile, SupervisorTools.listDirectory, SupervisorTools.search,
         ProjectNavTools.projectTree, ProjectNavTools.findFiles,
         GitReadTools.log, GitReadTools.show, GitReadTools.diff, GitReadTools.branches,
         AppReadTools.listSessions, AppReadTools.sessionTimeline, AppReadTools.listArtifacts, AppReadTools.listDecisions,
         SessionReadTools.sessionState, SessionReadTools.sessionActivity, SessionReadTools.agentStatus,
-        FollowTools.sessionChecks, FollowTools.shipReadiness, FollowTools.attention,
+        FollowTools.sessionChecks, FollowTools.attention,
         ReviewReadTools.sessionChanges, ReviewReadTools.sessionDiff, ReviewReadTools.readArtifact,
         PlanTools.readBoard, SelfReadTools.readDecision, SelfReadTools.listIdeas, SelfReadTools.budget,
     ]

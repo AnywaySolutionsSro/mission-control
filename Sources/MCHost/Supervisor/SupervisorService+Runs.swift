@@ -149,7 +149,8 @@ extension SupervisorService {
         case .success(let answer):
             backoff = 0
             do {
-                return try store(answer, of: run, work: work, headSha: context.headSha, replyId: replyId)
+                let kept = try await wakeAnswer(answer, work: work, projectPath: run.projectPath)
+                return try store(kept, of: run, work: work, headSha: context.headSha, replyId: replyId)
             } catch {
                 return HostErrorText.storeFailure
             }
@@ -237,24 +238,31 @@ extension SupervisorService {
         guard !yieldedWakes.contains(run.id) else { return }
         let reply = ThreadMessage(
             id: UUID(), projectPath: run.projectPath, role: .supervisor,
-            body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil,
-            action: try wakeAction(action, goals: goals, projectPath: run.projectPath))
+            body: SupervisorText.clean(text, maxBytes: Self.maxThreadMessageBytes), at: clock(), ideaId: nil, action: action)
         try ledger.insert(reply, runId: run.id)
         recordProposal(of: reply, thread: run.projectPath)
         postWake(goals, answer: reply.body)
     }
 
-    /// What a wake's reply may carry (Z3 I1), checked again where it is stored, before it is
-    /// recorded and offered to the grants (`recordProposal` → `considerGrant`): only one brief
-    /// for a step of a goal this wake was woken for, of this project, active and followed.
-    /// Anything else is dropped (logged): the reply stays, with no card. The tool's own check
-    /// (`DelegationTools.wakeRefusal`) is the first; this one does not trust it.
-    func wakeAction(_ action: ThreadAction?, goals: [WakeGoal], projectPath: String) throws -> ThreadAction? {
+    /// A wake's answer with its action checked again (`wakeAction`); any other answer as it is.
+    func wakeAnswer(_ answer: SupervisorAnswer, work: SupervisorWork, projectPath: String) async throws -> SupervisorAnswer {
+        guard case .wake(let goals) = work, case .text(let text, let action) = answer else { return answer }
+        return .text(text, action: try await wakeAction(action, goals: goals, projectPath: projectPath))
+    }
+
+    /// What a wake's reply may carry (Z3 I1), checked again before it is stored, recorded and
+    /// offered to the grants (`recordProposal` → `considerGrant`): only one brief for the next
+    /// step (`StepStatus.next`, on the board as derived now) of a goal this wake was woken for,
+    /// of this project, active and followed. Anything else is dropped (logged): the reply stays,
+    /// with no card. The tool's own check (`DelegationTools.wakeRefusal`) is the first; this one
+    /// does not trust it.
+    func wakeAction(_ action: ThreadAction?, goals: [WakeGoal], projectPath: String) async throws -> ThreadAction? {
         guard let action else { return nil }
         let woken = Set(goals.filter { $0.projectPath == projectPath }.map(\.id))
         guard case .startBrief(let brief) = action, let step = brief.stepId,
-              let plan = try boardStore.board().first(where: { $0.steps.contains { $0.id == step } }),
-              woken.contains(plan.goal.id), plan.goal.projectPath == projectPath, plan.goal.follows, plan.goal.status == .active
+              let plan = try await derivedBoard(where: { $0.projectPath == projectPath && woken.contains($0.id) })
+                .first(where: { $0.steps.contains { $0.id == step } }),
+              plan.goal.follows, plan.goal.status == .active, StepStatus.next(in: plan.steps)?.id == step
         else {
             log("supervisor: a wake proposed something a wake may not; its card was dropped")
             return nil

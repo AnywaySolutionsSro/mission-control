@@ -251,8 +251,10 @@ public actor TimelineService {
 
     // MARK: - Authors
 
-    /// The marked messages one session keeps; the oldest are forgotten past it.
-    static let maxAuthorMarks = 512
+    /// The marked messages one session keeps and reads back: as many items as a session's
+    /// timeline keeps by default (`Settings.maxItems`), so no mark is forgotten while its
+    /// message is still shown.
+    static let maxAuthorMarks = Settings().maxItems
 
     /// Marks the user messages `itemIds` of `sessionId` as sent by `author` (a standing grant's
     /// message, `HostEngine+Grants`). Called before the message is sent, so its item arrives
@@ -260,7 +262,7 @@ public actor TimelineService {
     public func markAuthor(_ author: MessageAuthor, sessionId: String, itemIds: [String]) {
         let timeline = timeline(for: sessionId)
         var changed = false
-        for id in itemIds.suffix(Self.maxAuthorMarks) {
+        for id in itemIds.suffix(timeline.authors.limit) {
             timeline.authors.set(id, author)
             if let item = timeline.store.entry(id)?.item, item.author != author {
                 store(item, in: timeline)

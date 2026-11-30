@@ -95,7 +95,7 @@ All tables are `STRICT`.
 | `supervisor_audit` | The grants' audit trail: given, used (proposal id and payload hash), revoked, expired (`AuditStore`), with an index on `(grant_id, kind)`. Not a numbered migration: made on first use. It and the use counts survive a restart |
 | `supervisor_initiative_runs` | When each initiative check last ran (`InitiativeRuns`, `Sources/MCHost/Initiative/InitiativeSetup.swift`). Made on first use |
 | `supervisor_conversations` | Per thread, the newest message row before its current conversation (`SupervisorStore+Conversations.swift`, **New conversation**). Made on first use |
-| `timeline_authors` | The user messages a standing grant sent, by session and item id, with their author (`TimelineAuthorStore`, `Sources/MCHost/Timeline/TimelineAuthorStore.swift`): a conversation read again after a restart still shows them as the Supervisor's. Made on first use; a session's newest 512 are read; marks 180 days old go at the next write |
+| `timeline_authors` | The user messages a standing grant sent, by session and item id, with their author (`TimelineAuthorStore`, `Sources/MCHost/Timeline/TimelineAuthorStore.swift`): a conversation read again after a restart still shows them as the Supervisor's. Made on first use; a session's newest 5 000 are read (as many items as its timeline keeps); removed with their session (`Store.removeSession`), never by age |
 
 See [supervisor.md](supervisor.md).
 

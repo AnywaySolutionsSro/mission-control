@@ -5,8 +5,9 @@ import MCProtocol
 /// supervisor claims the message once (`SupervisorService.claimControl`); only the claiming
 /// request runs the control, and it runs it as the control's own client request through
 /// `handle`, so the presence check, `driveRefusal` and every other check apply as for that
-/// request. A second press, from any client, is refused and runs nothing. A session of another
-/// project is refused at the click, as the tool refused it at the proposal. A control the checks
+/// request. A second press, from any client, is refused and runs nothing. A project thread's card
+/// naming a session of another project is refused at the click, as the tool refused it at the
+/// proposal; the panel's cards may name any project's session. A control the checks
 /// refuse gives its claim back, so the card is not left reading "Sent".
 extension HostEngine {
     /// `perform` runs the claimed request; nil (always, outside tests) is `handle`.
@@ -22,7 +23,8 @@ extension HostEngine {
         case .failure(let refusal): return [.error(refusal.reason)]
         }
         // As a proposed message's: a session of another project is refused at the click too (Z3 M5).
-        guard ((try? session(claimed.sessionId)) ?? nil)?.projectPath == projectPath else {
+        // The panel's cards may name a session of any project, as its tool lets them.
+        guard projectPath == SupervisorService.globalKey || ((try? session(claimed.sessionId)) ?? nil)?.projectPath == projectPath else {
             await supervisor.releaseControl(messageId, projectPath: projectPath)
             return [.error(Self.replyOtherProject)]
         }

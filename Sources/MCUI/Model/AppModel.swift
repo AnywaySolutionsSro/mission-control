@@ -477,6 +477,7 @@ public final class AppModel {
             (agent, ModelChange(model: defaults.model(for: agent), effort: defaults.effort(for: agent)))
         })
         useSupervisorPanelMemory(SupervisorPanelMemory(defaults: defaults.defaults))
+        useRevokeMemory(PendingRevokeMemory(defaults: defaults.defaults))
     }
 
     // MARK: Inputs

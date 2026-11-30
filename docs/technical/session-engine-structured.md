@@ -1556,8 +1556,9 @@ push API.
   standing grant's, `HostEngine.markGrantAuthored`). `store` stamps the mark on a
   `userMessage` with that id as it is stored (`TimelineItem.author`) and cleans an author a
   driver set off every item. An item already stored is marked and pushed again. A session
-  keeps its newest 512 marks across a reset; `HostEngine.restoreAuthors(of:)` reads them from
-  `TimelineAuthorStore` before a history is seeded. See
+  keeps as many marks as items (`Settings.maxItems`), across a reset;
+  `HostEngine.restoreAuthors(of:)` reads them from `TimelineAuthorStore` before any driver of
+  the session starts (launch, resume, attach) and before a cold history is read. See
   [supervisor.md](supervisor.md#who-sent-a-message).
 - **Fed sessions.** Either call marks the session fed. Its tailer is dropped, a later watch
   reads no transcript, and `move` refuses it. The transcript tail loop stays for the tmux

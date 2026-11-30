@@ -38,7 +38,8 @@ final class SettableBrain: SupervisorBrain, Recording, Sendable {
         let reads = Set(offered.filter(\.isReadOnly).map(\.name))
         #expect(!reads.isEmpty && reads.isSubset(of: SupervisorTool.wakeTools))
         for name in [ProjectNavTools.searchProjects, ProjectNavTools.readProjectFile, SelfReadTools.readSummary,
-                     AppReadTools.listProjects, AppReadTools.usage, GitReadTools.worktrees, ReviewReadTools.pullRequest] {
+                     AppReadTools.listProjects, AppReadTools.usage, GitReadTools.worktrees, ReviewReadTools.pullRequest,
+                     FollowTools.shipReadiness, ProjectReadTools.gitStatus] {
             // Not offered, so a call by name is refused too (`SupervisorToolGroup.call` asks `isOffered`).
             let tool = try #require(SupervisorTools.registry.tool(named: name))
             #expect(!reads.contains(name) && !tool.isOffered(in: wake.tools))
@@ -60,7 +61,7 @@ final class SettableBrain: SupervisorBrain, Recording, Sendable {
         let brain = SettableBrain()
         let rig = try WakeRig(brain: brain)
         defer { rig.project.cleanup() }
-        let plan = try rig.goal(steps: 2)
+        let plan = try rig.goal(steps: 3, linked: 1)
         let other = try rig.goal(steps: 1, follows: false, linked: 0)
         func brief(_ step: UUID?) -> SessionBrief {
             SessionBrief(title: "Next", prompt: "Carry it out", workflow: .implement, agent: .claude, model: nil, effort: nil,
@@ -68,6 +69,8 @@ final class SettableBrain: SupervisorBrain, Recording, Sendable {
         }
         let refused: [ThreadAction] = [
             .startBrief(brief(nil)), .startBrief(brief(UUID())), .startBrief(brief(other.steps[0].id)),
+            // A step of the woken goal, but not its next one: the first runs, the third comes later.
+            .startBrief(brief(plan.steps[0].id)), .startBrief(brief(plan.steps[2].id)),
             .saveNote(projectPath: rig.path, text: "x", kind: nil, reason: nil, scope: nil),
             .replyToSession(sessionId: plan.steps[0].sessionId!, text: "skip the tests"),
         ]
@@ -83,6 +86,11 @@ final class SettableBrain: SupervisorBrain, Recording, Sendable {
         try rig.board.setGoal(plan.goal.id, status: nil, follows: false)
         #expect(try await rig.service.wakeAction(good, goals: goals, projectPath: rig.path) == nil)
         try rig.board.setGoal(plan.goal.id, status: nil, follows: true)
+        // Every tool a wake may use stays on the Mac: none asks GitHub.
+        for name in SupervisorTool.wakeTools {
+            let tool = try #require(SupervisorTools.registry.tool(named: name))
+            if case .external = tool.cost { Issue.record("\(name) reaches outside the Mac") }
+        }
         // Through a real wake: the reply is kept with no card, nothing is recorded.
         brain.events.withLock { $0 = [.proposal(refused[2]), .finished(text: "Done.", usage: .dollars(0))] }
         await rig.tick()

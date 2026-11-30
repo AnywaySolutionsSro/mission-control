@@ -85,7 +85,7 @@ The user's bubble is drawn the moment Return is pressed (spec §8a.1); nothing w
 host.
 
 A user message the user did not type carries `TimelineItem.author`: `TimelineStore.authors`
-keeps it (by item id, at most 512), and from a host that announces `HostFeature.messageAuthors`
+keeps it (by item id, as many as the items it keeps), and from a host that announces `HostFeature.messageAuthors`
 (`AppModel.messageAuthors(in:)`) `ConversationList` passes it to the row's `Face`, so
 `UserBubble` draws the chip "Supervisor, under your grant" (`BubbleText.authorChip`) and its
 accessibility label starts with it.

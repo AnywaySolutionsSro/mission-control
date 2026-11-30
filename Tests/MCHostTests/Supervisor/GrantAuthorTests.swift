@@ -30,22 +30,28 @@ import Testing
         #expect(await timeline.heldItems("s")?.map(\.author) == [.supervisor, nil])
     }
 
-    @Test func theMarksAreKeptInTheStoreBoundedAndAged() throws {
+    /// Kept while the session is, read back as many as its timeline keeps, and gone with it.
+    @Test func theMarksLiveAsLongAsTheirSession() throws {
         let store = try Store(path: ":memory:")
         let marks = TimelineAuthorStore(store: store)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(try marks.marks(sessionId: "s").isEmpty)
         try marks.mark(.supervisor, sessionId: "s", itemId: "old", at: now)
-        for n in 0..<(TimelineService.maxAuthorMarks + 1) {
-            try marks.mark(.supervisor, sessionId: "s", itemId: "m-\(n)", at: now.addingTimeInterval(Double(n + 1)))
-        }
-        try marks.mark(.supervisor, sessionId: "t", itemId: "other", at: now)
+        try store.rawDatabase.execute(
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+            INSERT INTO timeline_authors SELECT 's', 'm-' || i, 'supervisor', ? + i FROM n
+            """, [.int(Int64(TimelineService.maxAuthorMarks)), .real(now.timeIntervalSince1970)])
         let kept = try marks.marks(sessionId: "s")
-        #expect(kept.count == TimelineService.maxAuthorMarks)
+        #expect(kept.count == TimelineService.maxAuthorMarks && TimelineService.maxAuthorMarks == TimelineService.Settings().maxItems)
         #expect(kept.last?.itemId == "m-\(TimelineService.maxAuthorMarks)" && !kept.contains { $0.itemId == "old" })
-        // Half a year later the old marks go at the next write.
-        try marks.mark(.supervisor, sessionId: "t", itemId: "new", at: now.addingTimeInterval(TimelineAuthorStore.maxAge + 10_000))
-        #expect(try marks.marks(sessionId: "s").isEmpty && marks.marks(sessionId: "t").map(\.itemId) == ["new"])
+        // Years later a mark is still there: only the session's removal takes it.
+        try marks.mark(.supervisor, sessionId: "t", itemId: "first", at: now)
+        try marks.mark(.supervisor, sessionId: "t", itemId: "new", at: now.addingTimeInterval(10 * 365 * 24 * 3_600))
+        #expect(try marks.marks(sessionId: "t").map(\.itemId) == ["first", "new"])
+        try store.upsert(SessionInfo(id: "t", name: "t", projectPath: "/p", status: .idle, lastActivity: now, task: nil))
+        try store.removeSession(id: "t")
+        #expect(try marks.marks(sessionId: "t").isEmpty && marks.marks(sessionId: "s").count == TimelineService.maxAuthorMarks)
         // An author this version does not know reads as not the user's.
         try store.rawDatabase.execute("INSERT INTO timeline_authors VALUES ('u', 'x', 'robot', 1)")
         #expect(try marks.marks(sessionId: "u").map(\.author) == [.unknown])

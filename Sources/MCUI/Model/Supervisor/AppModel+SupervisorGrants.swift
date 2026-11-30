@@ -41,9 +41,17 @@ extension AppModel {
     }
 
     /// Whether the grants this client shows may be out of date: it has some, from a host that
-    /// serves them, and the link is down. The chip says so, and a revoke waits for the link.
+    /// serves them, and the link is down, or is back but the host has not sent the grants
+    /// again yet. The chip says so; a revoke waits for the link only.
     public var grantsAreStale: Bool {
-        hasLiveGrants && connection != .connected
+        hasLiveGrants && (connection != .connected || !grants.isCurrent)
+    }
+
+    /// Keeps the pending revokes across launches in `memory`, and takes those an earlier
+    /// launch left: they go to the Studio once the link is up.
+    public func useRevokeMemory(_ memory: PendingRevokeMemory) {
+        grants.use(memory)
+        flushPendingRevokes()
     }
 
     /// Opens the grants on the host once per link, as soon as it announces them; a revoke asked
