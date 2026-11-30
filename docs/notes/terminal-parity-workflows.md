@@ -25,11 +25,11 @@ with logging `claude` and `codex` shims first on the invoking `PATH`: neither wa
 | 2 | Deny with a note | `permission-deny.agentscript`, asking | passes |
 | 2 | Approve for the session | `permission-allow.agentscript`, asking, scope `session` | passes |
 | 2 | Answer a question | `question.agentscript` | passes |
-| 2 | Approve a plan | none | skipped: `plan.agentscript` switches the mode in the same turn, which no case scripts yet |
+| 2 | Approve a plan (continue in `acceptEdits`); deny the second | `plan.agentscript` | passes |
 | 2 | An approval that waits ten minutes | `permission-allow.agentscript`, asking, `PARITY_APPROVAL_WAIT` (600 s; the local run used 5) | passes |
 | 3 | Compact | `compact.agentscript` | passes |
 | 3 | A background task ending by itself | none | skipped: `codex/background.agentscript` is a driver-level fragment (Swift suites) |
-| 3 | Cycle the mode; switch model and effort; a passthrough slash command; an `@` mention | none | skipped: no agentscript of the host's own control traffic for these; needs the owner at install (live) |
+| 3 | Cycle the mode; switch model and effort; a passthrough slash command; an `@` mention | `turn.agentscript` plus the settings steps (`settings_script`) | passes |
 | 4 | Quit the host mid-turn (SIGTERM) and start it again | `turn.agentscript`, slowed | passes |
 | 4 | `kill -9` the host with an approval open, start it, approve | `permission-allow.agentscript`, asking | passes |
 | 5 | Replace the app bundle while a turn runs; the old broker is re-attached | `turn.agentscript`, slowed | skipped without `--second-app`; needs the owner at install (two builds) |
@@ -43,12 +43,19 @@ with logging `claude` and `codex` shims first on the invoking `PATH`: neither wa
 | 9 | End the session | `turn.agentscript` | passes |
 | 9 | Open in terminal, type in the TUI, return; resume a saved conversation | none | skipped: needs a TUI stand-in in this script (`scripts/e2e.sh` covers open and return) |
 
+Kind: cases 4, 5 and 6 and "7 the agent crashes" are resilience cases (the disrupted run
+quits, kills or replaces the host, drops the link or kills the agent). The others run the
+same script twice and check determinism: two runs give the same conversation, the same
+messages to the agent and the same decisions.
+
 "Asking" means the fixture's `echo hi` is replaced by `npm publish`: the rules allow
 `echo hi` by themselves, so the recorded fixtures would never ask the user.
 
 A case fails when `fake-agent.py` leaves its script (exit 2, 3 or 4: the host wrote a line
-the script did not expect), when a stand-in is called in a way no case expects, when the
-control run shows nothing, or when the two runs' dumps differ.
+the script did not expect, or the agent's input closed while a line was still expected),
+when a stand-in is called in a way no case expects, when the control run shows nothing,
+when the two runs' dumps differ, or when the agents read a different set of user messages
+(a message read twice shows there).
 
 A slowed fixture has `delayMs` on every line the agent sends after the first message, so a
 disruption lands in the middle of the turn.
@@ -65,8 +72,14 @@ scripts/terminal-parity.sh --app build/Octopod.app/Contents/MacOS/Octopod \
 
 ## Live, at install time
 
-`OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>` prints the md5 of the
-Studio's `~/.claude/settings.json`, `~/.claude.json` and `~/.codex/config.toml`. The owner
-then runs workflows 1–4, 6 and 9 by hand from the MacBook in the installed app, on a
-scratch project, with Haiku and a read-only Codex turn, and compares the md5 printed before
-with a second `--live` run after. Nothing may change them.
+1. `OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>` records the md5 of the
+   Studio's `~/.claude/settings.json` and `~/.codex/config.toml` in
+   `$TMPDIR/octopod-live-sums-<studio>`.
+2. The owner runs workflows 1–4, 6 and 9 by hand from the MacBook in the installed app, on
+   a scratch project, with Haiku and a read-only Codex turn, plus the cases marked "needs
+   the owner at install" above.
+3. `OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live-after --host <studio>` compares and
+   fails on any difference. Nothing may change them.
+
+`~/.claude.json` is not checked: the CLI itself rewrites it on every run (its project list
+and counters), so its md5 changes whatever Octopod does.

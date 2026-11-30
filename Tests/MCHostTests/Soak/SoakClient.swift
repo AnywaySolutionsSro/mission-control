@@ -16,6 +16,8 @@ final class SoakClient: Sendable {
         /// Appends to a row the client did not hold at that length.
         var badAppends = 0
         var messages = 0
+        /// Text the client was sent: items' text in full and appends' new text.
+        var textBytes = 0
     }
 
     let id = UUID()
@@ -47,6 +49,7 @@ final class SoakClient: Sendable {
     var lastId: String? { state.withLock { $0.order.last } }
     var messages: Int { state.withLock { $0.messages } }
     var badAppends: Int { state.withLock { $0.badAppends } }
+    var textBytes: Int { state.withLock { $0.textBytes } }
 
     /// Rows the agent wrote whose final version never reached the client.
     var lost: [String] {
@@ -85,8 +88,12 @@ final class SoakClient: Sendable {
                     state.rows = [:]
                     state.order = []
                 }
-                for item in items { Self.store(item, in: &state, wanted: wanted) }
+                for item in items {
+                    state.textBytes += item.kind.appendableText?.utf8.count ?? 0
+                    Self.store(item, in: &state, wanted: wanted)
+                }
             case .timelineAppend(_, let itemId, let offset, let text):
+                state.textBytes += text.utf8.count
                 guard let held = state.rows[itemId], let before = held.kind.appendableText,
                       before.unicodeScalars.count == offset, let grown = held.kind.withAppendableText(before + text)
                 else { return state.badAppends += 1 }

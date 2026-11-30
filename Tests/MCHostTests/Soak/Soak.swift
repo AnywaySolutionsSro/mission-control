@@ -20,8 +20,14 @@ struct SoakReport: Sendable {
     var maxHostTimelineItems = 0
     var openCorrelatorEntriesAtEnd = 0
     var pendingApprovalsAtEnd = 0
+    /// Wall-clock cost per line, fresh and aged: reported, not asserted (a busy machine
+    /// moves it; the work counts are the check).
     var firstTurnApplyMedian: Duration = .zero
     var lastTurnApplyMedian: Duration = .zero
+    /// The work of the probe turns, summed: the journal's I/O (bytes read and written,
+    /// names listed) and the text sent to the client. On a fresh session and on the aged one.
+    var freshWork = 0
+    var agedWork = 0
     var hostRestarts = 0
     var linkDrops = 0
     var virtualTime: Duration = .zero
@@ -97,14 +103,21 @@ final class Soak {
         let fresh = try await Soak(shape: shape)
         var aged: [Duration] = []
         var young: [Duration] = []
+        let (agedStart, freshStart) = (work, fresh.work)
         for _ in 0..<Self.probeTurns {
             aged.append(try await timedTurn())
             young.append(try await fresh.timedTurn())
         }
+        report.agedWork = work - agedStart
+        report.freshWork = fresh.work - freshStart
         await fresh.host.quit()
         report.firstTurnApplyMedian = Self.median(young[...])
         report.lastTurnApplyMedian = Self.median(aged[...])
     }
+
+    /// The work done so far: the journal's I/O and the text the client was sent. It counts,
+    /// it does not time, so it is the same on an idle and on a busy machine.
+    private var work: Int { broker.files.work + watcher.textBytes }
 
     /// Plays the next turn and returns its wall-clock cost per line the agent wrote.
     private func timedTurn() async throws -> Duration {

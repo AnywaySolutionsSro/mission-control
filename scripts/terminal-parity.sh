@@ -10,7 +10,8 @@
 #
 # Usage:
 #   scripts/terminal-parity.sh [--app PATH] [--second-app PATH] [--workflow N]... [--keep]
-#   OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>
+#   OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>        (sums before)
+#   OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live-after --host <studio>  (compare after)
 #
 # --app: the Octopod executable (default .build/debug/Octopod, a `swift build` product; the
 #   installed check uses build/Octopod.app/Contents/MacOS/Octopod).
@@ -20,8 +21,9 @@
 #
 # Isolation: scripts/parity-lib.sh (temp root, HOME, private tmux server, MC_INITIATIVE=off,
 # no browser or editor, the agents' config variables unset, every process killed at the end).
-# The live mode only runs with OCTOPOD_LIVE=1 and checks the md5 of the global agent configs
-# before and after; it never edits them.
+# The live mode only runs with OCTOPOD_LIVE=1. It records the md5 of the Studio's global
+# agent configs before the owner's live run and fails when they differ after; it never
+# edits them.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -115,9 +117,22 @@ pending_decision() {
 }
 
 decide() {
-    local id=$1 verdict=$2 message=${3:-} scope=${4:-once}
-    ph_send "$(jq -cn --arg i "$id" --arg v "$verdict" --arg m "$message" --arg s "$scope" \
-        '{decide: {id: $i, verdict: $v, message: (if $m == "" then null else $m end), scope: $s}}')"
+    local id=$1 verdict=$2 message=${3:-} scope=${4:-once} mode=${5:-}
+    ph_send "$(jq -cn --arg i "$id" --arg v "$verdict" --arg m "$message" --arg s "$scope" --arg w "$mode" \
+        '{decide: {id: $i, verdict: $v, message: (if $m == "" then null else $m end), scope: $s,
+          switchMode: (if $w == "" then null else $w end)}}')"
+}
+
+# The id of the $2-th distinct decision created for session $1 (1-based).
+next_pending() {
+    local n=$2 id
+    for _ in $(seq $((PH_WAIT_SECONDS * 10))); do
+        id="$(jq -rR --arg s "$1" 'fromjson? | .event._1.decisionCreated._0 // empty | select(.sessionId == $s) | .id' \
+            "$PH_WORK/out" | awk '!seen[$0]++' | sed -n "${n}p")"
+        [[ -n "$id" ]] && { printf '%s\n' "$id"; return 0; }
+        sleep 0.1
+    done
+    return 1
 }
 
 send_text() {
@@ -143,16 +158,36 @@ run_once() {
     settle 120
     ph_check_no_other_calls
     ph_timeline_dump "$SESSION" > "$dump"
-    count_messages > "$dump.counts"
     ph_disconnect
     ph_stop_host
-    pkill -TERM -f -- "$PH_WORK/" 2>/dev/null || true
+    end_agents
+    count_messages > "$dump.counts"
     [[ -n "$KEEP" ]] || rm -rf -- "$PH_WORK"
 }
 
-# What the run's agents and decisions came to: the fake agents' exit statuses (in order),
-# and how many decisions were resolved allowed and denied. The two runs must agree.
+# Ends the run's brokers, which close their agents' input: a stand-in whose script still
+# expected a line then exits 4, one that is done exits 0. Waits until every process that
+# names the run's folder is gone, so `agent-exits` is complete.
+end_agents() {
+    local folder
+    folder="$(basename "$PH_WORK")"
+    # The brokers only: each stops its agent gracefully, and the stand-in notes how it ended.
+    pkill -TERM -f -- "octopod-agentd.*$folder/" 2>/dev/null || true
+    for _ in $(seq 100); do
+        pgrep -f -- "$folder/" > /dev/null || return 0
+        sleep 0.1
+    done
+    pkill -KILL -f -- "$folder/" 2>/dev/null || true
+}
+
+# What the run's agents read and decided: every user message the agents read, by text and
+# count (a doubled message shows here, whatever the timeline shows); the stand-ins' exit
+# statuses, read after they ended; and how many decisions were resolved allowed and denied.
+# The two runs must agree.
 count_messages() {
+    jq -rR 'fromjson? | select(.type == "user") | .message.content
+        | if type == "string" then . else tojson end' "$PH_WORK/agent-in.log" 2>/dev/null \
+        | sort | uniq -c | sed 's/^ */user-line /'
     sort "$PH_WORK/agent-exits" 2>/dev/null | sed 's/^/agent-exit /'
     jq -cR 'fromjson? | .event._1.decisionResolved._0 // empty | "\(.id) \(.status)"' "$PH_WORK/out" | sort -u \
         | awk '{ n[$2]++ } END { for (s in n) print "decisions-" s, n[s] }' | sort
@@ -246,6 +281,33 @@ body_question() {
     local id
     id="$(pending_decision "$SESSION")"
     ph_send "$(jq -cn --arg i "$id" '{answerQuestion: {id: $i, answers: [{selected: [0]}]}}')"
+}
+
+# The fixture asks to leave plan mode twice: the first plan is approved, continuing in
+# `acceptEdits`; the second is denied.
+body_plan() {
+    SESSION="$(start_session "$2" "Plan it")"
+    watch "$SESSION"
+    decide "$(pending_decision "$SESSION")" allow "" once acceptEdits
+    decide "$(next_pending "$SESSION" 2)" deny
+}
+
+# After one turn: the mode goes to plan, the model to Haiku, then to the default model at
+# high effort; a passthrough slash command and a message with an @ mention follow.
+body_settings() {
+    body_prompt "$@"
+    settle 30
+    ph_send "$(jq -cn --arg s "$SESSION" '{setSessionMode: {sessionId: $s, mode: "plan"}}')"
+    settle 30
+    ph_send "$(jq -cn --arg s "$SESSION" '{setSessionModel: {sessionId: $s, model: "haiku", effort: null}}')"
+    settle 30
+    ph_send "$(jq -cn --arg s "$SESSION" '{setSessionModel: {sessionId: $s, model: "default", effort: "high"}}')"
+    settle 30
+    send_text "$SESSION" "/example-skill now"
+    settle 30
+    ph_send "$(jq -cn --arg s "$SESSION" --arg c "$(uuidgen)" \
+        '{sendText: {sessionId: $s, text: "look at @README.md", clientId: $c,
+          mentions: [{kind: "file", name: "README.md", path: "README.md"}]}}')"
 }
 
 body_compact() {
@@ -353,6 +415,40 @@ asking() {
     printf '%s\n' "$copy"
 }
 
+# turn.agentscript's handshake and turn, then what workflow 3 asks of the agent: the mode
+# set to plan, the model set to haiku, then to the default model and high effort, a
+# passthrough slash command and a message with an @ mention, each answered.
+settings_script() {
+    local copy="$CASES/turn-settings.agentscript"
+    python3 -I - "$1" > "$copy" <<'PY'
+import json, sys
+steps = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+S = "${SESSION}"
+def request(subtype, **fields):
+    request = {"subtype": subtype}
+    request.update(fields)
+    return [{"expect": {"type": "control_request", "request": request}, "capture": {"r": "request_id"}},
+            {"send": {"type": "control_response", "response": {"subtype": "success", "request_id": "${r}", "response": {}}}}]
+def turn(content):
+    return [{"expect": {"type": "user", "message": {"role": "user", "content": content}}},
+            {"send": {"type": "system", "subtype": "init", "cwd": "${CWD}", "session_id": S, "mcp_servers": [],
+                      "model": "claude-opus-5-5", "permissionMode": "plan", "apiKeySource": "none",
+                      "claude_code_version": "2.1.332"}},
+            {"send": {"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": S,
+                      "total_cost_usd": 0.01, "stop_reason": "end_turn"}}]
+out = steps[1:]
+out += request("set_permission_mode", mode="plan")
+out += request("set_model", model="haiku")
+out += request("set_model", model="default")
+out += request("apply_flag_settings")
+out += turn("/example-skill now")
+out += turn("look at @README.md")
+for step in out:
+    print(json.dumps(step, separators=(",", ":")))
+PY
+    printf '%s\n' "$copy"
+}
+
 # turn.agentscript whose agent is killed (SIGKILL) right after the message, mid-turn.
 crashing() {
     local copy="$CASES/turn-crash.agentscript"
@@ -381,13 +477,13 @@ workflow() {
         case_run "2 deny with a note" claude "$(asking "$c/permission-deny.agentscript")" body_deny_note
         case_run "2 approve for the session" claude "$(asking "$c/permission-allow.agentscript")" body_approve_session
         case_run "2 answer a question" claude "$c/question.agentscript" body_question
-        skip "2 approve a plan" "plan.agentscript switches the mode in the same turn; no case scripts that yet"
+        case_run "2 approve a plan" claude "$c/plan.agentscript" body_plan
         case_run "2 an approval that waits" claude "$(asking "$c/permission-allow.agentscript")" body_approval_waits ;;
     3)
         case_run "3 compact" claude "$c/compact.agentscript" body_compact
         skip "3 a background task ends by itself" "codex/background.agentscript is $fragment"
-        skip "3 cycle the mode; model and effort; a slash command; an @ mention" \
-            "no recorded agentscript of the host's own control traffic for these yet" ;;
+        case_run "3 cycle the mode; model and effort; a slash command; an @ mention" claude \
+            "$(settings_script "$c/turn.agentscript")" body_settings ;;
     4)
         case_run "4 quit the host mid-turn" claude "$(slowed "$c/turn.agentscript" 1500)" body_quit_mid_turn
         case_run "4 kill -9 with an approval open" claude "$(asking "$c/permission-allow.agentscript")" body_kill_with_approval ;;
@@ -431,18 +527,37 @@ PY
 # --- live ------------------------------------------------------------------------------
 
 # Workflows 1-4, 6 and 9 from this MacBook against the Studio's real CLIs (Haiku, and a
-# read-only Codex turn) in a scratch project, with the global configs' md5 checked before
-# and after. Prints what to run: the live cases drive the installed app, not this script's
-# temporary host.
+# read-only Codex turn) in a scratch project. The owner runs them by hand in the installed
+# app; this checks that they changed none of the global agent configs:
+#   OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live --host <studio>        (before)
+#   OCTOPOD_LIVE=1 scripts/terminal-parity.sh --live-after --host <studio>  (after)
+# The first writes the md5 of the Studio's ~/.claude/settings.json and ~/.codex/config.toml
+# to a file; the second compares and fails on any difference. ~/.claude.json is left out:
+# the CLI itself rewrites it on every run (its project list and counters).
+readonly LIVE_FILES='.claude/settings.json .codex/config.toml'
+
+studio_sums() {
+    # The remote command is fixed text; the host name is checked in live().
+    # shellcheck disable=SC2016
+    ssh -- "$STUDIO" 'for f in '"$LIVE_FILES"'; do if [ -e "$HOME/$f" ]; then printf "%s " "$f"; md5 -q "$HOME/$f"; else echo "$f missing"; fi; done'
+}
+
 live() {
     [[ "${OCTOPOD_LIVE:-}" == 1 ]] || ph_fail "--live needs OCTOPOD_LIVE=1"
-    [[ -n "$STUDIO" ]] || ph_fail "--live needs --host <studio>"
-    local sums
-    sums="ssh $STUDIO 'md5 -q ~/.claude/settings.json ~/.claude.json ~/.codex/config.toml 2>/dev/null'"
-    ph_log "live: before: $(eval "$sums" | tr '\n' ' ')"
-    ph_log "live: run workflows 1-4, 6 and 9 by hand in the installed app on a scratch project, with Haiku"
-    ph_log "live: and a read-only Codex turn, as listed in docs/notes/terminal-parity-workflows.md; then:"
-    ph_log "live: after:  $(eval "$sums" | tr '\n' ' ')"
+    [[ "$STUDIO" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]*$ ]] || ph_fail "--live needs --host <studio> (a plain host name)"
+    local sums="${TMPDIR:-/tmp}/octopod-live-sums-$STUDIO" now
+    now="$(studio_sums)" || ph_fail "could not read the Studio's config sums"
+    if (( LIVE == 1 )); then
+        printf '%s\n' "$now" > "$sums"
+        ph_log "live: before: $(tr '\n' ' ' < "$sums")(saved in $sums)"
+        ph_log "live: now run workflows 1-4, 6 and 9 by hand (docs/notes/terminal-parity-workflows.md), then --live-after"
+        return 0
+    fi
+    [[ -f "$sums" ]] || ph_fail "no sums from before: run --live first"
+    if [[ "$now" != "$(cat "$sums")" ]]; then
+        ph_fail "the Studio's agent configs changed: before $(tr '\n' ' ' < "$sums"), after $(tr '\n' ' ' <<<"$now")"
+    fi
+    ph_log "live: PASS: the Studio's agent configs are unchanged"
 }
 
 # --- main ------------------------------------------------------------------------------
@@ -454,6 +569,7 @@ parse() {
         --second-app) SECOND_APP=$2; shift ;;
         --workflow) WORKFLOWS+=("$2"); shift ;;
         --live) LIVE=1 ;;
+        --live-after) LIVE=2 ;;
         --host) STUDIO=$2; shift ;;
         --keep) KEEP=1; PH_KEEP=1 ;;
         *) ph_fail "unknown argument $1" ;;

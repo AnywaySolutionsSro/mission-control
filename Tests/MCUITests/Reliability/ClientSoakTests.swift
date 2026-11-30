@@ -88,11 +88,12 @@ final class ClientSoak {
             if drops, item == shape.itemsPerTurn / 2 { host.restore() }
         }
         if turn % shape.hostRestartsEvery == 0 { restartHost() }
-        // The app's tick: what `AppModel` trims once a tick (`trimTimelines`).
-        host.model.trimTimelines()
+        // The peak is before the app's tick trims (`trimTimelines`, once a tick): what the
+        // client held at its largest.
         if let store = host.model.selectedTimeline {
             report.maxClientBytes = max(report.maxClientBytes, TimelineMemory.bytes(of: store))
         }
+        host.model.trimTimelines()
     }
 
     private func say(_ text: String) {

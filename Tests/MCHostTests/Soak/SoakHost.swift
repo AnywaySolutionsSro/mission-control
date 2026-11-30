@@ -28,22 +28,26 @@ final class SoakHost {
     }
 
     /// The first host: it launches the agent.
-    static func launch(broker: SoakBroker, clock: VirtualClock, seed: [TimelineItem]) async throws -> SoakHost {
-        try await start(broker.connect(replaying: false), clock: clock, seed: seed)
+    static func launch(
+        broker: SoakBroker, clock: VirtualClock, seed: [TimelineItem], settings: TimelineService.Settings = .init()
+    ) async throws -> SoakHost {
+        try await start(broker.connect(replaying: false), clock: clock, seed: seed, settings: settings)
     }
 
     /// A later host: it attaches, and the driver restores from the journal's replay.
     static func attach(broker: SoakBroker, clock: VirtualClock, seed: [TimelineItem]) async throws -> SoakHost {
-        try await start(broker.connect(replaying: true), clock: clock, seed: seed)
+        try await start(broker.connect(replaying: true), clock: clock, seed: seed, settings: .init())
     }
 
-    private static func start(_ transport: SoakTransport, clock: VirtualClock, seed: [TimelineItem]) async throws -> SoakHost {
+    private static func start(
+        _ transport: SoakTransport, clock: VirtualClock, seed: [TimelineItem], settings: TimelineService.Settings
+    ) async throws -> SoakHost {
         let session = ClaudeSession(
             spec: SessionHarness.spec(), transport: transport, clock: { clock.date }, requestTimeout: .seconds(30),
             writeTimeout: .seconds(30), log: { _ in })
         // The service's own timers never fire: the soak pushes (`flush`) on its own clock.
         let timeline = TimelineService(
-            sleep: { _ in try await Task.sleep(for: .seconds(86_400)) }, now: { clock.instant }, log: { _ in })
+            settings: settings, sleep: { _ in try await Task.sleep(for: .seconds(86_400)) }, now: { clock.instant }, log: { _ in })
         if !seed.isEmpty { await timeline.seed(sessionId: Soak.sessionId, history: seed) }
         try await session.start()
         return SoakHost(session: session, transport: transport, timeline: timeline, clock: clock)

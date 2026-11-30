@@ -7,10 +7,13 @@
 # - a temporary root, HOME and CFFIXED_USER_HOME; a private tmux server `mc-<name>-$$`;
 # - MC_INITIATIVE=off; BROWSER, EDITOR, VISUAL, PAGER, GIT_EDITOR and GH_BROWSER are
 #   /usr/bin/true; CLAUDE_CONFIG_DIR, CODEX_HOME, ZDOTDIR and XDG_CONFIG_HOME are unset;
-# - the config names the fake `claude` and `codex`, and PATH holds only the fakes and the
-#   system's folders, so the host never finds the real ones (its agent inventory searches
-#   PATH and ~/.local/bin, /opt/homebrew/bin, /usr/local/bin; ph_init refuses to run when
-#   one of those holds a `claude` or `codex`);
+# - the config names the stand-in `claude` and `codex`; PATH holds the stand-ins, links to
+#   tmux and git and the system folders. The host's inventory also searches its well-known
+#   folders (~/.local/bin under the temporary home, /opt/homebrew/bin, /usr/local/bin):
+#   ph_init refuses to run when any of those, or a system folder, holds a `claude` or `codex`;
+# - the host is started with an argument naming the run's folder (`mc-run:<folder>`), so a
+#   host whose script was killed can still be found; ph_init refuses to start while one
+#   of an earlier run is alive;
 # - every process started is killed at the end: the host, the relay, and every broker and
 #   agent, all of which carry the run's own folder in their arguments.
 # Never touches `-L mission-control`, ~/.claude, ~/.codex or the app's data folder.
@@ -55,10 +58,15 @@ ph_init() {
     PH_SERVER="mc-$PH_NAME-$$"
     mkdir -m 700 "$PH_ROOT" "$PH_WORK/home" "$PH_WORK/bin" "$PH_WORK/tools"
     mkdir -p "$PH_WORK/projects"
+    # The host finds an agent at its configured path, else in its well-known folders
+    # (`AgentInventory.wellKnownDirectories`: ~/.local/bin, /opt/homebrew/bin,
+    # /usr/local/bin) or on PATH. Its ~ is the temporary home, which holds no agent; the
+    # absolute well-known folders and the system folders on its PATH must not either.
     local dir
-    for dir in /usr/bin /bin /usr/sbin /sbin; do
+    for dir in "$PH_WORK/home/.local/bin" /opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do
         [[ -e "$dir/claude" || -e "$dir/codex" ]] && ph_fail "$dir holds a real claude or codex, which the host would find"
     done
+    ph_refuse_stale_hosts
     # Links to this machine's tmux and git, so the host finds them without their folders.
     ln -s "$(command -v tmux)" "$PH_WORK/tools/tmux"
     ln -s "$(command -v git)" "$PH_WORK/tools/git"
@@ -105,7 +113,8 @@ ph_write_config() {
 
 # Makes `$PH_WORK/bin/<claude|codex>` a stand-in that is never a real agent:
 # - started structured (`--input-format` for Claude, `app-server` for Codex), it replays the
-#   agentscript $2 with scripts/fake-agent.py and appends its exit status to
+#   agentscript $2 with scripts/fake-agent.py, notes every line it reads in
+#   $PH_WORK/agent-in.log, and appends its exit status to
 #   $PH_WORK/agent-exits: 2 (a malformed script), 3 (the host wrote a line the script did not
 #   expect) and 4 (input closed early) mean the case did not play as written;
 # - the inventory's probes (`--version`, `claude auth status --json`, `codex login status`,
@@ -138,7 +147,8 @@ STANDIN
         cat <<STANDIN
     *) note other "\$*"; exit 1 ;;
 esac
-/usr/bin/python3 -I '$PWD/scripts/fake-agent.py' --script '$script' "\$@" 2>>'$PH_WORK/agent.err'
+# Every line from the host is noted in agent-in.log on its way to the script.
+/usr/bin/tee -a '$PH_WORK/agent-in.log' | /usr/bin/python3 -I '$PWD/scripts/fake-agent.py' --script '$script' "\$@" 2>>'$PH_WORK/agent.err'
 status=\$?
 echo "$name \$status" >> '$PH_WORK/agent-exits'
 exit \$status
@@ -154,11 +164,24 @@ ph_check_no_other_calls() {
 
 # --- the host ----------------------------------------------------------------------
 
+# Hosts of earlier runs of these scripts still alive: they carry `mc-run:<folder>` with a
+# folder named mc-parity.* or mc-soak.* (a script that was SIGKILLed never cleaned up).
+ph_stale_hosts() {
+    pgrep -f -- 'mc-run:.*/mc-(parity|soak)\.' || true
+}
+
+ph_refuse_stale_hosts() {
+    local stale
+    stale="$(ph_stale_hosts | tr '\n' ' ')"
+    [[ -z "$stale" ]] || ph_fail "a host of an earlier run is still alive (pids $stale): stop it first"
+}
+
 ph_start_host() {
     local app=${1:-$PH_APP}
     : >> "$PH_WORK/host.err"
     rm -f "$PH_ROOT/control.sock"
-    ph_isolated "$app" --host-only 2>>"$PH_WORK/host.err" &
+    # The last argument names the run's folder; the app ignores it (`LaunchOptions`).
+    ph_isolated "$app" --host-only "mc-run:$PH_WORK" 2>>"$PH_WORK/host.err" &
     PH_HOST_PID=$!
     for _ in $(seq 300); do
         [[ -S "$PH_ROOT/control.sock" ]] && return 0
@@ -250,7 +273,8 @@ ph_count() {
 # rows by id in the order they first came, a reset starting over, appends applied. Times
 # and durations are left out, and the ids of the user's messages and of notices (made from
 # each run's own session and message ids) are numbered,
-# so two runs of one script compare byte for byte.
+# so two runs of one script compare byte for byte. An append to a row the client does not
+# hold fails it.
 ph_timeline_dump() {
     local session=$1
     jq -cR --arg s "$session" 'fromjson? | select(.timeline.sessionId == $s or .timelineAppend.sessionId == $s)' "$PH_WORK/out" \
@@ -260,6 +284,8 @@ ph_timeline_dump() {
                     (if $m.timeline.reset then {order: [], rows: {}} else . end) as $base
                     | reduce $m.timeline.items[] as $i ($base;
                         (if .rows[$i.id] == null then .order += [$i.id] else . end) | .rows[$i.id] = $i)
+                elif .rows[$m.timelineAppend.itemId] == null then
+                    error("an append to a row the client does not hold: \($m.timelineAppend.itemId)")
                 else
                     .rows[$m.timelineAppend.itemId].kind.text += $m.timelineAppend.text
                 end)
@@ -277,9 +303,14 @@ ph_cleanup() {
     ph_disconnect
     ph_kill_host
     if [[ -n "$PH_WORK" ]]; then
-        pkill -TERM -f -- "$PH_WORK/" 2>/dev/null || true
+        # A host this run started under another pid (a restart) still names the folder.
+        pkill -KILL -f -- "mc-run:$PH_WORK" 2>/dev/null || true
+        # By the folder's name: the host may spell its path without the /private prefix.
+        local folder
+        folder="$(basename "$PH_WORK")"
+        pkill -TERM -f -- "$folder/" 2>/dev/null || true
         sleep 0.5
-        pkill -KILL -f -- "$PH_WORK/" 2>/dev/null || true
+        pkill -KILL -f -- "$folder/" 2>/dev/null || true
     fi
     [[ -n "$PH_SERVER" ]] && tmux -L "$PH_SERVER" kill-server 2>/dev/null || true
     local tmux_socket

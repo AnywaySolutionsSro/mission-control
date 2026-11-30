@@ -88,12 +88,19 @@ enum LoadLines {
 /// should not wear the disk or depend on its speed. Same contract as `SystemJournalFiles`.
 final class MemoryJournalFiles: JournalFiles {
     private let files = Mutex<[String: Data]>([:])
+    /// Bytes read and written, and names listed: the journal's I/O, a count of its work.
+    private let io = Mutex<Int>(0)
+
+    /// Every byte the journal read or wrote and every name it listed, so far.
+    var work: Int { io.withLock { $0 } }
 
     func prepare(_ directory: URL) throws(JournalFailure) {}
 
     func list(_ directory: URL) throws(JournalFailure) -> [String] {
         let prefix = directory.path + "/"
-        return files.withLock { $0.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) } }
+        let names = files.withLock { $0.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) } }
+        io.withLock { $0 += names.count }
+        return names
     }
 
     func create(_ file: URL) throws(JournalFailure) { files.withLock { $0[file.path] = Data() } }
@@ -105,11 +112,14 @@ final class MemoryJournalFiles: JournalFiles {
             return true
         }
         if !present { throw .io(errno: ENOENT) }
+        io.withLock { $0 += data.count }
     }
 
     func read(_ file: URL, limit: Int) throws(JournalFailure) -> Data {
         guard let data = files.withLock({ $0[file.path] }) else { throw .io(errno: ENOENT) }
-        return data.prefix(limit)
+        let read = data.prefix(limit)
+        io.withLock { $0 += read.count }
+        return read
     }
 
     func remove(_ file: URL) throws(JournalFailure) {

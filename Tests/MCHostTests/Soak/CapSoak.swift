@@ -29,23 +29,43 @@ final class CapSoak {
         var timelineIds: [String] = []
     }
 
-    static let deltaBytes = 64 << 10
-    static let deltas = 200
-    static let replyBytes = 200 << 10
+    /// The caps and the load that passes them.
+    struct Scale: Sendable {
+        var journal: JournalLimits
+        /// The host timeline's byte cap (`TimelineService.Settings.maxSessionBytes`).
+        var timelineBytes: Int
+        var deltaBytes: Int
+        var deltas: Int
+        var replyBytes: Int
+
+        /// The real caps: 64 MiB, the 8 MiB ring, 32 MiB of timeline.
+        static let real = Scale(
+            journal: JournalLimits(), timelineBytes: TimelineStore.defaultMaxBytes, deltaBytes: 64 << 10, deltas: 200,
+            replyBytes: 200 << 10)
+        /// The same shape at a thirty-second of the size: the gate's run.
+        static let small = Scale(
+            journal: JournalLimits(segmentBytes: 64 << 10, essentialBytes: 2 << 20, ephemeralBytes: 256 << 10),
+            timelineBytes: 1 << 20, deltaBytes: 4 << 10, deltas: 200, replyBytes: 16 << 10)
+    }
+
     static let maxReplies = 1_000
 
+    let scale: Scale
     let clock = VirtualClock()
     let broker: SoakBroker
     var host: SoakHost
     var report = Report()
 
-    private init() async throws {
-        broker = try SoakBroker(clock: clock)
-        host = try await SoakHost.launch(broker: broker, clock: clock, seed: [])
+    private init(scale: Scale) async throws {
+        self.scale = scale
+        broker = try SoakBroker(clock: clock, limits: scale.journal)
+        var settings = TimelineService.Settings()
+        settings.maxSessionBytes = scale.timelineBytes
+        host = try await SoakHost.launch(broker: broker, clock: clock, seed: [], settings: settings)
     }
 
-    static func run() async throws -> Report {
-        let soak = try await CapSoak()
+    static func run(_ scale: Scale) async throws -> Report {
+        let soak = try await CapSoak(scale: scale)
         try await soak.begin()
         try await soak.streamThroughTheRing()
         try await soak.fillTheJournal()
@@ -62,12 +82,12 @@ final class CapSoak {
 
     private func streamThroughTheRing() async throws {
         let id = "msg_ring"
-        let piece = String(repeating: "x", count: Self.deltaBytes)
+        let piece = String(repeating: "x", count: scale.deltaBytes)
         // Every `stream_event` line is ephemeral: the message's start and its block's too.
         let first = broker.lastSeq + 1
         broker.agentWrites(LoadLines.messageStart(id))
         broker.agentWrites(LoadLines.blockStart(id))
-        for _ in 0..<Self.deltas {
+        for _ in 0..<scale.deltas {
             broker.agentWrites(LoadLines.delta(id, piece))
             note()
         }
@@ -78,7 +98,7 @@ final class CapSoak {
     }
 
     private func fillTheJournal() async throws {
-        let text = String(repeating: "word ", count: Self.replyBytes / 5)
+        let text = String(repeating: "word ", count: scale.replyBytes / 5)
         for index in 0..<Self.maxReplies {
             let id = "msg_cap_\(index)"
             let before = broker.tally.refusals.count

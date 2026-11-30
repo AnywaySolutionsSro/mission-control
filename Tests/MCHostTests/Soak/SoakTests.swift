@@ -49,17 +49,27 @@ struct SoakTests {
         // Nothing left open.
         #expect(r.openCorrelatorEntriesAtEnd == 0)
         #expect(r.pendingApprovalsAtEnd == 0)
-        // No slowdown with age.
-        #expect(r.lastTurnApplyMedian <= r.firstTurnApplyMedian * 2)
+        // No slowdown with age: a turn on the aged session does at most twice the work of
+        // the same turn on a fresh one (wall-clock time is reported only).
+        #expect(r.freshWork > 0)
+        #expect(r.agedWork <= r.freshWork * 2)
     }
 
-    /// About three minutes in a debug build (each reply is 200 KB of JSON): `OCTOPOD_SOAK=1`.
+    /// The real caps take about three minutes in a debug build (each reply is 200 KB of
+    /// JSON): `OCTOPOD_SOAK=1`.
     @Test(.enabled(if: SoakTests.full)) func aTurnThatNeverEndsReachesEveryCapAndKeepsWhatMustBeKept() async throws {
-        let r = try await CapSoak.run()
-        let limits = JournalLimits()
+        expectEveryCapHeld(try await CapSoak.run(.real), .real)
+    }
+
+    /// The same at a thirty-second of every cap, in the gate.
+    @Test func aTurnThatNeverEndsReachesEveryScaledDownCap() async throws {
+        expectEveryCapHeld(try await CapSoak.run(.small), .small)
+    }
+
+    private func expectEveryCapHeld(_ r: CapSoak.Report, _ scale: CapSoak.Scale) {
         // The ring was filled and trimmed: it never held more than its cap, and what it
-        // dropped shows as gaps inside the streamed deltas only.
-        #expect(r.maxEphemeralBytes <= limits.ephemeralBytes)
+        // dropped shows as gaps inside the streamed `stream_event` records only.
+        #expect(r.maxEphemeralBytes <= scale.journal.ephemeralBytes)
         #expect(!r.replayGaps.isEmpty)
         #expect(
             r.replayGaps.allSatisfy { r.deltaSeqs.contains($0.lowerBound) && r.deltaSeqs.contains($0.upperBound) },
@@ -67,18 +77,17 @@ struct SoakTests {
         // The essential records reached their cap: the journal refused the agent's next line
         // rather than drop one, and held no more than the cap.
         #expect(r.refusals.contains("full"))
-        #expect(r.maxEssentialBytes <= limits.essentialBytes)
-        #expect(r.maxEssentialBytes > limits.essentialBytes - 2 * CapSoak.replyBytes)
+        #expect(r.maxEssentialBytes <= scale.journal.essentialBytes)
+        #expect(r.maxEssentialBytes > scale.journal.essentialBytes - 2 * scale.replyBytes)
         // Everything it took is in the replay, the handshake first; and the host can still
         // write to the agent at the cap.
         #expect(r.replayHasHandshake)
         #expect(Set(r.accepted).isSubset(of: r.replayIds))
         #expect(r.hostWriteAtCap)
-        // The host timeline reached its 32 MiB and dropped its oldest items only: it holds
-        // the newest replies, in order, up to the last one taken.
-        let cap = TimelineStore.defaultMaxBytes
-        #expect(r.maxTimelineBytes <= cap)
-        #expect(r.maxTimelineBytes > cap - 2 * CapSoak.replyBytes)
+        // The host timeline reached its cap and dropped its oldest items only: it holds the
+        // newest replies, in order, up to the last one taken.
+        #expect(r.maxTimelineBytes <= scale.timelineBytes)
+        #expect(r.maxTimelineBytes > scale.timelineBytes - 2 * scale.replyBytes)
         let held = r.timelineIds.filter { $0.hasPrefix("msg_cap_") }
         #expect(held.count < r.accepted.count)
         #expect(held == Array(r.accepted.suffix(held.count)))
