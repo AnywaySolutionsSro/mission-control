@@ -117,7 +117,7 @@ struct ComposerEditorKeepingTests {
     @Test func aWrappedLineIsALine() {
         let reports = Reports()
         let coordinator = coordinator(String(repeating: "word ", count: 40), reports: reports)
-        _ = ComposerTextView.fit(coordinator.textView, width: 120, lines: ComposerEditor.lines)
+        coordinator.textView.setFrameSize(CGSize(width: 120, height: coordinator.textView.frame.height))
         coordinator.textView.setSelectedRange(NSRange(location: 199, length: 0))
         #expect(coordinator.textView.caretEdges()! == (first: false, last: true))
         coordinator.textView.setSelectedRange(NSRange(location: 1, length: 0))
@@ -152,10 +152,36 @@ struct ComposerEditorKeepingTests {
         _ = ComposerTextView.fit(textView, width: 300, lines: ComposerEditor.lines)
         _ = ComposerTextView.fit(textView, width: 300, lines: ComposerEditor.lines)
         #expect(textView.rewrapCount == 2)
-        // So does a width the scroll view gave it in between.
+        // The width the scroll view gives the view itself is not a reason (FEEL2): measuring
+        // and laying out at two widths in turn wrapped the whole draft on every pass.
         textView.setFrameSize(CGSize(width: 250, height: textView.frame.height))
         _ = ComposerTextView.fit(textView, width: 300, lines: ComposerEditor.lines)
-        #expect(textView.rewrapCount == 3)
+        #expect(textView.rewrapCount == 2)
+    }
+
+    /// FEEL2: SwiftUI measures the editor at widths it never places it at (the window's
+    /// minimum size, a list beside it). Measuring leaves the views as they are: the text view
+    /// keeps its frame and its wrapping, and nothing is marked for another layout pass, so
+    /// a pass never makes the next one.
+    @Test func measuringNeverTouchesTheViews() {
+        let reports = Reports()
+        let coordinator = coordinator(String(repeating: "word ", count: 60), reports: reports)
+        let textView = coordinator.textView
+        let scroll = ComposerTextView.scrollView(around: textView)
+        scroll.frame = CGRect(x: 0, y: 0, width: 612, height: 120)
+        scroll.layoutSubtreeIfNeeded()
+        let frame = textView.frame
+        let lines = textView.layoutManager!.usedRect(for: textView.textContainer!)
+        for width in [612.33, 1, 300, 900.5] {
+            _ = ComposerTextView.fit(textView, width: width, lines: ComposerEditor.lines)
+            #expect(textView.frame == frame)
+            #expect(!scroll.needsLayout)
+            #expect(textView.layoutManager!.usedRect(for: textView.textContainer!) == lines)
+        }
+        // What it measured at the view's own width is what the view shows.
+        let line = textView.layoutManager!.defaultLineHeight(for: textView.font!)
+        let measured = ComposerTextView.fit(textView, width: frame.width, lines: 1...100)
+        #expect(abs(measured - max(lines.height, line).rounded(.up)) < 1)
     }
 
     @Test func draftKeepingActsOnItsOwnSession() {

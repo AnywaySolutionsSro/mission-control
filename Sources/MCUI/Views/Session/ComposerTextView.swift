@@ -46,18 +46,11 @@ final class ComposerTextView: NSTextView {
     /// Whether the editor should have the keyboard: taken as soon as the view is in a
     /// window (the first update runs before it is).
     var wantsKeyboard = false
-    /// The width the whole text was last wrapped at by `fittingHeight`; any change of the
-    /// view's width forgets it.
-    fileprivate var wrappedWidth: CGFloat?
-    /// Times `fittingHeight` re-wrapped the whole text: once per new width, never per key.
-    private(set) var rewrapCount = 0
-
-    override func setFrameSize(_ newSize: NSSize) {
-        if newSize.width != frame.width {
-            wrappedWidth = nil
-        }
-        super.setFrameSize(newSize)
-    }
+    /// Lays the text out at the widths SwiftUI asks about, apart from the view (`fittingHeight`).
+    fileprivate lazy var measurer = TextMeasurer(storage: textStorage!, padding: textContainer!.lineFragmentPadding)
+    /// Times `fittingHeight` re-wrapped the whole text: once per new width asked about,
+    /// never per key, and never because the view itself was laid out at another width.
+    var rewrapCount: Int { measurer.rewrapCount }
 
     /// Whether the caret is on the first and on the last line as laid out (a wrapped line
     /// counts as a line); nil while text is selected or an input method composes.
@@ -223,36 +216,54 @@ final class ComposerTextView: NSTextView {
         return max(width - scroller, 1)
     }
 
-    /// Gives `textView` exactly `width` (the text wraps at its own width: a stale, narrower one
-    /// wrapped early while the editor grew late) and returns the height it then needs.
+    /// The height `textView` needs at `width`, between `lines` lines of its font. Measuring
+    /// changes nothing on screen: SwiftUI asks about widths it never places the editor at
+    /// (beside a list it probes wider ones, and the window's minimum size asks too). Before
+    /// FEEL2 the text view took each width asked about and its scroll view was marked for
+    /// layout, so every window layout pass changed the views and re-wrapped the whole draft
+    /// twice. The text view takes its width from its scroll view alone (`ComposerScrollView.tile`).
     static func fit(_ textView: ComposerTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
-        textView.setFrameSize(CGSize(width: width, height: textView.frame.height))
-        // SwiftUI may measure at a width it does not place the editor at (beside a list, it
-        // probes wider ones): the scroll view puts the text back to its own width on layout.
-        textView.enclosingScrollView?.needsLayout = true
-        return fittingHeight(of: textView, width: width, lines: lines)
+        fittingHeight(of: textView, width: width, lines: lines)
     }
 
     /// The height `textView` needs at `width`, between `lines` lines of its font. Typing
     /// costs only what changed: the whole text is wrapped again only at a new width.
     static func fittingHeight(of textView: ComposerTextView, width: CGFloat, lines: ClosedRange<Int>) -> CGFloat {
-        let layout = textView.layoutManager!
-        let container = textView.textContainer!
-        let width = max(width, 1)
-        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
-        // A new width does not re-wrap text already laid out: measure the text as it wraps now.
-        // An edit re-lays out its own range by itself.
-        if textView.wrappedWidth != width {
-            textView.wrappedWidth = width
-            textView.rewrapCount += 1
-            layout.invalidateLayout(forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length), actualCharacterRange: nil)
-        }
-        layout.ensureLayout(for: container)
-        let line = layout.defaultLineHeight(for: textView.font!)
-        let used = layout.usedRect(for: container).height
+        let used = textView.measurer.usedHeight(at: max(width, 1))
+        let line = textView.layoutManager!.defaultLineHeight(for: textView.font!)
         let low = line * CGFloat(lines.lowerBound)
         let high = line * CGFloat(lines.upperBound)
         return min(max(used, low), high).rounded(.up)
+    }
+}
+
+/// A second layout of a text view's own text, in a container of its own: it wraps the text
+/// at any width without touching the view, its frame or its layout. It follows every edit of
+/// the shared text storage by itself, and wraps the whole text again only at a new width.
+@MainActor
+final class TextMeasurer {
+    private let layout = NSLayoutManager()
+    private let container: NSTextContainer
+    private var width: CGFloat?
+    private(set) var rewrapCount = 0
+
+    init(storage: NSTextStorage, padding: CGFloat) {
+        container = NSTextContainer(size: CGSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = padding
+        layout.backgroundLayoutEnabled = false
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+    }
+
+    /// The height the text takes wrapped at `width`.
+    func usedHeight(at width: CGFloat) -> CGFloat {
+        if self.width != width {
+            self.width = width
+            rewrapCount += 1
+            container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).height
     }
 }
 

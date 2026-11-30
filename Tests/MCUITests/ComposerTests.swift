@@ -379,8 +379,12 @@ struct ComposerActionTests {
         let line = coordinator.textView.layoutManager!.defaultLineHeight(for: ComposerEditor.font)
         coordinator.textView.string = String(repeating: "x", count: 120)
         let width = ComposerTextView.textWidth(in: 840, scrollerStyle: .overlay)
+        let before = coordinator.textView.frame
         let height = ComposerTextView.fit(coordinator.textView, width: width, lines: ComposerEditor.lines)
         #expect(height > line * 1.5)
+        // Measuring leaves the view alone (FEEL2); laid out, the scroll view gives it its width.
+        #expect(coordinator.textView.frame == before)
+        scroll.tile()
         coordinator.textView.layoutManager!.ensureLayout(for: coordinator.textView.textContainer!)
         let used = coordinator.textView.layoutManager!.usedRect(for: coordinator.textView.textContainer!).height
         #expect(coordinator.textView.frame.width == 840)

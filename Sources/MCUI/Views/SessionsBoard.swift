@@ -32,6 +32,7 @@ struct SessionsBoard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A panel further out (the sidebar's slot) is moving.
     @Environment(\.conversationWidthChange) private var outerChange
+    @Environment(\.renderProbe) private var probe
 
     init(model: AppModel, host: HostAddress?) {
         self.model = model
@@ -40,6 +41,7 @@ struct SessionsBoard: View {
     }
 
     var body: some View {
+        let _ = probe?.note(.sessionsBoard)
         board
             // Only another session cross-fades; the list shown or hidden moves its column.
             .animation(fade.animation(at: model.clock(), reduceMotion: reduceMotion), value: model.shownSession?.id)

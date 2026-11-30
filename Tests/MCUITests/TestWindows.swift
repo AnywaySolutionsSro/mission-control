@@ -13,7 +13,7 @@ import Testing
 ///
 /// A window made inside a test of a suite marked `.testWindows` belongs to that test and is
 /// closed when the test ends, passed or failed (`TestWindowsTrait`).
-final class TestWindow: NSWindow {
+class TestWindow: NSWindow {
     /// Where every test window's content goes: a corner no screen reaches.
     static let offscreen = CGPoint(x: -12_000, y: -12_000)
 

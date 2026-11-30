@@ -176,4 +176,25 @@ enum CacheFixtures {
         #expect(recorder.timelines[0].items.count == TimelineRecorder.maxItems)
         #expect(recorder.timelines[0].items.first?.id == "5")
     }
+
+    /// FEEL2: the laptop records every streamed piece in place. It records what `applying`
+    /// does, and a duplicate id kept from an older file is replaced at its first place.
+    @Test func recordingInPlaceMatchesApplying() {
+        var inPlace = TimelineRecorder(timelines: [
+            CachedTimeline(sessionId: "s-1", items: [CacheFixtures.item("a"), CacheFixtures.item("a", "twin")], viewedAt: date),
+            CachedTimeline(sessionId: "s-2", items: [CacheFixtures.item("q")], viewedAt: date),
+        ])
+        let message = ServerMessage.timeline(
+            sessionId: "s-1", items: [CacheFixtures.item("a", "edited"), CacheFixtures.item("b"), CacheFixtures.item("b", "again")],
+            reset: false)
+        let applied = inPlace.applying(message, at: date)
+        inPlace.apply(message, at: date)
+        #expect(inPlace == applied)
+        #expect(inPlace.timelines.map(\.sessionId) == ["s-1", "s-2"])
+        #expect(inPlace.timelines[0].items == [
+            CacheFixtures.item("a", "edited"), CacheFixtures.item("a", "twin"), CacheFixtures.item("b", "again"),
+        ])
+        inPlace.apply(.projects([]), at: date)
+        #expect(inPlace == applied)
+    }
 }

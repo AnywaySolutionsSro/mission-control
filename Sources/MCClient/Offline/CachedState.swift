@@ -100,21 +100,42 @@ public struct TimelineRecorder: Sendable, Equatable {
 
     /// The recorder after `message`; anything but a timeline leaves it as it was.
     public func applying(_ message: ServerMessage, at date: Date) -> TimelineRecorder {
-        guard case .timeline(let sessionId, let items, let reset) = message else { return self }
-        let previous = reset ? [] : (timelines.first { $0.sessionId == sessionId }?.items ?? [])
-        let merged = Self.merge(previous, items)
-        let updated = CachedTimeline(sessionId: sessionId, items: Array(merged.suffix(Self.maxItems)), viewedAt: date)
-        return TimelineRecorder(timelines: [updated] + timelines.filter { $0.sessionId != sessionId })
+        var next = self
+        next.apply(message, at: date)
+        return next
     }
 
-    /// `items` appended to `existing`, an item with a known id replacing the earlier one in place.
+    /// Records `message` in place; anything but a timeline changes nothing. A streamed
+    /// reply sends a message for every few words: the work is linear in the session's kept
+    /// items, and no other session's timeline is copied.
+    public mutating func apply(_ message: ServerMessage, at date: Date) {
+        guard case .timeline(let sessionId, let items, let reset) = message else { return }
+        let place = timelines.firstIndex { $0.sessionId == sessionId }
+        let previous = reset ? [] : (place.map { timelines[$0].items } ?? [])
+        let merged = Self.merge(previous, items)
+        let updated = CachedTimeline(sessionId: sessionId, items: Array(merged.suffix(Self.maxItems)), viewedAt: date)
+        if let place {
+            timelines.remove(at: place)
+        }
+        timelines.insert(updated, at: 0)
+        if timelines.count > Self.capacity {
+            timelines.removeLast(timelines.count - Self.capacity)
+        }
+    }
+
+    /// `items` appended to `existing`, an item with a known id replacing the earlier one in
+    /// place. Linear: the places are looked up by id, not searched.
     static func merge(_ existing: [TimelineItem], _ items: [TimelineItem]) -> [TimelineItem] {
-        items.reduce(into: existing) { result, item in
-            if let index = result.firstIndex(where: { $0.id == item.id }) {
+        var result = existing
+        var places = Dictionary(result.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in items {
+            if let index = places[item.id] {
                 result[index] = item
             } else {
+                places[item.id] = result.count
                 result.append(item)
             }
         }
+        return result
     }
 }

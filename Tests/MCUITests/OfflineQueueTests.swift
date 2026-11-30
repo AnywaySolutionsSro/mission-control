@@ -1,6 +1,7 @@
 import Foundation
 import MCClient
 import MCProtocol
+import Observation
 import Synchronization
 import Testing
 @testable import MCUI
@@ -257,6 +258,22 @@ struct OfflineModelTests {
         #expect(model.offlineSince == Fixtures.now.addingTimeInterval(60))
         reconnect(model)
         #expect(model.offlineSince == nil)
+    }
+
+    /// FEEL2: a round trip the tile shows as it shows now (the same whole milliseconds and
+    /// bars) does not invalidate what reads it; a different one does.
+    @Test func aRoundTripShownTheSameChangesNothing() {
+        let model = AppModel(now: Fixtures.now, clock: { Fixtures.now })
+        model.apply(.connected)
+        model.apply(latency: .microseconds(23_200))
+        let changed = Mutex(false)
+        withObservationTracking { _ = model.latency } onChange: { changed.withLock { $0 = true } }
+        model.apply(latency: .microseconds(22_800))
+        #expect(!changed.withLock { $0 })
+        #expect(model.latency == .microseconds(23_200))
+        model.apply(latency: .milliseconds(31))
+        #expect(changed.withLock { $0 })
+        #expect(model.latency == .milliseconds(31))
     }
 
     @Test func aCachedStateShowsUntilTheHostAnswers() {

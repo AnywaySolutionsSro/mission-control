@@ -41,7 +41,7 @@ public final class OfflineCacheKeeper {
 
     /// Notes a message from the host (timelines are recorded).
     func record(_ message: ServerMessage, at date: Date) {
-        recorder = recorder.applying(message, at: date)
+        recorder.apply(message, at: date)
         dirty = true
     }
 

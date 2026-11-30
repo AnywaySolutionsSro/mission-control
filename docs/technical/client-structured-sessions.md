@@ -219,8 +219,15 @@ None of it waits for the host.
     edit, its own placements included.
   - The session view passes these through `DraftKeeping` (`Views/Session/DraftKeeping.swift`),
     which reads nothing under observation.
-- **Measuring.** `ComposerTextView.fittingHeight` re-wraps the whole text only when the
-  width changes; an edit re-lays out its own range. `rewrapCount` counts the full re-wraps.
+- **Measuring.** `ComposerTextView.fittingHeight` measures with a `TextMeasurer`: a second
+  layout manager on the text view's own text storage, with a container of its own. It
+  re-wraps the whole text only when the width asked about changes; an edit re-lays out its
+  own range. `rewrapCount` counts the full re-wraps. Measuring never touches the views:
+  SwiftUI asks about widths it never places the editor at (the window's minimum size, a
+  list beside it), and the text view takes its width from its scroll view alone
+  (`ComposerScrollView.tile`). Before FEEL2 `fit` gave the text view each width asked about
+  and marked the scroll view for layout, so every window layout pass changed the views
+  again and re-wrapped the whole draft twice.
 - **`PromptHistory`** (`Sources/MCUI/Model/Session/PromptHistory.swift`), per session in
   `AppModel.promptHistories`:
   - It keeps at most 200 prompts, each at most `entryLimit` (16 384) scalars. A longer one
@@ -786,6 +793,47 @@ batch per frame while `TimelineFlow.isCoalescing` is on. `RootView` turns it on 
   once.
 - `syncWatch` applies what is held before it leaves a session. Nothing received is dropped.
 - At `TimelineStore.Limits.items` held items the model applies them without waiting.
+
+### The idle client (FEEL2)
+
+A laptop on the Sessions page does no work between heartbeats while the agents are idle.
+`Tests/MCUITests/Feel/IdleClientTests.swift` drives the window's `RootView` through
+`AppCoordinator` and a real `HostConnection` over a pretend remote link (`IdleStudio`):
+heartbeats every 40 ms with their pongs and acknowledgements, the app's clock ticking every
+second, and Git refreshes answered. A `RenderProbe` (`Model/Feel/RenderProbe.swift`, in the
+environment as `\.renderProbe`; the app has none) counts the `body` evaluations of
+`Sidebar`, `SessionsBoard`, `SessionView`, `ConversationBody`, `ConversationList` and
+`TimelineRowView`. The tests run for a remote and a local link, in a 1× and a 2× window
+(`RetinaTestWindow`).
+
+- **Lines are decoded off the main actor.** `HostConnection` is an actor: it reads, decodes,
+  assembles line parts, answers its own heartbeat and acknowledges bytes. A pong never
+  reaches the main actor; only its round trip does (`HostConnection.latencies`).
+- **The round trip changes nothing it does not show.** `AppModel.apply(latency:)` keeps a
+  new round trip only when the connection tile would show it differently (`LinkQuality`:
+  whole milliseconds and bars). Only `SidebarConnection` reads it, inside an
+  `ObservationScope` (`Model/Feel/RenderProbe.swift`): a view that reads the model in its
+  own `body`, so what it reads invalidates it alone, never the `Sidebar` that built it.
+- **The clock invalidates only what shows time.** `AppModel.tick` moves `now` every second.
+  `SessionView` reads it only inside the `ObservationScope` around `SessionBanners`.
+- **Streamed rows invalidate only the list.** `AppModel.runningAgents(in:)` reads the
+  conversation's rows (`TimelineStore.runningAgentCalls`). `SessionView` reads it only
+  inside the `ObservationScope` around the Agents strip, so a streamed piece draws the
+  conversation (once per frame, `FrameCoalescer`) and never the session view around it.
+- **The header refreshes Git once.** `SessionHeader` fits the project, the Git chip and the
+  task with `ViewThatFits`, which builds its choices again as it measures them. The choices
+  hold `SessionGitChipFace`, which runs nothing; the line itself keeps the facts fresh
+  (`GitRefresh`). Before, each choice held its own refresh, and a layout that picked
+  another choice asked the Studio for Git facts again, whose answer laid the window out
+  again.
+- **The offline cache records in place.** `OfflineCacheKeeper.record` calls
+  `TimelineRecorder.apply(_:at:)`, which updates the one timeline in place and merges by id
+  in linear time. Before, every streamed piece copied every kept timeline and searched the
+  session's items once per item.
+
+Targets, all asserted: no `body` evaluation of the watched views from heartbeats, pongs,
+acknowledgements, the clock or Git answers; no window layout pass in an idle second; at
+most one conversation draw per frame while a reply streams, and no session view draw.
 
 ### Appended text
 

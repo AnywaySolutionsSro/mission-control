@@ -62,11 +62,13 @@ struct SessionHeader: View {
 
     /// Under the name: the project, its branch (a live session's Git chip) and the task.
     /// When room is short the task goes first, then the project (the name starts with it).
+    /// The Git facts are kept fresh by the line, once: `ViewThatFits` builds its choices
+    /// again as it measures them, and a refresh in each would ask the host again every time.
     @ViewBuilder private var context: some View {
         if isEnded {
             Text(verbatim: Self.subtitle(for: session)).truncationMode(.tail)
         } else {
-            let chip = SessionGitChip(model: model, sessionId: session.id, projectPath: session.projectPath)
+            let chip = SessionGitChipFace(model: model, sessionId: session.id, projectPath: session.projectPath)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Metrics.sm) {
                     project
@@ -79,6 +81,7 @@ struct SessionHeader: View {
                 }
                 chip
             }
+            .modifier(GitRefresh(model: model.git, target: .session(id: session.id)))
         }
     }
 
