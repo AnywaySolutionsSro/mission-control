@@ -634,7 +634,7 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
     }
 }
 
-/// The run kinds and origins the assistant adds. Nothing starts them yet.
+/// The run kinds and origins the assistant adds.
 @Suite(.timeLimit(.minutes(1))) struct AssistantRunKindTests {
     @Test func aBriefingIsABoundedSonnetRun() {
         let kind = SupervisorRunKind.briefing
@@ -645,10 +645,11 @@ func events(of stream: AsyncStream<BrainEvent>) async -> [BrainEvent] {
         #expect(SupervisorPrompts.task(kind).contains("briefing"))
         #expect(!SupervisorRunKind.projectKinds.contains(kind))
         #expect(SupervisorRunKind.allCases.map(\.rawValue) == ["summary", "ideas", "chat", "doctor", "briefing"])
-        // No tool is offered to a briefing: its tasks decide what it may read.
+        // A briefing is offered its four read tools, never a proposing tool or a project's files.
         let files = ProjectFiles(root: URL(fileURLWithPath: NSTemporaryDirectory()))
         let context = ToolContext(kind: kind, files: files, allowsProposals: true, allowsPanelProposals: true)
-        #expect(SupervisorTools.registry.offered(in: context).isEmpty)
+        let offered = SupervisorTools.registry.offered(in: context)
+        #expect(Set(offered.map(\.name)) == SupervisorTool.briefingTools && offered.allSatisfy { $0.isReadOnly && !$0.needsProject })
     }
 
     @Test func onlyARunTheUserAskedForPassesTheWarningLine() {

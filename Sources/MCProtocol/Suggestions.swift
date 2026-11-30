@@ -12,6 +12,8 @@ public struct Suggestion: Codable, Sendable, Hashable, Identifiable {
         /// What a wake found for a goal the user follows (assistant spec §8.5): the next step is
         /// ready, or a step's work waits for the user's review. The subject is the goal's id.
         case stepReady, reviewReady
+        /// The daily or weekly briefing (assistant spec §8.5). The subject is `daily` or `weekly`.
+        case briefing
         case unknown
         public static let fallback = Kind.unknown
     }

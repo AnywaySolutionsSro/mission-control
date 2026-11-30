@@ -28,6 +28,8 @@ enum ThreadKey: Hashable, Sendable {
     /// One project's thread, by the project's path.
     case project(String)
     case doctor
+    /// The daily or weekly briefing's turn (`SupervisorService+Briefing`), kept by no thread.
+    case briefing
 
     /// The key of the thread stored under `projectPath` (`ThreadMessage.globalThread` for the panel's).
     init(projectPath: String) {

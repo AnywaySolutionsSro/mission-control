@@ -231,6 +231,8 @@ struct SupervisorTool: Sendable {
     }
 
     func isOffered(in context: ToolContext) -> Bool {
+        // A briefing reads only these, whatever its context says, and never proposes.
+        if context.kind == .briefing { return isReadOnly && !needsProject && Self.briefingTools.contains(name) }
         guard kinds.contains(context.kind), !needsProject || context.files != nil else { return false }
         if context.isWake { return isReadOnly || Self.wakeProposal(name) }
         return isReadOnly || context.allowsProposals || (worksInPanel && context.allowsPanelProposals)
@@ -242,6 +244,13 @@ struct SupervisorTool: Sendable {
     static func wakeProposal(_ name: String, delegation: Bool = DelegationTools.isOffered) -> Bool {
         delegation && name == DelegationTools.proposeSession
     }
+
+    /// The tools a briefing is offered (assistant plan A14): what needs the user, the board, the
+    /// sessions and its own spending. Read tools that need no project, so a briefing never
+    /// reads a project's files.
+    static let briefingTools: Set<String> = [
+        FollowTools.attention, PlanTools.readBoard, AppReadTools.listSessions, SelfReadTools.budget,
+    ]
 
     /// The tool as the Messages API takes it.
     var apiDefinition: JSONValue {

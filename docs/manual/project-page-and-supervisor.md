@@ -483,9 +483,20 @@ A goal on the board has a **Follow** switch. While a goal is followed and active
 - **When it speaks up.** When something changed, it may think it over by itself: at most once every 5 minutes for a goal, at most 24 times a day in all, and only while its budget is **Active** (not past the warning, not stopped). Each time costs at most $0.30 of the API key, so at most $7.20 a day.
 - **What you see.** One row in **Suggestions** for the goal, **Next step** ("Ship the login: the next step is ready") or **Review** ("Ship the login: ready for review"), with its answer in a sentence or two, for example "Step 2 finished; step 3 is ready." The row has no button. Nothing takes focus, no panel opens and no sound plays. Its answer is also in the project's Thread the next time you open it. It does not propose anything by itself yet; you ask in the Thread.
 - **Dismiss, snooze, mute.** Dismiss the row and it stays hidden while the goal's steps stand where they stood, even when its work moves from "next step" to "ready for review"; it comes back only when a step changes. Snoozing the row or choosing **Don't suggest this again** also stops the supervisor from thinking about that goal by itself while it lasts, so it spends nothing.
-- **You always come first.** If you send a message in the project's Thread while it is thinking by itself, it stops that and answers you. What it was about to say is dropped.
+- **You always come first.** If you send a message in the project's Thread while it is thinking by itself, it stops that and answers you. What it was about to say is dropped. A message that is refused stops nothing.
 - **What it is told next.** Whatever happened to a followed goal since its last answer (including cards you accepted or dismissed) is told to it with your next message in the Thread, once. For a goal of no project, that is the supervisor panel; such a goal never speaks up by itself.
 - **Turn it off.** Switch **Follow** off, or mark the goal paused, done or dropped. Its row leaves Suggestions and the supervisor stops watching it.
+
+### Briefings
+
+Once a day the supervisor can sum up the work you follow in a few plain sentences: what finished, what waits on you, what is stuck and what is next for each goal you follow. It is on by default; turn off **Write a daily briefing** in **Settings › Supervisor › Briefings**, on the Studio, to stop it.
+
+- **When.** The first time Octopod is open (a Mac connected to the Studio) after the hour in **From**, 08:00 by default. On the day in **Weekly on**, Monday by default, the briefing covers the week instead, and there is no daily one that day. A day Octopod is not open has no briefing, and the next one does not make up for it.
+- **What you see.** One row in Home's **Suggestions**: **Briefing**, "Today's briefing" or "This week's briefing", with the sentences as its detail. The newest briefing replaces the last one. The row has no button. Nothing takes focus, no panel opens and no sound plays. Nothing is added to any Thread, and it proposes nothing.
+- **What it reads.** What needs you, the board, the sessions, its own budget, and the commits of the followed goals' projects since the last briefing. It never reads a project's files.
+- **What it costs.** At most $0.50 of the API key each, one a day, within the $1.50 a day it shares with the ideas the supervisor has by itself: at most $15.50 a month for briefings. When that day's $1.50 is nearly spent, past the warning, or with the supervisor off or without a key, there is none.
+- **Dismiss, snooze, mute.** Dismissing today's row ends it for today. Snoozing it, or **Don't suggest this again**, also stops the next briefings, daily and weekly, while it lasts, so nothing is spent.
+- **You come first.** It does not start while the supervisor answers you, or if you send a message as it is about to start. If you send a message in a Thread or the supervisor panel while it writes the briefing, it stops once your message is accepted, and that day has no briefing. A message that is refused stops nothing.
 
 ## The project logo
 
