@@ -20,6 +20,10 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// fast liveness limits (`Heartbeat.default`): an older host answers a ping in turn,
     /// behind a slow request, and would be declared dead.
     case linkAck
+    /// Reads acknowledgements of bytes still arriving and admits lines by time on a slow link
+    /// (`ClientFeature.adaptiveAck`). Only with such a host does a client acknowledge in small
+    /// steps and every `Pinger.ackPoll`: an older host would answer each with a pong.
+    case adaptiveAck
     /// Sends `ServerMessage.failure` (a `HostError` with its subject and code) instead of
     /// `ServerMessage.error` to a client that announced `ClientFeature.structuredErrors`.
     case structuredErrors
@@ -38,7 +42,7 @@ public enum HostFeature: String, Sendable, CaseIterable {
     /// What a host built from this code announces. Listed by hand: a feature is announced
     /// only once the host serves it.
     public static let current: Set<HostFeature> = [
-        .ping, .linkAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
+        .ping, .linkAck, .adaptiveAck, .structuredErrors, .structuredSessions, .confirmsInput, .signInTerminal, .runsProposedControls,
         .supervisorAssistant,
     ]
 

@@ -176,13 +176,15 @@ import Testing
         _ = plain.heard(lineBytes: 1_000, at: start)
         #expect(plain.unacknowledged == 0)
         #expect(!plain.owesAck(channelBytes: 5_000))
+        // With an older host (no `HostFeature.adaptiveAck`) a pinger does not adapt.
         var older = Pinger()
         older.acknowledges = true
-        older.adapts = false
+        #expect(!older.adapts)
         _ = older.heard(lineBytes: 1_000, at: start)
         #expect(!older.owesAck(channelBytes: 5_000))
         var pinger = Pinger()
         pinger.acknowledges = true
+        pinger.adapts = true
         // A pong's worth is never owed.
         _ = pinger.heard(lineBytes: 40, at: start)
         #expect(!pinger.owesAck(channelBytes: 41))

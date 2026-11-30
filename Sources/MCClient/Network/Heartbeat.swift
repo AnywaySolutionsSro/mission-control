@@ -52,6 +52,7 @@ extension HostConnection {
     func startHeartbeat(features: Set<HostFeature>?, on channel: any ByteChannel) {
         pinger.isEnabled = features?.contains(.ping) == true
         pinger.acknowledges = pinger.isEnabled && features?.contains(.linkAck) == true
+        pinger.adapts = pinger.acknowledges && features?.contains(.adaptiveAck) == true
         timing = pinger.acknowledges ? heartbeat : legacyHeartbeat
         heartbeatTask?.cancel()
         heartbeatTask = nil

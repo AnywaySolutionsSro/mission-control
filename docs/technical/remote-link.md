@@ -61,8 +61,10 @@ unacknowledged bytes on the way.
   a line still arriving (`Pinger.owesAck`), every `Pinger.ackPoll` (100 ms;
   `HostConnection.scheduleAckPoll`). The poll ends at the first look that finds less owed, so an
   idle link has none, and a pong (about 40 bytes) never starts one.
-- **Only a client that announced `ClientFeature.adaptiveAck`** takes the step and the poll
-  below (`Pinger.adapts`), and only for it does the host use the floor rules
+- **Only a client that announced `ClientFeature.adaptiveAck`, talking to a host that announced
+  `HostFeature.adaptiveAck`,** takes the step and the poll below (`Pinger.adapts`, set from
+  the snapshot's features with each connection, like `acknowledges`; false with an L1-era host,
+  which would answer each poll with a pong), and only for it does the host use the floor rules
   (`ClientWriter.useAdaptiveAck`, `OutboundScheduler.adaptsToSlowLinks`). An L1-era client
   acknowledges every 8 KiB and at the heartbeat; admitted by time it would get a fraction of the
   link and could be cut off, so it keeps the window's rule

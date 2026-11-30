@@ -124,10 +124,11 @@ public struct Pinger: Sendable {
     /// Whether pings acknowledge received bytes: only for a host that announced
     /// `HostFeature.linkAck`. Otherwise nonces are plain counters.
     public var acknowledges = false
-    /// Whether the step follows the link and a quiet acknowledgement is owed
-    /// (`ClientFeature.adaptiveAck`). False is how a client before it acknowledged: every
+    /// Whether the step follows the link and owed bytes are acknowledged every `ackPoll`:
+    /// only with a host that announced `HostFeature.adaptiveAck` (and to it, the client
+    /// announced `ClientFeature.adaptiveAck`). False, as with an older host: every
     /// `LinkAck.ackEveryBytes`, and at the heartbeat.
-    public var adapts = true
+    public var adapts = false
     /// The newest ping sent and not yet answered, and when it was sent.
     public private(set) var outstanding: (nonce: Int64, sentAt: ContinuousClock.Instant)?
     /// When the host was last heard: a line, or bytes of one still arriving.
