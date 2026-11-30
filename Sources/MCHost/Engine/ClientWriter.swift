@@ -29,6 +29,9 @@ actor ClientWriter {
     private let log: @Sendable (String) -> Void
     /// Told how many lines wait in the push lane whenever that changes (`ClientOutbox`).
     private let pushBacklog: @Sendable (Int) -> Void
+    /// Closes the connection under the writer (`close()`): a write blocked on a client that
+    /// takes nothing then fails, and `run()` returns.
+    private let hangUp: @Sendable () async -> Void
     private var loggedDrift = false
     /// Whether the client announced `ClientFeature.structuredErrors` in its `hello`.
     private var structuredErrors = false
@@ -43,12 +46,14 @@ actor ClientWriter {
     init(
         write: @escaping Write, now: @escaping Now = { ContinuousClock.now },
         log: @escaping @Sendable (String) -> Void,
-        pushBacklog: @escaping @Sendable (Int) -> Void
+        pushBacklog: @escaping @Sendable (Int) -> Void,
+        hangUp: @escaping @Sendable () async -> Void = {}
     ) {
         self.write = write
         self.now = now
         self.log = log
         self.pushBacklog = pushBacklog
+        self.hangUp = hangUp
     }
 
     /// Bytes written and not yet acknowledged (all bytes written, for an older client).
@@ -185,11 +190,15 @@ actor ClientWriter {
         releaseEveryone()
     }
 
-    /// Ends the connection now. Waiting senders get false. While `finish` is writing its
-    /// last line this does nothing: `run()` ends by itself, or when the socket closes.
+    /// Ends the connection now: waiting senders get false, and the connection is closed
+    /// (`hangUp`), so a write blocked on a client that takes nothing ends too and its slot is
+    /// let go (Z3 M-10). While `finish` is writing its last line this does nothing: `run()`
+    /// ends by itself, or when the socket closes.
     func close() {
-        guard !finishing else { return }
+        guard !finishing, !closed else { return }
         end()
+        let hangUp = hangUp
+        Task { await hangUp() }
     }
 
     private func end() {

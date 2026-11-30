@@ -301,6 +301,22 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
         }
     }
 
+    /// Z3 M-11: a laptop that vanishes between `relayHello` and its first ping is dropped
+    /// too, after the longer `silentBeforePing`.
+    @Test func aLaptopThatNeverPingsAndGoesSilentIsDropped() async throws {
+        let short = limits {
+            $0.silentClient = .seconds(3_600)
+            $0.silentBeforePing = .milliseconds(200)
+        }
+        try await withServers(limits: short, relay: .thisProcess) { h in
+            #expect(ControlServer.Limits().silentBeforePing == .seconds(120))
+            let client = try await connectLaptop(h)
+            #expect(await eventually { await h.engine.remoteClientCount == 1 })
+            #expect(await eventually { await h.engine.remoteClientCount == 0 })
+            await client.close()
+        }
+    }
+
     /// The same laptop seen from the write side: it stops taking bytes without closing.
     /// A write that makes no progress for the limit ends the connection.
     @Test func aLaptopThatStopsReadingIsDropped() async throws {
@@ -315,7 +331,8 @@ private func limits(_ change: (inout ControlServer.Limits) -> Void) -> ControlSe
     }
 
     /// The Studio's own window shares this Mac: its socket closes when it does, so neither
-    /// limit applies to it, pings or not. Nor to a client that never pinged.
+    /// limit applies to it, pings or not. A laptop that has not pinged yet has the longer
+    /// `silentBeforePing` only.
     @Test func aLocalClientIsNeverTimedOut() async throws {
         let short = limits {
             $0.silentClient = .milliseconds(50)

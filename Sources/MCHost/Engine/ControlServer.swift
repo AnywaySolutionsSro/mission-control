@@ -46,6 +46,10 @@ public final class ControlServer: Sendable {
         /// dropped. A client pings every few seconds (`Heartbeat`), so this much silence
         /// means it is gone without closing: it slept or lost its network.
         public var silentClient: Duration = .seconds(30)
+        /// How long a laptop may stay silent before its first ping (Z3 M-11): one that
+        /// vanished between `relayHello` and that ping lets go of its slot after this. Longer
+        /// than `silentClient`, so a client slow to start its heartbeat is not cut off.
+        public var silentBeforePing: Duration = .seconds(120)
         /// How long a write to a laptop may make no progress. The same laptop, seen from
         /// the other side: `mc-relay` stops taking bytes when sshd cannot deliver them.
         public var stalledWrite: Duration = .seconds(30)
@@ -71,7 +75,7 @@ public final class ControlServer: Sendable {
         let outbox = ClientOutbox()
         let writer = ClientWriter(
             write: { try await connection.write($0) }, log: engine.log,
-            pushBacklog: { outbox.notePushBacklog($0) })
+            pushBacklog: { outbox.notePushBacklog($0) }, hangUp: { await connection.close() })
         let writing = Task {
             await writer.run()
             // A failed write, or the end: the client reconnects and starts from a snapshot.
@@ -152,6 +156,8 @@ public final class ControlServer: Sendable {
                 isRemote = true
                 // A laptop may stop taking bytes without closing: a write stuck that long ends it.
                 await connection.setSendTimeout(limits.stalledWrite)
+                // Nor may it vanish before its first ping and hold its slot.
+                await connection.setReceiveTimeout(limits.silentBeforePing)
             case .ping(let nonce):
                 await writer.answerPing(nonce)
                 // From its first ping on, a laptop that goes silent is gone. The Studio's own

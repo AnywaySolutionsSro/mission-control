@@ -117,6 +117,31 @@ final class Recorded<Value: Sendable>: Sendable {
         #expect(recorder.messages == [.error("first")])
     }
 
+    /// Z3 M-10: a client cut off while a write to it is blocked (a local peer has no send
+    /// timeout) has its connection closed at once, which ends the blocked write; its slot is
+    /// let go without the client's help. The connection is closed once.
+    @Test func aCutOffClientsConnectionIsClosedUnderABlockedWrite() async {
+        let hangUps = Recorded<Int>()
+        let recorder = recorder
+        let writer = ClientWriter(
+            write: recorder.write, log: { _ in }, pushBacklog: { _ in },
+            hangUp: {
+                hangUps.add(1)
+                // The socket's shutdown wakes the write that waits on it.
+                recorder.release()
+            })
+        let running = Task { await writer.run() }
+        recorder.stall()
+        #expect(await writer.push(.error("first"), lane: .interactive))
+        #expect(await eventually { recorder.stalledWrites == 1 })
+        for index in 0...OutboundScheduler.Lane.interactive.capacity {
+            _ = await writer.push(.error("e\(index)"), lane: .interactive)
+        }
+        await running.value
+        await writer.close()
+        #expect(hangUps.all == [1])
+    }
+
     @Test func aPushOverTheLineCapCutsTheClientOffToo() async {
         let (writer, running) = writer()
         let huge = ServerMessage.error(String(repeating: "x", count: LineCodec.maxLineBytes))

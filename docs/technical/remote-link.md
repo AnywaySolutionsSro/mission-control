@@ -232,12 +232,19 @@ is written and the socket closes (`ClientWriter.finish(with:)`).
 
 **Laptops that vanish.** For a connection announced by `mc-relay` (`relayHello`):
 
-- from its first ping on, the socket has a 30 s receive timeout (`Limits.silentClient`);
+- from `relayHello` until its first ping, the socket has a 120 s receive timeout
+  (`Limits.silentBeforePing`), so a laptop that vanishes before it pings lets go of its slot;
+- from its first ping on, the receive timeout is 30 s (`Limits.silentClient`);
 - from the start, a write that makes no progress for 30 s fails (`Limits.stalledWrite`,
   `SO_SNDTIMEO`).
 
 Either ends the connection and releases its watches, port leases and subscriber slot. The
 Studio's own window is never timed out: its socket closes when it does.
+
+A client cut off because a lane it must not wait on is full (`ClientWriter.push`) has its
+connection closed at once (`ClientWriter.close` calls its `hangUp`, which shuts the socket
+down). A write blocked on a client that takes nothing then fails, so the slot is let go
+also for a local peer, which has no send timeout.
 
 ## The client never waits for the link
 
