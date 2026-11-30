@@ -53,8 +53,15 @@ Added 2026-11-30. Reported by the owner; not fixed yet.
 
 - **Seen:** the owner added `atelier-admin-prod` (Claude, **This project, you**) while a Claude session in the project was running. In the **MCP servers** sheet the row shows **Needs sign-in** with **Sign in** greyed out, and the tooltip says "Start a Claude session in this project to sign in.", although a Claude session is running there.
 - **Why:** `HostEngine.withLiveState` (`Sources/MCHost/Engine/HostEngine+Mcp.swift`) offers a session for sign-in only when the server is in that session's own MCP list (`compose.mcp`). That list comes from the session's catalog when it starts (`HostEngine+Catalog.swift`). A session started before the server was added never lists it.
-- **Fix ideas:**
-  - Say what is going on: "The running Claude sessions started before this server was added. Start a new session to sign in." Name the sessions when they exist.
-  - Ask a running session for its MCP list again after a change in the sheet (Claude's `mcp_status`), or offer **Reload servers** in a running session, if Claude Code can pick up a new server without a restart. Otherwise offer **Restart session** (end and resume the conversation).
-  - Test: a server added while a session runs, then the sheet's button and text.
+- **Proposed fix (agreed shape, not scheduled), about 1 to 2 hours with review:**
+  - **Say what is going on.** When no running session lists the server, the row says "The running Claude sessions started before this server was added" and names them, instead of "Start a Claude session in this project to sign in."
+  - **Fresh lists after a change.** After a change in the sheet, Octopod asks each running session of that agent in the project for its MCP list again (Claude's `mcp_status`), so the rows are current.
+  - **Restart and sign in, one click.** **Sign in** becomes **Restart "<session>" and sign in**. Octopod stops that session's Claude Code and starts it again with `--resume <session id>`, in the same project, worktree and settings (Octopod already resumes conversations this way). The conversation goes on, and the new process reads the current MCP list at start. Octopod then starts the sign-in through it (`mcp_authenticate`), and the sign-in page shows as usual.
+  - **Safeguards:**
+    - offered only while the session is idle; during a turn the button says to wait or to interrupt first;
+    - never while an approval or question is open, so nothing is dropped;
+    - the button says what will happen first;
+    - from a laptop it needs Touch ID, like any session control.
+  - **Not relied on:** Claude Code's `mcp_reconnect` request reconnects a server in a running session, but whether it can load a server added after the session started is unknown. The repo has no evidence and agents may not run the real `claude`. If a live check shows it works, the button can use it and skip the restart; otherwise the restart alone fixes it.
+  - **Tests:** a server added while a session runs; the row's text and button; restart then sign-in on a fake agent; refused while busy, with an approval open, or without presence.
 - **Related:** a server that refuses Claude Code's `localhost` sign-in callback (such as the production admin, which allows it only in `local` and `testing`) fails after the browser step. The sheet could say so when the sign-in ends in an error, and point to the claude.ai connector.
