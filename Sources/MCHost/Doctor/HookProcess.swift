@@ -81,9 +81,10 @@ public struct SpawnedHookProcess: HookProcessRunning {
 /// work is a signal, never a wait.
 private let hookDeadlines = DispatchQueue(label: "octopod.hook-process.deadlines")
 
-/// Kills one hook's process group, at most until its leader has exited and been marked so:
-/// no signal can reach a later group that reused the id.
-private final class GroupKiller: Sendable {
+/// Kills one process group (a hook's, a hidden-change scan's), at most until its leader has
+/// exited and been marked so: no signal can reach a later group that reused the id. The
+/// leader must be collected only after `finish`.
+final class GroupKiller: Sendable {
     private let pid: pid_t
     private let state = Mutex<(exited: Bool, timedOut: Bool)>((false, false))
 

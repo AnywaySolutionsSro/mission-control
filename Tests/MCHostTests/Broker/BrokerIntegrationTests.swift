@@ -5,7 +5,7 @@ import Testing
 
 /// The whole broker in this process: `BrokerMain` on a temporary data root, a real Unix
 /// socket, the real journal and a real `/bin/sh` agent through `SubprocessTransport`.
-@Suite struct BrokerIntegrationTests {
+@Suite(.timeLimit(.minutes(3))) struct BrokerIntegrationTests {
     private static let echo = #"while read l; do echo "got $l"; done"#
 
     /// The real system, apart from the environment, the power assertion and the signal.

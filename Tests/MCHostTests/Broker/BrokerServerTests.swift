@@ -123,7 +123,7 @@ private struct RawHost {
     func close() { Darwin.close(descriptor) }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct BrokerServerTests {
+@Suite(.timeLimit(.minutes(3))) struct BrokerServerTests {
     @Test func aHostTalksToTheBrokerOverItsSocket() async throws {
         let served = try ServedBroker()
         #expect(TempDir.mode(URL(fileURLWithPath: served.path)) == 0o600)
@@ -388,7 +388,7 @@ private struct RawHost {
 }
 
 /// The connection itself, over a socket pair.
-@Suite(.timeLimit(.minutes(1))) struct BrokerChannelTests {
+@Suite(.timeLimit(.minutes(3))) struct BrokerChannelTests {
     /// A channel and the raw descriptor of its other end.
     private func pair(_ limits: BrokerChannel.Limits = .init()) throws -> (channel: BrokerChannel, other: Int32) {
         var ends: [Int32] = [-1, -1]
@@ -513,7 +513,7 @@ private struct RawHost {
     }
 
     /// A deadline's check runs on the broker's own timer queue, never on Dispatch's shared
-    /// pool: a full pool (`SystemProcessRunnerPoolTests` holds it) would otherwise hold back
+    /// pool: a full pool (`SharedPoolTests` holds it) would otherwise hold back
     /// the hello deadline until a slow hello has landed in full.
     @Test func aDeadlineRunsOnItsOwnQueue() async {
         let label = await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in

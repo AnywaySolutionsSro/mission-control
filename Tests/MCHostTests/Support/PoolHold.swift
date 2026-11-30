@@ -43,17 +43,21 @@ final class PoolHold: Sendable {
 
     /// Waits until the pool stops giving threads to the parked blocks (no new one for 50 polls
     /// in a row), then requires that some are still waiting for one: the pool is full, and
-    /// stays full until `release()`. A pool with room is let go and fails the test here.
+    /// stays full until `release()`. On any throw (a pool with room, or the test cancelled
+    /// while it waits) the pool is let go first.
     func requireSaturated() async throws {
-        var (last, steady, polls) = (-1, 0, 0)
-        while steady < 50, polls < 6_000 {
-            try await Task.sleep(for: .milliseconds(10))
-            let now = parked
-            (last, steady, polls) = (now, now == last ? steady + 1 : 0, polls + 1)
+        do {
+            var (last, steady, polls) = (-1, 0, 0)
+            while steady < 50, polls < 6_000 {
+                try await Task.sleep(for: .milliseconds(10))
+                let now = parked
+                (last, steady, polls) = (now, now == last ? steady + 1 : 0, polls + 1)
+            }
+            try #require(parked < blocks, "the pool ran all \(blocks) blocks: it was never full")
+        } catch {
+            await release()
+            throw error
         }
-        let full = parked < blocks
-        if !full { await release() }
-        try #require(full, "the pool ran all \(blocks) blocks: it was never full")
     }
 
     /// Lets every block go and waits until they have, so no later test finds the pool held.

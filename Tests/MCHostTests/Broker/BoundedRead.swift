@@ -4,7 +4,8 @@ import Testing
 @testable import MCHost
 
 /// How long a broker test waits for a read, or for a deadline to close a connection, before it
-/// gives up. Only a hang guard: a busy machine never comes near it.
+/// gives up. Only a hang guard: a busy machine never comes near it. The suites that read
+/// through it have a `.timeLimit` of 3 minutes, above it, so the cap ends a hang first.
 let brokerReadCap: Duration = .seconds(120)
 
 /// Waits for `wait`, which ends only when data arrives or the connection closes. When it still
