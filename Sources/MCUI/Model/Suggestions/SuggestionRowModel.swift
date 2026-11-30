@@ -156,6 +156,8 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .environment: "Setup"
         case .cleanupReview: "Clean-up"
         case .idea: "Idea"
+        case .stepReady: "Next step"
+        case .reviewReady: "Review"
         case .unknown: "Other"
         }
     }
@@ -174,6 +176,8 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .environment: "setup problems"
         case .cleanupReview: "clean-up reminders"
         case .idea: "ideas"
+        case .stepReady: "next-step notes"
+        case .reviewReady: "review reminders"
         case .unknown: "other suggestions"
         }
     }
@@ -188,6 +192,8 @@ public struct SuggestionRowModel: Identifiable, Equatable, Sendable {
         case .environment: "stethoscope"
         case .cleanupReview: "trash"
         case .idea: "lightbulb"
+        case .stepReady: "arrow.forward.circle"
+        case .reviewReady: "checklist"
         case .unknown: "questionmark.circle"
         }
     }

@@ -146,7 +146,11 @@ extension SupervisorService {
         } catch {
             return HostErrorText.storeFailure
         }
-        let prompt = Self.withMemory(await userPrompt(turn, readable: files != nil, projects: listed, fence: fence), notes)
+        // A chat takes the panel's pending events; a doctor run leaves them for the next chat.
+        let events = turn.kind == .chat ? takeEvents(.global) : []
+        let asked = SupervisorPrompts.withEvents(
+            await userPrompt(turn, readable: files != nil, projects: listed, fence: fence), events, fence: fence)
+        let prompt = Self.withMemory(asked, notes)
         // The panel shows only the cards made for it (`worksInPanel`): nothing else may be proposed from it.
         let parts = SupervisorTools.registry.promptParts(
             in: ToolContext(kind: turn.kind, files: files, allowsProposals: false, allowsPanelProposals: true))

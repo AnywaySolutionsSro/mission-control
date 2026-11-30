@@ -13,6 +13,10 @@ public enum ProcessRunnerError: Error, Equatable, Sendable {
 ///
 /// Each call has a deadline (SIGTERM, then SIGKILL after `killGrace`), follows Task
 /// cancellation, and caps captured stdout and stderr at `outputLimit` bytes each.
+///
+/// A call holds three threads of its own (the wait and two pipe readers) and no thread of
+/// Dispatch's shared pool, all ending with the call. The runner does not limit how many calls
+/// run at once: that bound is its callers', and each call running costs three threads.
 public struct SystemProcessRunner: ProcessRunning {
     public static let defaultTimeout: Duration = .seconds(10)
     public static let defaultKillGrace: Duration = .seconds(1)
@@ -52,7 +56,10 @@ public struct SystemProcessRunner: ProcessRunning {
         let makePipe = makePipe
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global().async {
+                // A thread of its own for the blocking wait, ending with the run: on
+                // Dispatch's shared pool, many long children would hold every thread, and a
+                // later run (git included) would start only after one of them ended.
+                Thread.detachNewThread {
                     continuation.resume(with: Result {
                         try Self.runBlocking(
                             executable, args, stdin: stdin, supervisor: supervisor,
@@ -84,18 +91,21 @@ public struct SystemProcessRunner: ProcessRunning {
         supervisor.attach(process)
 
         let deadline = DispatchWorkItem { supervisor.stop(.timedOut) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
+        deadlines.asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
 
         let group = DispatchGroup()
         let outBox = DataBox()
         let errBox = DataBox()
+        let abandoned = Flag()
         for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
             group.enter()
             // A thread of its own, not the shared pool: with many children running at once
             // the pool's threads are all waiting on theirs, and a reader queued behind them
             // would start only after the grace below ran out, losing the output.
             Thread.detachNewThread {
-                drain(pipe.fileHandleForReading, into: box, limit: outputLimit) { supervisor.stop(.outputTooLarge) }
+                drain(pipe.fileHandleForReading, into: box, limit: outputLimit, until: abandoned) {
+                    supervisor.stop(.outputTooLarge)
+                }
                 group.leave()
             }
         }
@@ -114,16 +124,35 @@ public struct SystemProcessRunner: ProcessRunning {
         // of descriptors.
         supervisor.detach()
         // A grandchild may keep a pipe open after the child is gone; do not wait for it forever.
-        _ = group.wait(timeout: .now() + .seconds(2))
+        // The readers then stop at their next look (`readerPoll`), so their threads end with
+        // the run instead of living as long as the grandchild. The pipes are not closed under
+        // them: a descriptor closed while a reader still uses it could be reused meanwhile.
+        if group.wait(timeout: .now() + .seconds(2)) == .timedOut { abandoned.set() }
 
         if let failure = supervisor.failure { throw failure }
         return ProcessResult(status: process.terminationStatus, stdout: outBox.value, stderr: errBox.value)
     }
 
-    /// Reads to EOF, calling `onOverflow` and stopping once more than `limit` bytes arrive.
-    private static func drain(_ handle: FileHandle, into box: DataBox, limit: Int, onOverflow: () -> Void) {
-        while let chunk = try? handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
-            if box.append(chunk) > limit {
+    /// How long a reader waits for output before it looks whether the run let go of it.
+    static let readerPoll: Int32 = 100
+
+    /// Reads what arrives, as it arrives, until EOF or an error other than `EINTR` (which is
+    /// retried), or until `abandoned` is set; calls `onOverflow` and stops once more than `limit` bytes arrived.
+    private static func drain(_ handle: FileHandle, into box: DataBox, limit: Int, until abandoned: Flag, onOverflow: () -> Void) {
+        let descriptor = handle.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while !abandoned.isSet {
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            let polled = poll(&ready, 1, readerPoll)
+            // A signal ends the wait early: look again. Any other error ends the reading.
+            if polled < 0 { if errno == EINTR { continue } else { return } }
+            guard polled > 0 else { continue }
+            var count: Int
+            repeat {
+                count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            } while count < 0 && errno == EINTR
+            guard count > 0 else { return }
+            if box.append(Data(buffer[0..<count])) > limit {
                 onOverflow()
                 try? handle.close()
                 return
@@ -131,6 +160,11 @@ public struct SystemProcessRunner: ProcessRunning {
         }
     }
 }
+
+/// Where deadlines and kill graces fire. A queue of its own is served by a thread of its
+/// own when Dispatch's shared pool is busy, so a held pool never delays a run's clock. Its
+/// work is a signal or a flag, never a wait.
+private let deadlines = DispatchQueue(label: "octopod.process-runner.deadlines")
 
 private extension Duration {
     var seconds: Double {
@@ -184,7 +218,7 @@ private final class Supervisor: @unchecked Sendable {
     private func terminate(_ target: Process) {
         target.terminate()
         let pid = target.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + killGrace.seconds) {
+        deadlines.asyncAfter(deadline: .now() + killGrace.seconds) {
             if target.isRunning { kill(pid, SIGKILL) }
         }
     }
@@ -205,4 +239,14 @@ private final class DataBox: @unchecked Sendable {
             return data.count
         }
     }
+}
+
+/// Set once, read by the pipe readers.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+
+    func set() { lock.withLock { value = true } }
 }
